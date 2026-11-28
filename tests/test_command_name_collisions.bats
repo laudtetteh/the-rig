@@ -522,3 +522,16 @@ PY
   grep -Fq 'my note' "$old"
   [[ "$output" == *"Preserved customized renamed Rig artifact"* ]] || return 1
 }
+
+@test "onboarding examples use the renamed commands for both providers" {
+  grep -Fq 'CONTEXT_SNAPSHOT.md` (written by `/rig-wrap`)' "$REPO_ROOT/PROJECT_BRIEF.md"
+  grep -Fq 'first Claude `/rig-task` → `/rig-ship` or Codex `$rig-task` → `$rig-ship`' "$REPO_ROOT/PROJECT_BRIEF.md"
+  grep -Fq 'Set by the `/rig-task` intake wizard.' "$REPO_ROOT/templates/project/.rig/tasks/backlog/TASK_example.md"
+  grep -Fq 'Set during `/rig-task` intake.' "$REPO_ROOT/templates/project/.rig/tasks/backlog/TASK_example.md"
+  grep -Fq 'Open a Claude Code session in your project and run /rig-kickoff or /rig-task' "$REPO_ROOT/install.sh"
+  grep -Fq 'Open a Codex session in your project and run \$rig-kickoff or \$rig-task' "$REPO_ROOT/install.sh"
+  run "$REPO_ROOT/install.sh" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Includes: /rig-doc-feature, /rig-doc-list, /rig-feature-context,'* ]]
+  [[ "$output" == *'/rig-refresh-feature-doc, docs/INDEX.md, and docs/features/README.md.'* ]]
+}

@@ -894,8 +894,8 @@ for arg in "$@"; do
       echo "                        but no owner record. Requires --project-only, --target,"
       echo "                        --rig-dir, --tracking and --strategy upgrade."
       echo "  --feature-docs        Install feature-documentation commands (opt-in)."
-      echo "                        Includes: /doc-feature, /doc-list, /feature-context,"
-      echo "                        /refresh-feature-doc, docs/INDEX.md, and docs/features/README.md."
+      echo "                        Includes: /rig-doc-feature, /rig-doc-list, /rig-feature-context,"
+      echo "                        /rig-refresh-feature-doc, docs/INDEX.md, and docs/features/README.md."
       echo "                        Skipped by default — add for projects that maintain"
       echo "                        end-to-end feature traces."
       echo "  --subagents           Install multi-agent hook (opt-in)."
@@ -6326,11 +6326,11 @@ if [[ "$DO_PROJECT" == true ]]; then
   echo "     (stack, conventions, off-limits paths)"
   blank
   if has_agent "$PROJECT_AGENT" claude; then
-    echo "  4. Open a Claude Code session in your project and run /kickoff or /task"
+    echo "  4. Open a Claude Code session in your project and run /rig-kickoff or /rig-task"
     blank
   fi
   if has_agent "$PROJECT_AGENT" codex; then
-    echo "  4. Open a Codex session in your project and run \$kickoff or \$task"
+    echo "  4. Open a Codex session in your project and run \$rig-kickoff or \$rig-task"
     blank
   fi
 fi

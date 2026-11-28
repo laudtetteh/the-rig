@@ -123,8 +123,8 @@ Each row below is a baseline match with its file and line. Live references are u
 | [`docs/workflow-preferences-audit.md:46`](../docs/workflow-preferences-audit.md#46) | `task` | update live user-facing reference | `**E — #701, feat(policy): make global task-intake rules optional per project.** Replace unconditional global multi-file `/task` and pre-tool confirmation rules with an explicit pro` |
 | [`install.sh:157`](../install.sh#157) | `sprint` | retain as safe migration or rollback mapping | `#              .codex/skills/sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,` |
 | [`install.sh:171`](../install.sh#171) | `sprint` | retain as safe migration or rollback mapping | `.codex/skills/sprint/SKILL.md\|\` |
-| [`install.sh:897`](../install.sh#897) | `doc-feature` | retain as safe migration or rollback mapping | `echo "                        Includes: /doc-feature, /doc-list, /feature-context,"` |
-| [`install.sh:898`](../install.sh#898) | `refresh-feature-doc` | retain as safe migration or rollback mapping | `echo "                        /refresh-feature-doc, docs/INDEX.md, and docs/features/README.md."` |
+| [`install.sh:897`](../install.sh#897) | `doc-feature` | update live installer guidance | `echo "                        Includes: /doc-feature, /doc-list, /feature-context,"` |
+| [`install.sh:898`](../install.sh#898) | `refresh-feature-doc` | update live installer guidance | `echo "                        /refresh-feature-doc, docs/INDEX.md, and docs/features/README.md."` |
 | [`install.sh:3515`](../install.sh#3515) | `post-merge` | retain as safe migration or rollback mapping | `.claude/commands/rig-ship.md\|.claude/commands/post-merge.md\|.rig/processes/SHIP_WORKFLOW.md\|.rig/processes/POST_MERGE_WORKFLOW.md)` |
 | [`install.sh:4972`](../install.sh#4972) | `doc-feature` | retain as safe migration or rollback mapping | `.claude/commands/doc-feature.md\|\` |
 | [`install.sh:4973`](../install.sh#4973) | `doc-list` | retain as safe migration or rollback mapping | `.claude/commands/doc-list.md\|\` |
@@ -702,4 +702,19 @@ Each row below is a baseline match with its file and line. Live references are u
 | [`tests/test_upgrade_skip_impact.bats:102`](../tests/test_upgrade_skip_impact.bats#102) | `explain` | retain as prior-release or migration fixture | `printf '\n<!-- custom global skill -->\n' >> "$fixture_home/.claude/skills/explain/SKILL.md"` |
 | [`tests/test_wrap_transcript_pruning.bats:5`](../tests/test_wrap_transcript_pruning.bats#5) | `wrap` | update current assertion or fixture | `WRAP="$REPO_ROOT/templates/project/.claude/commands/wrap.md"` |
 
-Total baseline matches: **670**. The line numbers above identify source locations before the migration.
+| [`PROJECT_BRIEF.md:52`](../PROJECT_BRIEF.md#52) | `wrap` | update live user-facing reference | ``CONTEXT_SNAPSHOT.md` (written by `/wrap`)`` |
+| [`PROJECT_BRIEF.md:128`](../PROJECT_BRIEF.md#128) | `task` | update live user-facing reference | first Claude /task → /rig-ship |
+| [`PROJECT_BRIEF.md:128`](../PROJECT_BRIEF.md#128) | `task` | update live user-facing reference | Codex $task → $rig-ship cycle |
+| [`install.sh:6329`](../install.sh#6329) | `kickoff` | update live installer guidance | `run /kickoff or /task` |
+| [`install.sh:6329`](../install.sh#6329) | `task` | update live installer guidance | `run /kickoff or /task` |
+| [`install.sh:6333`](../install.sh#6333) | `kickoff` | update live installer guidance | `run $kickoff or $task` |
+| [`install.sh:6333`](../install.sh#6333) | `task` | update live installer guidance | `run $kickoff or $task` |
+
+Total baseline matches: **677**. The line numbers above identify source locations before the migration. Seven baseline matches were added after a second whole-tree scan found the root dogfood brief and installer completion prompts.
+
+
+## Resolved `.rigpath` dogfood references (2026-11-28)
+
+A separate scan resolved the checkout's `.rigpath` to the external project Rig directory, then checked active process, rule, task, and tip files. It updated 42 provider-command invocations across 14 live files: `contextual-tips.sh`; `processes/NEW_TASK_WORKFLOW.md`, `POST_MERGE_WORKFLOW.md`, `SHIP_WORKFLOW.md`, `SPRINT_WORKFLOW.md`, `UPGRADE_WORKFLOW.md`, and `WORK_MODES.md`; `rules/git-conventions.md` and `session-naming.md`; backlog cards #666, #700, and #701; and both `TASK_example.md` files. The changed references now use the current `rig-` public names.
+
+Historical `RIG_GAPS.md`, progress/decision/error records, dated audits and proposals, completed task cards, backup snapshots, and preflight snapshots were searched but left intact as historical evidence. The ignored local `.claude/commands`, `.codex/skills`, `.agents/skills`, and repo `CLAUDE.md` still represent the pre-merge dogfood install and owner-maintained brain. They are not source files to rewrite by hand: after merge, use the guarded install/upgrade migration, inspect its old-reference report, and preserve customized/user-owned references. In particular, the current local `CLAUDE.md` still says `/sprint` in one instruction and should be reviewed after the new command is installed; do not claim the local install has already migrated.

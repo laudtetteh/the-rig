@@ -15,7 +15,7 @@ tip_command_available() {
 }
 
 # Evidence of use is a whole invocation (/name or $name) not embedded in a
-# path or a longer name, so ".rig/tasks/" or "/task-list" never count as /task.
+# path or a longer name, so ".rig/tasks/" or "/rig-task-list" never count as /rig-task.
 tip_command_already_used() {
   local escaped
   # Escape ERE metacharacters so a name such as "a.b" matches only itself.

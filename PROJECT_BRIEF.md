@@ -49,7 +49,7 @@ The Rig is actively developed; the current release is recorded in [`VERSION`](VE
 - A Bats test suite, sharded in hosted CI
 
 ### Project layer (scaffolded into target projects)
-- **Memory system**: `PROGRESS.md` (auto-logged by post-commit hook), `ERRORS.md`, `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (written by `/wrap`), `DECISIONS.md`, `RIG_GAPS.md`
+- **Memory system**: `PROGRESS.md` (auto-logged by post-commit hook), `ERRORS.md`, `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (written by `/rig-wrap`), `DECISIONS.md`, `RIG_GAPS.md`
 - **Processes**: nine process files covering task intake, work modes, sprint
   planning, shipping, debugging, connector preflight, upgrades, post-merge
   housekeeping, and Rig gaps triage
@@ -125,7 +125,7 @@ The Rig is actively developed; the current release is recorded in [`VERSION`](VE
 - Upgrade path never breaks an existing install
 - The complete Bats suite passes on every commit through hosted CI, the authoritative
   complete-suite gate
-- A new user can install The Rig and complete a first Claude `/task` → `/rig-ship` or Codex `$task` → `$rig-ship` cycle without reading docs
+- A new user can install The Rig and complete a first Claude `/rig-task` → `/rig-ship` or Codex `$rig-task` → `$rig-ship` cycle without reading docs
 - Memory survives context compaction — next session picks up exactly where the last one left off
 
 ---
