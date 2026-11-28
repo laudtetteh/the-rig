@@ -148,7 +148,7 @@ PY
   local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
   grep -Fq 'does not authorize tracker writes, post-merge housekeeping, or session finalization' "$command"
   grep -Fq 'Run `/rig-audit --full`' "$command"
-  grep -Fq 'ask separately before running `/wrap`' "$command"
+  grep -Fq 'ask separately before running `/rig-wrap`' "$command"
   grep -Fq 'create a new issue' "$command"
   grep -Fq 'show the exact tracker, title, body, labels, and repository and wait for approval' "$command"
   grep -Fq 'or write a prompt file by default.' "$command"

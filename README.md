@@ -81,7 +81,7 @@ The Rig has two layers that load in sequence at every session start:
 | Memory system | `templates/project/.rig/memory/` | `PROGRESS.md` (log), `ERRORS.md` (pitfalls), `DECISIONS.md` (decisions), `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (session state), `RIG_GAPS.md` (improvement feedback) |
 | Task lifecycle | `templates/project/.rig/tasks/` | Structured task files through backlog → active → done |
 | Claude/Codex adapters | `templates/project/.claude/`, `.codex/`, generated `.agents/skills/` | Shared command behavior and protected-path enforcement across both agents |
-| Feature docs | `templates/project/docs/features/` | README index + `/doc-feature` and `/refresh-feature-doc` commands for capturing and maintaining business-critical feature knowledge |
+| Feature docs | `templates/project/docs/features/` | README index + `/rig-doc-feature` and `/rig-refresh-feature-doc` commands for capturing and maintaining business-critical feature knowledge |
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
 | GitHub templates | `templates/project/.github/` | PR template + 3 issue templates |
 | Installer | `install.sh` | Interactive setup script — handles both layers |
@@ -126,7 +126,7 @@ git init
 # Default: stealth mode — .rig data outside the repo; local adapters git-excluded
 # Choose option 1 at the tracking prompt to store .rig/ in the repo instead.
 
-# Then open Claude Code and run /kickoff, or open Codex and run $kickoff
+# Then open Claude Code and run /rig-kickoff, or open Codex and run $rig-kickoff
 # The kickoff adapter reads PROJECT_BRIEF.md, confirms the project shape,
 # and scaffolds CLAUDE.md + a task backlog, then links tracker items.
 ```
@@ -321,7 +321,7 @@ project's `.rig/`; in stealth or external tracking it is the path stored in
 
 On every user prompt, `prompt-submit.sh` re-checks for pending flag warnings and re-injects them if still present. No re-briefing. No repeating context. Every session picks up exactly where the last one left off.
 
-When several conversations are open, Claude Code's `/color` and `/rename` or the Codex CLI `codex resume` picker can help distinguish them. These are provider controls; `/session-name` writes The Rig's session name. See `/rig-help` or the Codex `$rig-help` skill for the commands.
+When several conversations are open, Claude Code's `/color` and `/rename` or the Codex CLI `codex resume` picker can help distinguish them. These are provider controls; `/rig-session-name` writes The Rig's session name. See `/rig-help` or the Codex `$rig-help` skill for the commands.
 
 Feature tips use only local project signals (such as recorded errors, workflow
 gaps, branch history, sessions, and issue references). A shared deterministic
@@ -333,8 +333,8 @@ the `tips/` directory to reset all tips.
 
 **At session end**, provider hook adapters bind lifecycle work to the exact native
 session record. `stop.sh` maintains the checkpoint and wrap obligation for the
-exact root session. Use Claude `/wrap --checkpoint` or Codex `$wrap --checkpoint`
-to save an active-session handoff. Run plain `/wrap` or `$wrap` before closing
+exact root session. Use Claude `/rig-wrap --checkpoint` or Codex `$rig-wrap --checkpoint`
+to save an active-session handoff. Run plain `/rig-wrap` or `$rig-wrap` before closing
 for a full snapshot — hooks are a safety net, not a replacement.
 
 ---
@@ -343,23 +343,23 @@ for a full snapshot — hooks are a safety net, not a replacement.
 
 **Start a project**
 ```
-/kickoff      →  reads PROJECT_BRIEF.md, scaffolds CLAUDE.md + task backlog, then links configured tracker items (run once at project creation)
+/rig-kickoff      →  reads PROJECT_BRIEF.md, scaffolds CLAUDE.md + task backlog, then links configured tracker items (run once at project creation)
 ```
 
 **Daily work**
 ```
-/task              →  intake wizard: goal + autonomy/check-ins/risk/testing configuration
+/rig-task              →  intake wizard: goal + autonomy/check-ins/risk/testing configuration
 /rig-run               →  execute active task; surfaces operating mode wizard if absent; chains at High autonomy
 /rig-run [slug]        →  run a single specific task
-/sprint            →  current conflict-aware wave planner for already-qualified task files
-/sprint [slug …]   →  sprint over a specific set of tasks only
+/rig-sprint            →  current conflict-aware wave planner for already-qualified task files
+/rig-sprint [slug …]   →  sprint over a specific set of tasks only
 ```
 
 **Ship and debug**
 ```
 /rig-review   →  review current diff for bugs, regressions, risk, and missing tests
 /rig-review-comments → assess PR review comments at the pinned head SHA: blockers, nits, pushbacks, each with evidence
-/connector-preflight → verify connector readiness before MCP/app-dependent work
+/rig-connector-preflight → verify connector readiness before MCP/app-dependent work
 /rig-ship         →  pre-commit cleanup + checklist + commit + PR; review metadata and verify merge when authorized
 /rig-debug        →  hypothesis-first diagnosis, mandatory ERRORS.md entry
 /rig-next         → read-only view of this session's open work, repo next actions, and one recommendation
@@ -369,24 +369,24 @@ for a full snapshot — hooks are a safety net, not a replacement.
 
 **Release**
 ```
-/pre-release-review  →  full stability review before cutting a release: regressions, tests, security,
+/rig-pre-release-review  →  full stability review before cutting a release: regressions, tests, security,
                          docs accuracy, maintainability, edge cases, version bump readiness;
                          outputs a scored report with a SHIP / HOLD recommendation
 ```
 
 **Feature knowledge**
 ```
-/recon [topic]               →  check internal docs first, then sweep PR history + codebase; synthesize timeline
-/feature-context [name]      →  load an existing feature doc into context before starting work on that feature
-/doc-feature [name]          →  check for existing doc, then research end-to-end; produce doc in docs/features/
-/refresh-feature-doc [name]  →  re-verify an existing feature doc against current code; correct stale claims
+/rig-recon [topic]               →  check internal docs first, then sweep PR history + codebase; synthesize timeline
+/rig-feature-context [name]      →  load an existing feature doc into context before starting work on that feature
+/rig-doc-feature [name]          →  check for existing doc, then research end-to-end; produce doc in docs/features/
+/rig-refresh-feature-doc [name]  →  re-verify an existing feature doc against current code; correct stale claims
 ```
 
 **Orientation and docs**
 ```
 bin/rig session index [--json] → read-only, bounded search of Rig session records across installed projects
 /rig-status   →  project dashboard (branch, active tasks, backlog, recent progress, flags) + one-line health verdict
-/doc-list     →  show docs/INDEX.md without loading full doc files
+/rig-doc-list     →  show docs/INDEX.md without loading full doc files
 /rig-help     →  print all Rig commands with descriptions and key flags
 Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 /rig-status --health  →  full provider-neutral health check for hooks, memory, adapters, and flags
@@ -394,10 +394,10 @@ Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 
 **Governance and housekeeping**
 ```
-/post-merge        →  verify exact merge SHA on fetched base, update memory and task file, then housekeeping
+/rig-post-merge        →  verify exact merge SHA on fetched base, update memory and task file, then housekeeping
 /rig-propose       →  submit a change to governance files for human approval before anything is touched
-/session-name      →  derive a name strictly from the current conversation/session and present it as a suggestion
-/wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, ensure memory is current
+/rig-session-name      →  derive a name strictly from the current conversation/session and present it as a suggestion
+/rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, ensure memory is current
 /rig-gaps          →  compile workflow friction from RIG_GAPS.md + ERRORS.md; format for submission
 /rig-gaps --push   →  append unsubmitted entries to local Rig repo (requires rig-gaps-push-target: in CLAUDE.md)
 /rig-gaps --submit →  create public GitHub issues in laudtetteh/the-rig (opt-in; requires .rig-contribute-enabled + gh auth)

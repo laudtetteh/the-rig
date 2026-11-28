@@ -14,9 +14,9 @@ configured autonomy level.
 **Use `/rig-run` when:** the backlog has tasks ready to execute and you want The Rig to
 start working through them.
 
-**Use `/task` when:** you need to create and configure a new task first.
+**Use `/rig-task` when:** you need to create and configure a new task first.
 
-**Use `/kickoff` when:** you're starting a greenfield project with no backlog yet.
+**Use `/rig-kickoff` when:** you're starting a greenfield project with no backlog yet.
 
 ---
 
@@ -105,7 +105,7 @@ For each task in the confirmed queue:
    > "`[task-slug]` has no operating mode configured. Let me set that up before
    > we start — it only takes a moment."
 
-   Present the Autonomy / Check-ins / Risk menus exactly as `/task` Part 2 does.
+   Present the Autonomy / Check-ins / Risk menus exactly as `/rig-task` Part 2 does.
    Collect the answers, then **write the result into the task file** under a new
    `## Operating mode` block (same format as the task template). Confirm:
    > "Operating mode saved. Starting now."
@@ -153,7 +153,7 @@ For each task in the confirmed queue:
      checkpoint until the PR merges. If it is still in backlog, move it to active.
    - Run the pre-ship checklist (`/rig-ship`) before opening any PR. The task must
      remain available to `/rig-ship` as an active task.
-   - After the PR merges, `/post-merge` owns the single active-to-done move,
+   - After the PR merges, `/rig-post-merge` owns the single active-to-done move,
      final Done notes, and the completion entry in `PROGRESS.md`.
 
 7. **Decide whether to continue.** See chaining rules below.
@@ -209,7 +209,7 @@ not the next task.
 If the queue is exhausted, always surface to the user regardless of autonomy level:
 
 > "Queue implementation complete. [N] tasks remain active until their PRs
-> merge and `/post-merge` moves them to done. Anything to add to the backlog?"
+> merge and `/rig-post-merge` moves them to done. Anything to add to the backlog?"
 
 ---
 

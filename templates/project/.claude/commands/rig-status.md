@@ -113,8 +113,8 @@ If the file is absent: skip this section.
 [[ -f "$RIG_DIR/memory/.post-merge-pending" ]] && echo "post-merge-pending"
 ```
 
-If `.wrap-needed` exists: `⚠️ /wrap needed — last session didn't wrap`
-If `.post-merge-pending` exists: `⚠️ /post-merge pending — a merge landed since last run`
+If `.wrap-needed` exists: `⚠️ /rig-wrap needed — last session didn't wrap`
+If `.post-merge-pending` exists: `⚠️ /rig-post-merge pending — a merge landed since last run`
 
 If no flags: omit this section.
 
@@ -238,12 +238,12 @@ GAPS="$RIG_DIR/memory/RIG_GAPS.md"
 
 For `CONTEXT_SNAPSHOT.md`:
 - ✓ `CONTEXT_SNAPSHOT.md (last updated: [date from **Last updated:** field in file])`
-- ✗ `CONTEXT_SNAPSHOT.md (missing)` — Fix: run `/wrap` to create it
+- ✗ `CONTEXT_SNAPSHOT.md (missing)` — Fix: run `/rig-wrap` to create it
 
 For `PROGRESS.md`:
 - Count `## ` headers: `grep -c "^## " "$PROG" 2>/dev/null || echo 0`
 - ✓ `PROGRESS.md ([N] entries)`
-- ✗ `PROGRESS.md (missing)` — Fix: run `/wrap` or create manually
+- ✗ `PROGRESS.md (missing)` — Fix: run `/rig-wrap` or create manually
 
 For `ERRORS.md`:
 - ✓ `ERRORS.md ([N] entries)`
@@ -256,7 +256,7 @@ For `DECISIONS.md`:
 For `RIG_GAPS.md`:
 - Count unsubmitted entries (lines matching `^## ` but NOT containing `\[submitted`)
 - ✓ `RIG_GAPS.md ([N] unsubmitted gap(s))`
-- If missing: `RIG_GAPS.md (missing — will be created on first /wrap)`
+- If missing: `RIG_GAPS.md (missing — will be created on first /rig-wrap)`
 
 Output section heading: `**Memory files:**`
 
@@ -279,9 +279,9 @@ For each:
 - If absent: `✓ [flag-name] (not set)`
 
 Explanations:
-- `.wrap-needed` SET → "last session didn't run /wrap; run it before starting new work"
-- `.post-merge-pending` SET → "a merge landed; run /post-merge to sync memory"
-- `.memory-workflow-in-progress` SET → "a /wrap or /post-merge memory workflow owns the lock (or was interrupted)"
+- `.wrap-needed` SET → "last session didn't run /rig-wrap; run it before starting new work"
+- `.post-merge-pending` SET → "a merge landed; run /rig-post-merge to sync memory"
+- `.memory-workflow-in-progress` SET → "a /rig-wrap or /rig-post-merge memory workflow owns the lock (or was interrupted)"
 - `.snapshot-write-in-progress` SET → "the snapshot writer is active or was interrupted; a fresh empty legacy marker blocks writes"
 - `.permission-nudge-offered` — this is informational, not a problem; skip in output
 

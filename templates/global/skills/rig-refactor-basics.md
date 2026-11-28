@@ -1,7 +1,7 @@
-# Skill: refactor
+# Skill: rig-refactor-basics
 
 > Triggered by: "refactor this to…"
-> Installed at: `~/.claude/skills/refactor.md`
+> Installed at: `~/.claude/skills/rig-refactor-basics.md`
 
 When asked to refactor code, follow this process.
 

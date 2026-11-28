@@ -32,14 +32,14 @@ At the start of any session, silently read in this order:
 > a fallback for sessions where the hooks are absent or fail.
 
 - If `.rig/memory/.wrap-needed` exists: say exactly —
-  > "⚠️ The last session ended without running `/wrap`. CONTEXT_SNAPSHOT.md may be
-  > stale and PROGRESS.md has unexpanded entries. Run `/wrap` now to capture session
+  > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be
+  > stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session
   > state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
 - If `.rig/memory/.post-merge-pending` exists: say exactly —
-  > "⚠️ A merge landed since `/post-merge` was last run. Memory may not reflect the
-  > merged state. Run `/post-merge` now — or say 'skip post-merge' to proceed anyway."
+  > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the
+  > merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 
 Do not summarise these back to me unless asked.
@@ -71,24 +71,24 @@ Do not summarise these back to me unless asked.
   wait to be asked; this is what "self-improving" means in practice. Confirm
   before editing a shared or global instruction file — don't silently rewrite
   one.
-- **When you see a compaction warning** (e.g. "8% until auto-compact"), run `/wrap`
+- **When you see a compaction warning** (e.g. "8% until auto-compact"), run `/rig-wrap`
   immediately — before the next tool call. Compaction destroys in-flight context.
-  A timely `/wrap` means the next session can resume cleanly.
-- **Gate freeform change requests through `/task`.** This check fires **before
+  A timely `/rig-wrap` means the next session can resume cleanly.
+- **Gate freeform change requests through `/rig-task`.** This check fires **before
   the first Write, Edit, or Bash tool call** of any new request — not as a reminder
   afterward. Read the user's message, apply the scope check, then act:
   - **Proceed directly** if the change is a one-liner or touches a single known file
     and can be verified in under 5 minutes. Offer to log it as a task file afterward.
-  - **Redirect to `/task`** if the request uses language like "add", "implement",
+  - **Redirect to `/rig-task`** if the request uses language like "add", "implement",
     "build", "fix", "refactor", "clean up", "update X to handle Y" — and the scope
     likely touches more than 2–3 files or takes more than one exchange to complete.
     Say exactly:
-    > "This looks like a task worth tracking. Should I open a `/task` intake?"
+    > "This looks like a task worth tracking. Should I open a `/rig-task` intake?"
     **Wait for the user's response. Do not invoke any tool until they answer.**
   - **If `issue-tracking: github`** (the default): never invoke a Write, Edit, or
     Bash tool on a multi-file change without a linked issue number. If
     `issue-tracking: none` is set in the project `CLAUDE.md`: proceed without one —
-    but still redirect through `/task` for scope tracking.
+    but still redirect through `/rig-task` for scope tracking.
 
 ---
 
@@ -163,7 +163,7 @@ Do not summarise these back to me unless asked.
 - When a significant architectural, product, or process decision is made — especially
   one that closes off alternatives or would surprise a future reader — log it in
   `.rig/memory/DECISIONS.md`.
-- Before ending a session or when approaching a context limit, run `/wrap` to write
+- Before ending a session or when approaching a context limit, run `/rig-wrap` to write
   `.rig/memory/CONTEXT_SNAPSHOT.md`. Never delete it — always overwrite.
 - Next-session handoff prompts are display-only: print them in the response and
   point the next agent at `CONTEXT_SNAPSHOT.md` and the active task files instead
@@ -197,7 +197,7 @@ Read the context profile above silently. No summary unless asked.
 5. Wait for go-ahead
 
 ### Ending a session
-1. Run `/wrap` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name
+1. Run `/rig-wrap` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name
 2. Ask: "What's next?"
 
 ---
@@ -212,16 +212,16 @@ the user's explicit confirmation.
 | If the user implies… | Route to | Trigger signals |
 |---|---|---|
 | Something is broken or misbehaving | `/rig-debug` | "why is X broken", "this isn't working", "something's wrong with", "I'm getting an error" |
-| Understanding how existing code works | `/recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
+| Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
 | Frustration with The Rig's own workflow | `/rig-gaps` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
-| Building, fixing, or refactoring (multi-file) | `/task` | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
+| Building, fixing, or refactoring (multi-file) | `/rig-task` | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
 | Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
-| Post-merge housekeeping | `/post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |
-| Sprint or work planning | `/sprint` | "plan the sprint", "what should we tackle", "what's the priority", "let's scope the work" |
-| Wrapping up the session | `/wrap` | "that's it for today", "wrapping up", "save progress", "end of session" |
+| Post-merge housekeeping | `/rig-post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |
+| Sprint or work planning | `/rig-sprint` | "plan the sprint", "what should we tackle", "what's the priority", "let's scope the work" |
+| Wrapping up the session | `/rig-wrap` | "that's it for today", "wrapping up", "save progress", "end of session" |
 
 When you recognize a match, name the command and ask:
-> "This sounds like a `/recon` job — want me to run that?"
+> "This sounds like a `/rig-recon` job — want me to run that?"
 Do not invoke the command or handle the request yourself until the user
 explicitly confirms. A "yes", "go", or restatement of the intent is confirmation;
 silence or an ambiguous reply is not.

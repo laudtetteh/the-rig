@@ -13,9 +13,9 @@ setup() {
   chmod +x "$CASE_DIR/bin/rig" "$CASE_DIR/bin/rig-sprint"
   printf '{"hooks":{}}\n' > "$CASE_DIR/.claude/settings.json"
   printf 'issue-tracking: none\n' > "$CASE_DIR/CLAUDE.md"
-  printf 'issue-tracking: github\nissue-tracking: linear\nissue-tracking: trello\nissue-tracking: gus\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/task.md"
-  cp "$CASE_DIR/.claude/commands/task.md" "$CASE_DIR/.claude/commands/rig-ship.md"
-  printf 'hash .claude/commands/task.md\nhash .claude/commands/rig-ship.md\n' > "$CASE_DIR/.rig/memory/.rig-manifest"
+  printf 'issue-tracking: github\nissue-tracking: linear\nissue-tracking: trello\nissue-tracking: gus\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-task.md"
+  cp "$CASE_DIR/.claude/commands/rig-task.md" "$CASE_DIR/.claude/commands/rig-ship.md"
+  printf 'hash .claude/commands/rig-task.md\nhash .claude/commands/rig-ship.md\n' > "$CASE_DIR/.rig/memory/.rig-manifest"
   local launcher
   for launcher in "$CASE_DIR"/bin/*; do
     printf 'hash bin/%s\n' "${launcher##*/}" >> "$CASE_DIR/.rig/memory/.rig-manifest"
@@ -68,15 +68,15 @@ PY
 }
 
 @test "doctor refuses named pipes in every content-reading skill surface" {
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   mkdir -p "$CASE_DIR/.claude/skills/copied" "$CASE_DIR/.agents/skills/copied"
   printf 'source\n' > "$CASE_DIR/.claude/skills/copied/SKILL.md"
   printf 'mirror\n' > "$CASE_DIR/.agents/skills/copied/SKILL.md"
   local relative original
-  for relative in .agents/skills/task/SKILL.md \
-                  .agents/skills/task/references/command.md \
-                  .claude/commands/task.md \
+  for relative in .agents/skills/rig-task/SKILL.md \
+                  .agents/skills/rig-task/references/command.md \
+                  .claude/commands/rig-task.md \
                   .agents/skills/copied/SKILL.md \
                   .claude/skills/copied/SKILL.md \
                   .claude/settings.json; do
@@ -90,10 +90,10 @@ PY
 }
 
 @test "doctor parity repair returns a refusal instead of blocking on a named pipe" {
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
-  mv "$CASE_DIR/.agents/skills/task/SKILL.md" "$BATS_TEST_TMPDIR/original-wrapper"
-  mkfifo "$CASE_DIR/.agents/skills/task/SKILL.md"
+  mv "$CASE_DIR/.agents/skills/rig-task/SKILL.md" "$BATS_TEST_TMPDIR/original-wrapper"
+  mkfifo "$CASE_DIR/.agents/skills/rig-task/SKILL.md"
   run python3 - "$CASE_DIR" <<'PY'
 import json, os, signal, subprocess, sys
 project = sys.argv[1]
@@ -117,7 +117,7 @@ PY
 }
 
 @test "doctor refuses symlinked copied skill directories before reading outside content" {
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   mkdir -p "$BATS_TEST_TMPDIR/outside" "$CASE_DIR/.claude/skills" "$CASE_DIR/.agents/skills/copied"
   printf 'outside content\n' > "$BATS_TEST_TMPDIR/outside/SKILL.md"
@@ -149,7 +149,7 @@ PY
 }
 
 @test "doctor skips dependent tracker guidance when command sources are missing" {
-  rm "$CASE_DIR/.claude/commands/task.md" "$CASE_DIR/.claude/commands/rig-ship.md"
+  rm "$CASE_DIR/.claude/commands/rig-task.md" "$CASE_DIR/.claude/commands/rig-ship.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["claude_commands"]["state"]=="fail"; assert c["tracker_command_guidance"]["state"]=="skipped" and "task.md" in c["tracker_command_guidance"]["detail"]'
@@ -164,7 +164,7 @@ PY
 
 @test "doctor accepts a custom tracker and checks its commit references" {
   printf "issue-tracking: Jira # team\nissue-ref-pattern: '[A-Z]+-[0-9]+'\n" > "$CASE_DIR/CLAUDE.md"
-  printf 'issue-ref-pattern:\n' >> "$CASE_DIR/.claude/commands/task.md"
+  printf 'issue-ref-pattern:\n' >> "$CASE_DIR/.claude/commands/rig-task.md"
   printf 'issue-ref-pattern:\n' >> "$CASE_DIR/.claude/commands/rig-ship.md"
   git -C "$CASE_DIR" -c user.name=Test -c user.email=test@example.test -c core.hooksPath=/dev/null commit --allow-empty -qm 'feat: valid [APP-123]'
   run "$CASE_DIR/bin/rig" doctor --json
@@ -186,7 +186,7 @@ PY
 
 @test "legacy manifest requires Claude settings when target metadata is absent or malformed" {
   rm "$CASE_DIR/.claude/settings.json"
-  printf 'hash .claude/settings.json\nhash .claude/commands/task.md\nhash .claude/commands/rig-ship.md\n' > "$CASE_DIR/.rig/memory/.rig-manifest"
+  printf 'hash .claude/settings.json\nhash .claude/commands/rig-task.md\nhash .claude/commands/rig-ship.md\n' > "$CASE_DIR/.rig/memory/.rig-manifest"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["settings_json"]["state"]=="fail" and ".claude/settings.json" in c["settings_json"]["detail"]; assert c["claude_commands"]["state"]=="pass"'
@@ -210,7 +210,7 @@ PY
 @test "Codex target without either manifest keeps source parity but leaves inventory advisory" {
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   rm "$CASE_DIR/.rig/memory/.rig-manifest"
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   mkdir -p "$CASE_DIR/.codex"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
@@ -220,14 +220,14 @@ PY
   [ "$status" -eq 0 ]
   json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="advisory" and "inventory" in c["codex_skill_parity"]["detail"]'
 
-  printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "task" in c["codex_skill_parity"]["detail"]'
 }
 
 @test "absent target metadata and manifests leave extra Codex inventory unverified" {
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   rm "$CASE_DIR/.rig/memory/.rig-manifest"
   mkdir -p "$CASE_DIR/.agents/skills/rig-status/references"
@@ -238,7 +238,7 @@ PY
   [ "$status" -eq 0 ]
   json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="advisory" and "inventory" in c["codex_skill_parity"]["detail"]'
 
-  printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "task" in c["codex_skill_parity"]["detail"]'
@@ -277,7 +277,7 @@ PY
   cp "$CASE_DIR/.rig/memory/.rig-manifest" "$external/memory/.rig-manifest"
   printf '%s\n' "$external" > "$CASE_DIR/.rigpath"
   printf 'CLAUDE.md\nPROJECT_BRIEF.md\n.claude/\n.rigpath\n' > "$CASE_DIR/.git/info/exclude"
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
@@ -478,12 +478,12 @@ PY
   [ -f "$CASE_DIR/.claude/worktrees/child/.rigpath" ]
   [ -x "$CASE_DIR/.claude/worktrees/child/bin/rig" ]
   [ -f "$CASE_DIR/.claude/worktrees/child/.claude/settings.json" ]
-  [ -f "$CASE_DIR/.claude/worktrees/child/.claude/commands/task.md" ]
+  [ -f "$CASE_DIR/.claude/worktrees/child/.claude/commands/rig-task.md" ]
 }
 
 @test "Codex skill ambiguity is reported without guessing" {
   mkdir -p "$CASE_DIR/.agents/skills/task" "$CASE_DIR/.agents/skills/unrelated"
-  make_generated_skill task
+  make_generated_skill rig-task
   printf '%s\n' '---' > "$CASE_DIR/.agents/skills/unrelated/SKILL.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
@@ -492,21 +492,21 @@ PY
 
 @test "Codex skill parity compares generated content with provider invocation and base-branch transforms" {
   printf 'base-branch: main\nissue-tracking: none\n' > "$CASE_DIR/CLAUDE.md"
-  printf '# /task on [BASE_BRANCH]; use /rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/task.md"
+  printf '# /rig-task on [BASE_BRANCH]; use /rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-task.md"
   printf '# /rig-ship on [BASE_BRANCH]\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-ship.md"
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
-  printf '# $task on main; use $rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf '# $rig-task on main; use $rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   printf '# $rig-ship on main\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-ship/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_skill_parity"); assert c["state"]=="pass"'
 
-  printf '# $task on main; use $rig-gaps; keep $not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf '# $rig-task on main; use $rig-gaps; keep $not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_skill_parity"); assert c["state"]=="fail" and "task" in c["detail"]'
-  printf '# $task on main; use $rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf '# $rig-task on main; use $rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
 
   printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.claude/commands/rig-ship.md"
   run "$CASE_DIR/bin/rig" doctor --json
@@ -521,7 +521,7 @@ PY
 }
 
 @test "Codex parity accepts a copied Claude skill as an intentional extra" {
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   mkdir -p "$CASE_DIR/.claude/skills/custom" "$CASE_DIR/.agents/skills/custom" \
     "$CASE_DIR/.claude/skills/assets" "$CASE_DIR/.agents/skills/assets"
@@ -540,13 +540,13 @@ PY
 }
 
 @test "copied Claude skill names are not allowed slash-command rewrites" {
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   mkdir -p "$CASE_DIR/.claude/skills/foo" "$CASE_DIR/.agents/skills/foo"
   printf 'copied skill\n' > "$CASE_DIR/.claude/skills/foo/SKILL.md"
   cp "$CASE_DIR/.claude/skills/foo/SKILL.md" "$CASE_DIR/.agents/skills/foo/SKILL.md"
-  printf 'Use /foo\n' >> "$CASE_DIR/.claude/commands/task.md"
-  printf 'Use $foo\n' >> "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf 'Use /foo\n' >> "$CASE_DIR/.claude/commands/rig-task.md"
+  printf 'Use $foo\n' >> "$CASE_DIR/.agents/skills/rig-task/references/command.md"
 
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
@@ -554,10 +554,10 @@ PY
 }
 
 @test "Codex parity is advisory when a generator base branch is unknowable" {
-  printf '/task on [BASE_BRANCH]\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/task.md"
-  make_generated_skill task
+  printf '/rig-task on [BASE_BRANCH]\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-task.md"
+  make_generated_skill rig-task
   make_generated_skill rig-ship
-  printf '$task on main\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/task/references/command.md"
+  printf '$rig-task on main\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_skill_parity"); assert c["state"]=="advisory" and "base-branch" in c["detail"]'
@@ -569,7 +569,7 @@ PY
   cp "$CASE_DIR/.rig/memory/.rig-manifest" "$external/memory/.rig-manifest"
   printf '%s\n' "$external" > "$CASE_DIR/.rigpath"
   printf 'CLAUDE.md\nPROJECT_BRIEF.md\n.claude/\n.agents/\n.rigpath\n' > "$CASE_DIR/.git/info/exclude"
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
   printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.agents/skills/rig-ship/references/command.md"
   local before_source before_reference
@@ -631,7 +631,7 @@ PY
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
   printf '#!/usr/bin/env bash\n' > "$CASE_DIR/.codex/hooks/rig-adapter.sh"
   chmod +x "$CASE_DIR/.codex/hooks/rig-adapter.sh"
-  make_generated_skill task
+  make_generated_skill rig-task
   make_generated_skill rig-ship
 
   run env CODEX_THREAD_ID=doctor-thread "$CASE_DIR/bin/rig" session retrofit --agent codex --from-env --source resume --json
@@ -784,7 +784,7 @@ assert c["idempotence"]["state"] == "skipped" and "test_install_idempotence.bats
   "schema_version": 1,
   "entries": {
     "CLAUDE.md": {"sha256": "x", "owner": "user", "provider": "not-a-real-provider"},
-    ".claude/commands/task.md": {"sha256": "x", "owner": "rig", "base_revision": "1.0.0", "generator": "install.sh", "provider": "claude"}
+    ".claude/commands/rig-task.md": {"sha256": "x", "owner": "rig", "base_revision": "1.0.0", "generator": "install.sh", "provider": "claude"}
   }
 }
 EOF
@@ -800,7 +800,7 @@ EOF
   "schema_version": 1,
   "entries": {
     "CLAUDE.md": {"sha256": "x", "owner": "user"},
-    ".claude/commands/task.md": {"sha256": "45a050504d3a25441a1882ab4ffdfd0de8c4c6e91ef82910f29986acbb8cf423", "owner": "rig", "mode": "644"}
+    ".claude/commands/rig-task.md": {"sha256": "45a050504d3a25441a1882ab4ffdfd0de8c4c6e91ef82910f29986acbb8cf423", "owner": "rig", "mode": "644"}
   }
 }
 EOF
@@ -819,7 +819,7 @@ EOF
   "schema_version": 1,
   "entries": {
     "CLAUDE.md": {"sha256": "x", "owner": "user", "base_revision": "99.0.0", "generator": "install.sh", "provider": "claude"},
-    ".claude/commands/task.md": {"sha256": "x", "owner": "user", "base_revision": "1.0.0", "generator": "install.sh", "provider": "claude"}
+    ".claude/commands/rig-task.md": {"sha256": "x", "owner": "user", "base_revision": "1.0.0", "generator": "install.sh", "provider": "claude"}
   }
 }
 EOF
@@ -835,7 +835,7 @@ EOF
   "schema_version": 1,
   "entries": {
     "CLAUDE.md": {"sha256": "x", "owner": "user", "base_revision": "1.0.0", "generator": "install.sh", "provider": "claude"},
-    ".claude/commands/task.md": {"sha256": "45a050504d3a25441a1882ab4ffdfd0de8c4c6e91ef82910f29986acbb8cf423", "owner": "rig", "mode": "644", "base_revision": "0.9.0", "generator": "install.sh", "provider": "claude"}
+    ".claude/commands/rig-task.md": {"sha256": "45a050504d3a25441a1882ab4ffdfd0de8c4c6e91ef82910f29986acbb8cf423", "owner": "rig", "mode": "644", "base_revision": "0.9.0", "generator": "install.sh", "provider": "claude"}
   }
 }
 EOF
@@ -866,12 +866,12 @@ EOF
 
 @test "manifest mode/hash drift is detected for rig-owned entries only" {
   printf 'edited\n' > "$CASE_DIR/.claude/commands/rig-ship.md"
-  local good_hash; good_hash="$(python3 -c "import hashlib; print(hashlib.sha256(open('$CASE_DIR/.claude/commands/task.md','rb').read()).hexdigest())")"
+  local good_hash; good_hash="$(python3 -c "import hashlib; print(hashlib.sha256(open('$CASE_DIR/.claude/commands/rig-task.md','rb').read()).hexdigest())")"
   cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<EOF
 {
   "schema_version": 1,
   "entries": {
-    ".claude/commands/task.md": {"sha256": "$good_hash", "owner": "rig", "mode": "644"},
+    ".claude/commands/rig-task.md": {"sha256": "$good_hash", "owner": "rig", "mode": "644"},
     ".claude/commands/rig-ship.md": {"sha256": "0000000000000000000000000000000000000000000000000000000000000000", "owner": "rig", "mode": "644"},
     "CLAUDE.md": {"sha256": "irrelevant-because-user-owned", "owner": "user", "mode": "644"}
   }

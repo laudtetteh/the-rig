@@ -1,8 +1,8 @@
-# Command: /post-merge
+# Command: /rig-post-merge
 
 Trigger this command immediately after a PR is merged to main.
 
-`/post-merge` runs the housekeeping that keeps the system clean between sessions:
+`/rig-post-merge` runs the housekeeping that keeps the system clean between sessions:
 verifies the merge on the base branch, updates memory, moves the task file, and
 surfaces what's next.
 It takes about 5 minutes and prevents the drift that accumulates when post-merge
@@ -11,11 +11,11 @@ hygiene is skipped.
 **Always run this after a merge.** A `.husky/post-merge` git hook will remind you
 when you pull a merge commit.
 
-`/post-merge` is scoped to the repository whose PR was merged. If the same
+`/rig-post-merge` is scoped to the repository whose PR was merged. If the same
 conversation also contains work in another project, do not update that other
 project's Rig memory, task files, or session records here. For a combined
-handoff after a merge, run `/post-merge` for the merged project first, then run
-`/wrap` for the current project; each command owns only its own project state.
+handoff after a merge, run `/rig-post-merge` for the merged project first, then run
+`/rig-wrap` for the current project; each command owns only its own project state.
 
 If the session includes a batch of related merged PRs, process them as a
 batch ledger without weakening per-PR hygiene: verify each PR number, merge SHA,
@@ -35,7 +35,7 @@ Follows `.rig/processes/POST_MERGE_WORKFLOW.md`:
 6. Checks `.rig/memory/ERRORS.md` and `.rig/memory/RIG_GAPS.md` — prompts you to log anything unexpected or any workflow friction observed
 7. Makes a housekeeping commit if memory updates weren't included in the PR
 8. Acknowledges the exact processed merge SHA after housekeeping, independently of session naming
-9. **Suggests a session name** based on the merged PR via `/session-name` logic (see below)
+9. **Suggests a session name** based on the merged PR via `/rig-session-name` logic (see below)
 10. Surfaces the next priority and asks: **"What's next?"**
 
 ---
@@ -43,7 +43,7 @@ Follows `.rig/processes/POST_MERGE_WORKFLOW.md`:
 ## Usage
 
 ```
-/post-merge
+/rig-post-merge
 ```
 
 Run this immediately after you merge (or are told a PR merged). Claude will ask
@@ -107,8 +107,8 @@ and gitignored Rig memory can proceed without changing tracked project files.
 ## Post-merge report step
 
 **Run this after the git state check, before executing POST_MERGE_WORKFLOW steps.**
-This report-first requirement applies equally to Claude `/post-merge` and the
-generated Codex `$post-merge` skill. If no merge is applicable, print a
+This report-first requirement applies equally to Claude `/rig-post-merge` and the
+generated Codex `$rig-post-merge` skill. If no merge is applicable, print a
 structured skipped report with the reason and next action, then stop before
 writing memory.
 
@@ -155,20 +155,20 @@ Print a single structured report before executing POST_MERGE_WORKFLOW:
 (omit if this is the only work item)
 
 **ERRORS.md:** [N new entries: short-title-1 | no new entries]
-**Feature docs:** [⚠ overlap — run /refresh-feature-doc X | no overlaps]
+**Feature docs:** [⚠ overlap — run /rig-refresh-feature-doc X | no overlaps]
 **Task file:** [TASK_N_slug.md → moving to done/ | no active task found | task lifecycle omitted]
 
 **Session name:** [suggested: "type desc REF | type desc REF" | already set — appending: "..." | exact recovery pending | unresolved — no final session-file write performed | nothing meaningful shipped, skipped]
 **Final session name:** [confirmed final: "..." | suggested final: "..." awaiting confirmation | unresolved — reliable name could not be set | nothing meaningful shipped, skipped]
 ```
 
-If `/post-merge` is skipped, print instead:
+If `/rig-post-merge` is skipped, print instead:
 
 ```
 ## Post-merge report — skipped — [date]
 
 **Reason:** [no merged PR | expected SHA not on origin/[BASE_BRANCH] | tracked Rig housekeeping needs a clean base checkout | other concrete reason]
-**Next action:** [merge a PR first | use a clean base checkout without changing this worktree | run /wrap only | other concrete action]
+**Next action:** [merge a PR first | use a clean base checkout without changing this worktree | run /rig-wrap only | other concrete action]
 ```
 
 If the collection phase finds no applicable merged PR, print the skipped report
@@ -305,8 +305,8 @@ that are covered by an existing feature doc.
 5. If any feature docs have matching entry points, say:
    > "⚠ The following feature docs may be stale after this merge:
    > - `[feature-name]` (`$DOCS_DIR/<slug>.md`) — entry points overlap with changed files
-   > Run `/refresh-feature-doc <name>` to re-verify."
-   Do not block the rest of /post-merge — this is advisory only.
+   > Run `/rig-refresh-feature-doc <name>` to re-verify."
+   Do not block the rest of /rig-post-merge — this is advisory only.
 6. If no overlap: skip silently.
 
 ---
@@ -370,7 +370,7 @@ fi
 ## Session naming step
 
 After the housekeeping commit (Step 6) and exact acknowledgement (Step 7),
-derive a session name suggestion using the same logic as `/session-name`.
+derive a session name suggestion using the same logic as `/rig-session-name`.
 The merged PR number is always known here, which
 makes this the most reliable naming signal in the system. Do **not** apply it
 automatically — present it for the user to confirm or tweak.
@@ -438,7 +438,7 @@ trackers whose IDs are not ordered:
 
 A merged pull request may still be named as `PR 12` under any tracker.
 
-Use the **tiered format** from `/session-name`:
+Use the **tiered format** from `/rig-session-name`:
 
 - **≤5 units:** `type short-desc REF | type short-desc REF | ...`
 - **6–15 units:** `type(area, area) | type(area) x3 | type x2`
@@ -486,7 +486,7 @@ if not (acknowledged or no_obligation):
   --post-merge-ack-sha="$POST_MERGE_ACK_SHA" "$CONFIRMED_NAME"
 ```
 
-If this is a continuation after `/wrap`, name only the post-merge work in this
+If this is a continuation after `/rig-wrap`, name only the post-merge work in this
 active record. Preserve the completed parent record and its final name.
 
 **Do NOT write Session name to CONTEXT_SNAPSHOT.md.** Session names live in session files.
@@ -503,10 +503,10 @@ session-name confirmation. The workflow lock was released before both actions.
 The `.post-merge-pending` flag is written by `.husky/post-merge` after every merge
 with the triggering merge SHA and timestamp, then detected by freshness hooks.
 Saying “skip for current task” leaves the reminder and its merge metadata intact;
-the exact-session acknowledgement confirms `/post-merge` ran successfully for
+the exact-session acknowledgement confirms `/rig-post-merge` ran successfully for
 that verified merge SHA. A mismatch leaves the newer reminder intact. The
 owner-recorded workflow lock is released to unblock any
-concurrent `/wrap` or `/post-merge` waiting to run.
+concurrent `/rig-wrap` or `/rig-post-merge` waiting to run.
 
 ---
 
@@ -516,7 +516,7 @@ concurrent `/wrap` or `/post-merge` waiting to run.
   session. A stale or missing snapshot means the next session loads PROGRESS.md in
   full instead, which is slower and less precise.
 - If an installed `$RIG_DIR/tasks/active/` directory has no task files when
-  `/post-merge` runs, note it and skip the move. An omitted task component is
+  `/rig-post-merge` runs, note it and skip the move. An omitted task component is
   reported separately; a missing installed directory is an inventory error.
 - **Housekeeping commit convention** is controlled by `## Git workflow convention` in
   the project `CLAUDE.md`. Default is `direct-push` (no branch, no PR). Change to

@@ -1,4 +1,4 @@
-# Command: /doc-feature
+# Command: /rig-doc-feature
 
 Research a named feature end-to-end and produce a structured feature doc in
 `docs/features/`.
@@ -13,7 +13,7 @@ agent/Rig/browser/MCP note, or durable project record, put it under the
 appropriate docs category instead and update `docs/INDEX.md`; do not file it
 under `docs/features/`.
 
-> **Tip:** If you haven't already, run `/recon <feature>` first. It sweeps PR
+> **Tip:** If you haven't already, run `/rig-recon <feature>` first. It sweeps PR
 > history and commit messages so you understand how the feature evolved before
 > you document its current state.
 
@@ -22,15 +22,15 @@ under `docs/features/`.
 ## Usage
 
 ```
-/doc-feature <feature name or description>
+/rig-doc-feature <feature name or description>
 ```
 
 Examples:
 ```
-/doc-feature upcoming grants feed
-/doc-feature user authentication flow
-/doc-feature PDF export pipeline
-/doc-feature Stripe webhook handler
+/rig-doc-feature upcoming grants feed
+/rig-doc-feature user authentication flow
+/rig-doc-feature PDF export pipeline
+/rig-doc-feature Stripe webhook handler
 ```
 
 If no argument is given, ask: **"Which feature should I document?"**
@@ -64,7 +64,7 @@ Check `$DOCS_DIR` for `<slug>.md`.
 
 - **If it exists:** stop and say:
   > "A doc for this feature already exists at `$DOCS_DIR/<slug>.md`.
-  > Run `/refresh-feature-doc` to update it instead."
+  > Run `/rig-refresh-feature-doc` to update it instead."
 - **If it doesn't exist:** proceed to Step 3.
 
 Also check `$RIG_DIR/memory/ERRORS.md` for any gotchas logged about this feature

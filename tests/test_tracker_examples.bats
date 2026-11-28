@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Tracker-aware ticket examples (#615): session-naming guidance in /wrap,
-# /session-name and /post-merge reads issue-tracking at run time, so a
+# Tracker-aware ticket examples (#615): session-naming guidance in /rig-wrap,
+# /rig-session-name and /rig-post-merge reads issue-tracking at run time, so a
 # Linear (or other tracker) project needs no edit to Rig-owned commands.
 
 setup() {
@@ -50,13 +50,13 @@ PY
   [ "$status" -eq 0 ]
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   grep -q '^issue-tracking: linear$' "$project/CLAUDE.md"
-  for file in .claude/commands/session-name.md .claude/commands/wrap.md .claude/commands/post-merge.md \
-    .agents/skills/session-name/references/command.md .agents/skills/wrap/references/command.md \
-    .agents/skills/post-merge/references/command.md; do
+  for file in .claude/commands/rig-session-name.md .claude/commands/rig-wrap.md .claude/commands/rig-post-merge.md \
+    .agents/skills/rig-session-name/references/command.md .agents/skills/rig-wrap/references/command.md \
+    .agents/skills/rig-post-merge/references/command.md; do
     grep -Fq 'ENG-184' "$project/$file" || { echo "no Linear example in $file" >&3; return 1; }
   done
   # The tracker lookup the commands tell the agent to run must report linear.
-  python3 - "$project/.claude/commands/session-name.md" > "$BATS_TEST_TMPDIR/lookup.sh" <<'PY'
+  python3 - "$project/.claude/commands/rig-session-name.md" > "$BATS_TEST_TMPDIR/lookup.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 section = text.split("#### Ticket references", 1)[1]

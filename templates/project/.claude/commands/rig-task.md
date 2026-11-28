@@ -1,4 +1,4 @@
-# Command: /task
+# Command: /rig-task
 
 > **Work-mode adapter:** Follow `.rig/processes/WORK_MODES.md` as the canonical
 > lifecycle and state contract. This command supplies task-mode intake only;

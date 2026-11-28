@@ -11,7 +11,7 @@
 #
 # Session handoff suggestion: when a session has been active longer than the
 # documented threshold, suggest /handoff-checklist once. This is a consent
-# gate only; the hook never runs /wrap, /post-merge, or any checklist step.
+# gate only; the hook never runs /rig-wrap, /rig-post-merge, or any checklist step.
 #
 # Branch drift: when the exact session named by the payload's session_id was
 # bound on a different branch than the checkout's current HEAD, warn once per

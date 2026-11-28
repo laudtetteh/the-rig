@@ -41,12 +41,12 @@ Also read `issue-creator:` (default: `user`).
 tracker-specific field; for GitHub projects this is `**GitHub issue**: [ref]`.
 Apply these rules:
 - If the field is empty, `N/A`, `TBD`, or absent: **stop. Do not proceed to Step 1.**
-  Either run `/task` to create a proper intake, or add the ticket reference manually.
+  Either run `/rig-task` to create a proper intake, or add the ticket reference manually.
 - Run `python3 bin/rig-tracker-config.py validate-ref CLAUDE.md "REF"`
   with the field's reference replacing `REF`. Proceed only on exit 0.
   For a multi-issue field, validate every reference separately.
 
-This check applies whether the task was opened via `/task`, picked from the backlog,
+This check applies whether the task was opened via `/rig-task`, picked from the backlog,
 or resumed from `.rig/tasks/active/`.
 
 The ticket reference belongs in:
@@ -207,7 +207,7 @@ In this order:
    - Compare `## Approach` with what was actually implemented
    - If scope changed, approach deviated, or unexpected files were touched — note it
    - Do NOT rewrite `## Approach` (it's the historical plan); record deviations
-     in the active task's pre-merge checkpoint for `/post-merge` to carry into
+     in the active task's pre-merge checkpoint for `/rig-post-merge` to carry into
      final `## Done notes` after the PR merges
 
 2. **Update the active task file** with a pre-merge checkpoint. Leave its status
@@ -216,7 +216,7 @@ In this order:
    - Any deviations from the plan and why
    - Actual files touched and follow-ups opened
 
-   After the PR merges, `/post-merge` owns the final `**Status**: done`, the
+   After the PR merges, `/rig-post-merge` owns the final `**Status**: done`, the
    active-to-done move, and substantive `## Done notes`, including:
      - **What was built:** actual implementation, specific files and behaviours
      - **Deviations from plan:** where scope or approach changed and why
@@ -225,10 +225,10 @@ In this order:
      - **Updated date:** set `**Updated**` to the merge closeout date
 
 3. Keep the task in `.rig/tasks/active/` while `/rig-ship` opens the PR. Do not
-   move it to done before merge; `/post-merge` performs that move once.
+   move it to done before merge; `/rig-post-merge` performs that move once.
 
 4. Record an implementation checkpoint in `.rig/memory/PROGRESS.md`; the
-   completion entry is recorded by `/post-merge` after merge.
+   completion entry is recorded by `/rig-post-merge` after merge.
 
 5. Log any new pitfalls or surprises in `.rig/memory/ERRORS.md`
 
@@ -245,5 +245,5 @@ In this order:
 9. Follow `SHIP_WORKFLOW.md` to open the PR
 
 > **Staging note:** Keep the active task file uncommitted while the PR is open.
-> `/post-merge` stages the final done path only after the merge, when it is
+> `/rig-post-merge` stages the final done path only after the merge, when it is
 > stageable in this repository.

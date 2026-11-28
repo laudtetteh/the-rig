@@ -1,14 +1,14 @@
-# Command: /recon
+# Command: /rig-recon
 
 Research how a feature, pattern, or system was built — and how it has evolved.
 
-`/recon` sweeps three sources in one pass: merged PR history, commit messages, and
+`/rig-recon` sweeps three sources in one pass: merged PR history, commit messages, and
 the live codebase. It synthesizes a timeline of decisions and the current state of
 the code. Run it before starting work on anything non-trivial so you know what
 you're walking into.
 
-> **Tip:** `/recon` is a natural precursor to `/doc-feature`. Use `/recon` to
-> understand what exists and how it got there, then `/doc-feature` to produce the
+> **Tip:** `/rig-recon` is a natural precursor to `/rig-doc-feature`. Use `/rig-recon` to
+> understand what exists and how it got there, then `/rig-doc-feature` to produce the
 > canonical reference doc.
 
 ---
@@ -16,17 +16,17 @@ you're walking into.
 ## Usage
 
 ```
-/recon <keyword or topic>
-/recon <keyword or topic> --depth shallow
-/recon <keyword or topic> --depth full
+/rig-recon <keyword or topic>
+/rig-recon <keyword or topic> --depth shallow
+/rig-recon <keyword or topic> --depth full
 ```
 
 Examples:
 ```
-/recon auth
-/recon stripe webhooks --depth full
-/recon PDF export
-/recon PROGRESS.md --depth shallow
+/rig-recon auth
+/rig-recon stripe webhooks --depth full
+/rig-recon PDF export
+/rig-recon PROGRESS.md --depth shallow
 ```
 
 If no argument is given, ask: **"What topic or feature should I research?"**
@@ -169,9 +169,9 @@ inconsistent, undocumented, or potentially stale.
 
 Based on the synthesis, suggest one of:
 
-- **`/doc-feature <topic>`** — if no feature doc exists yet and the feature is
+- **`/rig-doc-feature <topic>`** — if no feature doc exists yet and the feature is
   complex enough to warrant one
-- **`/task`** — if the research surfaced a clear piece of work
+- **`/rig-task`** — if the research surfaced a clear piece of work
 - **Nothing** — if the research was purely informational and no action is needed
 
 State the suggestion explicitly. Don't act on it — let the user decide.
@@ -180,7 +180,7 @@ State the suggestion explicitly. Don't act on it — let the user decide.
 
 ## Notes
 
-- `/recon` is read-only. It never writes to any file, creates commits, or opens issues.
+- `/rig-recon` is read-only. It never writes to any file, creates commits, or opens issues.
 - If the keyword is very broad (e.g. "auth", "user"), warn the user and ask if they
   want to narrow it before proceeding.
 - If the repo has no merged PRs yet (fresh project), skip Step 1 and note it.

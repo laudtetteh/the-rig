@@ -96,7 +96,7 @@ is_rig_owned_stub() {
     .claude/commands/*|\
     .claude/agents/*|\
     .agents/skills/*|\
-    .codex/skills/sprint/SKILL.md|\
+    .codex/skills/rig-sprint/SKILL.md|\
     .codex/hooks.json|\
     .codex/hooks/*|\
     .rig/processes/*|\
@@ -122,7 +122,7 @@ is_rig_owned_stub() {
   is_rig_owned "bin/rig-sprint"
   is_rig_owned "bin/rig-tab-title-watch"
   is_rig_owned "bin/rig-config"
-  is_rig_owned ".codex/skills/sprint/SKILL.md"
+  is_rig_owned ".codex/skills/rig-sprint/SKILL.md"
 }
 
 @test "is_rig_owned: hook script is Rig-owned" {
@@ -889,12 +889,12 @@ _status_backlog_count() {
   [ "$result" = "0" ]
 }
 
-# ── Command behavior: /wrap concurrent session guard ──────────────────────────
-# /wrap checks for .wrap-in-progress before doing anything, then creates it.
+# ── Command behavior: /rig-wrap concurrent session guard ──────────────────────────
+# /rig-wrap checks for .wrap-in-progress before doing anything, then creates it.
 # We test the acquire/release cycle in isolation.
 
 _wrap_acquire_lock() {
-  # Mirrors the concurrent session guard in /wrap and /post-merge.
+  # Mirrors the concurrent session guard in /rig-wrap and /rig-post-merge.
   # Returns 0 (lock acquired + sentinel created) or 1 (active lock present).
   local wrap_lock="$1"
   if [[ -f "$wrap_lock" ]]; then
@@ -911,7 +911,7 @@ _wrap_acquire_lock() {
 }
 
 _wrap_release_lock() {
-  # Mirrors the cleanup at the end of /wrap (step 11).
+  # Mirrors the cleanup at the end of /rig-wrap (step 11).
   local wrap_lock="$1"
   rm -f "$wrap_lock"
 }

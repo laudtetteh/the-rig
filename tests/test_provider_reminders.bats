@@ -45,31 +45,31 @@ prompt_context() {
   CONTEXT=$(OUTPUT="$output" python3 -c 'import json,os; print(json.loads(os.environ["OUTPUT"])["additionalContext"])')
 }
 
-@test "Claude reminders name /post-merge and /wrap" {
+@test "Claude reminders name /rig-post-merge and /rig-wrap" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   touch "$RIG_DIR/memory/.wrap-needed"
   prompt_context
-  [[ "$CONTEXT" == *"since /post-merge was last run"* ]] || return 1
-  [[ "$CONTEXT" == *"Run /post-merge now"* ]] || return 1
-  [[ "$CONTEXT" == *"without running /wrap."* ]] || return 1
-  [[ "$CONTEXT" != *'$post-merge'* ]] || return 1
+  [[ "$CONTEXT" == *"since /rig-post-merge was last run"* ]] || return 1
+  [[ "$CONTEXT" == *"Run /rig-post-merge now"* ]] || return 1
+  [[ "$CONTEXT" == *"without running /rig-wrap."* ]] || return 1
+  [[ "$CONTEXT" != *'$rig-post-merge'* ]] || return 1
 }
 
-@test "Codex reminders name \$post-merge and \$wrap and never a slash command" {
+@test "Codex reminders name \$rig-post-merge and \$rig-wrap and never a slash command" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   touch "$RIG_DIR/memory/.wrap-needed"
   prompt_context codex
-  [[ "$CONTEXT" == *'since $post-merge was last run'* ]] || return 1
-  [[ "$CONTEXT" == *'Run $post-merge now'* ]] || return 1
-  [[ "$CONTEXT" == *'Run $wrap now'* ]] || return 1
-  [[ "$CONTEXT" != *"/post-merge"* && "$CONTEXT" != *"/wrap"* ]] || return 1
+  [[ "$CONTEXT" == *'since $rig-post-merge was last run'* ]] || return 1
+  [[ "$CONTEXT" == *'Run $rig-post-merge now'* ]] || return 1
+  [[ "$CONTEXT" == *'Run $rig-wrap now'* ]] || return 1
+  [[ "$CONTEXT" != *"/rig-post-merge"* && "$CONTEXT" != *"/rig-wrap"* ]] || return 1
 }
 
 @test "an unknown provider gets a neutral workflow name" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   prompt_context other-agent
   [[ "$CONTEXT" == *"Run the post-merge workflow now"* ]] || return 1
-  [[ "$CONTEXT" != *"/post-merge"* && "$CONTEXT" != *'$post-merge'* ]] || return 1
+  [[ "$CONTEXT" != *"/rig-post-merge"* && "$CONTEXT" != *'$rig-post-merge'* ]] || return 1
 }
 
 @test "a PR merge shows short SHA, PR number and title, and merge age" {
@@ -118,13 +118,13 @@ prompt_context() {
   [ "$(extract "$hooks/prompt-submit.sh")" = "$(extract "$hooks/session-start.sh")" ]
 }
 
-@test "the installed Codex adapter relays the \$post-merge reminder on UserPromptSubmit" {
+@test "the installed Codex adapter relays the \$rig-post-merge reminder on UserPromptSubmit" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   run bash -c 'cd "$1" && printf "%s" "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"hi\"}" | bash .codex/hooks/rig-adapter.sh' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   context=$(OUTPUT="$output" python3 -c 'import json,os; print(json.loads(os.environ["OUTPUT"])["hookSpecificOutput"]["additionalContext"])')
-  [[ "$context" == *'Run $post-merge now'* ]] || return 1
-  [[ "$context" != *"/post-merge"* ]] || return 1
+  [[ "$context" == *'Run $rig-post-merge now'* ]] || return 1
+  [[ "$context" != *"/rig-post-merge"* ]] || return 1
 }
 
 @test "Codex never sees or consumes the Claude-only permission nudge" {
@@ -171,8 +171,8 @@ prompt_context() {
   cp "$BATS_TEST_DIRNAME/../templates/project/.husky/post-merge" "$CASE_DIR/.husky/post-merge"
   run bash -c 'cd "$1" && sh .husky/post-merge 0' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"/post-merge in Claude Code"* ]] || return 1
-  [[ "$output" == *'$post-merge in Codex'* ]] || return 1
+  [[ "$output" == *"/rig-post-merge in Claude Code"* ]] || return 1
+  [[ "$output" == *'$rig-post-merge in Codex'* ]] || return 1
   [[ "$output" != *"Open Claude Code"* ]] || return 1
   if grep -Eq 'To silence .*--no-verify' "$CASE_DIR/.husky/post-merge"; then return 1; fi
   [ -f "$RIG_DIR/memory/.post-merge-pending" ]

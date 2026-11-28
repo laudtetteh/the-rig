@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 #
-# Focused contract tests for the /wrap DECISIONS.md write path.
+# Focused contract tests for the /rig-wrap DECISIONS.md write path.
 # Run with: bats tests/test_decisions_write_path.bats
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-WRAP_COMMAND="$REPO_ROOT/templates/project/.claude/commands/wrap.md"
+WRAP_COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
 
 @test "wrap: collects and reports DECISIONS.md additions" {
   grep -q 'DECISIONS.md additions' "$WRAP_COMMAND"

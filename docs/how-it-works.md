@@ -165,7 +165,7 @@ Agent is oriented. Hooks are live. Ready to work.
      │       (lightweight; idempotent — safe to run after every response)
      │
      ▼
-Claude /wrap or Codex $wrap — run manually before closing
+Claude /rig-wrap or Codex $rig-wrap — run manually before closing
      │  Refreshes the shared snapshot header and this session's task handoffs
      │  while preserving other active sessions' handoffs
      │  Expands PROGRESS.md stubs; trims if > 20 entries
@@ -208,7 +208,7 @@ that marker. Upgrade that hook to the generation-writing version.
 Seven files, seven purposes:
 
 ### .rig/memory/CONTEXT_SNAPSHOT.md
-- **The primary orientation file** — written at session end via `/wrap`
+- **The primary orientation file** — written at session end via `/rig-wrap`
 - **Gitignored** — lives on disk only, never committed
 - Contains: project state, open PRs, backlog priority, key decisions, known footguns, environment notes
 - When it exists, the agent reads *only this* at session start. PROGRESS.md is skipped.
@@ -219,13 +219,13 @@ Seven files, seven purposes:
 - Auto-stubbed by Git's `post-commit` hook after a guarded agent commit; PostToolUse uses a matching Git result as a fallback when that hook does not log
 - `stop.sh` appends session-end markers for housekeeping, UUID-tagged when the anchor is available. Naming never uses legacy marker ranges, snapshots, unrelated session files, or project history; current conversation context is authoritative and only the resolved current session's UUID-tagged entries may cross-check it.
 - Most recent entry at the top
-- **Trim convention:** capped at 20 entries. `/wrap` moves older entries to `.rig/memory/PROGRESS_archive.md` (gitignored, disk-only) when the cap is exceeded. Keeps session startup cost low indefinitely.
+- **Trim convention:** capped at 20 entries. `/rig-wrap` moves older entries to `.rig/memory/PROGRESS_archive.md` (gitignored, disk-only) when the cap is exceeded. Keeps session startup cost low indefinitely.
 
 ### .rig/memory/ERRORS.md
 - Pitfall log — every non-obvious bug logged with structured format
 - Format: Symptom → Root cause → Fix → Watch for
 - The most valuable file in the system — it's institutional memory
-- **Trim convention:** capped at 30 entries. `/wrap` moves older entries to `.rig/memory/ERRORS_archive.md` (gitignored, disk-only) when the cap is exceeded. Same pattern as PROGRESS.md.
+- **Trim convention:** capped at 30 entries. `/rig-wrap` moves older entries to `.rig/memory/ERRORS_archive.md` (gitignored, disk-only) when the cap is exceeded. Same pattern as PROGRESS.md.
 
 ### .rig/memory/DECISIONS.md
 - Structured log of significant architectural, product, and process decisions
@@ -245,7 +245,7 @@ Seven files, seven purposes:
 ### .rig/memory/RIG_GAPS.md
 - Self-improvement feedback log — committed to every project repo
 - Captures workflow friction, bugs, missing features, and improvement ideas observed during real use
-- Appended automatically by `/wrap` (step 5) when the agent notices Rig-related friction
+- Appended automatically by `/rig-wrap` (step 5) when the agent notices Rig-related friction
 - Submitted to The Rig dev session via `/rig-gaps` command; entries marked `[submitted]` after delivery
 - Accumulates across sessions and machines — the mechanism by which real-world use improves The Rig
 
@@ -281,7 +281,7 @@ post-merge housekeeping, and Rig gaps triage. Examples:
 
 ### NEW_TASK_WORKFLOW
 ```
-Step 0: Configured tracker reference first (GitHub by default; skip for `none`) — /task enforces this at intake
+Step 0: Configured tracker reference first (GitHub by default; skip for `none`) — /rig-task enforces this at intake
 Step 1: Confirm working directory (main repo root, never a worktree path)
 Step 2: Orient (read SNAPSHOT → PROGRESS if needed → ERRORS → task file)
 Step 3: Confirm understanding — restate goal, files, risks. Wait for approval.
@@ -361,12 +361,12 @@ normal writer or a reviewed manual edit to change it.
 | Wrap completed | Record moves to `sessions/done/` with `lifecycle.state: complete` | Its final name stays with that work segment. |
 | Later work in the same native thread | A new active record with `lineage.kind: continuation` and `parent_anchor` | The parent name is not copied. New work can be named and wrapped independently. |
 
-Invoke Claude `/wrap --checkpoint` or Codex `$wrap --checkpoint` explicitly to
+Invoke Claude `/rig-wrap --checkpoint` or Codex `$rig-wrap --checkpoint` explicitly to
 save a mid-session handoff. It requires an exact active Rig record, reports
 dirty files and memory changes before writing, then updates project memory and
 the session's owned snapshot sections under the workflow lock. It leaves the
 record, name, lineage and wrap/post-merge obligations untouched. Repeated
-checkpoints preserve other sessions' handoffs. A later plain `/wrap` runs the
+checkpoints preserve other sessions' handoffs. A later plain `/rig-wrap` runs the
 normal finalization gates. A real provider SessionEnd can still end the record;
 a subsequent native resume may create a continuation anchor.
 
@@ -711,14 +711,14 @@ task lifecycle was installed, intentionally omitted, or cannot be classified.
 It also errors when an installed task component has a missing task directory.
 The wrap, ship, and post-merge workflows resolve `$RIG_DIR` through `.rigpath`
 for external and stealth installs before reading or moving task files. With tasks
-omitted and shared memory installed, `/wrap` and `/post-merge` still update
+omitted and shared memory installed, `/rig-wrap` and `/rig-post-merge` still update
 shared memory; `/rig-ship` reports that
 task lifecycle is unavailable.
 
 ```
-$RIG_DIR/tasks/backlog/TASK_name.md    ← created by /task or /kickoff
+$RIG_DIR/tasks/backlog/TASK_name.md    ← created by /rig-task or /rig-kickoff
         │
-        │  (user starts work via /rig-run or /task)
+        │  (user starts work via /rig-run or /rig-task)
         ▼
 $RIG_DIR/tasks/active/TASK_name.md     ← Status: active
         │                             ## Operating mode set (autonomy/check-ins/risk)
@@ -765,7 +765,7 @@ These are read only when a command is invoked or a workflow is followed:
 | File | Size | When |
 |---|---|---|
 | `rig-ship.md` | ~10 KB | `/rig-ship` command |
-| `wrap.md` | ~11 KB | `/wrap` command |
+| `wrap.md` | ~11 KB | `/rig-wrap` command |
 | `SHIP_WORKFLOW.md` | ~10 KB | When `/rig-ship` directs agent to follow it |
 | `NEW_TASK_WORKFLOW.md` | ~6 KB | When starting a new task |
 | Active task file | ~1–3 KB | One per active task |
@@ -778,7 +778,7 @@ The most important token-management mechanism. When `CONTEXT_SNAPSHOT.md` exists
 and is current, the agent is instructed to stop reading context — it skips PROGRESS.md,
 ERRORS.md, and deeper history entirely. This keeps repeat sessions cheap.
 
-The Claude `/wrap` command or Codex `$wrap` skill writes the snapshot at session end. **Running the wrap adapter before
+The Claude `/rig-wrap` command or Codex `$rig-wrap` skill writes the snapshot at session end. **Running the wrap adapter before
 ending a session is the single most effective way to keep future sessions lean.**
 
 ### Trim limits
@@ -793,8 +793,8 @@ Archive files are gitignored (history preserved locally, not loaded at session s
 A full `PROGRESS.md` at the 20-entry limit is ~4,000–6,000 tokens. A full `ERRORS.md`
 at 30 entries is ~3,000–5,000 tokens. Both are well within budget even when stacked.
 
-**Important:** the trim only runs when `/wrap` is invoked — it is not automatic.
-Projects that skip `/wrap` regularly will see these files grow without bound.
+**Important:** the trim only runs when `/rig-wrap` is invoked — it is not automatic.
+Projects that skip `/rig-wrap` regularly will see these files grow without bound.
 
 ### What actually drives context growth
 
@@ -819,14 +819,14 @@ skills covering the full development lifecycle:
 ### Project bootstrap
 | Command | Triggers | Key behaviour |
 |---|---|---|
-| `/kickoff` | `NEW_TASK_WORKFLOW` | Reads `PROJECT_BRIEF.md`, confirms understanding, scaffolds `CLAUDE.md` and a task backlog, then links items for the configured `issue-tracking:` mode. GitHub issues are created only with `issue-creator: agent` and separate approval for each exact write; `none` needs no tracker items. Run once at project creation. |
+| `/rig-kickoff` | `NEW_TASK_WORKFLOW` | Reads `PROJECT_BRIEF.md`, confirms understanding, scaffolds `CLAUDE.md` and a task backlog, then links items for the configured `issue-tracking:` mode. GitHub issues are created only with `issue-creator: agent` and separate approval for each exact write; `none` needs no tracker items. Run once at project creation. |
 
 ### Daily work
 | Command | Triggers | Key behaviour |
 |---|---|---|
-| `/task` | `NEW_TASK_WORKFLOW` | Three-part intake wizard: goal → autonomy/check-ins/risk/testing configuration → confirmation. Persists operating mode and test requirement in task file. |
+| `/rig-task` | `NEW_TASK_WORKFLOW` | Three-part intake wizard: goal → autonomy/check-ins/risk/testing configuration → confirmation. Persists operating mode and test requirement in task file. |
 | `/rig-run` | Task execution loop | Executes the active task respecting its stored operating mode. If `## Operating mode` is absent from the task file, surfaces an inline wizard to configure it before proceeding. Chains automatically at High autonomy. |
-| `/sprint` | Conflict-aware planner | Audits tracker evidence when available, previews conflict/dependency waves through `rig sprint ... --json`, requires a Dependency Surface Audit before launch, and resumes only from an explicit sprint ID. |
+| `/rig-sprint` | Conflict-aware planner | Audits tracker evidence when available, previews conflict/dependency waves through `rig sprint ... --json`, requires a Dependency Surface Audit before launch, and resumes only from an explicit sprint ID. |
 
 ### Ship and debug
 | Command | Triggers | Key behaviour |
@@ -837,10 +837,10 @@ skills covering the full development lifecycle:
 ### Release
 | Command | Triggers | Key behaviour |
 |---|---|---|
-| `/pre-release-review` | Full review sweep | Covers regressions, test coverage, security, docs accuracy, maintainability, edge cases, and version bump readiness. Outputs a scored Markdown report with a SHIP / HOLD / SHIP WITH FIXES recommendation. |
+| `/rig-pre-release-review` | Full review sweep | Covers regressions, test coverage, security, docs accuracy, maintainability, edge cases, and version bump readiness. Outputs a scored Markdown report with a SHIP / HOLD / SHIP WITH FIXES recommendation. |
 | `/rig-review` | Rig review workflow | Reviews the current diff for bugs, regressions, risks, and missing tests before summary. |
 | `/rig-review-comments` | Review-comment assessment | Collects PR review comments (inline threads, review summaries, conversation) and pasted comments, verifies each claim at the PR's pinned head SHA, and sorts it into Blockers, Nits or Pushbacks with evidence or a named pushback reason. Read-only until the user approves each reply, thread resolution, PR edit or follow-up ticket. |
-| `/connector-preflight` | Connector verification | Checks MCP/app connector readiness before workflows rely on external tool access. |
+| `/rig-connector-preflight` | Connector verification | Checks MCP/app connector readiness before workflows rely on external tool access. |
 | `/rig-next` / `$rig-next` | Session status | Read-only current-session work, open decisions, exact-head PR checks, repository next actions, and one recommendation. |
 | `/rig-audit` / `$rig-audit` | Accuracy audit | Audits current-session work by default or the full Rig surface with `--full`; reproduces technical claims and reports verified local fixes. |
 | `/rig-handoff` / `$rig-handoff` | Close-out and handoff | Resolves unfinished items under tracker approval gates, asks before post-merge/wrap writes, and displays a concise handoff prompt in chat. |
@@ -848,26 +848,26 @@ skills covering the full development lifecycle:
 ### Feature knowledge
 | Command | Triggers | Key behaviour |
 |---|---|---|
-| `/feature-context` | Context loader | Loads an existing feature doc from `docs/features/` into context before starting work — avoids stale assumptions about a documented feature's internals |
-| `/recon` | Keyword research | Checks internal docs first (`DECISIONS.md`, `ERRORS.md`, `PROGRESS.md`) before reading code. If nothing found internally, sweeps merged PR history, commit messages, and live codebase for a keyword. Synthesizes an evolution timeline + current state. |
-| `/doc-feature` | Research + write | Checks for an existing doc first, then traces a named feature end-to-end and produces a structured doc in `docs/features/`. Guards against duplicates; updates the README index. |
-| `/refresh-feature-doc` | Re-verify + update | Re-reads every claim in an existing feature doc against current code; corrects stale paths/line numbers; logs bugs found to `ERRORS.md`. Run after any PR that touches a documented feature. |
+| `/rig-feature-context` | Context loader | Loads an existing feature doc from `docs/features/` into context before starting work — avoids stale assumptions about a documented feature's internals |
+| `/rig-recon` | Keyword research | Checks internal docs first (`DECISIONS.md`, `ERRORS.md`, `PROGRESS.md`) before reading code. If nothing found internally, sweeps merged PR history, commit messages, and live codebase for a keyword. Synthesizes an evolution timeline + current state. |
+| `/rig-doc-feature` | Research + write | Checks for an existing doc first, then traces a named feature end-to-end and produces a structured doc in `docs/features/`. Guards against duplicates; updates the README index. |
+| `/rig-refresh-feature-doc` | Re-verify + update | Re-reads every claim in an existing feature doc against current code; corrects stale paths/line numbers; logs bugs found to `ERRORS.md`. Run after any PR that touches a documented feature. |
 
 ### Orientation and docs
 | Command | Triggers | Key behaviour |
 |---|---|---|
 | `/rig-status` | State dashboard + health | Default: current branch, active tasks (with goals), backlog count, recent PROGRESS entries, pending housekeeping flags, and a one-line health verdict from `bin/rig doctor`. Fast alternative to loading full context files. `--health` runs the full check below. Replaces `/status`, which shadowed Claude Code's built-in `/status` panel (#714). |
-| `/doc-list` | Docs index | Reads `docs/INDEX.md` and displays the table. Use before loading a full doc file to identify which one covers what you need. |
+| `/rig-doc-list` | Docs index | Reads `docs/INDEX.md` and displays the table. Use before loading a full doc file to identify which one covers what you need. |
 | `/rig-help` | Command reference | Prints all Rig commands with one-liner descriptions and key flags. Self-contained — no individual command files are loaded. |
 | `/rig-status --health` | Rig health check | Runs provider-neutral status checks for hooks, memory, adapter wiring, and pending flags. |
 
 ### Governance and housekeeping
 | Command | Triggers | Key behaviour |
 |---|---|---|
-| `/post-merge` | `POST_MERGE_WORKFLOW` | Fetch the base branch and verify each exact merge SHA; fast-forward a clean base checkout only when tracked housekeeping requires it, then update PROGRESS, move the task file, refresh the shared snapshot without removing other task handoffs, suggest a session name, and surface the next priority |
+| `/rig-post-merge` | `POST_MERGE_WORKFLOW` | Fetch the base branch and verify each exact merge SHA; fast-forward a clean base checkout only when tracked housekeeping requires it, then update PROGRESS, move the task file, refresh the shared snapshot without removing other task handoffs, suggest a session name, and surface the next priority |
 | `/rig-propose` | Governance gate | Writes change proposal to `/tmp/`, shows before/after diff, waits for approval before touching any governance file |
-| `/session-name` | Session naming | Derives a name from current conversation/session evidence only; unrelated snapshots, markers, session records, and project history are rejected |
-| `/wrap` | Session-end sequence | Refreshes the snapshot header and owned task handoffs, preserves other sessions' handoffs, updates PROGRESS, trims PROGRESS/ERRORS, suggests session name, and surfaces next priority. The owner-aware writer protects snapshot updates. |
+| `/rig-session-name` | Session naming | Derives a name from current conversation/session evidence only; unrelated snapshots, markers, session records, and project history are rejected |
+| `/rig-wrap` | Session-end sequence | Refreshes the snapshot header and owned task handoffs, preserves other sessions' handoffs, updates PROGRESS, trims PROGRESS/ERRORS, suggests session name, and surfaces next priority. The owner-aware writer protects snapshot updates. |
 | `/rig-gaps` | Self-improvement | _(Rig contributors)_ Compiles unsubmitted `RIG_GAPS.md` entries + cross-checks `ERRORS.md`; formats report for review and optional submission. `--push` appends directly to the local Rig repo (requires `rig-gaps-push-target:` in `CLAUDE.md`); `--submit` creates public GitHub issues in `laudtetteh/the-rig` (opt-in; requires `.rig-contribute-enabled` sentinel + `gh` auth) |
 | `/rig-upgrade` | Upgrade workflow | Uses a global-first bootstrap when available: refresh the preferred installer checkout, then follow the latest upgrade command from that checkout. Survey phase always runs `--strategy agent-plan` as a read-only JSON preview. `--mode=agent` (also the non-interactive default) runs `install.sh --strategy agent-upgrade`, presents any `conflicts[]` with repair guidance, then runs `bin/rig doctor --json` as a post-upgrade gate. `--mode=classic` runs plain `install.sh --strategy upgrade`, the original per-file interactive review flow. `--version` prints project and global installed layers, preferred installer checkout state, and the latest tagged release from GitHub (via `gh`), warning if any are out of sync. `--scope=project\|global\|both` limits which layers are upgraded. |
 
@@ -875,7 +875,7 @@ skills covering the full development lifecycle:
 
 ## The autonomy system
 
-`/task` and `/rig-run` support per-task operating mode configuration:
+`/rig-task` and `/rig-run` support per-task operating mode configuration:
 
 | Setting | Options |
 |---|---|
@@ -900,7 +900,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | Field | Default | Options | What it controls |
 |---|---|---|---|
 | `base-branch:` | `main` | Any branch name | The integration branch all PRs target |
-| `housekeeping:` | `direct-push` | `direct-push` \| `pr-required` | How `/post-merge` handles memory-update commits |
+| `housekeeping:` | `direct-push` | `direct-push` \| `pr-required` | How `/rig-post-merge` handles memory-update commits |
 | `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which issue tracker is required; shapes ref format in commit messages and intake wizard |
 | `issue-creator:` | `user` | `user` \| `agent` | GitHub only: `agent` drafts the exact issue and files it after separate approval; `user` waits for the user to provide a number |
 | `secret-scanner:` | `gitleaks` | `gitleaks` \| `none` | Secret scanning on commit; `none` makes `.husky/pre-commit` skip it, and any other value runs gitleaks |

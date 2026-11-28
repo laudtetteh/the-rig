@@ -294,7 +294,7 @@ with open('$TEST_SESSION_FILE', 'w') as f:
   fi
 }
 
-@test "session-end: Codex minimal checkpoint names \$wrap, never /wrap" {
+@test "session-end: Codex minimal checkpoint names \$rig-wrap, never /rig-wrap" {
   cp "$(pwd)/templates/project/bin/rig-snapshot.py" "$REPO/bin/rig-snapshot.py"
   rm "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   echo "## stub <!-- Auto-logged by post-tool hook -->" > "$RIG_DIR/memory/PROGRESS.md"
@@ -302,19 +302,19 @@ with open('$TEST_SESSION_FILE', 'w') as f:
 
   run_hook_exec "stop.sh" '{"source":"logout"}'
 
-  grep -Fq 'Run `$wrap` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
-  run grep -F '/wrap' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  grep -Fq 'Run `$rig-wrap` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run grep -F '/rig-wrap' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   [ "$status" -ne 0 ]
 }
 
-@test "session-end: Claude minimal checkpoint still names /wrap" {
+@test "session-end: Claude minimal checkpoint still names /rig-wrap" {
   cp "$(pwd)/templates/project/bin/rig-snapshot.py" "$REPO/bin/rig-snapshot.py"
   rm "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   echo "## stub <!-- Auto-logged by post-tool hook -->" > "$RIG_DIR/memory/PROGRESS.md"
 
   run_hook_exec "stop.sh" '{"source":"logout"}'
 
-  grep -Fq 'Run `/wrap` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  grep -Fq 'Run `/rig-wrap` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
 }
 
 @test "session-end: clear does not set .wrap-needed" {
@@ -415,7 +415,7 @@ assert 'Tip:' not in ctx, f'found Tip: in context with opt-out enabled: {ctx[:20
 import json, sys
 d = json.load(sys.stdin)
 ctx = d['hookSpecificOutput']['additionalContext']
-assert '/session-name' in ctx, f'/session-name tip missing on first run: {ctx[:300]}'
+assert '/rig-session-name' in ctx, f'/rig-session-name tip missing on first run: {ctx[:300]}'
 "
   [ -f "$RIG_DIR/memory/tips/.tip-session-name-shown" ]
 
@@ -425,7 +425,7 @@ assert '/session-name' in ctx, f'/session-name tip missing on first run: {ctx[:3
 import json, sys
 d = json.load(sys.stdin)
 ctx = d['hookSpecificOutput']['additionalContext']
-assert '/session-name' not in ctx, f'/session-name tip repeated on second run: {ctx[:300]}'
+assert '/rig-session-name' not in ctx, f'/rig-session-name tip repeated on second run: {ctx[:300]}'
 "
 }
 
@@ -455,7 +455,7 @@ assert 'fewer-prompts-enabled' not in ctx, \
 import json, sys
 d = json.load(sys.stdin)
 ctx = d['hookSpecificOutput']['additionalContext']
-assert '/sprint' in ctx, f'/sprint tip not fired with 3+ issue refs: {ctx[:300]}'
+assert '/rig-sprint' in ctx, f'/rig-sprint tip not fired with 3+ issue refs: {ctx[:300]}'
 "
   [ -f "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
 }

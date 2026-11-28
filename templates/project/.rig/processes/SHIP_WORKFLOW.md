@@ -351,7 +351,7 @@ In this order:
 1. **Checkpoint the active task file** with what was built, validation, commit,
    deviations, and PR status. Leave `**Status**: active` and the file under
    `$RIG_DIR/tasks/active/` until the PR merges. Keep `## Approach` as historical
-   intent. `/post-merge` alone writes final Done notes and moves it to done.
+   intent. `/rig-post-merge` alone writes final Done notes and moves it to done.
 
 2. Do not move the selected task file to done before the PR merges.
 
@@ -364,7 +364,7 @@ In this order:
    directory. Remove the draft after a successful write. Never edit or delete
    `CONTEXT_SNAPSHOT.md` directly; the writer preserves other sessions' task
    handoffs. Do not append `--retire-task` for the still-active task;
-   `/post-merge` retires its handoff after the done move.
+   `/rig-post-merge` retires its handoff after the done move.
 
 5. If anything surprised you, log it in `$RIG_DIR/memory/ERRORS.md`
 
@@ -476,7 +476,7 @@ gh pr create --title "..." --body-file /tmp/pr-body.md --base [BASE_BRANCH] \
 If a pre-merge `PROGRESS.md` checkpoint was not included in the implementation
 commit, make a follow-up housekeeping commit on the same branch only when that
 file is stageable in this repository. Keep the task in `tasks/active/` until
-`/post-merge` moves it to done after merge. Obtain fresh user approval for this
+`/rig-post-merge` moves it to done after merge. Obtain fresh user approval for this
 separate attempt. Create the one-use authorization only after staging succeeds
 and immediately before the commit. For external or locally ignored Rig files,
 skip this whole commit step and leave no approval sentinel behind.
@@ -580,7 +580,7 @@ touched multiple systems (e.g. both install.sh and command files).
 - [ ] **Docs updated** — `README.md`, `docs/how-it-works.md`, and feature docs reflect new commands or changed behavior
 - [ ] **CHANGELOG.md updated** — entries present for all PRs in the batch
 - [ ] **Comments consistent** — inline code comments match what the code actually does (stale comments are technical debt)
-- [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run `/wrap` to lock in the batch's state before starting the next group
+- [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run `/rig-wrap` to lock in the batch's state before starting the next group
 
 **Log the result:** a brief line in `$RIG_DIR/memory/PROGRESS.md` is sufficient —
 e.g. "Post-batch audit passed — batch: PRs #117, #122, #124, #126"

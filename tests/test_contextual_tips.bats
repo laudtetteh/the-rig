@@ -13,7 +13,7 @@ setup() {
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$REPO/bin/rig-path.py"
   cp "$BATS_TEST_DIRNAME/../templates/project/.rig/contextual-tips.sh" \
     "$RIG_DIR/contextual-tips.sh"
-  for command in rig-debug rig-gaps rig-review sprint task session-name; do
+  for command in rig-debug rig-gaps rig-review rig-sprint rig-task rig-session-name; do
     : > "$REPO/.claude/commands/$command.md"
   done
   cat > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md" <<'EOF'
@@ -213,11 +213,11 @@ EOF
   printf '[#1] [#2] [#3]\n' > "$RIG_DIR/memory/PROGRESS.md"
   run_start
   [ "$(tip_count)" -eq 1 ]
-  context | grep -Fq '/sprint'
+  context | grep -Fq '/rig-sprint'
   [ -f "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
 
   run_start
-  if context | grep -Fq '/sprint'; then return 1; fi
+  if context | grep -Fq '/rig-sprint'; then return 1; fi
 }
 
 @test "#317 regression: enabled fewer-prompts feature stays suppressed" {
@@ -254,23 +254,23 @@ EOF
   if context | grep -Fq 'touch'; then return 1; fi
 }
 
-@test "#727: .rig/tasks/ paths in PROGRESS.md do not count as using /task" {
+@test "#727: .rig/tasks/ paths in PROGRESS.md do not count as using /rig-task" {
   touch "$RIG_DIR/memory/sessions/session-1.json" "$RIG_DIR/memory/sessions/session-2.json"
   printf 'Updated .rig/tasks/active/TASK_42.md and .rig/tasks/done/TASK_41.md\n' \
     > "$RIG_DIR/memory/PROGRESS.md"
 
   run_start
 
-  context | grep -Fq 'Run /task to give multi-file work a recovery anchor'
+  context | grep -Fq 'Run /rig-task to give multi-file work a recovery anchor'
 }
 
-@test "#727: an explicit /task invocation still suppresses the /task tip" {
+@test "#727: an explicit /rig-task invocation still suppresses the /rig-task tip" {
   touch "$RIG_DIR/memory/sessions/session-1.json" "$RIG_DIR/memory/sessions/session-2.json"
-  printf 'Opened intake with `/task` for the parser fix.\n' > "$RIG_DIR/memory/PROGRESS.md"
+  printf 'Opened intake with `/rig-task` for the parser fix.\n' > "$RIG_DIR/memory/PROGRESS.md"
 
   run_start
 
-  if context | grep -Fq 'Run /task'; then return 1; fi
+  if context | grep -Fq 'Run /rig-task'; then return 1; fi
   [ ! -e "$RIG_DIR/memory/tips/.tip-task-tracking-shown" ]
 }
 
@@ -289,8 +289,8 @@ EOF
 
 @test "#727: the hand-maintained Codex sprint skill counts as installed" {
   rm -rf "$REPO/.claude/commands"
-  mkdir -p "$REPO/.codex/skills/sprint"
-  : > "$REPO/.codex/skills/sprint/SKILL.md"
+  mkdir -p "$REPO/.codex/skills/rig-sprint"
+  : > "$REPO/.codex/skills/rig-sprint/SKILL.md"
   printf '[#1] [#2] [#3]\n' > "$RIG_DIR/memory/PROGRESS.md"
 
   run_start

@@ -234,7 +234,7 @@ PY
 @test "wrap and post-merge check PR body claims against final diffs and use REST for approved edits" {
   python3 - <<'PY'
 from pathlib import Path
-wrap = Path("templates/project/.claude/commands/wrap.md").read_text()
+wrap = Path("templates/project/.claude/commands/rig-wrap.md").read_text()
 wrap_section = wrap[wrap.index("## PR description freshness step"):wrap.index("## Session naming step")]
 for needle in ("gh pr diff", "pr review-metadata", "--files", "current PR head",
                "ask before", "gh api repos/{owner}/{repo}/pulls/"):

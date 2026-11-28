@@ -1,8 +1,8 @@
 # Session-local naming contract
 
 Session names describe only work performed in the current conversation/session.
-Apply this contract whenever `/session-name`, `/wrap`, `/post-merge`, or the
-generated Codex `$session-name` skill proposes or updates a name.
+Apply this contract whenever `/rig-session-name`, `/rig-wrap`, `/rig-post-merge`, or the
+generated Codex `$rig-session-name` skill proposes or updates a name.
 
 ## Authoritative evidence
 

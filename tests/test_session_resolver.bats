@@ -617,7 +617,7 @@ PY
   run env CODEX_THREAD_ID=recovered-name "$CASE_DIR/bin/rig" session retrofit --agent codex --from-env --source resume --json
   [ "$status" -eq 0 ]
   session_file=$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])')
-  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/session-name.md" > "$snippet" <<'PY'
+  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-session-name.md" > "$snippet" <<'PY'
 import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
 start = content.index("then refresh every captured identity field")

@@ -368,7 +368,7 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/doc-feature.md" ]
+  [ ! -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
   [ ! -f "$tmpdir/docs/INDEX.md" ]
   rm -rf "$tmpdir"
 }
@@ -379,7 +379,7 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo --feature-docs 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/doc-feature.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
   [ -f "$tmpdir/docs/INDEX.md" ]
   grep -Fq '[`features/README.md`](features/README.md)' "$tmpdir/docs/INDEX.md"
   rm -rf "$tmpdir"
@@ -392,11 +392,11 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   # Fresh install with feature-docs
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo --feature-docs 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/doc-feature.md" ] || skip "initial install failed"
+  [ -f "$tmpdir/.claude/commands/rig-doc-feature.md" ] || skip "initial install failed"
   # Upgrade without --feature-docs — should preserve
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy upgrade \
     --tracking repo 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/doc-feature.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
   rm -rf "$tmpdir"
 }
 
@@ -406,10 +406,10 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/doc-feature.md" ] || skip "initial install unexpectedly included feature-docs"
+  [ ! -f "$tmpdir/.claude/commands/rig-doc-feature.md" ] || skip "initial install unexpectedly included feature-docs"
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy upgrade \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/doc-feature.md" ]
+  [ ! -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
   rm -rf "$tmpdir"
 }
 

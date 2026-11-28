@@ -57,7 +57,7 @@ PY
 
 post_merge_block() {
   local heading="$1"
-  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/post-merge.md" "$heading" <<'PY'
+  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-post-merge.md" "$heading" <<'PY'
 import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
 section = content.index(sys.argv[2])
@@ -68,7 +68,7 @@ PY
 }
 
 post_merge_completion_block() {
-  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/post-merge.md" <<'PY'
+  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-post-merge.md" <<'PY'
 import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
 section = content.index('### Step 5 — After confirmation: write to session file')
@@ -101,7 +101,7 @@ PY
 }
 
 post_merge_feature_diff_block() {
-  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/post-merge.md" <<'PY'
+  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-post-merge.md" <<'PY'
 import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
 section = content.index('## Feature doc freshness step')
@@ -112,7 +112,7 @@ PY
 }
 
 @test "wrap acquires only after the dirty-file gate and report, then releases before prompts" {
-  run python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/wrap.md" <<'PY'
+  run python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-wrap.md" <<'PY'
 import pathlib, sys
 s = pathlib.Path(sys.argv[1]).read_text()
 git = s.index('## Git state check')
@@ -132,7 +132,7 @@ PY
 }
 
 @test "post-merge skips before acquiring and releases before name confirmation" {
-  run python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/post-merge.md" <<'PY'
+  run python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-post-merge.md" <<'PY'
 import pathlib, sys
 s = pathlib.Path(sys.argv[1]).read_text()
 git = s.index('## Git state check')

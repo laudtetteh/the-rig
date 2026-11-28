@@ -103,7 +103,7 @@ PY
               STUB_RESULT=""
             }
             if [[ "$STUB_RESULT" == inserted ]]; then
-              # stop.sh counts "PROGRESS stub:" lines to decide when a session needs /wrap.
+              # stop.sh counts "PROGRESS stub:" lines to decide when a session needs /rig-wrap.
               echo "[$(date +%H:%M:%S)] PROGRESS stub: $COMMIT_HASH $COMMIT_MSG" >> "$SESSION_LOG"
             fi
           fi

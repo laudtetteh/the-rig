@@ -114,7 +114,7 @@ evidence_sprint() {
   count=$(grep -oE '\[#[0-9]+\]' "$RIG_DIR/memory/PROGRESS.md" 2>/dev/null | sort -u | wc -l | tr -d ' ')
   [[ "${count:-0}" -ge 3 ]]
 }
-suppress_sprint() { ! tip_command_available sprint || tip_command_already_used sprint; }
+suppress_sprint() { ! tip_command_available rig-sprint || tip_command_already_used rig-sprint; }
 
 evidence_task_tracking() {
   local sessions active
@@ -122,14 +122,14 @@ evidence_task_tracking() {
   active=$(find "$RIG_DIR/tasks/active" -maxdepth 1 -type f -name '*.md' ! -name 'TASK_example*' 2>/dev/null | wc -l | tr -d ' ')
   [[ "${sessions:-0}" -gt 1 && "${active:-0}" -eq 0 ]]
 }
-suppress_task_tracking() { ! tip_command_available task || tip_command_already_used task; }
+suppress_task_tracking() { ! tip_command_available rig-task || tip_command_already_used rig-task; }
 
 evidence_session_name() {
   local count
   count=$(git -C "$REPO" rev-list --count HEAD 2>/dev/null || printf '0')
   [[ "$count" =~ ^[0-9]+$ ]] && [[ "$count" -ge 1 ]]
 }
-suppress_session_name() { ! tip_command_available session-name || tip_command_already_used session-name; }
+suppress_session_name() { ! tip_command_available rig-session-name || tip_command_already_used rig-session-name; }
 
 evidence_project_docs_without_index() {
   [[ -d "$REPO/docs" ]] && [[ ! -f "$REPO/docs/INDEX.md" ]]
@@ -141,9 +141,9 @@ tip_catalog() {
 100|debug-errors|evidence_errors_logged|suppress_debug|Rig tip (workflow): ERRORS.md contains a recorded failure. Run {rig-debug} to investigate the observed error with a saved hypothesis trail.
 90|rig-gaps|evidence_gaps_logged|suppress_rig_gaps|Rig tip (workflow): RIG_GAPS.md contains workflow friction. Run {rig-gaps} to review and format the observed gaps for action.
 80|code-review|evidence_reviewable_branch|suppress_code_review|Rig tip (workflow): this feature branch is at least two commits ahead of its base. Run {rig-review} for a focused review before shipping.
-70|sprint|evidence_sprint|suppress_sprint|Rig tip (workflow): PROGRESS.md references at least three distinct issues. Run {sprint} to plan and batch that multi-issue work.
-60|task-tracking|evidence_task_tracking|suppress_task_tracking|Rig tip (workflow): multiple sessions exist with no active task. Run {task} to give multi-file work a recovery anchor.
-50|session-name|evidence_session_name|suppress_session_name|Rig tip (workflow): this repository has committed work. Run {session-name} to anchor this session with a name that survives compaction.
+70|sprint|evidence_sprint|suppress_sprint|Rig tip (workflow): PROGRESS.md references at least three distinct issues. Run {rig-sprint} to plan and batch that multi-issue work.
+60|task-tracking|evidence_task_tracking|suppress_task_tracking|Rig tip (workflow): multiple sessions exist with no active task. Run {rig-task} to give multi-file work a recovery anchor.
+50|session-name|evidence_session_name|suppress_session_name|Rig tip (workflow): this repository has committed work. Run {rig-session-name} to anchor this session with a name that survives compaction.
 45|project-docs-index|evidence_project_docs_without_index|suppress_project_docs_without_index|Rig tip (project): docs/ exists without docs/INDEX.md. Add a short docs/INDEX.md so project documentation has one discoverable entry point.
 CATALOG
 }

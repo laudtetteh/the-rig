@@ -1,4 +1,4 @@
-# Command: /sprint
+# Command: /rig-sprint
 
 > **Work-mode adapter:** preserve the canonical lifecycle, approvals, and task
 > checkpoints below.

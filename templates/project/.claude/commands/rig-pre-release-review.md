@@ -1,4 +1,4 @@
-# Command: /pre-release-review
+# Command: /rig-pre-release-review
 
 > **For projects with a formal release cycle** — versioned libraries, shipped products, public APIs. Not needed for scripts, CLIs, internal tools, or projects without a release ceremony.
 

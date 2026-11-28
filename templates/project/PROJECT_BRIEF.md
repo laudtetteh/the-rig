@@ -1,6 +1,6 @@
 # Project Brief: [Project Name]
 
-> Fill this in before running `/kickoff`. The agent reads this file to understand
+> Fill this in before running `/rig-kickoff`. The agent reads this file to understand
 > what it's building. Be specific — vague briefs produce vague scaffolding.
 > Delete placeholder lines once filled. Delete sections that genuinely don't apply.
 

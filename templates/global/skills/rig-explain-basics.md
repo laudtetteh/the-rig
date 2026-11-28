@@ -1,7 +1,7 @@
-# Skill: explain
+# Skill: rig-explain-basics
 
 > Triggered by: "explain this to me"
-> Installed at: `~/.claude/skills/explain.md`
+> Installed at: `~/.claude/skills/rig-explain-basics.md`
 
 When asked to explain something, calibrate to the audience and stay scoped.
 

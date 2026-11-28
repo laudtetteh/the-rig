@@ -1,4 +1,4 @@
-# Command: /doc-list
+# Command: /rig-doc-list
 
 Show the documentation index for this project without loading full doc files.
 
@@ -20,7 +20,7 @@ Show the documentation index for this project without loading full doc files.
 ## Usage
 
 ```
-/doc-list
+/rig-doc-list
 ```
 
 ## When to use
@@ -37,5 +37,5 @@ without loading large files unnecessarily.
   category listed in `docs/INDEX.md`
 - `docs/features/` is not a catch-all bucket; feature traces only belong there
 - **Do not display `$DOCS_DIR/features/README.md` here.** Feature docs are a separate
-  system managed by `/doc-feature` and `/feature-context` — `/doc-list` shows the
+  system managed by `/rig-doc-feature` and `/rig-feature-context` — `/rig-doc-list` shows the
   general docs index only.

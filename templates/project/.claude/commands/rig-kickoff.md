@@ -1,22 +1,22 @@
-# Command: /kickoff
+# Command: /rig-kickoff
 
 > **Work-mode adapter:** Follow `.rig/processes/WORK_MODES.md` as the canonical
 > lifecycle and state contract. This command supplies project-mode intake and
 > outputs only; the shared contract governs approvals, transitions, and resume.
 
-> **Run once, at project creation.** After `/kickoff` completes, this command has no further use — you can delete `.claude/commands/kickoff.md` from your project.
+> **Run once, at project creation.** After `/rig-kickoff` completes, this command has no further use — you can delete `.claude/commands/rig-kickoff.md` from your project.
 
 Trigger this command to bootstrap a brand new project from scratch.
 
-`/kickoff` is the greenfield entry point. It reads your `PROJECT_BRIEF.md`, confirms
+`/rig-kickoff` is the greenfield entry point. It reads your `PROJECT_BRIEF.md`, confirms
 it understands what's being built, resolves open questions, then scaffolds everything
 needed to start shipping: a filled-in `CLAUDE.md`, an initial task backlog, and
 tracker items for the first milestone in the tracker named by `issue-tracking:` in
 `CLAUDE.md` (GitHub issues for `github` or an absent field, opened by the agent
 only when `issue-creator: agent`; no tracker items for `none`).
 
-Use `/task` for day-to-day work on an established project. Use `/kickoff` once, at
-the start, before there's anything to `/task` on.
+Use `/rig-task` for day-to-day work on an established project. Use `/rig-kickoff` once, at
+the start, before there's anything to `/rig-task` on.
 
 > **RIG_DIR resolution (stealth mode):** Before creating any task or memory files,
 > resolve where `.rig/` actually lives. If `.rigpath` exists at the project root, read
@@ -34,12 +34,12 @@ the start, before there's anything to `/task` on.
 
 ---
 
-## Before running /kickoff
+## Before running /rig-kickoff
 
 `PROJECT_BRIEF.md` must exist and be filled in. The agent needs a real brief to work
 from — it cannot scaffold a project from a blank template.
 
-If `PROJECT_BRIEF.md` doesn't exist yet, run `/kickoff` anyway. The agent will create
+If `PROJECT_BRIEF.md` doesn't exist yet, run `/rig-kickoff` anyway. The agent will create
 it from the template and ask you to fill it in, then stop and wait.
 
 ---
@@ -96,13 +96,13 @@ have several commits), so do not interrupt the greenfield flow for one signal al
 
 If `signals` is 2 or greater, show the evidence from the probe and warn:
 
-> "This repository appears to be established. `/kickoff` can overwrite project
-> guidance and create a duplicate backlog; `/task` is the safer next step. Reply
+> "This repository appears to be established. `/rig-kickoff` can overwrite project
+> guidance and create a duplicate backlog; `/rig-task` is the safer next step. Reply
 > **continue kickoff** to proceed anyway, or say **run task** and I'll hand off to
-> `/task`."
+> `/rig-task`."
 
 Stop and wait. Continue only after the user gives the exact explicit confirmation
-`continue kickoff`. If they choose `run task`, hand off directly to `/task`. Do not
+`continue kickoff`. If they choose `run task`, hand off directly to `/rig-task`. Do not
 interpret a general acknowledgement such as "okay" or "go ahead" as confirmation.
 
 If fewer than two signals are present, continue without prompting.
@@ -154,7 +154,7 @@ Look for `PROJECT_BRIEF.md` in the repo root.
 
 Tell the user:
 
-> "I've created `PROJECT_BRIEF.md` in the repo root. Fill it in and run `/kickoff`
+> "I've created `PROJECT_BRIEF.md` in the repo root. Fill it in and run `/rig-kickoff`
 > again when it's ready. The more specific you are, the better the scaffold."
 
 Stop here. Do not proceed until the brief exists and has real content (not just
@@ -224,7 +224,7 @@ Pick the tracker mode from the printed values:
 - `tracking=github creator=agent` → mode `github-agent`
 - `tracking=github` with any other creator value → mode `github-user`
   (`issue-creator: user` is the default, and any creator other than `agent`
-  falls back to `user`, as in `/task`)
+  falls back to `user`, as in `/rig-task`)
 - `tracking=none` → mode `none`
 - Any other `tracking=` value → mode `tracker-user`. This includes the `linear`,
   `trello`, and `gus` presets. `issue-creator:` applies only to GitHub.
@@ -271,7 +271,7 @@ printf 'github_ready=%s type_feat_label=%s\n' "$github_ready" "$type_feat_label"
   already exist; never invent an area label.
 - If `github_ready=0`, switch to mode `github-deferred`. Show each `preflight:` line
   to the user in the plan, and offer to continue with task files only. The user
-  can also fix the cause and run `/kickoff` again before saying **go**.
+  can also fix the cause and run `/rig-kickoff` again before saying **go**.
 
 Choose item 3's wording for the tracker mode from this table:
 
@@ -353,7 +353,7 @@ task template. Each task file must have:
 - `## Goal` — the user-facing outcome this task delivers
 - `## Context` — how it fits into the MVP
 - `## Acceptance criteria` — at least 3 specific, testable conditions
-- `## Operating mode` — default to Medium / Normal / Balanced (dev can adjust via `/task`)
+- `## Operating mode` — default to Medium / Normal / Balanced (dev can adjust via `/rig-task`)
 - `## Approach` — a preliminary implementation plan (can be light at this stage)
 
 Order tasks by dependency: foundational work (auth, data layer, core models) before
@@ -456,7 +456,7 @@ Append a dated entry:
 ```
 ## [YYYY-MM-DD] — Project kickoff
 
-- Ran /kickoff from PROJECT_BRIEF.md
+- Ran /rig-kickoff from PROJECT_BRIEF.md
 - Filled in CLAUDE.md with real project content
 - Generated [N] tasks in .rig/tasks/backlog/
 - [Tracker line for the tracker mode chosen in Step 4: `github-agent` → "Opened approved GitHub issues [numbers]", plus every task left at `TBD` after a declined action or failure; `github-user` → "Linked GitHub issues [numbers]", plus any `TBD`; `github-deferred` → "GitHub issues deferred (preflight failed); all task files at TBD"; `tracker-user` → "Linked [configured tracker] items [references]", plus any `TBD`; `none` → "No tracker items (issue-tracking: none)"]
@@ -481,11 +481,11 @@ After scaffolding is complete:
 > If any task file is at `TBD`: "Before `/rig-run`, every task file at `TBD` needs a
 > tracker reference, because `.rig/processes/NEW_TASK_WORKFLOW.md` stops on `TBD`.
 > First fix the cause ([preflight reason or `gh` error], when there is one). Then,
-> for each `TBD` task file, create the issue or ticket (or run `/task` for it) and
+> for each `TBD` task file, create the issue or ticket (or run `/rig-task` for it) and
 > record its reference in place of `TBD`, e.g. `**GitHub issue**: #42`. After
 > that, run `/rig-run [first-task-slug]`."]
 >
-> This command has no further use. You can delete `.claude/commands/kickoff.md` — it won't be needed again.
+> This command has no further use. You can delete `.claude/commands/rig-kickoff.md` — it won't be needed again.
 >
 > Anything to adjust before you start?"
 
@@ -493,7 +493,7 @@ After scaffolding is complete:
 
 ## Notes
 
-- `/kickoff` is a one-time command. Running it again on an established project will
+- `/rig-kickoff` is a one-time command. Running it again on an established project will
   likely overwrite things. If you want to re-scaffold after a major pivot, archive
   the existing `CLAUDE.md` and `.rig/tasks/` first.
 - The task backlog generated here is a starting point, not a contract. Adjust
@@ -501,5 +501,5 @@ After scaffolding is complete:
 - All governance rules apply during scaffolding. Protected paths, the `/rig-propose`
   gate, and secret handling are all still active.
 - `.rig/memory/RIG_GAPS.md` ships with the project scaffold. As you build, the agent
-  logs workflow friction to it during `/wrap`. Use `/rig-gaps` to compile and submit
+  logs workflow friction to it during `/rig-wrap`. Use `/rig-gaps` to compile and submit
   those entries to The Rig dev session for future improvements.

@@ -191,40 +191,40 @@ instead of stopping at CONTEXT_SNAPSHOT.md.
 **Causes and fixes:**
 
 ### CONTEXT_SNAPSHOT.md is missing
-If `/wrap` has never been run in this project, there's no snapshot and the agent
-falls back to PROGRESS.md. Fix: run `/wrap` at the end of the current session.
+If `/rig-wrap` has never been run in this project, there's no snapshot and the agent
+falls back to PROGRESS.md. Fix: run `/rig-wrap` at the end of the current session.
 
 ### CONTEXT_SNAPSHOT.md is stale (more than one session old)
 The `**Last updated:**` field in the snapshot is older than the current session. The
-agent loads PROGRESS.md as a fallback. Fix: run `/wrap` to refresh the snapshot.
+agent loads PROGRESS.md as a fallback. Fix: run `/rig-wrap` to refresh the snapshot.
 
 ### PROGRESS.md has too many entries
-`/wrap` caps PROGRESS.md at 20 entries and archives older ones to
+`/rig-wrap` caps PROGRESS.md at 20 entries and archives older ones to
 `$RIG_DIR/memory/PROGRESS_archive.md`, where `$RIG_DIR` is `.rig/` for repo or
 local tracking and the `.rigpath` target for stealth or external tracking. If the
 cap hasn't been hit yet (under 20 entries) but startup is still slow, the issue
 is likely a missing or stale snapshot — see "CONTEXT_SNAPSHOT.md is missing" and
 "CONTEXT_SNAPSHOT.md is stale" in this section.
 
-To manually trim if `/wrap` hasn't been run recently:
+To manually trim if `/rig-wrap` hasn't been run recently:
 ```bash
 RIG_DIR="$(python3 bin/rig-path.py "$PWD")" || exit 1
 # Count entries
 grep -c "^## " "$RIG_DIR/memory/PROGRESS.md"
-# Then run /wrap; it archives entries beyond 20 automatically
+# Then run /rig-wrap; it archives entries beyond 20 automatically
 ```
 
 ---
 
-## 5. /wrap suggests the wrong session name
+## 5. /rig-wrap suggests the wrong session name
 
-**Symptom:** `/wrap` suggests a name containing work from another session or
+**Symptom:** `/rig-wrap` suggests a name containing work from another session or
 omitting work from the current one.
 
 **Cause:** The current conversation or exact session record was resolved
 incorrectly, or evidence from another session entered the suggestion.
 
-**How naming works:** The current conversation is authoritative. `/wrap` resolves
+**How naming works:** The current conversation is authoritative. `/rig-wrap` resolves
 the exact active Rig session and may cross-check only PROGRESS entries tagged with
 that session's UUID and a compact checkpoint with the matching anchor. Legacy
 `<!-- session-end -->` ranges and snapshot dates are housekeeping signals, not
@@ -237,7 +237,7 @@ naming boundaries.
   before completing a session record.
 - Compare the proposed name with work actually done in this conversation. Discard
   unrelated PROGRESS entries, checkpoints, and project history as naming evidence.
-- If exact recovery is unavailable, `/wrap` may refresh shared project memory
+- If exact recovery is unavailable, `/rig-wrap` may refresh shared project memory
   and `CONTEXT_SNAPSHOT.md` but skips final session-record mutation. Ambiguous,
   duplicate, malformed, or unsafe records stop the write workflow entirely.
   Pruning markers or changing a snapshot date will not repair session identity.
@@ -280,7 +280,7 @@ folder and the first session loads all of PROGRESS.md.
 **Why this happens:** `CONTEXT_SNAPSHOT.md` is gitignored — it's machine-local
 session state. It never travels with the repo. This is intentional.
 
-**Fix:** Run `/wrap` at the end of the first session on the new machine. It writes
+**Fix:** Run `/rig-wrap` at the end of the first session on the new machine. It writes
 a fresh snapshot reflecting the current project state. Subsequent sessions then
 orient from the snapshot instead of loading all of PROGRESS.md.
 
@@ -408,7 +408,7 @@ direct commit, set `housekeeping: pr-required` instead.
 **Cause:** On a case-insensitive filesystem, a direct `git branch -m` can resolve
 the old and new spellings to the same ref path.
 
-**Fix:** Use `/task` or `/rig-ship`'s branch rename helper. It moves the branch through
+**Fix:** Use `/rig-task` or `/rig-ship`'s branch rename helper. It moves the branch through
 a collision-checked `tmp/<slug>-rename` ref and then to the desired spelling. If the
 second move fails, it attempts to restore the original name and reports any retained
 temporary ref. A rename to a genuinely different existing branch remains an error.

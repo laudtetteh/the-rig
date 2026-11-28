@@ -1,7 +1,7 @@
 # SPRINT_WORKFLOW
 
-This is the canonical audit-to-close workflow for sprint mode. Claude `/sprint`
-and Codex `$sprint` are thin adapters; all deterministic audit, parity, conflict,
+This is the canonical audit-to-close workflow for sprint mode. Claude `/rig-sprint`
+and Codex `$rig-sprint` are thin adapters; all deterministic audit, parity, conflict,
 durability, and resume behavior comes from `rig sprint`.
 
 ## Lifecycle
@@ -152,5 +152,5 @@ No merge or release is automatic.
 
 When several related PRs have merged, close the sprint with a batch post-merge
 summary: one line per PR with merge SHA, closed issues, moved task cards, and
-remaining rows. The summary may aggregate evidence, but `/post-merge` hygiene
+remaining rows. The summary may aggregate evidence, but `/rig-post-merge` hygiene
 still runs against each merged PR's repository state and exact merge SHA.

@@ -1,7 +1,7 @@
-# Command: /wrap
+# Command: /rig-wrap
 
 Trigger this command before ending a session or when approaching a context limit.
-Use `/wrap --checkpoint` to save a handoff while the exact session remains active.
+Use `/rig-wrap --checkpoint` to save a handoff while the exact session remains active.
 
 ## What this does
 
@@ -17,19 +17,19 @@ between sessions:
 7. **Self-improvement check** — scans for Rig workflow gaps and logs them to `.rig/memory/RIG_GAPS.md`
 8. **Trims `.rig/memory/ERRORS.md`** if it has grown beyond 30 entries (see Trim step below)
 9. Reports installed active tasks, or that this install omitted task lifecycle
-10. **Suggests a session name** — derives a name from this session's work via `/session-name` logic (see Session naming step below)
+10. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
 11. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
 12. **Cleans up housekeeping flags** — deletes `.rig/memory/.wrap-needed` if present
 13. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
 
-`/wrap` is scoped to the current project only. Do not update another project's
+`/rig-wrap` is scoped to the current project only. Do not update another project's
 Rig memory, task files, or session records during this workflow. If the
 conversation includes work in more than one repository, name those other
 projects in the report and leave their wrap/post-merge housekeeping to their own
 project sessions.
 
-If a PR was merged and the session is also ending, run `/post-merge` first for
-the merged project, then run `/wrap` for this project. Do not combine their
+If a PR was merged and the session is also ending, run `/rig-post-merge` first for
+the merged project, then run `/rig-wrap` for this project. Do not combine their
 memory writes under one inferred session identity.
 
 If the user asks for multiple actions and an argument-free final wrap in the
@@ -43,21 +43,21 @@ Checkpoint report and saved-handoff result.
 ## Usage
 
 ```
-/wrap
-/wrap --checkpoint
+/rig-wrap
+/rig-wrap --checkpoint
 ```
 
 `--checkpoint` is the only accepted option. It must be explicit: an ordinary
 request to wrap follows the final wrap path. In checkpoint mode, follow the
 Checkpoint route below and stop at its exit; do not continue into final wrap.
-The generated Codex `$wrap --checkpoint` skill follows the same route.
+The generated Codex `$rig-wrap --checkpoint` skill follows the same route.
 
 ## Checkpoint route — preserve the exact active session
 
-Run this route only for `/wrap --checkpoint`. It saves current Rig memory and a
+Run this route only for `/rig-wrap --checkpoint`. It saves current Rig memory and a
 resumable handoff without clearing obligations, finalizing a name, or completing
 the session. A real provider SessionEnd can still end the record later; a later
-native resume may then create a continuation anchor. Run an ordinary `/wrap`
+native resume may then create a continuation anchor. Run an ordinary `/rig-wrap`
 later to perform all finalization gates.
 
 1. Run `git branch --show-current`, `git status --short`, and
@@ -127,7 +127,7 @@ later to perform all finalization gates.
    obligation clear, session completion, orphan scan, flag or compact-checkpoint
    cleanup, transcript pruning, permission scan, or the ordinary "What's next?"
    prompt. Leave wrap and post-merge reminders, record bytes, names, and
-   continuation lineage untouched. A later ordinary `/wrap` still performs
+   continuation lineage untouched. A later ordinary `/rig-wrap` still performs
    every finalization gate.
 
 If any checkpoint step fails after lock acquisition, release only the exact
@@ -193,8 +193,8 @@ Run this:
 ## Wrap report step
 
 **Run this after the git state check and any uncommitted-changes gate, before writing anything.**
-This report-first requirement applies equally to Claude `/wrap` and the generated
-Codex `$wrap` skill. If you are adapting the workflow manually in Codex, print
+This report-first requirement applies equally to Claude `/rig-wrap` and the generated
+Codex `$rig-wrap` skill. If you are adapting the workflow manually in Codex, print
 the report before any memory writes; if session identity is unresolved, include
 `Session: unresolved — no final session-file write performed` in the report and
 do not silently perform a partial wrap.
@@ -212,7 +212,7 @@ Gather all findings silently — no output yet:
 7. **Active tasks** — when the inventory is installed, read `$RIG_DIR/tasks/active/`; when omitted, record "task lifecycle omitted"
 8. **Session identity** — run `bin/rig session resolve --json` read-only; extract
    its session file, `anchor`, and `tentative_name`. Stop on ambiguous identity.
-9. **Skipped post-merge status** — if `/post-merge` was requested in the same turn but
+9. **Skipped post-merge status** — if `/rig-post-merge` was requested in the same turn but
    no merge is applicable, record the skip reason and next action.
 
 ### Report
@@ -234,7 +234,7 @@ Print a single structured report before executing anything:
 **Session-end markers:** [pruned N stale markers | none to prune]
 **ERRORS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **DECISIONS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
-**Feature docs:** [⚠ overlap detected — run /refresh-feature-doc X | no overlaps]
+**Feature docs:** [⚠ overlap detected — run /rig-refresh-feature-doc X | no overlaps]
 **Active tasks:** [task-slug | none]
 **Post-merge:** [skipped — reason and next action | not requested]
 
@@ -402,8 +402,8 @@ session touched files covered by documented features.
 5. For each feature doc, check if any changed file path overlaps with the paths in its `## Entry points` section.
 6. If overlap found, note:
    > "Feature docs that may need a refresh after this session's changes:
-   > - `[feature name]` — run `/refresh-feature-doc <name>`"
-   Advisory only — do not block the rest of /wrap.
+   > - `[feature name]` — run `/rig-refresh-feature-doc <name>`"
+   Advisory only — do not block the rest of /rig-wrap.
 7. If no overlap or no docs: skip silently.
 
 ---
@@ -434,7 +434,7 @@ that is **not already in** `.rig/memory/RIG_GAPS.md`:
 If there is nothing to log, skip silently — do not mention this step.
 
 > **Why this matters:** The Rig improves by collecting friction signals from real use.
-> Logging gaps during `/wrap` ensures they don't get lost. Use `/rig-gaps` to compile
+> Logging gaps during `/rig-wrap` ensures they don't get lost. Use `/rig-gaps` to compile
 > and submit them to The Rig dev session.
 
 ---
@@ -588,7 +588,7 @@ checkpoint_verify_snapshot_identity() {
 }
 checkpoint_verify_snapshot_identity || snapshot_write_failed
 OWNED_TASKS=()
-while IFS= read -r task; do OWNED_TASKS+=("$task"); done \
+while IFS= read -r task; do OWNED_TASKS+=("$rig-task"); done \
   < <(sed -n 's/^## Resuming from: //p' "$SNAP_DRAFT")
 SNAP_ARGS=(--file "$SNAP_DRAFT" --json)
 if [[ "${#OWNED_TASKS[@]}" -eq 0 ]]; then
@@ -613,7 +613,7 @@ else
     python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")') || snapshot_write_failed
   [[ -n "$CURRENT_FILE" && -n "$CURRENT_ANCHOR" ]] || snapshot_write_failed
   checkpoint_verify_snapshot_identity || snapshot_write_failed
-  for task in "${OWNED_TASKS[@]}"; do SNAP_ARGS+=(--owned-task "$task"); done
+  for task in "${OWNED_TASKS[@]}"; do SNAP_ARGS+=(--owned-task "$rig-task"); done
   RIG_SESSION_FILE="$CURRENT_FILE" RIG_SESSION_ANCHOR="$CURRENT_ANCHOR" \
     "$REPO/bin/rig" memory write-snapshot "${SNAP_ARGS[@]}" || snapshot_write_failed
 fi

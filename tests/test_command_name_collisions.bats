@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# tests/test_command_name_collisions.bats — issue #714.
+# tests/test_command_name_collisions.bats — issues #714 and #715.
 #
 # Claude Code lets a project or personal command/skill replace a same-named
 # built-in, and refuses custom skills named ship/ship-local/steward. The Rig
@@ -38,7 +38,7 @@ reserved_names() {
 # from them. Arguments: project commands dir, global skills dir, global
 # commands dir.
 shipped_names() {
-  local commands="$1" global_skills="$2" global_commands="$3" stage f
+  local commands="$1" global_skills="$2" global_commands="$3" manual_codex="${4:-$REPO_ROOT/templates/project/.codex/skills}" stage f
   for f in "$commands"/*.md; do [ -e "$f" ] && echo "project $(basename "$f" .md)"; done
   for f in "$global_skills"/*.md; do [ -e "$f" ] && echo "global $(basename "$f" .md)"; done
   for f in "$global_commands"/*.md; do [ -e "$f" ] && echo "global $(basename "$f" .md)"; done
@@ -48,6 +48,7 @@ shipped_names() {
   python3 "$REPO_ROOT/installer/generate-codex-skills.py" --output "$stage/global" \
     --base-branch main --global-skills-source "$global_skills" >/dev/null
   for f in "$stage"/project/*/; do [ -d "$f" ] && echo "codex-project $(basename "$f")"; done
+  for f in "$manual_codex"/*/; do [ -f "${f}SKILL.md" ] && echo "codex-project $(basename "$f")"; done
   for f in "$stage"/global/*/; do [ -d "$f" ] && echo "codex-global $(basename "$f")"; done
   return 0
 }
@@ -109,6 +110,27 @@ OLD_COMMANDS="status code-review debug run ship"
   collisions="$(reserved_collisions "$REPO_ROOT/templates/project/.claude/commands" \
     "$REPO_ROOT/templates/global/skills" "$REPO_ROOT/templates/global/commands")"
   [ -z "$collisions" ] || { printf 'Reserved names shipped:\n%s\n' "$collisions"; return 1; }
+}
+
+@test "guard: every shipped Rig command and skill has the rig- prefix" {
+  local unprefixed
+  unprefixed="$(shipped_names "$REPO_ROOT/templates/project/.claude/commands" \
+    "$REPO_ROOT/templates/global/skills" "$REPO_ROOT/templates/global/commands" |
+    awk '$2 !~ /^rig-/ { print }')"
+  [ -z "$unprefixed" ] || { printf 'Unprefixed Rig names:\n%s\n' "$unprefixed"; return 1; }
+}
+
+@test "guard: the prefix rule catches an unprefixed name in every provider surface" {
+  local fake="$BATS_TEST_TMPDIR/prefix-fake" unprefixed
+  mkdir -p "$fake/commands" "$fake/skills" "$fake/global-commands" "$fake/codex"
+  cp "$REPO_ROOT/templates/project/.claude/commands/rig-status.md" "$fake/commands/doc-list.md"
+  cp "$REPO_ROOT/templates/global/skills/rig-explain-basics.md" "$fake/skills/explain.md"
+  mkdir -p "$fake/codex/sprint"
+  : > "$fake/codex/sprint/SKILL.md"
+  unprefixed="$(shipped_names "$fake/commands" "$fake/skills" "$fake/global-commands" "$fake/codex" | awk '$2 !~ /^rig-/ { print }')"
+  [[ "$unprefixed" == *"project doc-list"* ]] || return 1
+  [[ "$unprefixed" == *"global explain"* ]] || return 1
+  [[ "$unprefixed" == *"codex-project sprint"* ]] || return 1
 }
 
 @test "guard: a seeded collision is detected" {
@@ -373,6 +395,86 @@ PY
   [ ! -e "$TEST_PROJECT/.claude/commands/ship.md" ]
 }
 
+@test "upgrade: unprefixed project commands and Codex skills migrate to rig names" {
+  local names="task wrap sprint kickoff recon post-merge session-name doc-feature doc-list feature-context pre-release-review refresh-feature-doc connector-preflight" name
+  install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent both --feature-docs
+  [ "$status" -eq 0 ]
+  for name in $names; do
+    [ -f "$TEST_PROJECT/.claude/commands/$name.md" ] || { echo "fixture lacks $name.md"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/$name/SKILL.md" ] || { echo "fixture lacks Codex $name"; return 1; }
+  done
+  [ -f "$TEST_PROJECT/.codex/skills/sprint/SKILL.md" ]
+
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent both
+  [ "$status" -eq 0 ]
+  for name in $names; do
+    [ ! -e "$TEST_PROJECT/.claude/commands/$name.md" ] || { echo "old command remains: $name"; return 1; }
+    [ ! -e "$TEST_PROJECT/.agents/skills/$name" ] || { echo "old skill remains: $name"; return 1; }
+    [ -f "$TEST_PROJECT/.claude/commands/rig-$name.md" ] || { echo "new command missing: rig-$name"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/rig-$name/SKILL.md" ] || { echo "new skill missing: rig-$name"; return 1; }
+  done
+  [ ! -e "$TEST_PROJECT/.codex/skills/sprint" ]
+  [ -f "$TEST_PROJECT/.codex/skills/rig-sprint/SKILL.md" ]
+}
+
+
+@test "upgrade: Codex-only feature-doc opt-in migrates without repeating the flag" {
+  local name
+  install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent codex --feature-docs
+  [ "$status" -eq 0 ]
+  for name in doc-feature doc-list feature-context refresh-feature-doc; do
+    [ -f "$TEST_PROJECT/.agents/skills/$name/SKILL.md" ] || { echo "fixture lacks Codex $name"; return 1; }
+  done
+
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent codex
+  [ "$status" -eq 0 ]
+  for name in doc-feature doc-list feature-context refresh-feature-doc; do
+    [ ! -e "$TEST_PROJECT/.agents/skills/$name" ] || { echo "old Codex skill remains: $name"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/rig-$name/SKILL.md" ] || { echo "new Codex skill missing: rig-$name"; return 1; }
+  done
+}
+
+@test "upgrade: user instructions naming pre-prefix commands are reported and preserved" {
+  install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent both
+  [ "$status" -eq 0 ]
+  printf '# Fixture\n\nClaude: run /task. Codex: run $task.\n' > "$TEST_PROJECT/CLAUDE.md"
+  printf '\n# team task tweak\n' >> "$TEST_PROJECT/.claude/commands/task.md"
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent both
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CLAUDE.md mentions renamed Rig commands or skills"* ]] || return 1
+  [[ "$output" == *"Preserved customized renamed Rig artifact: .claude/commands/task.md"* ]] || return 1
+  grep -Fq 'run /task' "$TEST_PROJECT/CLAUDE.md"
+  grep -Fq 'run $task' "$TEST_PROJECT/CLAUDE.md"
+  grep -Fq 'team task tweak' "$TEST_PROJECT/.claude/commands/task.md"
+  [ -f "$TEST_PROJECT/.claude/commands/rig-task.md" ]
+}
+
+@test "upgrade: rollback restores pre-prefix task command and generated Codex skill" {
+  install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent both
+  [ "$status" -eq 0 ]
+  local before_command before_skill id
+  before_command="$(cat "$TEST_PROJECT/.claude/commands/task.md")"
+  before_skill="$(cat "$TEST_PROJECT/.agents/skills/task/SKILL.md")"
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent both
+  [ "$status" -eq 0 ]
+  id="$("$TEST_PROJECT/bin/rig" upgrade rollback --last --dry-run --json 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["rollback_id"])')"
+  [ -n "$id" ]
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --last --confirm "$id"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_PROJECT/.claude/commands/task.md")" = "$before_command" ]
+  [ "$(cat "$TEST_PROJECT/.agents/skills/task/SKILL.md")" = "$before_skill" ]
+  [ ! -e "$TEST_PROJECT/.claude/commands/rig-task.md" ]
+}
+
 @test "upgrade: global code-review and debug skills are retired with a backup" {
   install_release "$PRIOR_RELEASE" --global-only --global-agent both --strategy merge
   [ "$status" -eq 0 ]
@@ -389,6 +491,24 @@ PY
   [ -f "$HOME/.agents/skills/rig-debug-basics/SKILL.md" ]
   [[ "$output" == *"global changes are not covered by rig upgrade rollback; see #721"* ]] || return 1
   [ -z "$(manifest_hash "$HOME/.claude/.rig-global-manifest" skills/code-review/SKILL.md)" ]
+}
+
+@test "upgrade: global explain refactor and write-tests skills migrate to purpose-prefixed names" {
+  install_release "$PRIOR_RELEASE" --global-only --global-agent both --strategy merge
+  [ "$status" -eq 0 ]
+  for name in explain refactor write-tests; do
+    [ -e "$HOME/.claude/skills/$name.md" ] || [ -f "$HOME/.claude/skills/$name/SKILL.md" ] || return 1
+    [ -f "$HOME/.agents/skills/$name/SKILL.md" ] || return 1
+  done
+  install_current --global-only --global-agent both --strategy upgrade
+  [ "$status" -eq 0 ]
+  for name in explain refactor write-tests; do
+    [ ! -e "$HOME/.claude/skills/$name.md" ] || return 1
+    [ ! -e "$HOME/.claude/skills/$name" ] || return 1
+    [ ! -e "$HOME/.agents/skills/$name" ] || return 1
+    [ -f "$HOME/.claude/skills/rig-$name-basics/SKILL.md" ] || return 1
+    [ -f "$HOME/.agents/skills/rig-$name-basics/SKILL.md" ] || return 1
+  done
 }
 
 @test "upgrade: a customized global skill is preserved" {
