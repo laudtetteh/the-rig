@@ -42,7 +42,7 @@ bind_session() {
   run run_prompt_submit old
   [ "$status" -eq 0 ]
   grep -Fq 'Rig handoff suggestion:' <<< "$output"
-  grep -Fq 'Reply explicitly before I run /handoff-checklist' <<< "$output"
+  grep -Fq 'Reply explicitly before I run /rig-handoff' <<< "$output"
   [ -f "$RIG_DIR/memory/.handoff-suggested" ]
   [ ! -f "$RIG_DIR/memory/.wrap-needed" ]
   [ ! -f "$RIG_DIR/memory/.post-merge-pending" ]
