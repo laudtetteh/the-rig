@@ -2101,8 +2101,8 @@ elif skills_available:
     # Its template directory includes optional commands even when not selected
     # for this install. Copied Claude skills are never command invocations.
     # Unknown /name tokens are never an allowed difference.
-    optional_commands = {"doc-feature", "doc-list", "feature-context",
-                         "refresh-feature-doc", "rig-gaps", "rig-propose"}
+    optional_commands = {"rig-doc-feature", "rig-doc-list", "rig-feature-context",
+                         "rig-refresh-feature-doc", "rig-gaps", "rig-propose"}
     # Without a manifest, present non-copied skill names are the only local
     # evidence for command names omitted from a Codex-only Claude destination.
     candidate_commands = skill_names - copied_names if inventory_unverified else set()

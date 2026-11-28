@@ -10,7 +10,7 @@
 # sparse, suggesting /fewer-permission-prompts to reduce session friction.
 #
 # Session handoff suggestion: when a session has been active longer than the
-# documented threshold, suggest /handoff-checklist once. This is a consent
+# documented threshold, suggest /rig-handoff once. This is a consent
 # gate only; the hook never runs /rig-wrap, /rig-post-merge, or any checklist step.
 #
 # Branch drift: when the exact session named by the payload's session_id was
@@ -106,7 +106,7 @@ rig_merge_detail() {
 # Print the pending-merge reminder in the active provider's syntax.
 rig_post_merge_warning() {
   local invocation
-  invocation=$(rig_workflow_invocation post-merge)
+  invocation=$(rig_workflow_invocation rig-post-merge)
   printf '⚠️ A merge landed since %s was last run.%s Memory may not reflect the merged state. Run %s now — or say '"'"'skip for current task'"'"' to proceed without clearing the reminder.' \
     "$invocation" "$(rig_merge_detail "$1")" "$invocation"
 }
@@ -114,7 +114,7 @@ rig_post_merge_warning() {
 # Print the missed-wrap reminder in the active provider's syntax.
 rig_wrap_warning() {
   local invocation
-  invocation=$(rig_workflow_invocation wrap)
+  invocation=$(rig_workflow_invocation rig-wrap)
   printf '⚠️ The last session ended without running %s. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run %s now to capture session state before starting new work — or say '"'"'skip wrap'"'"' to proceed anyway.' \
     "$invocation" "$invocation"
 }
@@ -276,7 +276,7 @@ fi
 
 # Session-size/cost benchmark — default 2 hours elapsed wall-clock for the
 # active session. This intentionally suggests only; the user must explicitly
-# agree before /handoff-checklist runs any checklist work.
+# agree before /rig-handoff runs any checklist work.
 if [[ "$HANDOFF_PENDING" == true ]] && command -v python3 >/dev/null 2>&1; then
   HANDOFF_SECONDS="${RIG_HANDOFF_ELAPSED_SECONDS:-7200}"
   handoff_age=$(HANDOFF_SECONDS="$HANDOFF_SECONDS" python3 - "$PROMPT_SESSION_FILE" <<'PYEOF' 2>/dev/null || true
@@ -306,7 +306,7 @@ PYEOF
   if [[ -n "$handoff_age" ]]; then
     printf '%s\n' "$PROMPT_SESSION_ANCHOR" > "$HANDOFF_SUGGESTED" 2>/dev/null || true
     [[ -n "$WARNINGS" ]] && WARNINGS+=$'\n\n'
-    WARNINGS+="Rig handoff suggestion: this session has been active for about $((handoff_age / 60)) minutes. Want to wrap and hand off to a new session? Reply explicitly before I run $(rig_workflow_invocation handoff-checklist); silence or an ambiguous reply is not consent."
+    WARNINGS+="Rig handoff suggestion: this session has been active for about $((handoff_age / 60)) minutes. Want to wrap and hand off to a new session? Reply explicitly before I run $(rig_workflow_invocation rig-handoff); silence or an ambiguous reply is not consent."
   fi
 fi
 

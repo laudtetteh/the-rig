@@ -68,7 +68,7 @@ prompt_context() {
 @test "an unknown provider gets a neutral workflow name" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   prompt_context other-agent
-  [[ "$CONTEXT" == *"Run the post-merge workflow now"* ]] || return 1
+  [[ "$CONTEXT" == *"Run the rig-post-merge workflow now"* ]] || return 1
   [[ "$CONTEXT" != *"/rig-post-merge"* && "$CONTEXT" != *'$rig-post-merge'* ]] || return 1
 }
 
@@ -157,7 +157,7 @@ prompt_context() {
     bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/prompt-submit.sh' _ "$CASE_DIR" "$payload"
   [ "$status" -eq 0 ]
   [[ "$output" == *"handoff suggestion"* ]] || return 1
-  [[ "$output" == *'$handoff-checklist'* && "$output" != *"/handoff-checklist"* ]] || return 1
+  [[ "$output" == *'$rig-handoff'* && "$output" != *"/rig-handoff"* ]] || return 1
 
   patch=$'*** Begin Patch\n*** Add File: CLAUDE.md\n+unsafe\n*** End Patch'
   payload=$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"apply_patch","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$CASE_DIR" "$patch")

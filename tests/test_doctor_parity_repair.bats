@@ -234,7 +234,7 @@ PY
   before="$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")"
   fix --confirm
   [ "$status" -eq 3 ]
-  [[ "$output" == *"refused: .agents/skills/wrap (no install manifest records the generated skill inventory"* ]] || return 1
+  [[ "$output" == *"refused: .agents/skills/rig-wrap (no install manifest records the generated skill inventory"* ]] || return 1
   [ "$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")" = "$before" ]
 }
 

@@ -43,7 +43,7 @@ run_install() {
   [ "$status" -eq 0 ]
   [ ! -d "$TEST_PROJECT/.claude/commands" ]
 
-  expected="$(find "$REPO_ROOT/templates/project/.claude/commands" -maxdepth 1 -name '*.md' ! -name 'doc-feature.md' ! -name 'doc-list.md' ! -name 'feature-context.md' ! -name 'refresh-feature-doc.md' ! -name 'rig-gaps.md' ! -name 'rig-propose.md' | wc -l | tr -d ' ')"
+  expected="$(find "$REPO_ROOT/templates/project/.claude/commands" -maxdepth 1 -name '*.md' ! -name 'rig-doc-feature.md' ! -name 'rig-doc-list.md' ! -name 'rig-feature-context.md' ! -name 'rig-refresh-feature-doc.md' ! -name 'rig-gaps.md' ! -name 'rig-propose.md' | wc -l | tr -d ' ')"
   actual="$(find "$TEST_PROJECT/.agents/skills" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ')"
   [ "$actual" -eq "$expected" ]
   [ -f "$TEST_PROJECT/.agents/skills/rig-status/references/command.md" ]
