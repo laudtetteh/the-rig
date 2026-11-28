@@ -588,7 +588,7 @@ checkpoint_verify_snapshot_identity() {
 }
 checkpoint_verify_snapshot_identity || snapshot_write_failed
 OWNED_TASKS=()
-while IFS= read -r task; do OWNED_TASKS+=("$rig-task"); done \
+while IFS= read -r task; do OWNED_TASKS+=("$task"); done \
   < <(sed -n 's/^## Resuming from: //p' "$SNAP_DRAFT")
 SNAP_ARGS=(--file "$SNAP_DRAFT" --json)
 if [[ "${#OWNED_TASKS[@]}" -eq 0 ]]; then
@@ -613,7 +613,7 @@ else
     python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")') || snapshot_write_failed
   [[ -n "$CURRENT_FILE" && -n "$CURRENT_ANCHOR" ]] || snapshot_write_failed
   checkpoint_verify_snapshot_identity || snapshot_write_failed
-  for task in "${OWNED_TASKS[@]}"; do SNAP_ARGS+=(--owned-task "$rig-task"); done
+  for task in "${OWNED_TASKS[@]}"; do SNAP_ARGS+=(--owned-task "$task"); done
   RIG_SESSION_FILE="$CURRENT_FILE" RIG_SESSION_ANCHOR="$CURRENT_ANCHOR" \
     "$REPO/bin/rig" memory write-snapshot "${SNAP_ARGS[@]}" || snapshot_write_failed
 fi

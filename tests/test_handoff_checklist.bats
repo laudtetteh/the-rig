@@ -105,7 +105,7 @@ snapshot_pointer_phrase() {
   python3 "$REPO_ROOT/installer/generate-codex-skills.py" --output "$out" --base-branch main \
     "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md" \
     "$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
-  for name in rig-handoff wrap; do
+  for name in rig-handoff rig-wrap; do
     grep -Fq 'display-only' "$out/$name/references/command.md"
     grep -Fq '$RIG_DIR/memory/NEXT_SESSION_PROMPT.md' "$out/$name/references/command.md"
   done

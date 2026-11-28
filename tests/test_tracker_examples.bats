@@ -11,7 +11,7 @@ setup() {
 
 @test "naming guidance uses a tracker-neutral REF instead of GitHub-only #N" {
   local file
-  for file in "$COMMANDS/wrap.md" "$COMMANDS/session-name.md" "$COMMANDS/post-merge.md" "$PROCESS"; do
+  for file in "$COMMANDS/rig-wrap.md" "$COMMANDS/rig-session-name.md" "$COMMANDS/rig-post-merge.md" "$PROCESS"; do
     if grep -Fq 'short-desc #N' "$file"; then echo "GitHub-only format in $file" >&3; return 1; fi
     if grep -Fq '#A–#B' "$file"; then echo "GitHub-only range in $file" >&3; return 1; fi
     grep -Fq 'type short-desc REF' "$file" || { echo "no REF format in $file" >&3; return 1; }
@@ -20,7 +20,7 @@ setup() {
 
 @test "each naming command reads shared tracker configuration and defines generic REF" {
   local file tracker
-  for file in "$COMMANDS/wrap.md" "$COMMANDS/session-name.md" "$COMMANDS/post-merge.md"; do
+  for file in "$COMMANDS/rig-wrap.md" "$COMMANDS/rig-session-name.md" "$COMMANDS/rig-post-merge.md"; do
     grep -Fq 'bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"' "$file" || { echo "no shared tracker read in $file" >&3; return 1; }
     for tracker in '`github` (or absent) | `#184`' '`linear` | `ENG-184`' '`trello` | `trello:a1B2c3`' \
       '`gus` | `W-1234567`' '`none` | omit it'; do

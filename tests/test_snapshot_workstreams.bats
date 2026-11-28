@@ -154,7 +154,7 @@ PY
   run "$rig" memory workflow-lock acquire --owner-anchor wrap --provider-pid "$$" --json
   [ "$status" -eq 0 ]
   token=$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-  workflow_release_block wrap > "$BATS_TEST_TMPDIR/release.sh"
+  workflow_release_block rig-wrap > "$BATS_TEST_TMPDIR/release.sh"
   run env REPO="$CASE_DIR" SNAP_LOCK_TOKEN="$token" bash "$BATS_TEST_TMPDIR/release.sh"
   [ "$status" -eq 0 ]
   run "$rig" memory workflow-lock acquire --owner-anchor next --json
@@ -165,7 +165,7 @@ PY
   run "$rig" memory workflow-lock acquire --owner-anchor merge --provider-pid "$$" --json
   [ "$status" -eq 0 ]
   token=$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-  workflow_release_block post-merge > "$BATS_TEST_TMPDIR/release.sh"
+  workflow_release_block rig-post-merge > "$BATS_TEST_TMPDIR/release.sh"
   run env REPO="$CASE_DIR" SNAP_LOCK_TOKEN="$token" bash "$BATS_TEST_TMPDIR/release.sh"
   [ "$status" -eq 0 ]
   run "$rig" memory workflow-lock acquire --owner-anchor next --json
@@ -920,7 +920,7 @@ PY
   draft="$CASE_DIR/.rig/memory/.snapshot-draft-${token}.md"
   printf '# New shared context\n' > "$draft"
   printf '<!-- rig:handoff-start broken -->\n' > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
-  snapshot_command_block wrap > "$BATS_TEST_TMPDIR/wrap-snapshot.sh"
+  snapshot_command_block rig-wrap > "$BATS_TEST_TMPDIR/wrap-snapshot.sh"
   run env WRAP_SNAPSHOT_MODE=final REPO="$CASE_DIR" RIG_DIR="$CASE_DIR/.rig" SNAP_LOCK_TOKEN="$token" bash "$BATS_TEST_TMPDIR/wrap-snapshot.sh"
   [ "$status" -ne 0 ]
   [ -f "$draft" ]
@@ -946,7 +946,7 @@ PY
     python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
   draft="$CASE_DIR/.rig/memory/.snapshot-draft-${token}.md"
   candidate "$draft" feat/continuation task-a
-  snapshot_command_block wrap > "$BATS_TEST_TMPDIR/wrap-continuation.sh"
+  snapshot_command_block rig-wrap > "$BATS_TEST_TMPDIR/wrap-continuation.sh"
   run env WRAP_SNAPSHOT_MODE=final RIG_SESSION_FILE="$file_a" RIG_SESSION_ANCHOR="$original_anchor" \
     REPO="$CASE_DIR" RIG_DIR="$CASE_DIR/.rig" SNAP_LOCK_TOKEN="$token" \
     bash "$BATS_TEST_TMPDIR/wrap-continuation.sh"
@@ -978,7 +978,7 @@ PY
   before_marker=$(shasum -a 256 "$CASE_DIR/.rig/memory/.wrap-needed")
   before_post_merge=$(shasum -a 256 "$CASE_DIR/.rig/memory/.post-merge-pending")
   snapshot="$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
-  snapshot_command_block wrap > "$BATS_TEST_TMPDIR/checkpoint-snapshot.sh"
+  snapshot_command_block rig-wrap > "$BATS_TEST_TMPDIR/checkpoint-snapshot.sh"
 
   token=$($rig memory workflow-lock acquire --owner-anchor "$anchor_b" --json | \
     python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -1113,7 +1113,7 @@ PY
   draft="$CASE_DIR/.rig/memory/.snapshot-draft-${token}.md"
   printf '# New shared context\n' > "$draft"
   printf '<!-- rig:handoff-start broken -->\n' > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
-  snapshot_command_block post-merge > "$BATS_TEST_TMPDIR/post-merge-snapshot.sh"
+  snapshot_command_block rig-post-merge > "$BATS_TEST_TMPDIR/post-merge-snapshot.sh"
   run env REPO="$CASE_DIR" RIG_DIR="$CASE_DIR/.rig" SNAP_LOCK_TOKEN="$token" bash "$BATS_TEST_TMPDIR/post-merge-snapshot.sh"
   [ "$status" -ne 0 ]
   [ -f "$draft" ]

@@ -83,10 +83,10 @@ PYEOF
 _seed_project() {
   run_installer --strategy merge
   [ "$status" -eq 0 ]
-  _age_file .claude/commands/wrap.md
+  _age_file .claude/commands/rig-wrap.md
   _age_file .claude/hooks/pre-compact.sh
   _age_file .rig/processes/POST_MERGE_WORKFLOW.md
-  printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/task.md"
+  printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
 }
 
 # Newest report: reports are named by timestamp, and a test may legitimately
@@ -199,7 +199,7 @@ print(json.loads(sys.stdin.read())['report_path'])
   local rig_ext="$TEMP_DIR/rig-ext"
   run_installer_stealth "$rig_ext" --strategy merge
   [ "$status" -eq 0 ]
-  rm -f "$TEST_PROJECT/.claude/commands/wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
 
   run_installer_stealth "$rig_ext" --strategy agent-upgrade
   [ "$status" -eq 0 ]
@@ -300,12 +300,12 @@ print('ok')
   # through copy_file()'s no-collision branch, which never reaches
   # _upgrade_write(). Without a record there, the rollback contract is
   # near-empty for exactly the upgrades that change the most.
-  rm -f "$TEST_PROJECT/.claude/commands/wrap.md" "$TEST_PROJECT/.claude/hooks/stop.sh"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" "$TEST_PROJECT/.claude/hooks/stop.sh"
 
   run_installer --strategy agent-upgrade
   [ "$status" -eq 0 ]
 
-  [ "$(_report_field "sorted(c['path'] for c in d['changes'] if c['operation'] == 'created')")" = "['.claude/commands/wrap.md', '.claude/hooks/stop.sh']" ]
+  [ "$(_report_field "sorted(c['path'] for c in d['changes'] if c['operation'] == 'created')")" = "['.claude/commands/rig-wrap.md', '.claude/hooks/stop.sh']" ]
   [ "$(_report_field "all(c['before']['type'] == 'absent' for c in d['changes'] if c['operation'] == 'created')")" = "True" ]
   [ "$(_report_field "all(c.get('absent_before') for c in d['changes'] if c['operation'] == 'created')")" = "True" ]
 }

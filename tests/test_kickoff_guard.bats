@@ -373,7 +373,7 @@ PY
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$out" --base-branch main "$KICKOFF"
   [ "$status" -eq 0 ]
-  local skill="$out/kickoff/references/command.md"
+  local skill="$out/rig-kickoff/references/command.md"
   [ -f "$skill" ]
   run /usr/bin/grep -q 'kickoff-tracker-probe-start' "$skill"
   [ "$status" -eq 0 ]
