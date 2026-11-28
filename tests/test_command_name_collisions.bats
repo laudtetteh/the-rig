@@ -532,6 +532,6 @@ PY
   grep -Fq 'Open a Codex session in your project and run \$rig-kickoff or \$rig-task' "$REPO_ROOT/install.sh"
   run "$REPO_ROOT/install.sh" --help
   [ "$status" -eq 0 ]
-  [[ "$output" == *'Includes: /rig-doc-feature, /rig-doc-list, /rig-feature-context,'* ]]
-  [[ "$output" == *'/rig-refresh-feature-doc, docs/INDEX.md, and docs/features/README.md.'* ]]
+  case "$output" in *'Includes: /rig-doc-feature, /rig-doc-list, /rig-feature-context,'*) ;; *) return 1 ;; esac
+  case "$output" in *'/rig-refresh-feature-doc, docs/INDEX.md, and docs/features/README.md.'*) ;; *) return 1 ;; esac
 }
