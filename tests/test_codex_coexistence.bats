@@ -242,6 +242,12 @@ PY
   [[ "$output" == *"governance file"* ]] || return 1
   [[ "$output" == *"Ask a project maintainer to review and apply"* ]] || return 1
 
+  mkdir -p "$TEST_PROJECT/.agents/skills/rig-propose"
+  touch "$TEST_PROJECT/.agents/skills/rig-propose/SKILL.md"
+  run_adapter "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'$rig-propose'* && "$output" != *"/rig-propose"* ]] || return 1
+
   patch='*** Begin Patch
 *** Update File: src/../CLAUDE.md
 *** End Patch'

@@ -160,6 +160,8 @@ prompt_context() {
   [[ "$output" == *'$rig-handoff'* && "$output" != *"/rig-handoff"* ]] || return 1
 
   patch=$'*** Begin Patch\n*** Add File: CLAUDE.md\n+unsafe\n*** End Patch'
+  mkdir -p "$CASE_DIR/.agents/skills/rig-propose"
+  touch "$CASE_DIR/.agents/skills/rig-propose/SKILL.md"
   payload=$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"apply_patch","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$CASE_DIR" "$patch")
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' _ "$CASE_DIR" "$payload"
   [ "$status" -eq 2 ]

@@ -494,9 +494,11 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   tmpdir=$(mktemp -d)
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
-    --tracking repo --contribute 2>/dev/null
+    --tracking repo --project-agent both --contribute 2>/dev/null
   [ -f "$tmpdir/.claude/commands/rig-gaps.md" ]
   [ -f "$tmpdir/.claude/commands/rig-propose.md" ]
+  [ -f "$tmpdir/.agents/skills/rig-gaps/SKILL.md" ]
+  [ -f "$tmpdir/.agents/skills/rig-propose/SKILL.md" ]
   rm -rf "$tmpdir"
 }
 
