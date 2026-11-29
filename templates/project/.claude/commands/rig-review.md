@@ -20,7 +20,7 @@ Extract these fields. A field is **enabled** only when it appears **uncommented*
 
 ```bash
 # From CLAUDE.md (uncommented form — lines starting with # are disabled):
-# test-command: <command>    — e.g. "bats tests/" or "pytest" or "npm test"
+# test-command: <command>    — e.g. "cd <repo> && bats tests/" or "pytest" or "npm test"
 # lint-command: <command>    — e.g. "bash -n install.sh" or "npm run lint"
 # base-branch: <branch>      — default: main
 # testing: playwright        — if present and uncommented, enables Playwright step
@@ -28,7 +28,7 @@ Extract these fields. A field is **enabled** only when it appears **uncommented*
 # prod-url: <url>            — included in report if set
 ```
 
-Also read `.rig/rules/coding-standards.md` (if present) to inform the Style findings step.
+Also read `$RIG_DIR/rules/coding-standards.md` (if present) to inform the Style findings step.
 
 ---
 
@@ -162,10 +162,10 @@ Analyse the diff and classify findings into five categories. Only surface real i
 **Test coverage gaps** — new logic branches with no corresponding test; changed behaviour not covered by existing tests.
 
 **Dependency impact gaps** — upstream/downstream surfaces, generated artifacts,
-docs/examples, or runtime contracts that are affected by the change but were not
+<repo>/docs/examples, or runtime contracts that are affected by the change but were not
 updated or validated.
 
-**Style and conventions** — deviations from `.rig/rules/coding-standards.md`; naming inconsistencies; dead code; commented-out code in committed changes.
+**Style and conventions** — deviations from `$RIG_DIR/rules/coding-standards.md`; naming inconsistencies; dead code; commented-out code in committed changes.
 
 ---
 

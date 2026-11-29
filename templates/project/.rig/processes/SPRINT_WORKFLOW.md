@@ -116,7 +116,7 @@ let the harness manage continuation unless the coordinator explicitly asks for a
 manual detach. A worker waiting on validation must report the exact command and
 tool/session identifier, must not start duplicate validation while that run is
 active, and must preserve the project rule that focused local tests are normal
-while the full local `bats tests/` suite requires an explicit coordinator
+while the full local `bats tests/` suite from the project repository root requires an explicit coordinator
 exception. Prompts to review or validation workers must state that constraint
 verbatim.
 

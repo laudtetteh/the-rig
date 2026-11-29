@@ -18,7 +18,7 @@ they actively mislead future sessions.
 Examples:
 ```
 /rig-refresh-feature-doc upcoming grants feed
-/rig-refresh-feature-doc docs/features/upnext-feed.md
+/rig-refresh-feature-doc <repo>/docs/features/upnext-feed.md
 /rig-refresh-feature-doc user auth
 ```
 
@@ -31,7 +31,7 @@ If the argument doesn't match any existing doc, list the docs in
 ## What this does
 
 > **Project docs resolution:** Documentation lives in the project tree even when
-> `.rig/` uses stealth or external tracking. Resolve the project root before
+> `$RIG_DIR/` uses stealth or external tracking. Resolve the project root before
 > reading or writing any feature doc path.
 >
 > ```bash
@@ -39,7 +39,7 @@ If the argument doesn't match any existing doc, list the docs in
 > DOCS_DIR="$REPO/docs/features"
 > ```
 >
-> Substitute `$DOCS_DIR` for `docs/features/` in every step below.
+> Substitute `$DOCS_DIR` for `<repo>/docs/features/` in every step below.
 
 ### Step 1 — Load the existing doc
 
@@ -63,7 +63,7 @@ For each claim in the doc, re-read the referenced file and line range:
   that were removed or changed
 - **Gotchas** — verify each gotcha still applies; remove ones that were fixed
 - **Related features table** — if the doc has a `## Related features` section,
-  check that every linked doc still exists (`docs/features/<slug>.md`). Remove
+  check that every linked doc still exists (`<repo>/docs/features/<slug>.md`). Remove
   rows pointing to deleted docs. Add rows for any new features that now interact
   with this one.
 
@@ -100,9 +100,9 @@ Do **not** rewrite the Summary unless the feature's fundamental purpose changed.
 ### Step 5 — Side effects
 
 1. **Update the index** — update the `Last updated` date for this feature in
-   `docs/features/README.md`.
+   `<repo>/docs/features/README.md`.
 
-   Also update `docs/INDEX.md` in the parent docs directory so it has one row
+   Also update `<repo>/docs/INDEX.md` in the parent docs directory so it has one row
    for this feature doc:
 
    ```

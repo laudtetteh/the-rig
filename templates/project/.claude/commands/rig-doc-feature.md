@@ -1,7 +1,7 @@
 # Command: /rig-doc-feature
 
 Research a named feature end-to-end and produce a structured feature doc in
-`docs/features/`.
+`<repo>/docs/features/`.
 
 Run this any time you've traced through 5+ files to understand how something
 works — capture the knowledge while it's fresh so future sessions don't repeat
@@ -10,8 +10,8 @@ the same archaeology.
 Use this command only for product or business feature traces. If the requested
 document is an operational runbook, one-off validation report, research spike,
 agent/Rig/browser/MCP note, or durable project record, put it under the
-appropriate docs category instead and update `docs/INDEX.md`; do not file it
-under `docs/features/`.
+appropriate docs category instead and update `<repo>/docs/INDEX.md`; do not file it
+under `<repo>/docs/features/`.
 
 > **Tip:** If you haven't already, run `/rig-recon <feature>` first. It sweeps PR
 > history and commit messages so you understand how the feature evolved before
@@ -40,7 +40,7 @@ If no argument is given, ask: **"Which feature should I document?"**
 ## What this does
 
 > **Project docs resolution:** Documentation lives in the project tree even when
-> `.rig/` uses stealth or external tracking. Resolve the project root before
+> `$RIG_DIR/` uses stealth or external tracking. Resolve the project root before
 > reading or writing any feature doc path.
 >
 > ```bash
@@ -48,7 +48,7 @@ If no argument is given, ask: **"Which feature should I document?"**
 > DOCS_DIR="$REPO/docs/features"
 > ```
 >
-> Substitute `$DOCS_DIR` for `docs/features/` in every step below.
+> Substitute `$DOCS_DIR` for `<repo>/docs/features/` in every step below.
 
 ### Step 1 — Confirm the feature
 
@@ -124,7 +124,7 @@ Then update the project docs index at the parent docs directory:
 | [`features/<slug>.md`](features/<slug>.md) | Feature: <Feature name> |
 ```
 
-If `docs/INDEX.md` is missing, create it using the canonical table format before adding the row.
+If `<repo>/docs/INDEX.md` is missing, create it using the canonical table format before adding the row.
 
 ---
 

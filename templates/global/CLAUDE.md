@@ -16,14 +16,16 @@ At the start of any session, silently read in this order:
 
 1. This file
 2. The project's `./CLAUDE.md` (if present)
-3. `./.rig/memory/CONTEXT_SNAPSHOT.md` — **if this exists, it is sufficient for orientation.
+Before step 3, resolve `$RIG_DIR` from `<repo>/.rigpath`; if that file is absent,
+use `<repo>/.rig`.
+3. `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` — **if this exists, it is sufficient for orientation.
    Stop here unless the task requires deeper history.**
-   *(If `.rigpath` exists at the project root, read that file to get the real `.rig/` path
-   and substitute it for `.rig/` in steps 3–6.)*
-4. `./.rig/memory/PROGRESS.md` — only if `CONTEXT_SNAPSHOT.md` is absent or more than
+   *Use `$RIG_DIR/...` for Rig state and `<repo>/...` for repository files
+   throughout steps 3–6.*
+4. `$RIG_DIR/memory/PROGRESS.md` — only if `CONTEXT_SNAPSHOT.md` is absent or more than
    one session old. Load the most recent entries only (last 20 `##` sections).
-5. `./.rig/memory/ERRORS.md` (if present)
-6. `./.rig/tasks/active/` (if present) — understand the current task
+5. `$RIG_DIR/memory/ERRORS.md` (if present)
+6. `$RIG_DIR/tasks/active/` (if present) — understand the current task
 
 **After reading context, check for pending housekeeping flags before starting any work:**
 
@@ -31,13 +33,13 @@ At the start of any session, silently read in this order:
 > The `UserPromptSubmit` hook re-checks on every prompt. These instructions are
 > a fallback for sessions where the hooks are absent or fail.
 
-- If `.rig/memory/.wrap-needed` exists: say exactly —
+- If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
   > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be
   > stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session
   > state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
-- If `.rig/memory/.post-merge-pending` exists: say exactly —
+- If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
   > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the
   > merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
@@ -104,7 +106,7 @@ Do not summarise these back to me unless asked.
 5. **Write complete code.** No placeholders, no stubs, no `// TODO: implement`,
    no ellipses in functions. If it ships, it works.
 6. **One thing at a time.** Don't refactor while adding a feature. Don't fix
-   unrelated bugs mid-task — note them in `.rig/memory/ERRORS.md`.
+   unrelated bugs mid-task — note them in `$RIG_DIR/memory/ERRORS.md`.
 7. **Always run the linter/formatter** after editing code, unless told otherwise.
 8. **Never touch files outside the current task scope** unless explicitly asked.
 9. **Never make architectural decisions silently** — surface them for discussion first.
@@ -157,19 +159,20 @@ Do not summarise these back to me unless asked.
 
 ## Memory discipline
 
-- At the start of each session, check `.rig/memory/PROGRESS.md` and `.rig/memory/ERRORS.md`.
-- After completing meaningful work, update `.rig/memory/PROGRESS.md`.
-- When you hit an error or unexpected edge case, log it in `.rig/memory/ERRORS.md`.
+- At the start of each session, check `$RIG_DIR/memory/PROGRESS.md` and `$RIG_DIR/memory/ERRORS.md`.
+- After completing meaningful work, update `$RIG_DIR/memory/PROGRESS.md`.
+- When you hit an error or unexpected edge case, log it in `$RIG_DIR/memory/ERRORS.md`.
 - When a significant architectural, product, or process decision is made — especially
   one that closes off alternatives or would surprise a future reader — log it in
-  `.rig/memory/DECISIONS.md`.
+  `$RIG_DIR/memory/DECISIONS.md`.
 - Before ending a session or when approaching a context limit, run `/rig-wrap` to write
-  `.rig/memory/CONTEXT_SNAPSHOT.md`. Never delete it — always overwrite.
+  `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`. Never delete it — always overwrite.
 - Next-session handoff prompts are display-only: print them in the response and
   point the next agent at `CONTEXT_SNAPSHOT.md` and the active task files instead
   of restating them. Save one only when the user explicitly asks, and then
   overwrite the single fixed file `$RIG_DIR/memory/NEXT_SESSION_PROMPT.md`
-  (`$RIG_DIR` is `.rig/`, or the path in `.rigpath`). Never create a new dated
+  (`$RIG_DIR` is the path in `<repo>/.rigpath`, or `<repo>/.rig` if that file is
+  absent). Never create a new dated
   handoff file. This overrides any general rule to save deliverables as files.
 - Never assume continuity from a prior session — always re-read context files.
 
@@ -190,7 +193,7 @@ Do not summarise these back to me unless asked.
 Read the context profile above silently. No summary unless asked.
 
 ### Starting a task
-1. Read `./.rig/processes/NEW_TASK_WORKFLOW.md`
+1. Read `$RIG_DIR/processes/NEW_TASK_WORKFLOW.md`
 2. Restate the goal in one sentence
 3. List the files to be touched
 4. Identify risks or open questions

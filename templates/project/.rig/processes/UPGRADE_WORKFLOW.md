@@ -14,7 +14,7 @@ The Rig has three upgrade surfaces on this machine:
 
 1. **`~/tools/the-rig`** — the installer source (shared across all projects)
 2. **Global agent layers** — Claude `~/.claude/` and Codex `~/.agents/skills/`
-3. **Project layer** — shared `.rig/` and `.husky/`, Claude `.claude/`, generated Codex `.agents/skills/`, and Codex `.codex/`
+3. **Project layer** — shared `$RIG_DIR/` and `.husky/`, Claude `.claude/`, generated Codex `.agents/skills/`, and Codex `.codex/`
 
 The installer (`install.sh`) handles the project layer automatically via its **Upgrade** strategy.
 The global `CLAUDE.md` requires a manual diff + surgical edit (see below).
@@ -26,8 +26,8 @@ The global `CLAUDE.md` requires a manual diff + surgical edit (see below).
 Before starting:
 
 - [ ] Run `/rig-wrap` to snapshot current session state
-- [ ] Check for `.rig/memory/.post-merge-pending` — if present, run `/rig-post-merge` first
-- [ ] Note the current version: `cat .rig/VERSION`
+- [ ] Check for `$RIG_DIR/memory/.post-merge-pending` — if present, run `/rig-post-merge` first
+- [ ] Note the current version: `cat $RIG_DIR/VERSION`
 - [ ] Confirm no in-flight task work you don't want to checkpoint
 
 ---
@@ -67,7 +67,7 @@ git -C "$INSTALLER_SRC" checkout main && git -C "$INSTALLER_SRC" pull --ff-only 
 Before touching anything, know exactly what the upgrade will affect:
 
 Installed paths are resolved per tracking mode, using the same rules as
-install.sh: `.rig/` files live at the `.rigpath` target in stealth/external
+install.sh: `$RIG_DIR/` files live at the `.rigpath` target in stealth/external
 installs, and stealth installs keep their git hooks in `.git/hooks/` instead
 of `.husky/`. `[BASE_BRANCH]` is substituted before comparing.
 
@@ -234,25 +234,25 @@ The installer will:
 
 ## Step 5 — Fix VERSION and manifest (if needed)
 
-The `.rig/VERSION` should be updated automatically by the upgrade. Verify:
+The `$RIG_DIR/VERSION` should be updated automatically by the upgrade. Verify:
 
 ```bash
-cat .rig/VERSION   # should show the new version
+cat "$RIG_DIR/VERSION"   # should show the new version
 ```
 
 If it still shows the old version, fix manually:
 
 ```bash
-echo "X.Y.Z" > .rig/VERSION
+echo "X.Y.Z" > "$RIG_DIR/VERSION"
 if command -v sha256sum >/dev/null 2>&1; then
-  NEW_HASH=$(sha256sum .rig/VERSION | awk '{print $1}')
+  NEW_HASH=$(sha256sum "$RIG_DIR/VERSION" | awk '{print $1}')
 elif command -v shasum >/dev/null 2>&1; then
-  NEW_HASH=$(shasum -a 256 .rig/VERSION | awk '{print $1}')
+  NEW_HASH=$(shasum -a 256 "$RIG_DIR/VERSION" | awk '{print $1}')
 else
   echo "ERROR: sha256sum or shasum is required to update the manifest." >&2
   exit 1
 fi
-# Edit .rig/memory/.rig-manifest and replace the old VERSION hash with $NEW_HASH
+# Edit "$RIG_DIR/memory/.rig-manifest" and replace the old VERSION hash with $NEW_HASH
 ```
 
 ---
@@ -260,7 +260,7 @@ fi
 ## Step 6 — Verify
 
 ```bash
-cat .rig/VERSION                         # confirm new version
+cat "$RIG_DIR/VERSION"                   # confirm new version
 cat .claude/settings.json | python3 -c \
   "import json,sys; s=json.load(sys.stdin); \
    [print(k, len(v), 'entries') for k,v in s.get('hooks',{}).items()]"
@@ -291,9 +291,9 @@ What can be committed depends on the tracking mode (install.sh's rules):
 | Mode | How install.sh identifies it | What to stage |
 |---|---|---|
 | stealth | `.rigpath` points under `$HOME/.rig/projects/` | Nothing — every Rig artifact is in `.git/info/exclude` or outside the repo; skip this step |
-| external | `.rigpath` points anywhere else | Only the project files the installer wrote (`.rig/` is outside the repo) |
-| local | no `.rigpath`; `.rig/` in the git exclude file or `.gitignore` | Same as external — never stage `.rig/` |
-| repo | no `.rigpath`; `.rig/` is git-tracked | The files the installer wrote, plus its `.rig/` bookkeeping (`VERSION`, manifest, `install-targets.json`, `contextual-tips.sh`) |
+| external | `.rigpath` points anywhere else | Only the project files the installer wrote (`$RIG_DIR/` is outside the repo) |
+| local | no `.rigpath`; `$RIG_DIR/` in the git exclude file or `.gitignore` | Same as external — never stage `$RIG_DIR/` |
+| repo | no `.rigpath`; `$RIG_DIR/` is git-tracked | The files the installer wrote, plus its `$RIG_DIR/` bookkeeping (`VERSION`, manifest, `install-targets.json`, `contextual-tips.sh`) |
 
 For any upgrade that modifies 4 or more files (hooks, commands, process files, VERSION),
 run these steps in order from the project root. Replace `X.Y.Z` with the new version.
@@ -333,7 +333,7 @@ git checkout -b chore/rig-upgrade-vX.Y.Z
    `.claude/settings.local.json` and turns `.claude/worktrees/*` checkouts into
    embedded repositories). Ignored or unchanged paths are skipped. The block
    refuses to stage if the Step 4 log is missing or older than the installed
-   `.rig/VERSION` (a stale log from an earlier run). Installer lines are
+   `$RIG_DIR/VERSION` (a stale log from an earlier run). Installer lines are
    colourised (`ESC[0;32m✓ESC[0m Created bin/rig`) and come in two styles —
    `Updated: <path>` / `Created: <path>`, and `Created <path>` /
    `Updated <path>` / `Overwrote <path>` without a colon — so colours are
@@ -495,7 +495,7 @@ acquiring the index lock and works correctly inside hooks on all Git versions.
 |---|---|
 | `~/tools/the-rig` is on a feature branch | `git -C ~/tools/the-rig checkout main && git -C ~/tools/the-rig pull --ff-only origin main` |
 | `settings.json` has duplicate hook entries | Remove duplicates manually; each event should have exactly one entry |
-| `.rig/VERSION` still shows old version after installer | Update manually: `echo "X.Y.Z" > .rig/VERSION` then fix manifest hash |
+| `$RIG_DIR/VERSION` still shows old version after installer | Update manually: `echo "X.Y.Z" > $RIG_DIR/VERSION` then fix manifest hash |
 | A Rig-owned file wasn't updated (installer said "Customized") | Copy the template manually: `cp ~/tools/the-rig/templates/project/<path> <dest>` |
 | Global CLAUDE.md was overwritten with placeholders | Restore from `.rig-backup/` and re-apply surgical edits |
 | The upgrade completed but you want it undone | `bin/rig upgrade rollback --last --dry-run`, review the plan, then `bin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>`. Restores only what that upgrade changed |
@@ -529,7 +529,7 @@ acquiring the index lock and works correctly inside hooks on all Git versions.
 Use `--strategy agent-plan` when a calling agent or script needs a
 machine-readable, read-only preview of what an upgrade would do before
 deciding whether to run it — for example inside `/rig-upgrade`'s survey phase
-(see `templates/project/.claude/commands/rig-upgrade.md`, section 1c-bis).
+(see `<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 1c-bis).
 
 Use `--strategy agent-upgrade` when a calling agent or script wants to apply
 the same safe/convergeable actions `--strategy upgrade` already applies (file
@@ -617,7 +617,7 @@ comparison and refuses on any difference.
 
 Every completed upgrade-family mutation writes one report:
 
-- repo/local tracking: `.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.json`
+- repo/local tracking: `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json`
 - stealth/external tracking: `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json`
 
 `agent-plan` writes **no** report — it is a zero-write classification pass.
@@ -626,7 +626,7 @@ The report is a rollback contract rather than an audit log. Per changed path it
 records the operation, the storage root and relative path, before/after hash,
 mode and type, and either a backup path or an explicit `absent_before`.
 Alongside that it records the rollback id, version before/after, backup root,
-preflight snapshot, and a snapshot of the manifest pair and `.rig/VERSION` as
+preflight snapshot, and a snapshot of the manifest pair and `$RIG_DIR/VERSION` as
 they stood before the run.
 
 The operations actually emitted are `created`, `modified`, and `deleted`. The
@@ -636,7 +636,7 @@ rely on their presence.
 
 The report JSON itself records paths and metadata only — never file contents,
 and never the recovery journal. It is written `0600`. Note that the pre-run
-manifest pair and `.rig/VERSION` *are* copied verbatim into a sibling
+manifest pair and `$RIG_DIR/VERSION` *are* copied verbatim into a sibling
 `YYYYMMDD_HHMMSS_PID.metadata/` directory next to the report, because rollback has
 to restore them; that directory is mode `0700`.
 
@@ -659,7 +659,7 @@ before touching it, and refuses:
 - any change whose backup is missing or no longer matches the recorded
   pre-state.
 
-It restores the manifest pair and `.rig/VERSION` alongside the files — but only
+It restores the manifest pair and `$RIG_DIR/VERSION` alongside the files — but only
 when every path succeeded. Reverting the bookkeeping while some file stayed at
 its post-upgrade content would claim a state the tree is not in, and every later
 upgrade would then misclassify files as customized. It writes its own durable
@@ -791,7 +791,7 @@ path first route it to one of four narrowly-scoped merge helpers under
 |---|---|
 | `*.json` (except `settings.json`, which is always smart-merged elsewhere and never reaches this path) | `merge-json.py` — key-level three-way merge |
 | `*.toml` | `merge-toml.py` — section/key-aware merge |
-| `.claude/commands/*.md`, `.claude/agents/*.md`, `.rig/processes/*.md` | `merge-frontmatter-markdown.py` — structural frontmatter merge; whole-side-wins body when only one side changed, explicit conflict when both changed |
+| `.claude/commands/*.md`, `.claude/agents/*.md`, `$RIG_DIR/processes/*.md` | `merge-frontmatter-markdown.py` — structural frontmatter merge; whole-side-wins body when only one side changed, explicit conflict when both changed |
 | everything else | `merge-text3way.py` — plain-text fallback; whole-file rules first, then a line-level three-way merge when a trusted base is available |
 
 A trusted base **is** supplied: `attempt_convergence_merge()` resolves one via
@@ -835,12 +835,12 @@ already documented above.
 > rather than assumed. Re-verify this section once #451 actually merges.
 
 Before this lane, external and stealth manifests (which mix ordinary
-project-rooted paths with `.rig/…` paths that were relocated to the external
+project-rooted paths with `$RIG_DIR/…` paths that were relocated to the external
 Rig directory) resolved every tracked entry against a single root, which made
-stale-manifest auditing either falsely flag every `.rig/…` entry or make
+stale-manifest auditing either falsely flag every `$RIG_DIR/…` entry or make
 every other entry unreachable — so the audit was skipped entirely for those
 two layouts. It now resolves each entry against the correct root (project
-root for ordinary paths, the external Rig directory for `.rig/…` paths) and
+root for ordinary paths, the external Rig directory for `$RIG_DIR/…` paths) and
 reports four disjoint categories instead of a single flat "missing" list:
 
 | Category | Meaning | Auto-repaired by `--repair-stale`? |
@@ -866,7 +866,7 @@ customized or conflicting file.
 
 Several install/upgrade code paths mutate a destination file in place rather
 than copying a template through `copy_file()` — settings-merge writes,
-`.rigpath`, `.rig/VERSION`, install-target state metadata, `.codex/config.toml`,
+`.rigpath`, `$RIG_DIR/VERSION`, install-target state metadata, `.codex/config.toml`,
 and `[PLACEHOLDER]` substitutions. Before this lane, none of those call sites
 invoked `backup_file()` themselves, so a run interrupted between two of them
 had nothing recorded to roll back to. They now route through
@@ -880,8 +880,8 @@ same transaction machinery `copy_file()`'s own upgrade path already used, so
 > Implemented under issue #444 lane 444-G (PR #451), and hardened in v1.25.0
 > after `/rig-surface-review`'s first real run found the original fix only
 > actually applied under `--strategy upgrade` — not `merge`, the default for
-> every fresh install (see `docs/decisions.md` #20 and
-> `docs/lessons-learned.md` #15 in The Rig's own repo).
+> every fresh install (see `<repo>/docs/decisions.md` #20 and
+> `<repo>/docs/lessons-learned.md` #15 in The Rig's own repo).
 
 Stealth-mode `.git/hooks/` writes previously bypassed the manifest and
 backup system entirely (a plain `cp` over whatever was already there). They
@@ -905,7 +905,7 @@ classification, exactly like any other customized artifact.
 > the file-convergence engine, with no doctor call at all). As of issue #456,
 > `/rig-upgrade` Phase 3d does invoke `bin/rig doctor --json` automatically
 > after every project-layer upgrade (both `agent` and `classic` mode — see
-> `templates/project/.claude/commands/rig-upgrade.md`, section 3d) and
+> `<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 3d) and
 > surfaces any gate failure before declaring the command complete. Running
 > `install.sh` or `agent-upgrade` directly, outside of `/rig-upgrade`, still
 > requires a manual `bin/rig doctor` (or `bin/rig doctor --json`) call
@@ -959,4 +959,4 @@ that file (interactive `--strategy upgrade` will prompt per file). Re-running
 by design — that is not a bug to retry around. `/rig-upgrade` Phase 2b-agent
 presents each `conflicts[]` entry (`path`/`reason`/`repair_guidance`)
 automatically when running in `agent` mode — see
-`templates/project/.claude/commands/rig-upgrade.md`, section 2b-agent.
+`<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 2b-agent.

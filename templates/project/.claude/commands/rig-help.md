@@ -16,7 +16,7 @@ No arguments. Output the table below directly — do not read individual command
 
 | Command | What it does |
 |---|---|
-| `/rig-task` | Start a new unit of work. Runs the intake wizard: goal, area, constraints, issue number, operating mode (autonomy / check-ins / risk). Creates a task file in `.rig/tasks/`. |
+| `/rig-task` | Start a new unit of work. Runs the intake wizard: goal, area, constraints, issue number, operating mode (autonomy / check-ins / risk). Creates a task file in `$RIG_DIR/tasks/`. |
 | `/rig-run` | Work through the task backlog. Surveys ready tasks, proposes an execution order, and drives them to completion in the configured autonomy mode. Accepts an optional `[task-slug]` to run one specific task. Surfaces the operating mode wizard if `## Operating mode` is absent from the task file. |
 | `/rig-ship` | Commit and close a task. Sequential hard gate: task ID → issue → labels → branch → pre-commit cleanup → checklist → dependency impact → testing pause → commit message → commit → post-housekeeping → PR → final merge-boundary metadata review → merge verification when authorized. |
 | `/rig-sprint` | Audit, plan, resume, and coordinate a batch of tasks. Select task slugs, issue refs, or `--all`, and choose `audit-only`, `plan-only`, `repair-and-plan`, or `resume` mode. Use `/rig-run` to execute an individual task. |
@@ -51,10 +51,10 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 | Command | What it does |
 |---|---|
 | `/rig-recon <topic>` | Research how a feature or system was built. Sweeps internal memory (`DECISIONS.md`, `ERRORS.md`, `PROGRESS.md`), then PR history, commit messages, and live code; synthesizes a timeline and current state. `--depth shallow` for a quick pass, `--depth full` for exhaustive research. |
-| `/rig-doc-feature <name>` | Write a new feature doc. Checks for an existing doc first, then researches and writes to `docs/features/[name].md`. Prompts for a name if omitted. |
+| `/rig-doc-feature <name>` | Write a new feature doc. Checks for an existing doc first, then researches and writes to `<repo>/docs/features/[name].md`. Prompts for a name if omitted. |
 | `/rig-refresh-feature-doc <name>` | Update an existing feature doc after a PR changes its logic. Accepts a feature name or doc path; prompts if omitted. |
 | `/rig-feature-context <name>` | Load an existing feature doc into context before touching related code. Lists available docs if no argument given. |
-| `/rig-doc-list` | Show the docs index (`docs/INDEX.md`) without loading full doc files. |
+| `/rig-doc-list` | Show the docs index (`<repo>/docs/INDEX.md`) without loading full doc files. |
 
 ## Debugging
 
@@ -94,7 +94,7 @@ Some features are not installed by default. Pass these flags to `install.sh` (or
 
 | Flag | What it installs |
 |---|---|
-| `--feature-docs` | `/rig-doc-feature`, `/rig-doc-list`, `/rig-feature-context`, `/rig-refresh-feature-doc`, `docs/INDEX.md`, and `docs/features/` — for projects that maintain end-to-end feature traces |
+| `--feature-docs` | `/rig-doc-feature`, `/rig-doc-list`, `/rig-feature-context`, `/rig-refresh-feature-doc`, `<repo>/docs/INDEX.md`, and `<repo>/docs/features/` — for projects that maintain end-to-end feature traces |
 | `--subagents` | `subagent-start.sh` hook + `SubagentStart` event wiring in `settings.json` — for projects using multi-agent Claude Code workflows |
 | `--contribute` | `/rig-gaps` and `/rig-propose` — for developers who maintain The Rig or a fork |
 

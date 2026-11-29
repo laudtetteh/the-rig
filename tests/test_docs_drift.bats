@@ -198,6 +198,46 @@ if bad:
 PY
 }
 
+@test "shipped guidance names the root for Rig state paths and catches seeded ambiguity" {
+  python3 - "$REPO_ROOT" <<'PY'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+guidance = sorted((root / "templates").rglob("*.md"))
+bare_rig = re.compile(r"(?<![\w/$<])(?:\./)?\.rig/")
+bare_repo = re.compile(r"(?<![\w/$<,-])(?:docs|tests|templates)/")
+def unresolved(text):
+    found = []
+    in_fence = False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if bare_rig.search(line):
+            found.append((number, "Rig", line.strip()))
+        if bare_repo.search(line) and "from the project repository root" not in line.lower():
+            found.append((number, "repository", line.strip()))
+    return found
+
+errors = []
+for path in guidance:
+    if not path.is_file():
+        continue
+    for number, kind, line in unresolved(path.read_text()):
+        errors.append(f"{path.relative_to(root)}:{number}: unresolved {kind} root: {line}")
+
+seed = "Write the note to `.rig/memory/ERRORS.md` and update `docs/INDEX.md`."
+if {kind for _, kind, _ in unresolved(seed)} != {"Rig", "repository"}:
+    errors.append("seeded ambiguity did not trigger both path checks")
+if errors:
+    raise SystemExit("ambiguous shipped guidance paths:\n" + "\n".join(errors))
+PY
+}
+
 @test "install docs do not reference the never-created PROFILE.md" {
   run grep -n "your-ai-contexts" "$REPO_ROOT/README.md" "$REPO_ROOT/docs/agent-install.md" \
     "$REPO_ROOT/docs/troubleshooting.md" "$REPO_ROOT/docs/customizing.md"

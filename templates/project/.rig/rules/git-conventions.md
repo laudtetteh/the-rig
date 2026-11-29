@@ -78,7 +78,7 @@ devops(ci): add Docker build step to GitHub Actions [#7]
 
 - [ ] Issue created before any code was written
 - [ ] Tests added or updated (note if test framework not yet set up)
-- [ ] `.rig/memory/PROGRESS.md` updated if completing a task
+- [ ] `$RIG_DIR/memory/PROGRESS.md` updated if completing a task
 - [ ] No `console.log`, `print()`, or debug statements left in
 - [ ] Self-reviewed diff before opening PR
 - [ ] No secrets or credentials in staged files

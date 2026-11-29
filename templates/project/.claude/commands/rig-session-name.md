@@ -32,10 +32,10 @@ without triggering a full wrap or post-merge cycle.
 
 No arguments. Run it whenever you want to name or re-name the current session.
 
-> **RIG_DIR resolution (stealth mode):** Before reading any `.rig/` path, resolve where
-> `.rig/` actually lives. If `.rigpath` exists at the project root, read it — it contains
-> the absolute path to the external `.rig/` directory. Substitute `$RIG_DIR` for `.rig/`
-> in every step below.
+> **RIG_DIR resolution (stealth mode):** Before reading any `$RIG_DIR/` path, resolve where
+> `$RIG_DIR/` actually lives. If `.rigpath` exists at the project root, read it — it contains
+> the absolute path to the external Rig directory. Set `$RIG_DIR` to that value;
+> the steps below use `$RIG_DIR/` for Rig-managed state.
 
 ---
 

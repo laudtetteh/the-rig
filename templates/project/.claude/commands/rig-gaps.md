@@ -35,10 +35,10 @@ machine-wide candidates into a validated, deduped, prioritized report. Triage
 mode is also read-only by default: it does not create issues or mutate source
 project `RIG_GAPS.md` files without separate explicit approval.
 
-> **RIG_DIR resolution (stealth mode):** Before reading any `.rig/` path, resolve
-> where `.rig/` actually lives. If `.rigpath` exists at the project root, read it —
-> it contains the absolute path to the external `.rig/` directory. Substitute `$RIG_DIR`
-> for `.rig/` throughout.
+> **RIG_DIR resolution (stealth mode):** Before reading any `$RIG_DIR/` path, resolve
+> where `$RIG_DIR/` actually lives. If `.rigpath` exists at the project root, read it —
+> it contains the absolute path to the external Rig directory. Set `$RIG_DIR` to
+> that value; the steps below already use `$RIG_DIR/` for Rig-managed state.
 
 Run this:
 - When you want to report accumulated feedback to The Rig developer
@@ -127,7 +127,7 @@ import re
 from rig_project_roots import read_project_roots
 
 home = pathlib.Path.home()
-external_root = home / ".rig/projects"
+external_root = home / ".rig" / "projects"
 project_roots, roots_source, missing_roots = read_project_roots(home=home)
 sources = []
 
@@ -283,7 +283,7 @@ If the user says **"triage"**, **"--triage"**, or **"validate collected gaps"**,
 run this flow instead of normal report, quick-add, collector-only, push, or
 submit mode.
 
-1. Read `.rig/processes/RIG_GAPS_TRIAGE.md` completely and follow it as the
+1. Read `$RIG_DIR/processes/RIG_GAPS_TRIAGE.md` completely and follow it as the
    canonical workflow.
 2. Run `/rig-gaps --collect` first, or reuse a same-day collector report provided
    by the user. Do not inspect broad project history or unrelated source files.

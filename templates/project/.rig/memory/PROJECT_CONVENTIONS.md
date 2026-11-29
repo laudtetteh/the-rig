@@ -18,8 +18,9 @@ Do not include:
 - secrets, credentials, tokens, private keys, or sensitive personal data;
 - transient state such as current branches, open work, environment status, or
   session notes;
-- copied or paraphrased governance policy from `CLAUDE.md`, `.rig/processes/`,
-  `.rig/rules/`, `.husky/`, or `.claude/hooks/`;
+- copied or paraphrased governance policy from `<repo>/CLAUDE.md`,
+  `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `<repo>/.husky/`, or
+  `<repo>/.claude/hooks/`;
 - historical rationale, alternatives, or consequences — record those in
   `DECISIONS.md` when the choice is consequential;
 - completed-work history — record it in `PROGRESS.md`;

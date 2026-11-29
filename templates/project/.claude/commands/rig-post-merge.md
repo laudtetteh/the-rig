@@ -25,14 +25,14 @@ closed issue set, and task row separately, then print one batch summary.
 
 ## What this does
 
-Follows `.rig/processes/POST_MERGE_WORKFLOW.md`:
+Follows `$RIG_DIR/processes/POST_MERGE_WORKFLOW.md`:
 
 1. Fetches `main` and verifies each expected merge SHA without switching the working tree
-2. Adds an entry at the top of `.rig/memory/PROGRESS.md` for the merged PR
+2. Adds an entry at the top of `$RIG_DIR/memory/PROGRESS.md` for the merged PR
 3. When task lifecycle is installed, moves the task file from `$RIG_DIR/tasks/active/` → `$RIG_DIR/tasks/done/` and marks `**Status**` as `done`
-4. Refreshes `.rig/memory/CONTEXT_SNAPSHOT.md` without replacing task handoffs
+4. Refreshes `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` without replacing task handoffs
 5. **Checks feature doc freshness** — detects if merged changes overlap with documented features (see below)
-6. Checks `.rig/memory/ERRORS.md` and `.rig/memory/RIG_GAPS.md` — prompts you to log anything unexpected or any workflow friction observed
+6. Checks `$RIG_DIR/memory/ERRORS.md` and `$RIG_DIR/memory/RIG_GAPS.md` — prompts you to log anything unexpected or any workflow friction observed
 7. Makes a housekeeping commit if memory updates weren't included in the PR
 8. Acknowledges the exact processed merge SHA after housekeeping, independently of session naming
 9. **Suggests a session name** based on the merged PR via `/rig-session-name` logic (see below)
@@ -50,7 +50,7 @@ Run this immediately after you merge (or are told a PR merged). Claude will ask
 which PR merged if it's not clear from context.
 
 > **RIG_DIR resolution:** After the Git state check, before reading or writing
-> any `.rig/` path, use the inventory helper's resolved `rig_dir`. It handles
+> any `$RIG_DIR/` path, use the inventory helper's resolved `rig_dir`. It handles
 > in-repo, external, and relative `.rigpath` values without changing spaces.
 >
 > ```bash
@@ -63,7 +63,7 @@ which PR merged if it's not clear from context.
 > DOCS_DIR="$REPO/docs"
 > ```
 >
-> Substitute `$RIG_DIR` for `.rig/` in every step below.
+> The steps below use `$RIG_DIR/` for Rig-managed state.
 
 After the Git state check, use the inventory result from the block above.
 If it reports `state: omitted`, record "task lifecycle omitted", skip the task

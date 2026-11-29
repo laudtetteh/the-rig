@@ -4,10 +4,10 @@ End-to-end traces for business-critical features in this project.
 Each doc maps a feature from entry point to render: templates, PHP/code, queries,
 data models, business rules, and known gotchas.
 
-`docs/features/` is not a catch-all documentation bucket. Put operational
-runbooks in `docs/runbooks/`, one-off audits and validation artifacts in
-`docs/reports/`, research packages in `docs/spikes/`, and agent/Rig/browser/MCP
-operating notes in `docs/agent-ops/`.
+`<repo>/docs/features/` is not a catch-all documentation bucket. Put operational
+runbooks in `<repo>/docs/runbooks/`, one-off audits and validation artifacts in
+`<repo>/docs/reports/`, research packages in `<repo>/docs/spikes/`, and agent/Rig/browser/MCP
+operating notes in `<repo>/docs/agent-ops/`.
 
 ---
 

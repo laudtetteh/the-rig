@@ -90,7 +90,7 @@
 ## Work checkpoint
 
 > Update before a pause, mode transition, or agent handoff. This is the task's
-> authoritative resume state under `.rig/processes/WORK_MODES.md`.
+> authoritative resume state under `$RIG_DIR/processes/WORK_MODES.md`.
 
 **Mode**: `task` | `sprint (embedded)`
 **Phase**: `inspect` | `plan` | `approve` | `execute` | `validate` | `ship` | `closeout`
