@@ -498,8 +498,10 @@ After scaffolding is complete:
   the existing `CLAUDE.md` and `$RIG_DIR/tasks/` first.
 - The task backlog generated here is a starting point, not a contract. Adjust
   priorities, split tasks, or add new ones freely as the project develops.
-- All governance rules apply during scaffolding. Protected paths, the `/rig-propose`
-  gate, and secret handling are all still active.
+- All governance rules apply during scaffolding. Protected paths and secret handling
+  remain active. If contributor commands were installed with `--contribute`, use
+  `/rig-propose`; otherwise ask a maintainer to apply governance changes.
 - `$RIG_DIR/memory/RIG_GAPS.md` ships with the project scaffold. As you build, the agent
-  logs workflow friction to it during `/rig-wrap`. Use `/rig-gaps` to compile and submit
-  those entries to The Rig dev session for future improvements.
+  logs workflow friction to it during `/rig-wrap`. When contributor commands were
+  installed with `--contribute`, use `/rig-gaps` to compile and submit the entries;
+  otherwise share them with a Rig maintainer.

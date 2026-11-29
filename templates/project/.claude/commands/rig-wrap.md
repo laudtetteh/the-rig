@@ -434,8 +434,9 @@ that is **not already in** `$RIG_DIR/memory/RIG_GAPS.md`:
 If there is nothing to log, skip silently — do not mention this step.
 
 > **Why this matters:** The Rig improves by collecting friction signals from real use.
-> Logging gaps during `/rig-wrap` ensures they don't get lost. Use `/rig-gaps` to compile
-> and submit them to The Rig dev session.
+> Logging gaps during `/rig-wrap` ensures they don't get lost. If contributor commands
+> were installed with `--contribute`, use `/rig-gaps` to compile and submit them; otherwise
+> share them with a Rig maintainer.
 
 ---
 

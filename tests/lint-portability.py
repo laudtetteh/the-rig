@@ -22,6 +22,21 @@ PATTERNS = {
         r"'[^'\n]*?X{3,}(?!X)[^'\n]+'|\S*?X{3,}(?!X)[^\s;)|&\"']+)"
     ),
 }
+TEMPLATE_DEV_REFERENCE = re.compile(
+    r"(?:~/tools/the-rig|~/code/the-rig|\b(?:issue|PR)\s+#\d+\b|"
+    r"\blane\s+\d+-[A-Z]\b|\bPROFILE_PATH\b|"
+    r"\bThe Rig(?:'s)? (?:own )?(?:source|dev) (?:checkout|session)\b|"
+    r"\btwo Rig repos on this machine\b)", re.I)
+FULL_BATS_SUITE = re.compile(r"\bbats tests/(?:[ \t`\"']|$|\*)")
+OPTIONAL_CONTRIBUTOR_INSTRUCTION = re.compile(
+    r"\b(?:run|use|see)\s+[`\"']?(?:/|\$)rig-(?:gaps|propose)\b", re.I)
+OPTIONAL_CONTRIBUTOR_CONDITION = re.compile(
+    r"--contribute|opt[- ]in|if installed|when installed|when available", re.I)
+OPTIONAL_CONTRIBUTOR_ENTRYPOINTS = {
+    "templates/project/.claude/commands/rig-gaps.md",
+    "templates/project/.claude/commands/rig-propose.md",
+}
+
 ALLOW = {("README.md", "pilot_name"):
          re.compile(r"^It was subsequently piloted on \[4Culture\.org\]\(https://4culture\.org\),"),
          # The release note for the earlier fix quotes the broken template.
@@ -45,11 +60,21 @@ def lint(root):
             content = path.read_text(encoding="utf-8")
         except (UnicodeError, OSError):
             continue
+        is_template_markdown = rel.parts[0] == "templates" and rel.suffix.lower() == ".md"
         for number, line in enumerate(content.splitlines(), 1):
             for name, pattern in PATTERNS.items():
                 allowed = ALLOW.get((rel.as_posix(), name))
                 if pattern.search(line) and not (allowed and allowed.search(line)):
                     findings.append(f"{rel}:{number}: {name}")
+            if is_template_markdown:
+                if TEMPLATE_DEV_REFERENCE.search(line):
+                    findings.append(f"{rel}:{number}: rig_dev_reference")
+                if FULL_BATS_SUITE.search(line):
+                    findings.append(f"{rel}:{number}: full_bats_suite")
+                if (rel.as_posix() not in OPTIONAL_CONTRIBUTOR_ENTRYPOINTS
+                        and OPTIONAL_CONTRIBUTOR_INSTRUCTION.search(line)
+                        and not OPTIONAL_CONTRIBUTOR_CONDITION.search(line)):
+                    findings.append(f"{rel}:{number}: unconditional_contribute_command")
     return findings
 
 

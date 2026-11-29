@@ -397,8 +397,8 @@ Stop.
 
 Display the entries that will be pushed (same format as Step 3 report).
 Ask:
-> "Push [N] entries to `$PUSH_TARGET`? These will be appended to the Rig dev session's
-> RIG_GAPS.md for triage. Review entries above — strip any project-specific details
+> "Push [N] entries to `$PUSH_TARGET`? These will be appended to the configured
+> maintainer's `RIG_GAPS.md` for review. Strip any project-specific details
 > before submitting. Confirm? (yes / no)"
 
 Wait for explicit confirmation. Do not push without it.

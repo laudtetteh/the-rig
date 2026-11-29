@@ -248,11 +248,11 @@ session.
 
 Regardless of autonomy level:
 - Pre-tool hooks still run. Governance files (listed in `pre-tool.sh`) are still protected.
-- Changes to The Rig's own `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, hooks, or CLAUDE.md still require `/rig-propose`.
+- Changes to The Rig's own `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, hooks, or CLAUDE.md require `/rig-propose` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
 - Secrets and credentials are never written to files.
 - The pre-ship checklist (`/rig-ship`) still runs before any PR is opened.
 - At task completion, any Rig workflow friction or gaps observed must be logged to
-  `$RIG_DIR/memory/RIG_GAPS.md`. Use `/rig-gaps` to compile and submit them.
+  `$RIG_DIR/memory/RIG_GAPS.md`. If contributor commands were installed with `--contribute`, use `/rig-gaps` to compile and submit them; otherwise share the log with a maintainer.
 
 ---
 

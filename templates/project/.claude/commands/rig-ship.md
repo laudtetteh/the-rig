@@ -257,7 +257,7 @@ Read the active task file's `## Testing` field.
 
 ```bash
 # Use the test command from CLAUDE.md or the project's standard:
-# npm test / pytest / bats tests/ / etc.
+# npm test / pytest / bats tests/test_<scope>.bats / etc.
 ```
 
 Report what was cleaned, what linting found, and test results (pass/fail/skip)

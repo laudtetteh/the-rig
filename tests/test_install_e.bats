@@ -429,6 +429,23 @@ _install_protected_path_policy() {
   [[ "$output" == *"is a The Rig governance file"* ]] || return 1
 }
 
+@test "path policy: protected governance message falls back when contributor command is absent" {
+  _install_protected_path_policy
+  _run_pre_tool_write "$TEST_PROJECT/CLAUDE.md"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Ask a project maintainer to review and apply"* ]] || return 1
+  [[ "$output" != *"/rig-propose"* ]] || return 1
+}
+
+@test "path policy: protected governance message names installed contributor command" {
+  _install_protected_path_policy
+  mkdir -p "$TEST_PROJECT/.claude/commands"
+  touch "$TEST_PROJECT/.claude/commands/rig-propose.md"
+  _run_pre_tool_write "$TEST_PROJECT/CLAUDE.md"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Use /rig-propose"* && "$output" == *"human must apply it"* ]] || return 1
+}
+
 @test "path policy: real hook allows unprotected target" {
   _install_protected_path_policy
   _run_pre_tool_write "$TEST_PROJECT/src/app.sh"

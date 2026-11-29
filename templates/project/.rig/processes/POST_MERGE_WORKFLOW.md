@@ -199,8 +199,9 @@ derive from what was observed.
 (see ERRORS.md logging step in `/rig-wrap` for the dedup protocol). Add new entries at the top.
 
 **RIG_GAPS.md:** If anything about The Rig's workflow felt wrong, was missing, or slowed
-work down during this task, log it now while the detail is fresh. Use `/rig-gaps` to
-compile and submit these entries to The Rig dev session.
+work down during this task, log it now while the detail is fresh. If contributor
+commands were installed with `--contribute`, use `/rig-gaps` to compile and submit
+these entries; otherwise share them with a Rig maintainer.
 
 Include any additions in the Post-merge report (see report step in `/rig-post-merge`).
 

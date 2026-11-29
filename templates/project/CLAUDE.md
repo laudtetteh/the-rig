@@ -222,7 +222,7 @@ rig-gaps-push-target:
 ```
 
 ```
-# test-command: bats tests/
+# test-command: bats tests/test_<scope>.bats
 ```
 
 Optional. Command to run the project's test suite. Read by `/rig-review` to validate changes before
@@ -249,14 +249,13 @@ validation step and includes the result in the review report.
 Optional. Included in `/rig-review` reports when set — links review findings to the
 environment under test.
 
-Optional. Absolute path to a `RIG_GAPS.md` file in The Rig's own repo on this machine.
-When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file
-instead of requiring manual copy-paste. Only useful for developers who maintain The Rig
-(or a fork) on the same machine.
+Optional setting for maintainers of The Rig or a fork. Set an absolute path to that
+checkout's `RIG_GAPS.md`. When set, `/rig-gaps --push` appends unsubmitted gap
+entries directly to that file instead of requiring manual copy-paste.
 
-Example: `rig-gaps-push-target: /Users/you/.rig/projects/the-rig/memory/RIG_GAPS.md`
+Example: `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
 
-Leave blank (or omit the line) if you don't have The Rig repo on this machine.
+Leave blank (or omit the line) when you do not maintain a Rig source checkout.
 
 **Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:
 

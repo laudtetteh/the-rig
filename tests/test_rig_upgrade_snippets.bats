@@ -187,7 +187,8 @@ INSTALLER_SRC='$REPO_ROOT'")
   [ "$status" -eq 0 ]
   [ "$output" = "TRACKING=stealth HOOKS=.git/hooks ARGS=--tracking stealth --rig-dir $rig_dir" ]
   local script
-  script=$(_snippet_script "$UPGRADE_WORKFLOW" 'installed="$RIG_DIR/${src#.rig/}"' "cd '$PROJECT'")
+  script=$(_snippet_script "$UPGRADE_WORKFLOW" 'installed="$RIG_DIR/${src#.rig/}"' "cd '$PROJECT'
+RIG_INSTALLER_SRC='$REPO_ROOT'")
   printf 'echo "RIG_DIR=$RIG_DIR"\n' >> "$script"
   run /bin/bash "$script"
   [[ "$output" == *"RIG_DIR=$rig_dir"* ]] || false

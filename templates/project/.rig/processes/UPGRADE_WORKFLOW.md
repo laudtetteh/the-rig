@@ -10,14 +10,14 @@
 
 ## Overview
 
-The Rig has three upgrade surfaces on this machine:
+An upgrade can update the global agent layer, the current project's Rig-managed
+layer, or both. Identify the installer checkout that contains the version you
+want to install before surveying changes. Set `RIG_INSTALLER_SRC` to that
+checkout when it is not the current repository.
 
-1. **`~/tools/the-rig`** — the installer source (shared across all projects)
-2. **Global agent layers** — Claude `~/.claude/` and Codex `~/.agents/skills/`
-3. **Project layer** — shared `$RIG_DIR/` and `.husky/`, Claude `.claude/`, generated Codex `.agents/skills/`, and Codex `.codex/`
-
-The installer (`install.sh`) handles the project layer automatically via its **Upgrade** strategy.
-The global `CLAUDE.md` requires a manual diff + surgical edit (see below).
+The installer (`install.sh`) handles the project layer automatically through
+its Upgrade strategy. The global `CLAUDE.md` still requires a manual diff and
+surgical edit so personal sections remain intact.
 
 ---
 
@@ -27,38 +27,37 @@ Before starting:
 
 - [ ] Run `/rig-wrap` to snapshot current session state
 - [ ] Check for `$RIG_DIR/memory/.post-merge-pending` — if present, run `/rig-post-merge` first
-- [ ] Note the current version: `cat $RIG_DIR/VERSION`
+- [ ] Note the current version: `cat "$RIG_DIR/VERSION"`
 - [ ] Confirm no in-flight task work you don't want to checkpoint
+- [ ] Set `RIG_INSTALLER_SRC` to the installer repository root, unless this repository contains `install.sh` and `<repo>/templates/project/`
 
 ---
 
-## Step 1 — Pull the installer source to latest
+## Step 1 — Locate and update the installer source
 
 ```bash
-INSTALLER_SRC="${RIG_INSTALLER_SRC:-$HOME/tools/the-rig}"
-if [[ "$(git -C "$INSTALLER_SRC" branch --show-current)" == "main" ]]; then
-  git -C "$INSTALLER_SRC" pull --ff-only origin main
-else
-  echo "Installer checkout is not on main; see the gotcha below before pulling."
+REPO=$(git rev-parse --show-toplevel) || exit 1
+INSTALLER_SRC="${RIG_INSTALLER_SRC:-}"
+if [[ -z "$INSTALLER_SRC" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+  INSTALLER_SRC="$REPO"
 fi
-cat "$INSTALLER_SRC/VERSION"   # confirm expected version
+if [[ -z "$INSTALLER_SRC" || ! -f "$INSTALLER_SRC/install.sh" ]]; then
+  echo "Set RIG_INSTALLER_SRC to the checkout containing install.sh and templates/project/." >&2
+  exit 1
+fi
+if [[ "$INSTALLER_SRC" != "$REPO" ]]; then
+  if [[ "$(git -C "$INSTALLER_SRC" branch --show-current 2>/dev/null)" == "main" ]]; then
+    git -C "$INSTALLER_SRC" pull --ff-only origin main
+  else
+    echo "Installer checkout is not on main; review its branch before using it."
+  fi
+fi
+cat "$INSTALLER_SRC/VERSION"   # confirm the version to install
 ```
 
-**Critical gotcha:** `~/tools/the-rig` can accidentally end up on a feature branch.
-Always verify you're on `main` before proceeding. The dev repo for The Rig itself is at
-`~/code/the-rig` — that's a different repo. Do not use it as an installer source.
-
-```bash
-git -C ~/tools/the-rig branch --show-current   # must print "main"
-```
-
-If not on `main`, switch the installer checkout itself (every command needs
-`-C`; a bare `git pull` would run in your project and fast-forward your own
-branch instead). `RIG_INSTALLER_SRC` overrides the default location:
-```bash
-INSTALLER_SRC="${RIG_INSTALLER_SRC:-$HOME/tools/the-rig}"
-git -C "$INSTALLER_SRC" checkout main && git -C "$INSTALLER_SRC" pull --ff-only origin main
-```
+Do not use a different checkout merely because it is nearby. Set
+`RIG_INSTALLER_SRC` explicitly when the installer checkout is outside the
+current repository.
 
 ---
 
@@ -72,9 +71,16 @@ installs, and stealth installs keep their git hooks in `.git/hooks/` instead
 of `.husky/`. `[BASE_BRANCH]` is substituted before comparing.
 
 ```bash
-INSTALLER_SRC="${RIG_INSTALLER_SRC:-$HOME/tools/the-rig}"
+REPO=$(git rev-parse --show-toplevel) || exit 1
+INSTALLER_SRC="${RIG_INSTALLER_SRC:-}"
+if [[ -z "$INSTALLER_SRC" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+  INSTALLER_SRC="$REPO"
+fi
+if [[ -z "$INSTALLER_SRC" || ! -f "$INSTALLER_SRC/install.sh" ]]; then
+  echo "Set RIG_INSTALLER_SRC to the checkout containing install.sh and templates/project/." >&2
+  exit 1
+fi
 TEMPLATES="$INSTALLER_SRC/templates/project"
-REPO=$(git rev-parse --show-toplevel)
 RIG_DIR="$REPO/.rig"
 HOOKS_DIR="$REPO/.husky"
 if [[ -f "$REPO/.rigpath" ]]; then
@@ -134,17 +140,17 @@ customized `~/.claude/CLAUDE.md` with the template's `[PLACEHOLDER]` values.
 Instead, diff and apply changes surgically:
 
 ```bash
-diff ~/.claude/CLAUDE.md ~/tools/the-rig/templates/global/CLAUDE.md
+diff ~/.claude/CLAUDE.md "$INSTALLER_SRC/templates/global/CLAUDE.md"
 ```
 
 Apply only the changed sections. Preserve:
-- The real `PROFILE_PATH` value (not `[PROFILE_PATH]`)
+- Existing native import directives and personal customizations
 - Any personal customizations you've added
 
 For Claude skills (`~/.claude/skills/`), diff each changed one before overwriting:
 
 ```bash
-for f in ~/tools/the-rig/templates/global/skills/*.md; do
+for f in "$INSTALLER_SRC"/templates/global/skills/*.md; do
   name=$(basename "$f")
   diff ~/.claude/skills/"$name" "$f" >/dev/null 2>&1 || echo "CHANGED: $name"
 done
@@ -169,8 +175,15 @@ installer's own auto-detection, and keep the installer's output inside `.git/`
 (never staged) so Step 7 can stage exactly the files it reports as written:
 
 ```bash
-INSTALLER_SRC="${RIG_INSTALLER_SRC:-$HOME/tools/the-rig}"
-REPO=$(git rev-parse --show-toplevel)
+REPO=$(git rev-parse --show-toplevel) || exit 1
+INSTALLER_SRC="${RIG_INSTALLER_SRC:-}"
+if [[ -z "$INSTALLER_SRC" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+  INSTALLER_SRC="$REPO"
+fi
+if [[ -z "$INSTALLER_SRC" || ! -f "$INSTALLER_SRC/install.sh" ]]; then
+  echo "Set RIG_INSTALLER_SRC to a checkout containing install.sh and templates/project/." >&2
+  exit 1
+fi
 GIT_EXCLUDE=$(git -C "$REPO" rev-parse --git-path info/exclude)
 [[ "$GIT_EXCLUDE" == /* ]] || GIT_EXCLUDE="$REPO/$GIT_EXCLUDE"
 if [[ -f "$REPO/.rigpath" ]]; then
@@ -186,7 +199,7 @@ else
   TRACKING_ARGS=(--tracking repo)
 fi
 # Pass the configured base branch explicitly so the upgrade can never render
-# workflow files with a different one (issue #659). When CLAUDE.md sets
+# workflow files with a different one. When CLAUDE.md sets
 # base-branch: more than once, omit the flag so install.sh stops with its
 # ambiguity error instead of this step guessing a value.
 BASE_BRANCH=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null |
@@ -493,33 +506,30 @@ acquiring the index lock and works correctly inside hooks on all Git versions.
 
 | Symptom | Fix |
 |---|---|
-| `~/tools/the-rig` is on a feature branch | `git -C ~/tools/the-rig checkout main && git -C ~/tools/the-rig pull --ff-only origin main` |
+| Installer checkout is on a feature branch | Review the branch and switch to the intended stable branch before updating it. |
 | `settings.json` has duplicate hook entries | Remove duplicates manually; each event should have exactly one entry |
 | `$RIG_DIR/VERSION` still shows old version after installer | Update manually: `echo "X.Y.Z" > $RIG_DIR/VERSION` then fix manifest hash |
-| A Rig-owned file wasn't updated (installer said "Customized") | Copy the template manually: `cp ~/tools/the-rig/templates/project/<path> <dest>` |
+| A Rig-owned file was skipped as customized | Review the diff and use the installer's guided update or copy from `"$INSTALLER_SRC/templates/project/<path>"` after confirming the destination. |
 | Global CLAUDE.md was overwritten with placeholders | Restore from `.rig-backup/` and re-apply surgical edits |
 | The upgrade completed but you want it undone | `bin/rig upgrade rollback --last --dry-run`, review the plan, then `bin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>`. Restores only what that upgrade changed |
 | Rollback refuses a file as "edited since the upgrade" | Working as intended — something changed it after the upgrade and rollback will not discard that. Resolve the file yourself, then re-run |
 | Rollback exits `3` | Some paths were refused. Nothing went wrong, but the upgrade is not fully reversed — read `refused[]` in `--json`. Exit `0` means fully undone, `70` means a restore actually failed |
 | `--dry-run` and `--confirm` together is rejected | Deliberate. They are mutually exclusive so the belt-and-braces invocation can never be the destructive one |
 | Rollback says "no upgrade reports found" | Either the project predates durable reports, or the run changed nothing so no report was written. A first install never writes one — there is no earlier state to return to |
-| Every file refuses with a base-resolution reason | The installer source has no reachable release tags. `git -C ~/tools/the-rig fetch --tags` and re-run — this is not a genuine conflict |
+| Every file refuses with a base-resolution reason | Fetch the relevant release tags in the installer checkout and re-run; this is not a genuine content conflict. |
 | An upgrade was *interrupted* (killed, disk full, permission error) | Use `install.sh --recover`, not rollback. Recovery restores an in-flight transaction; rollback undoes a completed one |
 
 ---
 
-## Notes on the two Rig repos on this machine
+## Choosing an installer checkout
 
-- **`~/tools/the-rig`** — stable installer source. Always on `main`. Never develop here.
-- **`~/code/the-rig`** — active dev repo for The Rig itself. Can be on any branch.
-  Do NOT use this as an installer source for production projects.
+Set `RIG_INSTALLER_SRC` to the repository root whose templates you intend to install. If the current repository contains both `install.sh` and `<repo>/templates/project/`, it can serve as the installer source. Check its branch and version before proceeding.
 
 ---
 
 ## Agent-driven upgrade contract (`--strategy agent-plan` / `--strategy agent-upgrade`)
 
-> Added under issue #444, lane 444-A. These two `--strategy` values are
-> non-interactive-only: they are accepted by `install.sh --strategy <value>`
+> These two `--strategy` values are non-interactive-only: they are accepted by `install.sh --strategy <value>`
 > but never offered as a numbered choice in the interactive "What are you
 > doing?" menu, so an interactive human user can never land in agent mode by
 > accident.
@@ -745,7 +755,7 @@ document is still exactly one machine-readable JSON object.
   already be up to date). It does not enumerate files outside that
   classification path (for example stealth git-hook installation or Husky
   initialization) — those are not part of the `UPGRADE_*_COUNT` contract
-  today and are out of scope for lane 444-A.
+  today and are outside the scope of this preview.
 - `conflicts` is non-empty only when `status` is `"refused"`, and contains
   exactly the artifacts whose `classification` is `"customized"` or
   `"conflict"`.
@@ -773,13 +783,7 @@ least one file was left for manual review.
 
 ### Structure-aware/three-way convergence (`converged` classification)
 
-> Implemented under issue #444 lane 444-C, in PR #452. As of this writing
-> that PR is open with CI pending and has not merged to `main` — the
-> behavior below reflects the PR's diff, read directly rather than assumed.
-> Re-verify this section once #452 actually merges, in case anything shifted
-> during review.
-
-Lane 444-C adds a real merge step for customized files with a known,
+Customized files with known structured formats can use a guarded merge step. The installer adds a real merge step for customized files with a known,
 structured format, reachable only from `agent-plan`/`agent-upgrade` (every
 interactive, skip, overwrite, merge, and plain non-interactive `--strategy
 upgrade` run is byte-for-byte unaffected). When a customized file would
@@ -829,12 +833,7 @@ already documented above.
 
 ### Stale-manifest categories for every tracking layout
 
-> Implemented under issue #444 lanes 444-E/444-F/444-G, consolidated in PR
-> #451. As of this writing that PR is open with CI pending and has not
-> merged to `main` — the behavior below reflects the PR's diff, read directly
-> rather than assumed. Re-verify this section once #451 actually merges.
-
-Before this lane, external and stealth manifests (which mix ordinary
+Before this support was added, external and stealth manifests (which mix ordinary
 project-rooted paths with `$RIG_DIR/…` paths that were relocated to the external
 Rig directory) resolved every tracked entry against a single root, which made
 stale-manifest auditing either falsely flag every `$RIG_DIR/…` entry or make
@@ -853,16 +852,13 @@ reports four disjoint categories instead of a single flat "missing" list:
 The three non-`missing` categories are never auto-repaired, on purpose:
 silently rewriting the manifest for a path whose real-world state doesn't
 match what was recorded would be exactly the kind of silent
-accept-as-converged behavior issue #444's locked policy forbids. In agent
+accept-as-converged behavior the installer's safety policy forbids. In agent
 mode, any unrepaired stale entry (not just `wrong-type`/symlink findings —
 a `missing` entry left unrepaired because `--repair-stale` wasn't passed
 counts too) now also drives `status: "refused"`/exit `3`, the same as a
 customized or conflicting file.
 
 ### Complete transaction/backup coverage for direct-writer mutations
-
-> Implemented under issue #444 lane 444-F, in the same PR #451 referenced
-> above (open, CI pending as of this writing).
 
 Several install/upgrade code paths mutate a destination file in place rather
 than copying a template through `copy_file()` — settings-merge writes,
@@ -876,12 +872,6 @@ same transaction machinery `copy_file()`'s own upgrade path already used, so
 `--recover` restores these mutations identically to any other tracked write.
 
 ### Safe `.git/hooks/` lifecycle in stealth mode
-
-> Implemented under issue #444 lane 444-G (PR #451), and hardened in v1.25.0
-> after `/rig-surface-review`'s first real run found the original fix only
-> actually applied under `--strategy upgrade` — not `merge`, the default for
-> every fresh install (see `<repo>/docs/decisions.md` #20 and
-> `<repo>/docs/lessons-learned.md` #15 in The Rig's own repo).
 
 Stealth-mode `.git/hooks/` writes previously bypassed the manifest and
 backup system entirely (a plain `cp` over whatever was already there). They
@@ -898,18 +888,7 @@ classification, exactly like any other customized artifact.
 
 ### Post-upgrade verification: `bin/rig doctor` gates
 
-> Implemented under issue #444 lane 444-H (merged). These gates run inside
-> the installed project's own `bin/rig doctor` — a separate command from
-> `install.sh` itself. `install.sh` and `agent-upgrade` never invoke it
-> themselves (a bare `install.sh --strategy agent-upgrade` run is still just
-> the file-convergence engine, with no doctor call at all). As of issue #456,
-> `/rig-upgrade` Phase 3d does invoke `bin/rig doctor --json` automatically
-> after every project-layer upgrade (both `agent` and `classic` mode — see
-> `<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 3d) and
-> surfaces any gate failure before declaring the command complete. Running
-> `install.sh` or `agent-upgrade` directly, outside of `/rig-upgrade`, still
-> requires a manual `bin/rig doctor` (or `bin/rig doctor --json`) call
-> afterward to check these gates.
+Post-upgrade verification runs through the installed project's `bin/rig doctor`. `install.sh` and direct `agent-upgrade` runs do not invoke it. `/rig-upgrade` runs `bin/rig doctor --json` after project-layer upgrades and surfaces gate failures. When invoking the installer directly, run `bin/rig doctor --json` afterward to check the installed project.
 
 | Gate | Verifies | Reports "skipped" (not "failed") when |
 |---|---|---|
@@ -917,21 +896,19 @@ classification, exactly like any other customized artifact.
 | `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install (delegates to `installer/audit-stealth.py`). Reported only where that script is present | The project isn't a stealth/external install, or the git directory can't be classified (e.g. a linked worktree) |
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match the manifest (catches hand-edits made outside the installer) | No manifest metadata file exists |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk at all | No manifest metadata file exists |
-| `idempotence` | Not verified live — `doctor` is read-only and has no safe way to mutate/roll back a real project tree from inside itself. Reported only in The Rig's own source checkout, as a pointer to its idempotence test | Always, where reported; it never "fails" on its own |
+| `idempotence` | Not verified live — `doctor` is read-only and has no safe way to mutate/roll back a real project tree from inside itself. This check appears only when its supporting validation tool is available | Always, where reported; it never "fails" on its own |
 
-`installer/validate-manifest-provenance.py` and `installer/audit-stealth.py`
-are release-engineering tools that live only in The Rig's own source repo.
-Neither ships into a downstream target project, so an ordinary install's
-`doctor` output omits `manifest_provenance`, `stealth_status` and
-`idempotence` entirely — that is expected, not a defect.
+Some checks depend on validation tools that are not included in every project
+install. When those tools are absent, `doctor` omits the associated checks;
+that is expected and does not indicate a failed upgrade.
 
 ### Repair guidance by finding
 
 **Stealth `tracked_leak` / `untracked_leak` (from `stealth_status` or a
 direct `installer/audit-stealth.py` run):** run the repair tool from the
 installer checkout (it never ships into the project itself):
-`python3 "$INSTALLER_SRC/installer/repair-stealth.py" <target>`, where
-`INSTALLER_SRC="${RIG_INSTALLER_SRC:-$HOME/tools/the-rig}"`. It appends any missing
+`python3 "$INSTALLER_SRC/installer/repair-stealth.py" <target>`. Set
+`INSTALLER_SRC` as described in Step 1. It appends any missing
 pattern to `.git/info/exclude` for artifacts classified as a leak — additive
 only, never rewrites or removes an existing exclude line, never touches the
 git index. A `tracked_leak` (a Rig-generated file that was actually
@@ -949,7 +926,7 @@ re-running the upgrade.
 
 **`agent-plan`/`agent-upgrade` exits `3` with `status: "refused"`:** every
 safe/convergeable action was already applied, including every conflict-free
-structure-aware merge lane 444-C's convergence engine could apply — only the
+structure-aware merge support could apply — only the
 files listed in `conflicts[]` are still untouched. For each one, either
 resolve it manually (reconcile the customization with the incoming change,
 or restore from `.rig-backup/` and re-run to accept the incoming template)
