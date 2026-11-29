@@ -42,13 +42,13 @@
 ├── .husky/           # Git hooks
 ├── [backend/]        # Backend application
 ├── [frontend/]       # Frontend application
-├── .rig/             # The Rig system files
+├── <repo>/.rig/      # The Rig system files when stored in the repository
 │   ├── memory/       # PROGRESS.md, ERRORS.md, CONTEXT_SNAPSHOT.md (gitignored)
 │   ├── processes/    # Agent workflow files
 │   ├── rules/        # Coding standards, git conventions, security, verification
 │   └── tasks/        # active/, backlog/, done/
-├── docs/
-│   ├── INDEX.md      # Canonical docs index (`docs/INDEX.md`); one row per docs file
+├── <repo>/docs/
+│   ├── INDEX.md      # Canonical docs index (`<repo>/docs/INDEX.md`); one row per docs file
 │   ├── architecture/ # System design, runtime flow, integration notes
 │   ├── decisions/    # Decision records and tradeoff notes
 │   ├── troubleshooting/ # Symptoms, causes, and fixes
@@ -76,8 +76,15 @@
 
 ## Key conventions
 
+### Path roots
+
+Name the root in every path in project guidance. Use `$RIG_DIR/...` for Rig-managed
+state; resolve `$RIG_DIR` from `<repo>/.rigpath`, falling back to `<repo>/.rig`.
+Use `<repo>/...` for files in the project repository. Use `<repo>/.rig/...` only
+when explicitly describing the in-repository layout.
+
 Current, explicitly approved project operating rules and preferences live in
-`.rig/memory/PROJECT_CONVENTIONS.md`. Read it at the start of every session.
+`$RIG_DIR/memory/PROJECT_CONVENTIONS.md`. Read it at the start of every session.
 Never add, remove, or materially change a convention without explicit user
 approval, and do not infer preferences from observed behavior or one-off requests.
 
@@ -303,35 +310,35 @@ docker compose up
 
 When starting a new session, read in this order:
 
-1. `.rig/memory/PROJECT_CONVENTIONS.md` — current, explicitly user-approved
+1. `$RIG_DIR/memory/PROJECT_CONVENTIONS.md` — current, explicitly user-approved
    operating rules and preferences. Always load this file; it is not replaced by
    the context snapshot.
-2. `.rig/memory/CONTEXT_SNAPSHOT.md` — **if this exists, it is sufficient for orientation.
+2. `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` — **if this exists, it is sufficient for orientation.
    Stop here unless the task requires deeper history.**
-3. `.rig/memory/PROGRESS.md` — only if `CONTEXT_SNAPSHOT.md` is absent or more than one
+3. `$RIG_DIR/memory/PROGRESS.md` — only if `CONTEXT_SNAPSHOT.md` is absent or more than one
    session old. Load the most recent entries only (last 20 `##` sections).
-4. `.rig/memory/ERRORS.md` — known pitfalls
-5. `.rig/memory/DECISIONS.md` — consequential decisions, alternatives, rationale,
+4. `$RIG_DIR/memory/ERRORS.md` — known pitfalls
+5. `$RIG_DIR/memory/DECISIONS.md` — consequential decisions, alternatives, rationale,
    and consequences (skim only)
-6. `.rig/tasks/active/` — current in-flight task(s)
+6. `$RIG_DIR/tasks/active/` — current in-flight task(s)
 
 **After reading context, check for pending housekeeping flags:**
 
 > The `UserPromptSubmit` hook injects these warnings automatically on every prompt.
 > Check manually only if the hook is absent or the session started without one.
 
-- If `.rig/memory/.wrap-needed` exists: say exactly —
+- If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
   > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be
   > stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session
   > state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
-- If `.rig/memory/.post-merge-pending` exists: say exactly —
+- If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
   > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the
   > merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 
-> **External .rig/ note:** if `.rigpath` exists at the project root, all `.rig/`
+> **External $RIG_DIR/ note:** if `.rigpath` exists at the project root, all `$RIG_DIR/`
 > paths above resolve to the external directory it points to. The installer
 > updates these paths automatically when the external tracking option is chosen.
 
@@ -340,7 +347,7 @@ When starting a new session, read in this order:
 ## Feature documentation
 
 End-to-end traces for business-critical features. Feature docs live in the
-project repository's `docs/features/` directory in every tracking mode,
+project repository's `<repo>/docs/features/` directory in every tracking mode,
 including stealth and external installs. The `/rig-doc-feature`, `/rig-feature-context`,
 and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
 
@@ -351,13 +358,15 @@ and `/rig-refresh-feature-doc` commands resolve this path from the repository ro
 - **To document a new feature**, run `/rig-doc-feature <feature name>` immediately
   after researching it — capture the knowledge while it's fresh
 
-@docs/features/README.md
+The provider-native import below is relative to `<repo>/CLAUDE.md`:
+
+@./docs/features/README.md
 
 ---
 
 ## Work-mode routing
 
-Use `.rig/processes/WORK_MODES.md` as the canonical lifecycle, state,
+Use `$RIG_DIR/processes/WORK_MODES.md` as the canonical lifecycle, state,
 transition, approval, and resume contract. Route intent to the smallest mode:
 
 - New project with no established backlog: `/rig-kickoff` (project mode).
@@ -373,9 +382,11 @@ receiving mode's required approval.
 
 ---
 
-## Imported rules
+## Project rules
 
-@.rig/rules/coding-standards.md
-@.rig/rules/git-conventions.md
-@.rig/rules/security.md
-@.rig/rules/verification.md
+Read and follow each rule file from `$RIG_DIR/rules/`:
+
+- `$RIG_DIR/rules/coding-standards.md`
+- `$RIG_DIR/rules/git-conventions.md`
+- `$RIG_DIR/rules/security.md`
+- `$RIG_DIR/rules/verification.md`

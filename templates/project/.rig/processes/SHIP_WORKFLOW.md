@@ -577,7 +577,7 @@ touched multiple systems (e.g. both install.sh and command files).
 
 - [ ] **Tests pass** — all bats/unit/integration tests green on main after the merge
 - [ ] **CLI help text accurate** — any new behavior is reflected in `--help` output and flag descriptions
-- [ ] **Docs updated** — `README.md`, `docs/how-it-works.md`, and feature docs reflect new commands or changed behavior
+- [ ] **Docs updated** — `README.md`, `<repo>/docs/how-it-works.md`, and feature docs reflect new commands or changed behavior
 - [ ] **CHANGELOG.md updated** — entries present for all PRs in the batch
 - [ ] **Comments consistent** — inline code comments match what the code actually does (stale comments are technical debt)
 - [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run `/rig-wrap` to lock in the batch's state before starting the next group

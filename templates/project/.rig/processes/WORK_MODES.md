@@ -127,6 +127,6 @@ commit, branch, or PR alone.
 
 ## Governance invariants
 
-All modes use the task schema in `TASK_example.md`, resolve external `.rig/`
+All modes use the task schema in `TASK_example.md`, resolve external `$RIG_DIR/`
 through `.rigpath`, preserve protected-path rules, keep planning distinct from
 execution approval, and report overlap rather than broadening declared scope.

@@ -14,7 +14,7 @@ gated — survey before touching anything, confirm before committing.
 > `$INSTALLER_SRC/templates/project/.claude/commands/rig-upgrade.md`. Treat this
 > project file as a shim once the refreshed installer-source command is loaded.
 
-> **RIG_DIR resolution (stealth/external mode):** Resolve `.rig/` before every
+> **RIG_DIR resolution (stealth/external mode):** Resolve `$RIG_DIR/` before every
 > project-scope step. `--version` and `--scope=global` must still work when no
 > project checkout is available; in those modes, skip project-only probes if
 > `git rev-parse --show-toplevel` fails.
@@ -167,7 +167,7 @@ Output:
 > ```
 > Rig version info
 > ─────────────────────────────────────────
-> Project (.rig/VERSION):         1.16.0   (last modified: 2026-05-18 11:41)
+> Project ($RIG_DIR/VERSION):         1.16.0   (last modified: 2026-05-18 11:41)
 > Global installed layer:         1.16.0   (manifest: 2026-05-18 10:50)
 > Preferred installer checkout:   1.16.0   (~/tools/the-rig, branch: main, state: clean, last modified: 2026-05-18 10:52)
 > Latest GitHub release:          v1.16.0  (published: 2026-05-18)
@@ -377,13 +377,13 @@ if [[ -f "$CLAUDE_MD" ]]; then
 
   if [[ -n "$STEALTH_PATHS" && ( "$TRACKING" == "repo" || "$TRACKING" == "local" ) ]]; then
     echo "⚠️  Path mismatch in CLAUDE.md:"
-    echo "   CLAUDE.md contains absolute stealth paths but this is a $TRACKING-tracked install (.rig/ lives in the repo)."
+    echo "   CLAUDE.md contains absolute stealth paths but this is a $TRACKING-tracked install (Rig state is at $REPO/.rig)."
     echo "   These paths point to a directory that likely does not exist:"
     echo "$STEALTH_PATHS" | head -5
     echo ""
     echo "   This causes the agent to fail silently when Bash is unavailable."
     echo "   Options:"
-    echo "   [f] Fix — rewrite context-loading and @import paths to use relative .rig/ paths"
+    echo "   [f] Fix — rewrite context-loading and @import paths to use repository-relative $REPO/.rig paths"
     echo "   [s] Skip — leave CLAUDE.md unchanged (mismatch persists)"
   fi
 fi
@@ -392,17 +392,17 @@ fi
 If user chooses **[f]**: make the following substitutions in `$CLAUDE_MD`:
 
 1. Replace the numbered context-loading list (lines starting with `1.`, `2.`, etc. that
-   reference an absolute `.rig/projects/*/memory/` path) with relative equivalents:
+   reference an absolute `$RIG_DIR/projects/*/memory/` path) with relative equivalents:
    - The existing Rig memory directory's `memory/CONTEXT_SNAPSHOT.md` → `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`
    - `memory/PROGRESS.md` → `$RIG_DIR/memory/PROGRESS.md`
    - `memory/ERRORS.md` → `$RIG_DIR/memory/ERRORS.md`
    - `memory/DECISIONS.md` → `$RIG_DIR/memory/DECISIONS.md`
    - `tasks/active/` → `$RIG_DIR/tasks/active/`
 2. Replace imports that point into the old Rig rules directory with imports to the corresponding rules under the project's selected Rig tracking location.
-3. Replace the "External .rig/ note" block with the hook-enforced context note from the
+3. Replace the "External $RIG_DIR/ note" block with the hook-enforced context note from the
    current template.
 
-Then confirm: "CLAUDE.md paths corrected to relative `.rig/` references."
+Then confirm: "CLAUDE.md paths corrected to relative `$RIG_DIR/` references."
 
 If user chooses **[s]**: note the skip and continue.
 
@@ -474,12 +474,12 @@ were modified." and stop. Do not proceed to 1c.
 Mirror install.sh's own tracking-mode rules exactly (install.sh decides by
 the `.rigpath` target and by git state, never by whether `.husky/` exists):
 
-| Mode | install.sh rule | `.rig/` lives at | Git hooks |
+| Mode | install.sh rule | `$RIG_DIR/` lives at | Git hooks |
 |---|---|---|---|
 | `stealth` | `.rigpath` points under `$HOME/.rig/projects/` | `.rigpath` target | `.git/hooks/` (manifest-managed by install.sh) |
 | `external` | `.rigpath` points anywhere else | `.rigpath` target | `.husky/` (tracked) |
-| `repo` | no `.rigpath`; `.rig/` is git-tracked | `$REPO/.rig` | `.husky/` (tracked) |
-| `local` | no `.rigpath`; `.rig/` is in the git exclude file (`git rev-parse --git-path info/exclude`) or `.gitignore` | `$REPO/.rig` (excluded) | `.husky/` (tracked) |
+| `repo` | no `.rigpath`; `$RIG_DIR/` is git-tracked | `$REPO/.rig` | `.husky/` (tracked) |
+| `local` | no `.rigpath`; `$RIG_DIR/` is in the git exclude file (`git rev-parse --git-path info/exclude`) or `.gitignore` | `$REPO/.rig` (excluded) | `.husky/` (tracked) |
 
 ```bash
 # Tracking mode
@@ -1021,7 +1021,7 @@ For each file the installer reported as `"Customized file detected:"`:
 
 1. Show what changed in the template. `$rel` is the same manifest-relative path
    format install.sh's own "Customized file detected:" output uses — for a
-   `.rig/`-prefixed path in stealth/external tracking, that file lives under
+   `$RIG_DIR/`-prefixed path in stealth/external tracking, that file lives under
    the external `$RIG_DIR`, not `$REPO/.rig/` (identical reasoning to Phase 1e
    above; see issue #494):
    ```bash
@@ -1046,7 +1046,7 @@ For each file the installer reported as `"Customized file detected:"`:
 
 4. If user chooses **[a]**: copy the template (with substitutions) over the installed file
    at `$installed_path` (resolved in step 1 above — the external `$RIG_DIR` path for
-   `.rig/`-prefixed files in stealth/external tracking, `$REPO/$rel` otherwise).
+   `$RIG_DIR/`-prefixed files in stealth/external tracking, `$REPO/$rel` otherwise).
    Then update the manifest entry and record the result. `$rel` contains `/`
    and `.`, so never splice it into a `sed` address or regex (that errors on
    BSD sed and, on GNU sed, silently rewrites every manifest line containing
@@ -1299,7 +1299,7 @@ checks — do not assume a fixed list. The upgrade-critical ones are
 `manifest_mode_hash`, `stale_manifest_entries`, `codex_skill_parity`, and the
 `upgrade_pattern_*` family (`manifest_provenance`, `stealth_status` and
 `idempotence` appear only in The Rig's own source checkout);
-`docs/customizing.md` carries the full table.
+`<repo>/docs/customizing.md` carries the full table.
 Read whatever `checks[]` the JSON actually returns rather than a list
 memorised from this file:
 
@@ -1498,8 +1498,8 @@ If `SKIP_PROJECT=true`, stop after the global-only summary. Do not run the
 project test reminder, project doctor warning, project Codex mirror check, or
 commit strategy recommendation.
 
-If this project has a bats test suite (`tests/*.bats`), remind the user:
-> "Run `bats tests/` to verify the installer is still working correctly."
+If this project has Bats tests, remind the user:
+> "From the project repository root, run `bats tests/` to verify the installer is still working correctly."
 
 If `DOCTOR_FAILURES` is non-empty, repeat the warning before moving on:
 > "⚠️ `bin/rig doctor` reported gate failures above — resolve them before
@@ -1604,19 +1604,19 @@ Phase 1c (which mirror install.sh):
 
 - **`stealth`** — every Rig artifact (`.claude/`, `.agents/`, `.codex/`,
   `bin/rig*`, `CLAUDE.md`, `.rigpath`, ...) is listed in `.git/info/exclude`,
-  `.rig/` lives outside the repo, and hooks live in `.git/hooks/`. There is
+  `$RIG_DIR/` lives outside the repo, and hooks live in `.git/hooks/`. There is
   nothing to commit. Say:
   > "**Commit strategy:** N/A — this is a stealth-tracked project. Every file
   > this upgrade changed is excluded from git or lives outside the repo;
   > there is nothing to commit."
   and skip the rest of this phase.
-- **`external`** — `.rig/` lives outside the repo (only `.rigpath` is
+- **`external`** — `$RIG_DIR/` lives outside the repo (only `.rigpath` is
   excluded), but `.claude/`, `.husky/`, `.agents/skills/`, `.codex/`, and
   `bin/rig*` are ordinary tracked project files. Commit those.
-- **`local`** — `.rig/` is excluded via `.git/info/exclude` (or
+- **`local`** — `$RIG_DIR/` is excluded via `.git/info/exclude` (or
   `.gitignore`); never stage it. `.claude/`, `.husky/`, `.agents/skills/`,
   `.codex/`, and `bin/rig*` are tracked. Commit those.
-- **`repo`** — the Rig-owned `.rig/` paths (`processes/`, `rules/`,
+- **`repo`** — the Rig-owned `$RIG_DIR/` paths (`processes/`, `rules/`,
   `VERSION`, and the manifest) are tracked too. Commit them along with the
   project-level paths.
 
@@ -1648,9 +1648,9 @@ git checkout -b "$UPGRADE_BRANCH"
    merged, or removed. Staging directories instead would sweep in unrelated
    user edits (custom commands, `settings.json` tweaks), and force-adding
    would stage ignored files such as `.claude/settings.local.json` or turn
-   `.claude/worktrees/*` checkouts into embedded repositories. `.rig/` paths
+   `.claude/worktrees/*` checkouts into embedded repositories. `$RIG_DIR/` paths
    are staged only in `repo` mode, together with the installer's own
-   bookkeeping files there (`.rig/VERSION`, the manifest pair,
+   bookkeeping files there (`$RIG_DIR/VERSION`, the manifest pair,
    `install-targets.json`, `contextual-tips.sh`). Ignored or unchanged paths
    are skipped. The block is safe under `set -euo pipefail` on bash 3.2:
 
@@ -1770,8 +1770,8 @@ Then say:
 | Installer not found | Set `RIG_INSTALLER_SRC` or check `~/tools/the-rig/` |
 | Installer on wrong branch | `git -C "$INSTALLER_SRC" checkout main && git -C "$INSTALLER_SRC" pull --ff-only origin main` (`$INSTALLER_SRC` is `~/tools/the-rig` unless `RIG_INSTALLER_SRC` is set) |
 | `settings.json` still has duplicates after upgrade | Run Phase 3b manually; edit file directly |
-| `.rig/VERSION` shows old version | Run Phase 3a fix block manually |
-| A Rig-owned file wasn't updated (no prompt either) | Copy from template manually: `cp $TEMPLATES/$rel $REPO/$rel` — or, for a `.rig/`-prefixed `$rel` in stealth/external tracking, `cp $TEMPLATES/$rel $RIG_DIR/${rel#.rig/}` |
+| `$RIG_DIR/VERSION` shows old version | Run Phase 3a fix block manually |
+| A Rig-owned file wasn't updated (no prompt either) | Copy from template manually: `cp $TEMPLATES/$rel $REPO/$rel` — or, for a Rig-state logical `$rel` under stealth/external tracking, strip its logical prefix with `rig_prefix=.rig; cp "$TEMPLATES/$rel" "$RIG_DIR/${rel#"$rig_prefix"/}"` |
 | Global CLAUDE.md was overwritten with placeholders | Restore from `.rig-backup/` + re-apply surgical edits |
 | `git add` in hook fails with `index.lock` | Use `git update-index --add <file>` inside hooks instead of `git add` |
 | `agent-upgrade` exits `3` (`status: "refused"`) | Not a failure — every safe action was still applied. Resolve each `conflicts[]` entry using its own `repair_guidance`, then re-run `/rig-upgrade` |

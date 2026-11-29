@@ -3,8 +3,8 @@
 > **Work-mode adapter:** preserve the canonical lifecycle, approvals, and task
 > checkpoints below.
 
-Use `.rig/processes/WORK_MODES.md` for the shared lifecycle and
-`.rig/processes/SPRINT_WORKFLOW.md` as the sole sprint-specific contract.
+Use `$RIG_DIR/processes/WORK_MODES.md` for the shared lifecycle and
+`$RIG_DIR/processes/SPRINT_WORKFLOW.md` as the sole sprint-specific contract.
 This file is a thin Claude adapter.
 
 ## Intake
@@ -47,7 +47,7 @@ intended issue. For issues split across multiple PRs, keep earlier PRs from
 auto-closing the issue unless that partial closure is explicitly intended.
 
 When delegating review or validation work, explicitly tell workers not to run a
-local full `bats tests/` suite unless the coordinator grants an exception. Long
+local full `bats tests/` suite from the project repository root unless the coordinator grants an exception. Long
 validation commands should run as foreground tool calls; a worker waiting on one
 must report the exact command and tool/session identifier and must not start a
 duplicate run while the prior run is active.

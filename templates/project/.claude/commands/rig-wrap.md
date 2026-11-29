@@ -8,18 +8,18 @@ Use `/rig-wrap --checkpoint` to save a handoff while the exact session remains a
 With no arguments, performs the session-end housekeeping that prevents state loss
 between sessions:
 
-1. Refreshes `.rig/memory/CONTEXT_SNAPSHOT.md` while preserving other sessions' task handoffs
-2. Ensures `.rig/memory/PROGRESS.md` is up to date — expands any auto-stubbed entries
-3. **Trims `.rig/memory/PROGRESS.md`** if it has grown beyond 20 entries (see Trim step below)
+1. Refreshes `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while preserving other sessions' task handoffs
+2. Ensures `$RIG_DIR/memory/PROGRESS.md` is up to date — expands any auto-stubbed entries
+3. **Trims `$RIG_DIR/memory/PROGRESS.md`** if it has grown beyond 20 entries (see Trim step below)
 4. **Prunes stale session-end markers** from `PROGRESS.md` (see Marker prune step below)
-5. Checks `.rig/memory/ERRORS.md` — prompts you to log anything unexpected; **checks archive before logging** to prevent duplicate entries (see ERRORS.md logging step below)
-6. Checks for significant architectural, product, or process decisions made this session and logs new ones to `.rig/memory/DECISIONS.md` (see DECISIONS.md logging step below)
-7. **Self-improvement check** — scans for Rig workflow gaps and logs them to `.rig/memory/RIG_GAPS.md`
-8. **Trims `.rig/memory/ERRORS.md`** if it has grown beyond 30 entries (see Trim step below)
+5. Checks `$RIG_DIR/memory/ERRORS.md` — prompts you to log anything unexpected; **checks archive before logging** to prevent duplicate entries (see ERRORS.md logging step below)
+6. Checks for significant architectural, product, or process decisions made this session and logs new ones to `$RIG_DIR/memory/DECISIONS.md` (see DECISIONS.md logging step below)
+7. **Self-improvement check** — scans for Rig workflow gaps and logs them to `$RIG_DIR/memory/RIG_GAPS.md`
+8. **Trims `$RIG_DIR/memory/ERRORS.md`** if it has grown beyond 30 entries (see Trim step below)
 9. Reports installed active tasks, or that this install omitted task lifecycle
 10. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
 11. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
-12. **Cleans up housekeeping flags** — deletes `.rig/memory/.wrap-needed` if present
+12. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
 13. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
 
 `/rig-wrap` is scoped to the current project only. Do not update another project's
@@ -136,7 +136,7 @@ session's lock or snapshot. Repeated checkpoints update this owner's handoff
 through the same writer and preserve unrelated handoffs.
 
 > **RIG_DIR resolution:** After the Git state check, before reading or writing
-> any `.rig/` path, use the inventory helper's resolved `rig_dir`. It handles
+> any `$RIG_DIR/` path, use the inventory helper's resolved `rig_dir`. It handles
 > in-repo, external, and relative `.rigpath` values without changing spaces.
 >
 > ```bash
@@ -149,7 +149,7 @@ through the same writer and preserve unrelated handoffs.
 > DOCS_DIR="$REPO/docs"
 > ```
 >
-> Substitute `$RIG_DIR` for `.rig/` in every step below.
+> The steps below use `$RIG_DIR/` for Rig-managed state.
 
 After the Git state check, use the inventory result from the block above.
 If it reports `state: omitted`, continue shared memory housekeeping and report
@@ -334,7 +334,7 @@ acquire fails with `Operation not permitted`, request scoped write approval for 
 before retrying. This commonly happens when Codex is running in a
 project whose `.rigpath` points outside the workspace writable roots.
 
-The sentinel file is gitignored alongside other `.rig/memory/` runtime files.
+The sentinel file is gitignored alongside other `$RIG_DIR/memory/` runtime files.
 If any step fails after acquire, release the exact token before stopping. Keep
 the snapshot draft and pending obligations for a retry.
 If exact session retrofit was pending during report collection, perform it now,
@@ -345,14 +345,14 @@ degraded mode if exact recovery is unavailable.
 
 ## Trim step — PROGRESS.md
 
-After updating `.rig/memory/PROGRESS.md`, count the number of `## ` entry headers in the file.
+After updating `$RIG_DIR/memory/PROGRESS.md`, count the number of `## ` entry headers in the file.
 
 **If the count is 20 or fewer:** nothing to do.
 
 **If the count exceeds 20:** note in the Wrap report, then execute automatically after the report is printed:
 1. Identify the oldest entries (bottom of the file, since entries are newest-first)
-2. Prepend them to `.rig/memory/PROGRESS_archive.md` (create if absent)
-3. Remove them from `.rig/memory/PROGRESS.md`, leaving the 20 most recent entries
+2. Prepend them to `$RIG_DIR/memory/PROGRESS_archive.md` (create if absent)
+3. Remove them from `$RIG_DIR/memory/PROGRESS.md`, leaving the 20 most recent entries
 4. **Append a trim stub** at the bottom of the trimmed `PROGRESS.md`:
    ```
    <!-- archived YYYY-MM-DD: [N] entries moved to PROGRESS_archive.md. Topics: [3–6 word comma-separated summary of what was archived, e.g. "CI setup, manifest tracking, stealth mode, command rename"] -->
@@ -417,9 +417,9 @@ After the feature doc freshness check, run a brief Rig retrospective:
 output, or feel missing or broken this session?
 
 For each Rig-related friction point — whether from ERRORS.md or from this session —
-that is **not already in** `.rig/memory/RIG_GAPS.md`:
+that is **not already in** `$RIG_DIR/memory/RIG_GAPS.md`:
 
-1. Append a new entry to `.rig/memory/RIG_GAPS.md` using this format:
+1. Append a new entry to `$RIG_DIR/memory/RIG_GAPS.md` using this format:
    ```
    ## [YYYY-MM-DD] — [short title]
 
@@ -429,7 +429,7 @@ that is **not already in** `.rig/memory/RIG_GAPS.md`:
    **Observation**: [what happened or what was missing]
    **Suggested fix**: [concrete suggestion, or "unclear"]
    ```
-2. Note in your wrap-up summary: "Logged [N] new gap(s) to `.rig/memory/RIG_GAPS.md`."
+2. Note in your wrap-up summary: "Logged [N] new gap(s) to `$RIG_DIR/memory/RIG_GAPS.md`."
 
 If there is nothing to log, skip silently — do not mention this step.
 
@@ -445,7 +445,7 @@ Based on this session's context — tool output, errors observed, unexpected beh
 
 If there are entries to add, **before creating any new entry**:
 
-1. Search the active `.rig/memory/ERRORS.md` for a similar entry (keyword match is enough).
+1. Search the active `$RIG_DIR/memory/ERRORS.md` for a similar entry (keyword match is enough).
 2. If `ERRORS_archive.md` exists, do a quick search there too:
    ```bash
    grep -i "[keyword]" "$RIG_DIR/memory/ERRORS_archive.md" 2>/dev/null | head -5
@@ -471,7 +471,7 @@ adopted is not a decision to log.
 
 For each significant adopted decision:
 
-1. Search `.rig/memory/DECISIONS.md` for the title, chosen approach, and rejected
+1. Search `$RIG_DIR/memory/DECISIONS.md` for the title, chosen approach, and rejected
    alternatives. Treat semantically equivalent entries as duplicates even when wording
    differs.
 2. If the decision is already recorded, do not add another entry. Update the existing
@@ -498,14 +498,14 @@ part of the automatic actions that follow the existing Wrap report.
 
 ## Trim step — ERRORS.md
 
-After checking `.rig/memory/ERRORS.md`, count the number of `## ` entry headers in the file.
+After checking `$RIG_DIR/memory/ERRORS.md`, count the number of `## ` entry headers in the file.
 
 **If the count is 30 or fewer:** nothing to do.
 
 **If the count exceeds 30:** note in the Wrap report, then execute automatically after the report is printed:
 1. Identify the oldest entries (bottom of the file, since entries are newest-first)
-2. Prepend them to `.rig/memory/ERRORS_archive.md` (create if absent)
-3. Remove them from `.rig/memory/ERRORS.md`, leaving the 30 most recent entries
+2. Prepend them to `$RIG_DIR/memory/ERRORS_archive.md` (create if absent)
+3. Remove them from `$RIG_DIR/memory/ERRORS.md`, leaving the 30 most recent entries
 4. **Append a trim stub** at the bottom of the trimmed `ERRORS.md`:
    ```
    <!-- archived YYYY-MM-DD: [N] entries moved to ERRORS_archive.md. Categories: [3–6 word comma-separated summary, e.g. "bats non-interactive, gitleaks path, Husky sh-e, worktree writes"] — NEW ENTRIES GO ABOVE THIS LINE -->
@@ -974,12 +974,12 @@ is checked independently.
 
 ## Notes
 
-- `.rig/memory/CONTEXT_SNAPSHOT.md` is gitignored — it lives on disk only, never committed
-- `.rig/memory/PROGRESS_archive.md` and `.rig/memory/ERRORS_archive.md` are gitignored — full history on disk, not in the repo
+- `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` is gitignored — it lives on disk only, never committed
+- `$RIG_DIR/memory/PROGRESS_archive.md` and `$RIG_DIR/memory/ERRORS_archive.md` are gitignored — full history on disk, not in the repo
 - Always use `bin/rig memory write-snapshot` to refresh the shared header and this
   session's task sections. Never overwrite or append to `CONTEXT_SNAPSHOT.md` by hand;
   the writer preserves sections owned by other active sessions.
-- History belongs in `.rig/memory/PROGRESS.md` (recent) and `PROGRESS_archive.md` (older); same pattern for `ERRORS.md` / `ERRORS_archive.md`
+- History belongs in `$RIG_DIR/memory/PROGRESS.md` (recent) and `PROGRESS_archive.md` (older); same pattern for `ERRORS.md` / `ERRORS_archive.md`
 - If a task is in progress but not done, use the "Active tasks — in-flight state capture" step above to write a structured `## Resuming from` section into CONTEXT_SNAPSHOT. Vague notes are not sufficient — the next session must be able to resume from the snapshot alone.
 - At the very end of the response, after every other report or chained command,
   repeat the session block: anchor, final or suggested name, and whether the

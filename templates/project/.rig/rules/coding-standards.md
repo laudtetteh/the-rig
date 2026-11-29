@@ -12,6 +12,13 @@ Duplicate the template section below for each runtime in your stack.
 Fill in the conventions that apply. Delete examples that don't fit.
 The agent will follow whatever you write here — be specific.
 
+## Path roots
+
+In project guidance, name the root for every path: use `$RIG_DIR/...` for
+Rig-managed state and `<repo>/...` for repository files. Resolve `$RIG_DIR` from
+`<repo>/.rigpath`, falling back to `<repo>/.rig`. Use `<repo>/.rig/...` only
+when explicitly describing the in-repository layout.
+
 ---
 
 ## [Runtime 1 — e.g. Python / FastAPI]

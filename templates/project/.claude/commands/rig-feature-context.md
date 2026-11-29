@@ -29,7 +29,7 @@ If no argument is given, list available feature docs and ask which to load.
 ## What this does
 
 > **Project docs resolution:** Feature docs live in the project tree even when
-> `.rig/` uses stealth or external tracking. Resolve the project root before
+> `$RIG_DIR/` uses stealth or external tracking. Resolve the project root before
 > searching for any feature doc.
 >
 > ```bash

@@ -1,6 +1,6 @@
 # Command: /rig-run
 
-> **Work-mode adapter:** Follow `.rig/processes/WORK_MODES.md` as the canonical
+> **Work-mode adapter:** Follow `$RIG_DIR/processes/WORK_MODES.md` as the canonical
 > lifecycle and state contract. `/rig-run` selects and executes task mode; it does
 > not create a parallel task state or bypass launch and mutation approvals.
 
@@ -28,8 +28,8 @@ start working through them.
 ```
 
 > **RIG_DIR resolution (stealth mode):** Before reading the task backlog or writing
-> any `.rig/` path, resolve where `.rig/` actually lives. If `.rigpath` exists at the
-> project root, read it — it contains the absolute path to the external `.rig/` directory.
+> any `$RIG_DIR/` path, resolve where `$RIG_DIR/` actually lives. If `.rigpath` exists at the
+> project root, read it — it contains the absolute path to the external Rig directory.
 >
 > ```bash
 > REPO=$(git rev-parse --show-toplevel)
@@ -40,7 +40,7 @@ start working through them.
 > fi
 > ```
 >
-> Substitute `$RIG_DIR` for `.rig/` in every step below.
+> The steps below use `$RIG_DIR/` for Rig-managed state.
 
 ---
 
@@ -48,7 +48,7 @@ start working through them.
 
 ### Step 1 — Survey the backlog
 
-Read all files in `.rig/tasks/backlog/` and `.rig/tasks/active/`. Skip any file named
+Read all files in `$RIG_DIR/tasks/backlog/` and `$RIG_DIR/tasks/active/`. Skip any file named
 `TASK_example.md` — it is the task template, not a real task.
 
 For each task, extract:
@@ -61,7 +61,7 @@ For each task, extract:
 
 Build a work queue: tasks ordered by priority (P0 first), with dependency-blocked
 tasks excluded. A task is dependency-blocked if its `## Depends on` references a
-task that is not yet in `.rig/tasks/done/`.
+task that is not yet in `$RIG_DIR/tasks/done/`.
 
 Present the queue:
 
@@ -82,10 +82,10 @@ Present the queue:
 Wait for confirmation before executing anything.
 
 **RIG_GAPS check:** After presenting the queue and before executing, check
-`.rig/memory/RIG_GAPS.md` for entries that do not contain `[submitted`. If any
+`$RIG_DIR/memory/RIG_GAPS.md` for entries that do not contain `[submitted`. If any
 exist, surface a brief note alongside the queue:
 
-> "📋 **[N] unsubmitted Rig gap(s)** in `.rig/memory/RIG_GAPS.md`. Run `/rig-gaps`
+> "📋 **[N] unsubmitted Rig gap(s)** in `$RIG_DIR/memory/RIG_GAPS.md`. Run `/rig-gaps`
 > when you get a chance to compile and submit them to The Rig dev session."
 
 Do not block execution on this — it's a soft reminder only.
@@ -149,7 +149,7 @@ For each task in the confirmed queue:
    every ledger row is terminal.
 
 6. **Complete the task.** When all acceptance criteria are met:
-   - Keep the task in `.rig/tasks/active/` with its implementation and validation
+   - Keep the task in `$RIG_DIR/tasks/active/` with its implementation and validation
      checkpoint until the PR merges. If it is still in backlog, move it to active.
    - Run the pre-ship checklist (`/rig-ship`) before opening any PR. The task must
      remain available to `/rig-ship` as an active task.
@@ -164,7 +164,7 @@ For each task in the confirmed queue:
 
 ### 🌶 Low (Guided)
 
-- Move the task to `.rig/tasks/active/` and announce you're starting.
+- Move the task to `$RIG_DIR/tasks/active/` and announce you're starting.
 - Write the implementation plan into `## Approach` and wait for explicit approval.
 - Before **each file write**: state what you're about to do and why. Wait for "ok".
 - After each file write: summarize what changed.
@@ -172,7 +172,7 @@ For each task in the confirmed queue:
 
 ### 🌶🌶 Medium (Supervised)
 
-- Move the task to `.rig/tasks/active/` and announce you're starting.
+- Move the task to `$RIG_DIR/tasks/active/` and announce you're starting.
 - Write the implementation plan into `## Approach` and wait for explicit approval.
 - Execute the full plan without pausing for individual file writes.
 - Narrate progress at milestones: plan approved → implementation done → tests → PR-ready.
@@ -184,7 +184,7 @@ For each task in the confirmed queue:
 
 ### 🌶🌶🌶 High (Autonomous)
 
-- Move the task to `.rig/tasks/active/` and announce you're starting.
+- Move the task to `$RIG_DIR/tasks/active/` and announce you're starting.
 - Write the implementation plan into `## Approach` and wait for approval (one pause only).
 - Execute end-to-end without interruption.
 - Only pause for irreversible actions: DB migrations, deleting files, force pushes,
@@ -219,7 +219,7 @@ If the queue is exhausted, always surface to the user regardless of autonomy lev
 /rig-run feat-user-auth
 ```
 
-1. Find `.rig/tasks/backlog/feat-user-auth.md` or `.rig/tasks/active/feat-user-auth.md`.
+1. Find `$RIG_DIR/tasks/backlog/feat-user-auth.md` or `$RIG_DIR/tasks/active/feat-user-auth.md`.
 2. Check its `## Depends on` — if the dependency isn't done, say so and stop.
 3. Execute that task only, using its configured operating mode.
 4. After completion, return to the user. Do not automatically start another task.
@@ -247,7 +247,7 @@ process.
 - If a task has no `## Operating mode` block, surface the wizard inline (see Step 2
   item 1). Never silently default — the wizard fires once, writes the answer to the
   task file, and execution follows immediately.
-- If `.rig/tasks/active/` already has a task in it when `/rig-run` is called, offer to resume
+- If `$RIG_DIR/tasks/active/` already has a task in it when `/rig-run` is called, offer to resume
   it rather than starting a new one from the backlog.
 - `/rig-run` does not modify the queue mid-execution. If new tasks are added to the backlog
   while `/rig-run` is active, they'll appear in the next run.

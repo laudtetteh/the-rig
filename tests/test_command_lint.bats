@@ -275,7 +275,7 @@ PY
 @test "rig-gaps.md: triage mode delegates to validated workflow" {
   grep -Fq '/rig-gaps --triage' "$COMMAND_DIR/rig-gaps.md"
   grep -Fq '## Triage mode (`--triage`)' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq '.rig/processes/RIG_GAPS_TRIAGE.md' "$COMMAND_DIR/rig-gaps.md"
+  grep -Fq '$RIG_DIR/processes/RIG_GAPS_TRIAGE.md' "$COMMAND_DIR/rig-gaps.md"
   grep -Fq 'file-new' "$COMMAND_DIR/rig-gaps.md"
   grep -Fq 'covered-open' "$COMMAND_DIR/rig-gaps.md"
   grep -Fq 'covered-closed/stale' "$COMMAND_DIR/rig-gaps.md"
@@ -559,7 +559,7 @@ PY
   grep -Fq "exact command and" "$process"
   grep -Fq "tool/session identifier" "$process"
   grep -Fq "must not start duplicate validation" "$process"
-  grep -Fq 'full local `bats tests/` suite requires' "$process"
+  grep -Fq 'full local `bats tests/` suite from the project repository root requires' "$process"
 }
 
 @test "ship merge guidance verifies GitHub PR state after non-zero merge" {
@@ -621,7 +621,7 @@ PY
   local brain="$REPO_ROOT/templates/project/CLAUDE.md"
   grep -Fq 'including stealth and external installs' "$brain"
   grep -Fq 'project repository' "$brain"
-  grep -Fq '`docs/features/`' "$brain"
+  grep -Fq '`<repo>/docs/features/`' "$brain"
   grep -Fq '/rig-feature-context' "$brain"
   if grep -Fq '/feature-doc`' "$brain"; then return 1; fi
   if grep -Fq '$RIG_DIR/docs/features/' "$brain"; then return 1; fi

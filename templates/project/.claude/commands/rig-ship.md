@@ -6,7 +6,7 @@ This is a **sequential hard gate** — each step must be completed and confirmed
 before the next one executes. Do not skip steps, combine steps, or proceed past
 a failure without surfacing it.
 
-> **RIG_DIR resolution:** Before reading or writing any `.rig/` path, use the
+> **RIG_DIR resolution:** Before reading or writing any `$RIG_DIR/` path, use the
 > inventory helper's resolved `rig_dir`. It handles in-repo, external, and
 > relative `.rigpath` values without changing spaces in a path.
 >
@@ -19,7 +19,7 @@ a failure without surfacing it.
 > RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
 > ```
 >
-> Substitute `$RIG_DIR` for `.rig/` in every step below.
+> The steps below use `$RIG_DIR/` for Rig-managed state.
 
 ---
 
@@ -275,10 +275,10 @@ Work through the following. Report the result of each check:
 - [ ] No hardcoded secrets, tokens, or credentials
 - [ ] Error cases handled — not just the happy path
 - [ ] Dependency impact checked — generated artifacts, downstream install/upgrade
-      paths, docs/examples, runtime surfaces, and persistent state contracts are
+      paths, <repo>/docs/examples, runtime surfaces, and persistent state contracts are
       updated or explicitly N/A
 - [ ] If `Dockerfile`, `requirements.txt`, `package.json`, or service layer was
-      touched: in-container verification has been run per `.rig/rules/verification.md`
+      touched: in-container verification has been run per `$RIG_DIR/rules/verification.md`
 - [ ] `git status --short` checked for untracked files from Docker volume mounts
 
 If any item cannot be confirmed, stop and resolve it before continuing.
@@ -326,7 +326,7 @@ Check every applicable surface:
 - **Generated artifacts:** If canonical sources changed, verify generated
   outputs or mirrors are updated or regenerated. Examples: `.claude/commands/*`
   -> `.agents/skills/*`, templates -> installed files, manifest metadata.
-- **Downstream install/upgrade:** If `install.sh`, `templates/`, manifest logic,
+- **Downstream install/upgrade:** If `install.sh`, `<repo>/templates/`, manifest logic,
   hooks, or command sources changed, validate the install/upgrade path that will
   ship the change to an existing project.
 - **Cross-agent parity:** If a workflow is shared by Claude, Codex, hooks, or
@@ -396,11 +396,11 @@ contains a slug listed in the feature doc index, report:
 
 This is advisory only — it does not block the ship flow.
 
-**Check 3 — docs/INDEX.md freshness (advisory, only if INDEX.md exists)**
+**Check 3 — <repo>/docs/INDEX.md freshness (advisory, only if INDEX.md exists)**
 
 If `$DOCS_DIR/INDEX.md` exists: check if any files in `$DOCS_DIR/` were added or
 removed by this PR that are not reflected in the index. If so, report:
-> "Advisory: docs/INDEX.md may need updating — new or removed files detected in docs/."
+> "Advisory: <repo>/docs/INDEX.md may need updating — new or removed files detected in <repo>/docs/."
 
 This is advisory only.
 
@@ -583,7 +583,7 @@ In this order:
    deviations, and PR status. Leave `**Status**: active` and the file under
    `$RIG_DIR/tasks/active/` until the PR merges. Keep `## Approach` as historical
    intent. `/rig-post-merge` alone writes final Done notes and moves it to done.
-2. Update `.rig/memory/PROGRESS.md` with an implementation and PR checkpoint,
+2. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR checkpoint,
    not a completed-task entry.
 3. Do not retire this task's active handoff before merge.
 4. Create a unique draft under `$RIG_DIR/memory/` with `mktemp`, write only the
@@ -593,8 +593,8 @@ In this order:
    still-active task; `/rig-post-merge` retires the handoff after the done move.
    Remove the draft after a successful write. Keep other sessions' active
    handoffs; do not edit `CONTEXT_SNAPSHOT.md` directly.
-5. If anything surprised you, log it in `.rig/memory/ERRORS.md`
-6. If anything about The Rig's workflow was missing or felt wrong, log it in `.rig/memory/RIG_GAPS.md`
+5. If anything surprised you, log it in `$RIG_DIR/memory/ERRORS.md`
+6. If anything about The Rig's workflow was missing or felt wrong, log it in `$RIG_DIR/memory/RIG_GAPS.md`
 7. **Post a progress comment on the GitHub Issue:** First show the exact issue
    number, target repository, and complete comment body below. **Exact tracker
    write approval:** wait for the user's approval of this one comment
@@ -683,12 +683,13 @@ If user chooses **[k]**: skip to Notes. Done.
 
 ```bash
 # Check both common paths (GitHub accepts both)
-cat .github/pull_request_template.md 2>/dev/null || \
-cat .github/PULL_REQUEST_TEMPLATE.md 2>/dev/null || \
-cat docs/pull_request_template.md 2>/dev/null || \
-cat docs/PULL_REQUEST_TEMPLATE.md 2>/dev/null || \
-cat pull_request_template.md 2>/dev/null || \
-cat PULL_REQUEST_TEMPLATE.md 2>/dev/null || echo ""
+REPO=$(git rev-parse --show-toplevel)
+cat "$REPO/.github/pull_request_template.md" 2>/dev/null || \
+cat "$REPO/.github/PULL_REQUEST_TEMPLATE.md" 2>/dev/null || \
+cat "$REPO/docs/pull_request_template.md" 2>/dev/null || \
+cat "$REPO/docs/PULL_REQUEST_TEMPLATE.md" 2>/dev/null || \
+cat "$REPO/pull_request_template.md" 2>/dev/null || \
+cat "$REPO/PULL_REQUEST_TEMPLATE.md" 2>/dev/null || echo ""
 ```
 
 **If a PR template is found: you MUST use it. Do not write a freeform PR body.**
@@ -879,7 +880,7 @@ After the last PR in a batch of 2+ related changes opens (or merges), run this c
 
 - [ ] Tests pass on main
 - [ ] CLI help text matches new behavior
-- [ ] `README.md` and `docs/how-it-works.md` reflect any new commands or behavior
+- [ ] `README.md` and `<repo>/docs/how-it-works.md` reflect any new commands or behavior
 - [ ] `CHANGELOG.md` has entries for all PRs in the batch
 - [ ] Inline comments are consistent with what the code actually does
 - [ ] Run `/rig-wrap` to write `CONTEXT_SNAPSHOT.md` before starting the next group

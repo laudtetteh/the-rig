@@ -1,13 +1,13 @@
 # Command: /rig-propose
 
 Use this command when you believe a change to The Rig's governance files would
-improve the system. Governance files — `.rig/processes/`, `.rig/rules/`, `.husky/`,
+improve the system. Governance files — `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `.husky/`,
 `CLAUDE.md`, and `.claude/hooks/` — are protected from direct writes by `pre-tool.sh`.
 
 This command is the approved path for proposing changes to them.
 
 Project conventions are different. Current, explicitly approved operating rules
-and preferences belong in `.rig/memory/PROJECT_CONVENTIONS.md`, which is
+and preferences belong in `$RIG_DIR/memory/PROJECT_CONVENTIONS.md`, which is
 agent-writable. They still require explicit user approval before the agent adds,
 removes, or materially changes one. This command does not create a bypass for
 governance files and does not apply governance proposals.
@@ -39,7 +39,7 @@ Option B — the agent generates a ready-to-paste block:
 > complete file content (not a diff) so you can paste it directly into the file.
 
 After applying: tell the agent it's done. It will log the change in
-`.rig/memory/PROGRESS.md` and clean up `/tmp/rig-proposal-[name].md`.
+`$RIG_DIR/memory/PROGRESS.md` and clean up `/tmp/rig-proposal-[name].md`.
 
 There is no approved-apply helper. Approval does not make a protected path
 agent-writable; `pre-tool.sh` continues to block governance writes unconditionally.
@@ -64,11 +64,16 @@ for your review. **No governance file is touched until you say "apply it".**
 
 ## When to use it
 
+When authoring or revising a command, name the root for every path it mentions:
+use `$RIG_DIR/...` for Rig-managed state and `<repo>/...` for repository files.
+Resolve `$RIG_DIR` from `<repo>/.rigpath`, falling back to `<repo>/.rig`. Use
+`<repo>/.rig/...` only in explicit descriptions of the in-repository layout.
+
 Use `/rig-propose` when you've noticed:
 - A step in a workflow that consistently gets skipped or causes confusion
 - A rule that's either too strict or not strict enough for this project
 - A hook behaviour that needs adjustment
-- A pattern in `.rig/memory/ERRORS.md` that should be codified as a rule
+- A pattern in `$RIG_DIR/memory/ERRORS.md` that should be codified as a rule
 
 ---
 
@@ -81,7 +86,7 @@ Do not use `/rig-propose` for:
 - A durable project operating rule or preference that the user explicitly
   approves — record the current convention in `PROJECT_CONVENTIONS.md`
 - Task files — manage those directly
-- Project documentation (`docs/`, `README.md`) — edit those directly
+- Project documentation (`<repo>/docs/`, `README.md`) — edit those directly
 
 Only governance files require the proposal gate.
 

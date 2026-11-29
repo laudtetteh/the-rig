@@ -29,7 +29,7 @@ setup() {
 
 @test "all orchestration commands are adapters to the canonical contract" {
   for command in rig-kickoff rig-task rig-run rig-sprint; do
-    grep -Fq '.rig/processes/WORK_MODES.md' "$COMMAND_DIR/$command.md"
+    grep -Fq '$RIG_DIR/processes/WORK_MODES.md' "$COMMAND_DIR/$command.md"
     grep -Fq 'Work-mode adapter' "$COMMAND_DIR/$command.md"
   done
 }

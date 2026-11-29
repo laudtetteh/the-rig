@@ -37,9 +37,9 @@ Run `--health`:
 
 ---
 
-> **RIG_DIR resolution (stealth mode):** Before reading any `.rig/` path,
-> resolve where `.rig/` actually lives. If `.rigpath` exists at the project
-> root, read it — it contains the absolute path to the external `.rig/`
+> **RIG_DIR resolution (stealth mode):** Before reading any `$RIG_DIR/` path,
+> resolve where `$RIG_DIR/` actually lives. If `.rigpath` exists at the project
+> root, read it — it contains the absolute path to the external `$RIG_DIR/`
 > directory.
 >
 > ```bash
@@ -51,7 +51,7 @@ Run `--health`:
 > fi
 > ```
 >
-> Substitute `$RIG_DIR` for `.rig/` in every check below. `$RIG_DIR` is the
+> The checks below use `$RIG_DIR/` for Rig-managed state. `$RIG_DIR` is the
 > resolved Rig directory, not the repository; `$REPO` is the repository root.
 
 ---

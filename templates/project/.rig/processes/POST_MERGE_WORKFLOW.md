@@ -212,7 +212,7 @@ If `$RIG_DIR/memory/PROGRESS.md` updates and the task file move were not already
 committed as part of the PR, make a housekeeping commit only when those files
 are stageable in this repository.
 
-When `$RIG_DIR` is outside the checkout, or `.rig/` is locally gitignored,
+When `$RIG_DIR` is outside the checkout, or `$RIG_DIR/` is locally gitignored,
 these files cannot be staged by Git; skip the housekeeping commit and report
 the memory and task updates. For a stageable in-repo install, stage the
 progress file and stage the done task file only if Step 3 actually moved one.

@@ -37,7 +37,7 @@ setup() {
 @test "hand-maintained Codex sprint adapter names current batch and validation gates" {
   local skill="$REPO_ROOT/templates/project/.codex/skills/rig-sprint/SKILL.md"
   for phrase in 'N-issues-to-M-PRs' 'Dependency Surface Audit' \
-    'shared-file exclusivity' 'closing keywords' 'full local `bats tests/`'; do
+    'shared-file exclusivity' 'closing keywords' 'full local Bats suite'; do
     grep -Fq "$phrase" "$skill"
   done
 }

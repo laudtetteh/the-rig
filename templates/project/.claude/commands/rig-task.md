@@ -1,6 +1,6 @@
 # Command: /rig-task
 
-> **Work-mode adapter:** Follow `.rig/processes/WORK_MODES.md` as the canonical
+> **Work-mode adapter:** Follow `$RIG_DIR/processes/WORK_MODES.md` as the canonical
 > lifecycle and state contract. This command supplies task-mode intake only;
 > execution uses the same task card and requires its own approved launch.
 
@@ -12,9 +12,9 @@ The wizard output is written into the task file. Every future session that loads
 file will inherit the same operating mode — no need to re-configure.
 
 > **RIG_DIR resolution (stealth mode):** Before creating any task file, resolve where
-> `.rig/` actually lives. If `.rigpath` exists at the project root, read it — it
-> contains the absolute path to the external `.rig/` directory. Substitute that path
-> for `.rig/` in every step below.
+> `$RIG_DIR/` actually lives. If `.rigpath` exists at the project root, read it — it
+> contains the absolute path to the external Rig directory. Set `$RIG_DIR` to that
+> value; the steps below use `$RIG_DIR/` for Rig-managed state.
 >
 > ```bash
 > REPO=$(git rev-parse --show-toplevel)
@@ -206,13 +206,13 @@ rename_branch_case_safe "[desired-branch-name]"
 If the helper reports a failure, stop. Do not delete the temporary ref: the message
 identifies it when rollback also fails, preserving the user's work for recovery.
 
-1. Create a task file in `.rig/tasks/backlog/` using the task template.
+1. Create a task file in `$RIG_DIR/tasks/backlog/` using the task template.
 2. Fill in `## Goal`, `## Context`, and `## Operating mode` from the wizard answers.
-3. Move the task file to `.rig/tasks/active/`.
-4. Follow `.rig/processes/NEW_TASK_WORKFLOW.md` from Step 0 (configured tracker reference first; skip when `issue-tracking: none`).
+3. Move the task file to `$RIG_DIR/tasks/active/`.
+4. Follow `$RIG_DIR/processes/NEW_TASK_WORKFLOW.md` from Step 0 (configured tracker reference first; skip when `issue-tracking: none`).
 5. Execute according to the configured autonomy level.
 
-When this workflow records completion in `.rig/memory/PROGRESS.md`, insert the new
+When this workflow records completion in `$RIG_DIR/memory/PROGRESS.md`, insert the new
 entry immediately after the `## Format` section, at the fixed top-insertion anchor.
 Never anchor the insertion to the agent's own prior PROGRESS edit from the same
 session.
@@ -248,17 +248,17 @@ session.
 
 Regardless of autonomy level:
 - Pre-tool hooks still run. Governance files (listed in `pre-tool.sh`) are still protected.
-- Changes to The Rig's own `.rig/processes/`, `.rig/rules/`, hooks, or CLAUDE.md still require `/rig-propose`.
+- Changes to The Rig's own `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, hooks, or CLAUDE.md still require `/rig-propose`.
 - Secrets and credentials are never written to files.
 - The pre-ship checklist (`/rig-ship`) still runs before any PR is opened.
 - At task completion, any Rig workflow friction or gaps observed must be logged to
-  `.rig/memory/RIG_GAPS.md`. Use `/rig-gaps` to compile and submit them.
+  `$RIG_DIR/memory/RIG_GAPS.md`. Use `/rig-gaps` to compile and submit them.
 
 ---
 
 ## Notes
 
-- If a task file already exists in `.rig/tasks/active/`, check before creating a new one —
+- If a task file already exists in `$RIG_DIR/tasks/active/`, check before creating a new one —
   offer to resume it instead.
 - The `## Operating mode` block in the task file is the source of truth for this task's
   configuration. Never change it mid-task without asking the user first.

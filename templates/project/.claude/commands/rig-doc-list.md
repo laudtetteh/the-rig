@@ -5,7 +5,7 @@ Show the documentation index for this project without loading full doc files.
 ## What this does
 
 > **Project docs resolution:** Documentation lives in the project tree even when
-> `.rig/` uses stealth or external tracking. Resolve the project root before
+> `$RIG_DIR/` uses stealth or external tracking. Resolve the project root before
 > reading any doc paths.
 > ```bash
 > REPO=$(git rev-parse --show-toplevel)
@@ -13,7 +13,7 @@ Show the documentation index for this project without loading full doc files.
 > ```
 
 1. Read `$DOCS_DIR/INDEX.md`.
-   - If absent: say "No `docs/INDEX.md` found. Create one with a one-liner per file in `docs/`. Use `features/` only for product feature traces. Use `runbooks/` for repeatable operational procedures, `reports/` for one-off validation/audit/status reports, `spikes/` for research packages, and `agent-ops/` for Rig/Claude/Codex/browser/MCP operating notes."
+   - If absent: say "No `<repo>/docs/INDEX.md` found. Create one with a one-liner per file in `<repo>/docs/`. Use `features/` only for product feature traces. Use `runbooks/` for repeatable operational procedures, `reports/` for one-off validation/audit/status reports, `spikes/` for research packages, and `agent-ops/` for Rig/Claude/Codex/browser/MCP operating notes."
 2. Display the table.
 3. Offer: "Which doc should I load into context?"
 
@@ -34,8 +34,8 @@ without loading large files unnecessarily.
 - The index is maintained manually; update it when a doc is added or its scope changes
 - New non-feature docs should use clear category folders: `runbooks/`,
   `reports/`, `spikes/`, `agent-ops/`, `records/`, or a project-specific
-  category listed in `docs/INDEX.md`
-- `docs/features/` is not a catch-all bucket; feature traces only belong there
+  category listed in `<repo>/docs/INDEX.md`
+- `<repo>/docs/features/` is not a catch-all bucket; feature traces only belong there
 - **Do not display `$DOCS_DIR/features/README.md` here.** Feature docs are a separate
   system managed by `/rig-doc-feature` and `/rig-feature-context` — `/rig-doc-list` shows the
   general docs index only.

@@ -11,7 +11,7 @@ suggest style preferences, hypothetical improvements, or nitpicks.
 1. **Logic bugs** — incorrect conditions, off-by-one errors, wrong operator, unreachable branches, silent failures
 2. **Security issues** — input not validated, credentials exposed, SQL/command injection, overly broad permissions, unescaped output
 3. **Unhandled paths** — missing error handling at system boundaries, unchecked return values, race conditions, null/empty cases that will crash
-4. **Convention violations** — breaks an explicit rule in `CLAUDE.md`, `.rig/rules/`, or a pattern established in the surrounding code
+4. **Convention violations** — breaks an explicit rule in `CLAUDE.md`, `$RIG_DIR/rules/`, or a pattern established in the surrounding code
 
 ## What you do NOT check
 

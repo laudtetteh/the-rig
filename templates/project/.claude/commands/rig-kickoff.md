@@ -1,6 +1,6 @@
 # Command: /rig-kickoff
 
-> **Work-mode adapter:** Follow `.rig/processes/WORK_MODES.md` as the canonical
+> **Work-mode adapter:** Follow `$RIG_DIR/processes/WORK_MODES.md` as the canonical
 > lifecycle and state contract. This command supplies project-mode intake and
 > outputs only; the shared contract governs approvals, transitions, and resume.
 
@@ -19,9 +19,9 @@ Use `/rig-task` for day-to-day work on an established project. Use `/rig-kickoff
 the start, before there's anything to `/rig-task` on.
 
 > **RIG_DIR resolution (stealth mode):** Before creating any task or memory files,
-> resolve where `.rig/` actually lives. If `.rigpath` exists at the project root, read
-> it — it contains the absolute path to the external `.rig/` directory. Substitute
-> `$RIG_DIR` for `.rig/` in every step below.
+> resolve where `$RIG_DIR/` actually lives. If `.rigpath` exists at the project root, read
+> it — it contains the absolute Rig-state path. Set `$RIG_DIR` to that value; the
+> steps below already name Rig-state paths using `$RIG_DIR/`.
 >
 > ```bash
 > REPO=$(git rev-parse --show-toplevel)
@@ -290,11 +290,11 @@ Present the full scaffolding plan before touching any files:
 > "Here's what I'm about to scaffold:
 >
 > **1. Fill in `CLAUDE.md`** — project description, stack table, conventions, run commands
-> **2. Create initial task backlog** — [N] tasks in `.rig/tasks/backlog/` covering the MVP features:
+> **2. Create initial task backlog** — [N] tasks in `$RIG_DIR/tasks/backlog/` covering the MVP features:
 >    - `[task-slug]` — [one-line description]
 >    - [...]
 > **3. [item 3 wording for the tracker mode, from the tracker-mode table in this step]**
-> **4. Update `.rig/memory/PROGRESS.md`** — log the kickoff as the starting entry
+> **4. Update `$RIG_DIR/memory/PROGRESS.md`** — log the kickoff as the starting entry
 >
 > Say **go** to scaffold, or adjust the plan."
 
@@ -347,7 +347,7 @@ asks to change them; Steps 5c, 5d, and 6 use the tracker mode chosen in Step 4.
 
 #### 5b. Generate task backlog
 
-For each MVP feature in the brief, create a task file in `.rig/tasks/backlog/` using the
+For each MVP feature in the brief, create a task file in `$RIG_DIR/tasks/backlog/` using the
 task template. Each task file must have:
 - A meaningful slug (e.g. `feat-user-auth.md`, `feat-dashboard-ui.md`)
 - `## Goal` — the user-facing outcome this task delivers
@@ -449,7 +449,7 @@ file and list every task in Step 6 as needing an issue before work starts.
 **`none`:** Do not create or request tracker items. For each task file, replace the
 `**GitHub issue**: #[N]` line with `**Issue**: N/A (issue-tracking: none)`.
 
-#### 5d. Update .rig/memory/PROGRESS.md
+#### 5d. Update $RIG_DIR/memory/PROGRESS.md
 
 Append a dated entry:
 
@@ -458,7 +458,7 @@ Append a dated entry:
 
 - Ran /rig-kickoff from PROJECT_BRIEF.md
 - Filled in CLAUDE.md with real project content
-- Generated [N] tasks in .rig/tasks/backlog/
+- Generated [N] tasks in `$RIG_DIR/tasks/backlog/`
 - [Tracker line for the tracker mode chosen in Step 4: `github-agent` → "Opened approved GitHub issues [numbers]", plus every task left at `TBD` after a declined action or failure; `github-user` → "Linked GitHub issues [numbers]", plus any `TBD`; `github-deferred` → "GitHub issues deferred (preflight failed); all task files at TBD"; `tracker-user` → "Linked [configured tracker] items [references]", plus any `TBD`; `none` → "No tracker items (issue-tracking: none)"]
 - Stack confirmed: [one-line summary]
 - Open decisions deferred: [list, or 'none']
@@ -473,13 +473,13 @@ After scaffolding is complete:
 > "Kickoff complete. Here's where things stand:
 >
 > - `CLAUDE.md` is filled in — The Rig is oriented on your project
-> - [N] tasks are in `.rig/tasks/backlog/` — ordered by dependency
+> - [N] tasks are in `$RIG_DIR/tasks/backlog/` — ordered by dependency
 > - [Tracker line for the tracker mode chosen in Step 4: `github-agent` → "Approved GitHub issues [numbers] are open with approved labels", plus every task still at `TBD` after a declined action or failure; `github-user` → "GitHub issues [numbers] are recorded in task files", plus any still at `TBD`; `github-deferred` → "GitHub issues were not opened ([preflight reason]); every task file is at `TBD` and needs an issue before work starts"; `tracker-user` → "[Configured tracker] items [references] are recorded in task files", plus any still at `TBD`; `none` → "No tracker items — `issue-tracking: none` keeps the backlog in local task files"]
 >
 > [Next-move line. If no task file is at `TBD`: "Suggested first move: run
 > `/rig-run [first-task-slug]` — that's the foundation everything else builds on."
 > If any task file is at `TBD`: "Before `/rig-run`, every task file at `TBD` needs a
-> tracker reference, because `.rig/processes/NEW_TASK_WORKFLOW.md` stops on `TBD`.
+> tracker reference, because `$RIG_DIR/processes/NEW_TASK_WORKFLOW.md` stops on `TBD`.
 > First fix the cause ([preflight reason or `gh` error], when there is one). Then,
 > for each `TBD` task file, create the issue or ticket (or run `/rig-task` for it) and
 > record its reference in place of `TBD`, e.g. `**GitHub issue**: #42`. After
@@ -495,11 +495,11 @@ After scaffolding is complete:
 
 - `/rig-kickoff` is a one-time command. Running it again on an established project will
   likely overwrite things. If you want to re-scaffold after a major pivot, archive
-  the existing `CLAUDE.md` and `.rig/tasks/` first.
+  the existing `CLAUDE.md` and `$RIG_DIR/tasks/` first.
 - The task backlog generated here is a starting point, not a contract. Adjust
   priorities, split tasks, or add new ones freely as the project develops.
 - All governance rules apply during scaffolding. Protected paths, the `/rig-propose`
   gate, and secret handling are all still active.
-- `.rig/memory/RIG_GAPS.md` ships with the project scaffold. As you build, the agent
+- `$RIG_DIR/memory/RIG_GAPS.md` ships with the project scaffold. As you build, the agent
   logs workflow friction to it during `/rig-wrap`. Use `/rig-gaps` to compile and submit
   those entries to The Rig dev session for future improvements.

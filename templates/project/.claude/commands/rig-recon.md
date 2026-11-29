@@ -56,7 +56,7 @@ grep -ril "<keyword>" "$DOCS_DIR/" 2>/dev/null || true
 ```
 If a matching feature doc exists, read its `## Summary` and `## Current state`
 sections and display them. Tell the user:
-> "Found an existing feature doc: `docs/features/<slug>.md` (last updated: [date]).
+> "Found an existing feature doc: `<repo>/docs/features/<slug>.md` (last updated: [date]).
 > Showing summary below. Continue with full PR/commit sweep? [yes / no]"
 If no: skip Steps 1–3, jump to Step 4 (synthesize from the doc). If yes: continue.
 

@@ -8,8 +8,8 @@
 ## When to follow this workflow
 
 - When the user says "start a task", "let's work on X", or "pick up the next task"
-- When pulling a task from `.rig/tasks/backlog/`
-- When resuming an interrupted task from `.rig/tasks/active/`
+- When pulling a task from `$RIG_DIR/tasks/backlog/`
+- When resuming an interrupted task from `$RIG_DIR/tasks/active/`
 
 ---
 
@@ -47,7 +47,7 @@ Apply these rules:
   For a multi-issue field, validate every reference separately.
 
 This check applies whether the task was opened via `/rig-task`, picked from the backlog,
-or resumed from `.rig/tasks/active/`.
+or resumed from `$RIG_DIR/tasks/active/`.
 
 The ticket reference belongs in:
 - The task file's tracker field, for GitHub projects `**GitHub issue**: [ref]`
@@ -65,7 +65,7 @@ and add a `## Batch ledger` section with one row per issue or issue/PR
 relationship. Do not collapse unrelated issues into one task merely because they
 will touch nearby files.
 
-Use `.rig/processes/SPRINT_WORKFLOW.md` for the batch ledger format and keep the
+Use `$RIG_DIR/processes/SPRINT_WORKFLOW.md` for the batch ledger format and keep the
 ledger current as commits and PRs land.
 
 ---
@@ -141,10 +141,10 @@ before proceeding — you may be on a leftover branch from a prior task.
 
 Read these files before anything else, in this order:
 
-1. `.rig/memory/CONTEXT_SNAPSHOT.md` — current state, decisions in flight, known footguns
-2. `.rig/memory/PROGRESS.md` — what has shipped and when
-3. `.rig/memory/ERRORS.md` — pitfalls to avoid
-4. The task file in `.rig/tasks/active/` or `.rig/tasks/backlog/`
+1. `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` — current state, decisions in flight, known footguns
+2. `$RIG_DIR/memory/PROGRESS.md` — what has shipped and when
+3. `$RIG_DIR/memory/ERRORS.md` — pitfalls to avoid
+4. The task file in `$RIG_DIR/tasks/active/` or `$RIG_DIR/tasks/backlog/`
 
 **If no task file exists:** stop and ask the user to create one before proceeding.
 Do not invent a task file unilaterally.
@@ -185,7 +185,7 @@ Work through the plan one step at a time.
 - After each meaningful step, briefly confirm what was done before moving to the next
 - If you hit something unexpected, **surface it** — do not silently work around it
 - Do not refactor unrelated code while implementing
-- Do not fix unrelated bugs — log them in `.rig/memory/ERRORS.md` and move on
+- Do not fix unrelated bugs — log them in `$RIG_DIR/memory/ERRORS.md` and move on
 
 ---
 
@@ -224,15 +224,15 @@ In this order:
      - **Follow-ups opened:** any new task files or issues created
      - **Updated date:** set `**Updated**` to the merge closeout date
 
-3. Keep the task in `.rig/tasks/active/` while `/rig-ship` opens the PR. Do not
+3. Keep the task in `$RIG_DIR/tasks/active/` while `/rig-ship` opens the PR. Do not
    move it to done before merge; `/rig-post-merge` performs that move once.
 
-4. Record an implementation checkpoint in `.rig/memory/PROGRESS.md`; the
+4. Record an implementation checkpoint in `$RIG_DIR/memory/PROGRESS.md`; the
    completion entry is recorded by `/rig-post-merge` after merge.
 
-5. Log any new pitfalls or surprises in `.rig/memory/ERRORS.md`
+5. Log any new pitfalls or surprises in `$RIG_DIR/memory/ERRORS.md`
 
-6. Log any Rig workflow gaps or friction points in `.rig/memory/RIG_GAPS.md`
+6. Log any Rig workflow gaps or friction points in `$RIG_DIR/memory/RIG_GAPS.md`
    *(Was there anything about The Rig itself that slowed you down, was missing, or felt wrong?
    Log it here — see `/rig-gaps` for the submission workflow.)*
 

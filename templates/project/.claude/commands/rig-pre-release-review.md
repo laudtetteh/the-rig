@@ -118,7 +118,7 @@ before.
   enumerated feature or command lists.
 - Are there stale code examples or install instructions that no longer match
   current behaviour?
-- If this project has feature docs (`docs/features/`): do any documented
+- If this project has feature docs (`<repo>/docs/features/`): do any documented
   features have logic that changed in this release? If so, are the docs
   updated?
 - Does the changelog cover all meaningful changes since the last release?
