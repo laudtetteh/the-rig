@@ -29,7 +29,7 @@ Before starting:
 - [ ] Check for `$RIG_DIR/memory/.post-merge-pending` — if present, run `/rig-post-merge` first
 - [ ] Note the current version: `cat "$RIG_DIR/VERSION"`
 - [ ] Confirm no in-flight task work you don't want to checkpoint
-- [ ] Set `RIG_INSTALLER_SRC` to the installer checkout, unless this repository contains `install.sh` and `templates/project/`
+- [ ] Set `RIG_INSTALLER_SRC` to the installer repository root, unless this repository contains `install.sh` and `<repo>/templates/project/`
 
 ---
 
@@ -523,7 +523,7 @@ acquiring the index lock and works correctly inside hooks on all Git versions.
 
 ## Choosing an installer checkout
 
-Set `RIG_INSTALLER_SRC` to the checkout whose templates you intend to install. If the current repository contains both `install.sh` and `templates/project/`, it can serve as the installer source. Check its branch and version before proceeding.
+Set `RIG_INSTALLER_SRC` to the repository root whose templates you intend to install. If the current repository contains both `install.sh` and `<repo>/templates/project/`, it can serve as the installer source. Check its branch and version before proceeding.
 
 ---
 

@@ -1775,7 +1775,7 @@ Then say:
 
 | Symptom | Fix |
 |---|---|
-| Installer not found | Set `RIG_INSTALLER_SRC` to a checkout containing `install.sh` and `templates/project/`, or run from that checkout |
+| Installer not found | Set `RIG_INSTALLER_SRC` to the installer repository root containing `install.sh` and `<installer-repo>/templates/project/`, or run from that root |
 | Installer on wrong branch | Review the selected branch and switch to the intended stable branch before updating it. |
 | `settings.json` still has duplicates after upgrade | Run Phase 3b manually; edit file directly |
 | `$RIG_DIR/VERSION` shows old version | Run Phase 3a fix block manually |
