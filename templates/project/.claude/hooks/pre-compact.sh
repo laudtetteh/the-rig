@@ -92,7 +92,7 @@ except Exception:
   fi
 elif [[ -f "$SNAPSHOT" ]]; then
   # Backward-compat: session started before UUID system was installed.
-  # Try to read the legacy "Session name:" field written by old /wrap.
+  # Try to read the legacy "Session name:" field written by old /rig-wrap.
   _legacy=$(grep "^\*\*Session name:\*\*" "$SNAPSHOT" 2>/dev/null \
     | sed 's/\*\*Session name:\*\* *//' | head -1 || true)
   [[ -n "$_legacy" ]] && TENTATIVE_NAME="$_legacy"

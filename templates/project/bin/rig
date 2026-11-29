@@ -2101,8 +2101,8 @@ elif skills_available:
     # Its template directory includes optional commands even when not selected
     # for this install. Copied Claude skills are never command invocations.
     # Unknown /name tokens are never an allowed difference.
-    optional_commands = {"doc-feature", "doc-list", "feature-context",
-                         "refresh-feature-doc", "rig-gaps", "rig-propose"}
+    optional_commands = {"rig-doc-feature", "rig-doc-list", "rig-feature-context",
+                         "rig-refresh-feature-doc", "rig-gaps", "rig-propose"}
     # Without a manifest, present non-copied skill names are the only local
     # evidence for command names omitted from a Codex-only Claude destination.
     candidate_commands = skill_names - copied_names if inventory_unverified else set()
@@ -2433,7 +2433,7 @@ else:
 ship_guidance = command_dir / "rig-ship.md"
 if not ship_guidance.is_file() and (command_dir / "ship.md").is_file():
     ship_guidance = command_dir / "ship.md"
-guidance_paths = [command_dir / "task.md", ship_guidance]
+guidance_paths = [command_dir / "rig-task.md", ship_guidance]
 tokens = {"github": "issue-tracking: github", "linear": "issue-tracking: linear",
           "trello": "issue-tracking: trello", "gus": "issue-tracking: gus", "none": "issue-tracking: none"}
 if not tracker_valid:
@@ -2446,22 +2446,36 @@ else:
     guidance_token = tokens.get(tracker, "issue-ref-pattern:")
     check("tracker_command_guidance", guidance_token in guidance,
           f"command guidance covers {tracker}" if guidance_token in guidance else f"command guidance missing {tracker}",
-          fix="grep -En 'issue-ref-pattern:|issue-tracking:' .claude/commands/task.md .claude/commands/rig-ship.md")
+          fix="grep -En 'issue-ref-pattern:|issue-tracking:' .claude/commands/rig-task.md .claude/commands/rig-ship.md")
 
-# Rig commands renamed in #714 because Claude Code built-ins replace or refuse
-# them. A leftover copy (customized and preserved by upgrade, reinstalled by a
-# non-upgrade strategy, or user-made) keeps shadowing the built-in in Claude;
-# in Codex it is only a stale duplicate, so Codex leftovers are advisory.
+# Rig commands renamed in #714 and #715 to distinguish Rig workflows from
+# provider commands and skills. A leftover Claude command may shadow a provider
+# built-in (for reserved names) or remain a stale Rig entry; Codex leftovers are
+# stale duplicates and remain advisory.
 retired_rig_names = {"status": "/rig-status", "code-review": "/rig-review", "debug": "/rig-debug",
-                     "run": "/rig-run", "ship": "/rig-ship"}
+                     "run": "/rig-run", "ship": "/rig-ship",
+                     "task": "/rig-task", "wrap": "/rig-wrap", "sprint": "/rig-sprint",
+                     "kickoff": "/rig-kickoff", "recon": "/rig-recon",
+                     "post-merge": "/rig-post-merge", "session-name": "/rig-session-name",
+                     "doc-feature": "/rig-doc-feature", "doc-list": "/rig-doc-list",
+                     "feature-context": "/rig-feature-context",
+                     "pre-release-review": "/rig-pre-release-review",
+                     "refresh-feature-doc": "/rig-refresh-feature-doc",
+                     "connector-preflight": "/rig-connector-preflight",
+                     "explain": "/rig-explain-basics", "refactor": "/rig-refactor-basics",
+                     "write-tests": "/rig-write-tests-basics"}
 home = pathlib.Path(os.path.expanduser("~"))
 claude_leftovers, codex_leftovers = [], []
 for name in sorted(retired_rig_names):
     for candidate in (command_dir / f"{name}.md", root / ".claude" / "skills" / name / "SKILL.md",
-                      home / ".claude" / "commands" / f"{name}.md", home / ".claude" / "skills" / name / "SKILL.md"):
+                      home / ".claude" / "commands" / f"{name}.md", home / ".claude" / "skills" / name / "SKILL.md",
+                      root / ".claude" / "skills" / f"{name}.md",
+                      home / ".claude" / "skills" / f"{name}.md"):
         if candidate.is_file():
             claude_leftovers.append((name, candidate))
-    for candidate in (root / ".agents" / "skills" / name / "SKILL.md", home / ".agents" / "skills" / name / "SKILL.md"):
+    for candidate in (root / ".agents" / "skills" / name / "SKILL.md",
+                      home / ".agents" / "skills" / name / "SKILL.md",
+                      root / ".codex" / "skills" / name / "SKILL.md"):
         if candidate.is_file():
             codex_leftovers.append((name, candidate))
 def global_manifest_paths(path):
@@ -2481,8 +2495,8 @@ def rig_installed_leftover(path):
             return str(path.relative_to(home / ".claude")) in claude_global_manifest
         except ValueError:
             return False
-# Only Rig-installed leftovers fail: a file the user wrote to override a
-# built-in on purpose is reported, but never blocks doctor.
+# Only Rig-installed Claude leftovers fail; user-owned old files are reported
+# for review, and stale Codex entries remain advisory.
 user_leftovers = [(n, p) for n, p in claude_leftovers if not rig_installed_leftover(p)]
 claude_leftovers = [(n, p) for n, p in claude_leftovers if rig_installed_leftover(p)]
 codex_leftovers = user_leftovers + codex_leftovers
@@ -2494,12 +2508,11 @@ def describe_leftover(name, path):
     return f"{shown} (use {retired_rig_names[name]})"
 if claude_leftovers:
     check("retired_command_names", False,
-          "Claude Code built-ins are shadowed or refused by: " + ", ".join(describe_leftover(n, p) for n, p in claude_leftovers),
-          fix="move any customizations into the rig- named file, then delete the listed files")
+          "Unprefixed or reserved Rig names remain at: " + ", ".join(describe_leftover(n, p) for n, p in claude_leftovers),
+          fix="move customizations into the listed rig- replacement, then remove the old entry")
 elif codex_leftovers:
     check("retired_command_names", True,
-          "old command names not installed by Rig (a user-owned Claude file still replaces the built-in; "
-          "delete it unless intended) or stale Codex skills: "
+          "unprefixed user-owned Claude files (review before deleting) or stale Codex skills: "
           + ", ".join(describe_leftover(n, p) for n, p in codex_leftovers),
           state=ADVISORY)
 else:
@@ -4179,7 +4192,7 @@ ALLOWED_PROJECT_PATHS, ALLOWED_RIG_PATHS = load_allowed_change_paths()
 LEGACY_DELETED_RIG_PATHS = {
     # Merged into stop.sh in v1.21.0; RETIRED_RIG_ARTIFACTS retires it.
     ".claude/hooks/session-end.sh",
-    # Commands renamed in #714; RENAMED_RIG_ARTIFACTS retires them.
+    # Commands renamed in #714 and #715; RENAMED_RIG_ARTIFACTS retires them.
     *(f".claude/commands/{name}.md" for name in ("status", "code-review", "debug", "run", "ship")),
     *(f".agents/skills/{name}/{leaf}" for name in ("status", "code-review", "debug", "run", "ship")
       for leaf in ("SKILL.md", "references/command.md")),
@@ -4187,6 +4200,46 @@ LEGACY_DELETED_RIG_PATHS = {
     ".claude/commands/handoff-checklist.md",
     ".agents/skills/handoff-checklist/SKILL.md",
     ".agents/skills/handoff-checklist/references/command.md",
+    ".claude/commands/task.md",
+    ".claude/commands/wrap.md",
+    ".claude/commands/sprint.md",
+    ".claude/commands/kickoff.md",
+    ".claude/commands/recon.md",
+    ".claude/commands/post-merge.md",
+    ".claude/commands/session-name.md",
+    ".claude/commands/doc-feature.md",
+    ".claude/commands/doc-list.md",
+    ".claude/commands/feature-context.md",
+    ".claude/commands/pre-release-review.md",
+    ".claude/commands/refresh-feature-doc.md",
+    ".claude/commands/connector-preflight.md",
+    ".codex/skills/sprint/SKILL.md",
+    ".agents/skills/task/SKILL.md",
+    ".agents/skills/task/references/command.md",
+    ".agents/skills/wrap/SKILL.md",
+    ".agents/skills/wrap/references/command.md",
+    ".agents/skills/sprint/SKILL.md",
+    ".agents/skills/sprint/references/command.md",
+    ".agents/skills/kickoff/SKILL.md",
+    ".agents/skills/kickoff/references/command.md",
+    ".agents/skills/recon/SKILL.md",
+    ".agents/skills/recon/references/command.md",
+    ".agents/skills/post-merge/SKILL.md",
+    ".agents/skills/post-merge/references/command.md",
+    ".agents/skills/session-name/SKILL.md",
+    ".agents/skills/session-name/references/command.md",
+    ".agents/skills/doc-feature/SKILL.md",
+    ".agents/skills/doc-feature/references/command.md",
+    ".agents/skills/doc-list/SKILL.md",
+    ".agents/skills/doc-list/references/command.md",
+    ".agents/skills/feature-context/SKILL.md",
+    ".agents/skills/feature-context/references/command.md",
+    ".agents/skills/pre-release-review/SKILL.md",
+    ".agents/skills/pre-release-review/references/command.md",
+    ".agents/skills/refresh-feature-doc/SKILL.md",
+    ".agents/skills/refresh-feature-doc/references/command.md",
+    ".agents/skills/connector-preflight/SKILL.md",
+    ".agents/skills/connector-preflight/references/command.md",
 }
 
 

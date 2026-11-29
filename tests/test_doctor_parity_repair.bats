@@ -36,14 +36,14 @@ parity_state() {
 }
 
 @test "parity repair: preview lists only drifted files and writes nothing" {
-  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/wrap/references/command.md"
+  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   rm "$PROJECT/.agents/skills/rig-ship/SKILL.md"
   local before
   before="$(cd "$PROJECT" && find .agents -type f -exec shasum {} + | sort)"
   fix
   [ "$status" -eq 0 ]
   [[ "$output" == *"Doctor fix preview: 2 file(s) would be written"* ]] || return 1
-  [[ "$output" == *"replace: .agents/skills/wrap/references/command.md"* ]] || return 1
+  [[ "$output" == *"replace: .agents/skills/rig-wrap/references/command.md"* ]] || return 1
   [[ "$output" == *"create: .agents/skills/rig-ship/SKILL.md"* ]] || return 1
   [[ "$output" != *"ship/references/command.md"* ]] || return 1
   [ "$before" = "$(cd "$PROJECT" && find .agents -type f -exec shasum {} + | sort)" ]
@@ -51,14 +51,14 @@ parity_state() {
 }
 
 @test "parity repair: confirm restores installer-identical files and backs up what it replaced" {
-  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/wrap/references/command.md"
+  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   rm "$PROJECT/.agents/skills/rig-ship/SKILL.md"
   local edited
-  edited="$(shasum < "$PROJECT/.agents/skills/wrap/references/command.md")"
+  edited="$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")"
   fix --confirm --json
   [ "$status" -eq 0 ]
   [[ "$output" == *'"status":"applied"'* && "$output" == *'"check_after":"pass"'* ]] || return 1
-  cmp -s "$PRISTINE/.agents/skills/wrap/references/command.md" "$PROJECT/.agents/skills/wrap/references/command.md"
+  cmp -s "$PRISTINE/.agents/skills/rig-wrap/references/command.md" "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   cmp -s "$PRISTINE/.agents/skills/rig-ship/SKILL.md" "$PROJECT/.agents/skills/rig-ship/SKILL.md"
   local backup
   backup="$(find "$PROJECT/.rig/backups/doctor-fix" -name command.md -path '*wrap*')"
@@ -67,8 +67,8 @@ parity_state() {
 import json, pathlib, sys
 manifest = json.loads(next(pathlib.Path(sys.argv[1]).glob("*/manifest.json")).read_text())
 paths = {entry["path"]: entry for entry in manifest["files"]}
-assert set(paths) == {".agents/skills/wrap/references/command.md", ".agents/skills/rig-ship/SKILL.md"}, paths
-assert "backup" in paths[".agents/skills/wrap/references/command.md"]
+assert set(paths) == {".agents/skills/rig-wrap/references/command.md", ".agents/skills/rig-ship/SKILL.md"}, paths
+assert "backup" in paths[".agents/skills/rig-wrap/references/command.md"]
 assert paths[".agents/skills/rig-ship/SKILL.md"]["action"] == "create"
 PY
   [ "$(parity_state)" = pass ]
@@ -112,8 +112,8 @@ PY
 
 @test "parity repair: a symlinked target is refused and left untouched" {
   printf 'outside\n' > "$BATS_TEST_TMPDIR/outside.md"
-  rm "$PROJECT/.agents/skills/wrap/references/command.md"
-  ln -s "$BATS_TEST_TMPDIR/outside.md" "$PROJECT/.agents/skills/wrap/references/command.md"
+  rm "$PROJECT/.agents/skills/rig-wrap/references/command.md"
+  ln -s "$BATS_TEST_TMPDIR/outside.md" "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   fix --confirm
   [ "$status" -eq 3 ]
   [[ "$output" == *"wrap/references/command.md (symlinked target or parent; repair manually)"* ]] || return 1
@@ -219,36 +219,36 @@ PY
 
 @test "parity repair: a user-added command neither changes Rig rewrites nor gets a generated skill" {
   printf '# local\n' > "$PROJECT/.claude/commands/tmp.md"
-  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/recon/references/command.md"
+  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/rig-recon/references/command.md"
   fix --confirm
   [ "$status" -eq 3 ]
-  cmp -s "$PRISTINE/.agents/skills/recon/references/command.md" "$PROJECT/.agents/skills/recon/references/command.md"
+  cmp -s "$PRISTINE/.agents/skills/rig-recon/references/command.md" "$PROJECT/.agents/skills/rig-recon/references/command.md"
   [ ! -e "$PROJECT/.agents/skills/tmp" ]
   [[ "$output" == *"refused: .agents/skills/tmp (command is not a Rig-generated skill"* ]] || return 1
 }
 
 @test "parity repair: without an install manifest generated skills are refused, not guessed" {
   rm -f "$PROJECT/.rig/memory/.rig-manifest" "$PROJECT/.rig/memory/.rig-manifest.json"
-  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/wrap/references/command.md"
+  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   local before
-  before="$(shasum < "$PROJECT/.agents/skills/wrap/references/command.md")"
+  before="$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")"
   fix --confirm
   [ "$status" -eq 3 ]
-  [[ "$output" == *"refused: .agents/skills/wrap (no install manifest records the generated skill inventory"* ]] || return 1
-  [ "$(shasum < "$PROJECT/.agents/skills/wrap/references/command.md")" = "$before" ]
+  [[ "$output" == *"refused: .agents/skills/rig-wrap (no install manifest records the generated skill inventory"* ]] || return 1
+  [ "$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")" = "$before" ]
 }
 
 @test "parity repair: works from a subdirectory and refuses a non-file target without leftovers" {
   mkdir -p "$PROJECT/sub"
-  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/wrap/references/command.md"
+  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   rm "$PROJECT/.agents/skills/rig-ship/SKILL.md"
   mkdir "$PROJECT/.agents/skills/rig-ship/SKILL.md"
   run bash -c 'cd "$1/sub" && ../bin/rig doctor fix --check codex_skill_parity --confirm' _ "$PROJECT"
   [ "$status" -eq 3 ]
-  [[ "$output" == *"replace: .agents/skills/wrap/references/command.md"* ]] || return 1
+  [[ "$output" == *"replace: .agents/skills/rig-wrap/references/command.md"* ]] || return 1
   [[ "$output" == *"refused: .agents/skills/rig-ship/SKILL.md (target exists but is not a regular file"* ]] || return 1
   [[ "$output" == *"codex_skill_parity is fail"* ]] || return 1
-  cmp -s "$PRISTINE/.agents/skills/wrap/references/command.md" "$PROJECT/.agents/skills/wrap/references/command.md"
+  cmp -s "$PRISTINE/.agents/skills/rig-wrap/references/command.md" "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   [ -z "$(find "$PROJECT/.agents" -name '*.rig-fix-*')" ]
 }
 
@@ -259,12 +259,12 @@ path = pathlib.Path(sys.argv[1])
 path.write_text(re.sub(r"(?m)^base-branch:.*\n", "", path.read_text()))
 PY
   rm -rf "$PROJECT/.agents/skills/rig-upgrade"
-  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/wrap/references/command.md"
+  printf '\nlocal edit\n' >> "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   fix --confirm
   [ "$status" -eq 3 ]
   [[ "$output" != *"Traceback"* && "$output" != *"TypeError"* ]] || return 1
   [[ "$output" == *"refused: .agents/skills/rig-upgrade (base-branch is not set exactly once"* ]] || return 1
-  cmp -s "$PRISTINE/.agents/skills/wrap/references/command.md" "$PROJECT/.agents/skills/wrap/references/command.md"
+  cmp -s "$PRISTINE/.agents/skills/rig-wrap/references/command.md" "$PROJECT/.agents/skills/rig-wrap/references/command.md"
   [ ! -e "$PROJECT/.agents/skills/rig-upgrade" ]
 }
 

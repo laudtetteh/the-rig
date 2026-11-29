@@ -471,7 +471,7 @@ INSTALLER_SRC='$REPO_ROOT'
 BASE_BRANCH=main")
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"missing: .agents/skills/wrap/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-wrap/SKILL.md"* ]] || false
   [[ "$output" != *"doc-feature"* ]] || false
   [[ "$output" != *"rig-gaps"* ]] || false
   [ ! -e "$PROJECT/.agents/skills/wrap" ]

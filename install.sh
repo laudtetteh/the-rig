@@ -154,7 +154,7 @@ git_exclude_contains() {
 #
 # Rig-owned:   bin/rig and its shipped helpers, .claude/hooks/,
 #              .claude/commands/, .agents/skills/,
-#              .codex/skills/sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
+#              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
 # User-owned:  CLAUDE.md, PROJECT_BRIEF.md, other .rig/rules/, .rig/memory/*.md,
@@ -168,7 +168,7 @@ is_rig_owned() {
     .claude/commands/*|\
     .claude/agents/*|\
     .agents/skills/*|\
-    .codex/skills/sprint/SKILL.md|\
+    .codex/skills/rig-sprint/SKILL.md|\
     .codex/hooks.json|\
     .codex/hooks/*|\
     .rig/processes/*|\
@@ -894,8 +894,8 @@ for arg in "$@"; do
       echo "                        but no owner record. Requires --project-only, --target,"
       echo "                        --rig-dir, --tracking and --strategy upgrade."
       echo "  --feature-docs        Install feature-documentation commands (opt-in)."
-      echo "                        Includes: /doc-feature, /doc-list, /feature-context,"
-      echo "                        /refresh-feature-doc, docs/INDEX.md, and docs/features/README.md."
+      echo "                        Includes: /rig-doc-feature, /rig-doc-list, /rig-feature-context,"
+      echo "                        /rig-refresh-feature-doc, docs/INDEX.md, and docs/features/README.md."
       echo "                        Skipped by default — add for projects that maintain"
       echo "                        end-to-end feature traces."
       echo "  --subagents           Install multi-agent hook (opt-in)."
@@ -3512,7 +3512,7 @@ PYEOF
           # (bin/rig mentions [Project Name]) and are copied verbatim.
           local _converged_baseline
           case "$rel" in
-            .claude/commands/rig-ship.md|.claude/commands/post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
+            .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
               _converged_baseline="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
               [[ -n "$_converged_baseline" ]] || _converged_baseline="$new_hash"
               ;;
@@ -3644,6 +3644,21 @@ _copy_global_file_upgrade() {
 # generated from templates/global/skills by global_skill_layout_rows.
 RENAMED_RIG_ARTIFACTS=(
   "project|.claude/commands/handoff-checklist.md|.claude/commands/rig-handoff.md|"
+  # Remaining project commands receive Rig-owned names in #715.
+  "project|.claude/commands/task.md|.claude/commands/rig-task.md|"
+  "project|.claude/commands/wrap.md|.claude/commands/rig-wrap.md|"
+  "project|.claude/commands/sprint.md|.claude/commands/rig-sprint.md|"
+  "project|.claude/commands/kickoff.md|.claude/commands/rig-kickoff.md|"
+  "project|.claude/commands/recon.md|.claude/commands/rig-recon.md|"
+  "project|.claude/commands/post-merge.md|.claude/commands/rig-post-merge.md|"
+  "project|.claude/commands/session-name.md|.claude/commands/rig-session-name.md|"
+  "project|.claude/commands/doc-feature.md|.claude/commands/rig-doc-feature.md|"
+  "project|.claude/commands/doc-list.md|.claude/commands/rig-doc-list.md|"
+  "project|.claude/commands/feature-context.md|.claude/commands/rig-feature-context.md|"
+  "project|.claude/commands/pre-release-review.md|.claude/commands/rig-pre-release-review.md|"
+  "project|.claude/commands/refresh-feature-doc.md|.claude/commands/rig-refresh-feature-doc.md|"
+  "project|.claude/commands/connector-preflight.md|.claude/commands/rig-connector-preflight.md|"
+  "project|.codex/skills/sprint/SKILL.md|.codex/skills/rig-sprint/SKILL.md|"
   "project|.claude/commands/status.md|.claude/commands/rig-status.md|/status"
   "project|.claude/commands/code-review.md|.claude/commands/rig-review.md|/code-review"
   "project|.claude/commands/debug.md|.claude/commands/rig-debug.md|/debug"
@@ -3661,10 +3676,45 @@ RENAMED_RIG_ARTIFACTS=(
   "project|.agents/skills/ship/references/command.md|.agents/skills/rig-ship/references/command.md|"
   "project|.agents/skills/handoff-checklist/SKILL.md|.agents/skills/rig-handoff/SKILL.md|"
   "project|.agents/skills/handoff-checklist/references/command.md|.agents/skills/rig-handoff/references/command.md|"
+  "project|.agents/skills/task/SKILL.md|.agents/skills/rig-task/SKILL.md|"
+  "project|.agents/skills/task/references/command.md|.agents/skills/rig-task/references/command.md|"
+  "project|.agents/skills/wrap/SKILL.md|.agents/skills/rig-wrap/SKILL.md|"
+  "project|.agents/skills/wrap/references/command.md|.agents/skills/rig-wrap/references/command.md|"
+  "project|.agents/skills/sprint/SKILL.md|.agents/skills/rig-sprint/SKILL.md|"
+  "project|.agents/skills/sprint/references/command.md|.agents/skills/rig-sprint/references/command.md|"
+  "project|.agents/skills/kickoff/SKILL.md|.agents/skills/rig-kickoff/SKILL.md|"
+  "project|.agents/skills/kickoff/references/command.md|.agents/skills/rig-kickoff/references/command.md|"
+  "project|.agents/skills/recon/SKILL.md|.agents/skills/rig-recon/SKILL.md|"
+  "project|.agents/skills/recon/references/command.md|.agents/skills/rig-recon/references/command.md|"
+  "project|.agents/skills/post-merge/SKILL.md|.agents/skills/rig-post-merge/SKILL.md|"
+  "project|.agents/skills/post-merge/references/command.md|.agents/skills/rig-post-merge/references/command.md|"
+  "project|.agents/skills/session-name/SKILL.md|.agents/skills/rig-session-name/SKILL.md|"
+  "project|.agents/skills/session-name/references/command.md|.agents/skills/rig-session-name/references/command.md|"
+  "project|.agents/skills/doc-feature/SKILL.md|.agents/skills/rig-doc-feature/SKILL.md|"
+  "project|.agents/skills/doc-feature/references/command.md|.agents/skills/rig-doc-feature/references/command.md|"
+  "project|.agents/skills/doc-list/SKILL.md|.agents/skills/rig-doc-list/SKILL.md|"
+  "project|.agents/skills/doc-list/references/command.md|.agents/skills/rig-doc-list/references/command.md|"
+  "project|.agents/skills/feature-context/SKILL.md|.agents/skills/rig-feature-context/SKILL.md|"
+  "project|.agents/skills/feature-context/references/command.md|.agents/skills/rig-feature-context/references/command.md|"
+  "project|.agents/skills/pre-release-review/SKILL.md|.agents/skills/rig-pre-release-review/SKILL.md|"
+  "project|.agents/skills/pre-release-review/references/command.md|.agents/skills/rig-pre-release-review/references/command.md|"
+  "project|.agents/skills/refresh-feature-doc/SKILL.md|.agents/skills/rig-refresh-feature-doc/SKILL.md|"
+  "project|.agents/skills/refresh-feature-doc/references/command.md|.agents/skills/rig-refresh-feature-doc/references/command.md|"
+  "project|.agents/skills/connector-preflight/SKILL.md|.agents/skills/rig-connector-preflight/SKILL.md|"
+  "project|.agents/skills/connector-preflight/references/command.md|.agents/skills/rig-connector-preflight/references/command.md|"
   "claude-global|skills/code-review/SKILL.md|skills/rig-review-basics/SKILL.md|/code-review"
   "claude-global|skills/code-review.md|skills/rig-review-basics/SKILL.md|/code-review"
   "claude-global|skills/debug/SKILL.md|skills/rig-debug-basics/SKILL.md|/debug"
   "claude-global|skills/debug.md|skills/rig-debug-basics/SKILL.md|/debug"
+  "claude-global|skills/explain/SKILL.md|skills/rig-explain-basics/SKILL.md|"
+  "claude-global|skills/explain.md|skills/rig-explain-basics/SKILL.md|"
+  "claude-global|skills/refactor/SKILL.md|skills/rig-refactor-basics/SKILL.md|"
+  "claude-global|skills/refactor.md|skills/rig-refactor-basics/SKILL.md|"
+  "claude-global|skills/write-tests/SKILL.md|skills/rig-write-tests-basics/SKILL.md|"
+  "claude-global|skills/write-tests.md|skills/rig-write-tests-basics/SKILL.md|"
+  "codex-global|.agents/skills/explain/SKILL.md|.agents/skills/rig-explain-basics/SKILL.md|"
+  "codex-global|.agents/skills/refactor/SKILL.md|.agents/skills/rig-refactor-basics/SKILL.md|"
+  "codex-global|.agents/skills/write-tests/SKILL.md|.agents/skills/rig-write-tests-basics/SKILL.md|"
   "codex-global|.agents/skills/code-review/SKILL.md|.agents/skills/rig-review-basics/SKILL.md|"
   "codex-global|.agents/skills/debug/SKILL.md|.agents/skills/rig-debug-basics/SKILL.md|"
 )
@@ -3999,7 +4049,7 @@ retire_rig_artifacts() {
     if [[ "$layer" == project ]]; then
       case "$old_rel" in
         .claude/commands/*) [[ "${INSTALL_COMMANDS:-false}" == true ]] || continue ;;
-        .agents/*) has_agent "${PROJECT_AGENT:-}" codex || continue ;;
+        .agents/*|.codex/skills/*) has_agent "${PROJECT_AGENT:-}" codex || continue ;;
       esac
     fi
     retire_rig_artifact "$layer" "$old_rel" "$new_rel" "$builtin" "$reason" || return 1
@@ -4969,10 +5019,10 @@ PYEOF
       .claude/hooks/*)                     [[ "$INSTALL_CLAUDE_HOOKS" == true ]] || has_agent "$PROJECT_AGENT" codex ;;
       .claude/settings*)                   [[ "$INSTALL_CLAUDE_HOOKS" == true ]]   ;;
       .codex/*)                            has_agent "$PROJECT_AGENT" codex        ;;
-      .claude/commands/doc-feature.md|\
-      .claude/commands/doc-list.md|\
-      .claude/commands/feature-context.md|\
-      .claude/commands/refresh-feature-doc.md|\
+      .claude/commands/rig-doc-feature.md|\
+      .claude/commands/rig-doc-list.md|\
+      .claude/commands/rig-feature-context.md|\
+      .claude/commands/rig-refresh-feature-doc.md|\
       docs/INDEX.md|\
       docs/features/*)                     [[ "$INSTALL_FEATURE_DOCS" == true ]]   ;;
       .claude/commands/rig-gaps.md|\
@@ -4990,10 +5040,10 @@ PYEOF
   should_install_codex_command() {
     local rel="$1"
     case "$rel" in
-      .claude/commands/doc-feature.md|\
-      .claude/commands/doc-list.md|\
-      .claude/commands/feature-context.md|\
-      .claude/commands/refresh-feature-doc.md)
+      .claude/commands/rig-doc-feature.md|\
+      .claude/commands/rig-doc-list.md|\
+      .claude/commands/rig-feature-context.md|\
+      .claude/commands/rig-refresh-feature-doc.md)
         [[ "$INSTALL_FEATURE_DOCS" == true ]] ;;
       .claude/commands/rig-gaps.md|\
       .claude/commands/rig-propose.md)
@@ -5006,13 +5056,26 @@ PYEOF
   }
 
   # ── UPGRADE AUTO-DETECT: enable feature-docs if already installed ─────────
-  # If any feature-doc command exists in the target, preserve them on upgrade.
+  # Preserve the opt-in component when either provider has an old or current
+  # feature-doc artifact; command renames must not require repeating the flag.
   if [[ "$INSTALL_FEATURE_DOCS" != true ]]; then
     for _fd_check in \
       "$TARGET/.claude/commands/doc-feature.md" \
       "$TARGET/.claude/commands/doc-list.md" \
       "$TARGET/.claude/commands/feature-context.md" \
-      "$TARGET/.claude/commands/refresh-feature-doc.md"; do
+      "$TARGET/.claude/commands/refresh-feature-doc.md" \
+      "$TARGET/.claude/commands/rig-doc-feature.md" \
+      "$TARGET/.claude/commands/rig-doc-list.md" \
+      "$TARGET/.claude/commands/rig-feature-context.md" \
+      "$TARGET/.claude/commands/rig-refresh-feature-doc.md" \
+      "$TARGET/.agents/skills/doc-feature/SKILL.md" \
+      "$TARGET/.agents/skills/doc-list/SKILL.md" \
+      "$TARGET/.agents/skills/feature-context/SKILL.md" \
+      "$TARGET/.agents/skills/refresh-feature-doc/SKILL.md" \
+      "$TARGET/.agents/skills/rig-doc-feature/SKILL.md" \
+      "$TARGET/.agents/skills/rig-doc-list/SKILL.md" \
+      "$TARGET/.agents/skills/rig-feature-context/SKILL.md" \
+      "$TARGET/.agents/skills/rig-refresh-feature-doc/SKILL.md"; do
       if [[ -f "$_fd_check" ]]; then
         INSTALL_FEATURE_DOCS=true
         break
@@ -5060,9 +5123,9 @@ PYEOF
   if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     for _retired_ref_file in CLAUDE.md AGENTS.md; do
       [[ -f "$TARGET/$_retired_ref_file" && ! -L "$TARGET/$_retired_ref_file" ]] || continue
-      if grep -Eq '(^|[^A-Za-z0-9_./$-])/(status|code-review|debug|run|ship)([^A-Za-z0-9_/-]|$)|(^|[^A-Za-z0-9_./$-])\$(code-review|ship)([^A-Za-z0-9_/-]|$)' \
+      if grep -Eq '(^|[^A-Za-z0-9_./$-])/(status|code-review|debug|run|ship|task|wrap|sprint|kickoff|recon|post-merge|session-name|doc-feature|doc-list|feature-context|pre-release-review|refresh-feature-doc|connector-preflight|explain|refactor|write-tests)([^A-Za-z0-9_/-]|$)|(^|[^A-Za-z0-9_./$-])\$(code-review|ship|task|wrap|sprint|kickoff|recon|post-merge|session-name|doc-feature|doc-list|feature-context|pre-release-review|refresh-feature-doc|connector-preflight|explain|refactor|write-tests)([^A-Za-z0-9_/-]|$)' \
         "$TARGET/$_retired_ref_file"; then
-        warn "$_retired_ref_file mentions renamed Rig commands. Update by hand: /status -> /rig-status, /code-review -> /rig-review, /debug -> /rig-debug, /run -> /rig-run, /ship -> /rig-ship (Codex: \$rig-...). Mentions of Claude Code's own built-ins can stay."
+        warn "$_retired_ref_file mentions renamed Rig commands or skills. Update those references by hand using the rig- names shown in /rig-help or the Codex skill list; Upgrade preserves user-owned instructions. Mentions of Claude Code built-ins can stay."
       fi
     done
   fi
@@ -5392,7 +5455,7 @@ PYEOF
   }
   _subst_base_branch "$TARGET/CLAUDE.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-ship.md"
-  _subst_base_branch "$TARGET/.claude/commands/post-merge.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-post-merge.md"
   # .rig/processes/ may be in-repo or external
   _TARGET_RIG_DIR="$TARGET/.rig"
   if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
@@ -6263,11 +6326,11 @@ if [[ "$DO_PROJECT" == true ]]; then
   echo "     (stack, conventions, off-limits paths)"
   blank
   if has_agent "$PROJECT_AGENT" claude; then
-    echo "  4. Open a Claude Code session in your project and run /kickoff or /task"
+    echo "  4. Open a Claude Code session in your project and run /rig-kickoff or /rig-task"
     blank
   fi
   if has_agent "$PROJECT_AGENT" codex; then
-    echo "  4. Open a Codex session in your project and run \$kickoff or \$task"
+    echo "  4. Open a Codex session in your project and run \$rig-kickoff or \$rig-task"
     blank
   fi
 fi

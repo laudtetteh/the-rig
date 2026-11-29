@@ -273,4 +273,4 @@ The assessment is finished after Step 6. Anything that changes a tracker, the PR
 
 - **Edit the PR title or body** — show the exact new text first; apply only after approval.
 
-**Code fixes** for Blockers or accepted Nits go through the normal workflow: open or continue the task with `/task` or `/rig-run`, and commit, push and merge through `/rig-ship` and its gates. This command never edits code itself.
+**Code fixes** for Blockers or accepted Nits go through the normal workflow: open or continue the task with `/rig-task` or `/rig-run`, and commit, push and merge through `/rig-ship` and its gates. This command never edits code itself.

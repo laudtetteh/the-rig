@@ -2,7 +2,7 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
-  WRAP="$REPO_ROOT/templates/project/.claude/commands/wrap.md"
+  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
   TEST_ROOT="$(mktemp -d)"
   TEST_HOME="$TEST_ROOT/home"
   TEST_REPO="$TEST_ROOT/repo"

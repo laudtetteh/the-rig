@@ -9,7 +9,7 @@ setup() {
 }
 
 @test "shipped portability guidance uses PATH tools and portable migration examples" {
-  local kickoff="$REPO_ROOT/templates/project/.claude/commands/kickoff.md"
+  local kickoff="$REPO_ROOT/templates/project/.claude/commands/rig-kickoff.md"
   local adapter="$REPO_ROOT/templates/project/.codex/hooks/rig-adapter.sh"
   local upgrade="$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md"
   local workflow="$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"

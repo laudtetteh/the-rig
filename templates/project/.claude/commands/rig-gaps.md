@@ -307,7 +307,7 @@ Read `$RIG_DIR/memory/RIG_GAPS.md`. Collect all entries that do **not** have `[s
 
 If there are no unsubmitted entries, say:
 > "No unsubmitted gaps in `$RIG_DIR/memory/RIG_GAPS.md`.
-> Run tasks for a while and then come back — gaps are logged automatically during `/wrap`."
+> Run tasks for a while and then come back — gaps are logged automatically during `/rig-wrap`."
 
 ---
 

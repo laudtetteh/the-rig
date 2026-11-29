@@ -61,7 +61,7 @@
 
 ## Project context for task mode
 
-> `/task` reads this section to orient itself when working on an existing project.
+> `/rig-task` reads this section to orient itself when working on an existing project.
 > Fill in everything that applies. Delete lines that don't.
 
 - **Entry points**: [e.g. "Backend starts in `backend/app/main.py`. Frontend starts in `frontend/src/app/page.tsx`."]
@@ -86,7 +86,7 @@ approval, and do not infer preferences from observed behavior or one-off request
 ## Base branch
 
 The repository's main integration branch. All PRs target this branch.
-`/post-merge`, `/rig-ship`, and related workflows read this field.
+`/rig-post-merge`, `/rig-ship`, and related workflows read this field.
 
 ```
 base-branch: [BASE_BRANCH]
@@ -113,7 +113,7 @@ worktree-writes: in-place
 
 ## Git workflow convention
 
-Controls how `/post-merge` handles housekeeping commits (PROGRESS.md updates,
+Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates,
 task file moves) that were not included in the PR itself.
 
 ```
@@ -155,9 +155,9 @@ user-owned `CLAUDE.md`.
 
 | Value | Behaviour |
 |---|---|
-| `github` | GitHub issues required. `/task` blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |
+| `github` | GitHub issues required. `/rig-task` blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |
 | Any other tracker name | User provides an existing reference. Commits use `[reference]`. Optional `issue-ref-pattern:` validates the reference; without it, any nonempty bracketed reference is accepted. The agent does not create tickets in that tracker. |
-| `none` | No issue tracker. Issue requirement is skipped in `/task`, `/rig-ship`, and commit messages. Use for personal projects or prototypes. |
+| `none` | No issue tracker. Issue requirement is skipped in `/rig-task`, `/rig-ship`, and commit messages. Use for personal projects or prototypes. |
 
 `linear`, `trello`, and `gus` remain built-in reference presets for existing
 projects: `ENG-123`, `trello:CARD-ID`, and `W-1234567` respectively. Any
@@ -321,14 +321,14 @@ When starting a new session, read in this order:
 > Check manually only if the hook is absent or the session started without one.
 
 - If `.rig/memory/.wrap-needed` exists: say exactly —
-  > "⚠️ The last session ended without running `/wrap`. CONTEXT_SNAPSHOT.md may be
-  > stale and PROGRESS.md has unexpanded entries. Run `/wrap` now to capture session
+  > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be
+  > stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session
   > state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
 - If `.rig/memory/.post-merge-pending` exists: say exactly —
-  > "⚠️ A merge landed since `/post-merge` was last run. Memory may not reflect the
-  > merged state. Run `/post-merge` now — or say 'skip post-merge' to proceed anyway."
+  > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the
+  > merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 
 > **External .rig/ note:** if `.rigpath` exists at the project root, all `.rig/`
@@ -341,14 +341,14 @@ When starting a new session, read in this order:
 
 End-to-end traces for business-critical features. Feature docs live in the
 project repository's `docs/features/` directory in every tracking mode,
-including stealth and external installs. The `/doc-feature`, `/feature-context`,
-and `/refresh-feature-doc` commands resolve this path from the repository root.
+including stealth and external installs. The `/rig-doc-feature`, `/rig-feature-context`,
+and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
 
 - **Before touching code** that overlaps with a documented feature, run
-  `/feature-context <feature>` to load the doc into context
+  `/rig-feature-context <feature>` to load the doc into context
 - **After any PR** that changes a documented feature's logic, run
-  `/refresh-feature-doc <feature>` to keep the doc current
-- **To document a new feature**, run `/doc-feature <feature name>` immediately
+  `/rig-refresh-feature-doc <feature>` to keep the doc current
+- **To document a new feature**, run `/rig-doc-feature <feature name>` immediately
   after researching it — capture the knowledge while it's fresh
 
 @docs/features/README.md
@@ -360,13 +360,13 @@ and `/refresh-feature-doc` commands resolve this path from the repository root.
 Use `.rig/processes/WORK_MODES.md` as the canonical lifecycle, state,
 transition, approval, and resume contract. Route intent to the smallest mode:
 
-- New project with no established backlog: `/kickoff` (project mode).
-- Define or configure one unit of work: `/task` (task intake).
+- New project with no established backlog: `/rig-kickoff` (project mode).
+- Define or configure one unit of work: `/rig-task` (task intake).
 - Execute one task or a simple ordered queue: `/rig-run` (task mode).
-- Coordinate multiple tasks with conflicts/dependencies: `/sprint` (sprint mode).
+- Coordinate multiple tasks with conflicts/dependencies: `/rig-sprint` (sprint mode).
 
 Supported compositions are project -> task, project -> sprint, task -> sprint,
-and sprint -> isolated task. A task embedded in `/rig-run` or `/sprint` keeps the
+and sprint -> isolated task. A task embedded in `/rig-run` or `/rig-sprint` keeps the
 same task card, operating mode, checkpoint, and ship gate. Never treat a mode
 transition as execution approval; checkpoint the source artifact and obtain the
 receiving mode's required approval.

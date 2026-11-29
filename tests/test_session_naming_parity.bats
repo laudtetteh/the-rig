@@ -24,8 +24,8 @@ run_install() {
   [ "$status" -eq 0 ]
 
   contract="$TEST_PROJECT/.rig/rules/session-naming.md"
-  claude="$TEST_PROJECT/.claude/commands/session-name.md"
-  codex="$TEST_PROJECT/.agents/skills/session-name/references/command.md"
+  claude="$TEST_PROJECT/.claude/commands/rig-session-name.md"
+  codex="$TEST_PROJECT/.agents/skills/rig-session-name/references/command.md"
   [ -f "$contract" ]
   [ -f "$claude" ]
   [ -f "$codex" ]
@@ -46,22 +46,22 @@ PY
   [ "$status" -eq 0 ]
 
   for surface in "$claude" "$codex" \
-    "$TEST_PROJECT/.claude/commands/wrap.md" \
-    "$TEST_PROJECT/.agents/skills/wrap/references/command.md" \
-    "$TEST_PROJECT/.claude/commands/post-merge.md" \
-    "$TEST_PROJECT/.agents/skills/post-merge/references/command.md"; do
+    "$TEST_PROJECT/.claude/commands/rig-wrap.md" \
+    "$TEST_PROJECT/.agents/skills/rig-wrap/references/command.md" \
+    "$TEST_PROJECT/.claude/commands/rig-post-merge.md" \
+    "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"; do
     grep -Fq '$RIG_DIR/rules/session-naming.md' "$surface"
     grep -Fq 'Never use `CONTEXT_SNAPSHOT.md`' "$surface"
     grep -Fq 'checkpoints for another anchor' "$surface"
     grep -Fq 'unrelated session files' "$surface"
   done
 
-  grep -Fq 'Codex `$wrap` skill' "$TEST_PROJECT/.agents/skills/wrap/references/command.md"
-  grep -Fq 'Session: unresolved — no final session-file write performed' "$TEST_PROJECT/.agents/skills/wrap/references/command.md"
-  grep -Fq 'Codex `$post-merge` skill' "$TEST_PROJECT/.agents/skills/post-merge/references/command.md"
-  grep -Fq 'Post-merge report — skipped' "$TEST_PROJECT/.agents/skills/post-merge/references/command.md"
-  for surface in "$TEST_PROJECT/.claude/commands/post-merge.md" \
-    "$TEST_PROJECT/.agents/skills/post-merge/references/command.md"; do
+  grep -Fq 'Codex `$rig-wrap` skill' "$TEST_PROJECT/.agents/skills/rig-wrap/references/command.md"
+  grep -Fq 'Session: unresolved — no final session-file write performed' "$TEST_PROJECT/.agents/skills/rig-wrap/references/command.md"
+  grep -Fq 'Codex `$rig-post-merge` skill' "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"
+  grep -Fq 'Post-merge report — skipped' "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"
+  for surface in "$TEST_PROJECT/.claude/commands/rig-post-merge.md" \
+    "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"; do
     grep -Fq '## Exact merge acknowledgement' "$surface"
     grep -Fq 'POST_MERGE_ACK_SHA' "$surface"
     grep -Fq 'tracked-housekeeping gate' "$surface"
@@ -110,31 +110,31 @@ EOF
   [ "$status" -eq 0 ]
 
   for surface in \
-    "$TEST_PROJECT/.claude/commands/session-name.md" \
-    "$TEST_PROJECT/.agents/skills/session-name/references/command.md" \
-    "$TEST_PROJECT/.claude/commands/wrap.md" \
-    "$TEST_PROJECT/.claude/commands/post-merge.md"; do
+    "$TEST_PROJECT/.claude/commands/rig-session-name.md" \
+    "$TEST_PROJECT/.agents/skills/rig-session-name/references/command.md" \
+    "$TEST_PROJECT/.claude/commands/rig-wrap.md" \
+    "$TEST_PROJECT/.claude/commands/rig-post-merge.md"; do
     grep -Fq 'unresolved raw launch' "$surface"
     if grep -Fq 'Fallback — session-end marker boundary' "$surface"; then return 1; fi
     if grep -Fq 'legacy CONTEXT_SNAPSHOT' "$surface"; then return 1; fi
   done
   grep -Fq 'use conversation context only' \
-    "$TEST_PROJECT/.claude/commands/session-name.md"
+    "$TEST_PROJECT/.claude/commands/rig-session-name.md"
   grep -Fq 'fails closed before any name is proposed or written' \
-    "$TEST_PROJECT/.claude/commands/wrap.md"
+    "$TEST_PROJECT/.claude/commands/rig-wrap.md"
   grep -Fq 'fails closed before any name is proposed or written' \
-    "$TEST_PROJECT/.claude/commands/post-merge.md"
+    "$TEST_PROJECT/.claude/commands/rig-post-merge.md"
 }
 
 @test "upgrade warns when customized generated session-name artifact is preserved" {
   run_install merge
   [ "$status" -eq 0 ]
-  codex="$TEST_PROJECT/.agents/skills/session-name/references/command.md"
+  codex="$TEST_PROJECT/.agents/skills/rig-session-name/references/command.md"
   printf '\nlegacy customized session naming\n' >> "$codex"
 
   run_install upgrade
   [ "$status" -eq 0 ]
   grep -Fq 'legacy customized session naming' "$codex"
-  [[ "$output" == *'Non-interactive mode — skipping customized file: .agents/skills/session-name/references/command.md'* ]] || return 1
+  [[ "$output" == *'Non-interactive mode — skipping customized file: .agents/skills/rig-session-name/references/command.md'* ]] || return 1
   [[ "$output" == *'Run the installer interactively to review and update this file.'* ]] || return 1
 }

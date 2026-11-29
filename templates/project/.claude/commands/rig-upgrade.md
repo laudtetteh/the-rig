@@ -264,10 +264,10 @@ Check for housekeeping flags before touching anything:
 [[ -f "$RIG_DIR/memory/.post-merge-pending" ]] && echo "POST-MERGE NEEDED"
 ```
 
-- If `.wrap-needed` exists: say "⚠️ A previous session ended without `/wrap`. Run `/wrap`
+- If `.wrap-needed` exists: say "⚠️ A previous session ended without `/rig-wrap`. Run `/rig-wrap`
   first to avoid losing state — or say 'skip wrap' to proceed anyway." Wait for the user.
-- If `.post-merge-pending` exists: say "⚠️ A merge landed since last `/post-merge`. Run
-  `/post-merge` first — or say 'skip post-merge' to proceed anyway." Wait for the user.
+- If `.post-merge-pending` exists: say "⚠️ A merge landed since last `/rig-post-merge`. Run
+  `/rig-post-merge` first — or say 'skip post-merge' to proceed anyway." Wait for the user.
 - If neither flag exists: proceed silently.
 
 ### 0b — Record current version
@@ -1511,10 +1511,10 @@ complete:
 
 ```bash
 test -d "$REPO/.agents/skills"
-test -f "$REPO/.agents/skills/wrap/SKILL.md"
-test -f "$REPO/.agents/skills/wrap/references/command.md"
-test -f "$REPO/.agents/skills/post-merge/SKILL.md"
-test -f "$REPO/.agents/skills/post-merge/references/command.md"
+test -f "$REPO/.agents/skills/rig-wrap/SKILL.md"
+test -f "$REPO/.agents/skills/rig-wrap/references/command.md"
+test -f "$REPO/.agents/skills/rig-post-merge/SKILL.md"
+test -f "$REPO/.agents/skills/rig-post-merge/references/command.md"
 ```
 
 If any check fails, first compute the mirror set this project should have,
@@ -1539,14 +1539,14 @@ _rig_optin_installed() {
 }
 FEATURE_DOCS=false
 CONTRIBUTE=false
-_rig_optin_installed doc-feature doc-list feature-context refresh-feature-doc && FEATURE_DOCS=true
+_rig_optin_installed rig-doc-feature rig-doc-list rig-feature-context rig-refresh-feature-doc && FEATURE_DOCS=true
 _rig_optin_installed rig-gaps rig-propose && CONTRIBUTE=true
 
 CODEX_COMMAND_SOURCES=()
 for src in "$INSTALLER_SRC/templates/project/.claude/commands/"*.md; do
   [[ -f "$src" ]] || continue
   case "$(basename "$src" .md)" in
-    doc-feature|doc-list|feature-context|refresh-feature-doc)
+    rig-doc-feature|rig-doc-list|rig-feature-context|refresh-feature-doc)
       [[ "$FEATURE_DOCS" == true ]] || continue ;;
     rig-gaps|rig-propose)
       [[ "$CONTRIBUTE" == true ]] || continue ;;

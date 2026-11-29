@@ -9,8 +9,8 @@ Diff-focused review of the current branch: runs local validation first, then ana
 /rig-review --fix    # apply suggested fixes after review
 ```
 
-Lighter than `/pre-release-review` — scoped to the branch diff, not the full codebase.
-Use `/pre-release-review` before cutting a release; use `/rig-review` during development.
+Lighter than `/rig-pre-release-review` — scoped to the branch diff, not the full codebase.
+Use `/rig-pre-release-review` before cutting a release; use `/rig-review` during development.
 
 ---
 

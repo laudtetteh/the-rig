@@ -196,13 +196,13 @@ pitfalls — **infer** whether anything should be added to these files. Do not a
 derive from what was observed.
 
 **ERRORS.md:** For any inferred entry, check the archive first to avoid duplicates
-(see ERRORS.md logging step in `/wrap` for the dedup protocol). Add new entries at the top.
+(see ERRORS.md logging step in `/rig-wrap` for the dedup protocol). Add new entries at the top.
 
 **RIG_GAPS.md:** If anything about The Rig's workflow felt wrong, was missing, or slowed
 work down during this task, log it now while the detail is fresh. Use `/rig-gaps` to
 compile and submit these entries to The Rig dev session.
 
-Include any additions in the Post-merge report (see report step in `/post-merge`).
+Include any additions in the Post-merge report (see report step in `/rig-post-merge`).
 
 ---
 
@@ -314,7 +314,7 @@ reason to clear the newer marker.
 ## Step 8 — Suggest a session name
 
 After the housekeeping commit, derive a session name from this session's work using
-the same logic as `/session-name`. Do **not** apply it automatically — present it
+the same logic as `/rig-session-name`. Do **not** apply it automatically — present it
 for the user to confirm or tweak.
 
 ### How to determine what belongs to this session
@@ -349,7 +349,7 @@ type short-desc REF | type short-desc REF | ...
 
 Then invite the user to apply it:
 
-> To apply: run `/session-name` or say "use that name".
+> To apply: run `/rig-session-name` or say "use that name".
 
 After the user confirms, use `bin/rig session-name set --final --complete` with the
 confirmed name as one opaque argument only after Step 7 acknowledged this

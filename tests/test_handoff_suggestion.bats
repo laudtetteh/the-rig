@@ -61,7 +61,7 @@ print(json.loads(raw).get("additionalContext", "") if raw else "")
   backdate "$BOUND_FILE" 3
   submit_prompt claude-old
   [[ "$CONTEXT" == *"Rig handoff suggestion"* ]] || return 1
-  [[ "$CONTEXT" == *"/handoff-checklist"* ]] || return 1
+  [[ "$CONTEXT" == *"/rig-handoff"* ]] || return 1
   [ "$(sed -n '1p' "$RIG_DIR/memory/.handoff-suggested")" = "$BOUND_ANCHOR" ]
   submit_prompt claude-old
   [[ "$CONTEXT" != *"Rig handoff suggestion"* ]] || return 1

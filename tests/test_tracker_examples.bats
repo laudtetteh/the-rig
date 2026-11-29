@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Tracker-aware ticket examples (#615): session-naming guidance in /wrap,
-# /session-name and /post-merge reads issue-tracking at run time, so a
+# Tracker-aware ticket examples (#615): session-naming guidance in /rig-wrap,
+# /rig-session-name and /rig-post-merge reads issue-tracking at run time, so a
 # Linear (or other tracker) project needs no edit to Rig-owned commands.
 
 setup() {
@@ -11,7 +11,7 @@ setup() {
 
 @test "naming guidance uses a tracker-neutral REF instead of GitHub-only #N" {
   local file
-  for file in "$COMMANDS/wrap.md" "$COMMANDS/session-name.md" "$COMMANDS/post-merge.md" "$PROCESS"; do
+  for file in "$COMMANDS/rig-wrap.md" "$COMMANDS/rig-session-name.md" "$COMMANDS/rig-post-merge.md" "$PROCESS"; do
     if grep -Fq 'short-desc #N' "$file"; then echo "GitHub-only format in $file" >&3; return 1; fi
     if grep -Fq '#A–#B' "$file"; then echo "GitHub-only range in $file" >&3; return 1; fi
     grep -Fq 'type short-desc REF' "$file" || { echo "no REF format in $file" >&3; return 1; }
@@ -20,7 +20,7 @@ setup() {
 
 @test "each naming command reads shared tracker configuration and defines generic REF" {
   local file tracker
-  for file in "$COMMANDS/wrap.md" "$COMMANDS/session-name.md" "$COMMANDS/post-merge.md"; do
+  for file in "$COMMANDS/rig-wrap.md" "$COMMANDS/rig-session-name.md" "$COMMANDS/rig-post-merge.md"; do
     grep -Fq 'bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"' "$file" || { echo "no shared tracker read in $file" >&3; return 1; }
     for tracker in '`github` (or absent) | `#184`' '`linear` | `ENG-184`' '`trello` | `trello:a1B2c3`' \
       '`gus` | `W-1234567`' '`none` | omit it'; do
@@ -50,13 +50,13 @@ PY
   [ "$status" -eq 0 ]
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   grep -q '^issue-tracking: linear$' "$project/CLAUDE.md"
-  for file in .claude/commands/session-name.md .claude/commands/wrap.md .claude/commands/post-merge.md \
-    .agents/skills/session-name/references/command.md .agents/skills/wrap/references/command.md \
-    .agents/skills/post-merge/references/command.md; do
+  for file in .claude/commands/rig-session-name.md .claude/commands/rig-wrap.md .claude/commands/rig-post-merge.md \
+    .agents/skills/rig-session-name/references/command.md .agents/skills/rig-wrap/references/command.md \
+    .agents/skills/rig-post-merge/references/command.md; do
     grep -Fq 'ENG-184' "$project/$file" || { echo "no Linear example in $file" >&3; return 1; }
   done
   # The tracker lookup the commands tell the agent to run must report linear.
-  python3 - "$project/.claude/commands/session-name.md" > "$BATS_TEST_TMPDIR/lookup.sh" <<'PY'
+  python3 - "$project/.claude/commands/rig-session-name.md" > "$BATS_TEST_TMPDIR/lookup.sh" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 section = text.split("#### Ticket references", 1)[1]

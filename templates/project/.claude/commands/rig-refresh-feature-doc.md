@@ -1,4 +1,4 @@
-# Command: /refresh-feature-doc
+# Command: /rig-refresh-feature-doc
 
 Re-research an existing feature doc and update it to reflect the current state
 of the code.
@@ -12,14 +12,14 @@ they actively mislead future sessions.
 ## Usage
 
 ```
-/refresh-feature-doc <feature name or doc path>
+/rig-refresh-feature-doc <feature name or doc path>
 ```
 
 Examples:
 ```
-/refresh-feature-doc upcoming grants feed
-/refresh-feature-doc docs/features/upnext-feed.md
-/refresh-feature-doc user auth
+/rig-refresh-feature-doc upcoming grants feed
+/rig-refresh-feature-doc docs/features/upnext-feed.md
+/rig-refresh-feature-doc user auth
 ```
 
 If no argument is given, ask: **"Which feature doc should I refresh?"**

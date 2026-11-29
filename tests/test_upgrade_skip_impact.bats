@@ -94,8 +94,10 @@ assert_codex_retrofit_reports_divergence() {
 
 @test "a global-only customization in a combined upgrade does not suggest a project-only convergence route" {
   local fixture_home="$BATS_TEST_TMPDIR/home"
-  mkdir -p "$fixture_home"
-  run env HOME="$fixture_home" bash "$REPO_ROOT/install.sh" \
+  local baseline="$BATS_TEST_TMPDIR/installer-712c08c"
+  mkdir -p "$fixture_home" "$baseline"
+  git -C "$REPO_ROOT" archive 712c08c976b622a987e3b67ee6566d16da9adadd | tar -xf - -C "$baseline"
+  run env HOME="$fixture_home" bash "$baseline/install.sh" \
     --target "$TEST_PROJECT" --project-name Fixture --tracking repo \
     --global-agent claude --project-agent claude --strategy merge </dev/null
   [ "$status" -eq 0 ]
@@ -104,7 +106,7 @@ assert_codex_retrofit_reports_divergence() {
     --target "$TEST_PROJECT" --project-name Fixture --tracking repo \
     --global-agent claude --project-agent claude --strategy upgrade </dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == *"skipping customized file: skills/explain/SKILL.md"* ]] || return 1
+  [[ "$output" == *"Preserved customized renamed Rig artifact: skills/explain/SKILL.md"* ]] || return 1
   [[ "$output" != *"To converge customized project files"* ]] || return 1
   [[ "$output" == *"Review each listed file"* ]] || return 1
 }

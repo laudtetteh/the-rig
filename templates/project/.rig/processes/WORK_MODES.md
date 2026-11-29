@@ -36,7 +36,7 @@ redefine or weaken its gates.
   configuration.
 - **Outputs:** a configured `CLAUDE.md`, an initial backlog of task cards, and
   an approved choice to stop, launch one task, or launch a sprint.
-- **Adapter:** `/kickoff`.
+- **Adapter:** `/rig-kickoff`.
 
 Project mode may operate alone and stop after backlog creation. It never treats
 backlog creation as authorization to execute every task.
@@ -46,7 +46,7 @@ backlog creation as authorization to execute every task.
 - **Inputs:** one task request or existing task card.
 - **Outputs:** one task card conforming to the shared schema, implementation and
   validation evidence, and a terminal or resumable status.
-- **Adapters:** `/task` creates/configures; `/rig-run [slug]` executes.
+- **Adapters:** `/rig-task` creates/configures; `/rig-run [slug]` executes.
 
 The task card is the source of truth for scope, approvals, operating mode, and
 resume state. A task may run alone or be embedded unchanged in a sprint.
@@ -57,7 +57,7 @@ resume state. A task may run alone or be embedded unchanged in a sprint.
 - **Outputs:** an approved conflict/dependency plan, per-task results, and a
   sprint closeout that identifies completed, partial, blocked, and cancelled
   work.
-- **Adapter:** `/sprint`.
+- **Adapter:** `/rig-sprint`.
 
 Sprint mode coordinates tasks; it does not replace their cards or operating
 modes. Each embedded task follows the shared lifecycle and its own shipping
@@ -71,7 +71,7 @@ gate.
 | project | sprint | Select backlog cards, approve the sprint plan, then launch. |
 | task | sprint | Checkpoint the task first; include its card without copying state. |
 | sprint | task | Checkpoint sprint results; isolate one incomplete card explicitly. |
-| task | embedded task | `/rig-run` and `/sprint` use the same card and lifecycle. |
+| task | embedded task | `/rig-run` and `/rig-sprint` use the same card and lifecycle. |
 
 No transition implies execution approval. The receiving mode must reach its
 own `approve` phase.

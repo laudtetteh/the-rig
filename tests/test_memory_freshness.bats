@@ -110,14 +110,14 @@ EOF
 @test "session-start warning matches prompt wording without suppressing contextual tips" {
   cp "$BATS_TEST_DIRNAME/../templates/project/.rig/contextual-tips.sh" "$RIG_DIR/contextual-tips.sh"
   mkdir -p "$CASE_DIR/.claude/commands"
-  : > "$CASE_DIR/.claude/commands/session-name.md"
+  : > "$CASE_DIR/.claude/commands/rig-session-name.md"
   printf 'merge_sha=abc123\nmerged_at=2026-07-31T10:20:30-07:00\n' \
     > "$RIG_DIR/memory/.post-merge-pending"
   run env RIG_SESSION_PID=352001 bash -c \
     'cd "$1" && exec "$2/session-start.sh"' _ "$CASE_DIR" "$HOOK_DIR" \
     <<<'{"source":"startup"}'
   [ "$status" -eq 0 ]
-  OUTPUT="$output" python3 -c 'import json,os; text=json.loads(os.environ["OUTPUT"])["hookSpecificOutput"]["additionalContext"]; import re; assert re.search(r"Merge: abc123 at 2026-07-31T10:20:30-07:00, [0-9]+ days ago\.", text), text; assert "Run /post-merge now" in text; assert "skip for current task" in text; assert "without clearing the reminder" in text; assert "Rig tip relay:" in text'
+  OUTPUT="$output" python3 -c 'import json,os; text=json.loads(os.environ["OUTPUT"])["hookSpecificOutput"]["additionalContext"]; import re; assert re.search(r"Merge: abc123 at 2026-07-31T10:20:30-07:00, [0-9]+ days ago\.", text), text; assert "Run /rig-post-merge now" in text; assert "skip for current task" in text; assert "without clearing the reminder" in text; assert "Rig tip relay:" in text'
   [ -f "$RIG_DIR/memory/.post-merge-pending" ]
 }
 
@@ -137,7 +137,7 @@ EOF
 }
 
 @test "post-merge command documents metadata-preserving task skip" {
-  command_file="$BATS_TEST_DIRNAME/../templates/project/.claude/commands/post-merge.md"
+  command_file="$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-post-merge.md"
   grep -Fq 'triggering merge SHA and timestamp' "$command_file"
   grep -Fq 'skip for current task' "$command_file"
   grep -Fq 'leaves the reminder and its merge metadata intact' "$command_file"

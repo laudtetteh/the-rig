@@ -38,17 +38,17 @@ ERRORS_archive.md
 .rig-commit-fallback-pending-*
 
 # .wrap-needed is written by stop.sh when unexpanded PROGRESS.md auto-stubs exist,
-# signalling that /wrap should be run before the next session starts.
-# Deleted by /wrap when it completes successfully. Never committed.
+# signalling that /rig-wrap should be run before the next session starts.
+# Deleted by /rig-wrap when it completes successfully. Never committed.
 .wrap-needed
 
 # .post-merge-pending is written by .husky/post-merge after a merge completes,
-# signalling that /post-merge should be run before starting new work.
-# Deleted by /post-merge when it completes successfully. Never committed.
+# signalling that /rig-post-merge should be run before starting new work.
+# Deleted by /rig-post-merge when it completes successfully. Never committed.
 .post-merge-pending
 
 # The owner-aware snapshot writer holds a short file lock and publishes a
-# short-lived write marker. /wrap and /post-merge hold a separate workflow
+# short-lived write marker. /rig-wrap and /rig-post-merge hold a separate workflow
 # lock with owner metadata. Stop checks these before its minimal checkpoint.
 # Drafts, migration backups and stale-lock archives are local runtime state.
 # None of these files should make an in-repo Rig checkout dirty.
@@ -61,7 +61,7 @@ snapshot-backups/
 workflow-lock-archive/
 
 # .wrap-in-progress is the legacy name for .snapshot-write-in-progress (renamed
-# to cover /post-merge too). Kept here for projects that still have this file on
+# to cover /rig-post-merge too). Kept here for projects that still have this file on
 # disk from older sessions.
 .wrap-in-progress
 
@@ -73,7 +73,7 @@ workflow-lock-archive/
 
 # sessions/ holds per-session identity files (session-{PPID}.json) created by
 # session-start.sh. Runtime state only — never committed. done/ holds completed
-# session records moved there by /wrap or /post-merge.
+# session records moved there by /rig-wrap or /rig-post-merge.
 sessions/
 
 # tips/ holds one-time-shown sentinel files for the feature discovery tips system.

@@ -1,4 +1,4 @@
-# Command: /session-name
+# Command: /rig-session-name
 
 Derive a session name from work completed so far and present it as a ready-to-run
 suggestion. Can be run at any point in the session — not just at wrap time.
@@ -19,7 +19,7 @@ suggestion. Can be run at any point in the session — not just at wrap time.
 6. After you confirm, writes the name to the session file (`tentative_name` if called
    early, `final_name` if called at session end). Never writes to CONTEXT_SNAPSHOT.md.
 
-This is the same logic used by `/wrap` and `/post-merge`, but callable at any time
+This is the same logic used by `/rig-wrap` and `/rig-post-merge`, but callable at any time
 without triggering a full wrap or post-merge cycle.
 
 ---
@@ -27,7 +27,7 @@ without triggering a full wrap or post-merge cycle.
 ## Usage
 
 ```
-/session-name
+/rig-session-name
 ```
 
 No arguments. Run it whenever you want to name or re-name the current session.
@@ -102,7 +102,7 @@ Read `tentative_name` from the session file (step 0 above).
 - **If set as tentative** (`[tentative]` suffix): suggest upgrading it to a final
   name if the session delivered what it described, or updating it if scope changed.
 - **If this command is called early** (before much work has happened): set a tentative
-  name explicitly — append `[tentative]` to mark it as subject to refinement at `/wrap`.
+  name explicitly — append `[tentative]` to mark it as subject to refinement at `/rig-wrap`.
 
 ### 3 — Derive the name
 
@@ -244,7 +244,7 @@ If writing a final name, add a note at the top of PROGRESS.md:
   compaction and gives post-compaction agents a reliable anchor without needing to
   reconstruct work from file signals alone.
 - **Why not `/rename`?** Claude Code has a built-in `/rename` command that renames
-  the conversation. This command was renamed to `/session-name` to avoid the conflict.
+  the conversation. This command was renamed to `/rig-session-name` to avoid the conflict.
 - End the response with a short session block containing the anchor, proposed or
   confirmed name, and whether the record was written. Repeat that block after
   all other output when this command is chained with other workflows.

@@ -102,7 +102,7 @@ rig_merge_detail() {
 # Print the pending-merge reminder in the active provider's syntax.
 rig_post_merge_warning() {
   local invocation
-  invocation=$(rig_workflow_invocation post-merge)
+  invocation=$(rig_workflow_invocation rig-post-merge)
   printf '⚠️ A merge landed since %s was last run.%s Memory may not reflect the merged state. Run %s now — or say '"'"'skip for current task'"'"' to proceed without clearing the reminder.' \
     "$invocation" "$(rig_merge_detail "$1")" "$invocation"
 }
@@ -110,7 +110,7 @@ rig_post_merge_warning() {
 # Print the missed-wrap reminder in the active provider's syntax.
 rig_wrap_warning() {
   local invocation
-  invocation=$(rig_workflow_invocation wrap)
+  invocation=$(rig_workflow_invocation rig-wrap)
   printf '⚠️ The last session ended without running %s. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run %s now to capture session state before starting new work — or say '"'"'skip wrap'"'"' to proceed anyway.' \
     "$invocation" "$invocation"
 }

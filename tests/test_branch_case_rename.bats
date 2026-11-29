@@ -18,7 +18,7 @@ load_rename_helper() {
 
 @test "task and ship document the identical branch rename helper" {
   run diff \
-    <(sed -n '/^# branch-case-rename:start$/,/^# branch-case-rename:end$/p' "$COMMAND_DIR/task.md") \
+    <(sed -n '/^# branch-case-rename:start$/,/^# branch-case-rename:end$/p' "$COMMAND_DIR/rig-task.md") \
     <(sed -n '/^# branch-case-rename:start$/,/^# branch-case-rename:end$/p' "$COMMAND_DIR/rig-ship.md")
   [ "$status" -eq 0 ]
 }
@@ -26,7 +26,7 @@ load_rename_helper() {
 @test "documented helper performs a case-only rename" {
   cd "$TEST_REPO"
   git branch -M feat-241
-  load_rename_helper "$COMMAND_DIR/task.md"
+  load_rename_helper "$COMMAND_DIR/rig-task.md"
   rename_branch_case_safe FEAT-241
   [ "$(git branch --show-current)" = "FEAT-241" ]
 
@@ -40,7 +40,7 @@ load_rename_helper() {
   cd "$TEST_REPO"
   original_branch=$(git branch --show-current)
   git branch occupied
-  load_rename_helper "$COMMAND_DIR/task.md"
+  load_rename_helper "$COMMAND_DIR/rig-task.md"
 
   run rename_branch_case_safe occupied
   [ "$status" -ne 0 ]
@@ -65,7 +65,7 @@ load_rename_helper() {
 @test "failed second step restores the original branch" {
   cd "$TEST_REPO"
   git branch -M RestoreMe
-  load_rename_helper "$COMMAND_DIR/task.md"
+  load_rename_helper "$COMMAND_DIR/rig-task.md"
   git() {
     if [[ "$1" = "branch" && "$2" = "-m" && "$3" = "restoreme" ]]; then
       echo "fatal: simulated target collision" >&2

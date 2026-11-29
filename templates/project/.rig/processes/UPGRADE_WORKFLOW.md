@@ -25,8 +25,8 @@ The global `CLAUDE.md` requires a manual diff + surgical edit (see below).
 
 Before starting:
 
-- [ ] Run `/wrap` to snapshot current session state
-- [ ] Check for `.rig/memory/.post-merge-pending` — if present, run `/post-merge` first
+- [ ] Run `/rig-wrap` to snapshot current session state
+- [ ] Check for `.rig/memory/.post-merge-pending` — if present, run `/rig-post-merge` first
 - [ ] Note the current version: `cat .rig/VERSION`
 - [ ] Confirm no in-flight task work you don't want to checkpoint
 
@@ -93,10 +93,10 @@ for src in \
   ".claude/hooks/post-tool.sh" \
   ".claude/hooks/stop.sh" \
   ".claude/commands/rig-ship.md" \
-  ".claude/commands/wrap.md" \
-  ".claude/commands/task.md" \
-  ".claude/commands/post-merge.md" \
-  ".claude/commands/session-name.md" \
+  ".claude/commands/rig-wrap.md" \
+  ".claude/commands/rig-task.md" \
+  ".claude/commands/rig-post-merge.md" \
+  ".claude/commands/rig-session-name.md" \
   ".codex/hooks.json" \
   ".codex/hooks/rig-adapter.sh" \
   ".husky/pre-commit" \

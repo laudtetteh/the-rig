@@ -20,7 +20,7 @@ Run `/rig-audit --full`. Reproduce technical claims and present its stale/valid/
 
 ## Step 4 — Ask before housekeeping or finalization
 
-If `.post-merge-pending` exists, explain what merge remains to process and ask whether to run `/post-merge`. Run it only after the user explicitly agrees. After post-merge is complete, ask separately before running `/wrap`; `/wrap` may update project memory and complete the exact session. If the user does not agree, leave the flag or session state untouched and report the next action.
+If `.post-merge-pending` exists, explain what merge remains to process and ask whether to run `/rig-post-merge`. Run it only after the user explicitly agrees. After post-merge is complete, ask separately before running `/rig-wrap`; `/rig-wrap` may update project memory and complete the exact session. If the user does not agree, leave the flag or session state untouched and report the next action.
 
 ## Step 5 — Show one handoff prompt in chat
 

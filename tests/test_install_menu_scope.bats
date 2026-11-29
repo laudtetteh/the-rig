@@ -22,8 +22,10 @@ make_repo() {
 
 @test "global upgrade migrates clean flat skills and preserves customized flat skills" {
   local home="$BATS_TEST_TMPDIR/home" skills manifest
-  mkdir -p "$home"
-  run env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only --global-agent both --strategy merge
+  local baseline="$BATS_TEST_TMPDIR/installer-712c08c"
+  mkdir -p "$home" "$baseline"
+  git -C "$REPO_ROOT" archive 712c08c976b622a987e3b67ee6566d16da9adadd | tar -xf - -C "$baseline"
+  run env HOME="$home" bash "$baseline/install.sh" --global-only --global-agent both --strategy merge
   [ "$status" -eq 0 ]
   skills="$home/.claude/skills"
   manifest="$home/.claude/.rig-global-manifest"
@@ -73,13 +75,14 @@ PY
   [ -f "$skills/rig-review-basics/SKILL.md" ]
   [ -f "$skills/explain.md" ]
   grep -q '# personal change' "$skills/explain.md"
-  [ -f "$skills/explain/SKILL.md" ]
+  [ ! -e "$skills/explain/SKILL.md" ]
   [ -f "$skills/rig-debug-basics.md" ]
   [ -f "$skills/rig-debug-basics" ]
   [ ! -e "$skills/rig-debug-basics/SKILL.md" ]
-  [ -f "$skills/refactor.md" ]
+  [ -f "$skills/rig-refactor-basics/SKILL.md" ]
+  [ ! -e "$skills/refactor.md" ]
   [ -L "$skills/refactor" ]
   if grep -q 'skills/rig-review-basics.md' "$manifest"; then return 1; fi
   grep -q 'skills/rig-review-basics/SKILL.md' "$manifest"
-  [[ "$output" == *'Preserved customized legacy Claude skill: skills/explain.md'* ]] || return 1
+  [[ "$output" == *'Preserved customized renamed Rig artifact: skills/explain.md'* ]] || return 1
 }

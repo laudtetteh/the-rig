@@ -58,12 +58,12 @@ rig_dir() {
 assert_base_branch_kept() {
   local base="$1" rig f
   rig="$(rig_dir)"
-  for f in "$TEST_PROJECT/.claude/commands/post-merge.md" \
+  for f in "$TEST_PROJECT/.claude/commands/rig-post-merge.md" \
            "$TEST_PROJECT/.claude/commands/rig-ship.md" \
            "$rig/processes/POST_MERGE_WORKFLOW.md" \
            "$rig/processes/SHIP_WORKFLOW.md" \
            "$TEST_PROJECT/.agents/skills/rig-ship/references/command.md" \
-           "$TEST_PROJECT/.agents/skills/post-merge/references/command.md"; do
+           "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"; do
     [ -f "$f" ] || { echo "missing: $f"; return 1; }
     grep -Fq -- "$base" "$f" || { echo "lost base '$base': $f"; return 1; }
     if grep -Fq -- '[BASE_BRANCH]' "$f"; then echo "unsubstituted: $f"; return 1; fi

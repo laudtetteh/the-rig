@@ -1,5 +1,5 @@
 ---
-name: sprint
+name: rig-sprint
 description: Audit, plan, resume, and coordinate a durable Rig sprint.
 ---
 

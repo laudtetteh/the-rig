@@ -43,28 +43,28 @@ run_install() {
   [ "$status" -eq 0 ]
   [ ! -d "$TEST_PROJECT/.claude/commands" ]
 
-  expected="$(find "$REPO_ROOT/templates/project/.claude/commands" -maxdepth 1 -name '*.md' ! -name 'doc-feature.md' ! -name 'doc-list.md' ! -name 'feature-context.md' ! -name 'refresh-feature-doc.md' ! -name 'rig-gaps.md' ! -name 'rig-propose.md' | wc -l | tr -d ' ')"
+  expected="$(find "$REPO_ROOT/templates/project/.claude/commands" -maxdepth 1 -name '*.md' ! -name 'rig-doc-feature.md' ! -name 'rig-doc-list.md' ! -name 'rig-feature-context.md' ! -name 'rig-refresh-feature-doc.md' ! -name 'rig-gaps.md' ! -name 'rig-propose.md' | wc -l | tr -d ' ')"
   actual="$(find "$TEST_PROJECT/.agents/skills" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ')"
   [ "$actual" -eq "$expected" ]
   [ -f "$TEST_PROJECT/.agents/skills/rig-status/references/command.md" ]
   grep -Fq 'name: rig-status' "$TEST_PROJECT/.agents/skills/rig-status/SKILL.md"
-  [ -f "$TEST_PROJECT/.agents/skills/connector-preflight/references/command.md" ]
-  grep -Fq 'CONNECTOR_PREFLIGHT.md' "$TEST_PROJECT/.agents/skills/connector-preflight/references/command.md"
-  grep -Fq 'exact #409 root session' "$TEST_PROJECT/.agents/skills/connector-preflight/references/command.md"
-  if grep -Fq 'SQLite' "$TEST_PROJECT/.agents/skills/connector-preflight/references/command.md"; then return 1; fi
+  [ -f "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md" ]
+  grep -Fq 'CONNECTOR_PREFLIGHT.md' "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md"
+  grep -Fq 'exact #409 root session' "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md"
+  if grep -Fq 'SQLite' "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md"; then return 1; fi
 }
 
 @test "optional command selection is reflected in Codex skills" {
   run_install codex merge --feature-docs --contribute
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.agents/skills/doc-feature/SKILL.md" ]
+  [ -f "$TEST_PROJECT/.agents/skills/rig-doc-feature/SKILL.md" ]
   [ -f "$TEST_PROJECT/.agents/skills/rig-propose/SKILL.md" ]
 }
 
 @test "Codex-only feature-doc install passes doctor parity and detects an altered optional reference" {
   run_install codex merge --feature-docs
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/doc-feature.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-doc-feature.md" ]
   [ ! -f "$TEST_PROJECT/.claude/commands/rig-ship.md" ]
 
   run bash -c 'cd "$1" && bash bin/rig doctor --json' _ "$TEST_PROJECT"
@@ -93,7 +93,7 @@ run_install() {
   [ "$status" -eq 1 ]
   JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="advisory" and "inventory" in c["codex_skill_parity"]["detail"]'
 
-  printf '\nPARITY-DRIFT-CANARY\n' >> "$TEST_PROJECT/.agents/skills/doc-feature/references/command.md"
+  printf '\nPARITY-DRIFT-CANARY\n' >> "$TEST_PROJECT/.agents/skills/rig-doc-feature/references/command.md"
   run bash -c 'cd "$1" && bash bin/rig doctor --json' _ "$TEST_PROJECT"
   [ "$status" -eq 1 ]
   JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "doc-feature" in c["codex_skill_parity"]["detail"]'

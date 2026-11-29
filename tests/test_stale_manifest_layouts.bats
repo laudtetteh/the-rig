@@ -135,17 +135,17 @@ raise SystemExit(1 if '.rig/rules/RETIRED_RULE.md' in d['entries'] else 0)
     --project-name Test --tracking repo --strategy upgrade
   [ "$status" -eq 0 ]
 
-  rm -f "$TEST_PROJECT/.claude/commands/wrap.md"
-  ln -s "/nonexistent-target-for-444-e" "$TEST_PROJECT/.claude/commands/wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  ln -s "/nonexistent-target-for-444-e" "$TEST_PROJECT/.claude/commands/rig-wrap.md"
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --tracking repo --strategy upgrade
   [ "$status" -eq 0 ]
-  [[ "$output" == *"dangling-symlink"*".claude/commands/wrap.md"* ]] || return 1
-  [ -L "$TEST_PROJECT/.claude/commands/wrap.md" ]
+  [[ "$output" == *"dangling-symlink"*".claude/commands/rig-wrap.md"* ]] || return 1
+  [ -L "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --tracking repo --repair-stale
   [ "$status" -eq 0 ]
-  [ -L "$TEST_PROJECT/.claude/commands/wrap.md" ]
+  [ -L "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
 }

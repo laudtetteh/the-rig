@@ -1,7 +1,7 @@
 # Rig Gaps & Improvement Log
 
 Observations, friction points, bugs, and improvement ideas captured during real use of The Rig.
-Entries are added by the agent — at `/wrap`, task completion, or any time a workflow gap is noticed.
+Entries are added by the agent — at `/rig-wrap`, task completion, or any time a workflow gap is noticed.
 
 This file is committed to the repo so it persists across machines and accumulates over time.
 

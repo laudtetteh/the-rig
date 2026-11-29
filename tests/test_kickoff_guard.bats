@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-KICKOFF="$REPO_ROOT/templates/project/.claude/commands/kickoff.md"
+KICKOFF="$REPO_ROOT/templates/project/.claude/commands/rig-kickoff.md"
 
 setup() {
   TEST_REPO="$BATS_TEST_TMPDIR/project"
@@ -146,7 +146,7 @@ run_probe() {
   [ "$status" -eq 0 ]
   run /usr/bin/grep -q 'continue kickoff' "$KICKOFF"
   [ "$status" -eq 0 ]
-  run /usr/bin/grep -q 'hand off directly to `/task`' "$KICKOFF"
+  run /usr/bin/grep -q 'hand off directly to `/rig-task`' "$KICKOFF"
   [ "$status" -eq 0 ]
 }
 
@@ -271,14 +271,14 @@ path.write_text(text.replace("\nissue-tracking: github\n",
                              "\nissue-tracking: jira\nissue-ref-pattern: '[A-Z]+-[0-9]+'\n", 1))
 PY
   TEST_REPO="$project"
-  KICKOFF="$project/.claude/commands/kickoff.md"
+  KICKOFF="$project/.claude/commands/rig-kickoff.md"
   run_tracker_probe
   [ "$status" -eq 0 ]
   [ "$output" = "tracking=jira creator=user" ]
   run python3 "$project/bin/rig-tracker-config.py" validate-ref "$project/CLAUDE.md" APP-123
   [ "$status" -eq 0 ]
   grep -Fq 'Any other `tracking=` value' "$KICKOFF"
-  grep -Fq 'Any other `tracking=` value' "$project/.agents/skills/kickoff/references/command.md"
+  grep -Fq 'Any other `tracking=` value' "$project/.agents/skills/rig-kickoff/references/command.md"
 }
 
 @test "kickoff: every tracker mode has plan, record, and handoff guidance" {
@@ -373,7 +373,7 @@ PY
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$out" --base-branch main "$KICKOFF"
   [ "$status" -eq 0 ]
-  local skill="$out/kickoff/references/command.md"
+  local skill="$out/rig-kickoff/references/command.md"
   [ -f "$skill" ]
   run /usr/bin/grep -q 'kickoff-tracker-probe-start' "$skill"
   [ "$status" -eq 0 ]
@@ -439,7 +439,7 @@ PY
   [[ "$handoff" == *'If any task file is at `TBD`'* ]] || return 1
   [[ "$handoff" == *'Before `/rig-run`, every task file at `TBD` needs a'* ]] || return 1
   [[ "$handoff" == *'NEW_TASK_WORKFLOW.md` stops on `TBD`'* ]] || return 1
-  [[ "$handoff" == *'run `/task` for it'* ]] || return 1
+  [[ "$handoff" == *'run `/rig-task` for it'* ]] || return 1
   [[ "$handoff" == *'If no task file is at `TBD`'* ]] || return 1
 }
 

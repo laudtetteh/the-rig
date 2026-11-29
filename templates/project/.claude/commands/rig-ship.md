@@ -369,7 +369,7 @@ grep -Ec "Auto-logged by (post-tool|post-commit) hook" "$RIG_DIR/memory/PROGRESS
 ```
 
 If the count is > 0: stop and say:
-> "PROGRESS.md has unexpanded auto-stubs. Run `/wrap` to expand them before shipping."
+> "PROGRESS.md has unexpanded auto-stubs. Run `/rig-wrap` to expand them before shipping."
 Do not continue until the user resolves this.
 
 **Check 2 — Feature doc overlap (advisory, only if feature docs are installed)**
@@ -392,7 +392,7 @@ git fetch origin "$BASE" || exit 1
 Cross-reference against `$DOCS_DIR/features/README.md` — if any changed file's path
 contains a slug listed in the feature doc index, report:
 > "Advisory: changed files overlap with documented feature(s): [list]. Run
-> `/refresh-feature-doc <feature>` after merging to keep docs current."
+> `/rig-refresh-feature-doc <feature>` after merging to keep docs current."
 
 This is advisory only — it does not block the ship flow.
 
@@ -582,7 +582,7 @@ In this order:
 1. **Checkpoint the active task file** with what was built, validation, commit,
    deviations, and PR status. Leave `**Status**: active` and the file under
    `$RIG_DIR/tasks/active/` until the PR merges. Keep `## Approach` as historical
-   intent. `/post-merge` alone writes final Done notes and moves it to done.
+   intent. `/rig-post-merge` alone writes final Done notes and moves it to done.
 2. Update `.rig/memory/PROGRESS.md` with an implementation and PR checkpoint,
    not a completed-task entry.
 3. Do not retire this task's active handoff before merge.
@@ -590,7 +590,7 @@ In this order:
    current shared project header to it, and in the same shell call
    `bin/rig memory write-snapshot --file "$DRAFT" --shared-only --json` with
    `DRAFT` set to that draft's path. Do not append `--retire-task` for the
-   still-active task; `/post-merge` retires the handoff after the done move.
+   still-active task; `/rig-post-merge` retires the handoff after the done move.
    Remove the draft after a successful write. Keep other sessions' active
    handoffs; do not edit `CONTEXT_SNAPSHOT.md` directly.
 5. If anything surprised you, log it in `.rig/memory/ERRORS.md`
@@ -882,7 +882,7 @@ After the last PR in a batch of 2+ related changes opens (or merges), run this c
 - [ ] `README.md` and `docs/how-it-works.md` reflect any new commands or behavior
 - [ ] `CHANGELOG.md` has entries for all PRs in the batch
 - [ ] Inline comments are consistent with what the code actually does
-- [ ] Run `/wrap` to write `CONTEXT_SNAPSHOT.md` before starting the next group
+- [ ] Run `/rig-wrap` to write `CONTEXT_SNAPSHOT.md` before starting the next group
 
 This is not needed after every single commit — it's a batch-level checkpoint.
 See `SHIP_WORKFLOW.md` Post-batch audit for full details.
@@ -897,6 +897,6 @@ See `SHIP_WORKFLOW.md` Post-batch audit for full details.
 - The optional-card commit pause (Step 5) is non-negotiable regardless of autonomy level.
 - The branch check (Step 3.5) is also a gate — never commit directly to main.
 - If the task has multiple commits, summarise all changes in the PR body.
-- The task file remains in `$RIG_DIR/tasks/active/` until `/post-merge` moves it
+- The task file remains in `$RIG_DIR/tasks/active/` until `/rig-post-merge` moves it
   to done after a successful merge.
 - The PR body (Step 9) must reflect what was actually built — not the original plan.

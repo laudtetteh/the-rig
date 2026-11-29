@@ -13,7 +13,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 
 ```
 base-branch: main          # integration branch all PRs target
-housekeeping: direct-push  # direct-push | pr-required (how /post-merge commits)
+housekeeping: direct-push  # direct-push | pr-required (how /rig-post-merge commits)
 issue-tracking: github     # github | none | any tracker name
 # issue-ref-pattern: '[A-Z]+-[0-9]+'  # optional full-reference ERE for other trackers
 # issue-ref-example: APP-123          # optional example shown in instructions
@@ -67,7 +67,7 @@ For deeper customization of individual components, see the sections below.
 | `.rig/rules/coding-standards.md` | All of it — fill in your stack's conventions | Structure (sections by runtime) |
 | `.rig/rules/security.md` | Project-specific additions section | Non-negotiables (top of file) |
 | `.claude/hooks/pre-tool.sh` | `BLOCKED_PATHS` array | Shared enforcement logic and provider payload normalization |
-| `.claude/commands/task.md` | Autonomy/check-in/risk default levels | Canonical workflow structure mirrored into the generated Codex `$task` skill |
+| `.claude/commands/rig-task.md` | Autonomy/check-in/risk default levels | Canonical workflow structure mirrored into the generated Codex `$rig-task` skill |
 | `.husky/filter-commit-message-inplace.sh` | Add patterns for other AI tools | Existing patterns |
 | `.gitleaks.toml` | Allowlist entries | `useDefault = true` |
 | Processes | Scope and step details | Core sequence and gate logic |
@@ -133,7 +133,7 @@ including fetch, ancestry and PR-target examples in:
 - `.rig/processes/POST_MERGE_WORKFLOW.md`
 - `.rig/processes/SHIP_WORKFLOW.md`
 - `.claude/commands/rig-ship.md`
-- `.claude/commands/post-merge.md`
+- `.claude/commands/rig-post-merge.md`
 
 To auto-detect, the installer reads `git symbolic-ref refs/remotes/origin/HEAD`
 and offers it as the default.
@@ -142,7 +142,7 @@ and offers it as the default.
 
 ## Configuring the housekeeping commit convention
 
-By default, `/post-merge` commits memory updates directly to the base branch — no branch,
+By default, `/rig-post-merge` commits memory updates directly to the base branch — no branch,
 no PR. For repos that require a PR for every change, set `pr-required` in the
 project `CLAUDE.md`:
 
@@ -157,15 +157,15 @@ housekeeping: pr-required
 | `direct-push` | Commits and pushes directly to the base branch. Default. |
 | `pr-required` | Creates `chore/post-merge-[N]` branch and opens a small PR. |
 
-Change this once per project and `/post-merge` respects it every time.
+Change this once per project and `/rig-post-merge` respects it every time.
 
 ---
 
 ## Adjusting the intake wizard defaults
 
-`/task` defaults to **Medium autonomy / Normal check-ins / Balanced risk**. If your
+`/rig-task` defaults to **Medium autonomy / Normal check-ins / Balanced risk**. If your
 workflow consistently runs at a different spice level, update the defaults in
-`templates/project/.claude/commands/task.md`:
+`templates/project/.claude/commands/rig-task.md`:
 
 ```markdown
 Default: **3 — High (Autonomous)**
@@ -338,7 +338,7 @@ Choose a distinct `--rig-dir` for another checkout with the same project name.
 ## Scaling to a team
 
 > **Concurrent-session boundary:** Implementation sessions should use isolated
-> worktrees and distinct task/status files. `/wrap` and `/post-merge` coordinate
+> worktrees and distinct task/status files. `/rig-wrap` and `/rig-post-merge` coordinate
 > through `rig memory workflow-lock`; the snapshot writer serializes writes under
 > `.snapshot-write.lock` and records `.snapshot-write-in-progress` during a write.
 > Session naming also fails closed for write-capable workflows when the current
@@ -735,7 +735,7 @@ runs these current postflight checks:
 | `codex_session_runtime` | A live Codex thread is bound to an active Rig session record | Codex runtime is not detected, or present target metadata is invalid |
 | `issue_tracking` | `CLAUDE.md` has at most one valid `issue-tracking:` value and a valid optional reference pattern | Never; invalid or duplicate tracker configuration is a failure |
 | `github_auth` | GitHub authentication is available when `issue-tracking: github` | A non-GitHub or invalid tracker is configured |
-| `tracker_command_guidance` | `/task` and `/rig-ship` guidance covers the configured tracker (falls back to a preserved customized `ship.md` when it is the only ship guidance) | Tracker configuration is invalid, or either command source is absent |
+| `tracker_command_guidance` | `/rig-task` and `/rig-ship` guidance covers the configured tracker (falls back to a preserved customized `ship.md` when it is the only ship guidance) | Tracker configuration is invalid, or either command source is absent |
 | `retired_command_names` | No Rig-installed Claude command or skill still uses a name renamed in #714 (`status`, `code-review`, `debug`, `run`, `ship`), which would replace or be refused by a Claude Code built-in | Never skipped. User-owned Claude files and stale Codex skills with those names are reported as advisory, not failures |
 | `recent_commit_references` | Recent authored commits follow the configured tracker reference convention; multi-parent merge commits are excluded | Tracker configuration is invalid or `none`, or there are no authored commits to inspect |
 | `recent_pr_references` | Recent GitHub PRs contain issue references or close keywords | Invalid or non-GitHub tracker, non-GitHub remote, or unavailable GitHub auth |
