@@ -9,8 +9,8 @@ gated — survey before touching anything, confirm before committing.
 > **Global-first bootstrap:** when a global Rig command is available, prefer it.
 > A project-installed `/rig-upgrade` can be older than the incoming release it is
 > about to install. Before running project-layer upgrade steps, refresh the
-> preferred installer checkout (`~/tools/the-rig`, or `$RIG_INSTALLER_SRC` when
-> set), then read and follow the command at
+> configured installer checkout (set `RIG_INSTALLER_SRC` when it is outside the
+> current repository), then read and follow the command at
 > `$INSTALLER_SRC/templates/project/.claude/commands/rig-upgrade.md`. Treat this
 > project file as a shim once the refreshed installer-source command is loaded.
 
@@ -96,23 +96,30 @@ GLOBAL_LAYER_TS=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$GLOBAL_MANIFEST" 2>/dev/nu
   || stat -c "%y" "$GLOBAL_MANIFEST" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
   || echo "unknown")
 
-# Preferred installer checkout version. This is the source used for future
-# upgrades, not proof of what the global layer has already installed.
-if [[ -n "${RIG_INSTALLER_SRC:-}" && -f "$RIG_INSTALLER_SRC/install.sh" ]]; then
-  INSTALLER_CHECKOUT="$RIG_INSTALLER_SRC"
-else
-  INSTALLER_CHECKOUT=~/tools/the-rig
+# Configured installer checkout version. This supplies future upgrades; it
+# does not prove which version is already installed globally.
+INSTALLER_CHECKOUT="${RIG_INSTALLER_SRC:-}"
+if [[ -z "$INSTALLER_CHECKOUT" && -n "$REPO" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+  INSTALLER_CHECKOUT="$REPO"
 fi
-INSTALLER_VERSION=$(cat "$INSTALLER_CHECKOUT/VERSION" 2>/dev/null || echo "not found")
-INSTALLER_TS=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$INSTALLER_CHECKOUT/VERSION" 2>/dev/null \
-  || stat -c "%y" "$INSTALLER_CHECKOUT/VERSION" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
-  || echo "unknown")
-INSTALLER_BRANCH=$(git -C "$INSTALLER_CHECKOUT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
-if git -C "$INSTALLER_CHECKOUT" diff --quiet --ignore-submodules -- 2>/dev/null \
-  && git -C "$INSTALLER_CHECKOUT" diff --cached --quiet --ignore-submodules -- 2>/dev/null; then
-  INSTALLER_DIRTY="clean"
+if [[ -n "$INSTALLER_CHECKOUT" && -f "$INSTALLER_CHECKOUT/install.sh" ]]; then
+  INSTALLER_VERSION=$(cat "$INSTALLER_CHECKOUT/VERSION" 2>/dev/null || echo "unknown")
+  INSTALLER_TS=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$INSTALLER_CHECKOUT/VERSION" 2>/dev/null \
+    || stat -c "%y" "$INSTALLER_CHECKOUT/VERSION" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
+    || echo "unknown")
+  INSTALLER_BRANCH=$(git -C "$INSTALLER_CHECKOUT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
+  if git -C "$INSTALLER_CHECKOUT" diff --quiet --ignore-submodules -- 2>/dev/null \
+    && git -C "$INSTALLER_CHECKOUT" diff --cached --quiet --ignore-submodules -- 2>/dev/null; then
+    INSTALLER_DIRTY="clean"
+  else
+    INSTALLER_DIRTY="dirty"
+  fi
 else
-  INSTALLER_DIRTY="dirty"
+  INSTALLER_CHECKOUT="not configured"
+  INSTALLER_VERSION="not configured"
+  INSTALLER_TS="unknown"
+  INSTALLER_BRANCH="unknown"
+  INSTALLER_DIRTY="unknown"
 fi
 
 # Latest GitHub release (requires gh CLI; graceful fallback if unavailable)
@@ -169,7 +176,7 @@ Output:
 > ─────────────────────────────────────────
 > Project ($RIG_DIR/VERSION):         1.16.0   (last modified: 2026-05-18 11:41)
 > Global installed layer:         1.16.0   (manifest: 2026-05-18 10:50)
-> Preferred installer checkout:   1.16.0   (~/tools/the-rig, branch: main, state: clean, last modified: 2026-05-18 10:52)
+> Preferred installer checkout:   $INSTALLER_VERSION ($INSTALLER_CHECKOUT, branch: $INSTALLER_BRANCH, state: $INSTALLER_DIRTY, last modified: $INSTALLER_TS)
 > Latest GitHub release:          v1.16.0  (published: 2026-05-18)
 > Project agent targets:          claude,codex
 > Global agent targets:           claude
@@ -187,16 +194,15 @@ After printing the version and target lines, apply these checks in order:
    installed-layer versions differ:
    > "⚠️ Project is at `$PROJECT_VERSION` but global installed layer is at `$GLOBAL_LAYER_VERSION`. Run `/rig-upgrade` to sync."
 
-2. If a GitHub version was retrieved and it differs from `$INSTALLER_VERSION`
-   (compare after stripping a leading `v` from `$GITHUB_VERSION`):
-   > "⚠️ Preferred installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`.
-   > Update it with: `git -C ~/tools/the-rig checkout main && git -C ~/tools/the-rig pull --ff-only origin main`
-   > Then re-run `/rig-upgrade --version`."
+2. If an installer checkout is configured and its version differs from `$GITHUB_VERSION`
+   (compare after stripping a leading `v`):
+   > "⚠️ Installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`.
+   > Update the selected checkout, then re-run `/rig-upgrade --version`."
 
 3. If `$PROJECT_VERSION` is not `not in project`, and a GitHub version was
    retrieved and it differs from `$PROJECT_VERSION` (compare after stripping a
    leading `v` from `$GITHUB_VERSION`):
-   > "⚠️ A newer release is available: `$GITHUB_VERSION`. Pull `~/tools/the-rig` and run `/rig-upgrade`."
+   > "⚠️ A newer release is available: `$GITHUB_VERSION`. Set `RIG_INSTALLER_SRC` to the checkout you intend to use, then run `/rig-upgrade`."
 
 4. If `CODEX_THREAD_ID` is set, `$PROJECT_AGENTS` is not `not in project`, and
    `$PROJECT_AGENTS` does not include `codex`:
@@ -282,24 +288,27 @@ echo "Current Rig version: $CURRENT_VERSION"
 Check in order:
 
 ```bash
-# 1. Explicit env var override, set by the global-first bootstrap or caller
-if [[ -n "${RIG_INSTALLER_SRC:-}" && -f "$RIG_INSTALLER_SRC/install.sh" ]]; then
-  INSTALLER_SRC="$RIG_INSTALLER_SRC"
+# Use an explicit installer checkout when configured.
+if [[ -n "${RIG_INSTALLER_SRC:-}" ]]; then
+  if [[ -f "$RIG_INSTALLER_SRC/install.sh" && -d "$RIG_INSTALLER_SRC/templates/project" ]]; then
+    INSTALLER_SRC="$RIG_INSTALLER_SRC"
+  else
+    echo "❌ RIG_INSTALLER_SRC must point to a checkout containing install.sh and templates/project/."
+    # Stop and ask the user to provide a valid path
+  fi
 
-# 2. Standard stable installer location
-elif [[ -f ~/tools/the-rig/install.sh ]]; then
-  INSTALLER_SRC=~/tools/the-rig
-
-# 3. Dev-repo self-install: the repo itself contains install.sh + templates/
-elif [[ -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+# The current repository can be the installer source when it contains its files.
+elif [[ -n "$REPO" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
   INSTALLER_SRC="$REPO"
-  echo "ℹ️  Installer source is this repo itself (dev mode)."
 
 else
   echo "❌ Cannot locate installer source."
-  echo "   Expected: ~/tools/the-rig/install.sh"
-  echo "   Or set: export RIG_INSTALLER_SRC=/path/to/the-rig"
+  echo "   Set RIG_INSTALLER_SRC to a checkout containing install.sh and templates/project/."
   # Stop and ask the user to provide the path
+fi
+
+if [[ -n "${INSTALLER_SRC:-}" ]]; then
+  echo "Installer source: $INSTALLER_SRC"
 fi
 ```
 
@@ -523,7 +532,7 @@ TEMPLATES="$INSTALLER_SRC/templates/project"
 # The base branch every workflow file is rendered with. Resolve it with the
 # installer's own precedence (exactly one CLAUDE.md `base-branch:` line, then
 # origin/HEAD, then main) and pass it explicitly to every install.sh call
-# below, so an upgrade can never substitute a different branch (issue #659).
+# below, so an upgrade can never substitute a different branch.
 # On duplicate lines BASE_BRANCH stays empty: `--base-branch ""` counts as no
 # flag, so install.sh itself stops with its ambiguity error.
 BASE_BRANCH_VALUES=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null |
@@ -548,7 +557,7 @@ before re-running `/rig-upgrade`. Never pick one of the values yourself.
 
 ### 1c-bis — Structured plan via `install.sh --strategy agent-plan`
 
-As of #444 lane 444-A, `install.sh` accepts `--strategy agent-plan`: a
+`install.sh` accepts `--strategy agent-plan`: a
 read-only, non-interactive invocation that runs the exact same artifact
 discovery/classification as `--strategy upgrade`, performs zero writes to the
 target, and emits one JSON document on stdout describing every discovered
@@ -580,7 +589,7 @@ mode Phase 2 ends up using. What Phase 2 does with that preview depends on
 
 - `UPGRADE_MODE=agent` (the recommended, and non-interactive default, mode):
   Phase 2 invokes `install.sh --strategy agent-upgrade` — the real guarded
-  convergence engine, including issue #444 lane 444-C's structure-aware/
+  convergence engine, including the structure-aware/
   three-way merge for customized files with a known format. Phase 2b presents
   the JSON `status`/`conflicts[]` result directly; it does not re-ask the
   user to decide anything the engine already resolved. Phase 3 invokes
@@ -789,7 +798,7 @@ UPGRADE_MODE=""          # "agent" or "classic" — set in Phase 2, 2-mode
 UPGRADED=()              # files applied: classic mode's auto-updates, or agent
                          # mode's update/merge/remove actions
 CONVERGED=()             # agent mode only: customized files merged via
-                         # structure-aware/three-way convergence (issue #444 lane 444-C)
+                         # structure-aware/three-way convergence
 AGENT_CONFLICTS=()       # agent mode only: paths still needing manual review
                          # (classification "customized" or "conflict")
 CUSTOMIZED_ACCEPTED=()   # classic mode only: user-modified files where user chose [a]ccept
@@ -1023,7 +1032,7 @@ For each file the installer reported as `"Customized file detected:"`:
    format install.sh's own "Customized file detected:" output uses — for a
    `$RIG_DIR/`-prefixed path in stealth/external tracking, that file lives under
    the external `$RIG_DIR`, not `$REPO/.rig/` (identical reasoning to Phase 1e
-   above; see issue #494):
+   above; see the path-resolution note):
    ```bash
    tmp=$(mktemp)
    sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g" \
@@ -1298,7 +1307,7 @@ the state the upgrade just produced. `doctor` emits well over twenty named
 checks — do not assume a fixed list. The upgrade-critical ones are
 `manifest_mode_hash`, `stale_manifest_entries`, `codex_skill_parity`, and the
 `upgrade_pattern_*` family (`manifest_provenance`, `stealth_status` and
-`idempotence` appear only in The Rig's own source checkout);
+`idempotence` appear only when their supporting validation tools are present);
 `<repo>/docs/customizing.md` carries the full table.
 Read whatever `checks[]` the JSON actually returns rather than a list
 memorised from this file:
@@ -1313,9 +1322,8 @@ else
 fi
 ```
 
-If `$REPO/bin/rig` does not exist or is not executable (a project upgrading
-from a version older than issue #444 lane 444-H, before this command shipped):
-say "bin/rig doctor is not available in this project yet (pre-444-H install) —
+If `$REPO/bin/rig` does not exist or is not executable, the project may predate
+the `doctor` command. Say "bin/rig doctor is not available in this project yet —
 skipping postflight gates." and continue to Phase 4. Do not treat this as a
 failure.
 
@@ -1370,7 +1378,7 @@ diff ~/.claude/CLAUDE.md "$INSTALLER_SRC/templates/global/CLAUDE.md"
 
 Show the diff to the user. Identify which **sections** changed (look for `## Section Name`
 headings in the diff). Do NOT overwrite the file wholesale — that would destroy:
-- The real `PROFILE_PATH` or `PROFILE` import path
+- Existing native import directives and personal customizations
 - Any personal hard rules or stack defaults the user has added
 - Any project-specific global customizations
 
@@ -1499,7 +1507,7 @@ project test reminder, project doctor warning, project Codex mirror check, or
 commit strategy recommendation.
 
 If this project has Bats tests, remind the user:
-> "From the project repository root, run `bats tests/` to verify the installer is still working correctly."
+> "Run the focused tests documented by this project for any changed or repaired behavior."
 
 If `DOCTOR_FAILURES` is non-empty, repeat the warning before moving on:
 > "⚠️ `bin/rig doctor` reported gate failures above — resolve them before
@@ -1767,8 +1775,8 @@ Then say:
 
 | Symptom | Fix |
 |---|---|
-| Installer not found | Set `RIG_INSTALLER_SRC` or check `~/tools/the-rig/` |
-| Installer on wrong branch | `git -C "$INSTALLER_SRC" checkout main && git -C "$INSTALLER_SRC" pull --ff-only origin main` (`$INSTALLER_SRC` is `~/tools/the-rig` unless `RIG_INSTALLER_SRC` is set) |
+| Installer not found | Set `RIG_INSTALLER_SRC` to a checkout containing `install.sh` and `templates/project/`, or run from that checkout |
+| Installer on wrong branch | Review the selected branch and switch to the intended stable branch before updating it. |
 | `settings.json` still has duplicates after upgrade | Run Phase 3b manually; edit file directly |
 | `$RIG_DIR/VERSION` shows old version | Run Phase 3a fix block manually |
 | A Rig-owned file wasn't updated (no prompt either) | Copy from template manually: `cp $TEMPLATES/$rel $REPO/$rel` — or, for a Rig-state logical `$rel` under stealth/external tracking, strip its logical prefix with `rig_prefix=.rig; cp "$TEMPLATES/$rel" "$RIG_DIR/${rel#"$rig_prefix"/}"` |
@@ -1776,7 +1784,7 @@ Then say:
 | `git add` in hook fails with `index.lock` | Use `git update-index --add <file>` inside hooks instead of `git add` |
 | `agent-upgrade` exits `3` (`status: "refused"`) | Not a failure — every safe action was still applied. Resolve each `conflicts[]` entry using its own `repair_guidance`, then re-run `/rig-upgrade` |
 | `bin/rig doctor` reports a gate failure after upgrade | Review the failing gate's `detail` string (Phase 3d); it names the exact mismatch (e.g. hash drift, stale manifest entry) |
-| `bin/rig doctor` not found | The project was installed before issue #444 lane 444-H shipped `bin/rig` — Phase 3d skips cleanly; re-run `/rig-upgrade` after this upgrade completes to pick it up |
+| `bin/rig doctor` not found | The project predates the `doctor` command — Phase 3d skips cleanly; re-run `/rig-upgrade` after this upgrade completes to install it |
 | The upgrade landed but you want it undone | `bin/rig upgrade rollback --last --dry-run`, review the plan, then re-run with `--confirm <rollback-id>`. Restores only what this upgrade changed |
 | Rollback refuses a file as "edited since the upgrade" | Working as intended — something changed it after the upgrade and rollback will not discard that. Resolve or revert the file yourself, then re-run |
 | Rollback says "no upgrade reports found" | The project predates durable reports, or nothing was mutated. Use `.rig-backup/` manually |

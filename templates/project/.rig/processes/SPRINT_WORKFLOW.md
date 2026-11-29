@@ -104,7 +104,7 @@ implicit "same sprint" assumptions as the batch identity.
 
 Before launch, re-audit actual scopes and dependencies. Drift that changes
 ownership/order creates a superseding plan revision and requires approval.
-Launch only from an exact #409 root session; subagents and side conversations
+Launch only from the exact root session; subagents and side conversations
 cannot approve, launch, or close. Do not introduce another resolver.
 
 Delegate each approved item to its unchanged task card and `/rig-run` lifecycle.
@@ -116,9 +116,9 @@ let the harness manage continuation unless the coordinator explicitly asks for a
 manual detach. A worker waiting on validation must report the exact command and
 tool/session identifier, must not start duplicate validation while that run is
 active, and must preserve the project rule that focused local tests are normal
-while the full local `bats tests/` suite from the project repository root requires an explicit coordinator
-exception. Prompts to review or validation workers must state that constraint
-verbatim.
+while the project's CI executes the complete suite. Follow the repository's
+documented validation policy. Prompts to review or validation workers must
+state that constraint verbatim.
 
 ## 4. Validate and ship
 

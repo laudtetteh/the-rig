@@ -463,7 +463,7 @@ print(os.path.abspath(cwd or sys.argv[1]) + "\t")
       CURRENT_BRANCH=$(git -C "$COMMIT_REPO" branch --show-current 2>/dev/null) || \
         fail_closed "commit branch could not be verified."
       # Protect main, master, and every base-branch: value CLAUDE.md
-      # configures (issue #659); a configured `develop` base is a base branch.
+      # configures; a configured `develop` base is a base branch.
       CONFIGURED_BASES=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$COMMIT_REPO/CLAUDE.md" 2>/dev/null |
         sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" || true)
       if [[ "$CURRENT_BRANCH" == main || "$CURRENT_BRANCH" == master ]] ||
@@ -541,13 +541,12 @@ print(match.group(1) + (match.group(2) or "/"), end="")
   # These paths are protected unconditionally — even after a /rig-propose approval.
   #
   # APPROVED CHANGE FLOW:
-  #   1. Run /rig-propose — agent writes proposal to /tmp/rig-proposal-[name].md
-  #      and shows the exact before/after diff.
+  #   1. If contributor commands are installed, use rig-propose to prepare a
+  #      proposal and show the exact before/after diff; otherwise ask a
+  #      maintainer to review the requested change.
   #   2. Review and approve the proposal in chat.
-  #   3. The agent cannot apply the change itself (this block stops it).
-  #      Apply it one of two ways:
-  #      (a) Copy the diff from the proposal and paste it manually into the file.
-  #      (b) Open the file in your editor and apply the change.
+  #   3. A human applies the approved change; this block keeps the agent from
+  #      editing its own governance files.
   #
   # This is intentional. The governance system protects itself even during
   # approved changes — the human is always the one who applies them.
@@ -619,12 +618,15 @@ print(match.group(1) + (match.group(2) or "/"), end="")
   if [[ -n "$protected_match" ]]; then
     echo "Blocked: '$PATH_ARG' is a The Rig governance file." >&2
     echo "The agent must not modify its own rules directly." >&2
-    case "${RIG_AGENT:-claude}" in
-      codex) propose_invocation='$rig-propose' ;;
-      claude) propose_invocation='/rig-propose' ;;
-      *) propose_invocation='the rig-propose workflow' ;;
-    esac
-    echo "Use $propose_invocation to stage a change for human review, or edit manually." >&2
+    propose_invocation=""
+    if [[ "${RIG_AGENT:-claude}" == "claude" && -f "$REPO/.claude/commands/rig-propose.md" ]]; then
+      propose_invocation='Use /rig-propose'
+    fi
+    if [[ -n "$propose_invocation" ]]; then
+      echo "$propose_invocation to stage a change for human review; a human must apply it." >&2
+    else
+      echo "Ask a project maintainer to review and apply the governance change." >&2
+    fi
     exit 2
   fi
 

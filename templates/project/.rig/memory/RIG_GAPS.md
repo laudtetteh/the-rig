@@ -9,11 +9,9 @@ This file is committed to the repo so it persists across machines and accumulate
 
 ## How to submit gaps for action
 
-1. Run `/rig-gaps` in this project
-2. Copy the formatted output
-3. Open a Claude Code session in `~/tools/the-rig`
-4. Paste and say: **"Here are gap reports from [project name]. Please analyze, triage, and create issues."**
-5. The Rig agent will review, open issues, and implement fixes
+1. If you installed Rig contributor commands with `--contribute`, run `/rig-gaps` in this project and copy the formatted output. Otherwise, share the observation with your Rig maintainer.
+2. A maintainer can review the report in a checkout of The Rig or its fork.
+3. Ask for triage and a proposed next step; creating issues or implementing changes requires the maintainer's review and approval.
 
 ---
 

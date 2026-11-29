@@ -216,7 +216,7 @@ the user's explicit confirmation.
 |---|---|---|
 | Something is broken or misbehaving | `/rig-debug` | "why is X broken", "this isn't working", "something's wrong with", "I'm getting an error" |
 | Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
-| Frustration with The Rig's own workflow | `/rig-gaps` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
+| Frustration with The Rig's own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-gaps` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
 | Building, fixing, or refactoring (multi-file) | `/rig-task` | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
 | Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
 | Post-merge housekeeping | `/rig-post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |

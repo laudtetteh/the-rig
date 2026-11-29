@@ -20,7 +20,7 @@ Extract these fields. A field is **enabled** only when it appears **uncommented*
 
 ```bash
 # From CLAUDE.md (uncommented form — lines starting with # are disabled):
-# test-command: <command>    — e.g. "cd <repo> && bats tests/" or "pytest" or "npm test"
+# test-command: <command>    — e.g. "cd <repo> && bats tests/test_<scope>.bats" or "pytest" or "npm test"
 # lint-command: <command>    — e.g. "bash -n install.sh" or "npm run lint"
 # base-branch: <branch>      — default: main
 # testing: playwright        — if present and uncommented, enables Playwright step

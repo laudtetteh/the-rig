@@ -85,8 +85,8 @@ Wait for confirmation before executing anything.
 `$RIG_DIR/memory/RIG_GAPS.md` for entries that do not contain `[submitted`. If any
 exist, surface a brief note alongside the queue:
 
-> "📋 **[N] unsubmitted Rig gap(s)** in `$RIG_DIR/memory/RIG_GAPS.md`. Run `/rig-gaps`
-> when you get a chance to compile and submit them to The Rig dev session."
+> "📋 **[N] unsubmitted Rig gap(s)** in `$RIG_DIR/memory/RIG_GAPS.md`. Run `/rig-gaps` when contributor commands were installed with `--contribute`;
+> otherwise share them with a Rig maintainer."
 
 Do not block execution on this — it's a soft reminder only.
 
@@ -231,7 +231,7 @@ If the queue is exhausted, always surface to the user regardless of autonomy lev
 Regardless of autonomy level, all of the following always apply:
 
 - Pre-tool hooks run on every file write. Governance files remain protected.
-- Changes to The Rig's own processes, rules, hooks, or CLAUDE.md require `/rig-propose`.
+- Changes to The Rig's own processes, rules, hooks, or CLAUDE.md require `/rig-propose` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
 - The pre-ship checklist (`/rig-ship`) must pass before any PR is opened.
 - Secrets and credentials are never written to files.
 - Irreversible actions always require explicit confirmation — even at High autonomy.

@@ -72,3 +72,28 @@ setup() {
   run python3 "$LINT" --root "$CASE_DIR"
   [ "$status" -eq 0 ]
 }
+
+@test "template portability lint rejects maintainer checkouts, internal tickets, and stale paths" {
+  mkdir -p "$CASE_DIR/templates/project/.rig/processes"
+  printf 'Installer source: ~/tools/the-rig\nHistorical note: PR #452 was open in lane 444-C\nImport: PROFILE_PATH\nReported only in The Rig\047s own source checkout.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
+  git -C "$CASE_DIR" add templates/project/.rig/processes/example.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *rig_dev_reference* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c rig_dev_reference)" -eq 4 ] || return 1
+}
+
+@test "template portability lint rejects full-suite examples and unqualified opt-in commands" {
+  mkdir -p "$CASE_DIR/templates/project/.rig/processes"
+  printf 'Run `bats tests/` for the full local suite.\nRun `bats tests/*.bats` for the full local suite.\nUse `/rig-gaps` to submit this note.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
+  git -C "$CASE_DIR" add templates/project/.rig/processes/example.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *full_bats_suite* && "$output" == *unconditional_contribute_command* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c full_bats_suite)" -eq 2 ] || return 1
+
+  printf 'If installed with `--contribute`, use `/rig-gaps` to submit this note.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
+  git -C "$CASE_DIR" add templates/project/.rig/processes/example.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ]
+}

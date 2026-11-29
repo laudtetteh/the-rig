@@ -240,6 +240,7 @@ PY
   run_adapter "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *"governance file"* ]] || return 1
+  [[ "$output" == *"Ask a project maintainer to review and apply"* ]] || return 1
 
   patch='*** Begin Patch
 *** Update File: src/../CLAUDE.md

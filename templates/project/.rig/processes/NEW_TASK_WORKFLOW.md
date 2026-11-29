@@ -234,7 +234,7 @@ In this order:
 
 6. Log any Rig workflow gaps or friction points in `$RIG_DIR/memory/RIG_GAPS.md`
    *(Was there anything about The Rig itself that slowed you down, was missing, or felt wrong?
-   Log it here — see `/rig-gaps` for the submission workflow.)*
+   Log it here. If contributor commands were installed with `--contribute`, see `/rig-gaps` for the submission workflow.)*
 
 7. **If the task has a `## Batches` section:** verify all batch rows have a commit
    hash filled in before moving to done. Leave any pending rows blank — do not

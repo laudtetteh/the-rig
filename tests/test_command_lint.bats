@@ -193,16 +193,16 @@ PY
   run grep -F '.rig-global-manifest.json' "$COMMAND_DIR/rig-upgrade.md"
   [ "$status" -ne 0 ]
   grep -Fq 'GLOBAL_LAYER_VERSION' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'INSTALLER_CHECKOUT=~/tools/the-rig' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'INSTALLER_CHECKOUT="${RIG_INSTALLER_SRC:-}"' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'INSTALLER_BRANCH=$(git -C "$INSTALLER_CHECKOUT" rev-parse --abbrev-ref HEAD' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'INSTALLER_DIRTY="clean"' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'INSTALLER_DIRTY="dirty"' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'Global installed layer:' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'Preferred installer checkout:' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'branch: main, state: clean' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq '($INSTALLER_CHECKOUT, branch: $INSTALLER_BRANCH, state: $INSTALLER_DIRTY' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'global installed layer is at `$GLOBAL_LAYER_VERSION`' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'Preferred installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'git -C ~/tools/the-rig pull --ff-only origin main' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'Installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'Update the selected checkout' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 're-run `/rig-upgrade --version`' "$COMMAND_DIR/rig-upgrade.md"
 }
 
@@ -559,7 +559,8 @@ PY
   grep -Fq "exact command and" "$process"
   grep -Fq "tool/session identifier" "$process"
   grep -Fq "must not start duplicate validation" "$process"
-  grep -Fq 'full local `bats tests/` suite from the project repository root requires' "$process"
+  grep -Fq 'focused local tests are normal' "$process"
+  grep -Fq "CI executes the complete suite" "$process"
 }
 
 @test "ship merge guidance verifies GitHub PR state after non-zero merge" {

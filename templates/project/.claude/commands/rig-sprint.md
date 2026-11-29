@@ -46,8 +46,8 @@ For multi-issue PRs, require `/rig-ship` to verify that the PR body closes every
 intended issue. For issues split across multiple PRs, keep earlier PRs from
 auto-closing the issue unless that partial closure is explicitly intended.
 
-When delegating review or validation work, explicitly tell workers not to run a
-local full `bats tests/` suite from the project repository root unless the coordinator grants an exception. Long
-validation commands should run as foreground tool calls; a worker waiting on one
+When delegating review or validation work, follow the project's documented
+validation policy and rely on CI for the complete suite. Long validation
+commands should run as foreground tool calls; a worker waiting on one
 must report the exact command and tool/session identifier and must not start a
 duplicate run while the prior run is active.
