@@ -154,6 +154,9 @@ The installer keeps the project brain in `CLAUDE.md`, which the pinned
 `opencode --standalone run` fixture loaded by default when no `AGENTS.md` took
 precedence. It generates Rig commands and skills under `.opencode/`, preserves
 user-owned OpenCode files, and does not edit `opencode.json` or `opencode.jsonc`.
+If the project already has `AGENTS.md`, preflight and doctor warn that it may
+hide the Rig brain. Inspect that file and explicitly include the Rig instructions
+before relying on them; the installer leaves it untouched.
 `--project-agent both` still means Claude Code plus Codex; `all` selects all
 three providers, and comma-separated selections are supported. OpenCode global
 installation, native session records, lifecycle hooks, provider-side protected-path interception,

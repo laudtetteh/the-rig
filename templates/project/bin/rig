@@ -2008,6 +2008,21 @@ else:
         check("install_targets", False, f"{target_state}: {exc}",
               fix=f"inspect {target_state} (restore valid install-target metadata from a backup or rerun the installer)")
 
+# The pinned OpenCode standalone fixture loads root AGENTS.md ahead of the
+# same-directory CLAUDE.md. The installer does not own a user's AGENTS.md, so
+# a selected project must surface this instruction-visibility risk explicitly.
+if target_metadata_invalid:
+    check("opencode_project_instructions", True, "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_project_instructions", True, "OpenCode project target not enabled", state=SKIPPED)
+elif (root / "AGENTS.md").exists() or (root / "AGENTS.md").is_symlink():
+    check("opencode_project_instructions", True,
+          "project AGENTS.md may hide the Rig CLAUDE.md brain in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain",
+          state=ADVISORY)
+else:
+    check("opencode_project_instructions", True,
+          "no project AGENTS.md precedence conflict in the verified OpenCode v2.4.2 standalone CLI mode")
+
 # Legacy installs can lack target metadata while their manifest still records
 # required Claude settings. Use that evidence before deciding to skip JSON.
 manifest = rig / "memory" / ".rig-manifest"

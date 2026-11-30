@@ -32,6 +32,25 @@ PY
   assert_inventory pass pass
 }
 
+@test "doctor reports AGENTS precedence without changing user instructions" {
+  printf 'user instructions\n' > "$PROJECT/AGENTS.md"
+  run "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+assert checks["opencode_project_instructions"]["state"] == "advisory"
+assert "may hide" in checks["opencode_project_instructions"]["detail"]
+PY
+  [ "$(cat "$PROJECT/AGENTS.md")" = 'user instructions' ]
+  rm "$PROJECT/AGENTS.md"
+  run "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+assert checks["opencode_project_instructions"]["state"] == "pass"
+PY
+}
+
 @test "doctor reports missing Rig-owned OpenCode command without offering automatic repair" {
   rm "$PROJECT/.opencode/commands/rig-task.md"
   run "$PROJECT/bin/rig" doctor --json

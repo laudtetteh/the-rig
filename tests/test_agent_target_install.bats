@@ -29,6 +29,29 @@ teardown() { rm -rf "$TEST_ROOT"; }
   [ ! -e "$TEST_PROJECT/.rig" ]
 }
 
+@test "OpenCode preflight warns without writes when AGENTS may hide the Rig brain" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  printf '#!/usr/bin/env bash\nprintf "codex 1.0.0\\n"\n' > "$fake_bin/codex"
+  chmod +x "$fake_bin/opencode" "$fake_bin/codex"
+  printf 'user instructions\n' > "$TEST_PROJECT/AGENTS.md"
+  for selection in opencode codex,opencode; do
+    run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" \
+      --project-only --project-agent "$selection" --target "$TEST_PROJECT" --preflight --json
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" | jq -e 'any(.warnings[]; .code == "opencode-agents-precedence") and
+      (.degraded_features | index("opencode-project-brain-may-be-hidden")) and
+      (.next_steps[0] | contains("Inspect project AGENTS.md"))' >/dev/null
+    [ "$(cat "$TEST_PROJECT/AGENTS.md")" = 'user instructions' ]
+    [ ! -e "$TEST_PROJECT/.rig" ]
+  done
+  rm "$TEST_PROJECT/AGENTS.md"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" \
+    --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e 'all(.warnings[]; .code != "opencode-agents-precedence")' >/dev/null
+}
+
 @test "OpenCode preflight rejects versions outside the exact runtime candidate pin" {
   fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
   printf '#!/usr/bin/env bash\nprintf "opencode v2.4.20\\n"\n' > "$fake_bin/opencode"

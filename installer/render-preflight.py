@@ -84,10 +84,16 @@ if any(d["id"] == "sha256" and d["status"] != "ok" for d in deps): degraded.appe
 warnings = []
 if any(d["id"] == "project-destination" and d.get("detail") == "unwritable" for d in deps):
     warnings.append({"code":"unwritable-project-destination","message":"Project destination exists but is not writable by this process"})
+if a.project_enabled and "opencode" in agents(a.project_agent) and os.path.lexists(os.path.join(a.project_destination, "AGENTS.md")):
+    warnings.append({"code":"opencode-agents-precedence","message":"Project AGENTS.md takes precedence over same-directory CLAUDE.md in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain before relying on its instructions"})
+    degraded.append("opencode-project-brain-may-be-hidden")
 operation = "upgrade" if a.operation == "upgrade" else "repair" if a.operation == "overwrite" else "install"
+next_steps = [f"Launch {x}" for x in sorted(set(selected))]
+if any(w["code"] == "opencode-agents-precedence" for w in warnings):
+    next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
 "capabilities":{"opencode":{"project_delivery":"runtime-candidate-only" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 project CLI session; TUI, global, and reload behavior remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
-"dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":[f"Launch {x}" for x in sorted(set(selected))],"auto_install_dependencies":False}
+"dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)
