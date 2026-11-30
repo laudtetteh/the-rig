@@ -83,7 +83,7 @@ PY
   ln -s "$FIXTURE_ROOT/outside" "$LINKED/.opencode"
   run bash -c 'cd "$1" && "$2" worktree bootstrap' bash "$LINKED" "$PRIMARY/bin/rig"
   [ "$status" -eq 3 ]
-  [[ "$output" == *'parent '*' is a symlink'* ]]
+  [[ "$output" == *'parent '*' is a symlink'* ]] || return 1
   [ ! -e "$FIXTURE_ROOT/outside/commands/rig-private.md" ]
 
   rm "$LINKED/.opencode"
@@ -91,7 +91,7 @@ PY
   ln -s "$FIXTURE_ROOT/missing-command" "$LINKED/.opencode/commands/rig-private.md"
   run bash -c 'cd "$1" && "$2" worktree bootstrap' bash "$LINKED" "$PRIMARY/bin/rig"
   [ "$status" -eq 3 ]
-  [[ "$output" == *'dangling symlink'* ]]
+  [[ "$output" == *'dangling symlink'* ]] || return 1
   [ ! -e "$FIXTURE_ROOT/missing-command" ]
 
   rm "$LINKED/.opencode/commands/rig-private.md"
