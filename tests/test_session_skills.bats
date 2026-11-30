@@ -144,6 +144,46 @@ PY
   grep -Fq 'Never change a GitHub issue, PR, label, release, or merge without the existing approval gate' "$command"
 }
 
+@test "rig-audit full scope includes OpenCode project delivery across Claude Codex OpenCode" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-audit.md"
+  local gen_codex="$BATS_TEST_TMPDIR/gen-codex"
+  local gen_oc_cmd="$BATS_TEST_TMPDIR/gen-oc-commands"
+  local gen_oc_skill="$BATS_TEST_TMPDIR/gen-oc-skills"
+
+  grep -Fq 'OpenCode project delivery' "$command"
+  grep -Fq 'opencode_capabilities' "$command"
+  grep -Fq 'opencode_project_instructions' "$command"
+  grep -Fq 'opencode_skills' "$command"
+  grep -Fq 'opencode_commands' "$command"
+  grep -Fq 'OpenCode is not selected' "$command"
+  grep -Fq 'no OpenCode lifecycle or protected-path adapter' "$command"
+
+  run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$gen_codex" --base-branch main \
+    --skills-source "$REPO_ROOT/templates/project/.claude/skills" \
+    "$command"
+  [ "$status" -eq 0 ]
+  run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$gen_oc_cmd" --base-branch main "$command"
+  [ "$status" -eq 0 ]
+  run python3 "$REPO_ROOT/installer/generate-opencode-skills.py" \
+    --output "$gen_oc_skill" --base-branch main "$command"
+  [ "$status" -eq 0 ]
+
+  local rendered
+  for rendered in \
+    "$command" \
+    "$gen_codex/rig-audit/references/command.md" \
+    "$gen_oc_cmd/rig-audit.md" \
+    "$gen_oc_skill/rig-audit/SKILL.md"; do
+    [ -f "$rendered" ]
+    grep -Fq 'OpenCode project delivery' "$rendered"
+    grep -Fq 'opencode_capabilities' "$rendered"
+    grep -Fq 'OpenCode is not selected' "$rendered"
+    grep -Fq 'no OpenCode lifecycle or protected-path adapter' "$rendered"
+  done
+}
+
 @test "rig-handoff keeps prompts in chat and requires separate write approval" {
   local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
   grep -Fq 'does not authorize tracker writes, post-merge housekeeping, or session finalization' "$command"
