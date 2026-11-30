@@ -39,8 +39,8 @@ install_opencode() {
   [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.opencode/skills/rig-task/SKILL.md" ]
   [ "$(cat "$TEST_PROJECT/.opencode/skills/user-owned/SKILL.md")" = 'user skill' ]
-  ! git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/rig-task/SKILL.md
-  ! git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/user-owned/SKILL.md
+  if git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/rig-task/SKILL.md; then return 1; fi
+  if git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/user-owned/SKILL.md; then return 1; fi
   grep -Fq '  .opencode/skills/rig-task/SKILL.md' "$TEST_PROJECT/.rig/memory/.rig-manifest"
   jq -e '.entries[".opencode/skills/rig-task/SKILL.md"].provider == "opencode"' \
     "$TEST_PROJECT/.rig/memory/.rig-manifest.json" >/dev/null
@@ -66,7 +66,7 @@ install_opencode() {
   [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.opencode/skills/rig-task/SKILL.md" ]
   git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/rig-task/SKILL.md
-  ! git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/user-owned/SKILL.md
+  if git -C "$TEST_PROJECT" check-ignore -q .opencode/skills/user-owned/SKILL.md; then return 1; fi
 
   run python3 "$REPO_ROOT/installer/audit-stealth.py" "$TEST_PROJECT"
   [ "$status" -eq 0 ]

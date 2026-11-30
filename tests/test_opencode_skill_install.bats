@@ -34,7 +34,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
     [[ "$(manifest_artifact_source .opencode/skills/rig-help/SKILL.md)" == generated-opencode ]] || exit 1
     is_rig_owned .opencode/skills/rig-personal/nested/SKILL.md && exit 1
     is_generated_opencode_skill .opencode/skills/rig-personal/nested/SKILL.md && exit 1
-    [[ "$(manifest_artifact_source .opencode/skills/rig-personal/nested/SKILL.md)" != generated-opencode ]]
+    [[ "$(manifest_artifact_source .opencode/skills/rig-personal/nested/SKILL.md)" != generated-opencode ]] || exit 1
   ' _ "$INSTALLER"
   [ "$status" -eq 0 ]
 }
@@ -53,7 +53,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
   [ ! -e "$TEST_PROJECT/.claude/settings.json" ]
   [ -f "$TEST_RIG_DIR/memory/.rig-manifest" ]
   /usr/bin/grep -q '  .opencode/skills/rig-help/SKILL.md$' "$TEST_RIG_DIR/memory/.rig-manifest"
-  ! /usr/bin/grep -q '  .opencode/skills/rig-task/SKILL.md$' "$TEST_RIG_DIR/memory/.rig-manifest"
+  if /usr/bin/grep -q '  .opencode/skills/rig-task/SKILL.md$' "$TEST_RIG_DIR/memory/.rig-manifest"; then return 1; fi
 
   jq -e '.entries[".opencode/skills/rig-help/SKILL.md"].source == "generated-opencode" and
     .entries[".opencode/skills/rig-help/SKILL.md"].generator == "opencode-mirror" and
