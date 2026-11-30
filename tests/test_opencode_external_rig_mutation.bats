@@ -17,6 +17,42 @@ assert "external/rig/memory/DECISIONS.md" in source
 PY
 }
 
+@test "external mutation timeout reaps the probe's background child" {
+  run python3 - "$FIXTURE" "$BATS_TEST_TMPDIR" <<'PY'
+import importlib.util
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+spec = importlib.util.spec_from_file_location("external_probe", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+root = Path(sys.argv[2])
+pidfile = root / "child.pid"
+script = root / "timeout.sh"
+script.write_text(f'sleep 30 & echo $! > "{pidfile}"; wait\n')
+pid = None
+try:
+    try:
+        module.run_isolated_script(script, os.environ.copy(), timeout=0.3)
+        raise AssertionError("probe unexpectedly completed")
+    except SystemExit as exc:
+        assert "owned process group killed" in str(exc)
+    pid = int(pidfile.read_text())
+    state = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True)
+    assert state.returncode != 0 or state.stdout.strip().startswith("Z"), state.stdout
+finally:
+    if pid is not None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "pinned V2 plugin denies exact external Rig writes and two-target shell call" {
   [ "${RIG_OPENCODE_MUTATION_LIVE:-0}" = "1" ] || skip "set RIG_OPENCODE_MUTATION_LIVE=1 for exact V2.4.2 probe"
   [ -x "${OPENCODE_BIN:-}" ] || skip "OPENCODE_BIN must name exact V2.4.2 binary"

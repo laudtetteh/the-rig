@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -17,6 +18,24 @@ def replace_once(source, old, new):
     if source.count(old) != 1:
         raise SystemExit("plugin fixture changed; review external Rig variant")
     return source.replace(old, new)
+
+
+def run_isolated_script(script, env, timeout=180):
+    """Run the probe and all of its background children in one process group."""
+    process = subprocess.Popen(
+        ["bash", str(script)], env=env, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise SystemExit("external Rig mutation probe timed out; owned process group killed")
+    return process.returncode, stdout, stderr
 
 
 def main():
@@ -61,11 +80,10 @@ def main():
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                "OPENCODE_BIN": str(binary), "EXPECTED_VERSION": "2.4.2",
                "TMPDIR": root}
-        result = subprocess.run(["bash", str(script)], env=env, text=True,
-                                capture_output=True, timeout=180)
-        if result.returncode:
-            raise SystemExit(result.stderr[-1200:] or f"fixture exited {result.returncode}")
-        evidence = json.loads(result.stdout)
+        returncode, stdout, stderr = run_isolated_script(script, env)
+        if returncode:
+            raise SystemExit(stderr[-1200:] or f"fixture exited {returncode}")
+        evidence = json.loads(stdout)
         cases = evidence["cases"]
         external = cases["write_external"]
         shell = cases["shell_multi_target"]
