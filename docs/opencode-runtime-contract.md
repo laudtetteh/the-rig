@@ -14,7 +14,7 @@ Do not infer behavior across the V1/V2 boundary. The official migration guide do
 
 ## Reproduced evidence
 
-Both candidates were exercised on **Darwin 24.4.0 x86_64** with temporary `HOME`, XDG config/data/cache/state roots, and fresh project fixtures. No real provider credentials or normal OpenCode configuration were used. V2 plugin/discovery probes used a loopback mock provider; the session probe intentionally attempted a continuation without credentials and recorded the model-unavailable result.
+Both candidates were exercised on **Darwin 24.4.0 x86_64** with temporary `HOME`, XDG config/data/cache/state roots, and fresh project fixtures. The probes supplied no real provider credentials and isolated per-user OpenCode configuration; they did not audit machine-wide configuration sources. V2 plugin/discovery probes used a loopback mock provider; the session probe intentionally attempted a continuation without credentials and recorded the model-unavailable result.
 
 | Candidate | Mode | Directly observed | Not established |
 |---|---|---|---|
