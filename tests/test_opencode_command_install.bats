@@ -71,3 +71,49 @@ install_opencode() {
   [ "$(cat "$TEST_PROJECT/.opencode/commands/rig-help.md")" = customized ]
   [ "$(cat "$TEST_PROJECT/.opencode/commands/rig-task.md")" = 'user command' ]
 }
+
+@test "OpenCode upgrade retires only unchanged obsolete generated files and can roll them back" {
+  run install_opencode merge
+  [ "$status" -eq 0 ]
+  local old_command="$TEST_PROJECT/.opencode/commands/rig-obsolete.md"
+  local old_skill="$TEST_PROJECT/.opencode/skills/rig-obsolete/SKILL.md"
+  mkdir -p "$(dirname "$old_skill")"
+  cp "$TEST_PROJECT/.opencode/commands/rig-help.md" "$old_command"
+  cp "$TEST_PROJECT/.opencode/skills/rig-help/SKILL.md" "$old_skill"
+  printf 'user command\n' > "$TEST_PROJECT/.opencode/commands/rig-personal.md"
+  python3 - "$TEST_RIG_DIR/memory/.rig-manifest" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+manifest = Path(sys.argv[1])
+metadata = Path(str(manifest) + ".json")
+rows = (
+    (".opencode/commands/rig-help.md", ".opencode/commands/rig-obsolete.md"),
+    (".opencode/skills/rig-help/SKILL.md", ".opencode/skills/rig-obsolete/SKILL.md"),
+)
+doc = json.loads(metadata.read_text())
+with manifest.open("a") as output:
+    for old, new in rows:
+        entry = dict(doc["entries"][old])
+        doc["entries"][new] = entry
+        # Copied files have the same digest as the known generated baseline.
+        output.write(f"{entry['sha256']}  {new}\n")
+metadata.write_text(json.dumps(doc))
+PY
+  printf 'customized skill\n' > "$old_skill"
+
+  run install_opencode upgrade
+  [ "$status" -eq 0 ]
+  [ ! -e "$old_command" ]
+  [ "$(cat "$old_skill")" = 'customized skill' ]
+  [ "$(cat "$TEST_PROJECT/.opencode/commands/rig-personal.md")" = 'user command' ]
+
+  local rollback_id
+  rollback_id="$("$TEST_PROJECT/bin/rig" upgrade rollback --last --dry-run --json | jq -r .rollback_id)"
+  [ -n "$rollback_id" ]
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --confirm "$rollback_id"
+  [ "$status" -eq 0 ]
+  [ -f "$old_command" ]
+  [ "$(cat "$old_skill")" = 'customized skill' ]
+}
