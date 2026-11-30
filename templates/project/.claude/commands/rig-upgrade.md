@@ -408,7 +408,7 @@ If user chooses **[f]**: make the following substitutions in `$CLAUDE_MD`:
    - `memory/DECISIONS.md` → `$RIG_DIR/memory/DECISIONS.md`
    - `tasks/active/` → `$RIG_DIR/tasks/active/`
 2. Replace imports that point into the old Rig rules directory with imports to the corresponding rules under the project's selected Rig tracking location.
-3. Replace the "External $RIG_DIR/ note" block with the hook-enforced context note from the
+3. Replace the "External $RIG_DIR/ note" block with the external-path context note from the
    current template.
 
 Then confirm: "CLAUDE.md paths corrected to relative `$RIG_DIR/` references."
@@ -1711,7 +1711,7 @@ if [[ "$TRACKING" == "repo" ]]; then
 fi
 RIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- "${RIG_MANAGED_PATHSPECS[@]}" \
   ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \
-  | awk 'substr($0, 2, 1) != " "' || true)
+  | awk 'substr($(0), 2, 1) != " "' || true)
 if [[ -n "$RIG_LEFTOVER" ]]; then
   echo "Not staged — other changes under Rig-managed paths (review each; stage only what you intend):"
   printf '%s\n' "$RIG_LEFTOVER"

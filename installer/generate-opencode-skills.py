@@ -14,6 +14,8 @@ import argparse
 import re
 from pathlib import Path
 
+from opencode_workflow_contract import guard_body
+
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 SHELL_BLOCK = re.compile(r"![ \t]*`")
@@ -49,7 +51,7 @@ def generate(output: Path, sources: list[Path], base_branch: str) -> None:
             f"name: {name}\n"
             f"description: Run The Rig {name} workflow for this repository.\n"
             "---\n\n"
-            + body.rstrip("\n")
+            + guard_body(body.rstrip("\n"))
             + "\n"
         )
 

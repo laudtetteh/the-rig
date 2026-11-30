@@ -14,8 +14,8 @@ Pure diagnostic — no writes, no side effects.
   Items that are healthy are shown with ✓.
 
 This command replaces the former `/rig-status`, which shadowed Claude Code's
-built-in `/status` panel (version, model, account, API connectivity). Use the
-built-in `/status` for those.
+built-in `/status` panel (version, model, account, API connectivity). In Claude
+Code, use the built-in `/status` for those.
 
 ## Usage
 
@@ -185,7 +185,11 @@ Output:
 
 ## Section 2 — Hooks
 
-Check each hook file for existence and executable bit. Two categories:
+Check each installed provider's hook files for existence and executable bit.
+For an OpenCode-only target, report that provider lifecycle hooks are unavailable
+in the project delivery tier, skip Claude/Codex provider-hook checks, and
+continue to the Git-hook checks below. Never advise installing Claude hooks as
+an OpenCode fix.
 
 **Claude Code hooks** (in `$REPO/.claude/hooks/`):
 

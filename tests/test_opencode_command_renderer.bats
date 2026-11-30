@@ -14,6 +14,7 @@ teardown() { rm -rf "$CASE_DIR"; }
   [ "$status" -eq 0 ]
   [ -f "$CASE_DIR/out/rig-example.md" ]
   grep -F 'description: Run The Rig rig-example workflow' "$CASE_DIR/out/rig-example.md"
+  grep -F 'OpenCode project delivery boundary (V2.4.2)' "$CASE_DIR/out/rig-example.md"
   grep -F 'Run ${1} against main.' "$CASE_DIR/out/rig-example.md"
 }
 
@@ -32,11 +33,16 @@ teardown() { rm -rf "$CASE_DIR"; }
   [ ! -e "$CASE_DIR/out" ]
 }
 
-@test "OpenCode command renderer preserves awk dollar zero without accepting multi-digit arguments" {
+@test "OpenCode command renderer refuses bare awk dollar zero and preserves safe syntax" {
   printf "awk 'substr(\$0, 2, 1)'\n" > "$CASE_DIR/rig-awk.md"
   run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-awk.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+  printf "awk 'substr(\$(0), 2, 1)'\n" > "$CASE_DIR/rig-awk.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-awk.md"
   [ "$status" -eq 0 ]
-  grep -F 'substr(${0}, 2, 1)' "$CASE_DIR/out/rig-awk.md"
+  grep -F 'substr($(0), 2, 1)' "$CASE_DIR/out/rig-awk.md"
+  [ "$(printf 'a \n' | awk 'substr($(0), 2, 1) != " "')" = '' ]
   printf 'unsafe $10\n' > "$CASE_DIR/rig-many.md"
   run python3 "$RENDERER" --output "$CASE_DIR/many" --base-branch main "$CASE_DIR/rig-many.md"
   [ "$status" -ne 0 ]

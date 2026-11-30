@@ -7,11 +7,13 @@ import argparse
 import re
 from pathlib import Path
 
+from opencode_workflow_contract import guard_body
+
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 SHELL_BLOCK = re.compile(r"![ \t]*`")
 ARG_TEMPLATE = re.compile(r"\{\{\s*args\s*\}\}|\$ARGUMENTS\b", re.IGNORECASE)
-POSITIONAL = re.compile(r"\$([0-9])\b")
+POSITIONAL = re.compile(r"\$([1-9])\b")
 MULTI_DIGIT_POSITIONAL = re.compile(r"\$[0-9]{2,}")
 BARE_POSITIONAL = re.compile(r"\$[0-9]")
 
@@ -36,7 +38,8 @@ def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str
     if ARG_TEMPLATE.search(body) or MULTI_DIGIT_POSITIONAL.search(body):
         raise ValueError(f"OpenCode argument expansion refused in {source}")
     # Preserve Bash positional-argument semantics in examples without exposing
-    # a bare $1 token to a provider template expander.
+    # a bare $1 token to a provider template expander. Bare $0 is refused:
+    # rewriting awk's current-record $0 to ${0} breaks the awk program.
     body = POSITIONAL.sub(lambda match: "${" + match.group(1) + "}", body)
     body = body.replace("[BASE_BRANCH]", base_branch)
     if SHELL_BLOCK.search(body) or ARG_TEMPLATE.search(body) or BARE_POSITIONAL.search(body):
@@ -45,7 +48,7 @@ def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str
         "---\n"
         f"description: Run The Rig {name} workflow for this repository.\n"
         "---\n\n"
-        + body.rstrip() + "\n"
+        + guard_body(body.rstrip()) + "\n"
     )
 
 

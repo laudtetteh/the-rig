@@ -22,6 +22,8 @@ from pathlib import Path
 import sys
 text = Path(sys.argv[1]).read_text()
 assert text.startswith("---\nname: rig-probe\ndescription: Run The Rig rig-probe workflow for this repository.\n---\n\n")
+assert "OpenCode project delivery boundary (V2.4.2)" in text
+assert "stop that step and report the unavailable" in text
 assert "# Command: /rig-probe\n\nUse main for the complete workflow.\n" in text
 assert "[BASE_BRANCH]" not in text
 assert "references/command.md" not in text
