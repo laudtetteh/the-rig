@@ -204,7 +204,14 @@ if [[ "$mock_ready" != "1" ]]; then
   exit 1
 fi
 
-mkdir -p "$project/.opencode/commands/rig" "$project/.opencode/skills/rig-probe"
+mkdir -p "$project/.opencode/commands/rig" "$project/.opencode/skills/rig-probe" \
+  "$project/.agents/skills/rig-compat" "$project/.claude/skills/claude-compat"
+cat > "$project/.opencode/commands/rig-probe.md" <<'EOF'
+---
+description: isolated root-level discovery probe
+---
+Emit V2_ROOT_COMMAND_DISCOVERY_MARKER only.
+EOF
 cat > "$project/.opencode/commands/rig/probe.md" <<'EOF'
 ---
 description: isolated discovery probe
@@ -217,6 +224,20 @@ name: rig-probe
 description: isolated discovery probe
 ---
 Emit V2_SKILL_DISCOVERY_MARKER only.
+EOF
+cat > "$project/.agents/skills/rig-compat/SKILL.md" <<'EOF'
+---
+name: rig-compat
+description: isolated compatibility skill discovery probe
+---
+Emit V2_AGENTS_SKILL_DISCOVERY_MARKER only.
+EOF
+cat > "$project/.claude/skills/claude-compat/SKILL.md" <<'EOF'
+---
+name: claude-compat
+description: isolated compatibility skill discovery probe
+---
+Emit V2_CLAUDE_SKILL_DISCOVERY_MARKER only.
 EOF
 cat > "$project/opencode.jsonc" <<EOF
 {
@@ -235,6 +256,7 @@ cat > "$project/opencode.jsonc" <<EOF
   },
   "permissions": [
     { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "skill", "resource": "*", "effect": "allow" },
     { "action": "edit", "resource": "*", "effect": "deny" },
     { "action": "shell", "resource": "*", "effect": "deny" }
   ]
@@ -322,9 +344,10 @@ command_results = []
 skill_results = []
 counts = []
 for directory in queries:
+    config, config_error = get("/api/config", directory)
     commands, command_error = get("/api/command", directory)
     skills, skill_error = get("/api/skill", directory)
-    command_match = any(item.get("name") == "rig/probe" for item in walk(commands))
+    command_match = any(item.get("name") in {"rig-probe", "rig/probe"} for item in walk(commands))
     skill_match = any(item.get("name") == "rig-probe" for item in walk(skills))
     command_results.append(command_match if command_error is None else None)
     skill_results.append(skill_match if skill_error is None else None)
@@ -332,7 +355,9 @@ for directory in queries:
     skill_items = skills.get("data", []) if isinstance(skills, dict) else skills
     command_items = command_items or []
     skill_items = skill_items or []
-    counts.append({"location": directory, "commands": len(command_items), "skills": len(skill_items), "command_names": [item.get("name") for item in walk(command_items) if item.get("name")], "skill_names": [item.get("name") for item in walk(skill_items) if item.get("name")], "command_error": command_error, "skill_error": skill_error})
+    config_items = config.get("data", []) if isinstance(config, dict) else config
+    config_items = config_items or []
+    counts.append({"location": directory, "config_sources": [item.get("path") for item in walk(config_items) if item.get("path")], "config_error": config_error, "commands": len(command_items), "skills": len(skill_items), "command_names": [item.get("name") for item in walk(command_items) if item.get("name")], "skill_names": [item.get("name") for item in walk(skill_items) if item.get("name")], "command_error": command_error, "skill_error": skill_error})
 def outcome(results):
     if results and all(result is True for result in results):
         return "verified"

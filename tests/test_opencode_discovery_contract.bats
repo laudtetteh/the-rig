@@ -83,5 +83,14 @@ elif version == "2.4.2":
     assert evidence["results"]["root_nested_instructions"] == "inconclusive"
     paths = evidence["results"]["query_counts"]
     assert paths and all("location" in item for item in paths)
+    for item in paths:
+        sources = item["config_sources"]
+        assert any(path.endswith("/opencode.jsonc") for path in sources)
+        assert any(path.endswith("/.opencode") for path in sources)
+        assert "rig-probe" not in item["command_names"]
+        assert "rig/probe" not in item["command_names"]
+        assert "rig-probe" not in item["skill_names"]
+        assert "rig-compat" not in item["skill_names"]
+        assert "claude-compat" not in item["skill_names"]
 PY
 }
