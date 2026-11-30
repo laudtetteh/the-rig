@@ -15,7 +15,7 @@ SH
   chmod +x "$fake"
   run python3 "$FIXTURE" "$fake"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"unsupported OpenCode version"* ]]
+  [[ "$output" == *"unsupported OpenCode version"* ]] || return 1
 }
 
 @test "lifecycle evidence fixture refuses a same-version binary with unknown hash" {
@@ -29,7 +29,7 @@ SH
   chmod +x "$fake"
   run python3 "$FIXTURE" "$fake"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"unsupported OpenCode binary hash"* ]]
+  [[ "$output" == *"unsupported OpenCode binary hash"* ]] || return 1
 }
 
 @test "live pinned lifecycle probe keeps end retry compaction and subagent gated" {
