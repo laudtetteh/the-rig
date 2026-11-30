@@ -8,7 +8,7 @@ setup() {
 @test "OpenCode lifecycle event probe rejects an unpinned executable" {
   run python3 "$FIXTURE" /bin/echo
   [ "$status" -ne 0 ]
-  [[ "$output" == *"differs from pinned V2.4.2 fixture"* ]]
+  [[ "$output" == *"differs from pinned V2.4.2 fixture"* ]] || return 1
 }
 
 @test "pinned V2 lifecycle probe records bounded hook and event evidence" {
