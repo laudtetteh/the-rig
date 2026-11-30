@@ -102,5 +102,6 @@
   "tests/test_session_skills.bats": 5.0,
   "tests/test_opencode_invocation_contract.bats": 5.0,
   "tests/test_opencode_instruction_contract.bats": 5.0,
-  "tests/test_opencode_external_rig_mutation.bats": 5.0
+  "tests/test_opencode_external_rig_mutation.bats": 5.0,
+  "tests/test_opencode_lifecycle_events.bats": 5.0
 }
