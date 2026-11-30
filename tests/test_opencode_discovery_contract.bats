@@ -54,3 +54,34 @@ FAKE
   [[ "$output" == *'"root_nested_instructions":"inconclusive"'* ]] || return 1
   [[ "$output" == *'"support_claim":false'* ]] || return 1
 }
+
+@test "exact candidate runtime discovery matches the reviewed runtime-specific evidence" {
+  [ "${OPENCODE_DISCOVERY_LIVE:-0}" = "1" ] || skip "set OPENCODE_DISCOVERY_LIVE=1 to run the pinned OpenCode binary probe"
+  [ -x "${OPENCODE_BIN:-}" ] || skip "OPENCODE_BIN must name a pinned OpenCode candidate binary"
+  local expected_version="${EXPECTED_VERSION:-}"
+  case "$expected_version" in
+    1.18.10|2.4.2) ;;
+    *) skip "set EXPECTED_VERSION to a reviewed candidate: 1.18.10 or 2.4.2" ;;
+  esac
+  run env OPENCODE_BIN="$OPENCODE_BIN" EXPECTED_VERSION="$expected_version" \
+    OPENCODE_DISCOVERY_ONLY=1 bash "$FIXTURE"
+  [ "$status" -eq 0 ]
+  python3 - "$output" "$expected_version" <<'PY'
+import json
+import sys
+evidence = json.loads(sys.argv[1])
+version = sys.argv[2]
+assert evidence["version"] == version
+assert evidence["results"]["support_claim"] is False
+if version == "1.18.10":
+    assert evidence["results"]["project_command"] == "verified"
+    assert evidence["results"]["project_skill"] == "verified"
+    assert evidence["results"]["root_nested_instructions"] == "inconclusive"
+elif version == "2.4.2":
+    assert evidence["results"]["project_command"] == "inconclusive"
+    assert evidence["results"]["project_skill"] == "inconclusive"
+    assert evidence["results"]["root_nested_instructions"] == "inconclusive"
+    paths = evidence["results"]["query_counts"]
+    assert paths and all("location" in item for item in paths)
+PY
+}

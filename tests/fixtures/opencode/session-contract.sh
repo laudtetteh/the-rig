@@ -66,7 +66,7 @@ for name, value in {
     "XDG_DATA_HOME": str(home / "data"),
     "XDG_CACHE_HOME": str(home / "cache"),
     "XDG_STATE_HOME": str(home / "state"),
-    "OPENCODE_SERVER_PASSWORD": "rig-session-fixture-local-only",
+    "OPENCODE_PASSWORD": "rig-session-fixture-local-only",
 }.items():
     env[name] = value
 with socket.socket() as sock:

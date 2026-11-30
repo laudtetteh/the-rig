@@ -8,20 +8,26 @@
 
 ## Decision
 
-Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate candidate contracts. Neither version is approved as a supported runtime. Current evidence proves only a subset of discovery and configuration behavior. Project delivery, security enforcement, native lifecycle behavior, and global support remain gated.
+Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate candidate contracts. Neither version is approved as a supported runtime. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown. V2 configuration, selected plugin interception, and several native session identity fields are reproduced; project command/skill discovery and instructions remain inconclusive. Project delivery and lifecycle support remain gated.
 
 Do not infer behavior across the V1/V2 boundary. The official migration guide documents distinct configuration and plugin contracts, and the official plugin migration guide warns that V1 plugins do not automatically run on V2. Documentation is a lead for fixture design; it is not runtime evidence for either pinned version.
 
 ## Reproduced evidence
 
-Both candidates were exercised on **Darwin 24.4.0 x86_64** with temporary `HOME`, XDG config/data/cache/state roots, and a fresh project fixture. No model request was made and no real OpenCode configuration was changed.
+Both candidates were exercised on **Darwin 24.4.0 x86_64** with temporary `HOME`, XDG config/data/cache/state roots, and fresh project fixtures. No real provider credentials or normal OpenCode configuration were used. V2 plugin/discovery probes used a loopback mock provider; the session probe intentionally attempted a continuation without credentials and recorded the model-unavailable result.
 
 | Candidate | Mode | Directly observed | Not established |
 |---|---|---|---|
-| V1 `1.18.10` | Default CLI mode only; `--help` has no `--standalone` flag; temporary HOME/XDG roots | Exact version; `debug config` exposes a project command file from `.opencode/command/` as `command.rig-probe`; `debug skill` lists a project skill from `.opencode/skills/rig-probe/SKILL.md`. | Instruction precedence; global precedence; command collisions, invocation, and reload; permission enforcement; shell-block safety; MCP preservation; session identity/events; mutation interception. |
-| V2 `2.4.2` | Background service and `--standalone`; temporary HOME/XDG roots | Exact version; `debug config` discovers project `opencode.jsonc`, parses a trailing comma, and normalizes `permissions`; session list returns `[]` in both modes for fresh fixtures. | Instruction precedence; command/skill discovery and invocation; collisions and reload; permission enforcement; shell-block safety; MCP preservation; authoritative session identity/lineage/events; mutation interception. |
+| V1 `1.18.10` | Default CLI mode; temporary HOME/XDG roots | Exact version; `debug config` exposes `.opencode/command/rig-probe.md` as `command.rig-probe`; `debug skill` lists `.opencode/skills/rig-probe/SKILL.md`. | `AGENTS.md`/`CLAUDE.md` loading and precedence; command invocation/reload/collisions; permissions and shell-block behavior; MCP non-interference; sessions and lifecycle. |
+| V2 `2.4.2` | Background service and `--standalone`; foreground loopback API; temporary HOME/XDG roots | Exact version and binary SHA-256 `7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649`; project JSONC parsing; fresh session lists; plugin `execute.before` hook sees tool and full input and blocks the exact tested calls; session create, child parent metadata, fork boundary, and `session.created` event identity. | Project command/skill discovery (the checked-in probe found none; earlier manual discovery was not reproduced); instruction loading (capture conflicts with prior manual observation); complete mutation-target interception and shell parsing; successful model-backed continuation and actual subagent identity; durable end, replay/order/retry, compaction, and MCP non-interference. |
 
-V2 server-backed checks initially failed inside the sandbox because local server startup could not bind. The same isolated config probe succeeded outside the sandbox after approval. This is an execution-environment limitation, not a negative compatibility result. A pre-existing OpenCode process was left untouched.
+V2 discovery results are intentionally inconclusive: the checked-in fixture queried canonical and lexical project paths and found no fixture command plus only built-in skills. An earlier manual probe reported project discovery but lacked a reproducible harness. The fixture also captured a root model request without either instruction marker, which conflicts with an earlier manual observation. Neither discrepancy is treated as a verified capability.
+
+The V2 plugin probe verified denial for project write, project edit, an external fixture write, one shell command containing two fixture paths, and an incomplete write payload. This proves only those exact calls for V2.4.2. It does not establish complete target extraction, all shell mutation paths, static permission behavior, or protected-path parity. A patch-like tool was not offered in one tested request; that is not a runtime-wide capability result.
+
+The V2 session probe verified native `ses_` creation and GET round-trip, `parentID` on an API-created child, a successful fork from persisted user-message history with a distinct ID and source `sessionID`, and a live `session.created` event. It did not establish a successful provider-backed continuation, actual subagent execution, or a durable end signal. Absence from the active-session list remains idle evidence only.
+
+The V2 discovery fixture launches its own foreground loopback server with isolated HOME/XDG roots and a fixed `OPENCODE_PASSWORD`; `/api/info` must authenticate and report exactly `2.4.2` before discovery results are accepted. The earlier fixture accidentally launched the server outside its isolated environment, so it generated an unrelated password and returned 401. That harness issue is fixed; no pre-existing OpenCode process was changed.
 
 The machine on which these probes ran had the V2 executable locally installed. V1 `1.18.10` was fetched from the official `opencode-ai@1.18.10` npm wrapper and its `opencode-darwin-x64@1.18.10` platform package into `/tmp`; its version was verified before running the isolated fixture. The probe harness under `tests/fixtures/opencode/probe-runtime.sh` checks the exact candidate version, exercises the version-specific config/discovery/session surfaces we observed, and rejects OpenCode paths outside its temporary home.
 
@@ -29,16 +35,16 @@ The machine on which these probes ran had the V2 executable locally installed. V
 
 | Surface | V1 `1.18.10` | V2 `2.4.2` | Delivery decision |
 |---|---|---|---|
-| Project config | JSON config loads; project command definition observed | JSONC project config loads and permission rules normalize | Candidate evidence only; do not merge or own user config |
-| Project commands | File discovery observed | Inconclusive | Capability-gated |
-| Project skills | Project skill discovery observed | Inconclusive | Capability-gated |
-| Instructions (`AGENTS.md`, `CLAUDE.md`) | Inconclusive | Inconclusive | Capability-gated |
-| Global paths and precedence | Untested | Untested | Not established; keep capability-gated until proven |
-| Permission parsing/enforcement | Parsing observed; enforcement untested | Parsing observed; enforcement untested | No security guarantee claimed |
-| Shell blocks and mutation interception | Untested | Untested | No protected-path or commit-policy parity claimed |
+| Project config | Not required by the observed file discovery | JSONC loads and permission rules normalize | Do not merge or own user config |
+| Project commands | Discovery verified; invocation/reload and collision behavior untested | Inconclusive in checked-in fixture; earlier manual observation not reproduced | Capability-gated |
+| Project skills | Discovery verified | Inconclusive in checked-in fixture; earlier manual observation not reproduced | Capability-gated |
+| Instructions (`AGENTS.md`, `CLAUDE.md`) | Inconclusive | Inconclusive, conflicting observations | Capability-gated; required before project delivery |
+| Global paths and precedence | Untested | Untested | Not established; keep capability-gated |
+| Plugin hook registration | Untested | V2 `setup(ctx)` and `execute.before` registered | Candidate evidence only |
+| Mutation interception | Untested | Exact write/edit/shell probe calls denied; full target coverage unproven | No protected-path or commit-policy parity claim |
+| Static permission behavior | Untested | Configuration parsed; enforcement not proven | No static-policy guarantee |
 | MCP/config non-interference | Untested | Untested | User-owned; Rig must not rewrite it |
-| Sessions and lifecycle | Untested | Empty session listing only | No lifecycle adapter or session identity claim |
-| Plugin/event contract | Untested | Untested | Deferred to a separately version-pinned fixture |
+| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; resume/end/compaction unproven | No lifecycle adapter or session support claim |
 
 The machine-readable observations are in [`runtime-evidence.json`](../tests/fixtures/opencode/runtime-evidence.json). Results must remain version- and mode-specific. A capability may move from gated to supported only after an isolated runtime fixture exercises its positive and negative cases.
 
@@ -51,14 +57,23 @@ The machine-readable observations are in [`runtime-evidence.json`](../tests/fixt
 
 ## Reproduction
 
-The isolated harness requires an explicitly selected binary and exact candidate version:
+Each checked-in fixture requires an explicitly selected binary and exact candidate version:
 
 ```bash
 OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2 \
   bash tests/fixtures/opencode/probe-runtime.sh
+
+OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2 \
+  bash tests/fixtures/opencode/session-contract.sh
+
+RIG_OPENCODE_PLUGIN_LIVE=1 OPENCODE_BIN=/path/to/opencode \
+  bats tests/test_opencode_plugin_contract.bats
+
+OPENCODE_DISCOVERY_ONLY=1 OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2 \
+  bash tests/fixtures/opencode/discovery-contract.sh
 ```
 
-The harness intentionally rejects unlisted versions. Add a candidate only with a separate version-specific contract and evidence record. Do not run this probe against the maintainer's normal HOME.
+The harnesses intentionally reject unlisted versions. Add a candidate only with a separate version-specific contract and evidence record. Run probes only with disposable HOME/XDG/project roots; the scripts create those roots themselves and do not use the maintainer's normal OpenCode configuration.
 
 ## Official references consulted
 

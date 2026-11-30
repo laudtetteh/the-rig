@@ -41,8 +41,8 @@ opencode() {
     XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \
     XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
     OPENCODE_PASSWORD="rig-discovery-local-only" \
-    OPENCODE_SERVER_PASSWORD="rig-discovery-local-only" \
-    OPENCODE_SERVER_USERNAME="opencode" OPENCODE_DISABLE_MODELS_FETCH=1 \
+    OPENCODE_SERVER_USERNAME="opencode" \
+    OPENCODE_DISABLE_MODELS_FETCH=1 \
     OPENCODE_AUTOUPDATE=0 OPENAI_API_KEY="rig-fixture-only" \
     OPENAI_BASE_URL="http://127.0.0.1:${mock_port:-0}/v1" \
     "$OPENCODE_BIN" "$@"
@@ -180,6 +180,29 @@ ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 PY
 python3 "$fixture_root/mock-model.py" "$mock_port" "$capture" >"$fixture_root/mock.log" 2>&1 &
 mock_pid=$!
+mock_ready=0
+for _ in $(seq 1 50); do
+  if python3 - "$mock_port" <<'PY' >/dev/null 2>&1
+import socket
+import sys
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=0.2):
+    pass
+PY
+  then
+    mock_ready=1
+    break
+  fi
+  if ! kill -0 "$mock_pid" 2>/dev/null; then
+    cat "$fixture_root/mock.log" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+if [[ "$mock_ready" != "1" ]]; then
+  printf 'Local mock model did not become ready on loopback\n' >&2
+  cat "$fixture_root/mock.log" >&2
+  exit 1
+fi
 
 mkdir -p "$project/.opencode/commands/rig" "$project/.opencode/skills/rig-probe"
 cat > "$project/.opencode/commands/rig/probe.md" <<'EOF'
@@ -221,21 +244,31 @@ EOF
 api_url="http://127.0.0.1:$api_port"
 (
   cd "$project"
-  opencode serve --hostname 127.0.0.1 --port "$api_port" --log-level error
+  exec env -i PATH="${PATH:-/usr/bin:/bin}" HOME="$home" TMPDIR="$fixture_root/tmp" \
+    XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \
+    XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
+    OPENCODE_PASSWORD="rig-discovery-local-only" \
+    OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_AUTOUPDATE=0 \
+    "$OPENCODE_BIN" serve --hostname 127.0.0.1 --port "$api_port" --log-level error
 ) >"$fixture_root/opencode-api.log" 2>&1 &
 api_pid=$!
-for attempt in $(seq 1 50); do
-if python3 - "$api_url/global/health" <<'PY' >/dev/null 2>&1
+api_ready=0
+for _ in $(seq 1 50); do
+if python3 - "$api_url/api/info" <<'PY' >/dev/null 2>&1
 import base64
+import json
 import sys
 import urllib.request
 request = urllib.request.Request(sys.argv[1])
 token = base64.b64encode(b"opencode:rig-discovery-local-only").decode()
 request.add_header("Authorization", "Basic " + token)
 with urllib.request.urlopen(request, timeout=1) as response:
-    response.read()
+    info = json.loads(response.read())
+    if info.get("version") != "2.4.2":
+        raise SystemExit(1)
 PY
   then
+    api_ready=1
     break
   fi
   if ! kill -0 "$api_pid" 2>/dev/null; then
@@ -244,6 +277,11 @@ PY
   fi
   sleep 0.2
 done
+if [[ "$api_ready" != "1" ]]; then
+  printf 'Isolated OpenCode API did not authenticate and report version 2.4.2\n' >&2
+  cat "$fixture_root/opencode-api.log" >&2
+  exit 1
+fi
 
 python3 - "$api_url" "$project" "$project_alias" "$fixture_root/discovery-api.json" <<'PY'
 import json
@@ -251,15 +289,22 @@ import sys
 import urllib.parse
 import urllib.request
 import base64
+import urllib.error
 
 base, project, project_alias, output_path = sys.argv[1:]
-def get(path, directory):
-    query = urllib.parse.urlencode({"location[directory]": directory})
-    request = urllib.request.Request(base + path + "?" + query)
+def get(path, directory=None):
+    query = urllib.parse.urlencode({"location[directory]": directory}) if directory else ""
+    request = urllib.request.Request(base + path + ("?" + query if query else ""))
     token = base64.b64encode(b"opencode:rig-discovery-local-only").decode()
     request.add_header("Authorization", "Basic " + token)
-    with urllib.request.urlopen(request, timeout=5) as response:
-        return json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.loads(response.read()), None
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace").strip().replace("\n", " ")[:240]
+        return None, f"HTTP {exc.code}" + (f": {detail}" if detail else "")
+    except Exception as exc:
+        return None, type(exc).__name__
 def walk(value):
     if isinstance(value, dict):
         yield value
@@ -269,23 +314,36 @@ def walk(value):
         for child in value:
             yield from walk(child)
 
+api_info, info_error = get("/api/info")
 queries = [project]
 if project_alias != project:
     queries.append(project_alias)
-command_ok = False
-skill_ok = False
+command_results = []
+skill_results = []
 counts = []
 for directory in queries:
-    commands, skills = get("/api/command", directory), get("/api/skill", directory)
+    commands, command_error = get("/api/command", directory)
+    skills, skill_error = get("/api/skill", directory)
     command_match = any(item.get("name") == "rig/probe" for item in walk(commands))
     skill_match = any(item.get("name") == "rig-probe" for item in walk(skills))
-    command_ok = command_ok or command_match
-    skill_ok = skill_ok or skill_match
+    command_results.append(command_match if command_error is None else None)
+    skill_results.append(skill_match if skill_error is None else None)
     command_items = commands.get("data", []) if isinstance(commands, dict) else commands
     skill_items = skills.get("data", []) if isinstance(skills, dict) else skills
-    counts.append({"location": directory, "commands": len(command_items), "skills": len(skill_items), "command_names": [item.get("name") for item in walk(command_items) if item.get("name")], "skill_names": [item.get("name") for item in walk(skill_items) if item.get("name")]})
+    command_items = command_items or []
+    skill_items = skill_items or []
+    counts.append({"location": directory, "commands": len(command_items), "skills": len(skill_items), "command_names": [item.get("name") for item in walk(command_items) if item.get("name")], "skill_names": [item.get("name") for item in walk(skill_items) if item.get("name")], "command_error": command_error, "skill_error": skill_error})
+def outcome(results):
+    if results and all(result is True for result in results):
+        return "verified"
+    known = [result for result in results if result is not None]
+    if known and len(known) == len(results) and len(set(known)) > 1:
+        return "conflicted"
+    if known and len(known) == len(results) and not any(known):
+        return "inconclusive"
+    return "inconclusive"
 with open(output_path, "w", encoding="utf-8") as output:
-    json.dump({"command": "verified" if command_ok else "inconclusive", "skill": "verified" if skill_ok else "inconclusive", "query_counts": counts}, output)
+    json.dump({"command": outcome(command_results), "skill": outcome(skill_results), "api_info_version": (api_info or {}).get("version"), "api_info_error": info_error, "query_counts": counts}, output)
 PY
 
 if [[ "${OPENCODE_DISCOVERY_ONLY:-0}" == "1" ]]; then
@@ -295,7 +353,7 @@ import platform
 import sys
 with open(sys.argv[1], encoding="utf-8") as source:
     discovered = json.load(source)
-print(json.dumps({"version": sys.argv[2], "version_output": sys.argv[3], "platform": platform.platform(), "mode": "background-service-api", "results": {"project_command": discovered["command"], "project_skill": discovered["skill"], "query_counts": discovered["query_counts"], "root_nested_instructions": "inconclusive", "support_claim": False}}, separators=(",", ":")))
+print(json.dumps({"version": sys.argv[2], "version_output": sys.argv[3], "platform": platform.platform(), "mode": "background-service-api", "results": {"project_command": discovered["command"], "project_skill": discovered["skill"], "api_info_version": discovered["api_info_version"], "api_info_error": discovered["api_info_error"], "query_counts": discovered["query_counts"], "root_nested_instructions": "inconclusive", "support_claim": False}}, separators=(",", ":")))
 PY
   exit 0
 fi
@@ -317,7 +375,6 @@ env = {
     "XDG_CACHE_HOME": home + "/cache",
     "XDG_STATE_HOME": home + "/state",
     "OPENCODE_PASSWORD": "rig-discovery-local-only",
-    "OPENCODE_SERVER_PASSWORD": "rig-discovery-local-only",
     "OPENCODE_SERVER_USERNAME": "opencode",
     "OPENCODE_DISABLE_MODELS_FETCH": "1",
     "OPENCODE_AUTOUPDATE": "0",
