@@ -89,7 +89,9 @@ elif version == "2.4.2":
         assert any(path.endswith("/.opencode") for path in sources)
         assert "rig-probe" not in item["command_names"]
         assert "rig/probe" not in item["command_names"]
+        assert "legacy-probe" not in item["command_names"]
         assert "rig-probe" not in item["skill_names"]
+        assert "legacy-probe" not in item["skill_names"]
         assert "rig-compat" not in item["skill_names"]
         assert "claude-compat" not in item["skill_names"]
 PY

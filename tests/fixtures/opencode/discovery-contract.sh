@@ -204,7 +204,8 @@ if [[ "$mock_ready" != "1" ]]; then
   exit 1
 fi
 
-mkdir -p "$project/.opencode/commands/rig" "$project/.opencode/skills/rig-probe" \
+mkdir -p "$project/.opencode/commands/rig" "$project/.opencode/command" \
+  "$project/.opencode/skills/rig-probe" "$project/.opencode/skill/legacy-probe" \
   "$project/.agents/skills/rig-compat" "$project/.claude/skills/claude-compat"
 cat > "$project/.opencode/commands/rig-probe.md" <<'EOF'
 ---
@@ -218,12 +219,25 @@ description: isolated discovery probe
 ---
 Emit V2_COMMAND_DISCOVERY_MARKER only.
 EOF
+cat > "$project/.opencode/command/legacy-probe.md" <<'EOF'
+---
+description: isolated legacy singular command discovery probe
+---
+Emit V2_LEGACY_COMMAND_DISCOVERY_MARKER only.
+EOF
 cat > "$project/.opencode/skills/rig-probe/SKILL.md" <<'EOF'
 ---
 name: rig-probe
 description: isolated discovery probe
 ---
 Emit V2_SKILL_DISCOVERY_MARKER only.
+EOF
+cat > "$project/.opencode/skill/legacy-probe/SKILL.md" <<'EOF'
+---
+name: legacy-probe
+description: isolated legacy singular skill discovery probe
+---
+Emit V2_LEGACY_SKILL_DISCOVERY_MARKER only.
 EOF
 cat > "$project/.agents/skills/rig-compat/SKILL.md" <<'EOF'
 ---
