@@ -4,7 +4,8 @@ set -euo pipefail
 readonly RIG_EXIT_USAGE=64
 readonly RIG_EXIT_UNAVAILABLE=69
 # Keep bootstrap and doctor's completeness check on the same source paths.
-# The bin/ launchers are added from the installed manifest at runtime.
+# The bin/ launchers and exact OpenCode artifacts are added from the installed
+# manifest at runtime. Never bootstrap the whole user-owned .opencode tree.
 readonly RIG_WORKTREE_BOOTSTRAP_PATHS=".rigpath CLAUDE.md PROJECT_BRIEF.md .gitleaks.toml \
   bin/rig .claude .agents .codex \
   .mcp.json .playwright-mcp .github docs/INDEX.md docs/features/README.md"
@@ -89,6 +90,15 @@ if manifest.is_file():
             if (re.fullmatch(r"bin/[A-Za-z0-9._-]+", rel)
                     and (primary / rel).is_file()
                     and not (primary / rel).is_symlink()):
+                paths.append(rel)
+            # The hash record proves that the installer owned this exact path.
+            # Keep the allowlist narrow so user config, plugins, and extra
+            # commands or skills inside .opencode are never copied.
+            owned = re.fullmatch(r"[0-9a-fA-F]{64}  (.+)", line)
+            if owned and re.fullmatch(
+                r"\.opencode/(?:skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md|"
+                r"commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md)", rel
+            ) and (primary / rel).is_file() and not (primary / rel).is_symlink():
                 paths.append(rel)
 print(" ".join(dict.fromkeys(paths)))
 PY
