@@ -480,13 +480,31 @@ for request_marker, expected_counts in expected.items():
         None,
     )
     if messages is None:
-        results[request_marker] = {"status": "inconclusive", "reason": reasons[request_marker] or "mock model did not receive request"}
+        results[request_marker] = {
+            "status": "inconclusive",
+            "prompt_capture_control": "not_observed",
+            "reason": reasons[request_marker] or "mock model did not receive request",
+        }
         continue
     actual = {marker: sum(text.count(marker) for text in text_values(messages)) for marker in expected_counts}
     if actual != expected_counts:
-        results[request_marker] = {"status": "inconclusive", "reason": "captured result conflicts with the earlier manual V2 observation; no stable precedence claim", "expected_marker_counts": expected_counts, "observed_marker_counts": actual}
+        results[request_marker] = {
+            "status": "conflicted_with_prior_manual_observation",
+            "prompt_capture_control": "verified_user_request_marker_received",
+            "reason": reasons[request_marker] or "captured prompt contains the user request marker but not the fixture instruction markers",
+            "expected_marker_counts": expected_counts,
+            "observed_marker_counts": actual,
+        }
     else:
-        results[request_marker] = {"status": "verified", "marker_counts": actual}
+        results[request_marker] = {
+            "status": "verified",
+            "prompt_capture_control": "verified_user_request_marker_received",
+            "marker_counts": actual,
+        }
+capture_control = "verified" if all(
+    item["prompt_capture_control"] == "verified_user_request_marker_received"
+    for item in results.values()
+) else "inconclusive"
 instruction_status = "verified" if all(item["status"] == "verified" for item in results.values()) else "inconclusive"
 with open(sys.argv[1].rsplit("/", 1)[0] + "/discovery-api.json", encoding="utf-8") as source:
     discovery = json.load(source)
@@ -500,7 +518,11 @@ print(json.dumps({
         "project_command": discovery["command"],
         "project_skill": discovery["skill"],
         "query_counts": discovery["query_counts"],
-        "root_nested_instructions": {"status": instruction_status, "requests": results},
+        "root_nested_instructions": {
+            "status": instruction_status,
+            "prompt_capture_control": capture_control,
+            "requests": results,
+        },
         "global_precedence": "inconclusive",
         "support_claim": False
     }

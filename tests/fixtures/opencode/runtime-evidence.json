@@ -46,6 +46,7 @@
         "The command and skill list endpoints returned only built-ins despite the project definitions, so they do not establish registration for this version.",
         "The session command API invoked flat and nested Markdown commands and a JSONC command; template markers and arguments persisted, while an unknown command returned 404 and added no prompt.",
         "The experimental session skill API loaded and persisted skill body markers from .opencode/skills, .agents/skills, and .claude/skills.",
+        "In the isolated --standalone run probe, the local mock captured both root and nested user-request markers, proving the request capture path worked; the same captured messages contained none of the root/nested AGENTS.md or CLAUDE.md markers, conflicting with an earlier manual observation.",
         "A V2 project plugin using default export id plus setup(ctx) registered execute.before and received tool name, IDs, and full input for project write, edit, external write, shell, and incomplete write calls.",
         "Throwing from execute.before prevented those exact tool calls and left fixture targets unchanged; the shell event exposed raw command text but no parsed target list was established.",
         "A patch-like tool was not offered in one malformed-write request; this does not establish runtime-wide patch availability.",
@@ -60,6 +61,7 @@
         "project_skill_experimental_activation": "verified_for_exact_v2_4_2_api_calls",
         "tui_command_execution": "untested",
         "model_execution_of_command_and_skill": "untested",
+        "instruction_prompt_capture_control": "verified_user_request_markers_for_exact_v2_4_2_cli_calls",
         "root_nested_instruction_loading": "inconclusive_conflicting_observations",
         "plugin_execute_before_registration": "verified",
         "write_edit_shell_deny_smoke": "verified_for_exact_probe_cases",
@@ -69,7 +71,7 @@
         "durable_end_and_lifecycle_ordering": "inconclusive"
       },
       "inconclusive": [
-        "CLAUDE.md versus AGENTS.md instruction precedence; the checked-in V2 prompt capture conflicts with an earlier manual observation",
+        "CLAUDE.md versus AGENTS.md instruction loading and precedence; the checked-in V2 prompt capture saw user request markers but no file markers, conflicting with an earlier manual observation",
         "TUI command execution, command collision/reload behavior, model execution of command or skill prompts, and list endpoint correctness",
         "permission enforcement and shell-block safety",
         "MCP non-interference",
@@ -81,6 +83,7 @@
   ],
   "fixtures": {
     "discovery": "tests/fixtures/opencode/discovery-contract.sh",
+    "instruction_contract": "tests/test_opencode_instruction_contract.bats",
     "invocation": "tests/fixtures/opencode/invocation-contract.sh",
     "plugin": "tests/fixtures/opencode/plugin-contract.sh",
     "session": "tests/fixtures/opencode/session-contract.sh"
