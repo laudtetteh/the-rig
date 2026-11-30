@@ -51,7 +51,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
 @test "global OpenCode selection is rejected before writes" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent opencode --strategy merge
   [ "$status" -eq 2 ]
-  [[ "$output" == *"OpenCode global support is unavailable"* ]]
+  [[ "$output" == *"OpenCode global support is unavailable"* ]] || return 1
   [ ! -e "$TEST_HOME/.claude" ]
 }
 
@@ -78,7 +78,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
 JSON
   run python3 "$REPO_ROOT/installer/validate-manifest-provenance.py" "$TEST_ROOT/provenance.json"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"ok":true'* && "$output" == *'"malformed":[]'* ]]
+  [[ "$output" == *'"ok":true'* && "$output" == *'"malformed":[]'* ]] || return 1
 }
 
 @test "upgrade preflight restores the persisted provider when no selector is supplied" {
@@ -102,7 +102,7 @@ JSON
 @test "install help names OpenCode project-only and lifecycle limits" {
   run bash "$INSTALLER" --help
   [ "$status" -eq 0 ]
-  [[ "$output" == *"opencode"* && "$output" == *"lifecycle support are unavailable"* ]]
+  [[ "$output" == *"opencode"* && "$output" == *"lifecycle support are unavailable"* ]] || return 1
 }
 
 @test "interactive project menu exposes both mixed OpenCode provider targets" {
@@ -515,7 +515,7 @@ PY
   printf '{"schema_version":1,"capabilities":[{"id":"bad-agent","layer":"project","agents":["unknown"],"smoke":[]}]}' > "$TEST_ROOT/invalid-agent-capability.json"
   run python3 "$checker" "$TEST_ROOT/invalid-agent-capability.json"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"invalid agent list in capability bad-agent"* ]]
+  [[ "$output" == *"invalid agent list in capability bad-agent"* ]] || return 1
 }
 
 @test "final summary reports matrix degradation smoke and Codex next step" {

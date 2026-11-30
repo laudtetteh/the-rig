@@ -726,6 +726,7 @@ runs these current postflight checks:
 | `rigpath` | `.rigpath` is a single non-empty line resolving to a usable Rig directory, or local `.rig/` is selected | Never; malformed path state is a failure |
 | `stealth_exclusions` | A stealth install excludes `CLAUDE.md`, `PROJECT_BRIEF.md`, `.claude/`, `.rigpath` and any detected Codex or MCP paths from git; an external install (which tracks `CLAUDE.md` and `.claude/`) excludes `.rigpath` | Project has no `.rigpath` |
 | `install_targets` | Present project target metadata is valid and names only supported agents | Metadata is absent in a legacy install; provider checks infer from files and the manifest |
+| `opencode_capabilities` | When OpenCode is selected, reports the project target and its explicit global, session, and lifecycle limits | OpenCode is not selected |
 | `settings_json` | Selected, present, or manifest-recorded Claude settings and present Codex hooks JSON files parse correctly | Neither provider's settings file is selected, present, or recorded |
 | `content_file_types` | Files read for doctor checks are regular files; named pipes, symlinks, devices, and directories are refused before opening | Never; a non-regular content input fails |
 | `claude_commands` | Installed Claude command files match the manifest or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists |

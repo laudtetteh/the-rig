@@ -8,7 +8,7 @@ setup() {
 @test "command safety fixture refuses a version without an exact contract" {
   run python3 "$FIXTURE" /bin/true 2.5.0
   [ "$status" -ne 0 ]
-  [[ "$output" == *"usage: command-safety-contract.py"* ]]
+  [[ "$output" == *"usage: command-safety-contract.py"* ]] || return 1
 }
 
 @test "exact V2 command safety probe observes shell preprocessing under shell deny" {

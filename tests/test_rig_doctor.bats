@@ -210,7 +210,7 @@ PY
     printf '%s\n' "$payload" > "$CASE_DIR/.rig/install-targets.json"
     run env CODEX_THREAD_ID=doctor-thread "$CASE_DIR/bin/rig" doctor --json
     [ "$status" -eq 1 ]
-    [[ "$output" != *"Traceback"* ]]
+    [[ "$output" != *"Traceback"* ]] || return 1
     json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="fail"; assert all(c[n]["state"]=="skipped" and "valid install-target" in c[n]["detail"] for n in ("codex_project_instructions","codex_project_target_runtime","codex_session_runtime"))'
   done
 }
