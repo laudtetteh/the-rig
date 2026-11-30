@@ -71,6 +71,7 @@ shell=evidence["cases"]["shell_multi_target"]
 assert "/project/multi-one.txt" in shell["observed_input"]["command"]
 assert "/external/multi-two.txt" in shell["observed_input"]["command"]
 patch=evidence["cases"]["native_patch_tool"]
-assert patch["result"] == "unsupported", patch
+assert patch["result"] == "not_offered_in_probe", patch
+assert patch["request_case"] == "malformed_write", patch
 PY
 }

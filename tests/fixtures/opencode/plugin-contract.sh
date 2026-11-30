@@ -207,9 +207,9 @@ for case,(tool,needle) in specs.items():
 request=json.loads((root/"last-request.json").read_text())
 available=sorted({x.get("function",{}).get("name","") for x in request.get("tools",[])})
 patch_tool=bool({"patch","apply_patch"}&set(available))
-records["native_patch_tool"]={"result":"verified" if patch_tool else "unsupported",
-    "detail":"patch-like native tool was offered" if patch_tool else "no native patch/apply_patch tool was offered by this exact runtime",
-    "available_tools":available}
+records["native_patch_tool"]={"result":"offered_in_probe" if patch_tool else "not_offered_in_probe",
+    "detail":"patch-like tool appeared in the final request's list" if patch_tool else "patch/apply_patch was absent from the final malformed-write request's tool list",
+    "request_case":"malformed_write","available_tools":available}
 print(json.dumps({"version":"2.4.2","mode":"standalone","isolated_home":True,
       "provider":"loopback mock; no real credentials","cases":records,"support_claim":False},sort_keys=True))
 inconclusive=[name for name in specs if records[name]["result"]!="verified"]
