@@ -53,7 +53,7 @@ The machine on which these probes ran had the V2 executable locally installed. V
 | Mutation interception | Untested | Exact write/edit/shell probe calls denied; full target coverage unproven | No protected-path or commit-policy parity claim |
 | Static permission behavior | Untested | Configuration parsed; enforcement not proven | No static-policy guarantee |
 | MCP/config non-interference | Untested | Untested | User-owned; Rig must not rewrite it |
-| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; resume/end/compaction unproven | No lifecycle adapter or session support claim |
+| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; one model-backed native-root continuation succeeded in isolated standalone mode; general resume, end, and compaction remain unproven | No lifecycle adapter or session support claim |
 
 The machine-readable observations are in [`runtime-evidence.json`](../tests/fixtures/opencode/runtime-evidence.json). Results must remain version- and mode-specific. A capability may move from gated to supported only after an isolated runtime fixture exercises its positive and negative cases.
 

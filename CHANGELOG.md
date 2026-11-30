@@ -14,11 +14,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Added a project-only OpenCode delivery tier for the pinned V2 `2.4.2` runtime. Explicit provider selection installs generated Rig commands and skills from the canonical workflow sources without writing OpenCode configuration or MCP registrations (#750, #751, #754).
-- Added version-pinned OpenCode runtime fixtures and a provider parity matrix. Isolated tests establish project instruction precedence, selected command and skill API invocation, and bounded plugin and session observations (#750, #754).
+- Added version-pinned OpenCode runtime fixtures and a provider parity matrix. Isolated tests establish project instruction precedence, selected command and skill API invocation, and bounded plugin, mutation, session-continuation, and event observations; these do not install a lifecycle adapter (#750, #752, #754).
 
 ### Changed
 
-- Preflight, doctor, help, and generated workflows identify the OpenCode project tier and stop session-dependent workflows at their capability boundary. Global installation, TUI and model execution, native session integration, lifecycle hooks, and protected-path enforcement remain unavailable or unverified for OpenCode (#751, #754).
+- Preflight, doctor, help, and generated workflows identify the OpenCode project tier and stop session-dependent workflows at their capability boundary. Global installation, TUI and model execution of installed Rig workflows, native session integration, lifecycle hooks, and protected-path enforcement remain unavailable or unverified for OpenCode (#751, #754).
 - OpenCode project assets now participate in selected-provider state, generated artifact provenance, upgrade convergence and retirement, repository and stealth tracking, linked-worktree bootstrap, and rollback inventory (#751).
 
 ### Fixed
