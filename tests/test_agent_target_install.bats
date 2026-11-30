@@ -487,6 +487,9 @@ PY
   cp "$REPO_ROOT/templates/project/bin/rig-session-resolve.py" "$TEST_PROJECT/bin/rig-session-resolve.py"
   cp "$REPO_ROOT/templates/project/bin/rig-session-index.py" "$TEST_PROJECT/bin/rig-session-index.py"
   cp "$REPO_ROOT/templates/project/bin/rig-snapshot.py" "$TEST_PROJECT/bin/rig-snapshot.py"
+  mkdir -p "$TEST_PROJECT/.opencode/skills/rig-help" "$TEST_PROJECT/.opencode/commands"
+  printf 'fixture skill\n' > "$TEST_PROJECT/.opencode/skills/rig-help/SKILL.md"
+  printf 'fixture command\n' > "$TEST_PROJECT/.opencode/commands/rig-help.md"
   python3 - "$manifest" <<'PY'
 import json, sys
 capability = next(c for c in json.load(open(sys.argv[1]))['capabilities'] if c['id'] == 'project-rig-core')
