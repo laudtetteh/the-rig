@@ -47,4 +47,4 @@ OPENCODE_LIFECYCLE_LIVE=1 OPENCODE_BIN=/path/to/pinned/opencode \
   bats tests/test_opencode_lifecycle_events.bats
 ```
 
-The default Bats run checks version/hash rejection and skips the live probe. The successful manual probe was `python3 tests/fixtures/opencode/lifecycle-events.py /Users/beaconavenue/.local/bin/opencode`. Python compilation, the focused default Bats file, shard-weight JSON parsing, and `git diff --check` passed. No broad local Bats suite was run.
+The default Bats run checks version/hash rejection and skips the live probe. The successful manual probe passed the locally installed, hash-pinned binary to `python3 tests/fixtures/opencode/lifecycle-events.py`. Python compilation, the focused default Bats file, shard-weight JSON parsing, and `git diff --check` passed. No broad local Bats suite was run.
