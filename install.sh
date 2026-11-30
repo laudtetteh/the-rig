@@ -1017,7 +1017,8 @@ normalize_agent_target() {
 }
 for _layer in global project; do
   case "$_layer" in global) _flag_var=_FLAG_GLOBAL_AGENT;; project) _flag_var=_FLAG_PROJECT_AGENT;; esac
-  _agent_value="${!_flag_var:-claude}"
+  _agent_value="${!_flag_var:-}"
+  [[ -n "$_agent_value" ]] || continue
   _normalized_agent_value="$(normalize_agent_target "$_agent_value")" || {
     error "Invalid agent target '$_agent_value' (expected claude, codex, opencode, both, all, comma-separated providers, or none)"
     exit 2

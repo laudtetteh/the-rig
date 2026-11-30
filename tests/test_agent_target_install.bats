@@ -39,6 +39,15 @@ teardown() { rm -rf "$TEST_ROOT"; }
   [ ! -e "$TEST_PROJECT/.rig" ]
 }
 
+@test "OpenCode preflight distinguishes a missing CLI from an unsupported installed version" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" _RIG_TEST_MISSING_COMMANDS=opencode bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | jq -e 'any(.errors[]; .code == "missing-opencode") and any(.dependencies[]; .id == "opencode" and .status == "missing")' >/dev/null
+}
+
 @test "global OpenCode selection is rejected before writes" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent opencode --strategy merge
   [ "$status" -eq 2 ]
@@ -70,6 +79,24 @@ JSON
   run python3 "$REPO_ROOT/installer/validate-manifest-provenance.py" "$TEST_ROOT/provenance.json"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"ok":true'* && "$output" == *'"malformed":[]'* ]]
+}
+
+@test "upgrade preflight restores the persisted provider when no selector is supplied" {
+  mkdir -p "$TEST_PROJECT/.rig"
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$TEST_PROJECT/.rig/install-targets.json"
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/codex"
+  chmod +x "$fake_bin/codex"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --tracking repo --strategy upgrade --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["codex"]' >/dev/null
+
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$TEST_PROJECT/.rig/install-targets.json"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --tracking repo --strategy upgrade --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["opencode"] and any(.dependencies[]; .id == "opencode" and .version == "2.4.2")' >/dev/null
 }
 
 @test "install help names OpenCode project-only and lifecycle limits" {

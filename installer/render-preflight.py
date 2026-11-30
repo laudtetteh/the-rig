@@ -44,9 +44,11 @@ if a.global_enabled and agents(a.global_agent):
 for agent in ("claude", "codex", "opencode"):
     if agent in selected:
         if agent == "opencode":
-            detected = opencode_version()
-            status = "ok" if detected == "2.4.2" else "unsupported"
-            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-runtime-candidate"],"remediation":"Install OpenCode v2.4.2; other versions are outside the checked runtime candidate contract"})
+            present = available("opencode")
+            detected = opencode_version() if present else None
+            status = "missing" if not present else "ok" if detected == "2.4.2" else "unsupported"
+            remediation = "Install OpenCode v2.4.2; other versions are outside the checked runtime candidate contract"
+            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-runtime-candidate"],"remediation":remediation})
         else:
             deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":f"Install and authenticate the {agent} CLI"})
 if a.project_enabled and agents(a.project_agent):
@@ -70,7 +72,7 @@ try:
 except Exception as exc: errors.append({"code":"capability-manifest-invalid","message":str(exc)})
 for dep in deps:
     if dep["classification"] != "optional" and dep["status"] != "ok":
-        code = "unsupported-version-opencode" if dep["id"] == "opencode" else f"missing-{dep['id']}"
+        code = "unsupported-version-opencode" if dep["id"] == "opencode" and dep["status"] == "unsupported" else f"missing-{dep['id']}"
         errors.append({"code":code,"message":dep["remediation"]})
 degraded = []
 if "opencode" in selected:

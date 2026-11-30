@@ -1920,7 +1920,8 @@ try:
     state_data = json.loads(state_text) if state_text else None
 except (OSError, ValueError):
     state_data = None
-if isinstance(state_data, dict) and "opencode" in state_data.get("agents", []):
+state_agents = state_data.get("agents") if isinstance(state_data, dict) else None
+if isinstance(state_agents, list) and "opencode" in state_agents:
     check("opencode_capabilities", True,
           "OpenCode project target selected; global delivery and lifecycle/session support are unavailable",
           state=ADVISORY)
