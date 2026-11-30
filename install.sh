@@ -153,7 +153,8 @@ git_exclude_contains() {
 # messaging/warning decisions only, not as a skip gate.
 #
 # Rig-owned:   bin/rig and its shipped helpers, .claude/hooks/,
-#              .claude/commands/, .agents/skills/,
+#              .claude/commands/, .agents/skills/, generated
+#              .opencode/skills/rig-*/SKILL.md,
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
@@ -168,6 +169,7 @@ is_rig_owned() {
     .claude/commands/*|\
     .claude/agents/*|\
     .agents/skills/*|\
+    .opencode/skills/rig-*/SKILL.md|\
     .codex/skills/rig-sprint/SKILL.md|\
     .codex/hooks.json|\
     .codex/hooks/*|\
@@ -180,6 +182,10 @@ is_rig_owned() {
     *)
       return 1 ;;
   esac
+}
+
+is_generated_opencode_skill() {
+  [[ "$1" == .opencode/skills/rig-*/SKILL.md ]]
 }
 
 is_structurally_user_owned() {
@@ -273,6 +279,7 @@ CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
 manifest_artifact_source() {
   case "$1" in
     .agents/skills/*) echo generated-codex ;;
+    .opencode/skills/rig-*/SKILL.md) echo generated-opencode ;;
     .codex/*) echo codex-native ;;
     .claude/*) echo claude-native ;;
     .rig/*) echo shared-rig ;;
@@ -306,17 +313,18 @@ write_manifest_metadata() {
   mode="$(manifest_artifact_mode "$artifact_path")"
 
   # generator: the tool that actually produced this artifact's content.
-  # generated-codex artifacts are mirrored from the canonical Claude command
-  # body by installer/generate-codex-skills.py; everything else is a
+  # Generated Codex and OpenCode skills mirror the canonical Claude command
+  # body through their provider-specific renderer; everything else is a
   # hand-authored template copied verbatim by install.sh itself. Keep this
   # mapping in sync with installer/validate-manifest-provenance.py.
   case "$source" in
     generated-codex) generator="codex-mirror" ;;
+    generated-opencode) generator="opencode-mirror" ;;
     *) generator="install.sh" ;;
   esac
 
   # provider: which agent context this artifact belongs to, using the same
-  # claude/codex/both/none vocabulary as GLOBAL_AGENT/PROJECT_AGENT/has_agent().
+  # claude/codex/opencode/both/all/none vocabulary as GLOBAL_AGENT/PROJECT_AGENT/has_agent().
   # Provider-specific paths are unambiguous from their source classification;
   # shared paths (.rig/*, project tooling, plain user files) take on the
   # active agent selection for whichever layer this manifest belongs to.
@@ -326,6 +334,7 @@ write_manifest_metadata() {
   esac
   case "$source" in
     generated-codex|codex-native) provider="codex" ;;
+    generated-opencode) provider="opencode" ;;
     claude-native) provider="claude" ;;
     *)
       # Global-layer CLAUDE.md and personal skills fall through to the
@@ -3073,6 +3082,12 @@ copy_file() {
       info "Skipped (exists): ${dest#${base}/}"
       ;;
     overwrite)
+      if is_generated_opencode_skill "$rel" &&
+         [[ "$(read_manifest_owner "$rel")" != rig ]]; then
+        info "Preserved user-owned or untracked OpenCode skill: ${rel}"
+        record_upgrade_result skipped-untracked "$rel"
+        return
+      fi
       # For user-owned files that have been customized since install:
       # warn and require confirmation before overwriting. The documented
       # contract for this strategy is "replace all Rig-owned files" — user-
@@ -3414,6 +3429,12 @@ _copy_upgrade_existing() {
   manifest_hash="$(read_manifest_hash "$rel" "$manifest_file")"
   local manifest_owner
   manifest_owner="$(read_manifest_owner "$rel" "$manifest_file")"
+
+  if is_generated_opencode_skill "$rel" && [[ "$manifest_owner" != rig ]]; then
+    info "Preserved user-owned or untracked OpenCode skill: ${rel}"
+    record_upgrade_result skipped-untracked "$rel"
+    return
+  fi
 
   # Handle SHA256 unavailable: fall back to byte-level comparison
   if [[ -z "$new_hash" ]]; then
@@ -4102,6 +4123,7 @@ retire_rig_artifacts() {
       case "$old_rel" in
         .claude/commands/*) [[ "${INSTALL_COMMANDS:-false}" == true ]] || continue ;;
         .agents/*|.codex/skills/*) has_agent "${PROJECT_AGENT:-}" codex || continue ;;
+        .opencode/skills/rig-*/SKILL.md) has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
       esac
     fi
     retire_rig_artifact "$layer" "$old_rel" "$new_rel" "$builtin" "$reason" || return 1
@@ -5269,6 +5291,34 @@ PYEOF
     rm -rf "$_CODEX_SKILL_STAGE"
   fi
 
+  # OpenCode 2.4.2's checked project skill root is .opencode/skills/. Render
+  # the same selected canonical command sources used for Codex, but keep the
+  # OpenCode artifacts in a separate tree with their own provider provenance.
+  if has_agent "$PROJECT_AGENT" opencode; then
+    _OPENCODE_SKILL_STAGE="$(mktemp -d /tmp/rig-opencode-skills-XXXXXX)"
+    _OPENCODE_COMMAND_SOURCES=()
+    while IFS= read -r -d '' _command_src; do
+      _command_rel="${_command_src#$PROJECT_TEMPLATES/}"
+      if should_install_codex_command "$_command_rel"; then
+        _OPENCODE_COMMAND_SOURCES+=("$_command_src")
+      fi
+    done < <(find "$PROJECT_TEMPLATES/.claude/commands" -maxdepth 1 -type f -name '*.md' -print0)
+
+    if ! python3 "$SCRIPT_DIR/installer/generate-opencode-skills.py" \
+      --output "$_OPENCODE_SKILL_STAGE" --base-branch "$BASE_BRANCH" \
+      "${_OPENCODE_COMMAND_SOURCES[@]}"; then
+      rm -rf "$_OPENCODE_SKILL_STAGE"
+      error "Could not generate OpenCode project skills."
+      exit 1
+    fi
+
+    while IFS= read -r -d '' _skill_src; do
+      _skill_rel=".opencode/skills/${_skill_src#"$_OPENCODE_SKILL_STAGE"/}"
+      copy_file "$_skill_src" "$TARGET/$_skill_rel" "$TARGET" "$_skill_rel"
+    done < <(find "$_OPENCODE_SKILL_STAGE" -type f -print0)
+    rm -rf "$_OPENCODE_SKILL_STAGE"
+  fi
+
   # Codex supports CLAUDE.md as a project-instruction fallback. Merge the
   # supported setting without replacing existing user fallback names or other
   # project configuration. Existing AGENTS.md files remain untouched and take
@@ -5687,6 +5737,13 @@ PYEOF
         _stealth_exclude ".claude/"
         _stealth_exclude ".agents/"
         _stealth_exclude ".codex/"
+        if [[ -f "$MANIFEST_FILE" ]]; then
+          while IFS=' ' read -r _stealth_hash _stealth_rel; do
+            case "$_stealth_rel" in
+              .opencode/skills/rig-*/SKILL.md) _stealth_exclude "$_stealth_rel" ;;
+            esac
+          done < "$MANIFEST_FILE"
+        fi
         _stealth_exclude ".mcp.json"
         _stealth_exclude ".playwright-mcp/"
         _stealth_exclude ".github/"
@@ -5724,7 +5781,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-*/SKILL.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 

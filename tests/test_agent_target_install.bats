@@ -25,7 +25,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
   chmod +x "$fake_bin/opencode"
   run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e '.layers.project.agents == ["opencode"] and .capabilities.opencode.project_delivery == "runtime-candidate-only" and .capabilities.opencode.project_instruction_loading == "inconclusive" and .capabilities.opencode.global_delivery == "unsupported" and .capabilities.opencode.lifecycle == "unsupported" and (.degraded_features | index("opencode-lifecycle-support")) and any(.dependencies[]; .id == "opencode" and .scope == "project" and .status == "ok" and .version == "2.4.2")' >/dev/null
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["opencode"] and .capabilities.opencode.project_delivery == "runtime-candidate-only" and .capabilities.opencode.project_instruction_loading == "verified-cli-mode" and (.capabilities.opencode.project_instruction_loading_scope | contains("TUI, global, and reload behavior remain unverified")) and .capabilities.opencode.global_delivery == "unsupported" and .capabilities.opencode.lifecycle == "unsupported" and (.degraded_features | index("opencode-lifecycle-support")) and any(.dependencies[]; .id == "opencode" and .scope == "project" and .status == "ok" and .version == "2.4.2")' >/dev/null
   [ ! -e "$TEST_PROJECT/.rig" ]
 }
 

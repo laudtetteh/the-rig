@@ -78,7 +78,7 @@ degraded = []
 if "opencode" in selected:
     degraded.append("opencode-global-support") if a.global_enabled else None
     degraded.append("opencode-lifecycle-support")
-    degraded.append("opencode-instruction-loading-inconclusive")
+    degraded.append("opencode-instruction-loading-mode-limited")
 if any(d["id"] == "gitleaks" and d["status"] != "ok" for d in deps): degraded.append("secret-scanning")
 if any(d["id"] == "sha256" and d["status"] != "ok" for d in deps): degraded.append("customization-detection")
 warnings = []
@@ -87,7 +87,7 @@ if any(d["id"] == "project-destination" and d.get("detail") == "unwritable" for 
 operation = "upgrade" if a.operation == "upgrade" else "repair" if a.operation == "overwrite" else "install"
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
-"capabilities":{"opencode":{"project_delivery":"runtime-candidate-only" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"inconclusive","global_delivery":"unsupported","lifecycle":"unsupported"}},
+"capabilities":{"opencode":{"project_delivery":"runtime-candidate-only" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 project CLI session; TUI, global, and reload behavior remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
 "dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":[f"Launch {x}" for x in sorted(set(selected))],"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)
