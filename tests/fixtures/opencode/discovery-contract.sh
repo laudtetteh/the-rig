@@ -273,7 +273,14 @@ cat > "$project/opencode.jsonc" <<EOF
     { "action": "skill", "resource": "*", "effect": "allow" },
     { "action": "edit", "resource": "*", "effect": "deny" },
     { "action": "shell", "resource": "*", "effect": "deny" }
-  ]
+  ],
+  "commands": {
+    "config-probe": {
+      "description": "isolated JSONC command discovery probe",
+      "template": "Emit V2_CONFIG_COMMAND_DISCOVERY_MARKER only."
+    }
+  },
+  "skills": ["./.opencode/skills", "./.agents/skills", "./.claude/skills"]
 }
 EOF
 

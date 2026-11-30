@@ -43,7 +43,7 @@
         "debug config discovered and parsed project opencode.jsonc including trailing-comma JSONC and permissions normalization",
         "session list --format json returned an empty JSON list for a fresh background-service fixture",
         "session list --standalone --format json returned an empty JSON list for a fresh standalone fixture",
-        "The isolated discovery fixture returned only built-in commands and skills for canonical and lexical project directory queries despite a flat singular-root command, flat/nested plural-root commands, singular/plural nested .opencode skills, and .agents/.claude compatibility skills; this conflicts with an earlier manual probe and remains inconclusive.",
+        "The isolated discovery fixture returned only built-in commands and skills for canonical and lexical project directory queries despite a flat singular-root command, flat/nested plural-root commands, a JSONC command definition, singular/plural nested .opencode skills, explicit .opencode/.agents/.claude skill roots, and .agents/.claude compatibility skills; this conflicts with an earlier manual probe and remains inconclusive.",
         "A V2 project plugin using default export id plus setup(ctx) registered execute.before and received tool name, IDs, and full input for project write, edit, external write, shell, and incomplete write calls.",
         "Throwing from execute.before prevented those exact tool calls and left fixture targets unchanged; the shell event exposed raw command text but no parsed target list was established.",
         "A patch-like tool was not offered in one malformed-write request; this does not establish runtime-wide patch availability.",
