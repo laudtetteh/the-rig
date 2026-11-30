@@ -43,7 +43,9 @@
         "debug config discovered and parsed project opencode.jsonc including trailing-comma JSONC and permissions normalization",
         "session list --format json returned an empty JSON list for a fresh background-service fixture",
         "session list --standalone --format json returned an empty JSON list for a fresh standalone fixture",
-        "The isolated discovery fixture returned only built-in commands and skills for canonical and lexical project directory queries despite a flat singular-root command, flat/nested plural-root commands, a JSONC command definition, singular/plural nested .opencode skills, explicit .opencode/.agents/.claude skill roots, and .agents/.claude compatibility skills; this conflicts with an earlier manual probe and remains inconclusive.",
+        "The command and skill list endpoints returned only built-ins despite the project definitions, so they do not establish registration for this version.",
+        "The session command API invoked flat and nested Markdown commands and a JSONC command; template markers and arguments persisted, while an unknown command returned 404 and added no prompt.",
+        "The experimental session skill API loaded and persisted skill body markers from .opencode/skills, .agents/skills, and .claude/skills.",
         "A V2 project plugin using default export id plus setup(ctx) registered execute.before and received tool name, IDs, and full input for project write, edit, external write, shell, and incomplete write calls.",
         "Throwing from execute.before prevented those exact tool calls and left fixture targets unchanged; the shell event exposed raw command text but no parsed target list was established.",
         "A patch-like tool was not offered in one malformed-write request; this does not establish runtime-wide patch availability.",
@@ -52,8 +54,12 @@
       ],
       "fixture_results": {
         "project_config_source_discovery": "verified_for_exact_v2_4_2_api_queries",
-        "project_command_discovery": "inconclusive",
-        "project_skill_discovery": "inconclusive",
+        "project_command_list_endpoint": "inconclusive_false_negative_for_project_definitions",
+        "project_command_session_invocation": "verified_for_exact_v2_4_2_api_calls",
+        "project_skill_list_endpoint": "inconclusive_false_negative_for_project_definitions",
+        "project_skill_experimental_activation": "verified_for_exact_v2_4_2_api_calls",
+        "tui_command_execution": "untested",
+        "model_execution_of_command_and_skill": "untested",
         "root_nested_instruction_loading": "inconclusive_conflicting_observations",
         "plugin_execute_before_registration": "verified",
         "write_edit_shell_deny_smoke": "verified_for_exact_probe_cases",
@@ -64,7 +70,7 @@
       },
       "inconclusive": [
         "CLAUDE.md versus AGENTS.md instruction precedence; the checked-in V2 prompt capture conflicts with an earlier manual observation",
-        "command and skill discovery, precedence, collisions, invocation, and reload behavior; earlier manual V2 discovery was not reproduced by the checked-in fixture",
+        "TUI command execution, command collision/reload behavior, model execution of command or skill prompts, and list endpoint correctness",
         "permission enforcement and shell-block safety",
         "MCP non-interference",
         "complete target extraction for shell commands and any patch-like tool pathway",
@@ -75,6 +81,7 @@
   ],
   "fixtures": {
     "discovery": "tests/fixtures/opencode/discovery-contract.sh",
+    "invocation": "tests/fixtures/opencode/invocation-contract.sh",
     "plugin": "tests/fixtures/opencode/plugin-contract.sh",
     "session": "tests/fixtures/opencode/session-contract.sh"
   },
