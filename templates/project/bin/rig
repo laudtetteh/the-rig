@@ -223,7 +223,7 @@ try:
                 or state_record.get("schema_version") != 1
                 or state_record.get("layer") != "project"
                 or not isinstance(state_record.get("agents"), list)
-                or any(agent not in ("claude", "codex") for agent in state_record["agents"])
+                or any(agent not in ("claude", "codex", "opencode") for agent in state_record["agents"])
                 or len(state_record["agents"]) != len(set(state_record["agents"]))
                 or not isinstance(state_record.get("updated_by"), dict)
                 or not isinstance(state_record["updated_by"].get("installer_version"), str)
@@ -1914,6 +1914,18 @@ marker = rig / "memory"
 check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_dir(),
       f"resolved {rig}" if rig.is_dir() else f"missing {rig}",
       fix=f"inspect {rig} (expected a readable directory containing memory/)")
+target_state = rig / "install-targets.json"
+try:
+    state_text = read(target_state) if target_state.exists() else ""
+    state_data = json.loads(state_text) if state_text else None
+except (OSError, ValueError):
+    state_data = None
+if isinstance(state_data, dict) and "opencode" in state_data.get("agents", []):
+    check("opencode_capabilities", True,
+          "OpenCode project target selected; global delivery and lifecycle/session support are unavailable",
+          state=ADVISORY)
+else:
+    check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
 rigpath = root / ".rigpath"
 if rigpath.exists():
     raw_text = read(rigpath)
@@ -1975,9 +1987,9 @@ else:
             raise ValueError("unsupported schema_version (expected 1)")
         target_agents = target_data.get("agents")
         if (not isinstance(target_agents, list) or
-            any(agent not in ("claude", "codex") for agent in target_agents) or
+            any(agent not in ("claude", "codex", "opencode") for agent in target_agents) or
             len(target_agents) != len(set(target_agents))):
-            raise ValueError("agents must be a unique list of claude and/or codex")
+            raise ValueError("agents must be a unique list of claude, codex, and/or opencode")
         check("install_targets", True, "valid project target metadata")
     except (TypeError, ValueError) as exc:
         target_agents = []

@@ -852,7 +852,8 @@ for arg in "$@"; do
       echo "  --global-only         Install ~/.claude/ layer only (CLAUDE.md + skills)"
       echo "  --project-only        Scaffold project layer only"
       echo "  --global-agent <name> Global agent target: claude | codex | both | none"
-      echo "  --project-agent <name> Project agent target: claude | codex | both | none"
+      echo "  --project-agent <name> Project agent target: claude | codex | opencode | both | all | comma-separated providers | none"
+      echo "                        OpenCode is project-only; global and lifecycle support are unavailable."
       echo "  --preflight           Validate targets and prerequisites without writing"
       echo "  --recover             Restore the last interrupted upgrade transaction"
       echo "  --repair-stale        Remove only confirmed-missing manifest entries"
@@ -989,12 +990,44 @@ if [[ "$DO_GLOBAL" != true && -n "$_FLAG_GLOBAL_AGENT" ]] ||
   error "An agent selector was supplied for a disabled layer"
   exit 2
 fi
-for _agent_value in "${_FLAG_GLOBAL_AGENT:-claude}" "${_FLAG_PROJECT_AGENT:-claude}"; do
-  case "$_agent_value" in claude|codex|both|none) ;; *)
-    error "Invalid agent target '$_agent_value' (expected claude, codex, both, or none)"
-    exit 2 ;;
+normalize_agent_target() {
+  local value="$1" item result="" found_claude=false found_codex=false found_opencode=false
+  case "$value" in
+    none|claude|codex|opencode|both|all) printf '%s' "$value"; return 0 ;;
   esac
+  [[ -n "$value" ]] || return 1
+  local IFS=,
+  local -a providers
+  read -r -a providers <<< "$value"
+  for item in "${providers[@]}"; do
+    case "$item" in
+      claude) [[ "$found_claude" == false ]] || return 1; found_claude=true ;;
+      codex) [[ "$found_codex" == false ]] || return 1; found_codex=true ;;
+      opencode) [[ "$found_opencode" == false ]] || return 1; found_opencode=true ;;
+      *) return 1 ;;
+    esac
+  done
+  [[ "$found_claude" == true || "$found_codex" == true || "$found_opencode" == true ]] || return 1
+  [[ "$found_claude" != true ]] || result=claude
+  if [[ "$found_codex" == true ]]; then result="${result:+$result,}codex"; fi
+  if [[ "$found_opencode" == true ]]; then result="${result:+$result,}opencode"; fi
+  if [[ "$result" == "claude,codex" ]]; then result=both; fi
+  if [[ "$result" == "claude,codex,opencode" ]]; then result=all; fi
+  printf '%s' "$result"
+}
+for _layer in global project; do
+  case "$_layer" in global) _flag_var=_FLAG_GLOBAL_AGENT;; project) _flag_var=_FLAG_PROJECT_AGENT;; esac
+  _agent_value="${!_flag_var:-claude}"
+  _normalized_agent_value="$(normalize_agent_target "$_agent_value")" || {
+    error "Invalid agent target '$_agent_value' (expected claude, codex, opencode, both, all, comma-separated providers, or none)"
+    exit 2
+  }
+  printf -v "$_flag_var" '%s' "$_normalized_agent_value"
 done
+case "${_FLAG_GLOBAL_AGENT:-}" in opencode|all|claude,opencode|codex,opencode)
+  error "OpenCode global support is unavailable; select OpenCode only for the project layer"
+  exit 2 ;;
+esac
 GLOBAL_AGENT="${_FLAG_GLOBAL_AGENT:-claude}"
 PROJECT_AGENT="${_FLAG_PROJECT_AGENT:-claude}"
 
@@ -1015,11 +1048,21 @@ agent_json() {
   case "$1" in
     claude) printf '["claude"]' ;;
     codex) printf '["codex"]' ;;
+    opencode) printf '["opencode"]' ;;
     both) printf '["claude","codex"]' ;;
+    all) printf '["claude","codex","opencode"]' ;;
     none) printf '[]' ;;
+    claude,opencode) printf '["claude","opencode"]' ;;
+    codex,opencode) printf '["codex","opencode"]' ;;
+    claude,codex,opencode) printf '["claude","codex","opencode"]' ;;
   esac
 }
-has_agent() { [[ "$1" == "$2" || "$1" == both ]]; }
+has_agent() {
+  local set="$1" agent="$2"
+  [[ "$set" == both && ( "$agent" == claude || "$agent" == codex ) ]] && return 0
+  [[ "$set" == all ]] && return 0
+  [[ ",$set," == *",$agent,"* ]]
+}
 
 project_has_existing_rig_install() {
   local target="$1" state_file="${2:-}"
@@ -1819,9 +1862,15 @@ if [[ "$JSON_OUTPUT" != true ]]; then info "Strategy: ${COLLISION_STRATEGY}"; bl
 choose_agent_target() {
   local layer="$1" choice
   echo "Agent target for the $layer layer:" >&2
-  echo "  1) Claude  2) Codex  3) Both  4) None" >&2
-  read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
-  case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
+  if [[ "$layer" == project ]]; then
+    echo "  1) Claude  2) Codex  3) Both  4) None  5) OpenCode  6) All" >&2
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6] (default: 1): ")" choice
+    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo opencode;; 6) echo all;; *) error "Invalid target choice"; return 2;; esac
+  else
+    echo "  1) Claude  2) Codex  3) Both  4) None" >&2
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
+    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
+  fi
 }
 _INTERACTIVE_AGENT_CHOICE=false
 if [[ -t 0 && "$PREFLIGHT_ONLY" != true && -z "$AGENT_MODE" ]]; then

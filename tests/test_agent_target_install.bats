@@ -19,6 +19,65 @@ teardown() { rm -rf "$TEST_ROOT"; }
   /usr/bin/grep -q '"agents":\["claude"\]' "$TEST_PROJECT/.rig/install-targets.json"
 }
 
+@test "OpenCode is recognized as a project-only provider with lifecycle limits in preflight" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["opencode"] and .capabilities.opencode.project_delivery == "runtime-candidate-only" and .capabilities.opencode.project_instruction_loading == "inconclusive" and .capabilities.opencode.global_delivery == "unsupported" and .capabilities.opencode.lifecycle == "unsupported" and (.degraded_features | index("opencode-lifecycle-support")) and any(.dependencies[]; .id == "opencode" and .scope == "project" and .status == "ok" and .version == "2.4.2")' >/dev/null
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
+@test "OpenCode preflight rejects versions outside the exact runtime candidate pin" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.20\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | jq -e 'any(.errors[]; .code == "unsupported-version-opencode") and any(.dependencies[]; .id == "opencode" and .status == "unsupported")' >/dev/null
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
+@test "global OpenCode selection is rejected before writes" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent opencode --strategy merge
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"OpenCode global support is unavailable"* ]]
+  [ ! -e "$TEST_HOME/.claude" ]
+}
+
+@test "legacy both and all keep canonical target-state provider ordering" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  for provider in claude codex; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/$provider"
+    chmod +x "$fake_bin/$provider"
+  done
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent codex,claude --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["claude","codex"]' >/dev/null
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent all --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["claude","codex","opencode"]' >/dev/null
+  printf '{"schema_version":1,"agents":["claude","codex"]}\n' > "$TEST_ROOT/both.json"
+  printf '{"schema_version":1,"agents":["claude","codex","opencode"]}\n' > "$TEST_ROOT/all.json"
+  [ "$(python3 "$REPO_ROOT/installer/read-target-state.py" "$TEST_ROOT/both.json")" = both ]
+  [ "$(python3 "$REPO_ROOT/installer/read-target-state.py" "$TEST_ROOT/all.json")" = all ]
+  cat > "$TEST_ROOT/provenance.json" <<'JSON'
+{"schema_version":1,"entries":{"opencode.md":{"sha256":"a","provider":"opencode"},"claude-opencode.md":{"sha256":"a","provider":"claude,opencode"},"codex-opencode.md":{"sha256":"a","provider":"codex,opencode"},"all.md":{"sha256":"a","provider":"all"}}}
+JSON
+  run python3 "$REPO_ROOT/installer/validate-manifest-provenance.py" "$TEST_ROOT/provenance.json"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"ok":true'* && "$output" == *'"malformed":[]'* ]]
+}
+
+@test "install help names OpenCode project-only and lifecycle limits" {
+  run bash "$INSTALLER" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"opencode"* && "$output" == *"lifecycle support are unavailable"* ]]
+}
+
 @test "codex-only project omits Claude integration and keeps shared Rig core" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent codex --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]

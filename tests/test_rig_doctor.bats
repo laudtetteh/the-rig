@@ -184,6 +184,13 @@ PY
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert all(c[n]["state"]=="skipped" for n in ("claude_commands","codex_skill_parity","tracker_command_guidance")); assert c["settings_json"]["state"]==c["codex_project_instructions"]["state"]=="pass"'
 }
 
+@test "OpenCode target metadata is valid and doctor reports unavailable lifecycle support" {
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="pass"; assert c["opencode_capabilities"]["state"]=="advisory" and "global delivery and lifecycle/session support are unavailable" in c["opencode_capabilities"]["detail"]'
+}
+
 @test "legacy manifest requires Claude settings when target metadata is absent or malformed" {
   rm "$CASE_DIR/.claude/settings.json"
   printf 'hash .claude/settings.json\nhash .claude/commands/rig-task.md\nhash .claude/commands/rig-ship.md\n' > "$CASE_DIR/.rig/memory/.rig-manifest"
@@ -719,7 +726,7 @@ except (OSError, ValueError) as exc:
     sys.exit(2)
 entries = data.get("entries", {})
 malformed, legacy = [], []
-known_providers = {"claude", "codex", "both", "none"}
+known_providers = {"claude", "codex", "opencode", "both", "all", "none", "claude,opencode", "codex,opencode"}
 for rel, entry in sorted(entries.items()):
     provider = entry.get("provider")
     if provider is not None and provider not in known_providers:

@@ -56,7 +56,10 @@ KNOWN_SOURCES = {
     "project-user",
 }
 KNOWN_GENERATORS = {"install.sh", "codex-mirror"}
-KNOWN_PROVIDERS = {"claude", "codex", "both", "none"}
+KNOWN_PROVIDERS = {
+    "claude", "codex", "opencode", "both", "all", "none",
+    "claude,opencode", "codex,opencode",
+}
 KNOWN_TYPES = {"file", "directory", "symlink", "other", "missing"}
 
 # Fields introduced by 444-B. An entry lacking all three (or carrying
