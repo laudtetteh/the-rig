@@ -18,6 +18,7 @@ import urllib.request
 
 PINNED_HASH = "7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649"
 CONTENT_MARKER = "Print a reference table of all Rig slash commands"
+GUARD_MARKER = "OpenCode project delivery boundary (V2.4.2)"
 
 
 def request(base, auth, path, method="GET", payload=None, timeout=10):
@@ -68,8 +69,8 @@ def main():
         command = project / ".opencode/commands/rig-help.md"
         skill = project / ".opencode/skills/rig-help/SKILL.md"
         bodies = (command.read_text(encoding="utf-8"), skill.read_text(encoding="utf-8"))
-        if not all(CONTENT_MARKER in body for body in bodies):
-            raise SystemExit("installed canonical content marker missing")
+        if not all(CONTENT_MARKER in body and GUARD_MARKER in body for body in bodies):
+            raise SystemExit("installed canonical content or capability boundary missing")
         if any(re.search(r"![ \t]*`", body) for body in bodies):
             raise SystemExit("installed artifact contains a shell block")
         provenance = json.loads((project / ".rig/memory/.rig-manifest.json").read_text())
@@ -116,13 +117,16 @@ def main():
             skill_status, _ = request(base, auth, f"/api/experimental/session/{skill_id}/skill",
                                       "POST", {"id": "rig-help", "resume": False})
             _, skill_messages = request(base, auth, f"/api/session/{skill_id}/message")
-            if command_status not in (200, 204) or CONTENT_MARKER not in json.dumps(command_messages):
+            command_persisted = json.dumps(command_messages)
+            skill_persisted = json.dumps(skill_messages)
+            if command_status not in (200, 204) or CONTENT_MARKER not in command_persisted or GUARD_MARKER not in command_persisted:
                 raise SystemExit(f"installed Rig command was not persisted by API invocation: HTTP {command_status}")
-            if skill_status not in (200, 204) or CONTENT_MARKER not in json.dumps(skill_messages):
+            if skill_status not in (200, 204) or CONTENT_MARKER not in skill_persisted or GUARD_MARKER not in skill_persisted:
                 raise SystemExit(f"installed Rig skill was not persisted by experimental API: HTTP {skill_status}")
             print(json.dumps({"version": "2.4.2", "mode": "foreground-loopback-api",
                               "project_only_install": True, "command": "rig-help", "skill": "rig-help",
-                              "canonical_content_persisted": True, "shell_blocks_absent": True,
+                              "canonical_content_persisted": True, "capability_boundary_persisted": True,
+                              "shell_blocks_absent": True,
                               "provenance_verified": True, "tui_proven": False,
                               "model_execution_proven": False, "lifecycle_parity_claim": False},
                              separators=(",", ":")))

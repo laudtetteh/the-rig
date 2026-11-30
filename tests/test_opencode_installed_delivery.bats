@@ -23,6 +23,7 @@ assert result["version"] == "2.4.2"
 assert result["mode"] == "foreground-loopback-api"
 assert result["project_only_install"] is True
 assert result["canonical_content_persisted"] is True
+assert result["capability_boundary_persisted"] is True
 assert result["shell_blocks_absent"] is True
 assert result["provenance_verified"] is True
 assert result["tui_proven"] is False
