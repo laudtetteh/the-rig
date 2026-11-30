@@ -1,6 +1,6 @@
 # OpenCode runtime contract
 
-**Status:** Candidate runtime evidence only. The Rig does not yet claim first-class OpenCode support.
+**Status:** OpenCode V2 `2.4.2` supports the bounded project delivery tier in v1.31.0. V1 `1.18.10`, other versions, and unverified modes remain unsupported.
 
 **Reviewed:** 2026-11-30
 **Fixture:** [`tests/fixtures/opencode/`](../tests/fixtures/opencode/)
@@ -8,7 +8,7 @@
 
 ## Decision
 
-Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate candidate contracts. Neither version is approved as a fully supported runtime. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown. V2 configuration, root/nested project instruction loading, project command invocation, experimental skill activation, selected plugin interception, and several native session identity fields are reproduced for exact API calls. Lifecycle support remains gated; command-list and skill-list endpoints do not expose the project definitions exercised by the invocation fixture.
+Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate runtime contracts. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown; V1 is unsupported. V2 has a project-only delivery tier: the installer selects and maintains generated project commands and skills for the exact `2.4.2` version. The isolated fixture proves root/nested project instruction loading in `--standalone run`, project command invocation through the session API, and experimental skill activation through its API. It does not prove model execution or TUI behavior for delivered Rig workflows. Selected plugin interception and native session identity observations are research evidence; no OpenCode lifecycle adapter is installed. Command-list and skill-list endpoints do not expose the project definitions exercised by the invocation fixture.
 
 Do not infer behavior across the V1/V2 boundary. The official migration guide documents distinct configuration and plugin contracts, and the official plugin migration guide warns that V1 plugins do not automatically run on V2. Documentation is a lead for fixture design; it is not runtime evidence for either pinned version.
 
@@ -44,24 +44,24 @@ The machine on which these probes ran had the V2 executable locally installed. V
 | Surface | V1 `1.18.10` | V2 `2.4.2` | Delivery decision |
 |---|---|---|---|
 | Project config | Not required by the observed file discovery | JSONC loads and permission rules normalize | Do not merge or own user config |
-| Project config sources | Not separately queried | Project `opencode.jsonc` and `.opencode` returned by exact-version API for both canonical and lexical paths | Candidate evidence only; do not merge or own user config |
+| Project config sources | Not separately queried | Project `opencode.jsonc` and `.opencode` returned by exact-version API for both canonical and lexical paths | V2 project discovery evidence only; do not merge or own user config |
 | Project commands | File discovery verified; invocation/reload/collisions untested | Session command API invoked flat/nested Markdown and JSONC definitions; shell block ran with declared project shell deny; built-in collision/reload remained inconclusive; TUI/model execution untested | Do not generate shell blocks; gate collision/reload, other versions, and untested behaviors |
-| Project skills | File discovery verified | Experimental session skill API loaded `.opencode`, `.agents`, and `.claude` skill bodies; list endpoint omitted them | Version-pinned candidate only; experimental route and TUI behavior remain gated |
-| Instructions (`AGENTS.md`, `CLAUDE.md`) | Inconclusive | Root/nested AGENTS precedence and default CLAUDE fallback each loaded once in exact `--standalone run`; explicit JSONC CLAUDE path also observed | Candidate project delivery in this CLI mode; gate TUI, global precedence, and reload |
+| Project skills | File discovery verified | Experimental session skill API loaded `.opencode`, `.agents`, and `.claude` skill bodies; list endpoint omitted them | Generated V2 project skills are delivered; experimental route stability and TUI behavior remain gated |
+| Instructions (`AGENTS.md`, `CLAUDE.md`) | Inconclusive | Root/nested AGENTS precedence and default CLAUDE fallback each loaded once in exact `--standalone run`; explicit JSONC CLAUDE path also observed | Verified in the exact V2 CLI mode; gate TUI, global precedence, and reload |
 | Global paths and precedence | Untested | Untested | Not established; keep capability-gated |
 | Plugin hook registration | Untested | V2 `setup(ctx)` and `execute.before` registered | Candidate evidence only |
 | Mutation interception | Untested | Exact write/edit/shell probe calls denied; full target coverage unproven | No protected-path or commit-policy parity claim |
 | Static permission behavior | Untested | Configuration parsed; enforcement not proven | No static-policy guarantee |
 | MCP/config non-interference | Untested | Untested | User-owned; Rig must not rewrite it |
-| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; resume/end/compaction unproven | No lifecycle adapter or session support claim |
+| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; one model-backed native-root continuation succeeded in isolated standalone mode; general resume, end, and compaction remain unproven | No lifecycle adapter or session support claim |
 
 The machine-readable observations are in [`runtime-evidence.json`](../tests/fixtures/opencode/runtime-evidence.json). Results must remain version- and mode-specific. A capability may move from gated to supported only after an isolated runtime fixture exercises its positive and negative cases.
 
 ## Delivery boundaries
 
-1. #750 establishes the exact runtime/API contract and fixture evidence. This decision record is the current result, not a support declaration.
-2. #751 may deliver only project assets whose discovery, ownership, convergence, rollback, and non-interference are proven for a pinned runtime. Unproven skills, commands, config, and global surfaces remain visibly capability-gated.
-3. #752 may implement lifecycle behavior only after native session identity, event ordering, mutation interception, and durable end semantics pass version-pinned fixtures. No PID, title, branch, or transcript inference can substitute for native identity.
+1. #750 establishes the exact runtime/API contract and fixture evidence. V2 `2.4.2` is the sole pinned runtime for the v1.31.0 project delivery tier.
+2. #751 delivers generated project assets with selected-provider ownership, convergence, rollback, and non-interference. Its installed-delivery fixture persists generated `rig-help` through the API. This proves the bounded API path, not model execution or TUI behavior. OpenCode global and configuration ownership remain unavailable.
+3. #752 records bounded native session, event, and mutation research. It installs no lifecycle adapter. Full native session identity, event ordering, mutation interception, and durable end semantics require version-pinned evidence before implementation. No PID, title, branch, or transcript inference can substitute for native identity.
 4. #754 remains the parity gate. Claude Code and Codex guarantees must not be weakened to accommodate OpenCode.
 
 ## Reproduction

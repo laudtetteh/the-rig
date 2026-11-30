@@ -47,8 +47,8 @@ for agent in ("claude", "codex", "opencode"):
             present = available("opencode")
             detected = opencode_version() if present else None
             status = "missing" if not present else "ok" if detected == "2.4.2" else "unsupported"
-            remediation = "Install OpenCode v2.4.2; other versions are outside the checked runtime candidate contract"
-            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-runtime-candidate"],"remediation":remediation})
+            remediation = "Install OpenCode v2.4.2; other versions are outside the supported project delivery tier"
+            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-delivery"],"remediation":remediation})
         else:
             deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":f"Install and authenticate the {agent} CLI"})
 if a.project_enabled and agents(a.project_agent):
@@ -93,7 +93,7 @@ if any(w["code"] == "opencode-agents-precedence" for w in warnings):
     next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
-"capabilities":{"opencode":{"project_delivery":"runtime-candidate-only" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 project CLI session; TUI, global, and reload behavior remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
+"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 project CLI session; TUI, global, and reload behavior remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
 "dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)

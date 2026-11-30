@@ -31,6 +31,12 @@ bootstrap() {
   [ "$status" -eq 0 ]
 }
 
+trust_private_command() {
+  cat > "$RIG_STATE/memory/.rig-manifest.json" <<JSON
+{"schema_version":1,"entries":{".opencode/commands/rig-private.md":{"sha256":"$DIGEST","owner":"rig","source":"generated-opencode","generator":"opencode-mirror","provider":"opencode","type":"file"}}}
+JSON
+}
+
 @test "bootstrap refuses a user OpenCode command recorded only in the text manifest" {
   bootstrap
   [ ! -e "$LINKED/.opencode/commands/rig-private.md" ]
@@ -56,4 +62,40 @@ PY
   printf 'customized\n' > "$PRIMARY/.opencode/commands/rig-private.md"
   bootstrap
   [ ! -e "$LINKED/.opencode/commands/rig-private.md" ]
+}
+
+@test "bootstrap refuses a symlink or FIFO OpenCode source even with trusted provenance" {
+  trust_private_command
+  mv "$PRIMARY/.opencode/commands/rig-private.md" "$FIXTURE_ROOT/original-command"
+  ln -s "$FIXTURE_ROOT/original-command" "$PRIMARY/.opencode/commands/rig-private.md"
+  bootstrap
+  [ ! -e "$LINKED/.opencode/commands/rig-private.md" ]
+
+  rm "$PRIMARY/.opencode/commands/rig-private.md"
+  mkfifo "$PRIMARY/.opencode/commands/rig-private.md"
+  bootstrap
+  [ ! -e "$LINKED/.opencode/commands/rig-private.md" ]
+}
+
+@test "bootstrap refuses symlinked OpenCode destination parents and dangling leaves" {
+  trust_private_command
+  mkdir -p "$FIXTURE_ROOT/outside"
+  ln -s "$FIXTURE_ROOT/outside" "$LINKED/.opencode"
+  run bash -c 'cd "$1" && "$2" worktree bootstrap' bash "$LINKED" "$PRIMARY/bin/rig"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'parent '*' is a symlink'* ]] || return 1
+  [ ! -e "$FIXTURE_ROOT/outside/commands/rig-private.md" ]
+
+  rm "$LINKED/.opencode"
+  mkdir -p "$LINKED/.opencode/commands"
+  ln -s "$FIXTURE_ROOT/missing-command" "$LINKED/.opencode/commands/rig-private.md"
+  run bash -c 'cd "$1" && "$2" worktree bootstrap' bash "$LINKED" "$PRIMARY/bin/rig"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'dangling symlink'* ]] || return 1
+  [ ! -e "$FIXTURE_ROOT/missing-command" ]
+
+  rm "$LINKED/.opencode/commands/rig-private.md"
+  mkfifo "$LINKED/.opencode/commands/rig-private.md"
+  bootstrap
+  [ -p "$LINKED/.opencode/commands/rig-private.md" ]
 }
