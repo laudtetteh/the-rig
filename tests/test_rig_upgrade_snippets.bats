@@ -398,9 +398,11 @@ for name in sys.argv[1:]:
         'Rig-owned `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`',
         "':(glob).opencode/commands/rig-*.md'",
         "':(glob).opencode/skills/rig-*/SKILL.md'",
+        'rig-doc-feature|rig-doc-list|rig-feature-context|rig-refresh-feature-doc)',
     ):
         assert phrase in body, (name, phrase)
     assert 'Accepted values are `claude`, `codex`, `both`' not in body, name
+    assert 'rig-feature-context|refresh-feature-doc)' not in body, name
 PY
   [ "$status" -eq 0 ]
 }
@@ -540,6 +542,7 @@ BASE_BRANCH=main")
   [ "$status" -eq 0 ]
   [[ "$output" == *"missing: .agents/skills/rig-wrap/SKILL.md"* ]] || false
   [[ "$output" != *"doc-feature"* ]] || false
+  [[ "$output" != *"rig-refresh-feature-doc"* ]] || false
   [[ "$output" != *"rig-gaps"* ]] || false
   [ ! -e "$PROJECT/.agents/skills/wrap" ]
 
@@ -549,6 +552,15 @@ BASE_BRANCH=main")
   [[ "$output" == *"missing: .agents/skills/rig-gaps/SKILL.md"* ]] || false
   [[ "$output" == *"missing: .agents/skills/rig-propose/SKILL.md"* ]] || false
   [[ "$output" != *"doc-feature"* ]] || false
+  [[ "$output" != *"rig-refresh-feature-doc"* ]] || false
+
+  touch "$PROJECT/.claude/commands/rig-doc-feature.md"
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"missing: .agents/skills/rig-doc-feature/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-doc-list/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-feature-context/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-refresh-feature-doc/SKILL.md"* ]] || false
 }
 
 @test "UPGRADE_WORKFLOW step 2: survey reports CHANGED and resolves stealth paths" {
