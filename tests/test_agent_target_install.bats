@@ -105,6 +105,47 @@ JSON
   [[ "$output" == *"opencode"* && "$output" == *"lifecycle support are unavailable"* ]]
 }
 
+@test "interactive project menu exposes both mixed OpenCode provider targets" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run python3 - "$INSTALLER" "$TEST_HOME" "$TEST_PROJECT" "$fake_bin" <<'PY'
+import os, pty, select, subprocess, sys, time
+installer, home, project, fake_bin = sys.argv[1:]
+for choice, missing, expected in ((b"5", "claude", "project=claude,opencode"),
+                                 (b"6", "codex", "project=codex,opencode")):
+    master, slave = pty.openpty()
+    env = dict(os.environ, HOME=home, _RIG_DRIFT_DIR=project,
+               PATH=f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
+               _RIG_TEST_MISSING_COMMANDS=missing)
+    process = subprocess.Popen(["bash", installer, "--project-only", "--target", project,
+                                "--strategy", "merge", "--tracking", "repo"],
+                               stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+    os.write(master, b"n\n" + choice + b"\ny\n")
+    output = bytearray()
+    deadline = time.monotonic() + 30
+    while process.poll() is None and time.monotonic() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.2)
+        if ready:
+            try: output.extend(os.read(master, 65536))
+            except OSError: break
+    if process.poll() is None:
+        process.kill(); raise SystemExit("interactive installer timed out")
+    while True:
+        try: output.extend(os.read(master, 65536))
+        except OSError: break
+    os.close(master)
+    text = output.decode(errors="replace")
+    if process.returncode != 1 or expected not in text:
+        raise SystemExit(f"choice {choice!r} did not select {expected}: exit={process.returncode}; output={text}")
+    if "5) Claude + OpenCode  6) Codex + OpenCode" not in text:
+        raise SystemExit("interactive menu did not display both mixed-provider options")
+PY
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
 @test "codex-only project omits Claude integration and keeps shared Rig core" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent codex --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]
@@ -249,9 +290,12 @@ JSON
 }
 
 @test "invalid selector exits 2 without writes" {
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent other --target "$TEST_PROJECT" --strategy merge
-  [ "$status" -eq 2 ]
-  [ ! -e "$TEST_PROJECT/.rig" ]
+  local selector
+  for selector in other 'claude,' ',claude' 'claude,,codex'; do
+    run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent "$selector" --target "$TEST_PROJECT" --strategy merge
+    [ "$status" -eq 2 ]
+    [ ! -e "$TEST_PROJECT/.rig" ]
+  done
 }
 
 @test "selector for disabled layer is rejected" {
@@ -448,7 +492,10 @@ import json, sys
 capability = next(c for c in json.load(open(sys.argv[1]))['capabilities'] if c['id'] == 'project-rig-core')
 artifacts = {a['path'] for a in capability['artifacts'] if a['required']}
 assert {'bin/rig-session-resolve.py', 'bin/rig-session-index.py', 'bin/rig-snapshot.py'} <= artifacts
+assert 'opencode' in capability['agents']
 PY
+  run python3 "$checker" "$manifest" --layer project --agents opencode --root "$TEST_PROJECT"
+  [ "$status" -eq 0 ]
   run python3 "$checker" "$manifest" --layer project --agents none --root "$TEST_PROJECT"
   [ "$status" -eq 0 ]
   rm "$TEST_PROJECT/bin/rig-session-resolve.py"
@@ -465,6 +512,10 @@ PY
   run python3 "$checker" "$manifest" --layer project --agents none --root "$TEST_PROJECT"
   [ "$status" -eq 1 ]
   [[ "$output" == *'"id":"rig-snapshot-writer","type":"exists","target":"bin/rig-snapshot.py","required":true,"status":"fail"'* ]] || return 1
+  printf '{"schema_version":1,"capabilities":[{"id":"bad-agent","layer":"project","agents":["unknown"],"smoke":[]}]}' > "$TEST_ROOT/invalid-agent-capability.json"
+  run python3 "$checker" "$TEST_ROOT/invalid-agent-capability.json"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"invalid agent list in capability bad-agent"* ]]
 }
 
 @test "final summary reports matrix degradation smoke and Codex next step" {

@@ -996,6 +996,7 @@ normalize_agent_target() {
     none|claude|codex|opencode|both|all) printf '%s' "$value"; return 0 ;;
   esac
   [[ -n "$value" ]] || return 1
+  [[ "$value" != ,* && "$value" != *, && "$value" != *,,* ]] || return 1
   local IFS=,
   local -a providers
   read -r -a providers <<< "$value"
@@ -1864,9 +1865,10 @@ choose_agent_target() {
   local layer="$1" choice
   echo "Agent target for the $layer layer:" >&2
   if [[ "$layer" == project ]]; then
-    echo "  1) Claude  2) Codex  3) Both  4) None  5) OpenCode  6) All" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6] (default: 1): ")" choice
-    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo opencode;; 6) echo all;; *) error "Invalid target choice"; return 2;; esac
+    echo "  1) Claude  2) Codex  3) Both  4) None" >&2
+    echo "  5) Claude + OpenCode  6) Codex + OpenCode  7) OpenCode  8) All" >&2
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice
+    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo claude,opencode;; 6) echo codex,opencode;; 7) echo opencode;; 8) echo all;; *) error "Invalid target choice"; return 2;; esac
   else
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
     read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
