@@ -726,8 +726,8 @@ MANIFEST="$RIG_DIR/memory/.rig-manifest"
 if [[ -f "$MANIFEST" ]]; then
   while IFS= read -r line; do
     [[ "$line" =~ ^# ]] && continue; [[ -z "$line" ]] && continue
-    manifest_hash=$(echo "$line" | awk '{print $1}')
-    rel_path=$(echo "$line" | awk '{print $2}')
+    manifest_hash=$(echo "$line" | awk '{print $(1)}')
+    rel_path=$(echo "$line" | awk '{print $(2)}')
     # .rig/-prefixed entries live at the external $RIG_DIR in stealth/external
     # tracking, not $REPO/.rig/ -- resolving them as $REPO/$rel_path silently
     # skips every one of them (the -f check finds nothing there and the loop
@@ -741,9 +741,9 @@ if [[ -f "$MANIFEST" ]]; then
     fi
     [[ -f "$installed_path" ]] || continue
     if command -v sha256sum >/dev/null 2>&1; then
-      current_hash=$(sha256sum "$installed_path" 2>/dev/null | awk '{print $1}')
+      current_hash=$(sha256sum "$installed_path" 2>/dev/null | awk '{print $(1)}')
     elif command -v shasum >/dev/null 2>&1; then
-      current_hash=$(shasum -a 256 "$installed_path" 2>/dev/null | awk '{print $1}')
+      current_hash=$(shasum -a 256 "$installed_path" 2>/dev/null | awk '{print $(1)}')
     else
       echo "ERROR: sha256sum or shasum is required to inspect the manifest." >&2
       exit 1

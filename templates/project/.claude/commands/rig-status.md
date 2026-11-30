@@ -159,7 +159,7 @@ Read from `CLAUDE.md` and `$RIG_DIR/VERSION`:
 
 ```bash
 RIG_VERSION=$(cat "$RIG_DIR/VERSION" 2>/dev/null || echo "unknown")
-BASE_BRANCH=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE_BRANCH=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
 ISSUE_TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
 ```
@@ -294,6 +294,10 @@ Output section heading: `**Pending flags:**`
 ---
 
 ## Section 5 — settings.json
+
+This section checks Claude Code configuration. For an OpenCode-only project,
+report `.claude/settings.json` as not applicable and skip this section; do not
+offer a Claude settings repair as an OpenCode fix.
 
 Read `$REPO/.claude/settings.json` using `python3`:
 

@@ -10,7 +10,20 @@ capability; never infer identity or enforcement. Git hooks still run when Git
 invokes them. Use `bin/rig doctor --json` to inspect OpenCode project delivery.
 """
 
+SESSION_REQUIRED = frozenset({
+    "rig-connector-preflight", "rig-handoff", "rig-post-merge",
+    "rig-session-name", "rig-wrap",
+})
 
-def guard_body(body: str) -> str:
+SESSION_ENTRY_GATE = """**Stop before starting this workflow in OpenCode.** It requires
+an exact Rig session or provider lifecycle event, and The Rig does not install
+an OpenCode session adapter. Do not read or write workflow state, run commands,
+or infer a session from a process, title, branch, or transcript. Tell the user
+that this workflow is unavailable in the OpenCode project delivery tier.
+"""
+
+
+def guard_body(name: str, body: str) -> str:
     """Keep canonical workflow text while making its runtime limits explicit."""
-    return OPEN_CODE_BOUNDARY + "\n" + body
+    gate = SESSION_ENTRY_GATE + "\n" if name in SESSION_REQUIRED else ""
+    return gate + OPEN_CODE_BOUNDARY + "\n" + body

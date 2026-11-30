@@ -51,7 +51,7 @@ def generate(output: Path, sources: list[Path], base_branch: str) -> None:
             f"name: {name}\n"
             f"description: Run The Rig {name} workflow for this repository.\n"
             "---\n\n"
-            + guard_body(body.rstrip("\n"))
+            + guard_body(name, body.rstrip("\n"))
             + "\n"
         )
 

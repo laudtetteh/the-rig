@@ -49,6 +49,29 @@ teardown() { rm -rf "$CASE_DIR"; }
   [ ! -e "$CASE_DIR/many" ]
 }
 
+@test "rendered command corpus keeps awk field syntax and gates session workflows at entry" {
+  run python3 "$RENDERER" --output "$CASE_DIR/corpus" --base-branch main \
+    "$REPO_ROOT"/templates/project/.claude/commands/rig-*.md
+  [ "$status" -eq 0 ]
+  python3 - "$CASE_DIR/corpus" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+files = {path.stem: path.read_text() for path in Path(sys.argv[1]).glob("rig-*.md")}
+assert files
+for name, body in files.items():
+    assert "OpenCode project delivery boundary (V2.4.2)" in body, name
+    for awk_body in re.findall(r"\bawk\s+'([^']*)'", body):
+        assert not re.search(r"\$\{[0-9]+\}", awk_body), (name, awk_body)
+for name in ("rig-wrap", "rig-post-merge", "rig-session-name", "rig-handoff", "rig-connector-preflight"):
+    assert files[name].index("Stop before starting this workflow") < files[name].index("# Command:"), name
+assert "Stop before starting this workflow" not in files["rig-help"]
+assert "local desired_branch=\"${1}\"" in files["rig-task"]
+PY
+  [ "$(printf 'alpha beta\n' | awk '{print $(1) ":" $(2)}')" = 'alpha:beta' ]
+}
+
 @test "OpenCode command renderer rejects collisions and duplicate sources" {
   printf 'body\n' > "$CASE_DIR/rig-example.md"
   printf 'rig-example\n' > "$CASE_DIR/reserved.txt"

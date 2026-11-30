@@ -215,7 +215,7 @@ keep the commands between them executable:
 REPO=$(git rev-parse --show-toplevel)
 TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
 TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
-CREATOR=$(grep "^issue-creator:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+CREATOR=$(grep "^issue-creator:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 printf 'tracking=%s creator=%s\n' "$TRACKING" "${CREATOR:-user}"
 # kickoff-tracker-probe-end
 ```

@@ -48,7 +48,7 @@ def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str
         "---\n"
         f"description: Run The Rig {name} workflow for this repository.\n"
         "---\n\n"
-        + guard_body(body.rstrip()) + "\n"
+        + guard_body(name, body.rstrip()) + "\n"
     )
 
 
