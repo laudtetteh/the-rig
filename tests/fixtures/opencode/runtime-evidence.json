@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-11-30",
+  "platform": "Darwin 24.4.0 x86_64",
+  "candidates": [
+    {
+      "version": "1.18.10",
+      "channel": "V1",
+      "source": "opencode-darwin-x64@1.18.10, selected from opencode-ai@1.18.10 (https://www.npmjs.com/package/opencode-darwin-x64/v/1.18.10)",
+      "mode": "default CLI mode only; --help exposes no --standalone flag; temporary HOME/XDG roots",
+      "support_claim": false,
+      "observed": [
+        "opencode --version returned 1.18.10",
+        "debug config resolved a project command file from .opencode/command/ into command.rig-probe",
+        "debug skill listed a project skill from .opencode/skills/rig-probe/SKILL.md"
+      ],
+      "fixture_results": {
+        "project_command_discovery": "verified",
+        "project_skill_discovery": "verified",
+        "instruction_loading": "inconclusive",
+        "command_invocation_and_reload": "inconclusive"
+      },
+      "inconclusive": [
+        "CLAUDE.md versus AGENTS.md instruction precedence",
+        "global/project override and collision behavior",
+        "command execution and reload behavior",
+        "static permission behavior and complete shell-block safety",
+        "MCP non-interference",
+        "native session identity, lifecycle events, end versus idle, and mutation interception"
+      ]
+    },
+    {
+      "version": "2.4.2",
+      "channel": "V2",
+      "source": "pre-existing local executable at ~/.local/bin/opencode; installation provenance not established",
+      "binary_sha256": "7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649",
+      "mode": "background-service and --standalone with temporary HOME/XDG roots; discovery API runs foreground loopback serve with fixed OPENCODE_PASSWORD",
+      "support_claim": false,
+      "observed": [
+        "opencode --version returned v2.4.2",
+        "The isolated foreground discovery API authenticated with the configured OPENCODE_PASSWORD and /api/info reported v2.4.2",
+        "The V2 API listed the project opencode.jsonc and .opencode config sources for both canonical and lexical project directory queries",
+        "debug config discovered and parsed project opencode.jsonc including trailing-comma JSONC and permissions normalization",
+        "session list --format json returned an empty JSON list for a fresh background-service fixture",
+        "session list --standalone --format json returned an empty JSON list for a fresh standalone fixture",
+        "The command and skill list endpoints returned only built-ins despite the project definitions, so they do not establish registration for this version.",
+        "The session command API invoked flat and nested Markdown commands and a JSONC command; template markers and arguments persisted, while an unknown command returned 404 and added no prompt.",
+        "The experimental session skill API loaded and persisted skill body markers from .opencode/skills, .agents/skills, and .claude/skills.",
+        "In the isolated --standalone run probe, the local mock captured both root and nested user-request markers, proving the request capture path worked; the same captured messages contained none of the root/nested AGENTS.md or CLAUDE.md markers, conflicting with an earlier manual observation.",
+        "A V2 project plugin using default export id plus setup(ctx) registered execute.before and received tool name, IDs, and full input for project write, edit, external write, shell, and incomplete write calls.",
+        "Throwing from execute.before prevented those exact tool calls and left fixture targets unchanged; the shell event exposed raw command text but no parsed target list was established.",
+        "A patch-like tool was not offered in one malformed-write request; this does not establish runtime-wide patch availability.",
+        "The server API created native ses_ session IDs; GET round-tripped root/child identities and child parentID; fork returned a distinct ID with source sessionID and a through-message boundary.",
+        "A live session.created event carried the created session ID and durable aggregate sequence 0; absence from active sessions did not establish a durable end."
+      ],
+      "fixture_results": {
+        "project_config_source_discovery": "verified_for_exact_v2_4_2_api_queries",
+        "project_command_list_endpoint": "inconclusive_false_negative_for_project_definitions",
+        "project_command_session_invocation": "verified_for_exact_v2_4_2_api_calls",
+        "project_skill_list_endpoint": "inconclusive_false_negative_for_project_definitions",
+        "project_skill_experimental_activation": "verified_for_exact_v2_4_2_api_calls",
+        "tui_command_execution": "untested",
+        "model_execution_of_command_and_skill": "untested",
+        "instruction_prompt_capture_control": "verified_user_request_markers_for_exact_v2_4_2_cli_calls",
+        "root_nested_instruction_loading": "inconclusive_conflicting_observations",
+        "plugin_execute_before_registration": "verified",
+        "write_edit_shell_deny_smoke": "verified_for_exact_probe_cases",
+        "complete_mutation_target_interception": "inconclusive",
+        "native_session_create_child_and_fork": "verified_for_api_identity_fields",
+        "successful_provider_continuation": "inconclusive",
+        "durable_end_and_lifecycle_ordering": "inconclusive"
+      },
+      "inconclusive": [
+        "CLAUDE.md versus AGENTS.md instruction loading and precedence; the checked-in V2 prompt capture saw user request markers but no file markers, conflicting with an earlier manual observation",
+        "TUI command execution, command collision/reload behavior, model execution of command or skill prompts, and list endpoint correctness",
+        "permission enforcement and shell-block safety",
+        "MCP non-interference",
+        "complete target extraction for shell commands and any patch-like tool pathway",
+        "successful provider-backed continuation and actual subagent execution",
+        "durable end versus idle/background-service state, event replay/order/retry, and compaction"
+      ]
+    }
+  ],
+  "fixtures": {
+    "discovery": "tests/fixtures/opencode/discovery-contract.sh",
+    "instruction_contract": "tests/test_opencode_instruction_contract.bats",
+    "invocation": "tests/fixtures/opencode/invocation-contract.sh",
+    "plugin": "tests/fixtures/opencode/plugin-contract.sh",
+    "session": "tests/fixtures/opencode/session-contract.sh"
+  },
+  "decision": "Neither candidate has first-class support approval. Delivery and lifecycle capabilities remain gated until the inconclusive rows are tested or explicitly excluded from the supported contract."
+}

@@ -43,6 +43,10 @@
   "tests/test_codex_config_merge.bats": 5.0,
   "tests/test_codex_fallback.bats": 5.0,
   "tests/test_codex_parity.bats": 5.0,
+  "tests/test_opencode_runtime_contract.bats": 5.0,
+  "tests/test_opencode_discovery_contract.bats": 5.0,
+  "tests/test_opencode_plugin_contract.bats": 5.0,
+  "tests/test_opencode_session_contract.bats": 5.0,
   "tests/test_command_lint.bats": 5.0,
   "tests/test_commit_attribution.bats": 5.0,
   "tests/test_commit_policy_runtime.bats": 31.3,
@@ -95,5 +99,7 @@
   "tests/test_commit_cleanup.bats": 5.0,
   "tests/test_rig_config.bats": 5.0,
   "tests/test_install_concurrency.bats": 120.0,
-  "tests/test_session_skills.bats": 5.0
+  "tests/test_session_skills.bats": 5.0,
+  "tests/test_opencode_invocation_contract.bats": 5.0,
+  "tests/test_opencode_instruction_contract.bats": 5.0
 }
