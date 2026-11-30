@@ -9,6 +9,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.31.1] — 2026-11-30
+
+### Fixed
+
+- Corrected `/rig-upgrade` guidance for OpenCode-only and mixed provider selections, project versus global scope, and OpenCode staging and leftover audits (#762, #764).
+- Reconciled the published OpenCode release evidence and runtime claims, and repaired historical command-audit links (#763).
+
 ## [1.31.0] — 2026-11-30
 
 ### Added
