@@ -52,23 +52,19 @@ project = root / "project"
 for path in (home, project):
     path.mkdir(parents=True)
 subprocess.run(["git", "init", "--quiet", str(project)], check=True)
-env = os.environ.copy()
-for name in list(env):
-    upper = name.upper()
-    if any(token in upper for token in (
-        "API_KEY", "APIKEY", "ACCESS_TOKEN", "AUTH_TOKEN", "CLIENT_SECRET",
-        "API_TOKEN", "SECRET_ACCESS_KEY", "CREDENTIAL", "OPENROUTER", "ANTHROPIC",
-    )):
-        env.pop(name, None)
-for name, value in {
+env = {
+    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+    "TMPDIR": str(root),
     "HOME": str(home),
     "XDG_CONFIG_HOME": str(home / "config"),
     "XDG_DATA_HOME": str(home / "data"),
     "XDG_CACHE_HOME": str(home / "cache"),
     "XDG_STATE_HOME": str(home / "state"),
     "OPENCODE_PASSWORD": "rig-session-fixture-local-only",
-}.items():
-    env[name] = value
+    "OPENCODE_SERVER_USERNAME": "opencode",
+    "OPENCODE_DISABLE_MODELS_FETCH": "1",
+    "OPENCODE_AUTOUPDATE": "0",
+}
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -77,7 +73,7 @@ auth = "Basic " + base64.b64encode(b"opencode:rig-session-fixture-local-only").d
 server = None
 
 
-def request(path, method="GET", payload=None, timeout=5):
+def request(path, method="GET", payload=None, timeout=15):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         base + path,
