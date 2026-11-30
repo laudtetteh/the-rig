@@ -94,7 +94,7 @@ from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
-text = path.read_text().replace('"$XDG_STATE_HOME"', '"/Users/shared/opencode-state"')
+text = path.read_text().replace('"$XDG_STATE_HOME"', '"/opt/shared/opencode-state"')
 path.write_text(text)
 PY
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="1.18.10" bash "$FIXTURE"
