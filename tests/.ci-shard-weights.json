@@ -47,6 +47,7 @@
   "tests/test_opencode_discovery_contract.bats": 5.0,
   "tests/test_opencode_plugin_contract.bats": 5.0,
   "tests/test_opencode_session_contract.bats": 5.0,
+  "tests/test_opencode_lifecycle_events_contract.bats": 5.0,
   "tests/test_command_lint.bats": 5.0,
   "tests/test_commit_attribution.bats": 5.0,
   "tests/test_commit_policy_runtime.bats": 31.3,
@@ -112,5 +113,7 @@
   "tests/test_opencode_doctor_inventory.bats": 10.0,
   "tests/test_opencode_provider_matrix.bats": 450.0,
   "tests/test_opencode_installed_delivery.bats": 45.0,
-  "tests/test_opencode_bootstrap_provenance.bats": 10.0
+  "tests/test_opencode_bootstrap_provenance.bats": 10.0,
+  "tests/test_opencode_external_rig_mutation.bats": 5.0,
+  "tests/test_opencode_lifecycle_events.bats": 5.0
 }
