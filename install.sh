@@ -154,7 +154,7 @@ git_exclude_contains() {
 #
 # Rig-owned:   bin/rig and its shipped helpers, .claude/hooks/,
 #              .claude/commands/, .agents/skills/, generated
-#              .opencode/skills/rig-*/SKILL.md,
+#              .opencode/skills/rig-<name>/SKILL.md (one directory only),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
@@ -163,13 +163,15 @@ git_exclude_contains() {
 # Special:     .claude/settings.json (always smart-merged, not manifest-tracked)
 is_rig_owned() {
   local rel="$1"
+  if is_generated_opencode_skill "$rel"; then
+    return 0
+  fi
   case "$rel" in
     bin/rig|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
     .agents/skills/*|\
-    .opencode/skills/rig-*/SKILL.md|\
     .codex/skills/rig-sprint/SKILL.md|\
     .codex/hooks.json|\
     .codex/hooks/*|\
@@ -185,7 +187,7 @@ is_rig_owned() {
 }
 
 is_generated_opencode_skill() {
-  [[ "$1" == .opencode/skills/rig-*/SKILL.md ]]
+  [[ "$1" =~ ^\.opencode/skills/rig-[^/]+/SKILL\.md$ ]]
 }
 
 is_structurally_user_owned() {
@@ -277,9 +279,12 @@ GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"  # global layer manife
 CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
 
 manifest_artifact_source() {
+  if is_generated_opencode_skill "$1"; then
+    echo generated-opencode
+    return
+  fi
   case "$1" in
     .agents/skills/*) echo generated-codex ;;
-    .opencode/skills/rig-*/SKILL.md) echo generated-opencode ;;
     .codex/*) echo codex-native ;;
     .claude/*) echo claude-native ;;
     .rig/*) echo shared-rig ;;
@@ -4123,7 +4128,7 @@ retire_rig_artifacts() {
       case "$old_rel" in
         .claude/commands/*) [[ "${INSTALL_COMMANDS:-false}" == true ]] || continue ;;
         .agents/*|.codex/skills/*) has_agent "${PROJECT_AGENT:-}" codex || continue ;;
-        .opencode/skills/rig-*/SKILL.md) has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
+        .opencode/skills/*) is_generated_opencode_skill "$old_rel" || continue; has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
       esac
     fi
     retire_rig_artifact "$layer" "$old_rel" "$new_rel" "$builtin" "$reason" || return 1
@@ -5739,9 +5744,7 @@ PYEOF
         _stealth_exclude ".codex/"
         if [[ -f "$MANIFEST_FILE" ]]; then
           while IFS=' ' read -r _stealth_hash _stealth_rel; do
-            case "$_stealth_rel" in
-              .opencode/skills/rig-*/SKILL.md) _stealth_exclude "$_stealth_rel" ;;
-            esac
+            is_generated_opencode_skill "$_stealth_rel" && _stealth_exclude "$_stealth_rel"
           done < "$MANIFEST_FILE"
         fi
         _stealth_exclude ".mcp.json"
@@ -5781,7 +5784,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-*/SKILL.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 
