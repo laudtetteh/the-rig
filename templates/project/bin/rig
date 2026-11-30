@@ -78,10 +78,40 @@ rig_bootstrap_paths() {
   rig="$(python3 "$(dirname "${BASH_SOURCE[0]}")/rig-path.py" "$primary")" || return 1
   manifest="$rig/memory/.rig-manifest"
   RIG_PRIMARY="$primary" RIG_MANIFEST="$manifest" RIG_FIXED_PATHS="$RIG_WORKTREE_BOOTSTRAP_PATHS" python3 - <<'PY'
-import os, pathlib, re
+import hashlib, json, os, pathlib, re, stat
 primary = pathlib.Path(os.environ["RIG_PRIMARY"])
 paths = os.environ["RIG_FIXED_PATHS"].split()
 manifest = pathlib.Path(os.environ["RIG_MANIFEST"])
+provenance = manifest.with_name(manifest.name + ".json")
+entries = {}
+if provenance.is_file() and not provenance.is_symlink():
+    try:
+        data = json.loads(provenance.read_text(encoding="utf-8"))
+        if data.get("schema_version") == 1 and isinstance(data.get("entries"), dict):
+            entries = data["entries"]
+    except (OSError, ValueError, AttributeError):
+        pass  # No trusted OpenCode inventory; preserve legacy bootstrap paths.
+
+def regular_file_hash(path):
+    # The exact allowlist has no traversal, but refuse symlinked parents and a
+    # symlink/FIFO at the leaf before reading any content.
+    for parent in path.parents:
+        if parent == primary:
+            break
+        if parent.is_symlink():
+            return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+            return digest.hexdigest()
+    except (OSError, ValueError):
+        return None
+
 if manifest.is_file():
     for line in manifest.read_text(encoding="utf-8").splitlines():
         fields = line.split(None, 1)
@@ -91,15 +121,23 @@ if manifest.is_file():
                     and (primary / rel).is_file()
                     and not (primary / rel).is_symlink()):
                 paths.append(rel)
-            # The hash record proves that the installer owned this exact path.
-            # Keep the allowlist narrow so user config, plugins, and extra
-            # commands or skills inside .opencode are never copied.
-            owned = re.fullmatch(r"[0-9a-fA-F]{64}  (.+)", line)
+            # A text hash alone is not ownership proof: require matching
+            # generated-OpenCode provenance and unchanged regular content.
+            owned = re.fullmatch(r"([0-9a-fA-F]{64})  (.+)", line)
             if owned and re.fullmatch(
                 r"\.opencode/(?:skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md|"
                 r"commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md)", rel
-            ) and (primary / rel).is_file() and not (primary / rel).is_symlink():
-                paths.append(rel)
+            ):
+                entry = entries.get(rel)
+                digest = owned.group(1).lower()
+                if (isinstance(entry, dict) and entry.get("owner") == "rig"
+                        and entry.get("source") == "generated-opencode"
+                        and entry.get("generator") == "opencode-mirror"
+                        and entry.get("provider") == "opencode"
+                        and entry.get("type") == "file"
+                        and entry.get("sha256") == digest
+                        and regular_file_hash(primary / rel) == digest):
+                    paths.append(rel)
 print(" ".join(dict.fromkeys(paths)))
 PY
 }
