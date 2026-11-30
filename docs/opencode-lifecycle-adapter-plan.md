@@ -76,6 +76,54 @@ exact paths and modes it proves.
 - Shell command target visibility limits (raw command only unless parsed targets
   are proven).
 
+## Capability 1 target inventory (from evidence)
+
+Mutation-capable paths observed or candidate. Capability 1 must handle all of
+these before claiming pre-write enforcement:
+
+- `write` with a single `path`/`filePath`/`file`/`target`.
+- `edit` with a single `path`/`filePath`/`file`/`target`.
+- `patch` / `apply_patch` when offered by the runtime; absence in one request is
+  not runtime-wide proof.
+- `shell` with a raw command string containing one or more paths.
+- Multi-target shell commands.
+- Multi-target patches.
+- Malformed payloads (missing tool, missing args, wrong types).
+- Path aliases (relative, `~`, symlink, FIFO, race).
+- External `$RIG_DIR` paths.
+- In-repo protected paths from `templates/project/.rig/rules/protected-paths.txt`.
+
+Capability 1 must not assume parsed shell targets are available. If only raw
+command text is visible, denial must use conservative string/path detection and
+remain explicitly incomplete for shell parsing.
+
+## Capability 1 test design
+
+Positive:
+- exact version accepted
+- exact API contract accepted
+- protected in-repo write denied
+- protected external `$RIG_DIR` write denied
+- protected edit denied
+- protected shell command denied
+- multi-target patch denied when any target is protected
+
+Negative:
+- unknown version rejected
+- malformed payload rejected
+- path alias/symlink/FIFO/race rejected
+- non-protected allowed write succeeds
+- no mutation on denied call
+- plugin not registered for non-V2.4.2
+
+Required checks:
+- target extraction for each tool
+- raw command visibility for shell
+- no parsed-target assumption for shell
+- fail-closed on unknown event shape
+- no lifecycle/session claim
+- no protected-path parity claim beyond tested paths
+
 ## Release stance
 
 No release until Capability 1 (and any later capabilities) pass full acceptance
