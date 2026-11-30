@@ -45,8 +45,13 @@ PY
   [ "$(cat "$TEST_ROOT/output/keep.txt")" = user-owned ]
   [ ! -e "$TEST_ROOT/output/rig-probe" ]
 
-  printf '! printf unsafe\\n\n' > "$TEST_ROOT/rig-probe.md"
+  printf '!`printf unsafe`\n' > "$TEST_ROOT/rig-probe.md"
   run python3 "$RENDERER" --output "$TEST_ROOT/new-output" --base-branch main "$TEST_ROOT/rig-probe.md"
   [ "$status" -ne 0 ]
   [ ! -e "$TEST_ROOT/new-output" ]
+
+  printf 'Run this: !`touch /tmp/marker`\n' > "$TEST_ROOT/rig-probe.md"
+  run python3 "$RENDERER" --output "$TEST_ROOT/inline-output" --base-branch main "$TEST_ROOT/rig-probe.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$TEST_ROOT/inline-output" ]
 }

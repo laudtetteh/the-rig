@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
-SHELL_BLOCK = re.compile(r"^[ \t]*!", re.MULTILINE)
+SHELL_BLOCK = re.compile(r"![ \t]*`")
 
 
 def generate(output: Path, sources: list[Path], base_branch: str) -> None:
