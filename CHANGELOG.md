@@ -9,19 +9,51 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.30.0] — 2026-11-29
+
 ### Added
 
-- Consolidated Rig gaps triage and impact review for the first implementation wave, including in-repo and external Rig installs (#596).
+- Rig gaps now have a consolidated triage and impact review workflow, including source indexing, ordering, collection coverage, and tracker deduplication across in-repo and external installs (#596, #605, #621, #625, #630).
+- Session history can be indexed across projects and resumed with exact provider identity; `/wrap --checkpoint` saves owned handoffs without completing the active session (#591, #597, #608, #609).
+- `/kickoff` supports configured issue trackers, validates supplied references, and gates GitHub label and issue writes against the exact repository and action (#615, #656, #680, #683, #696, #707).
+- `rig doctor` reports explicit pass, fail, skipped, and advisory states, audits Claude/Codex parity, and can repair missing linked-worktree bootstrap files with confirmation (#603, #604, #644).
+- `/ship` now shows concise evidence at commit and merge gates and reviews pull request metadata immediately before merge (#614, #716).
+- Added `/rig-next`, `/rig-audit`, and `/rig-handoff` session skills for Claude and Codex, plus a skill for assessing PR review comments against the exact head (#718, #719, #723).
+- Safe artifact retirement now has a general foundation for removing unchanged Rig-owned files while preserving user customizations (#612).
+- Added configurable project roots, extensible issue-reference parsing, and guarded adoption for legacy external or stealth installs without owner records (#608, #661, #668, #683).
+- Workflow and session guidance now includes issue batch ledgers, isolated sprint-session coverage, and more accurate current-state documentation (#580, #581, #638, #618, #619, #657, #674, #685, #687).
 
 ### Changed
 
-- Claude worktree writes now stay in the session's own checkout; writes into another worktree are denied by default. Set `worktree-writes: primary` to keep the legacy redirect temporarily. The global `CLAUDE.md` hard rule is user-owned on upgrade; review it manually and replace its old "always work in the main repo" guidance with the current-checkout rule (#667).
+- Renamed shipped Rig commands and skills to the `rig-` namespace. Clean manifest-owned legacy copies are retired during upgrade; customized copies are preserved with a warning and must be removed manually (#714, #715, #725, #744).
+- Aligned task ownership across run, ship, wrap, and post-merge so tasks remain active through review and move to done only after merge; post-merge now writes the final completion notes (#600, #664, #712).
+- Session snapshots now preserve separate active handoffs during concurrent workflows, use owner-aware writes and recoverable locks, and retain current shared context when task drafts contain stale or partial headers (#592, #598, #689).
+- Worktree and Git-layout handling now respects configured hook directories, linked worktrees, exact project roots, and same-name stealth projects; adoption of legacy installs is explicit and guarded (#661, #671).
+- Permission auto-approval is limited to read-only inspection and Markdown notes in Rig memory, tasks, and docs; protected paths are matched by filesystem identity, and hook-loaded Rig files are protected (#675).
+- Upgrades honor the configured base branch, reject ambiguous or invalid settings, and report when an explicit override differs from `CLAUDE.md` (#659).
+- Commit and branch guidance now follows the configured conventions and applies commit cleanup consistently (#697).
+- Ship and post-merge now check PR body claims against the final diff; merge-boundary review also checks PR metadata (#670, #614).
+- Commit cleanup settings now honor `commit-cleanup: no` without disabling commit guards (#698).
+- Installer skip handling now preserves customized executables and reports skipped-file impact truthfully (#588, #620, #634, #635).
+- Ship, sprint, and task workflows now clarify PR evidence, session-scoped planning, and checkpoint handling; issue state and progress updates follow the task lifecycle (#599, #609, #637, #638, #716, #718, #719, #723, #730).
+- Documentation now resolves project paths through `$RIG_DIR` where needed, avoids maintainer-only checkout paths in shipped guidance, and respects optional Codex contributor skills (#666, #720).
+- Session names and handoffs now preserve exact ownership and remain display-only when offered for a later session (#597, #609, #717, #729).
 - Issue, label, and comment writes now require approval of the exact target and content immediately before each action; `issue-creator: agent` drafts first and files only after approval (#684).
-- Session snapshots now preserve separate active task handoffs across concurrent wrap, post-merge, and ship workflows, with owner-aware writes and recoverable workflow locks (#598).
-- Permission auto-approval now covers only read-only inspection and Markdown notes under the Rig's memory, tasks, and docs (excluding owner-approved conventions); hook-loaded Rig files are protected, and protected paths are matched by filesystem identity, including `MultiEdit` writes (#675).
+- Claude worktree writes now stay in the session's own checkout; writes into another worktree are denied by default. Set `worktree-writes: primary` to keep the legacy redirect temporarily. The global `CLAUDE.md` hard rule is user-owned on upgrade; review it manually and replace its old "always work in the main repo" guidance with the current-checkout rule (#667).
 
 ### Fixed
 
+- macOS Bash 3.2 portability is checked in hosted CI, installer temporary files use portable isolated paths, and test fixtures no longer rely on unsafe shared state (#669, #676, #724, #726).
+- Session and hook workflows now use exact-session identity, preserve branch-change warnings, handle stale `/status` state, and keep provider-private transcript data out of unverified project ownership paths (#590, #595, #602, #664, #727, #731).
+- Installer and doctor behavior now handles linked-worktree bootstrap, non-regular files, symlinks, stale manifests, convergence baselines, and rollback boundaries more safely (#589, #592, #603, #606, #607, #636, #650, #661).
+- Codex command generation and parity checks now cover the supported skill layout and repair historical parity gaps (#604, #648, #688).
+- Tracker parsing and approval checks now handle quoted configuration, repository changes, and exact target confirmation without allowing a working-directory change to redirect writes (#615, #656, #665, #683, #684, #696, #707).
+- Commit and post-merge guidance now preserves human trailers, displays handoff prompts without executing them, and orders progress updates consistently (#589, #594, #606, #607, #717).
+- Public and shipped workflow documentation was corrected for current install modes, recovery behavior, CI, session identity, and provider-specific capabilities (#591, #649, #657, #672, #674, #685, #687).
+- Project path resolution, upgrader entry points, sprint placeholders, and privacy scrubbing now handle additional unusual layouts and state safely (#601, #623, #660, #663, #673, #686).
+- Historical flat session records can be inspected and reversibly quarantined; agent-plan postflight now verifies expected files before reporting success (#624, #623).
+- CLI help, provider reminders, task status, and generated hooks now agree across supported invocation paths (#599, #613, #616, #617, #633).
+- Hook status tips and lifecycle reporting now avoid stale dashboard state and account for all selected task outcomes (#600, #631, #727, #731).
 - Notification setup no longer depends on `jq`; its settings JSON is validated before the atomic write. Kickoff and Codex hook checks use `grep` from `PATH`, and shipped upgrade examples have portable SHA-256 fallbacks and no maintainer-machine paths. The README now lists the supported minimum Bash, Python, and Git versions and non-Homebrew Gitleaks installation options (#662).
 - Owned-task snapshot updates now retain the current shared context even when their drafts contain only a handoff or an older shared header; wrap and post-merge explain how to continue handoff updates after a session record completes (#689).
 - Claude pre-tool policy now enforces protected-file and command checks on real hook payloads (#593).
