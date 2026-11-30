@@ -4360,11 +4360,63 @@ LEGACY_DELETED_RIG_PATHS = {
 }
 
 
-def change_path_allowed(root, rel, operation):
+def historical_opencode_deleted(rel, change):
+    """Trust an obsolete generated file only through the pre-upgrade manifests.
+
+    Retirement removes its current manifest entry, so rollback cannot use the
+    live manifest for this one deleted path. Keep the saved snapshot anchored to
+    this report and require both prior manifests plus the report's pre-hash.
+    """
+    if not re.fullmatch(
+        r"\.opencode/(?:commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md|"
+        r"skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md)", rel
+    ):
+        return False
+    before = change.get("before") if isinstance(change, dict) else None
+    old_hash = before.get("hash") if isinstance(before, dict) else None
+    if not isinstance(old_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", old_hash):
+        return False
+    metadata = selected.get("metadata")
+    snapshot = metadata.get("snapshot_dir") if isinstance(metadata, dict) else None
+    if not isinstance(snapshot, str) or not os.path.isdir(snapshot) or os.path.islink(snapshot):
+        return False
+    allowed = {os.path.realpath(os.path.join(reports_dir, rollback_id + ".metadata"))}
+    if selected_name:
+        allowed.add(os.path.realpath(os.path.join(reports_dir, selected_name + ".metadata")))
+    if os.path.realpath(snapshot) not in allowed or not under_anchor(snapshot):
+        return False
+    saved_json = os.path.join(snapshot, ".rig-manifest.json")
+    saved_text = os.path.join(snapshot, ".rig-manifest")
+    if any(not os.path.isfile(path) or os.path.islink(path) for path in (saved_json, saved_text)):
+        return False
+    try:
+        with open(saved_json, encoding="utf-8") as handle:
+            record = json.load(handle)
+        with open(saved_text, encoding="utf-8") as handle:
+            text_rows = handle.read().splitlines()
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or record.get("schema_version") != 1:
+        return False
+    entries = record.get("entries")
+    entry = entries.get(rel) if isinstance(entries, dict) else None
+    return (isinstance(entry, dict)
+            and entry.get("owner") == "rig"
+            and entry.get("source") == "generated-opencode"
+            and entry.get("generator") == "opencode-mirror"
+            and entry.get("provider") == "opencode"
+            and entry.get("type") == "file"
+            and entry.get("sha256") == old_hash
+            and any(row == old_hash + "  " + rel for row in text_rows))
+
+
+def change_path_allowed(root, rel, operation, change):
     root_real = os.path.realpath(root)
     if root_real == PROJECT_ROOT:
         return rel in ALLOWED_PROJECT_PATHS or (
-            operation == "deleted" and rel in LEGACY_DELETED_RIG_PATHS
+            operation == "deleted" and (
+                rel in LEGACY_DELETED_RIG_PATHS or historical_opencode_deleted(rel, change)
+            )
         )
     if root_real == RIG_DIR:
         return rel in ALLOWED_RIG_PATHS
@@ -4466,7 +4518,7 @@ for change in selected.get("changes", []):
             "reason": "storage root is outside this project",
         })
         continue
-    if not change_path_allowed(root, rel, operation):
+    if not change_path_allowed(root, rel, operation, change):
         refusals.append({
             "path": rel,
             "reason": "path is not a Rig-managed rollback target",

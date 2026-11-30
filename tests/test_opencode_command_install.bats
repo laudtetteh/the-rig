@@ -112,7 +112,29 @@ PY
   local rollback_id
   rollback_id="$("$TEST_PROJECT/bin/rig" upgrade rollback --last --dry-run --json | jq -r .rollback_id)"
   [ -n "$rollback_id" ]
+  local report snapshot
+  report="$TEST_RIG_DIR/upgrade-reports/$rollback_id.json"
+  snapshot="$(jq -r .metadata.snapshot_dir "$report")"
+  cp "$snapshot/.rig-manifest.json" "$TEST_ROOT/saved-manifest.json"
+  python3 - "$snapshot/.rig-manifest.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+record = json.loads(path.read_text())
+record["entries"][".opencode/commands/rig-obsolete.md"]["owner"] = "user"
+path.write_text(json.dumps(record))
+PY
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --dry-run --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e 'any(.refused[]; .path == ".opencode/commands/rig-obsolete.md" and .reason == "path is not a Rig-managed rollback target")' >/dev/null
+  cp "$TEST_ROOT/saved-manifest.json" "$snapshot/.rig-manifest.json"
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --dry-run --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e 'any(.would_restore[]; .path == ".opencode/commands/rig-obsolete.md")' >/dev/null
   run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --confirm "$rollback_id"
+  if [ "$status" -ne 0 ]; then printf 'rollback failed: %s\n' "$output" >&2; fi
   [ "$status" -eq 0 ]
   [ -f "$old_command" ]
   [ "$(cat "$old_skill")" = 'customized skill' ]
