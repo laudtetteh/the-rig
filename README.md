@@ -1,10 +1,14 @@
 # The Rig
 
-> The Rig supports both Claude Code and Codex. Shared workflows and contracts are provider-neutral; Claude slash commands, Codex skills, and provider hook details are labeled where they differ.
+> The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.4.2 has a project-only delivery tier with generated commands and skills; session and enforcement integration is not installed.
 
-**An opinionated agentic coding system for Claude Code and Codex.**
+**An opinionated agentic coding system for Claude Code, Codex, and project-level OpenCode workflows.**
 
 The Rig wraps Claude Code and Codex with shared structured memory, enforced workflows, automated safety hooks, and commit-history discipline — so AI-assisted development stays consistent across sessions, agents, projects, and months.
+
+OpenCode receives the project workflow files described below. The global layer
+and provider hook lifecycle in the architecture diagram apply to Claude Code
+and Codex.
 
 Built and refined across 100+ pull requests on a real production project.
 
@@ -81,6 +85,7 @@ The Rig has two layers that load in sequence at every session start:
 | Memory system | `templates/project/.rig/memory/` | `PROGRESS.md` (log), `ERRORS.md` (pitfalls), `DECISIONS.md` (decisions), `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (session state), `RIG_GAPS.md` (improvement feedback) |
 | Task lifecycle | `templates/project/.rig/tasks/` | Structured task files through backlog → active → done |
 | Claude/Codex adapters | `templates/project/.claude/`, `.codex/`, generated `.agents/skills/` | Shared command behavior and protected-path enforcement across both agents |
+| OpenCode project delivery | Generated `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md` | Project workflows rendered from the canonical Claude commands; no OpenCode lifecycle adapter |
 | Feature docs | `templates/project/docs/features/` | README index + `/rig-doc-feature` and `/rig-refresh-feature-doc` commands for capturing and maintaining business-critical feature knowledge |
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
 | GitHub templates | `templates/project/.github/` | PR template + 3 issue templates |
@@ -133,6 +138,31 @@ git init
 
 The Rig stays in `~/tools/the-rig/`. Your project is clean. By default, Rig memory
 and task files are stored in `~/.rig/projects/<project-name>/` — not committed to your repo.
+
+### OpenCode project delivery
+
+The OpenCode project tier targets the pinned `2.4.2` runtime. Select it explicitly:
+
+```bash
+~/tools/the-rig/install.sh --project-only --project-agent opencode \
+  --target ~/code/my-project --tracking stealth --strategy merge
+cd ~/code/my-project
+bin/rig doctor --json
+```
+
+The installer keeps the project brain in `CLAUDE.md`, which the pinned
+`opencode --standalone run` fixture loaded by default when no `AGENTS.md` took
+precedence. It generates Rig commands and skills under `.opencode/`, preserves
+user-owned OpenCode files, and does not edit `opencode.json` or `opencode.jsonc`.
+If the project already has `AGENTS.md`, preflight and doctor warn that it may
+hide the Rig brain. Inspect that file and explicitly include the Rig instructions
+before relying on them; the installer leaves it untouched.
+`--project-agent both` still means Claude Code plus Codex; `all` selects all
+three providers, and comma-separated selections are supported. OpenCode global
+installation, native session records, lifecycle hooks, provider-side protected-path interception,
+TUI behavior, and other OpenCode versions remain outside the verified tier. See
+the [runtime contract](docs/opencode-runtime-contract.md) and
+[parity matrix](docs/opencode-parity-acceptance-matrix.md) for exact evidence.
 
 ---
 

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> Coexistence: first identify whether the failing surface is shared, Claude Code-specific, or Codex-specific. Provider hook/configuration diagnostics are not interchangeable; shared `.rig` state remains the common source of truth.
+> Coexistence: first identify whether the failing surface is shared, Claude Code-specific, Codex-specific, or OpenCode project delivery. Provider hook/configuration diagnostics are not interchangeable; shared `.rig` state remains the common source of truth.
 
 Common problems and how to fix them.
 
@@ -476,6 +476,34 @@ env -u YARN_NO_PROXY yarn test
 
 If that works, remove or scope the `YARN_NO_PROXY` export at its source. Unsetting
 only this variable preserves other proxy variables that unrelated tools may need.
+
+---
+
+## OpenCode project commands or skills are missing
+
+Check the selected provider and delivery inventory from the project root:
+
+```bash
+bin/rig doctor --json
+```
+
+The `opencode_skills` and `opencode_commands` checks inspect exact Rig-owned
+manifest paths. A selected OpenCode target without a recorded baseline is
+advisory; a missing or unsafe recorded file fails the check. Inspect the named
+paths, then preview a project-only upgrade before applying it:
+
+```bash
+/path/to/the-rig/install.sh --project-only --project-agent opencode \
+  --target "$PWD" --tracking stealth --strategy agent-plan
+```
+
+Use your project's actual tracking mode (`repo`, `local`, `external`, or
+`stealth`) and pass `--rig-dir` for a custom external Rig directory. The
+installer preserves user-owned `.opencode` files and does not edit OpenCode
+project config, plugins, or MCP settings. OpenCode global installation and
+native Rig session or protected-path hook support are unavailable in this
+project tier; installing again cannot enable them. The pinned runtime and
+tested modes are listed in the [runtime contract](opencode-runtime-contract.md).
 
 ---
 

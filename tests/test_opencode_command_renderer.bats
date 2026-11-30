@@ -1,0 +1,86 @@
+#!/usr/bin/env bats
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  RENDERER="$REPO_ROOT/installer/generate-opencode-commands.py"
+  CASE_DIR="$(mktemp -d)"
+}
+
+teardown() { rm -rf "$CASE_DIR"; }
+
+@test "OpenCode command renderer embeds canonical body and preserves Bash examples" {
+  printf '# Rig example\nRun $1 against [BASE_BRANCH].\n' > "$CASE_DIR/rig-example.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-example.md"
+  [ "$status" -eq 0 ]
+  [ -f "$CASE_DIR/out/rig-example.md" ]
+  grep -F 'description: Run The Rig rig-example workflow' "$CASE_DIR/out/rig-example.md"
+  grep -F 'OpenCode project delivery boundary (V2.4.2)' "$CASE_DIR/out/rig-example.md"
+  grep -F 'Run ${1} against main.' "$CASE_DIR/out/rig-example.md"
+}
+
+@test "OpenCode command renderer refuses shell blocks and template arguments before writing" {
+  printf 'unsafe !`touch /tmp/rig-unsafe`\n' > "$CASE_DIR/rig-shell.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-shell.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+  printf 'unsafe {{args}}\n' > "$CASE_DIR/rig-args.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-args.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+  printf 'unsafe $10\n' > "$CASE_DIR/rig-args.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-args.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+}
+
+@test "OpenCode command renderer refuses bare awk dollar zero and preserves safe syntax" {
+  printf "awk 'substr(\$0, 2, 1)'\n" > "$CASE_DIR/rig-awk.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-awk.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+  printf "awk 'substr(\$(0), 2, 1)'\n" > "$CASE_DIR/rig-awk.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-awk.md"
+  [ "$status" -eq 0 ]
+  grep -F 'substr($(0), 2, 1)' "$CASE_DIR/out/rig-awk.md"
+  [ "$(printf 'a \n' | awk 'substr($(0), 2, 1) != " "')" = '' ]
+  printf 'unsafe $10\n' > "$CASE_DIR/rig-many.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/many" --base-branch main "$CASE_DIR/rig-many.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/many" ]
+}
+
+@test "rendered command corpus keeps awk field syntax and gates session workflows at entry" {
+  run python3 "$RENDERER" --output "$CASE_DIR/corpus" --base-branch main \
+    "$REPO_ROOT"/templates/project/.claude/commands/rig-*.md
+  [ "$status" -eq 0 ]
+  python3 - "$CASE_DIR/corpus" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+files = {path.stem: path.read_text() for path in Path(sys.argv[1]).glob("rig-*.md")}
+assert files
+for name, body in files.items():
+    assert "OpenCode project delivery boundary (V2.4.2)" in body, name
+    for awk_body in re.findall(r"\bawk\s+'([^']*)'", body):
+        assert not re.search(r"\$\{[0-9]+\}", awk_body), (name, awk_body)
+for name in ("rig-wrap", "rig-post-merge", "rig-session-name", "rig-handoff", "rig-connector-preflight"):
+    assert files[name].index("Stop before starting this workflow") < files[name].index("# Command:"), name
+assert "Stop before starting this workflow" not in files["rig-help"]
+assert "local desired_branch=\"${1}\"" in files["rig-task"]
+PY
+  [ "$(printf 'alpha beta\n' | awk '{print $(1) ":" $(2)}')" = 'alpha:beta' ]
+}
+
+@test "OpenCode command renderer rejects collisions and duplicate sources" {
+  printf 'body\n' > "$CASE_DIR/rig-example.md"
+  printf 'rig-example\n' > "$CASE_DIR/reserved.txt"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main \
+    --reserved-names "$CASE_DIR/reserved.txt" "$CASE_DIR/rig-example.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main \
+    "$CASE_DIR/rig-example.md" "$CASE_DIR/rig-example.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+}

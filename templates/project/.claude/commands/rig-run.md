@@ -230,7 +230,7 @@ If the queue is exhausted, always surface to the user regardless of autonomy lev
 
 Regardless of autonomy level, all of the following always apply:
 
-- Pre-tool hooks run on every file write. Governance files remain protected.
+- Claude Code and Codex pre-tool hooks run when their adapters are installed. OpenCode project delivery has no provider-side protected-path hook; follow governance rules directly and do not rely on a hook to stop a write.
 - Changes to The Rig's own processes, rules, hooks, or CLAUDE.md require `/rig-propose` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
 - The pre-ship checklist (`/rig-ship`) must pass before any PR is opened.
 - Secrets and credentials are never written to files.

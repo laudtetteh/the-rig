@@ -6,6 +6,7 @@ import os
 import sys
 
 ALLOWED_TYPES = {"exists", "executable", "json-key", "command"}
+ALLOWED_AGENTS = {"claude", "codex", "opencode"}
 
 
 def load(path):
@@ -17,6 +18,11 @@ def load(path):
     if data.get("schema_version") != 1:
         raise ValueError("unsupported capability manifest schema_version")
     for capability in data.get("capabilities", []):
+        if not isinstance(capability, dict):
+            raise ValueError("capability entries must be objects")
+        agents = capability.get("agents", [])
+        if not isinstance(agents, list) or any(not isinstance(agent, str) or agent not in ALLOWED_AGENTS for agent in agents):
+            raise ValueError(f"invalid agent list in capability {capability.get('id', '<unknown>')}")
         for smoke in capability.get("smoke", []):
             if smoke.get("type") not in ALLOWED_TYPES:
                 raise ValueError(f"unknown smoke type: {smoke.get('type')}")

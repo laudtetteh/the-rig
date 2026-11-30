@@ -912,7 +912,7 @@ project must never delete another project's transcripts.
 ```bash
 # transcript-pruning:start
 TRANSCRIPT_AGENT="CURRENT_AGENT"
-RETENTION_DAYS=$(grep "^transcript-retention-days:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+RETENTION_DAYS=$(grep "^transcript-retention-days:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 
 if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
   echo "Transcript pruning skipped: transcript persistence retention is disabled."

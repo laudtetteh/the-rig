@@ -46,7 +46,9 @@
         "The command and skill list endpoints returned only built-ins despite the project definitions, so they do not establish registration for this version.",
         "The session command API invoked flat and nested Markdown commands and a JSONC command; template markers and arguments persisted, while an unknown command returned 404 and added no prompt.",
         "The experimental session skill API loaded and persisted skill body markers from .opencode/skills, .agents/skills, and .claude/skills.",
-        "In the isolated --standalone run probe, the local mock captured both root and nested user-request markers, proving the request capture path worked; the same captured messages contained none of the root/nested AGENTS.md or CLAUDE.md markers, conflicting with an earlier manual observation.",
+        "In the isolated --standalone run probe, each root/nested CLI run produced an initial model request without file markers and a later request with the same user marker and the expected AGENTS.md markers exactly once. Root and nested CLAUDE.md markers were absent when AGENTS.md existed at those locations.",
+        "In a separate exact-version probe with no AGENTS.md files and project JSONC instructions pointing to CLAUDE.md, the final root request contained root CLAUDE.md once; the final nested request contained root and nested CLAUDE.md once each. The fixture did not edit user-owned configuration.",
+        "In an exact-version default-fallback probe with no AGENTS.md files and no configured instructions entry, the final root request contained root CLAUDE.md once and the final nested request contained root and nested CLAUDE.md once each. The disposable project JSONC only configured the loopback mock provider and fixture permissions.",
         "A V2 project plugin using default export id plus setup(ctx) registered execute.before and received tool name, IDs, and full input for project write, edit, external write, shell, and incomplete write calls.",
         "Throwing from execute.before prevented those exact tool calls and left fixture targets unchanged; the shell event exposed raw command text but no parsed target list was established.",
         "A patch-like tool was not offered in one malformed-write request; this does not establish runtime-wide patch availability.",
@@ -62,7 +64,9 @@
         "tui_command_execution": "untested",
         "model_execution_of_command_and_skill": "untested",
         "instruction_prompt_capture_control": "verified_user_request_markers_for_exact_v2_4_2_cli_calls",
-        "root_nested_instruction_loading": "inconclusive_conflicting_observations",
+        "root_nested_instruction_loading": "verified_for_exact_v2_4_2_standalone_run",
+        "explicit_claude_instruction_config": "observed_in_isolated_project_jsonc_variant",
+        "default_claude_instruction_fallback": "verified_for_exact_v2_4_2_standalone_run",
         "plugin_execute_before_registration": "verified",
         "write_edit_shell_deny_smoke": "verified_for_exact_probe_cases",
         "complete_mutation_target_interception": "inconclusive",
@@ -71,7 +75,7 @@
         "durable_end_and_lifecycle_ordering": "inconclusive"
       },
       "inconclusive": [
-        "CLAUDE.md versus AGENTS.md instruction loading and precedence; the checked-in V2 prompt capture saw user request markers but no file markers, conflicting with an earlier manual observation",
+        "TUI/global instruction loading and precedence, live instruction updates, and deduplication after compaction or revert remain untested",
         "TUI command execution, command collision/reload behavior, model execution of command or skill prompts, and list endpoint correctness",
         "permission enforcement and shell-block safety",
         "MCP non-interference",
@@ -83,6 +87,7 @@
   ],
   "fixtures": {
     "discovery": "tests/fixtures/opencode/discovery-contract.sh",
+    "instruction_config": "tests/fixtures/opencode/instruction-config-contract.py",
     "instruction_contract": "tests/test_opencode_instruction_contract.bats",
     "invocation": "tests/fixtures/opencode/invocation-contract.sh",
     "plugin": "tests/fixtures/opencode/plugin-contract.sh",

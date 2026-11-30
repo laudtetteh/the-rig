@@ -30,7 +30,12 @@ setup() {
   exclude="$(git -C "$linked" rev-parse --git-path info/exclude)"
   [ -f "$hooks/pre-commit" ]
   grep -qxF 'bin/rig-path.py' "$exclude"
-  [ -z "$(git -C "$linked" status --short)" ]
+  local linked_status
+  linked_status="$(git -C "$linked" status --short)"
+  if [ -n "$linked_status" ]; then
+    printf 'linked worktree dirty after stealth install:\n%s\n' "$linked_status" >&2
+    return 1
+  fi
   run python3 "$REPO_ROOT/installer/audit-stealth.py" "$linked"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"leak_count": 0'* ]] || return 1

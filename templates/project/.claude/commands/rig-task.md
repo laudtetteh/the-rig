@@ -247,7 +247,7 @@ session.
 ### Governance always applies
 
 Regardless of autonomy level:
-- Pre-tool hooks still run. Governance files (listed in `pre-tool.sh`) are still protected.
+- Claude Code and Codex pre-tool hooks still run when their adapters are installed. OpenCode project delivery has no provider-side protected-path hook; follow the governance rules below and do not rely on a hook to stop a write.
 - Changes to The Rig's own `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, hooks, or CLAUDE.md require `/rig-propose` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
 - Secrets and credentials are never written to files.
 - The pre-ship checklist (`/rig-ship`) still runs before any PR is opened.

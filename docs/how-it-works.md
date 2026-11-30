@@ -2,6 +2,14 @@
 
 > Coexistence: The Rig’s shared `.rig` processes run across Claude Code and Codex. Provider adapters expose the same workflows through Claude commands/hooks and Codex skills/hooks; provider-specific mechanics below are labeled explicitly.
 
+OpenCode V2.4.2 currently receives a project delivery tier: the installer renders
+Rig commands and skills from the canonical command sources into `.opencode/`.
+The exact `--standalone run` fixture verifies default `CLAUDE.md` instruction
+fallback when no `AGENTS.md` takes precedence. OpenCode has no Rig lifecycle
+adapter, native Rig session records, or provider-side protected-path enforcement.
+Global and TUI behavior are outside this tier; see the
+[OpenCode parity matrix](opencode-parity-acceptance-matrix.md).
+
 A technical deep-dive into the architecture, components, and session lifecycle. For short definitions of recurring terms, see the [glossary](glossary.md).
 
 ---
@@ -85,6 +93,14 @@ skills and supported instruction files. At project scope, both providers share
 the same `.rig/` memory, rules, and processes: `.claude/` is the Claude adapter,
 `.agents/skills/` contains generated Codex skills, and `.codex/` contains the
 Codex hook adapter. The installer repo runs only during install or upgrade.
+
+For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
+`.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
+workflow commands.
+The installer leaves project `opencode.json` and `opencode.jsonc`, user plugins,
+and MCP registrations alone. The session lifecycle diagram below applies to
+the installed Claude Code and Codex adapters; OpenCode delivery does not fire
+those provider hooks or create Rig session records.
 
 ---
 
@@ -813,8 +829,10 @@ proportion to the complexity of the work — not because of Rig overhead.
 
 ## The command set
 
-Canonical workflows are delivered as Claude slash commands and generated Codex
-skills covering the full development lifecycle:
+Canonical workflows are delivered as Claude slash commands, generated Codex
+skills, and project OpenCode commands and skills. OpenCode invocation and skill
+loading have been observed only through the pinned V2.4.2 fixture surfaces;
+its TUI, lifecycle, and provider-side enforcement are not covered by this table.
 
 ### Project bootstrap
 | Command | Triggers | Key behaviour |

@@ -408,7 +408,7 @@ If user chooses **[f]**: make the following substitutions in `$CLAUDE_MD`:
    - `memory/DECISIONS.md` → `$RIG_DIR/memory/DECISIONS.md`
    - `tasks/active/` → `$RIG_DIR/tasks/active/`
 2. Replace imports that point into the old Rig rules directory with imports to the corresponding rules under the project's selected Rig tracking location.
-3. Replace the "External $RIG_DIR/ note" block with the hook-enforced context note from the
+3. Replace the "External $RIG_DIR/ note" block with the external-path context note from the
    current template.
 
 Then confirm: "CLAUDE.md paths corrected to relative `$RIG_DIR/` references."
@@ -726,8 +726,8 @@ MANIFEST="$RIG_DIR/memory/.rig-manifest"
 if [[ -f "$MANIFEST" ]]; then
   while IFS= read -r line; do
     [[ "$line" =~ ^# ]] && continue; [[ -z "$line" ]] && continue
-    manifest_hash=$(echo "$line" | awk '{print $1}')
-    rel_path=$(echo "$line" | awk '{print $2}')
+    manifest_hash=$(echo "$line" | awk '{print $(1)}')
+    rel_path=$(echo "$line" | awk '{print $(2)}')
     # .rig/-prefixed entries live at the external $RIG_DIR in stealth/external
     # tracking, not $REPO/.rig/ -- resolving them as $REPO/$rel_path silently
     # skips every one of them (the -f check finds nothing there and the loop
@@ -741,9 +741,9 @@ if [[ -f "$MANIFEST" ]]; then
     fi
     [[ -f "$installed_path" ]] || continue
     if command -v sha256sum >/dev/null 2>&1; then
-      current_hash=$(sha256sum "$installed_path" 2>/dev/null | awk '{print $1}')
+      current_hash=$(sha256sum "$installed_path" 2>/dev/null | awk '{print $(1)}')
     elif command -v shasum >/dev/null 2>&1; then
-      current_hash=$(shasum -a 256 "$installed_path" 2>/dev/null | awk '{print $1}')
+      current_hash=$(shasum -a 256 "$installed_path" 2>/dev/null | awk '{print $(1)}')
     else
       echo "ERROR: sha256sum or shasum is required to inspect the manifest." >&2
       exit 1
@@ -1711,7 +1711,7 @@ if [[ "$TRACKING" == "repo" ]]; then
 fi
 RIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- "${RIG_MANAGED_PATHSPECS[@]}" \
   ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \
-  | awk 'substr($0, 2, 1) != " "' || true)
+  | awk 'substr($(0), 2, 1) != " "' || true)
 if [[ -n "$RIG_LEFTOVER" ]]; then
   echo "Not staged — other changes under Rig-managed paths (review each; stage only what you intend):"
   printf '%s\n' "$RIG_LEFTOVER"

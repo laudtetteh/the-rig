@@ -4,7 +4,8 @@ set -euo pipefail
 readonly RIG_EXIT_USAGE=64
 readonly RIG_EXIT_UNAVAILABLE=69
 # Keep bootstrap and doctor's completeness check on the same source paths.
-# The bin/ launchers are added from the installed manifest at runtime.
+# The bin/ launchers and exact OpenCode artifacts are added from the installed
+# manifest at runtime. Never bootstrap the whole user-owned .opencode tree.
 readonly RIG_WORKTREE_BOOTSTRAP_PATHS=".rigpath CLAUDE.md PROJECT_BRIEF.md .gitleaks.toml \
   bin/rig .claude .agents .codex \
   .mcp.json .playwright-mcp .github docs/INDEX.md docs/features/README.md"
@@ -77,10 +78,40 @@ rig_bootstrap_paths() {
   rig="$(python3 "$(dirname "${BASH_SOURCE[0]}")/rig-path.py" "$primary")" || return 1
   manifest="$rig/memory/.rig-manifest"
   RIG_PRIMARY="$primary" RIG_MANIFEST="$manifest" RIG_FIXED_PATHS="$RIG_WORKTREE_BOOTSTRAP_PATHS" python3 - <<'PY'
-import os, pathlib, re
+import hashlib, json, os, pathlib, re, stat
 primary = pathlib.Path(os.environ["RIG_PRIMARY"])
 paths = os.environ["RIG_FIXED_PATHS"].split()
 manifest = pathlib.Path(os.environ["RIG_MANIFEST"])
+provenance = manifest.with_name(manifest.name + ".json")
+entries = {}
+if provenance.is_file() and not provenance.is_symlink():
+    try:
+        data = json.loads(provenance.read_text(encoding="utf-8"))
+        if data.get("schema_version") == 1 and isinstance(data.get("entries"), dict):
+            entries = data["entries"]
+    except (OSError, ValueError, AttributeError):
+        pass  # No trusted OpenCode inventory; preserve legacy bootstrap paths.
+
+def regular_file_hash(path):
+    # The exact allowlist has no traversal, but refuse symlinked parents and a
+    # symlink/FIFO at the leaf before reading any content.
+    for parent in path.parents:
+        if parent == primary:
+            break
+        if parent.is_symlink():
+            return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+            return digest.hexdigest()
+    except (OSError, ValueError):
+        return None
+
 if manifest.is_file():
     for line in manifest.read_text(encoding="utf-8").splitlines():
         fields = line.split(None, 1)
@@ -90,6 +121,23 @@ if manifest.is_file():
                     and (primary / rel).is_file()
                     and not (primary / rel).is_symlink()):
                 paths.append(rel)
+            # A text hash alone is not ownership proof: require matching
+            # generated-OpenCode provenance and unchanged regular content.
+            owned = re.fullmatch(r"([0-9a-fA-F]{64})  (.+)", line)
+            if owned and re.fullmatch(
+                r"\.opencode/(?:skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md|"
+                r"commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md)", rel
+            ):
+                entry = entries.get(rel)
+                digest = owned.group(1).lower()
+                if (isinstance(entry, dict) and entry.get("owner") == "rig"
+                        and entry.get("source") == "generated-opencode"
+                        and entry.get("generator") == "opencode-mirror"
+                        and entry.get("provider") == "opencode"
+                        and entry.get("type") == "file"
+                        and entry.get("sha256") == digest
+                        and regular_file_hash(primary / rel) == digest):
+                    paths.append(rel)
 print(" ".join(dict.fromkeys(paths)))
 PY
 }
@@ -223,7 +271,7 @@ try:
                 or state_record.get("schema_version") != 1
                 or state_record.get("layer") != "project"
                 or not isinstance(state_record.get("agents"), list)
-                or any(agent not in ("claude", "codex") for agent in state_record["agents"])
+                or any(agent not in ("claude", "codex", "opencode") for agent in state_record["agents"])
                 or len(state_record["agents"]) != len(set(state_record["agents"]))
                 or not isinstance(state_record.get("updated_by"), dict)
                 or not isinstance(state_record["updated_by"].get("installer_version"), str)
@@ -1914,6 +1962,19 @@ marker = rig / "memory"
 check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_dir(),
       f"resolved {rig}" if rig.is_dir() else f"missing {rig}",
       fix=f"inspect {rig} (expected a readable directory containing memory/)")
+target_state = rig / "install-targets.json"
+try:
+    state_text = read(target_state) if target_state.exists() else ""
+    state_data = json.loads(state_text) if state_text else None
+except (OSError, ValueError):
+    state_data = None
+state_agents = state_data.get("agents") if isinstance(state_data, dict) else None
+if isinstance(state_agents, list) and "opencode" in state_agents:
+    check("opencode_capabilities", True,
+          "OpenCode project target selected; global delivery and lifecycle/session support are unavailable",
+          state=ADVISORY)
+else:
+    check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
 rigpath = root / ".rigpath"
 if rigpath.exists():
     raw_text = read(rigpath)
@@ -1975,15 +2036,30 @@ else:
             raise ValueError("unsupported schema_version (expected 1)")
         target_agents = target_data.get("agents")
         if (not isinstance(target_agents, list) or
-            any(agent not in ("claude", "codex") for agent in target_agents) or
+            any(agent not in ("claude", "codex", "opencode") for agent in target_agents) or
             len(target_agents) != len(set(target_agents))):
-            raise ValueError("agents must be a unique list of claude and/or codex")
+            raise ValueError("agents must be a unique list of claude, codex, and/or opencode")
         check("install_targets", True, "valid project target metadata")
     except (TypeError, ValueError) as exc:
         target_agents = []
         target_metadata_invalid = True
         check("install_targets", False, f"{target_state}: {exc}",
               fix=f"inspect {target_state} (restore valid install-target metadata from a backup or rerun the installer)")
+
+# The pinned OpenCode standalone fixture loads root AGENTS.md ahead of the
+# same-directory CLAUDE.md. The installer does not own a user's AGENTS.md, so
+# a selected project must surface this instruction-visibility risk explicitly.
+if target_metadata_invalid:
+    check("opencode_project_instructions", True, "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_project_instructions", True, "OpenCode project target not enabled", state=SKIPPED)
+elif (root / "AGENTS.md").exists() or (root / "AGENTS.md").is_symlink():
+    check("opencode_project_instructions", True,
+          "project AGENTS.md may hide the Rig CLAUDE.md brain in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain",
+          state=ADVISORY)
+else:
+    check("opencode_project_instructions", True,
+          "no project AGENTS.md precedence conflict in the verified OpenCode v2.4.2 standalone CLI mode")
 
 # Legacy installs can lack target metadata while their manifest still records
 # required Claude settings. Use that evidence before deciding to skip JSON.
@@ -1994,6 +2070,47 @@ for line in manifest_lines:
     fields = line.split(None, 1)
     if len(fields) == 2:
         manifest_paths.add(fields[1])
+
+# OpenCode delivery is project-only. Count only exact generated paths recorded
+# as Rig-owned in provenance; other files under .opencode belong to the user.
+opencode_entries = None
+opencode_provenance = rig / "memory" / ".rig-manifest.json"
+try:
+    handle = open_regular_content(opencode_provenance)
+    if handle is not None:
+        with handle:
+            opencode_data = json.load(handle)
+        if isinstance(opencode_data, dict) and isinstance(opencode_data.get("entries"), dict):
+            opencode_entries = opencode_data["entries"]
+except (OSError, ValueError):
+    pass  # The manifest_provenance check reports malformed metadata below.
+
+opencode_inventory = {}
+for family, pattern in (
+    ("skills", r"\.opencode/skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md"),
+    ("commands", r"\.opencode/commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md"),
+):
+    if target_metadata_invalid:
+        opencode_inventory[family] = (True, "requires valid install-target metadata", None, SKIPPED)
+        continue
+    selected = "opencode" in target_agents
+    expected = sorted(rel for rel, entry in (opencode_entries or {}).items()
+                      if isinstance(rel, str) and re.fullmatch(pattern, rel)
+                      and rel in manifest_paths and isinstance(entry, dict)
+                      and entry.get("owner") == "rig")
+    if not expected:
+        detail = ("no Rig-owned " + family + " delivery recorded in manifest provenance" if selected else
+                  "OpenCode not selected and no Rig-owned " + family + " recorded")
+        opencode_inventory[family] = (True, detail, None, ADVISORY if selected else SKIPPED)
+        continue
+    missing = [rel for rel in expected if not regular_content_file(root / rel)]
+    detail = f"{len(expected) - len(missing)}/{len(expected)} Rig-owned {family} present"
+    if missing:
+        detail += "; missing or unsafe: " + ", ".join(missing[:5])
+    opencode_inventory[family] = (not missing, detail,
+                                  "inspect the listed paths and preview a project-only Rig installer upgrade", None)
+check("opencode_skills", *opencode_inventory["skills"])
+check("opencode_commands", *opencode_inventory["commands"])
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"
@@ -4243,11 +4360,63 @@ LEGACY_DELETED_RIG_PATHS = {
 }
 
 
-def change_path_allowed(root, rel, operation):
+def historical_opencode_deleted(rel, change):
+    """Trust an obsolete generated file only through the pre-upgrade manifests.
+
+    Retirement removes its current manifest entry, so rollback cannot use the
+    live manifest for this one deleted path. Keep the saved snapshot anchored to
+    this report and require both prior manifests plus the report's pre-hash.
+    """
+    if not re.fullmatch(
+        r"\.opencode/(?:commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md|"
+        r"skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md)", rel
+    ):
+        return False
+    before = change.get("before") if isinstance(change, dict) else None
+    old_hash = before.get("hash") if isinstance(before, dict) else None
+    if not isinstance(old_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", old_hash):
+        return False
+    metadata = selected.get("metadata")
+    snapshot = metadata.get("snapshot_dir") if isinstance(metadata, dict) else None
+    if not isinstance(snapshot, str) or not os.path.isdir(snapshot) or os.path.islink(snapshot):
+        return False
+    allowed = {os.path.realpath(os.path.join(reports_dir, rollback_id + ".metadata"))}
+    if selected_name:
+        allowed.add(os.path.realpath(os.path.join(reports_dir, selected_name + ".metadata")))
+    if os.path.realpath(snapshot) not in allowed or not under_anchor(snapshot):
+        return False
+    saved_json = os.path.join(snapshot, ".rig-manifest.json")
+    saved_text = os.path.join(snapshot, ".rig-manifest")
+    if any(not os.path.isfile(path) or os.path.islink(path) for path in (saved_json, saved_text)):
+        return False
+    try:
+        with open(saved_json, encoding="utf-8") as handle:
+            record = json.load(handle)
+        with open(saved_text, encoding="utf-8") as handle:
+            text_rows = handle.read().splitlines()
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or record.get("schema_version") != 1:
+        return False
+    entries = record.get("entries")
+    entry = entries.get(rel) if isinstance(entries, dict) else None
+    return (isinstance(entry, dict)
+            and entry.get("owner") == "rig"
+            and entry.get("source") == "generated-opencode"
+            and entry.get("generator") == "opencode-mirror"
+            and entry.get("provider") == "opencode"
+            and entry.get("type") == "file"
+            and entry.get("sha256") == old_hash
+            and any(row == old_hash + "  " + rel for row in text_rows))
+
+
+def change_path_allowed(root, rel, operation, change):
     root_real = os.path.realpath(root)
     if root_real == PROJECT_ROOT:
         return rel in ALLOWED_PROJECT_PATHS or (
-            operation == "deleted" and rel in LEGACY_DELETED_RIG_PATHS
+            operation == "deleted" and (
+                rel in LEGACY_DELETED_RIG_PATHS or historical_opencode_deleted(rel, change)
+            )
         )
     if root_real == RIG_DIR:
         return rel in ALLOWED_RIG_PATHS
@@ -4349,7 +4518,7 @@ for change in selected.get("changes", []):
             "reason": "storage root is outside this project",
         })
         continue
-    if not change_path_allowed(root, rel, operation):
+    if not change_path_allowed(root, rel, operation, change):
         refusals.append({
             "path": rel,
             "reason": "path is not a Rig-managed rollback target",

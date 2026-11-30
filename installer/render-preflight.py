@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys
 
 p = argparse.ArgumentParser()
 p.add_argument("--manifest", required=True); p.add_argument("--version", required=True)
@@ -11,6 +11,18 @@ p.add_argument("--project-destination", required=True); p.add_argument("--state-
 a = p.parse_args()
 forced_missing = set(os.environ.get("_RIG_TEST_MISSING_COMMANDS", "").split(","))
 def available(name): return name not in forced_missing and bool(shutil.which(name))
+def opencode_version():
+    if not available("opencode"):
+        return None
+    try:
+        result = subprocess.run([shutil.which("opencode"), "--version"], text=True, capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode:
+        return None
+    output = (result.stdout + "\n" + result.stderr).strip()
+    match = re.fullmatch(r"(?:opencode\s+)?v?([0-9]+\.[0-9]+\.[0-9]+)", output, re.IGNORECASE)
+    return match.group(1) if match else None
 def destination_status(path):
     if not os.path.isdir(path):
         return "missing", None
@@ -18,16 +30,27 @@ def destination_status(path):
         return "missing", "unwritable"
     return "ok", None
 
-def agents(value): return [] if value == "none" else ["claude", "codex"] if value == "both" else [value]
+def agents(value):
+    if value == "none": return []
+    if value == "both": return ["claude", "codex"]
+    if value == "all": return ["claude", "codex", "opencode"]
+    return value.split(",")
 deps = [{"id":"bash","classification":"required","scope":"both","agents":[],"status":"ok","required_for":["installer"],"remediation":"Install Bash 3.2 or newer"},
         {"id":"python3","classification":"required","scope":"both","agents":[],"status":"ok" if available("python3") else "missing","required_for":["capability-manifest"],"remediation":"Install Python 3"}]
 selected = (agents(a.global_agent) if a.global_enabled else []) + (agents(a.project_agent) if a.project_enabled else [])
 if a.global_enabled and agents(a.global_agent):
     parent = a.global_destination if os.path.isdir(a.global_destination) else os.path.dirname(a.global_destination)
     deps.append({"id":"global-destination","classification":"required","scope":"global","agents":agents(a.global_agent),"status":"ok" if os.path.isdir(parent) and os.access(parent, os.W_OK) else "missing","required_for":["global-install"],"remediation":"Choose a writable HOME/global destination"})
-for agent in ("claude", "codex"):
+for agent in ("claude", "codex", "opencode"):
     if agent in selected:
-        deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":f"Install and authenticate the {agent} CLI"})
+        if agent == "opencode":
+            present = available("opencode")
+            detected = opencode_version() if present else None
+            status = "missing" if not present else "ok" if detected == "2.4.2" else "unsupported"
+            remediation = "Install OpenCode v2.4.2; other versions are outside the checked runtime candidate contract"
+            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-runtime-candidate"],"remediation":remediation})
+        else:
+            deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":f"Install and authenticate the {agent} CLI"})
 if a.project_enabled and agents(a.project_agent):
     project_destination_status, project_destination_detail = destination_status(a.project_destination)
     project_destination_dep = {"id":"project-destination","classification":"project","scope":"project","agents":agents(a.project_agent),"status":project_destination_status,"required_for":["project-install"],"remediation":"Choose an existing writable project directory"}
@@ -39,6 +62,8 @@ if a.project_enabled and agents(a.project_agent):
     if a.project_husky:
         deps.append({"id":"npx","classification":"project","scope":"project","agents":agents(a.project_agent),"status":"ok" if available("npx") else "missing","required_for":["husky-initialization"],"remediation":"Install Node.js/npm to provide npx, or decline Husky initialization"})
 errors = [{"code":"target-metadata-invalid","message":x} for x in a.state_error]
+if a.global_enabled and "opencode" in agents(a.global_agent):
+    errors.append({"code":"unsupported-opencode-global","message":"OpenCode global support is unavailable; select OpenCode only for the project layer"})
 try:
     checker = os.path.join(os.path.dirname(__file__), "check-capabilities.py")
     checked = subprocess.run([sys.executable, checker, a.manifest], text=True, capture_output=True)
@@ -46,16 +71,29 @@ try:
     if checked.returncode: errors.append(manifest_result["error"])
 except Exception as exc: errors.append({"code":"capability-manifest-invalid","message":str(exc)})
 for dep in deps:
-    if dep["classification"] != "optional" and dep["status"] != "ok": errors.append({"code":f"missing-{dep['id']}","message":dep["remediation"]})
+    if dep["classification"] != "optional" and dep["status"] != "ok":
+        code = "unsupported-version-opencode" if dep["id"] == "opencode" and dep["status"] == "unsupported" else f"missing-{dep['id']}"
+        errors.append({"code":code,"message":dep["remediation"]})
 degraded = []
+if "opencode" in selected:
+    degraded.append("opencode-global-support") if a.global_enabled else None
+    degraded.append("opencode-lifecycle-support")
+    degraded.append("opencode-instruction-loading-mode-limited")
 if any(d["id"] == "gitleaks" and d["status"] != "ok" for d in deps): degraded.append("secret-scanning")
 if any(d["id"] == "sha256" and d["status"] != "ok" for d in deps): degraded.append("customization-detection")
 warnings = []
 if any(d["id"] == "project-destination" and d.get("detail") == "unwritable" for d in deps):
     warnings.append({"code":"unwritable-project-destination","message":"Project destination exists but is not writable by this process"})
+if a.project_enabled and "opencode" in agents(a.project_agent) and os.path.lexists(os.path.join(a.project_destination, "AGENTS.md")):
+    warnings.append({"code":"opencode-agents-precedence","message":"Project AGENTS.md takes precedence over same-directory CLAUDE.md in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain before relying on its instructions"})
+    degraded.append("opencode-project-brain-may-be-hidden")
 operation = "upgrade" if a.operation == "upgrade" else "repair" if a.operation == "overwrite" else "install"
+next_steps = [f"Launch {x}" for x in sorted(set(selected))]
+if any(w["code"] == "opencode-agents-precedence" for w in warnings):
+    next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
-"dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":[f"Launch {x}" for x in sorted(set(selected))],"auto_install_dependencies":False}
+"capabilities":{"opencode":{"project_delivery":"runtime-candidate-only" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 project CLI session; TUI, global, and reload behavior remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
+"dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)

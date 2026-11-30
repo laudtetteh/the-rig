@@ -153,7 +153,9 @@ git_exclude_contains() {
 # messaging/warning decisions only, not as a skip gate.
 #
 # Rig-owned:   bin/rig and its shipped helpers, .claude/hooks/,
-#              .claude/commands/, .agents/skills/,
+#              .claude/commands/, .agents/skills/, generated
+#              .opencode/skills/rig-<name>/SKILL.md (one directory only),
+#              .opencode/commands/rig-<name>.md (one file only),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
@@ -162,6 +164,9 @@ git_exclude_contains() {
 # Special:     .claude/settings.json (always smart-merged, not manifest-tracked)
 is_rig_owned() {
   local rel="$1"
+  if is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel"; then
+    return 0
+  fi
   case "$rel" in
     bin/rig|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|\
     .claude/hooks/*|\
@@ -180,6 +185,14 @@ is_rig_owned() {
     *)
       return 1 ;;
   esac
+}
+
+is_generated_opencode_skill() {
+  [[ "$1" =~ ^\.opencode/skills/rig-[^/]+/SKILL\.md$ ]]
+}
+
+is_generated_opencode_command() {
+  [[ "$1" =~ ^\.opencode/commands/rig-[a-z0-9]+(-[a-z0-9]+)*\.md$ ]]
 }
 
 is_structurally_user_owned() {
@@ -271,6 +284,10 @@ GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"  # global layer manife
 CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
 
 manifest_artifact_source() {
+  if is_generated_opencode_skill "$1" || is_generated_opencode_command "$1"; then
+    echo generated-opencode
+    return
+  fi
   case "$1" in
     .agents/skills/*) echo generated-codex ;;
     .codex/*) echo codex-native ;;
@@ -306,17 +323,18 @@ write_manifest_metadata() {
   mode="$(manifest_artifact_mode "$artifact_path")"
 
   # generator: the tool that actually produced this artifact's content.
-  # generated-codex artifacts are mirrored from the canonical Claude command
-  # body by installer/generate-codex-skills.py; everything else is a
+  # Generated Codex skills and OpenCode skills/commands mirror the canonical
+  # Claude command body through their provider-specific renderer; everything else is a
   # hand-authored template copied verbatim by install.sh itself. Keep this
   # mapping in sync with installer/validate-manifest-provenance.py.
   case "$source" in
     generated-codex) generator="codex-mirror" ;;
+    generated-opencode) generator="opencode-mirror" ;;
     *) generator="install.sh" ;;
   esac
 
   # provider: which agent context this artifact belongs to, using the same
-  # claude/codex/both/none vocabulary as GLOBAL_AGENT/PROJECT_AGENT/has_agent().
+  # claude/codex/opencode/both/all/none vocabulary as GLOBAL_AGENT/PROJECT_AGENT/has_agent().
   # Provider-specific paths are unambiguous from their source classification;
   # shared paths (.rig/*, project tooling, plain user files) take on the
   # active agent selection for whichever layer this manifest belongs to.
@@ -326,6 +344,7 @@ write_manifest_metadata() {
   esac
   case "$source" in
     generated-codex|codex-native) provider="codex" ;;
+    generated-opencode) provider="opencode" ;;
     claude-native) provider="claude" ;;
     *)
       # Global-layer CLAUDE.md and personal skills fall through to the
@@ -852,7 +871,8 @@ for arg in "$@"; do
       echo "  --global-only         Install ~/.claude/ layer only (CLAUDE.md + skills)"
       echo "  --project-only        Scaffold project layer only"
       echo "  --global-agent <name> Global agent target: claude | codex | both | none"
-      echo "  --project-agent <name> Project agent target: claude | codex | both | none"
+      echo "  --project-agent <name> Project agent target: claude | codex | opencode | both | all | comma-separated providers | none"
+      echo "                        OpenCode is project-only; global and lifecycle support are unavailable."
       echo "  --preflight           Validate targets and prerequisites without writing"
       echo "  --recover             Restore the last interrupted upgrade transaction"
       echo "  --repair-stale        Remove only confirmed-missing manifest entries"
@@ -989,12 +1009,46 @@ if [[ "$DO_GLOBAL" != true && -n "$_FLAG_GLOBAL_AGENT" ]] ||
   error "An agent selector was supplied for a disabled layer"
   exit 2
 fi
-for _agent_value in "${_FLAG_GLOBAL_AGENT:-claude}" "${_FLAG_PROJECT_AGENT:-claude}"; do
-  case "$_agent_value" in claude|codex|both|none) ;; *)
-    error "Invalid agent target '$_agent_value' (expected claude, codex, both, or none)"
-    exit 2 ;;
+normalize_agent_target() {
+  local value="$1" item result="" found_claude=false found_codex=false found_opencode=false
+  case "$value" in
+    none|claude|codex|opencode|both|all) printf '%s' "$value"; return 0 ;;
   esac
+  [[ -n "$value" ]] || return 1
+  [[ "$value" != ,* && "$value" != *, && "$value" != *,,* ]] || return 1
+  local IFS=,
+  local -a providers
+  read -r -a providers <<< "$value"
+  for item in "${providers[@]}"; do
+    case "$item" in
+      claude) [[ "$found_claude" == false ]] || return 1; found_claude=true ;;
+      codex) [[ "$found_codex" == false ]] || return 1; found_codex=true ;;
+      opencode) [[ "$found_opencode" == false ]] || return 1; found_opencode=true ;;
+      *) return 1 ;;
+    esac
+  done
+  [[ "$found_claude" == true || "$found_codex" == true || "$found_opencode" == true ]] || return 1
+  [[ "$found_claude" != true ]] || result=claude
+  if [[ "$found_codex" == true ]]; then result="${result:+$result,}codex"; fi
+  if [[ "$found_opencode" == true ]]; then result="${result:+$result,}opencode"; fi
+  if [[ "$result" == "claude,codex" ]]; then result=both; fi
+  if [[ "$result" == "claude,codex,opencode" ]]; then result=all; fi
+  printf '%s' "$result"
+}
+for _layer in global project; do
+  case "$_layer" in global) _flag_var=_FLAG_GLOBAL_AGENT;; project) _flag_var=_FLAG_PROJECT_AGENT;; esac
+  _agent_value="${!_flag_var:-}"
+  [[ -n "$_agent_value" ]] || continue
+  _normalized_agent_value="$(normalize_agent_target "$_agent_value")" || {
+    error "Invalid agent target '$_agent_value' (expected claude, codex, opencode, both, all, comma-separated providers, or none)"
+    exit 2
+  }
+  printf -v "$_flag_var" '%s' "$_normalized_agent_value"
 done
+case "${_FLAG_GLOBAL_AGENT:-}" in opencode|all|claude,opencode|codex,opencode)
+  error "OpenCode global support is unavailable; select OpenCode only for the project layer"
+  exit 2 ;;
+esac
 GLOBAL_AGENT="${_FLAG_GLOBAL_AGENT:-claude}"
 PROJECT_AGENT="${_FLAG_PROJECT_AGENT:-claude}"
 
@@ -1015,11 +1069,21 @@ agent_json() {
   case "$1" in
     claude) printf '["claude"]' ;;
     codex) printf '["codex"]' ;;
+    opencode) printf '["opencode"]' ;;
     both) printf '["claude","codex"]' ;;
+    all) printf '["claude","codex","opencode"]' ;;
     none) printf '[]' ;;
+    claude,opencode) printf '["claude","opencode"]' ;;
+    codex,opencode) printf '["codex","opencode"]' ;;
+    claude,codex,opencode) printf '["claude","codex","opencode"]' ;;
   esac
 }
-has_agent() { [[ "$1" == "$2" || "$1" == both ]]; }
+has_agent() {
+  local set="$1" agent="$2"
+  [[ "$set" == both && ( "$agent" == claude || "$agent" == codex ) ]] && return 0
+  [[ "$set" == all ]] && return 0
+  [[ ",$set," == *",$agent,"* ]]
+}
 
 project_has_existing_rig_install() {
   local target="$1" state_file="${2:-}"
@@ -1819,9 +1883,16 @@ if [[ "$JSON_OUTPUT" != true ]]; then info "Strategy: ${COLLISION_STRATEGY}"; bl
 choose_agent_target() {
   local layer="$1" choice
   echo "Agent target for the $layer layer:" >&2
-  echo "  1) Claude  2) Codex  3) Both  4) None" >&2
-  read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
-  case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
+  if [[ "$layer" == project ]]; then
+    echo "  1) Claude  2) Codex  3) Both  4) None" >&2
+    echo "  5) Claude + OpenCode  6) Codex + OpenCode  7) OpenCode  8) All" >&2
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice
+    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo claude,opencode;; 6) echo codex,opencode;; 7) echo opencode;; 8) echo all;; *) error "Invalid target choice"; return 2;; esac
+  else
+    echo "  1) Claude  2) Codex  3) Both  4) None" >&2
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
+    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
+  fi
 }
 _INTERACTIVE_AGENT_CHOICE=false
 if [[ -t 0 && "$PREFLIGHT_ONLY" != true && -z "$AGENT_MODE" ]]; then
@@ -2653,7 +2724,7 @@ finish_upgrade_transaction() {
 # Independent of and prior to the per-file backup_file()/_upgrade_write()
 # mechanism above, which only ever backs up a file the copy loop actually
 # decides to touch: takes one full recursive "before" snapshot of the target
-# project's entire Rig/Claude/Codex footprint into its own timestamped
+# project's entire Rig/provider footprint into its own timestamped
 # location, so a full-tree diff is possible regardless of what the copy loop
 # touches. Runs once per real (non-dry-run) upgrade-family invocation, before
 # any project-layer write begins. agent-plan (AGENT_DRY_RUN=true) mutates
@@ -2694,7 +2765,7 @@ preflight_snapshot_project() {
   mkdir -p "$snap_dir" || { error "Cannot create pre-flight snapshot directory: $snap_dir"; exit 1; }
 
   local -a rel_paths=(
-    "CLAUDE.md" "PROJECT_BRIEF.md" ".claude" ".agents" ".codex" ".mcp.json"
+    "CLAUDE.md" "PROJECT_BRIEF.md" ".claude" ".agents" ".codex" ".opencode" ".mcp.json"
     ".playwright-mcp" ".github" ".gitleaks.toml" "docs/INDEX.md" "docs/features/README.md"
     ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks"
   )
@@ -3004,6 +3075,15 @@ copy_file() {
     return
   fi
 
+  # A matching command name may already belong to the project. Only a prior
+  # Rig manifest entry can authorize replacing it under any install strategy.
+  if is_generated_opencode_command "$rel" &&
+     [[ "$(read_manifest_owner "$rel")" != rig ]]; then
+    info "Preserved user-owned or untracked OpenCode command: ${rel}"
+    record_upgrade_result skipped-untracked "$rel"
+    return
+  fi
+
   # File exists — apply strategy
   case "$COLLISION_STRATEGY" in
     interactive)
@@ -3021,6 +3101,12 @@ copy_file() {
       info "Skipped (exists): ${dest#${base}/}"
       ;;
     overwrite)
+      if is_generated_opencode_skill "$rel" &&
+         [[ "$(read_manifest_owner "$rel")" != rig ]]; then
+        info "Preserved user-owned or untracked OpenCode skill: ${rel}"
+        record_upgrade_result skipped-untracked "$rel"
+        return
+      fi
       # For user-owned files that have been customized since install:
       # warn and require confirmation before overwriting. The documented
       # contract for this strategy is "replace all Rig-owned files" — user-
@@ -3362,6 +3448,13 @@ _copy_upgrade_existing() {
   manifest_hash="$(read_manifest_hash "$rel" "$manifest_file")"
   local manifest_owner
   manifest_owner="$(read_manifest_owner "$rel" "$manifest_file")"
+
+  if { is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel"; } &&
+     [[ "$manifest_owner" != rig ]]; then
+    info "Preserved user-owned or untracked OpenCode artifact: ${rel}"
+    record_upgrade_result skipped-untracked "$rel"
+    return
+  fi
 
   # Handle SHA256 unavailable: fall back to byte-level comparison
   if [[ -z "$new_hash" ]]; then
@@ -4050,10 +4143,59 @@ retire_rig_artifacts() {
       case "$old_rel" in
         .claude/commands/*) [[ "${INSTALL_COMMANDS:-false}" == true ]] || continue ;;
         .agents/*|.codex/skills/*) has_agent "${PROJECT_AGENT:-}" codex || continue ;;
+        .opencode/skills/*) is_generated_opencode_skill "$old_rel" || continue; has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
+        .opencode/commands/*) is_generated_opencode_command "$old_rel" || continue; has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
       esac
     fi
     retire_rig_artifact "$layer" "$old_rel" "$new_rel" "$builtin" "$reason" || return 1
   done
+}
+
+# Retire generated OpenCode files whose canonical command no longer ships.
+# The JSON provenance must explicitly identify a Rig-generated OpenCode file;
+# legacy and malformed entries are preserved. retire_rig_artifact() supplies
+# the unchanged-content, regular-file, backup, and rollback gates.
+retire_obsolete_opencode_artifacts() {
+  [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
+  has_agent "${PROJECT_AGENT:-}" opencode || return 0
+  local metadata="${MANIFEST_FILE}.json" candidates="$RIG_RUN_TMPDIR/opencode-retirement-candidates" old_rel expected
+  [[ -f "$metadata" ]] || return 0
+  if ! python3 - "$metadata" > "$candidates" <<'PYEOF'
+import json
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    entries = json.load(open(path, encoding="utf-8")).get("entries", {})
+except (OSError, ValueError, AttributeError):
+    raise SystemExit("OpenCode retirement requires valid manifest provenance")
+if not isinstance(entries, dict):
+    raise SystemExit("OpenCode retirement requires object manifest entries")
+skill = re.compile(r"\.opencode/skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md\Z")
+command = re.compile(r"\.opencode/commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md\Z")
+for rel, entry in entries.items():
+    if not isinstance(rel, str) or not (skill.fullmatch(rel) or command.fullmatch(rel)):
+        continue
+    if not isinstance(entry, dict) or any(entry.get(key) != value for key, value in (
+        ("owner", "rig"), ("source", "generated-opencode"),
+        ("generator", "opencode-mirror"), ("provider", "opencode"),
+    )):
+        continue
+    sys.stdout.buffer.write(rel.encode("utf-8") + b"\0")
+PYEOF
+  then
+    warn "Could not inspect OpenCode retirement provenance; preserving old generated files."
+    return 0
+  fi
+  while IFS= read -r -d '' old_rel; do
+    if (( ${#OPENCODE_EXPECTED_PATHS[@]} > 0 )); then
+      for expected in "${OPENCODE_EXPECTED_PATHS[@]}"; do
+        [[ "$old_rel" == "$expected" ]] && continue 2
+      done
+    fi
+    retire_rig_artifact project "$old_rel" "" "" "no longer generated by the current Rig commands" || return 1
+  done < "$candidates"
 }
 
 # Install a single Rig-owned hook script into .git/hooks/ during a stealth
@@ -5217,6 +5359,61 @@ PYEOF
     rm -rf "$_CODEX_SKILL_STAGE"
   fi
 
+  # OpenCode 2.4.2's checked project skill root is .opencode/skills/. Render
+  # the same selected canonical command sources used for Codex, but keep the
+  # OpenCode artifacts in a separate tree with their own provider provenance.
+  OPENCODE_EXPECTED_PATHS=()
+  if has_agent "$PROJECT_AGENT" opencode; then
+    _OPENCODE_SKILL_STAGE="$(mktemp -d /tmp/rig-opencode-skills-XXXXXX)"
+    _OPENCODE_COMMAND_SOURCES=()
+    while IFS= read -r -d '' _command_src; do
+      _command_rel="${_command_src#$PROJECT_TEMPLATES/}"
+      if should_install_codex_command "$_command_rel"; then
+        _OPENCODE_COMMAND_SOURCES+=("$_command_src")
+      fi
+    done < <(find "$PROJECT_TEMPLATES/.claude/commands" -maxdepth 1 -type f -name '*.md' -print0)
+
+    # Render both families before installing either, so a rejected command
+    # template cannot leave a newly installed skill set behind.
+    _OPENCODE_COMMAND_STAGE="$RIG_RUN_TMPDIR/opencode-commands"
+    if ! python3 "$SCRIPT_DIR/installer/generate-opencode-commands.py" \
+      --output "$_OPENCODE_COMMAND_STAGE" --base-branch "$BASE_BRANCH" \
+      "${_OPENCODE_COMMAND_SOURCES[@]}"; then
+      rm -rf "$_OPENCODE_SKILL_STAGE"
+      error "Could not generate OpenCode project commands."
+      exit 1
+    fi
+
+    if ! python3 "$SCRIPT_DIR/installer/generate-opencode-skills.py" \
+      --output "$_OPENCODE_SKILL_STAGE" --base-branch "$BASE_BRANCH" \
+      "${_OPENCODE_COMMAND_SOURCES[@]}"; then
+      rm -rf "$_OPENCODE_SKILL_STAGE"
+      error "Could not generate OpenCode project skills."
+      exit 1
+    fi
+
+    while IFS= read -r -d '' _skill_src; do
+      _skill_rel=".opencode/skills/${_skill_src#"$_OPENCODE_SKILL_STAGE"/}"
+      is_generated_opencode_skill "$_skill_rel" || {
+        error "Refused unexpected OpenCode skill path: $_skill_rel"
+        exit 1
+      }
+      OPENCODE_EXPECTED_PATHS+=("$_skill_rel")
+      copy_file "$_skill_src" "$TARGET/$_skill_rel" "$TARGET" "$_skill_rel"
+    done < <(find "$_OPENCODE_SKILL_STAGE" -type f -print0)
+    rm -rf "$_OPENCODE_SKILL_STAGE"
+
+    while IFS= read -r -d '' _command_src; do
+      _command_rel=".opencode/commands/${_command_src#"$_OPENCODE_COMMAND_STAGE"/}"
+      is_generated_opencode_command "$_command_rel" || {
+        error "Refused unexpected OpenCode command path: $_command_rel"
+        exit 1
+      }
+      OPENCODE_EXPECTED_PATHS+=("$_command_rel")
+      copy_file "$_command_src" "$TARGET/$_command_rel" "$TARGET" "$_command_rel"
+    done < <(find "$_OPENCODE_COMMAND_STAGE" -maxdepth 1 -type f -name 'rig-*.md' -print0)
+  fi
+
   # Codex supports CLAUDE.md as a project-instruction fallback. Merge the
   # supported setting without replacing existing user fallback names or other
   # project configuration. Existing AGENTS.md files remain untouched and take
@@ -5468,6 +5665,7 @@ PYEOF
   # Renamed commands are retired only after the replacements are installed and
   # [BASE_BRANCH]-substituted, so the manifest proves each replacement intact.
   retire_rig_artifacts project || exit 1
+  retire_obsolete_opencode_artifacts || exit 1
 
   # agent-plan: most of the tracking-mode bookkeeping below (.rigpath, git
   # excludes, stale in-repo .rig/ cleanup) never calls record_upgrade_result
@@ -5635,6 +5833,14 @@ PYEOF
         _stealth_exclude ".claude/"
         _stealth_exclude ".agents/"
         _stealth_exclude ".codex/"
+        if [[ -f "$MANIFEST_FILE" ]]; then
+          while IFS=' ' read -r _stealth_hash _stealth_rel; do
+            if is_generated_opencode_skill "$_stealth_rel" ||
+               is_generated_opencode_command "$_stealth_rel"; then
+              _stealth_exclude "$_stealth_rel"
+            fi
+          done < "$MANIFEST_FILE"
+        fi
         _stealth_exclude ".mcp.json"
         _stealth_exclude ".playwright-mcp/"
         _stealth_exclude ".github/"
@@ -5672,7 +5878,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 
