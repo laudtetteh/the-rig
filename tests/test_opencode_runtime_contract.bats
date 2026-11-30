@@ -51,40 +51,40 @@ FAKE
   write_fake_opencode "2.5.0"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="2.5.0" bash "$FIXTURE"
   [ "$status" -eq 65 ]
-  [[ "$output" == *"No fixture contract is defined"* ]]
+  [[ "$output" == *"No fixture contract is defined"* ]] || return 1
 }
 
 @test "runtime probe rejects a candidate binary that reports a different version" {
   write_fake_opencode "2.4.2"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="1.18.10" bash "$FIXTURE"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"OpenCode version mismatch"* ]]
+  [[ "$output" == *"OpenCode version mismatch"* ]] || return 1
 }
 
 @test "runtime probe compares complete version tokens instead of matching a prefix" {
   write_fake_opencode "2.4.20"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="2.4.2" bash "$FIXTURE"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"expected exactly 2.4.2"* ]]
+  [[ "$output" == *"expected exactly 2.4.2"* ]] || return 1
 }
 
 @test "V1 candidate probe verifies project command and skill discovery" {
   write_fake_opencode "1.18.10"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="1.18.10" bash "$FIXTURE"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"mode":"default-only"'* ]]
-  [[ "$output" == *"V1 project command and skill discovery observed; CLI help exposes no --standalone mode"* ]]
-  [[ "$output" == *'"isolated_home":true'* ]]
+  [[ "$output" == *'"mode":"default-only"'* ]] || return 1
+  [[ "$output" == *"V1 project command and skill discovery observed; CLI help exposes no --standalone mode"* ]] || return 1
+  [[ "$output" == *'"isolated_home":true'* ]] || return 1
 }
 
 @test "V2 candidate probe verifies JSONC config and session-list shape" {
   write_fake_opencode "2.4.2"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="2.4.2" OPENCODE_PROBE_PORT="43991" bash "$FIXTURE"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"expected_version":"2.4.2"'* ]]
-  [[ "$output" == *'"mode":"background-service+standalone"'* ]]
-  [[ "$output" == *"V2 JSONC config parsing and empty session lists observed in background-service and standalone modes"* ]]
-  [[ "$output" == *'"isolated_home":true'* ]]
+  [[ "$output" == *'"expected_version":"2.4.2"'* ]] || return 1
+  [[ "$output" == *'"mode":"background-service+standalone"'* ]] || return 1
+  [[ "$output" == *"V2 JSONC config parsing and empty session lists observed in background-service and standalone modes"* ]] || return 1
+  [[ "$output" == *'"isolated_home":true'* ]] || return 1
 }
 
 @test "runtime probe rejects a path that escapes isolated HOME" {
@@ -99,7 +99,7 @@ path.write_text(text)
 PY
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="1.18.10" bash "$FIXTURE"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"escaped isolated HOME"* ]]
+  [[ "$output" == *"escaped isolated HOME"* ]] || return 1
 }
 
 @test "runtime evidence keeps candidate versions separate and makes no support claim" {
