@@ -2018,6 +2018,47 @@ for line in manifest_lines:
     if len(fields) == 2:
         manifest_paths.add(fields[1])
 
+# OpenCode delivery is project-only. Count only exact generated paths recorded
+# as Rig-owned in provenance; other files under .opencode belong to the user.
+opencode_entries = None
+opencode_provenance = rig / "memory" / ".rig-manifest.json"
+try:
+    handle = open_regular_content(opencode_provenance)
+    if handle is not None:
+        with handle:
+            opencode_data = json.load(handle)
+        if isinstance(opencode_data, dict) and isinstance(opencode_data.get("entries"), dict):
+            opencode_entries = opencode_data["entries"]
+except (OSError, ValueError):
+    pass  # The manifest_provenance check reports malformed metadata below.
+
+opencode_inventory = {}
+for family, pattern in (
+    ("skills", r"\.opencode/skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md"),
+    ("commands", r"\.opencode/commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md"),
+):
+    if target_metadata_invalid:
+        opencode_inventory[family] = (True, "requires valid install-target metadata", None, SKIPPED)
+        continue
+    selected = "opencode" in target_agents
+    expected = sorted(rel for rel, entry in (opencode_entries or {}).items()
+                      if isinstance(rel, str) and re.fullmatch(pattern, rel)
+                      and rel in manifest_paths and isinstance(entry, dict)
+                      and entry.get("owner") == "rig")
+    if not expected:
+        detail = ("no Rig-owned " + family + " delivery recorded in manifest provenance" if selected else
+                  "OpenCode not selected and no Rig-owned " + family + " recorded")
+        opencode_inventory[family] = (True, detail, None, ADVISORY if selected else SKIPPED)
+        continue
+    missing = [rel for rel in expected if not regular_content_file(root / rel)]
+    detail = f"{len(expected) - len(missing)}/{len(expected)} Rig-owned {family} present"
+    if missing:
+        detail += "; missing or unsafe: " + ", ".join(missing[:5])
+    opencode_inventory[family] = (not missing, detail,
+                                  "inspect the listed paths and preview a project-only Rig installer upgrade", None)
+check("opencode_skills", *opencode_inventory["skills"])
+check("opencode_commands", *opencode_inventory["commands"])
+
 json_files = []
 claude_settings = root / ".claude" / "settings.json"
 codex_hooks = root / ".codex" / "hooks.json"
