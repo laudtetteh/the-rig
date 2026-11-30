@@ -1567,7 +1567,7 @@ CODEX_COMMAND_SOURCES=()
 for src in "$INSTALLER_SRC/templates/project/.claude/commands/"*.md; do
   [[ -f "$src" ]] || continue
   case "$(basename "$src" .md)" in
-    rig-doc-feature|rig-doc-list|rig-feature-context|refresh-feature-doc)
+    rig-doc-feature|rig-doc-list|rig-feature-context|rig-refresh-feature-doc)
       [[ "$FEATURE_DOCS" == true ]] || continue ;;
     rig-gaps|rig-propose)
       [[ "$CONTRIBUTE" == true ]] || continue ;;
