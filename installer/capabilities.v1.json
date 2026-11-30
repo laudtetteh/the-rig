@@ -75,6 +75,19 @@
       "smoke": [
         {"id": "opencode-project-skills", "type": "exists", "target": ".opencode/skills/rig-help/SKILL.md", "required": true}
       ]
+    },
+    {
+      "id": "project-opencode-commands",
+      "layer": "project",
+      "agents": ["opencode"],
+      "artifacts": [
+        {"path": ".opencode/commands", "type": "dir", "required": true},
+        {"path": ".opencode/commands/rig-help.md", "type": "file", "required": true}
+      ],
+      "dependencies": ["opencode"],
+      "smoke": [
+        {"id": "opencode-project-commands", "type": "exists", "target": ".opencode/commands/rig-help.md", "required": true}
+      ]
     }
   ]
 }

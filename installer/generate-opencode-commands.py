@@ -11,7 +11,8 @@ from pathlib import Path
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 SHELL_BLOCK = re.compile(r"![ \t]*`")
 ARG_TEMPLATE = re.compile(r"\{\{\s*args\s*\}\}|\$ARGUMENTS\b", re.IGNORECASE)
-POSITIONAL = re.compile(r"\$([1-9])\b")
+POSITIONAL = re.compile(r"\$([0-9])\b")
+MULTI_DIGIT_POSITIONAL = re.compile(r"\$[0-9]{2,}")
 BARE_POSITIONAL = re.compile(r"\$[0-9]")
 
 
@@ -32,7 +33,7 @@ def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str
     body = source.read_text(encoding="utf-8")
     if SHELL_BLOCK.search(body):
         raise ValueError(f"OpenCode shell block refused in {source}")
-    if ARG_TEMPLATE.search(body):
+    if ARG_TEMPLATE.search(body) or MULTI_DIGIT_POSITIONAL.search(body):
         raise ValueError(f"OpenCode argument expansion refused in {source}")
     # Preserve Bash positional-argument semantics in examples without exposing
     # a bare $1 token to a provider template expander.

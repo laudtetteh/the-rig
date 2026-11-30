@@ -32,8 +32,8 @@ import sys
 # installs only — for any current install, these same paths are also
 # present in the manifest and would be discovered there regardless. OpenCode
 # is deliberately absent here: `.opencode/` contains user-owned config and
-# plugins. Only exact generated `.opencode/skills/rig-*/SKILL.md` paths are
-# added from the install manifest and excluded by install.sh.
+# plugins. Only exact generated skill and command files are added from the
+# install manifest and excluded by install.sh.
 STEALTH_TOP_LEVEL = [
     "CLAUDE.md",
     "PROJECT_BRIEF.md",

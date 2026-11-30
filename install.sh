@@ -155,6 +155,7 @@ git_exclude_contains() {
 # Rig-owned:   bin/rig and its shipped helpers, .claude/hooks/,
 #              .claude/commands/, .agents/skills/, generated
 #              .opencode/skills/rig-<name>/SKILL.md (one directory only),
+#              .opencode/commands/rig-<name>.md (one file only),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
@@ -163,7 +164,7 @@ git_exclude_contains() {
 # Special:     .claude/settings.json (always smart-merged, not manifest-tracked)
 is_rig_owned() {
   local rel="$1"
-  if is_generated_opencode_skill "$rel"; then
+  if is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel"; then
     return 0
   fi
   case "$rel" in
@@ -188,6 +189,10 @@ is_rig_owned() {
 
 is_generated_opencode_skill() {
   [[ "$1" =~ ^\.opencode/skills/rig-[^/]+/SKILL\.md$ ]]
+}
+
+is_generated_opencode_command() {
+  [[ "$1" =~ ^\.opencode/commands/rig-[a-z0-9]+(-[a-z0-9]+)*\.md$ ]]
 }
 
 is_structurally_user_owned() {
@@ -279,7 +284,7 @@ GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"  # global layer manife
 CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
 
 manifest_artifact_source() {
-  if is_generated_opencode_skill "$1"; then
+  if is_generated_opencode_skill "$1" || is_generated_opencode_command "$1"; then
     echo generated-opencode
     return
   fi
@@ -318,8 +323,8 @@ write_manifest_metadata() {
   mode="$(manifest_artifact_mode "$artifact_path")"
 
   # generator: the tool that actually produced this artifact's content.
-  # Generated Codex and OpenCode skills mirror the canonical Claude command
-  # body through their provider-specific renderer; everything else is a
+  # Generated Codex skills and OpenCode skills/commands mirror the canonical
+  # Claude command body through their provider-specific renderer; everything else is a
   # hand-authored template copied verbatim by install.sh itself. Keep this
   # mapping in sync with installer/validate-manifest-provenance.py.
   case "$source" in
@@ -3070,6 +3075,15 @@ copy_file() {
     return
   fi
 
+  # A matching command name may already belong to the project. Only a prior
+  # Rig manifest entry can authorize replacing it under any install strategy.
+  if is_generated_opencode_command "$rel" &&
+     [[ "$(read_manifest_owner "$rel")" != rig ]]; then
+    info "Preserved user-owned or untracked OpenCode command: ${rel}"
+    record_upgrade_result skipped-untracked "$rel"
+    return
+  fi
+
   # File exists — apply strategy
   case "$COLLISION_STRATEGY" in
     interactive)
@@ -3435,8 +3449,9 @@ _copy_upgrade_existing() {
   local manifest_owner
   manifest_owner="$(read_manifest_owner "$rel" "$manifest_file")"
 
-  if is_generated_opencode_skill "$rel" && [[ "$manifest_owner" != rig ]]; then
-    info "Preserved user-owned or untracked OpenCode skill: ${rel}"
+  if { is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel"; } &&
+     [[ "$manifest_owner" != rig ]]; then
+    info "Preserved user-owned or untracked OpenCode artifact: ${rel}"
     record_upgrade_result skipped-untracked "$rel"
     return
   fi
@@ -4129,6 +4144,7 @@ retire_rig_artifacts() {
         .claude/commands/*) [[ "${INSTALL_COMMANDS:-false}" == true ]] || continue ;;
         .agents/*|.codex/skills/*) has_agent "${PROJECT_AGENT:-}" codex || continue ;;
         .opencode/skills/*) is_generated_opencode_skill "$old_rel" || continue; has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
+        .opencode/commands/*) is_generated_opencode_command "$old_rel" || continue; has_agent "${PROJECT_AGENT:-}" opencode || continue ;;
       esac
     fi
     retire_rig_artifact "$layer" "$old_rel" "$new_rel" "$builtin" "$reason" || return 1
@@ -5309,6 +5325,17 @@ PYEOF
       fi
     done < <(find "$PROJECT_TEMPLATES/.claude/commands" -maxdepth 1 -type f -name '*.md' -print0)
 
+    # Render both families before installing either, so a rejected command
+    # template cannot leave a newly installed skill set behind.
+    _OPENCODE_COMMAND_STAGE="$RIG_RUN_TMPDIR/opencode-commands"
+    if ! python3 "$SCRIPT_DIR/installer/generate-opencode-commands.py" \
+      --output "$_OPENCODE_COMMAND_STAGE" --base-branch "$BASE_BRANCH" \
+      "${_OPENCODE_COMMAND_SOURCES[@]}"; then
+      rm -rf "$_OPENCODE_SKILL_STAGE"
+      error "Could not generate OpenCode project commands."
+      exit 1
+    fi
+
     if ! python3 "$SCRIPT_DIR/installer/generate-opencode-skills.py" \
       --output "$_OPENCODE_SKILL_STAGE" --base-branch "$BASE_BRANCH" \
       "${_OPENCODE_COMMAND_SOURCES[@]}"; then
@@ -5322,6 +5349,15 @@ PYEOF
       copy_file "$_skill_src" "$TARGET/$_skill_rel" "$TARGET" "$_skill_rel"
     done < <(find "$_OPENCODE_SKILL_STAGE" -type f -print0)
     rm -rf "$_OPENCODE_SKILL_STAGE"
+
+    while IFS= read -r -d '' _command_src; do
+      _command_rel=".opencode/commands/${_command_src#"$_OPENCODE_COMMAND_STAGE"/}"
+      is_generated_opencode_command "$_command_rel" || {
+        error "Refused unexpected OpenCode command path: $_command_rel"
+        exit 1
+      }
+      copy_file "$_command_src" "$TARGET/$_command_rel" "$TARGET" "$_command_rel"
+    done < <(find "$_OPENCODE_COMMAND_STAGE" -maxdepth 1 -type f -name 'rig-*.md' -print0)
   fi
 
   # Codex supports CLAUDE.md as a project-instruction fallback. Merge the
@@ -5744,7 +5780,10 @@ PYEOF
         _stealth_exclude ".codex/"
         if [[ -f "$MANIFEST_FILE" ]]; then
           while IFS=' ' read -r _stealth_hash _stealth_rel; do
-            is_generated_opencode_skill "$_stealth_rel" && _stealth_exclude "$_stealth_rel"
+            if is_generated_opencode_skill "$_stealth_rel" ||
+               is_generated_opencode_command "$_stealth_rel"; then
+              _stealth_exclude "$_stealth_rel"
+            fi
           done < "$MANIFEST_FILE"
         fi
         _stealth_exclude ".mcp.json"
@@ -5784,7 +5823,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 

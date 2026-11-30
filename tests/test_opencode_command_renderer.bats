@@ -32,6 +32,17 @@ teardown() { rm -rf "$CASE_DIR"; }
   [ ! -e "$CASE_DIR/out" ]
 }
 
+@test "OpenCode command renderer preserves awk dollar zero without accepting multi-digit arguments" {
+  printf "awk 'substr(\$0, 2, 1)'\n" > "$CASE_DIR/rig-awk.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main "$CASE_DIR/rig-awk.md"
+  [ "$status" -eq 0 ]
+  grep -F 'substr(${0}, 2, 1)' "$CASE_DIR/out/rig-awk.md"
+  printf 'unsafe $10\n' > "$CASE_DIR/rig-many.md"
+  run python3 "$RENDERER" --output "$CASE_DIR/many" --base-branch main "$CASE_DIR/rig-many.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/many" ]
+}
+
 @test "OpenCode command renderer rejects collisions and duplicate sources" {
   printf 'body\n' > "$CASE_DIR/rig-example.md"
   printf 'rig-example\n' > "$CASE_DIR/reserved.txt"
