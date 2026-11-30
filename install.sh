@@ -2724,7 +2724,7 @@ finish_upgrade_transaction() {
 # Independent of and prior to the per-file backup_file()/_upgrade_write()
 # mechanism above, which only ever backs up a file the copy loop actually
 # decides to touch: takes one full recursive "before" snapshot of the target
-# project's entire Rig/Claude/Codex footprint into its own timestamped
+# project's entire Rig/provider footprint into its own timestamped
 # location, so a full-tree diff is possible regardless of what the copy loop
 # touches. Runs once per real (non-dry-run) upgrade-family invocation, before
 # any project-layer write begins. agent-plan (AGENT_DRY_RUN=true) mutates
@@ -2765,7 +2765,7 @@ preflight_snapshot_project() {
   mkdir -p "$snap_dir" || { error "Cannot create pre-flight snapshot directory: $snap_dir"; exit 1; }
 
   local -a rel_paths=(
-    "CLAUDE.md" "PROJECT_BRIEF.md" ".claude" ".agents" ".codex" ".mcp.json"
+    "CLAUDE.md" "PROJECT_BRIEF.md" ".claude" ".agents" ".codex" ".opencode" ".mcp.json"
     ".playwright-mcp" ".github" ".gitleaks.toml" "docs/INDEX.md" "docs/features/README.md"
     ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks"
   )

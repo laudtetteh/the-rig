@@ -26,9 +26,9 @@ teardown() { rm -rf "$TEST_ROOT"; }
 
 @test "OpenCode Rig ownership covers only one skill directory segment" {
   run bash -c '
-    source <(sed -n "/^is_rig_owned()/,/^}/p" "$1")
-    source <(sed -n "/^is_generated_opencode_skill()/,/^}/p" "$1")
-    source <(sed -n "/^manifest_artifact_source()/,/^}/p" "$1")
+    eval "$(sed -n "/^is_rig_owned()/,/^}/p" "$1")"
+    eval "$(sed -n "/^is_generated_opencode_skill()/,/^}/p" "$1")"
+    eval "$(sed -n "/^manifest_artifact_source()/,/^}/p" "$1")"
     is_rig_owned .opencode/skills/rig-help/SKILL.md || exit 1
     is_generated_opencode_skill .opencode/skills/rig-help/SKILL.md || exit 1
     [[ "$(manifest_artifact_source .opencode/skills/rig-help/SKILL.md)" == generated-opencode ]] || exit 1

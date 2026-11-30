@@ -26,16 +26,17 @@ install_opencode() {
 
 @test "OpenCode command ownership is confined to exact Rig command files" {
   run bash -c '
-    source <(sed -n "/^is_rig_owned()/,/^}/p" "$1")
-    source <(sed -n "/^is_generated_opencode_skill()/,/^}/p" "$1")
-    source <(sed -n "/^is_generated_opencode_command()/,/^}/p" "$1")
-    source <(sed -n "/^manifest_artifact_source()/,/^}/p" "$1")
+    eval "$(sed -n "/^is_rig_owned()/,/^}/p" "$1")"
+    eval "$(sed -n "/^is_generated_opencode_skill()/,/^}/p" "$1")"
+    eval "$(sed -n "/^is_generated_opencode_command()/,/^}/p" "$1")"
+    eval "$(sed -n "/^manifest_artifact_source()/,/^}/p" "$1")"
     is_generated_opencode_command .opencode/commands/rig-help.md || exit 1
     is_rig_owned .opencode/commands/rig-help.md || exit 1
     [[ "$(manifest_artifact_source .opencode/commands/rig-help.md)" == generated-opencode ]] || exit 1
     is_generated_opencode_command .opencode/commands/rig-user/nested.md && exit 1
     is_generated_opencode_command .opencode/commands/user-help.md && exit 1
     is_rig_owned .opencode/commands/rig-user/nested.md && exit 1
+    exit 0
   ' _ "$REPO_ROOT/install.sh"
   [ "$status" -eq 0 ]
 }
