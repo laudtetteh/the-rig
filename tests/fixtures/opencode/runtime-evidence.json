@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-11-30",
+  "platform": "Darwin 24.4.0 x86_64",
+  "candidates": [
+    {
+      "version": "1.18.10",
+      "channel": "V1",
+      "source": "opencode-darwin-x64@1.18.10, selected from opencode-ai@1.18.10 (https://www.npmjs.com/package/opencode-darwin-x64/v/1.18.10)",
+      "mode": "default CLI mode only; --help exposes no --standalone flag; temporary HOME/XDG roots",
+      "support_claim": false,
+      "observed": [
+        "opencode --version returned 1.18.10",
+        "debug config resolved a project command file from .opencode/command/ into command.rig-probe",
+        "debug skill listed a project skill from .opencode/skills/rig-probe/SKILL.md"
+      ],
+      "inconclusive": [
+        "CLAUDE.md versus AGENTS.md instruction precedence",
+        "global/project override and collision behavior",
+        "command execution and reload behavior",
+        "permission enforcement and shell-block safety",
+        "MCP non-interference",
+        "native session identity, lifecycle events, end versus idle, and mutation interception"
+      ]
+    },
+    {
+      "version": "2.4.2",
+      "channel": "V2",
+      "source": "pre-existing local executable at ~/.local/bin/opencode; installation provenance not established",
+      "mode": "background-service and --standalone with temporary HOME/XDG roots",
+      "support_claim": false,
+      "observed": [
+        "opencode --version returned v2.4.2",
+        "debug config discovered and parsed project opencode.jsonc including trailing-comma JSONC and permissions normalization",
+        "session list --format json returned an empty JSON list for a fresh background-service fixture",
+        "session list --standalone --format json returned an empty JSON list for a fresh standalone fixture"
+      ],
+      "inconclusive": [
+        "CLAUDE.md versus AGENTS.md instruction precedence",
+        "command and skill discovery, precedence, collisions, invocation, and reload behavior",
+        "permission enforcement and shell-block safety",
+        "MCP non-interference",
+        "authoritative session identity, lineage, lifecycle events, end versus idle, and mutation interception"
+      ]
+    }
+  ],
+  "decision": "Neither candidate has first-class support approval. Delivery and lifecycle capabilities remain gated until the inconclusive rows are tested or explicitly excluded from the supported contract."
+}
