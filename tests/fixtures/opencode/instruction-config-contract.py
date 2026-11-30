@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe exact V2 CLAUDE.md delivery through a disposable project config."""
+"""Probe exact V2 CLAUDE.md delivery with isolated mock-provider config."""
 
 import hashlib
 import json
@@ -24,8 +24,9 @@ def replace_once(source, old, new):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: instruction-config-contract.py /path/to/opencode")
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--fallback"):
+        raise SystemExit("usage: instruction-config-contract.py /path/to/opencode [--fallback]")
+    fallback = len(sys.argv) == 3
     binary = Path(sys.argv[1]).resolve()
     if hashlib.sha256(binary.read_bytes()).hexdigest() != EXPECTED_HASH:
         raise SystemExit("OpenCode binary does not match pinned V2.4.2 fixture")
@@ -38,7 +39,11 @@ def main():
             "",
         )
     skills = '  "skills": ["./.opencode/skills", "./.agents/skills", "./.claude/skills"]\n'
-    source = replace_once(source, skills, '  "instructions": ["CLAUDE.md"],\n' + skills)
+    if fallback:
+        if '"instructions"' in source:
+            raise SystemExit("base discovery fixture unexpectedly configures instructions")
+    else:
+        source = replace_once(source, skills, '  "instructions": ["CLAUDE.md"],\n' + skills)
     capture_call = 'python3 - "$capture" "$EXPECTED_VERSION" "$version_output"'
     source = replace_once(source, capture_call, 'cp "$capture" "$RIG_CAPTURE_OUT"\n' + capture_call)
 
@@ -74,7 +79,8 @@ def main():
             outcomes[sentinel] = {"matching_requests": len(matching), "root_claude": observed[0],
                                   "nested_claude": observed[1]}
         print(json.dumps({"version": "2.4.2", "mode": "standalone-run-local-mock",
-                          "project_config": "disposable opencode.jsonc instructions:[CLAUDE.md]",
+                          "project_config": "disposable mock-provider config without instructions" if fallback else "disposable opencode.jsonc instructions:[CLAUDE.md]",
+                          "instruction_mode": "default_claude_fallback" if fallback else "configured_claude",
                           "no_agents_files": True, "results": outcomes}, separators=(",", ":")))
 
 

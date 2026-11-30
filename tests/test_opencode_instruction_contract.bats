@@ -70,3 +70,23 @@ assert result["results"]["NESTED_DISCOVERY_REQUEST"]["root_claude"] == 1
 assert result["results"]["NESTED_DISCOVERY_REQUEST"]["nested_claude"] == 1
 PY
 }
+
+@test "pinned V2 default fallback loads CLAUDE without an instructions config" {
+  [ "${OPENCODE_INSTRUCTION_LIVE:-0}" = "1" ] || skip "set OPENCODE_INSTRUCTION_LIVE=1 for pinned V2.4.2"
+  [ -x "${OPENCODE_BIN:-}" ] || skip "OPENCODE_BIN must name the pinned V2.4.2 binary"
+  run python3 "$REPO_ROOT/tests/fixtures/opencode/instruction-config-contract.py" "$OPENCODE_BIN" --fallback
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json
+import sys
+result = json.loads(sys.argv[1])
+assert result["instruction_mode"] == "default_claude_fallback"
+assert result["project_config"] == "disposable mock-provider config without instructions"
+assert result["no_agents_files"] is True
+assert result["results"]["ROOT_DISCOVERY_REQUEST"]["matching_requests"] >= 2
+assert result["results"]["ROOT_DISCOVERY_REQUEST"]["root_claude"] == 1
+assert result["results"]["ROOT_DISCOVERY_REQUEST"]["nested_claude"] == 0
+assert result["results"]["NESTED_DISCOVERY_REQUEST"]["root_claude"] == 1
+assert result["results"]["NESTED_DISCOVERY_REQUEST"]["nested_claude"] == 1
+PY
+}
