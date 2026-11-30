@@ -35,18 +35,23 @@ gated — survey before touching anything, confirm before committing.
 ## Flags
 
 ```
-/rig-upgrade                  # default: upgrade project layer, then offer global layer
+/rig-upgrade                  # default: upgrade project layer, then offer applicable global layer
 /rig-upgrade --version        # print versions only — no upgrade triggered
 /rig-upgrade --scope=project  # upgrade project layer only (skip Phase 4 global)
 /rig-upgrade --scope=global   # upgrade global layer only (skip Phases 1–3 project)
-/rig-upgrade --scope=both     # upgrade both layers without prompting (same as default but explicit)
+/rig-upgrade --scope=both     # select both layers; confirm global changes in Phase 4
 /rig-upgrade --mode=agent     # skip the Phase 2 mode prompt: force guarded convergence (install.sh --strategy agent-upgrade)
 /rig-upgrade --mode=classic   # skip the Phase 2 mode prompt: force the conservative installer (install.sh --strategy upgrade)
 ```
 
 Before invoking the installer, resolve and confirm agent targets independently
-for every selected layer. Accepted values are `claude`, `codex`, `both`, and
-`none`; pass them as `--global-agent VALUE` and `--project-agent VALUE`.
+for every selected layer. Project targets accept `claude`, `codex`, `opencode`,
+`both`, `all`, `none`, or a comma-separated set of distinct providers. Legacy
+`both` means Claude Code plus Codex; `all` means Claude Code, Codex, and OpenCode.
+Canonical global targets are `claude`, `codex`, `both`, or `none`; the installer
+also accepts `claude,codex` and normalizes it to `both`. OpenCode has no global
+layer, so never pass it in `--global-agent`. Pass chosen values as
+`--global-agent VALUE` and `--project-agent VALUE` for their respective layers.
 When the user does not request a change, omit the selector so the installer can
 reuse its versioned install-target metadata. Never delete integration files when
 an agent is deselected. For agent-driven/noninteractive execution, ask the user
@@ -225,13 +230,16 @@ Then stop — do not proceed to Phase 0.
 
 ### `--scope` flag
 
-Read the scope flag before Phase 0. Default is `both` (current behavior).
+Read the scope flag before Phase 0. Default is `both` for Claude/Codex projects.
+For an OpenCode-only project, the default is project scope; a global Claude/Codex
+upgrade must be requested separately.
 
 - `--scope=project`: set `SKIP_GLOBAL=true`. Phase 4 is skipped entirely.
 - `--scope=global`: set `SKIP_PROJECT=true`. Project checkout and `$RIG_DIR`
   are optional. Skip Phase 0 project session checks plus Phases 1, 2, and 3;
   resolve the installer source, then jump directly to Phase 4.
-- `--scope=both`: normal flow (no skip).
+- `--scope=both`: explicitly select both layers (no skip); Phase 4 still asks
+  before changing Claude/Codex global files.
 
 For `--scope=project` and `--scope=both`, these flags do not suppress the Phase
 0 session state check — always run 0a first. For `--scope=global`, do not read
@@ -1361,7 +1369,12 @@ Append the gate name from each `FAIL` line to `DOCTOR_FAILURES`.
 ## Phase 4 — Global layer upgrade (optional)
 
 > **Scope gate:** If `SKIP_GLOBAL=true` (from `--scope=project`), skip Phase 4
-> entirely. Jump to Phase 5.
+> entirely. Jump to Phase 5. With no explicit scope flag, read the current
+> project target list from `$RIG_DIR/install-targets.json` at Phase 4. If it is
+> exactly `["opencode"]`, set `SKIP_GLOBAL=true` and jump to Phase 5; OpenCode
+> has no global layer. If this metadata is missing or invalid, ask the user
+> which scope to use instead of guessing. An explicit `--scope=global` or
+> `--scope=both` is a separate request for Claude/Codex global work.
 
 If `--scope=both` or no scope flag: ask the user:
 > "Do you also want to upgrade the global layer (`~/.claude/CLAUDE.md` + skills)?"
@@ -1611,6 +1624,7 @@ What is committable depends on the tracking mode, using the same rules as
 Phase 1c (which mirror install.sh):
 
 - **`stealth`** — every Rig artifact (`.claude/`, `.agents/`, `.codex/`,
+  Rig-owned `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`,
   `bin/rig*`, `CLAUDE.md`, `.rigpath`, ...) is listed in `.git/info/exclude`,
   `$RIG_DIR/` lives outside the repo, and hooks live in `.git/hooks/`. There is
   nothing to commit. Say:
@@ -1619,11 +1633,15 @@ Phase 1c (which mirror install.sh):
   > there is nothing to commit."
   and skip the rest of this phase.
 - **`external`** — `$RIG_DIR/` lives outside the repo (only `.rigpath` is
-  excluded), but `.claude/`, `.husky/`, `.agents/skills/`, `.codex/`, and
-  `bin/rig*` are ordinary tracked project files. Commit those.
+  excluded), but `.claude/`, `.husky/`, `.agents/skills/`, `.codex/`,
+  Rig-owned `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`,
+  and `bin/rig*` are ordinary tracked project files. Commit only files this
+  upgrade actually wrote.
 - **`local`** — `$RIG_DIR/` is excluded via `.git/info/exclude` (or
   `.gitignore`); never stage it. `.claude/`, `.husky/`, `.agents/skills/`,
-  `.codex/`, and `bin/rig*` are tracked. Commit those.
+  `.codex/`, Rig-owned `.opencode/commands/rig-*.md` and
+  `.opencode/skills/rig-*/SKILL.md`, and `bin/rig*` are tracked. Commit only
+  files this upgrade actually wrote.
 - **`repo`** — the Rig-owned `$RIG_DIR/` paths (`processes/`, `rules/`,
   `VERSION`, and the manifest) are tracked too. Commit them along with the
   project-level paths.
@@ -1705,6 +1723,7 @@ git diff --cached --stat
 # substitution, CLAUDE.md rewrites, the .codex/config.toml fallback merge,
 # executable-bit fixes) as well as unrelated user edits. The user decides.
 RIG_MANAGED_PATHSPECS=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \
+  ':(glob).opencode/commands/rig-*.md' ':(glob).opencode/skills/rig-*/SKILL.md' \
   CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')
 if [[ "$TRACKING" == "repo" ]]; then
   RIG_MANAGED_PATHSPECS+=(.rig)

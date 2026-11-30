@@ -339,6 +339,72 @@ RIG_WRITTEN_PATHS=(.claude/commands/rig-ship.md .rig/processes/SHIP_WORKFLOW.md 
   [[ "$staged" != *notes.txt* ]] || false
 }
 
+@test "rig-upgrade 5a: external mode stages reported OpenCode files and audits only Rig-named leftovers" {
+  mkdir -p "$PROJECT/.opencode/commands" "$PROJECT/.opencode/skills/rig-upgrade" \
+    "$PROJECT/.opencode/skills/user"
+  printf 'old\n' > "$PROJECT/.opencode/commands/rig-upgrade.md"
+  printf 'old\n' > "$PROJECT/.opencode/skills/rig-upgrade/SKILL.md"
+  printf 'user\n' > "$PROJECT/.opencode/commands/custom.md"
+  printf 'user\n' > "$PROJECT/.opencode/skills/user/SKILL.md"
+  git -C "$PROJECT" add -A
+  git -C "$PROJECT" commit -qm init
+  printf 'new\n' > "$PROJECT/.opencode/commands/rig-upgrade.md"
+  printf 'new\n' > "$PROJECT/.opencode/skills/rig-upgrade/SKILL.md"
+  printf 'user edit\n' > "$PROJECT/.opencode/commands/custom.md"
+  printf 'user edit\n' > "$PROJECT/.opencode/skills/user/SKILL.md"
+
+  local script staged
+  script=$(_snippet_script "$RIG_UPGRADE" '_rig_stage_candidate() {' "REPO='$PROJECT'
+TRACKING=external
+RIG_WRITTEN_PATHS=(.opencode/commands/rig-upgrade.md)")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  staged=$(git -C "$PROJECT" diff --cached --name-only)
+  [ "$staged" = ".opencode/commands/rig-upgrade.md" ]
+  [[ "$output" == *"Not staged"*".opencode/skills/rig-upgrade/SKILL.md"* ]] || return 1
+  [[ "$output" != *".opencode/commands/custom.md"* ]] || return 1
+  [[ "$output" != *".opencode/skills/user/SKILL.md"* ]] || return 1
+}
+
+@test "upgrade provider guidance reaches Claude, Codex, and OpenCode workflows" {
+  local command="$RIG_UPGRADE" codex="$TEST_TMP/codex" \
+    opencode_command="$TEST_TMP/opencode-commands" opencode_skill="$TEST_TMP/opencode-skills"
+  run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$codex" --base-branch main "$command"
+  [ "$status" -eq 0 ]
+  run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$opencode_command" --base-branch main "$command"
+  [ "$status" -eq 0 ]
+  run python3 "$REPO_ROOT/installer/generate-opencode-skills.py" \
+    --output "$opencode_skill" --base-branch main "$command"
+  [ "$status" -eq 0 ]
+
+  run python3 - "$command" "$codex/rig-upgrade/references/command.md" \
+    "$opencode_command/rig-upgrade.md" "$opencode_skill/rig-upgrade/SKILL.md" <<'PY'
+from pathlib import Path
+import sys
+
+for name in sys.argv[1:]:
+    body = Path(name).read_text()
+    for phrase in (
+        'Project targets accept `claude`, `codex`, `opencode`,',
+        '`both`, `all`, `none`, or a comma-separated set of distinct providers.',
+        '`both` means Claude Code plus Codex; `all` means',
+        'Canonical global targets are `claude`, `codex`, `both`, or `none`',
+        'also accepts `claude,codex` and normalizes it to `both`',
+        'never pass it in `--global-agent`',
+        'For an OpenCode-only project, the default is project scope',
+        'exactly `["opencode"]`',
+        'Rig-owned `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`',
+        "':(glob).opencode/commands/rig-*.md'",
+        "':(glob).opencode/skills/rig-*/SKILL.md'",
+    ):
+        assert phrase in body, (name, phrase)
+    assert 'Accepted values are `claude`, `codex`, `both`' not in body, name
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "UPGRADE_WORKFLOW step 7: stealth is detected before branching" {
   local rig_dir="$HOME/.rig/projects/demo"
   mkdir -p "$rig_dir"
