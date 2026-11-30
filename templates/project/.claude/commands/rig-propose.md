@@ -2,7 +2,9 @@
 
 Use this command when you believe a change to The Rig's governance files would
 improve the system. Governance files — `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `.husky/`,
-`CLAUDE.md`, and `.claude/hooks/` — are protected from direct writes by `pre-tool.sh`.
+`CLAUDE.md`, and `.claude/hooks/` — require human application under this
+workflow. Claude Code and Codex also protect them with `pre-tool.sh` when their
+adapters are installed; OpenCode project delivery has no equivalent hook.
 
 This command is the approved path for proposing changes to them.
 
@@ -24,10 +26,11 @@ Instead of modifying a governance file directly, the agent:
 4. Waits for your explicit approval before anything is touched
 5. On approval: provides the exact change to apply — **but you apply it**
 
-**Why the agent can't apply it directly:** `pre-tool.sh` blocks writes to all
-governance files unconditionally — including during an approved proposal. This is
-intentional. The governance system protects itself. The human is always the one who
-applies governance changes.
+**Why the agent can't apply it directly:** this workflow reserves governance
+changes for human application, including after an approved proposal. Claude Code
+and Codex additionally block direct writes through `pre-tool.sh` when installed.
+OpenCode has no provider-side protection, so the agent must follow the rule
+without relying on a hook. The human applies governance changes.
 
 **How to apply after approval:**
 
@@ -42,7 +45,8 @@ After applying: tell the agent it's done. It will log the change in
 `$RIG_DIR/memory/PROGRESS.md` and clean up `/tmp/rig-proposal-[name].md`.
 
 There is no approved-apply helper. Approval does not make a protected path
-agent-writable; `pre-tool.sh` continues to block governance writes unconditionally.
+agent-writable; Claude Code and Codex `pre-tool.sh` still blocks governance writes
+when installed, and OpenCode agents must not make those writes directly.
 
 ---
 
@@ -52,7 +56,7 @@ agent-writable; `pre-tool.sh` continues to block governance writes unconditional
 /rig-propose
 ```
 
-Claude will ask:
+The agent will ask:
 - Which file needs changing?
 - What is the proposed change? (show the exact diff)
 - Why is this change warranted? (what failure or pattern prompted it?)

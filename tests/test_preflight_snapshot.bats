@@ -2,7 +2,7 @@
 #
 # Issue #472: before any write in an upgrade-family strategy run, take one
 # full recursive "before" snapshot of the target project's entire
-# Rig/Claude/Codex footprint, independent of and prior to the existing
+# Rig/provider footprint, independent of and prior to the existing
 # per-file backup_file()/_upgrade_write() mechanism.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -18,6 +18,30 @@ setup() {
 }
 
 teardown() { rm -rf "$TEMP_DIR"; }
+
+@test "OpenCode upgrade snapshot captures generated skills and commands" {
+  local fake_bin="$TEMP_DIR/bin"
+  mkdir -p "$fake_bin"
+  cat > "$fake_bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$fake_bin/opencode"
+
+  run env PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only \
+    --project-agent opencode --target "$TEST_PROJECT" --tracking repo --strategy merge
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/.opencode/skills/rig-help/SKILL.md" ]
+  [ -f "$TEST_PROJECT/.opencode/commands/rig-help.md" ]
+
+  run env PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only \
+    --project-agent opencode --target "$TEST_PROJECT" --tracking repo --strategy upgrade
+  [ "$status" -eq 0 ]
+  local snapshot
+  snapshot="$(find "$TEST_PROJECT/.rig-backup/preflight-snapshots" -mindepth 1 -maxdepth 1 -type d)"
+  cmp -s "$TEST_PROJECT/.opencode/skills/rig-help/SKILL.md" "$snapshot/.opencode/skills/rig-help/SKILL.md"
+  cmp -s "$TEST_PROJECT/.opencode/commands/rig-help.md" "$snapshot/.opencode/commands/rig-help.md"
+}
 
 @test "upgrade strategy takes a whole-tree pre-flight snapshot before any write, in repo tracking mode" {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \

@@ -17,7 +17,7 @@
       "id": "project-rig-core",
       "layer": "project",
       "always": true,
-      "agents": ["claude", "codex"],
+      "agents": ["claude", "codex", "opencode"],
       "artifacts": [
         {"path": "bin/rig", "type": "file", "required": true},
         {"path": "bin/rig-session-resolve.py", "type": "file", "required": true},
@@ -61,6 +61,32 @@
         {"id": "codex-hooks", "type": "exists", "target": ".codex/hooks.json", "required": true},
         {"id": "codex-adapter", "type": "executable", "target": ".codex/hooks/rig-adapter.sh", "required": true},
         {"id": "codex-skills", "type": "exists", "target": ".agents/skills", "required": true}
+      ]
+    },
+    {
+      "id": "project-opencode-skills",
+      "layer": "project",
+      "agents": ["opencode"],
+      "artifacts": [
+        {"path": ".opencode/skills", "type": "dir", "required": true},
+        {"path": ".opencode/skills/rig-help/SKILL.md", "type": "file", "required": true}
+      ],
+      "dependencies": ["opencode"],
+      "smoke": [
+        {"id": "opencode-project-skills", "type": "exists", "target": ".opencode/skills/rig-help/SKILL.md", "required": true}
+      ]
+    },
+    {
+      "id": "project-opencode-commands",
+      "layer": "project",
+      "agents": ["opencode"],
+      "artifacts": [
+        {"path": ".opencode/commands", "type": "dir", "required": true},
+        {"path": ".opencode/commands/rig-help.md", "type": "file", "required": true}
+      ],
+      "dependencies": ["opencode"],
+      "smoke": [
+        {"id": "opencode-project-commands", "type": "exists", "target": ".opencode/commands/rig-help.md", "required": true}
       ]
     }
   ]

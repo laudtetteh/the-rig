@@ -375,7 +375,7 @@ when The Rig's own repo is accessible on disk.
 Read `rig-gaps-push-target:` from `CLAUDE.md`:
 
 ```bash
-PUSH_TARGET=$(grep "^rig-gaps-push-target:" "$REPO/CLAUDE.md" | awk '{print $2}' | head -1)
+PUSH_TARGET=$(grep "^rig-gaps-push-target:" "$REPO/CLAUDE.md" | awk '{print $(2)}' | head -1)
 ```
 
 If the field is absent or empty, fail gracefully:

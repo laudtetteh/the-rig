@@ -19,6 +19,156 @@ teardown() { rm -rf "$TEST_ROOT"; }
   /usr/bin/grep -q '"agents":\["claude"\]' "$TEST_PROJECT/.rig/install-targets.json"
 }
 
+@test "OpenCode is recognized as a project-only provider with lifecycle limits in preflight" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["opencode"] and .capabilities.opencode.project_delivery == "runtime-candidate-only" and .capabilities.opencode.project_instruction_loading == "verified-cli-mode" and (.capabilities.opencode.project_instruction_loading_scope | contains("TUI, global, and reload behavior remain unverified")) and .capabilities.opencode.global_delivery == "unsupported" and .capabilities.opencode.lifecycle == "unsupported" and (.degraded_features | index("opencode-lifecycle-support")) and any(.dependencies[]; .id == "opencode" and .scope == "project" and .status == "ok" and .version == "2.4.2")' >/dev/null
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
+@test "OpenCode preflight warns without writes when AGENTS may hide the Rig brain" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  printf '#!/usr/bin/env bash\nprintf "codex 1.0.0\\n"\n' > "$fake_bin/codex"
+  chmod +x "$fake_bin/opencode" "$fake_bin/codex"
+  printf 'user instructions\n' > "$TEST_PROJECT/AGENTS.md"
+  for selection in opencode codex,opencode; do
+    run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" \
+      --project-only --project-agent "$selection" --target "$TEST_PROJECT" --preflight --json
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" | jq -e 'any(.warnings[]; .code == "opencode-agents-precedence") and
+      (.degraded_features | index("opencode-project-brain-may-be-hidden")) and
+      (.next_steps[0] | contains("Inspect project AGENTS.md"))' >/dev/null
+    [ "$(cat "$TEST_PROJECT/AGENTS.md")" = 'user instructions' ]
+    [ ! -e "$TEST_PROJECT/.rig" ]
+  done
+  rm "$TEST_PROJECT/AGENTS.md"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" \
+    --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e 'all(.warnings[]; .code != "opencode-agents-precedence")' >/dev/null
+}
+
+@test "OpenCode preflight rejects versions outside the exact runtime candidate pin" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.20\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | jq -e 'any(.errors[]; .code == "unsupported-version-opencode") and any(.dependencies[]; .id == "opencode" and .status == "unsupported")' >/dev/null
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
+@test "OpenCode preflight distinguishes a missing CLI from an unsupported installed version" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" _RIG_TEST_MISSING_COMMANDS=opencode bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | jq -e 'any(.errors[]; .code == "missing-opencode") and any(.dependencies[]; .id == "opencode" and .status == "missing")' >/dev/null
+}
+
+@test "global OpenCode selection is rejected before writes" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent opencode --strategy merge
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"OpenCode global support is unavailable"* ]] || return 1
+  [ ! -e "$TEST_HOME/.claude" ]
+}
+
+@test "legacy both and all keep canonical target-state provider ordering" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  for provider in claude codex; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/$provider"
+    chmod +x "$fake_bin/$provider"
+  done
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent codex,claude --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["claude","codex"]' >/dev/null
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent all --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["claude","codex","opencode"]' >/dev/null
+  printf '{"schema_version":1,"agents":["claude","codex"]}\n' > "$TEST_ROOT/both.json"
+  printf '{"schema_version":1,"agents":["claude","codex","opencode"]}\n' > "$TEST_ROOT/all.json"
+  [ "$(python3 "$REPO_ROOT/installer/read-target-state.py" "$TEST_ROOT/both.json")" = both ]
+  [ "$(python3 "$REPO_ROOT/installer/read-target-state.py" "$TEST_ROOT/all.json")" = all ]
+  cat > "$TEST_ROOT/provenance.json" <<'JSON'
+{"schema_version":1,"entries":{"opencode.md":{"sha256":"a","provider":"opencode"},"claude-opencode.md":{"sha256":"a","provider":"claude,opencode"},"codex-opencode.md":{"sha256":"a","provider":"codex,opencode"},"all.md":{"sha256":"a","provider":"all"}}}
+JSON
+  run python3 "$REPO_ROOT/installer/validate-manifest-provenance.py" "$TEST_ROOT/provenance.json"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"ok":true'* && "$output" == *'"malformed":[]'* ]] || return 1
+}
+
+@test "upgrade preflight restores the persisted provider when no selector is supplied" {
+  mkdir -p "$TEST_PROJECT/.rig"
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$TEST_PROJECT/.rig/install-targets.json"
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/codex"
+  chmod +x "$fake_bin/codex"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --tracking repo --strategy upgrade --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["codex"]' >/dev/null
+
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$TEST_PROJECT/.rig/install-targets.json"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --tracking repo --strategy upgrade --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.layers.project.agents == ["opencode"] and any(.dependencies[]; .id == "opencode" and .version == "2.4.2")' >/dev/null
+}
+
+@test "install help names OpenCode project-only and lifecycle limits" {
+  run bash "$INSTALLER" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"opencode"* && "$output" == *"lifecycle support are unavailable"* ]] || return 1
+}
+
+@test "interactive project menu exposes both mixed OpenCode provider targets" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run python3 - "$INSTALLER" "$TEST_HOME" "$TEST_PROJECT" "$fake_bin" <<'PY'
+import os, pty, select, subprocess, sys, time
+installer, home, project, fake_bin = sys.argv[1:]
+for choice, missing, expected in ((b"5", "claude", "project=claude,opencode"),
+                                 (b"6", "codex", "project=codex,opencode")):
+    master, slave = pty.openpty()
+    env = dict(os.environ, HOME=home, _RIG_DRIFT_DIR=project,
+               PATH=f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
+               _RIG_TEST_MISSING_COMMANDS=missing)
+    process = subprocess.Popen(["bash", installer, "--project-only", "--target", project,
+                                "--strategy", "merge", "--tracking", "repo"],
+                               stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+    os.write(master, b"n\n" + choice + b"\ny\n")
+    output = bytearray()
+    deadline = time.monotonic() + 30
+    while process.poll() is None and time.monotonic() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.2)
+        if ready:
+            try: output.extend(os.read(master, 65536))
+            except OSError: break
+    if process.poll() is None:
+        process.kill(); raise SystemExit("interactive installer timed out")
+    while True:
+        try: output.extend(os.read(master, 65536))
+        except OSError: break
+    os.close(master)
+    text = output.decode(errors="replace")
+    if process.returncode != 1 or expected not in text:
+        raise SystemExit(f"choice {choice!r} did not select {expected}: exit={process.returncode}; output={text}")
+    if "5) Claude + OpenCode  6) Codex + OpenCode" not in text:
+        raise SystemExit("interactive menu did not display both mixed-provider options")
+PY
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
 @test "codex-only project omits Claude integration and keeps shared Rig core" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent codex --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]
@@ -163,9 +313,12 @@ teardown() { rm -rf "$TEST_ROOT"; }
 }
 
 @test "invalid selector exits 2 without writes" {
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent other --target "$TEST_PROJECT" --strategy merge
-  [ "$status" -eq 2 ]
-  [ ! -e "$TEST_PROJECT/.rig" ]
+  local selector
+  for selector in other 'claude,' ',claude' 'claude,,codex'; do
+    run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent "$selector" --target "$TEST_PROJECT" --strategy merge
+    [ "$status" -eq 2 ]
+    [ ! -e "$TEST_PROJECT/.rig" ]
+  done
 }
 
 @test "selector for disabled layer is rejected" {
@@ -357,12 +510,18 @@ teardown() { rm -rf "$TEST_ROOT"; }
   cp "$REPO_ROOT/templates/project/bin/rig-session-resolve.py" "$TEST_PROJECT/bin/rig-session-resolve.py"
   cp "$REPO_ROOT/templates/project/bin/rig-session-index.py" "$TEST_PROJECT/bin/rig-session-index.py"
   cp "$REPO_ROOT/templates/project/bin/rig-snapshot.py" "$TEST_PROJECT/bin/rig-snapshot.py"
+  mkdir -p "$TEST_PROJECT/.opencode/skills/rig-help" "$TEST_PROJECT/.opencode/commands"
+  printf 'fixture skill\n' > "$TEST_PROJECT/.opencode/skills/rig-help/SKILL.md"
+  printf 'fixture command\n' > "$TEST_PROJECT/.opencode/commands/rig-help.md"
   python3 - "$manifest" <<'PY'
 import json, sys
 capability = next(c for c in json.load(open(sys.argv[1]))['capabilities'] if c['id'] == 'project-rig-core')
 artifacts = {a['path'] for a in capability['artifacts'] if a['required']}
 assert {'bin/rig-session-resolve.py', 'bin/rig-session-index.py', 'bin/rig-snapshot.py'} <= artifacts
+assert 'opencode' in capability['agents']
 PY
+  run python3 "$checker" "$manifest" --layer project --agents opencode --root "$TEST_PROJECT"
+  [ "$status" -eq 0 ]
   run python3 "$checker" "$manifest" --layer project --agents none --root "$TEST_PROJECT"
   [ "$status" -eq 0 ]
   rm "$TEST_PROJECT/bin/rig-session-resolve.py"
@@ -379,6 +538,10 @@ PY
   run python3 "$checker" "$manifest" --layer project --agents none --root "$TEST_PROJECT"
   [ "$status" -eq 1 ]
   [[ "$output" == *'"id":"rig-snapshot-writer","type":"exists","target":"bin/rig-snapshot.py","required":true,"status":"fail"'* ]] || return 1
+  printf '{"schema_version":1,"capabilities":[{"id":"bad-agent","layer":"project","agents":["unknown"],"smoke":[]}]}' > "$TEST_ROOT/invalid-agent-capability.json"
+  run python3 "$checker" "$TEST_ROOT/invalid-agent-capability.json"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"invalid agent list in capability bad-agent"* ]] || return 1
 }
 
 @test "final summary reports matrix degradation smoke and Codex next step" {

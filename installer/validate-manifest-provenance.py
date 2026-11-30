@@ -49,14 +49,18 @@ import sys
 KNOWN_OWNERS = {"rig", "user"}
 KNOWN_SOURCES = {
     "generated-codex",
+    "generated-opencode",
     "codex-native",
     "claude-native",
     "shared-rig",
     "project-tooling",
     "project-user",
 }
-KNOWN_GENERATORS = {"install.sh", "codex-mirror"}
-KNOWN_PROVIDERS = {"claude", "codex", "both", "none"}
+KNOWN_GENERATORS = {"install.sh", "codex-mirror", "opencode-mirror"}
+KNOWN_PROVIDERS = {
+    "claude", "codex", "opencode", "both", "all", "none",
+    "claude,opencode", "codex,opencode",
+}
 KNOWN_TYPES = {"file", "directory", "symlink", "other", "missing"}
 
 # Fields introduced by 444-B. An entry lacking all three (or carrying

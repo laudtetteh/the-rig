@@ -14,8 +14,8 @@ Pure diagnostic — no writes, no side effects.
   Items that are healthy are shown with ✓.
 
 This command replaces the former `/rig-status`, which shadowed Claude Code's
-built-in `/status` panel (version, model, account, API connectivity). Use the
-built-in `/status` for those.
+built-in `/status` panel (version, model, account, API connectivity). In Claude
+Code, use the built-in `/status` for those.
 
 ## Usage
 
@@ -159,7 +159,7 @@ Read from `CLAUDE.md` and `$RIG_DIR/VERSION`:
 
 ```bash
 RIG_VERSION=$(cat "$RIG_DIR/VERSION" 2>/dev/null || echo "unknown")
-BASE_BRANCH=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE_BRANCH=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
 ISSUE_TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
 ```
@@ -185,7 +185,11 @@ Output:
 
 ## Section 2 — Hooks
 
-Check each hook file for existence and executable bit. Two categories:
+Check each installed provider's hook files for existence and executable bit.
+For an OpenCode-only target, report that provider lifecycle hooks are unavailable
+in the project delivery tier, skip Claude/Codex provider-hook checks, and
+continue to the Git-hook checks below. Never advise installing Claude hooks as
+an OpenCode fix.
 
 **Claude Code hooks** (in `$REPO/.claude/hooks/`):
 
@@ -290,6 +294,10 @@ Output section heading: `**Pending flags:**`
 ---
 
 ## Section 5 — settings.json
+
+This section checks Claude Code configuration. For an OpenCode-only project,
+report `.claude/settings.json` as not applicable and skip this section; do not
+offer a Claude settings repair as an OpenCode fix.
 
 Read `$REPO/.claude/settings.json` using `python3`:
 

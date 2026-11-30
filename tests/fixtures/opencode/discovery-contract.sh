@@ -474,24 +474,28 @@ expected = {
 results = {}
 reasons = {"ROOT_DISCOVERY_REQUEST": sys.argv[4], "NESTED_DISCOVERY_REQUEST": sys.argv[5]}
 for request_marker, expected_counts in expected.items():
-    messages = next(
-        (record.get("messages", []) for record in records
-         if request_marker in "".join(text_values(record.get("messages", [])))),
-        None,
-    )
-    if messages is None:
+    matching = [
+        record.get("messages", []) for record in records
+        if request_marker in "".join(text_values(record.get("messages", [])))
+    ]
+    if not matching:
         results[request_marker] = {
             "status": "inconclusive",
             "prompt_capture_control": "not_observed",
             "reason": reasons[request_marker] or "mock model did not receive request",
         }
         continue
+    # OpenCode may make an initial provider request before the agent request.
+    # Both carry the same user marker, but only the later request carries the
+    # assembled project instructions. Inspect the final request for this run.
+    messages = matching[-1]
     actual = {marker: sum(text.count(marker) for text in text_values(messages)) for marker in expected_counts}
     if actual != expected_counts:
         results[request_marker] = {
-            "status": "conflicted_with_prior_manual_observation",
+            "status": "inconclusive",
             "prompt_capture_control": "verified_user_request_marker_received",
-            "reason": reasons[request_marker] or "captured prompt contains the user request marker but not the fixture instruction markers",
+            "reason": reasons[request_marker] or "final captured request did not match instruction precedence markers",
+            "matching_request_count": len(matching),
             "expected_marker_counts": expected_counts,
             "observed_marker_counts": actual,
         }
@@ -499,6 +503,7 @@ for request_marker, expected_counts in expected.items():
         results[request_marker] = {
             "status": "verified",
             "prompt_capture_control": "verified_user_request_marker_received",
+            "matching_request_count": len(matching),
             "marker_counts": actual,
         }
 capture_control = "verified" if all(

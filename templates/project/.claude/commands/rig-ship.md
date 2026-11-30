@@ -192,7 +192,7 @@ Wait for the user's answer. Before creating the branch, run the stale-main check
 
 **Read the configured base branch:**
 ```bash
-BASE=$(grep "^base-branch:" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE=$(grep "^base-branch:" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 BASE="${BASE:-main}"
 ```
 
@@ -635,7 +635,7 @@ to surface what may be missing:
 ```bash
 PR_NUMBER=$(echo "$EXISTING_PR" | python3 -c "import json,sys; print(json.load(sys.stdin)['number'])" 2>/dev/null || echo "")
 PR_BODY=$(gh pr view "$PR_NUMBER" --json body -q .body 2>/dev/null || echo "")
-BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 BASE="${BASE:-main}"
 COMMITS=$(git log "origin/${BASE}"..HEAD --format="%s" 2>/dev/null)
 ```
