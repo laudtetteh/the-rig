@@ -8,6 +8,7 @@ setup_file() {
   export SESSION_FIXTURE="$REPO_ROOT/tests/fixtures/opencode/session-contract.sh"
   export SESSION_EVIDENCE="$BATS_FILE_TMPDIR/session-evidence.json"
   export SESSION_FIXTURE_ERROR="$BATS_FILE_TMPDIR/session-fixture-error.txt"
+  export SESSION_FIXTURE_STATUS=0
   local opencode_bin="${OPENCODE_BIN:-}"
   if [[ -z "$opencode_bin" ]]; then
     opencode_bin="$(command -v opencode || true)"
@@ -18,14 +19,16 @@ setup_file() {
     return 0
   fi
   if "$opencode_bin" --version 2>&1 | grep -Eq '(^|[[:space:]])v?2\.4\.2([[:space:]]|$)'; then
+    export SESSION_RUNTIME_AVAILABLE=1
     if OPENCODE_BIN="$opencode_bin" EXPECTED_VERSION=2.4.2 bash "$SESSION_FIXTURE" \
         >"$SESSION_EVIDENCE" 2>"$SESSION_FIXTURE_ERROR"; then
-      export SESSION_RUNTIME_AVAILABLE=1
-      return 0
+      :
+    else
+      SESSION_FIXTURE_STATUS=$?
+      export SESSION_FIXTURE_STATUS
+      SESSION_RUNTIME_REASON="OpenCode V2.4.2 fixture failed: $(cat "$SESSION_FIXTURE_ERROR")"
+      export SESSION_RUNTIME_REASON
     fi
-    export SESSION_RUNTIME_AVAILABLE=0
-    SESSION_RUNTIME_REASON="OpenCode V2.4.2 fixture failed: $(cat "$SESSION_FIXTURE_ERROR")"
-    export SESSION_RUNTIME_REASON
     return 0
   fi
   export SESSION_RUNTIME_AVAILABLE=0
@@ -50,20 +53,33 @@ require_native_runtime() {
   if [[ "$SESSION_RUNTIME_AVAILABLE" != "1" ]]; then
     skip "$SESSION_RUNTIME_REASON"
   fi
+  if [[ "$SESSION_FIXTURE_STATUS" != "0" ]]; then
+    printf '%s\n' "$SESSION_RUNTIME_REASON" >&2
+    return 1
+  fi
 }
 
 @test "session fixture rejects unsupported runtime versions before probing" {
   write_fake_opencode "2.5.0"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION=2.5.0 bash "$SESSION_FIXTURE"
   [ "$status" -eq 65 ]
-  [[ "$output" == *"No session identity fixture contract is defined"* ]]
+  [[ "$output" == *"No session identity fixture contract is defined"* ]] || return 1
 }
 
 @test "session fixture rejects an executable that does not match the pinned token" {
   write_fake_opencode "2.4.20"
   run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION=2.4.2 bash "$SESSION_FIXTURE"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"OpenCode version mismatch: expected exactly 2.4.2"* ]]
+  [[ "$output" == *"OpenCode version mismatch: expected exactly 2.4.2"* ]] || return 1
+}
+
+@test "fixture failure with the pinned runtime fails instead of skipping" {
+  SESSION_RUNTIME_AVAILABLE=1
+  SESSION_FIXTURE_STATUS=1
+  SESSION_RUNTIME_REASON="OpenCode V2.4.2 fixture failed: API drift"
+  run require_native_runtime
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture failed: API drift"* ]] || return 1
 }
 
 @test "native create child and fork identities round-trip with distinct lineage fields" {
