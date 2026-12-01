@@ -167,7 +167,7 @@ git_exclude_contains() {
 is_rig_owned() {
   local rel="$1"
   if is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel" || \
-     is_opencode_native_guard "$rel"; then
+     is_opencode_native_adapter "$rel"; then
     return 0
   fi
   case "$rel" in
@@ -198,12 +198,15 @@ is_generated_opencode_command() {
   [[ "$1" =~ ^\.opencode/commands/rig-[a-z0-9]+(-[a-z0-9]+)*\.md$ ]]
 }
 
-# The native pre-write guard is copied verbatim from templates/project and is
-# Rig-owned. Unlike the generated command/skill mirrors it has no rename or
-# retirement surface, so it is matched by exact path.
-is_opencode_native_guard() {
+# Native OpenCode adapters are copied verbatim from templates/project and are
+# Rig-owned. Unlike the generated command/skill mirrors they have no rename or
+# retirement surface, so each is matched by exact path. The pre-write guard is
+# #752 Capability 1; the session adapter is Capability 2. Both are installed
+# only for an OpenCode project target and neither implies the other.
+is_opencode_native_adapter() {
   case "$1" in
     .opencode/plugins/rig-guard.ts|.opencode/rig-guard/*) return 0 ;;
+    .opencode/plugins/rig-session.ts|.opencode/rig-session/*) return 0 ;;
   esac
   return 1
 }
@@ -301,7 +304,7 @@ manifest_artifact_source() {
     echo generated-opencode
     return
   fi
-  if is_opencode_native_guard "$1"; then
+  if is_opencode_native_adapter "$1"; then
     echo opencode-native
     return
   fi
@@ -5179,7 +5182,8 @@ PYEOF
       .claude/settings*)                   [[ "$INSTALL_CLAUDE_HOOKS" == true ]]   ;;
       .codex/*)                            has_agent "$PROJECT_AGENT" codex        ;;
       .opencode/plugins/*|\
-      .opencode/rig-guard/*)               has_agent "$PROJECT_AGENT" opencode     ;;
+      .opencode/rig-guard/*|\
+      .opencode/rig-session/*)             has_agent "$PROJECT_AGENT" opencode     ;;
       .claude/commands/rig-doc-feature.md|\
       .claude/commands/rig-doc-list.md|\
       .claude/commands/rig-feature-context.md|\
@@ -5856,7 +5860,7 @@ PYEOF
           while IFS=' ' read -r _stealth_hash _stealth_rel; do
             if is_generated_opencode_skill "$_stealth_rel" ||
                is_generated_opencode_command "$_stealth_rel" ||
-               is_opencode_native_guard "$_stealth_rel"; then
+               is_opencode_native_adapter "$_stealth_rel"; then
               _stealth_exclude "$_stealth_rel"
             fi
           done < "$MANIFEST_FILE"

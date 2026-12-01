@@ -133,7 +133,8 @@ if manifest.is_file():
             ):
                 source, generator = "generated-opencode", "opencode-mirror"
             elif re.fullmatch(
-                r"\.opencode/(?:plugins/rig-guard\.ts|rig-guard/core\.mjs)", rel
+                r"\.opencode/(?:plugins/rig-(?:guard|session)\.ts|rig-(?:guard|session)/[A-Za-z0-9._-]+)",
+                rel,
             ):
                 source, generator = "opencode-native", "install.sh"
             if owned and source is not None:
@@ -1980,7 +1981,7 @@ except (OSError, ValueError):
 state_agents = state_data.get("agents") if isinstance(state_data, dict) else None
 if isinstance(state_agents, list) and "opencode" in state_agents:
     check("opencode_capabilities", True,
-          "OpenCode project target selected; global delivery and lifecycle/session support are unavailable (pre-write enforcement is reported separately by opencode_guard_adapter)",
+          "OpenCode project target selected; global delivery, prompt/context, compaction, wrap, and subagent support are unavailable (pre-write enforcement and session binding are reported separately)",
           state=ADVISORY)
 else:
     check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
@@ -2151,7 +2152,40 @@ else:
               state=ADVISORY)
     else:
         check("opencode_guard_adapter", True,
-              "pre-write enforcement installed for OpenCode 2.4.2; lifecycle/session support remains unavailable")
+              "pre-write enforcement installed for OpenCode 2.4.2; session binding is reported separately")
+
+# Capability 2 of #752 binds the native OpenCode session to a Rig session
+# record. It is independent of the pre-write guard: a project can have one
+# without the other, and neither implies prompt/context, compaction, wrap, or
+# subagent support.
+opencode_session_paths = [".opencode/plugins/rig-session.ts", ".opencode/rig-session/core.mjs"]
+if target_metadata_invalid:
+    check("opencode_session_binding", True, "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_session_binding", True, "OpenCode is not selected", state=SKIPPED)
+else:
+    session_missing = [rel for rel in opencode_session_paths if not regular_content_file(root / rel)]
+    session_recorded = [rel for rel in opencode_session_paths
+                        if isinstance((opencode_entries or {}).get(rel), dict)
+                        and (opencode_entries or {})[rel].get("owner") == "rig"
+                        and rel in manifest_paths]
+    if session_recorded and session_missing:
+        check("opencode_session_binding", False,
+              "missing session-binding adapter: " + ", ".join(session_missing),
+              fix="preview a project-only Rig installer upgrade")
+    elif not session_recorded:
+        # An install from before Capability 2 has no baseline. Report the gap
+        # without failing a project that predates the adapter.
+        check("opencode_session_binding", True,
+              "session binding is not recorded as Rig-owned manifest provenance; preview a project-only Rig installer upgrade to add it",
+              state=ADVISORY)
+    elif len(session_recorded) != len(opencode_session_paths):
+        check("opencode_session_binding", True,
+              "session binding present but only partly recorded as Rig-owned manifest provenance",
+              state=ADVISORY)
+    else:
+        check("opencode_session_binding", True,
+              "session binding installed for OpenCode 2.4.2 (root sessions only; fork/child parentage remains gated); prompt/context, compaction, wrap, and subagents remain unavailable")
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"
@@ -3135,7 +3169,7 @@ session_resolve() {
 
 session_bind() {
   RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" RIG_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" python3 - "$@" <<'PY'
-import datetime, fcntl, hashlib, json, os, pathlib, subprocess, sys, tempfile, uuid
+import datetime, fcntl, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, uuid
 args=sys.argv[1:]
 def option(name, default=""):
     try: return args[args.index(name)+1]
@@ -3145,8 +3179,13 @@ root_native=option("--root-session-id") or native_id; parent=option("--parent-na
 native_title=option("--native-title") or None
 allow_continuation="--allow-continuation" in args
 verbose="--verbose" in args
-if agent not in ("claude","codex") or not native_id:
+if agent not in ("claude","codex","opencode") or not native_id:
     print(json.dumps({"ok":False,"reason":"invalid_input"})); raise SystemExit(3)
+# OpenCode's native identity is a server-generated `ses_` slug. Enforce it here,
+# not only in the plugin, so a fabricated ID cannot be bound at exact
+# confidence and one ID cannot be bound under two providers.
+if agent == "opencode" and not re.fullmatch(r"ses_[A-Za-z0-9_-]{4,251}", native_id):
+    print(json.dumps({"ok":False,"reason":"invalid_native_id"})); raise SystemExit(3)
 root=pathlib.Path(os.environ["RIG_ROOT"]).resolve(); rig=pathlib.Path(os.environ["RIG_DIR"]); sessions=rig/"memory"/"sessions"; sessions.mkdir(parents=True,exist_ok=True)
 def confined_session_path(value):
     if not value:
@@ -3396,18 +3435,19 @@ session_retrofit() {
       *) printf '{"ok":false,"reason":"invalid_input"}\n'; return 3;;
     esac
   done
-  [[ "$agent" == codex || "$agent" == claude ]] || { printf '{"ok":false,"reason":"invalid_input"}\n'; return 3; }
+  [[ "$agent" == codex || "$agent" == claude || "$agent" == opencode ]] || { printf '{"ok":false,"reason":"invalid_input"}\n'; return 3; }
   if [[ "$from_env" == true ]]; then
     [[ -z "$native_arg" ]] || { printf '{"ok":false,"reason":"invalid_input"}\n'; return 3; }
     case "$agent" in
       codex) env_name=CODEX_THREAD_ID; native_id="${CODEX_THREAD_ID:-}" ;;
       claude) env_name=CLAUDE_CODE_SESSION_ID; native_id="${CLAUDE_CODE_SESSION_ID:-}" ;;
+      opencode) env_name=; native_id="" ;; # OpenCode has no ambient session env var
     esac
   else
     [[ -n "$native_arg" ]] || { printf '{"ok":false,"reason":"invalid_input"}\n'; return 3; }
     native_id="$native_arg"
-    if { [[ -n "${CODEX_THREAD_ID:-}" ]] && { [[ "$agent" != codex ]] || [[ "$CODEX_THREAD_ID" != "$native_id" ]]; }; } ||
-       { [[ -n "${CLAUDE_CODE_SESSION_ID:-}" ]] && { [[ "$agent" != claude ]] || [[ "$CLAUDE_CODE_SESSION_ID" != "$native_id" ]]; }; }; then
+    if [[ "$agent" != opencode ]] && { { [[ -n "${CODEX_THREAD_ID:-}" ]] && { [[ "$agent" != codex ]] || [[ "$CODEX_THREAD_ID" != "$native_id" ]]; }; } ||
+       { [[ -n "${CLAUDE_CODE_SESSION_ID:-}" ]] && { [[ "$agent" != claude ]] || [[ "$CLAUDE_CODE_SESSION_ID" != "$native_id" ]]; }; }; }; then
       printf '{"ok":false,"reason":"native_conflict","no_write":true}\n'
       return 3
     fi
@@ -3578,7 +3618,7 @@ if action=="doctor":
     check("schema_support",not future,"supported" if not future else "%d future schema"%len(future))
     invalid=[]
     for p,d in records:
-        if d.get("schema_version")==1 and not (d.get("anchor") and d.get("agent") in ("claude","codex") and d.get("native",{}).get("session_id") and d.get("project",{}).get("identity") and d.get("lifecycle",{}).get("state") and isinstance(d.get("revision"),int)):
+        if d.get("schema_version")==1 and not (d.get("anchor") and d.get("agent") in ("claude","codex","opencode") and d.get("native",{}).get("session_id") and d.get("project",{}).get("identity") and d.get("lifecycle",{}).get("state") and isinstance(d.get("revision"),int)):
             invalid.append(p.name)
     check("v1_required_fields",not invalid,"present" if not invalid else "%d invalid"%len(invalid))
     anchors={}; natives={}
@@ -4884,7 +4924,7 @@ PY
 subcommand_help() {
   case "$1:$2" in
     session:resolve) cat <<'EOF'
-Usage: rig session resolve [--agent claude|codex] [--native-session-id ID] [--json] [--verbose]
+Usage: rig session resolve [--agent claude|codex|opencode] [--native-session-id ID] [--json] [--verbose]
 
 Resolves the current session record read-only from the native session ID
 (argument or provider environment) and prints its record path, or JSON with
@@ -4893,7 +4933,7 @@ the anchor, state, confidence and reason. Native IDs are redacted unless
 EOF
       ;;
     session:current) cat <<'EOF'
-Usage: rig session current [--agent claude|codex] [--native-session-id ID] [--json] [--verbose]
+Usage: rig session current [--agent claude|codex|opencode] [--native-session-id ID] [--json] [--verbose]
 
 Shows the exact current session safely: anchor, provider, state and lineage.
 Fails closed instead of guessing when the session cannot be resolved exactly.
@@ -4908,7 +4948,7 @@ EOF
       ;;
     session:index) cat <<'EOF'
 Usage: rig session index [--root PROJECT]... [--project current|PROJECT]
-                         [--provider claude|codex] [--state STATE]
+                         [--provider claude|codex|opencode] [--state STATE]
                          [--search TEXT] [--sort created|activity]
                          [--stale [--older-than DAYS]] [--json] [--verbose]
 
@@ -4948,7 +4988,7 @@ A record still marked active also requires --acknowledge-active.
 EOF
       ;;
     session:repair) cat <<'EOF'
-Usage: rig session repair [--anchor ANCHOR] [--agent claude|codex] [--native-session-id ID]
+Usage: rig session repair [--anchor ANCHOR] [--agent claude|codex|opencode] [--native-session-id ID]
                           [--match-prompt | --match-transcript] [--exported-text FILE]
                           [--authorize-last-resort] [--confirm TOKEN --reason REASON] [--json]
 
@@ -4957,7 +4997,7 @@ Previews an explicit orphan-record repair. Nothing is written unless both
 EOF
       ;;
     session:bind) cat <<'EOF'
-Usage: rig session bind --agent claude|codex --native-session-id ID [--source SOURCE]
+Usage: rig session bind --agent claude|codex|opencode --native-session-id ID [--source SOURCE]
                         [--root-session-id ID] [--parent-native-session-id ID]
                         [--native-title TITLE] [--allow-continuation] [--json] [--verbose]
 
@@ -4966,7 +5006,7 @@ Rig session record. Use session retrofit for manual recovery.
 EOF
       ;;
     session:retrofit) cat <<'EOF'
-Usage: rig session retrofit --agent claude|codex (--from-env | --native-session-id ID)
+Usage: rig session retrofit --agent claude|codex|opencode (--from-env | --native-session-id ID)
                             [--source SOURCE] [--json] [--verbose]
 
 Binds this process' native session ID to an exact Rig session record, or
