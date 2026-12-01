@@ -32,8 +32,6 @@ export const COMPACTION_EVENT_TYPES = new Set([
 // Status vocabulary observed on the durable `compaction` message record.
 // `failed` was observed live; `running` and `completed` are corroborated by
 // the binary's message sanitization logic. `completed` carries `summary`.
-export const COMPACTION_STATUS = new Set(["running", "failed", "completed"]);
-
 const SESSION_ID = /^ses_[A-Za-z0-9_-]+$/;
 const MESSAGE_ID = /^msg_[A-Za-z0-9_-]+$/;
 
@@ -141,7 +139,7 @@ export function normalizeContext(context) {
  *   started → data { sessionID, reason, inputID? }  (durable, has seq)
  *   delta   → data { sessionID, text }              (non-durable)
  *   failed  → data { sessionID, reason, error, cost, tokens }  (durable)
- *   ended   → data { sessionID, reason, summary, cost, tokens } (durable; inferred)
+ *   ended   → data { sessionID, reason, text, model?, cost, tokens } (durable)
  *
  * `key` is derived from the durable `seq` (with the session aggregate) so a
  * replayed durable event is recognized; streamed `delta` has no key.
@@ -189,13 +187,17 @@ export function normalizeCompactionEvent(event) {
         text: data.text,
       }, null);
     case "session.compaction.ended":
+      // The runtime's ended schema carries `text`, not `summary`; a summary is
+      // derived downstream from that text. Reject an ended event without it
+      // rather than recording a success with no body.
+      if (!isNonEmptyString(data.text)) return rejected("compaction ended has no text");
       return accepted({
         kind: "compaction.ended",
         source: "opencode",
         version: SUPPORTED_VERSION,
         sessionID,
         reason,
-        summary: isNonEmptyString(data.summary) ? data.summary : null,
+        text: data.text,
         cost: typeof data.cost === "number" ? data.cost : null,
         tokens: normalizeTokens(data.tokens),
       }, key);
@@ -229,43 +231,6 @@ function normalizeTokens(tokens) {
   };
 }
 
-/**
- * Normalize a durable `compaction` message record from the session message
- * list. Unlike the event stream, this record has no embedded sessionID, so the
- * owning session must be supplied separately.
- *
- * Proven record: { type: "compaction", id, time: { created }, status, reason,
- *                  summary?, error?, cost, tokens }. `key` is the record id.
- */
-export function normalizeCompactionRecord(record, sessionID) {
-  if (!isRecord(record)) return rejected("compaction record is not an object");
-  if (record.type !== "compaction") return rejected("record is not a compaction message");
-  if (!isNonEmptyString(sessionID) || !SESSION_ID.test(sessionID)) {
-    return rejected("compaction record has no valid sessionID");
-  }
-  const id = record.id;
-  if (!isNonEmptyString(id) || !MESSAGE_ID.test(id)) {
-    return rejected("compaction record has no valid id");
-  }
-  if (!isNonEmptyString(record.status) || !COMPACTION_STATUS.has(record.status)) {
-    return rejected(`compaction record has an unknown status: ${record.status}`);
-  }
-  const reason = isNonEmptyString(record.reason) ? record.reason : null;
-  return accepted({
-    kind: "compaction.record",
-    source: "opencode",
-    version: SUPPORTED_VERSION,
-    sessionID,
-    id,
-    status: record.status,
-    reason,
-    summary: isNonEmptyString(record.summary) ? record.summary : null,
-    errorType: isRecord(record.error) ? record.error.type : null,
-    errorMessage: isRecord(record.error) ? record.error.message : null,
-    cost: typeof record.cost === "number" ? record.cost : null,
-    tokens: normalizeTokens(record.tokens),
-  }, id);
-}
 
 /**
  * A bounded replay guard. `isNew(key)` returns true and records the key the

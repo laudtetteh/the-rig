@@ -148,8 +148,14 @@ if (!failed.ok || failed.record.kind !== "compaction.failed"
   fail("failed wrong: " + JSON.stringify(failed.record))
 
 const ended = core.normalizeCompactionEvent(events.ended_inferred)
-if (!ended.ok || ended.record.kind !== "compaction.ended" || ended.record.summary !== "fixture summary")
+if (!ended.ok || ended.record.kind !== "compaction.ended" || ended.record.text !== "fixture summary")
   fail("ended wrong: " + JSON.stringify(ended.record))
+
+// An ended event without its body is malformed, not a silent success.
+const endedNoText = JSON.parse(JSON.stringify(events.ended_inferred))
+delete endedNoText.data.text
+if (core.normalizeCompactionEvent(endedNoText).ok)
+  fail("ended without text was accepted")
 
 // Compaction event: fail closed on unknown type and malformed data.
 for (const bad of [
@@ -162,30 +168,8 @@ for (const bad of [
   if (core.normalizeCompactionEvent(bad).ok) fail("compaction event accepted malformed: " + JSON.stringify(bad))
 }
 
-// Durable compaction records.
-const sid = "ses_dd006c6afffeXB45PYB4wD4Jex"
-const recFailed = core.normalizeCompactionRecord(records.compaction_records.failed_manual, sid)
-if (!recFailed.ok) fail("failed record rejected: " + recFailed.reason)
-if (recFailed.key !== "msg_turn_fresh_pending" || recFailed.record.status !== "failed"
-    || recFailed.record.reason !== "manual" || recFailed.record.errorType !== "compaction.failed")
-  fail("failed record wrong: " + JSON.stringify(recFailed.record))
-
-const recDone = core.normalizeCompactionRecord(records.compaction_records.completed_inferred, sid)
-if (!recDone.ok || recDone.record.status !== "completed" || recDone.record.summary !== "fixture summary")
-  fail("completed record wrong: " + JSON.stringify(recDone.record))
-
-// Compaction record: fail closed on malformed payloads.
-for (const bad of [
-  null,
-  {},
-  { type: "user", id: "msg_x", status: "failed" },
-  { type: "compaction", id: "msg_x", status: "unknown" },                      // unknown status
-  { type: "compaction", id: "bad", status: "failed" },                          // bad id
-]) {
-  if (core.normalizeCompactionRecord(bad, sid).ok) fail("record accepted malformed: " + JSON.stringify(bad))
-}
-if (core.normalizeCompactionRecord(records.compaction_records.failed_manual, "bad").ok)
-  fail("record accepted bad sessionID")
+// Durable compaction records are read from the runtime by the fixture, not by
+// the adapter, so there is no record normalizer to unit-test here.
 JS
   [ "$status" -eq 0 ]
 }

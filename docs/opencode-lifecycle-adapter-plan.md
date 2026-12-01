@@ -180,3 +180,17 @@ wrap, subagents, global delivery, and TUI/model execution remain gated.
 Capability 1 is eligible for release after exact-head CI and the normal review
 gates pass. Later capabilities remain gated and must not be described as
 delivered while this adapter is the only installed OpenCode enforcement.
+## Observation log
+
+The prompt/context and compaction observer appends to
+`$RIG_DIR/memory/opencode-lifecycle.jsonl` (one JSON object per line,
+unbounded). Each line carries `time`, `kind`, `sessionID`, and the normalized
+payload: for prompt admission the prompt text and delivery mode, for context
+the model/agent/system/message identifiers and tool names, for compaction the
+reason and, on `delta`, the streamed compaction text.
+
+**It contains conversation content.** Prompt text and compaction deltas are
+recorded verbatim, which means anything a user or model typed can appear in
+this file. Treat it as sensitive, keep it out of commits and shared logs, and
+prune it like other `$RIG_DIR/memory/` diagnostics. Nothing rotates it and no
+retention policy is implemented; that is a known gap, not a feature.
