@@ -19,6 +19,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Proved and guarded OpenCode static permissions for the exact V2 `2.4.2` runtime. A live probe shows a project `deny` stops direct `write` and `shell` tool calls, with an `allow` control proving each tool would otherwise have run. The remaining bypass — command-template `!`-backtick shell preprocessing, which executes before the prompt and ignores `shell: deny` — is refused by the OpenCode generator and guarded by a static test (#752).
 - Added `/rig-skills` (generated Codex `$rig-skills` and OpenCode `rig-skills`), a provider-aware inventory of the Rig-provided skills installed in a project — purpose, source scope, opt-in status, and per-provider availability — read from the install manifest so it never claims a user, plugin, or provider-native skill (#734).
 
+- Probed the remaining OpenCode V2 `2.4.2` surfaces and closed the ones the runtime actually supports. Fork and child sessions expose parentage (`ctx.session.get` returns `fork.sessionID` or `parentID`, `ctx.session.list` rows carry both), so derived sessions now bind with a parent link instead of a root. Subagent control is available (`ctx.session.wait`, `interrupt`, and `prompt` with `delivery: steer`), though no control policy is installed. `ask` prompts block in a served session and auto-deny in `run`, external-path rules are enforced, and permission changes reload without a restart. TUI sessions expose the same hooks and native identity as the standalone CLI. Recorded as runtime limits: history replay and cursor resume do not exist in `2.4.2`, global installation has no Rig-owned destination (`~/.config/opencode`), and `location.shutdown` is live-only with no session ID, so wrap obligations remain gated (#785).
+
 ### Changed
 
 - Rebalanced the CI shard plan against measured wall clock instead of estimates, and split `test_install_a.bats` and `test_upgrade_rollback.bats` — the two files that could not share a shard with anything. The heaviest shard's planned weight drops from a measured 24-minute wall clock to about 9.8 minutes of median test time, before checkout and per-file setup, without changing shard count or test coverage (#771). `tests/measure-ci-timings.py` reproduces the measurement from GitHub Actions TAP timestamps, and a planner test now fails if any shard exceeds the 15-minute target.
@@ -27,6 +29,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Anchored stealth `.git/info/exclude` entries to the repository root and migrated legacy unanchored lines. An unanchored `.claude/` hides a directory of that name at any depth, which silently hid shipped template sources (#779).
 - Removed merge conflict markers committed to `CHANGELOG.md`, `docs/customizing.md`, and the shipped `rig-audit` command template, and dropped duplicate changelog entries. A guard now fails when any tracked file contains a conflict marker (#786).
+
+- `bin/rig doctor` abandoned the stealth audit after 10 seconds, the budget used for quick git probes, so a large or loaded checkout reported "audit failed to execute" for a clean audit. The audit now has its own 120-second budget and an honest timeout message (#785).
 
 ## [1.31.1] — 2026-11-30
 
