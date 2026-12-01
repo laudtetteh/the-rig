@@ -9,6 +9,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.32.1] — 2026-12-01
+
+### Fixed
+
+- The installer copied `__pycache__` and `*.pyc` from `templates/project/` into the target project. A working copy where any test or developer had imported a helper from `templates/project/bin` would therefore ship bytecode into an installed project, and a fresh stealth install no longer audited clean. The project copy loop now skips bytecode (#791).
+
 ## [1.32.0] — 2026-12-01
 
 ### Added
