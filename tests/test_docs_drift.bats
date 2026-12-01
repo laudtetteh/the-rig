@@ -332,8 +332,53 @@ PY
 
 @test "tracked files contain no merge conflict markers" {
   # A merge resolution that keeps ">>>>>>> <ref>" leaves a marker in the tree.
-  # Nothing caught it: the docs checks read prose, and no test parses CHANGELOG.
-  run git -C "$REPO_ROOT" grep -nE '^(<<<<<<< |>>>>>>> |\|\|\|\|\|\|\| )' -- .
-  [ "$status" -eq 1 ]
+  # Nothing caught it: the docs checks read prose, and no test parses the
+  # changelog. The same script is runnable before a commit.
+  run python3 "$REPO_ROOT/installer/check-conflict-markers.py" "$REPO_ROOT"
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "no doc repeats a level-two heading" {
+  # Merge resolutions kept both sides, which duplicated whole sections.
+  python3 - "$REPO_ROOT" <<'PYEOF'
+import pathlib, sys
+from collections import Counter
+root = pathlib.Path(sys.argv[1])
+bad = []
+for path in sorted((root / "docs").glob("*.md")):
+    heads = [l[3:].strip() for l in path.read_text(errors="replace").splitlines() if l.startswith("## ")]
+    dupes = {h: c for h, c in Counter(heads).items() if c > 1}
+    if dupes:
+        bad.append(f"{path.name}: {dupes}")
+if bad:
+    raise SystemExit("duplicate level-two headings:\n" + "\n".join(bad))
+PYEOF
+}
+
+@test "no doc repeats an identical table row" {
+  # The same merge failure duplicates rows instead of sections. Only fully
+  # identical rows are flagged: the same first cell may legitimately appear in
+  # different rows of an audit table.
+  python3 - "$REPO_ROOT" <<'PYEOF'
+import pathlib, sys
+from collections import Counter
+root = pathlib.Path(sys.argv[1])
+bad = []
+for path in sorted((root / "docs").glob("*.md")):
+    lines = path.read_text(errors="replace").splitlines()
+    table = []
+    for line in lines + [""]:
+        if line.startswith("|"):
+            table.append(line.strip())
+            continue
+        if table:
+            dupes = {r: c for r, c in Counter(table).items()
+                     if c > 1 and not set(r) <= set("|-: ")}
+            if dupes:
+                bad.append(f"{path.name}: {len(dupes)} duplicated row(s)")
+            table = []
+if bad:
+    raise SystemExit("identical table rows repeated:\n" + "\n".join(bad))
+PYEOF
 }

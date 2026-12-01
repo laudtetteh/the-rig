@@ -521,7 +521,33 @@ Copy this into the new project's task card.
 
 ---
 
-## 12. File map
+## 12. Reviewer's checklist for provider work
+
+Every item here corresponds to a defect that shipped or nearly shipped during
+the OpenCode adaptation. Ask them in this order.
+
+1. **Claim to fixture.** Point at the fixture assertion that proves each line of
+   the capability matrix. A claim with no assertion is a guess.
+2. **Deny to control.** If the work says something is blocked, require the
+   allowed case that proves the mechanism runs at all.
+3. **Negative to variant.** "Not exposed" must be checked per session kind,
+   payload shape, and mode. One instance is not a population.
+4. **Payload to envelope.** Confirm recorded fixtures use the envelope the
+   runtime actually emits. A tolerant reader can hide a test that never
+   exercises the production branch.
+5. **Merge to document.** Read the assembled doc: duplicate headings, duplicate
+   rows, and a stale sentence beside its correction are the signature of a
+   "keep both" resolution.
+6. **Wording to doctor.** A capability described as unavailable next to a
+   passing install check is a contradiction a user will find immediately.
+7. **Independence.** No adapter may import another adapter's tree; the doctor
+   reports them as independent, so the code must be.
+8. **Upgrade path.** A new shipped file, a renamed flag, or a changed manifest
+   entry needs a prior-release upgrade check, not just a fresh install.
+
+---
+
+## 13. File map
 
 | Path | What it is |
 |---|---|

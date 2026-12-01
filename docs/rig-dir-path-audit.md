@@ -163,7 +163,6 @@ Use `$RIG_DIR/...` for Rig-managed state, resolved from `<repo>/.rigpath` and fa
 | `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:237` | `.rig/VERSION` | rewrite as `$RIG_DIR/...` (Rig-managed state) |
 | `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:336` | `.rig/VERSION` | rewrite as `$RIG_DIR/...` (Rig-managed state) |
 | `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:498` | `.rig/VERSION` | rewrite as `$RIG_DIR/...` (Rig-managed state) |
-| `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:498` | `.rig/VERSION` | rewrite as `$RIG_DIR/...` (Rig-managed state) |
 | `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:532` | `templates/project/.claude/commands/rig-upgrade.md` | rewrite as `<repo>/...` (repository file) |
 | `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:620` | `.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | rewrite as `$RIG_DIR/...` (Rig-managed state) |
 | `templates/project/.rig/processes/UPGRADE_WORKFLOW.md:629` | `.rig/VERSION` | rewrite as `$RIG_DIR/...` (Rig-managed state) |
