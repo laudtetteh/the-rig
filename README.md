@@ -1,6 +1,6 @@
 # The Rig
 
-> The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.4.2 has a project-only delivery tier with generated commands and skills; session and enforcement integration is not installed.
+> The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.4.2 has a project-only tier with generated commands and skills, a pre-write guard, root and derived session binding, lifecycle and compaction observation, and static permission enforcement; global installation and TUI instruction loading are not part of it.
 
 **An opinionated agentic coding system for Claude Code, Codex, and project-level OpenCode workflows.**
 
@@ -159,9 +159,9 @@ If the project already has `AGENTS.md`, preflight and doctor warn that it may
 hide the Rig brain. Inspect that file and explicitly include the Rig instructions
 before relying on them; the installer leaves it untouched.
 `--project-agent both` still means Claude Code plus Codex; `all` selects all
-three providers, and comma-separated selections are supported. OpenCode global
-installation, native session records, lifecycle hooks, provider-side protected-path interception,
-TUI behavior, and other OpenCode versions remain outside the verified tier. See
+three providers, and comma-separated selections are supported. Outside the verified
+tier: OpenCode global installation, TUI instruction loading, a subagent control policy,
+history replay (absent in the runtime), and other OpenCode versions. See
 the [runtime contract](docs/opencode-runtime-contract.md) and
 [parity matrix](docs/opencode-parity-acceptance-matrix.md) for exact evidence.
 
