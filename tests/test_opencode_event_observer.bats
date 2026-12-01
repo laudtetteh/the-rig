@@ -90,8 +90,20 @@ if (merged.status !== "completed" || merged.parentID !== "ses_root00000000000000
 const unrelated = core.classify(records.unrelated_event, opts)
 if (unrelated.record !== null) throw new Error("unrelated event recorded")
 
+// A job that is not a subagent must never become a lineage edge, and a job
+// event that carries no child must never look like a session parenting itself.
+const otherJob = core.classify(records.non_subagent_job, opts)
+if (otherJob.record !== null) throw new Error("non-subagent job recorded as lineage")
+
 // Fail closed: malformed payloads and unsupported versions never record.
-for (const bad of [{}, { type: "session.deleted" }, { type: "session.created", parentID: "not-a-session", sessionID: "ses_ok00000000000000000000" }]) {
+for (const bad of [
+  {},
+  { type: "session.deleted" },
+  { type: "session.created", parentID: "not-a-session", sessionID: "ses_ok00000000000000000000" },
+  { type: "session.created", parentID: "ses_self000000000000000000", sessionID: "ses_self000000000000000000" },
+  { type: "experimental.job.updated", properties: { info: { kind: "subagent", sessionID: "ses_root0000000000000000000", status: "running" } } },
+  { type: "experimental.job.updated", properties: { info: { kind: "subagent", sessionID: "ses_root0000000000000000000", childSessionID: "ses_root0000000000000000000", status: "running" } } },
+]) {
   const result = core.classify(bad, opts)
   if (result.record !== null) throw new Error(`malformed accepted: ${JSON.stringify(bad)}`)
 }
@@ -119,11 +131,79 @@ JS
 import json, sys
 evidence = json.loads(sys.argv[1])
 assert evidence["version"] == "2.4.2"
+assert evidence["messages_before_delete"] >= 2, evidence
 assert evidence["ended_while_idle"] is False, evidence
 assert evidence["end_records"], evidence
 assert evidence["end_records"][0]["signal"] == "session.deleted"
 assert evidence["get_after_delete_status"] == 404
 assert evidence["wrap_claim"] is False
 assert evidence["subagent_control_claim"] is False
+PY
+}
+
+@test "OpenCode install records the observer and doctor reports it separately" {
+  local target="$BATS_TEST_TMPDIR/oc-project"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  # CI has no OpenCode binary; the installer requires the pinned version.
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  [ -f "$target/.opencode/plugins/rig-observer.ts" ]
+  [ -f "$target/.opencode/rig-observer/core.mjs" ]
+  python3 - "$target" <<'PY'
+import json, sys
+from pathlib import Path
+target = Path(sys.argv[1])
+entries = json.loads((target / ".rig/memory/.rig-manifest.json").read_text())["entries"]
+for rel in (".opencode/plugins/rig-observer.ts", ".opencode/rig-observer/core.mjs"):
+    entry = entries[rel]
+    assert entry["owner"] == "rig", (rel, entry)
+    assert entry["source"] == "opencode-native", (rel, entry)
+    assert entry["provider"] == "opencode", (rel, entry)
+PY
+  run "$target/bin/rig" doctor --json
+  [ -n "$output" ]
+  python3 - "$output" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
+observer = checks["opencode_event_observer"]
+assert observer["state"] == "pass", observer
+assert "durable end" in observer["detail"], observer
+assert "wrap obligations and subagent control remain unavailable" in observer["detail"], observer
+assert checks["opencode_guard_adapter"]["state"] == "pass", checks["opencode_guard_adapter"]
+PY
+}
+
+@test "doctor fails when the observer is recorded but its files are missing" {
+  local target="$BATS_TEST_TMPDIR/oc-missing"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  rm -f "$target/.opencode/rig-observer/core.mjs"
+  run "$target/bin/rig" doctor --json
+  [ -n "$output" ]
+  python3 - "$output" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
+observer = checks["opencode_event_observer"]
+assert observer["state"] == "fail", observer
+assert "missing event observer" in observer["detail"], observer
 PY
 }

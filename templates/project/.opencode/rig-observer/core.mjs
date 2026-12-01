@@ -3,12 +3,15 @@
 // Observation only. This module classifies the two runtime events that carry a
 // durable signal, and it deliberately classifies nothing else:
 //
-//   Capability 5 — durable end. `session.deleted` fires when a session is
-//     explicitly deleted through the API, and the session is gone afterwards
-//     (GET returns 404). Idle is not end: a completed execution
-//     (`session.execution.succeeded`) leaves the session resumable, and a
-//     subsequent prompt is accepted. The observer records an end record only
-//     for `session.deleted`, and it does not run wrap obligations.
+//   Capability 5 — durable end. `session.deleted` is the only end signal, and
+//     the session is gone afterwards (GET returns 404). Idle is not end: a
+//     completed execution (`session.execution.succeeded`) leaves the session
+//     resumable. Two limits are observed rather than assumed: the event is
+//     activity-gated (deleting a session that never admitted a prompt emits
+//     nothing), and deleting a parent cascades, so one DELETE can produce an
+//     end for the parent and for each child. The observer records an end
+//     record for every `session.deleted` it sees and does not attempt to
+//     de-duplicate a cascade; a wrap consumer must resolve that itself.
 //
 //   Capability 6 — subagent lineage. A spawned subagent is a real child
 //     session: `session.created` carries `parentID` and the child executes its
@@ -19,7 +22,30 @@
 // Version contract: OpenCode 2.4.2 only. Unknown versions and malformed
 // events produce no record and never throw into the runtime.
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 export const SUPPORTED_VERSION = "2.4.2";
+
+/**
+ * Resolve the Rig directory for this project. Duplicated from the guard core
+ * on purpose: the observer must load when the guard is absent.
+ */
+export function resolveRigDir(root, readFile = readFileSync) {
+  const pointer = path.join(root, ".rigpath");
+  let raw = null;
+  try {
+    raw = String(readFile(pointer, "utf8"));
+  } catch {
+    raw = null;
+  }
+  if (raw) {
+    const first = raw.split(/\r?\n/, 1)[0].trim();
+    if (first) return path.resolve(root, first);
+  }
+  return path.join(root, ".rig");
+}
+
 
 const SES = /^ses_[A-Za-z0-9_-]+$/;
 
@@ -32,17 +58,20 @@ export function isNativeSessionID(value) {
  * `properties` and `data` shapes the runtime has been seen to use.
  */
 export function eventFields(event) {
-  const props = event && (event.properties || event.data) && typeof (event.properties || event.data) === "object"
-    ? event.properties || event.data
-    : {};
-  // Job events nest their payload under `properties.info`; session events keep
-  // the same fields at the top level. Read both shapes.
-  const info = props.info && typeof props.info === "object" ? props.info : {};
+  const envelope = event && typeof event === "object" ? event : {};
+  const data = envelope.data && typeof envelope.data === "object" ? envelope.data : {};
+  const props = envelope.properties && typeof envelope.properties === "object" ? envelope.properties : data;
+  // Real session events carry `data`; job events carry `properties.info`.
+  // Read `data` first so the observed shape is the one that matters.
+  const info = props.info && typeof props.info === "object"
+    ? props.info
+    : data.info && typeof data.info === "object" ? data.info : {};
   return {
-    type: typeof event?.type === "string" ? event.type : null,
-    sessionID: event?.sessionID ?? props.sessionID ?? info.sessionID ?? null,
-    parentID: event?.parentID ?? props.parentID ?? null,
-    childSessionID: info.childSessionID ?? props.childSessionID ?? null,
+    type: typeof envelope.type === "string" ? envelope.type : null,
+    sessionID: envelope.sessionID ?? data.sessionID ?? props.sessionID ?? info.sessionID ?? null,
+    parentID: envelope.parentID ?? data.parentID ?? props.parentID ?? null,
+    childSessionID: info.childSessionID ?? props.childSessionID ?? data.childSessionID ?? null,
+    jobKind: typeof info.kind === "string" ? info.kind : null,
     agent: info.agent ?? props.agent ?? null,
     description: info.description ?? props.description ?? null,
     status: info.status ?? props.status ?? null,
@@ -81,6 +110,9 @@ export function classify(event, { version, supported } = {}) {
     if (!isNativeSessionID(fields.sessionID) || !isNativeSessionID(fields.parentID)) {
       return { record: null, reason: "malformed" };
     }
+    // A session whose parent is itself is not lineage; refuse rather than
+    // record a self-edge.
+    if (fields.parentID === fields.sessionID) return { record: null, reason: "malformed" };
     return {
       record: {
         kind: "lineage",
@@ -96,14 +128,20 @@ export function classify(event, { version, supported } = {}) {
   }
 
   if (fields.type === "experimental.job.updated") {
-    const child = fields.childSessionID || fields.sessionID;
-    if (!isNativeSessionID(child)) return { record: null, reason: "malformed" };
+    // Only a subagent job carries an edge. Any other job would otherwise look
+    // like a session parenting itself.
+    if (fields.jobKind !== "subagent") return { record: null, reason: "ignored" };
+    const child = fields.childSessionID;
+    const parent = fields.sessionID;
+    if (!isNativeSessionID(child) || !isNativeSessionID(parent) || child === parent) {
+      return { record: null, reason: "malformed" };
+    }
     return {
       record: {
         kind: "lineage",
         signal: "experimental.job.updated",
         sessionID: child,
-        parentID: isNativeSessionID(fields.sessionID) ? fields.sessionID : null,
+        parentID: parent,
         agent: fields.agent,
         description: fields.description,
         status: fields.status,

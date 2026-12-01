@@ -193,9 +193,21 @@ def main():
         if status != 200:
             raise SystemExit(f"prompt failed: {status}")
 
+        def message_count():
+            code, body = api(f"/api/session/{root_id}/message")
+            if code != 200 or not isinstance(body, dict):
+                return 0
+            data = body.get("data")
+            return len(data) if isinstance(data, list) else 0
+
+        # Wait for the execution to actually produce messages. Without this the
+        # "no end while idle" assertion would pass on a run where nothing ran.
+        if not wait_for(lambda: message_count() >= 2, 90):
+            raise SystemExit(f"execution never completed; messages={message_count()}")
+        messages_before_delete = message_count()
+
         # A completed execution is idle, not end.
-        idle_seen = wait_for(lambda: any(r.get("kind") == "end" for r in records()), 8)
-        ended_while_idle = idle_seen
+        ended_while_idle = wait_for(lambda: any(r.get("kind") == "end" for r in records()), 8)
 
         status, _ = api(f"/api/session/{root_id}", "DELETE")
         if status not in (200, 204):
@@ -209,6 +221,7 @@ def main():
             "version": EXPECTED,
             "session_id": root_id,
             "ended_while_idle": ended_while_idle,
+            "messages_before_delete": messages_before_delete,
             "end_records": [r for r in observed if r.get("kind") == "end"],
             "malformed_records": [r for r in observed if r.get("kind") == "malformed"],
             "get_after_delete_status": after_delete[0],

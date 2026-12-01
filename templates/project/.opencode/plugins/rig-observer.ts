@@ -17,8 +17,7 @@
 
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { classify, mergeRecord, recordKey, SUPPORTED_VERSION } from "../rig-observer/core.mjs"
-import { resolveRigDir } from "../rig-guard/core.mjs"
+import { classify, mergeRecord, recordKey, resolveRigDir, SUPPORTED_VERSION } from "../rig-observer/core.mjs"
 
 export default {
   id: "rig-observer",
@@ -62,7 +61,11 @@ export default {
     void (async () => {
       try {
         for await (const event of subscribe.call(ctx.event, {})) {
-          handle(event)
+          try {
+            handle(event)
+          } catch {
+            // A single unusable event must not stop observation.
+          }
         }
       } catch {
         // A closed or unavailable stream is not an adapter failure.
