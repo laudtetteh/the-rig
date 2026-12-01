@@ -1,14 +1,14 @@
 # OpenCode runtime contract
 
-**Status:** OpenCode V2 `2.4.2` supports the bounded project delivery tier in v1.31.0 and the project-scoped Capability 1 pre-write adapter for #752. V1 `1.18.10`, other versions, and unverified modes remain unsupported.
+**Status:** OpenCode V2 `2.4.2` supports the bounded project delivery tier in v1.31.0 and the project-scoped pre-write adapter for #752. #785 proves plugin-level subagent control and the cross-process event-delivery boundary. V1 `1.18.10`, other versions, and unverified modes remain unsupported.
 
-**Reviewed:** 2026-11-30
+**Reviewed:** 2026-12-01
 **Fixture:** [`tests/fixtures/opencode/`](../tests/fixtures/opencode/)
 **Runtime tests:** [`tests/test_opencode_runtime_contract.bats`](../tests/test_opencode_runtime_contract.bats), [`tests/test_opencode_invocation_contract.bats`](../tests/test_opencode_invocation_contract.bats)
 
 ## Decision
 
-Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate runtime contracts. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown; V1 is unsupported. V2 has a project-only delivery tier: the installer selects and maintains generated project commands and skills for the exact `2.4.2` version. The isolated fixture proves root/nested project instruction loading in `--standalone run`, project command invocation through the session API, and experimental skill activation through its API. It does not prove model execution or TUI behavior for delivered Rig workflows. Selected plugin interception and native session identity observations are research evidence. Two project-scoped adapters are installed for the exact `2.4.2` runtime: `rig-guard` for Capability 1 pre-write enforcement and `rig-session` for Capability 2 native session binding. No prompt/context, compaction, wrap, or subagent adapter is installed. Command-list and skill-list endpoints do not expose the project definitions exercised by the invocation fixture.
+Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate runtime contracts. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown; V1 is unsupported. V2 has a project-only delivery tier: the installer selects and maintains generated project commands and skills for the exact `2.4.2` version. The isolated fixture proves root/nested project instruction loading in `--standalone run`, project command invocation through the session API, and experimental skill activation through its API. It does not prove model execution or TUI behavior for delivered Rig workflows. Selected plugin interception and native session identity observations are research evidence. Four project-scoped adapters are installed for the exact `2.4.2` runtime: `rig-guard` for pre-write enforcement, `rig-session` for native session binding, `rig-lifecycle` for prompt/context and compaction observation, and `rig-observer` for durable end and subagent lineage. The observer applies no wrap obligation and no subagent control policy. Command-list and skill-list endpoints do not expose the project definitions exercised by the invocation fixture.
 
 Do not infer behavior across the V1/V2 boundary. The official migration guide documents distinct configuration and plugin contracts, and the official plugin migration guide warns that V1 plugins do not automatically run on V2. Documentation is a lead for fixture design; it is not runtime evidence for either pinned version.
 
@@ -33,9 +33,20 @@ During a local run that launched multiple live OpenCode fixtures concurrently, o
 
 The V2 plugin probe verified denial for project write, project edit, an external fixture write, one shell command containing two fixture paths, and an incomplete write payload. This proves only those exact calls for V2.4.2. It does not establish complete target extraction, all shell mutation paths, static permission behavior, or protected-path parity. A patch-like tool was not offered in one tested request; that is not a runtime-wide capability result.
 
-The initial V2 session probe verified native `ses_` creation and GET round-trip, `parentID` on an API-created child, a successful fork from persisted user-message history with a distinct ID and source `sessionID`, and a live `session.created` event. A later isolated probe verified a successful model-backed `--standalone run --session <root-id>` continuation against a loopback mock. Neither probe established model execution of an installed Rig workflow, actual subagent execution, or a durable end signal. Absence from the active-session list remains idle evidence only.
+The initial V2 session probe verified native `ses_` creation and GET round-trip, `parentID` on an API-created child, a successful fork from persisted user-message history with a distinct ID and source `sessionID`, and a live `session.created` event. A later isolated probe verified a successful model-backed `--standalone run --session <root-id>` continuation against a loopback mock. Neither probe established model execution of an installed Rig workflow; later #752/#785 fixtures established durable end, an executing subagent, its lineage, plugin-level control, and cross-process fan-out. Absence from the active-session list remains idle evidence only.
 
 The Capability 2 fixture (`tests/fixtures/opencode/session-binding-contract.py`) isolates the plugin-facing identity surface: it boots a foreground loopback API server, registers `ctx.session.hook` handlers for `prompt`, `context`, and `title` plus an `execute.before` tool hook, and records what each receives. It proves the native `ses_` slug is delivered to all four, that the `execute.before` session ID matches the `prompt` hook's ID, that no ambient environment variable carries the identity, and that `ctx.session.get` returns `cost`, `id`, `location`, `model`, `projectID`, `time`, and `tokens` only — no `parentID` or fork field. Lineage therefore cannot be read from a plugin hook; fork/child/continuation parentage must be supplied explicitly and is not claimed.
+
+The #785 subagent-control fixture (`tests/fixtures/opencode/subagent-control-contract.py`) drives a real subagent through a tool-calling loopback model. The plugin API exposes no job object (`ctx.job` is undefined; `ctx.experimental` contains only terminal, generate, artifact, and automation), but `ctx.session` exposes `wait`, `interrupt`, `prompt`, `create`, `remove`, `generate`, `synthetic`, `switchAgent`, `switchModel`, `update`, `move`, `context`, `instructions`, `command`, `compact`, `list`, and `get` for any session ID. Against a child ID observed from `session.created`, it proves four behaviours in the exact runtime:
+
+- `ctx.session.wait({sessionID})` resolved 4094 ms into a 4 s child run, after the child's `session.execution.succeeded` and job `completed`, and returned `undefined`. Wait means "block until idle", not "return state".
+- `ctx.session.wait({sessionID}, {signal: AbortSignal.timeout(1200)})` rejected after 1202 ms while the child was still running. A plugin can therefore bound its wait.
+- `ctx.session.prompt({sessionID, text})` on the running child returned a user message with `delivery: "steer"`. The child's next model request contained the steer text, and the job emitted exactly one `running`→`completed` pair, so the steer joined the existing run rather than starting a second one.
+- `ctx.session.interrupt({sessionID})` returned `{interrupted: true}`. The job became `cancelled`, the child's assistant step finished `error`/`aborted`, the child outcome was `interrupted`, and the parent received `<background-result ... state="cancelled">Subagent cancelled</background-result>`.
+
+The shipped `rig-observer` applies none of this: it records lineage and end only. Control is a proven runtime surface, not a delivered Rig control policy, and this contract does not claim wait/steer/cancel behaviour under TUI or for a child that was not observed through lineage.
+
+The #785 cross-process fixture (`tests/fixtures/opencode/event-replay-contract.py`) starts two independent OS-process observers on `/api/event` before any durable event. Both received the same durable `aggregateID:seq` sequence (53 keys in the recorded run) in per-aggregate order, with no duplicates, including the `session.deleted` end. A third observer connected after the first session ended received only the second session's keys. A `Last-Event-ID` request header carrying either the raw `evt_` envelope id or the durable key replayed nothing and still received live events. `/api/event-watches` exists as a route string in the binary but returned 404 in serve mode. There is therefore **no history replay or cursor resume** in this mode: a process must be attached before the events it needs. Durable keys are stable and usable for consumer-side de-duplication, but two observers appending to one sink still write two lines. Observer records now carry `durableKey` for that downstream use.
 
 The V2 discovery fixture launches its own foreground loopback server with isolated HOME/XDG roots and a fixed `OPENCODE_PASSWORD`; `/api/info` must authenticate and report exactly `2.4.2` before discovery results are accepted. The earlier fixture accidentally launched the server outside its isolated environment, so it generated an unrelated password and returned 401. That harness issue is fixed; no pre-existing OpenCode process was changed.
 
@@ -51,11 +62,13 @@ The machine on which these probes ran had the V2 executable locally installed. V
 | Project skills | File discovery verified | Experimental session skill API loaded `.opencode`, `.agents`, and `.claude` skill bodies; list endpoint omitted them | Generated V2 project skills are delivered; experimental route stability and TUI behavior remain gated |
 | Instructions (`AGENTS.md`, `CLAUDE.md`) | Inconclusive | Root/nested AGENTS precedence and default CLAUDE fallback each loaded once in exact `--standalone run`; explicit JSONC CLAUDE path also observed | Verified in the exact V2 CLI mode; gate TUI, global precedence, and reload |
 | Global paths and precedence | Untested | Untested | Not established; keep capability-gated |
-| Plugin hook registration | Untested | V2 `setup(ctx)` and `execute.before` registered; shipped `rig-guard` uses one `execute.before` hook | Pre-write adapter only; no lifecycle registration |
+| Plugin hook registration | Untested | V2 `setup(ctx)` registered; shipped adapters use `execute.before`, the `prompt`/`context`/`title`/`compaction` session hooks, and a detached event subscription | Four adapters install; wrap obligations and subagent control policy remain absent |
 | Mutation interception | Untested | Shipped adapter denies protected `write`/`edit`/`shell`/malformed payloads and allows ordinary writes in the exact standalone fixture; shell targets remain conservative | Pre-write paths only; no commit-policy parity, FIFO/race, TUI, or full-route claim |
 | Static permission behavior | Untested | Configuration parsed; enforcement not proven | No static-policy guarantee |
 | MCP/config non-interference | Untested | Untested | User-owned; Rig must not rewrite it |
-| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; one model-backed native-root continuation succeeded in isolated standalone mode; the Capability 2 fixture proves the `ses_` ID is carried by `prompt`, `context`, `title`, and `execute.before` hooks and that `ctx.session.get` omits parentage; general resume, end, compaction, and subagent lineage remain unproven | Root session binding delivered; fork/child parentage, lifecycle, end, and compaction gated |
+| Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; one model-backed native-root continuation succeeded in isolated standalone mode; the Capability 2 fixture proves the `ses_` ID is carried by `prompt`, `context`, `title`, and `execute.before` hooks and that `ctx.session.get` omits parentage; #785 fixtures prove durable end, subagent lineage, plugin-level wait/steer/cancel on a real child, and duplicate-free cross-process live fan-out with no history replay | Root session binding delivered; wrap obligations and control policy are not installed; fork/child parentage remains unreadable from hooks; late-subscriber recovery is unavailable |
+| Subagent control | Untested | `ctx.session.wait` blocks until the child is idle and is boundable with `AbortSignal`; `ctx.session.prompt` is accepted as `delivery: "steer"` and joins the running child job; `ctx.session.interrupt` returns `{interrupted: true}` and cancels the job | No Rig control policy is installed; TUI control and control of a child not observed through lineage remain unproven |
+| Event fan-out and replay | Untested | Two independent observer processes received the same durable `aggregateID:seq` set in order with no duplicates; late subscribers and `Last-Event-ID` received no history; `/api/event-watches` is not mounted | Live fan-out only; no cursor or history replay. Shared sinks must de-duplicate on the durable key |
 
 The machine-readable observations are in [`runtime-evidence.json`](../tests/fixtures/opencode/runtime-evidence.json). Results must remain version- and mode-specific. A capability may move from gated to supported only after an isolated runtime fixture exercises its positive and negative cases.
 
@@ -91,6 +104,19 @@ OPENCODE_INSTRUCTION_LIVE=1 OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.
 
 python3 tests/fixtures/opencode/instruction-config-contract.py /path/to/opencode
 python3 tests/fixtures/opencode/instruction-config-contract.py /path/to/opencode --fallback
+
+python3 tests/fixtures/opencode/subagent-control-contract.py /path/to/opencode wait
+python3 tests/fixtures/opencode/subagent-control-contract.py /path/to/opencode wait_timeout
+python3 tests/fixtures/opencode/subagent-control-contract.py /path/to/opencode steer
+python3 tests/fixtures/opencode/subagent-control-contract.py /path/to/opencode interrupt
+
+RIG_OPENCODE_SUBAGENT_LIVE=1 OPENCODE_BIN=/path/to/opencode \
+  bats tests/test_opencode_subagent_control.bats
+
+python3 tests/fixtures/opencode/event-replay-contract.py /path/to/opencode
+
+RIG_OPENCODE_REPLAY_LIVE=1 OPENCODE_BIN=/path/to/opencode \
+  bats tests/test_opencode_event_replay.bats
 ```
 
 The harnesses intentionally reject unlisted versions. Add a candidate only with a separate version-specific contract and evidence record. Run probes only with disposable HOME/XDG/project roots; the scripts create those roots themselves and do not use the maintainer's normal OpenCode configuration.

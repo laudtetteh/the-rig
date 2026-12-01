@@ -2249,7 +2249,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_event_observer", True,
-              "durable end (session.deleted) and subagent lineage are observed for OpenCode 2.4.2; wrap obligations and subagent control remain unavailable")
+              "durable end (session.deleted) and subagent lineage are observed for OpenCode 2.4.2; wrap obligations are not installed and no subagent control policy is applied")
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"

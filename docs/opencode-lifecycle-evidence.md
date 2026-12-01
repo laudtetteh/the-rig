@@ -2,6 +2,13 @@
 
 **Status:** Bounded runtime observation; no lifecycle adapter or parity claim.
 
+> **Later evidence (#785, 2026-12-01):** the subagent-control and cross-process
+> fan-out limits recorded below were subsequently probed and resolved. A real
+> subagent is created and executed, and `ctx.session.wait`/`prompt`/`interrupt`
+> control it; two processes receive an identical duplicate-free durable stream
+> with no history replay. See the [runtime contract](opencode-runtime-contract.md).
+> This document remains the record of what the #752 fixture itself observed.
+
 **Observed:** 2026-11-29 on Darwin x86_64.
 
 **Runtime:** `opencode v2.4.2`, executable SHA-256 `7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649`.
