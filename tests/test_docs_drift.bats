@@ -327,3 +327,11 @@ for name in job_names:
         raise SystemExit(f"release verification omits CI job: {name}")
 PY
 }
+
+@test "tracked files contain no merge conflict markers" {
+  # A merge resolution that keeps ">>>>>>> <ref>" leaves a marker in the tree.
+  # Nothing caught it: the docs checks read prose, and no test parses CHANGELOG.
+  run git -C "$REPO_ROOT" grep -nE '^(<<<<<<< |>>>>>>> )' -- .
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
