@@ -186,10 +186,19 @@ PY
   mkdir -p "$repo/.claude/commands" "$rig/memory"
   printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
 
-  # No manifest at all.
+  # No manifest at all: the JSON form reports the reason, and the human form
+  # says it is unavailable rather than printing an empty inventory.
   run_inventory "$repo" "$rig"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"unavailable"* ]]
+  python3 - "$output" <<'JSONCHECK'
+import json, sys
+data = json.loads(sys.argv[1])
+assert data["ok"] is False, data
+assert "missing or unreadable" in data["error"], data
+JSONCHECK
+  run python3 -c "$(inventory_script)" "$repo" "$rig"
+  [ "$status" -eq 2 ]
+  case "$output" in *unavailable*) ;; *) return 1 ;; esac
 
   # A manifest that is not a regular file is refused the same way.
   rm -rf "$rig/memory/.rig-manifest"
