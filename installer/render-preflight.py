@@ -93,7 +93,7 @@ if any(w["code"] == "opencode-agents-precedence" for w in warnings):
     next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
-"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 project CLI session; TUI, global, and reload behavior remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
+"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 CLI instruction loading; TUI instruction loading and global precedence remain unverified","global_delivery":"unsupported","lifecycle":"unsupported"}},
 "dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)

@@ -7,7 +7,9 @@ Rig commands and skills from the canonical command sources into `.opencode/`.
 The exact `--standalone run` fixture verifies default `CLAUDE.md` instruction
 fallback when no `AGENTS.md` takes precedence. OpenCode has no Rig lifecycle
 adapter, native Rig session records, or provider-side protected-path enforcement.
-Global and TUI behavior are outside this tier; see the
+TUI hooks and native session identity match the standalone CLI for
+`--standalone`; global installation and TUI instruction loading are outside this
+tier. See the
 [OpenCode parity matrix](opencode-parity-acceptance-matrix.md).
 
 A technical deep-dive into the architecture, components, and session lifecycle. For short definitions of recurring terms, see the [glossary](glossary.md).

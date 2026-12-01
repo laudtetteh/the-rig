@@ -174,7 +174,16 @@ export default {
 
 - Commands: `.opencode/commands/<name>.md`; skills: `.opencode/skills/<name>/SKILL.md`.
 - Instructions: root/nested `AGENTS.md` loads once each; `CLAUDE.md` is a
-  fallback when no `AGENTS.md` exists. TUI and global precedence are unproven.
+  fallback when no `AGENTS.md` exists. Global `AGENTS.md` also loads. TUI
+  instruction loading is unproven.
+- Global tier: the root is `$XDG_CONFIG_HOME/opencode` (default
+  `~/.config/opencode`). It carries `opencode.jsonc`, `commands/`, `skills/`,
+  `plugins/`, and `AGENTS.md`, all of which load in the tested modes.
+  `~/.claude/skills` is also discovered, but `~/.claude/CLAUDE.md` is not read —
+  so pointing a provider's global layer at another agent's home gives you skills
+  only, never instructions.
+- Plugins load in the **CLI/TUI process**, not in `opencode serve`. An API-only
+  client gets no hooks even with a project plugin installed.
 - Resume: `opencode --continue` (last session) or `opencode --session <id>`
   (specific); `--fork` forks before continuing.
 
@@ -183,11 +192,21 @@ export default {
 - A project `deny` **does** stop a model calling `write` or `shell` directly.
   Prove it with an `allow` control; without one, "blocked" and "never ran" look
   identical.
+- `ask` has no single non-interactive answer. A served session with no client
+  creates a pending `per_` permission request and blocks the tool call until a
+  client replies `once`/`always`/`reject` (there is a real HTTP channel for
+  this). `opencode run` without `--auto` instead auto-rejects and tells you on
+  stderr; `--auto` auto-approves. Decide which of those your unattended run
+  actually is before claiming anything.
+- External paths are expressible with an absolute `resource`. `*` matches
+  out-of-project paths too, precedence is last-match-wins, and a `../relative`
+  resource is not normalized — it matches nothing.
+- Config changes reconcile without a restart (sub-second watcher debounce in the
+  probe); `opencode reload` and `POST /api/location/reload` force a synchronous
+  rebuild. Wait for `/api/config` to agree before asserting a policy change.
 - A command template containing `!`-backtick shell preprocessing executes
   **before** the prompt and **ignores `shell: deny`**. This is the real gap.
   The mitigation is to refuse that syntax at generation time.
-- `ask` prompt behaviour, external-path policy, and permission reload are
-  unproven.
 
 ---
 
@@ -214,6 +233,10 @@ When you face a provider you know nothing about, this is the order that works.
 8. **Gate the probe behind an env var** (e.g. `RIG_OPENCODE_*_LIVE=1`), skip
    cleanly in CI without the binary, and run it locally when you change the
    adapter.
+9. **Probe interactive surfaces through a PTY.** A TUI is not unreachable: spawn
+   it with a pseudo-terminal, wait for the first render, type the prompt, and
+   assert against the plugin log. Note which process loads the plugins — in
+   OpenCode that is the CLI/TUI process, not `serve`.
 
 A probe that cannot run in CI is fine. A probe that does not exist is not.
 
@@ -423,6 +446,18 @@ field you check for a root is not the field the relation uses. Probe one root,
 one child, and one fork — and resume the fork — before writing a
 "parentage is not exposed" claim.
 
+**16. `serve` is not the process that loads plugins.**
+A fixture that booted `opencode serve` and expected a project plugin to fire
+observed nothing; the same plugin loaded under `--standalone run` and in the
+TUI. Plugin hooks belong to the CLI/TUI process, so an API-only client has no
+adapter at all. Probe each mode you intend to claim.
+
+**17. A permission probe must wait for the config watcher.**
+OpenCode reconciles project config asynchronously (under a second in the probe).
+A prompt issued immediately after rewriting `opencode.jsonc` can still see the
+previous policy, which looks like "reload does not work". Poll `/api/config`
+until it agrees, then assert the tool call.
+
 ---
 
 ## 10. The parity boundary, and how to talk about it
@@ -433,6 +468,12 @@ one child, and one fork — and resume the fork — before writing a
 (root plus runtime-reported fork/child parentage), prompt/context and compaction
 observation, durable-end observation, subagent lineage observation, direct-call
 static deny, and a generator guard against the command-preprocessor bypass.
+
+**Delivered:** project delivery, pre-write enforcement, root session binding,
+prompt/context and compaction observation, durable-end observation, subagent
+lineage observation, direct-call static deny including `ask`, external-path rules
+and reload, global-root discovery, TUI hook and identity parity, and a generator
+guard against the command-preprocessor bypass.
 
 **Not delivered, and why:**
 
@@ -448,6 +489,10 @@ static deny, and a generator guard against the command-preprocessor bypass.
 
 | Wrap obligations | End is proven, but it is a delete payload with no parentage and no coverage of process exit; the only shutdown signal is live-only |
 | Subagent control | Only observation is proven; steering/waiting is untested |
+
+| Subagent control | Only observation is proven; steering/waiting is untested |
+| Global installation | A real global root exists, but the Rig owns no `~/.config/opencode` destination; its `~/.claude` layer reaches skills only, never instructions |
+| TUI workflow parity | TUI hooks and identity are proven, but TUI instruction loading and command/skill registration are not |
 | Cross-process replay, ordering | Not probed |
 | `ask` prompts, external paths, permission reload | Not probed |
 | Global installation | No global fixture; installer rejects it |

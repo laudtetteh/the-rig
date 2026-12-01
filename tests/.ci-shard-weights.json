@@ -127,5 +127,6 @@
   "tests/test_opencode_permissions.bats": 6.0,
   "tests/test_opencode_subagent_control.bats": 1.1,
   "tests/test_opencode_event_replay.bats": 0.9,
-  "tests/test_opencode_identity_end.bats": 51.7
+  "tests/test_opencode_identity_end.bats": 51.7,
+  "tests/test_opencode_delivery_breadth.bats": 0.8
 }

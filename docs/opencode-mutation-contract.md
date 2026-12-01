@@ -37,8 +37,10 @@ the `[REPO]/.rigpath` pointer, so an agent cannot repoint governance at a decoy
 directory. Shell protection is conservative string/path detection over the raw
 command, so a shell command that only reads a protected path is refused too; no
 parsed authoritative target list is claimed. FIFO/race behavior, commit policy,
-lifecycle, session, compaction, wrap, subagents, global delivery, and TUI
-execution remain gated.
+lifecycle, session, compaction, wrap, subagents, global delivery, and an
+end-to-end guard denial inside the TUI remain gated. (`#785` proves the
+`execute.before` hook fires in a TUI session; it does not prove a guard denial
+there.)
 
 ## Research probe
 
