@@ -1,0 +1,182 @@
+#!/usr/bin/env bats
+#
+# tests/test_opencode_session_binding.bats — #752 Capability 2.
+#
+# The session adapter binds the native OpenCode session identity to a Rig
+# session record so `bin/rig session resolve/list/index/archive --agent
+# opencode` can consume it. It is not lifecycle support: prompt/context,
+# compaction, durable end, wrap, and subagents stay gated, and a plugin hook
+# cannot read fork/child parentage, so only root binding is claimed.
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  PLUGIN="$REPO_ROOT/templates/project/.opencode/plugins/rig-session.ts"
+  CORE="$REPO_ROOT/templates/project/.opencode/rig-session/core.mjs"
+  FIXTURE="$REPO_ROOT/tests/fixtures/opencode/session-binding-contract.py"
+}
+
+@test "session adapter pins exactly OpenCode 2.4.2 and registers one prompt hook" {
+  [ -f "$PLUGIN" ]
+  [ -f "$CORE" ]
+  run grep -F 'SUPPORTED_VERSION = "2.4.2"' "$CORE"
+  [ "$status" -eq 0 ]
+  run grep -F 'ctx?.session?.hook' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F '"prompt"' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'version === SUPPORTED_VERSION' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
+@test "session adapter claims root binding only and names the gated surfaces" {
+  run grep -F 'does not implement' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'Fork/child/continuation parentage remains' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'does not implement prompt/context lifecycle, compaction' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'does not fabricate lineage' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
+@test "installer classifies the session adapter as Rig-owned and gates it on OpenCode" {
+  run grep -F '.opencode/plugins/rig-session.ts' "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  run grep -F '.opencode/rig-session/*' "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  run grep -F 'is_opencode_native_adapter' "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  run grep -F 'has_agent "$PROJECT_AGENT" opencode' "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  run grep -F '"opencode-native"' "$REPO_ROOT/installer/validate-manifest-provenance.py"
+  [ "$status" -eq 0 ]
+}
+
+@test "session live fixture is pinned and disclaims lifecycle and subagent support" {
+  run grep -F 'EXPECTED = "2.4.2"' "$FIXTURE"
+  [ "$status" -eq 0 ]
+  run grep -F '"session_claim": False' "$FIXTURE"
+  [ "$status" -eq 0 ]
+  run grep -F '"subagent_claim": False' "$FIXTURE"
+  [ "$status" -eq 0 ]
+  run grep -F 'ctx.session.hook' "$FIXTURE"
+  [ "$status" -eq 0 ]
+}
+
+@test "session core rejects malformed, non-native, and unsupported observations" {
+  command -v node >/dev/null || skip "node is required for the OpenCode session unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+import { pathToFileURL } from "node:url"
+const core = await import(pathToFileURL(process.argv[2]).href)
+
+const native = "ses_abc123def456"
+if (core.parseSessionID(native) !== native) throw new Error("native id rejected")
+for (const bad of ["", "   ", "abc123", "ses_", "ses_abc def", 42, null, undefined, "ses_" + "x".repeat(300)]) {
+  if (core.parseSessionID(bad) !== null) throw new Error(`accepted malformed id: ${String(bad)}`)
+}
+
+// Unknown versions must never bind, even with a well-formed native id.
+const unsupported = core.decide({ sessionID: native, version: "2.5.0", supported: false })
+if (unsupported.bind) throw new Error("bound an unsupported version")
+if (unsupported.reason !== "unsupported_version:2.5.0") throw new Error(unsupported.reason)
+
+const malformed = core.decide({ sessionID: "not-a-session", version: "2.4.2", supported: true })
+if (malformed.bind || malformed.reason !== "malformed_session_id") throw new Error("bound a malformed id")
+
+// A hook observation has no provable parentage, so it must bind as a root.
+const root = core.decide({ sessionID: native, version: "2.4.2", supported: true })
+if (!root.bind || root.kind !== "root") throw new Error(JSON.stringify(root))
+const args = core.buildBindArgs({ sessionID: root.sessionID })
+const expected = ["session", "bind", "--agent", "opencode", "--native-session-id", native, "--source", "hook"]
+if (JSON.stringify(args) !== JSON.stringify(expected)) throw new Error(JSON.stringify(args))
+
+// Explicit parentage is honoured only when the caller can prove it.
+const fork = core.decide({ sessionID: native, version: "2.4.2", supported: true, parentNativeSessionId: "ses_parent123" })
+if (fork.kind !== "fork") throw new Error(fork.kind)
+const continuation = core.decide({ sessionID: native, version: "2.4.2", supported: true, source: "continuation", parentNativeSessionId: "ses_parent123" })
+if (continuation.kind !== "continuation") throw new Error(continuation.kind)
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "OpenCode install records the session adapter and doctor reports it separately" {
+  local target="$BATS_TEST_TMPDIR/oc-project"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  # CI has no OpenCode binary; the installer requires the pinned version.
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  [ -f "$target/.opencode/plugins/rig-session.ts" ]
+  [ -f "$target/.opencode/rig-session/core.mjs" ]
+  python3 - "$target" <<'PY'
+import json, sys
+from pathlib import Path
+target = Path(sys.argv[1])
+entries = json.loads((target / ".rig/memory/.rig-manifest.json").read_text())["entries"]
+for rel in (".opencode/plugins/rig-session.ts", ".opencode/rig-session/core.mjs"):
+    entry = entries[rel]
+    assert entry["owner"] == "rig", (rel, entry)
+    assert entry["source"] == "opencode-native", (rel, entry)
+    assert entry["provider"] == "opencode", (rel, entry)
+PY
+  run "$target/bin/rig" doctor --json
+  [ -n "$output" ]
+  python3 - "$output" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
+binding = checks["opencode_session_binding"]
+assert binding["state"] == "pass", binding
+assert "root sessions only" in binding["detail"], binding
+assert "fork/child parentage remains gated" in binding["detail"], binding
+# The guard check must stay independent: it is not reworded into a parity claim.
+guard = checks["opencode_guard_adapter"]
+assert guard["state"] == "pass", guard
+assert "session binding is reported separately" in guard["detail"], guard
+PY
+}
+
+@test "doctor fails when session binding is recorded but its files are missing" {
+  local target="$BATS_TEST_TMPDIR/oc-missing"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  rm -f "$target/.opencode/plugins/rig-session.ts"
+  run "$target/bin/rig" doctor --json
+  [ -n "$output" ]
+  python3 - "$output" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
+binding = checks["opencode_session_binding"]
+assert binding["state"] == "fail", binding
+assert "missing session-binding adapter" in binding["detail"], binding
+PY
+}
+
+@test "Claude-only install writes neither session adapter file" {
+  local target="$BATS_TEST_TMPDIR/claude-only"
+  mkdir -p "$target"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  run bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent claude --yes
+  [ "$status" -eq 0 ]
+  [ ! -e "$target/.opencode/plugins/rig-session.ts" ]
+  [ ! -e "$target/.opencode/rig-session/core.mjs" ]
+}

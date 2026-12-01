@@ -276,7 +276,7 @@ def records():
                    for key in ('runtime', 'lineage', 'flags', 'obligations')):
                 raise Refusal('malformed_record')
             anchor = data.get('anchor')
-            if not isinstance(anchor, str) or not ANCHOR.fullmatch(anchor) or data.get('agent') not in ('claude', 'codex'):
+            if not isinstance(anchor, str) or not ANCHOR.fullmatch(anchor) or data.get('agent') not in ('claude', 'codex', 'opencode'):
                 raise Refusal('malformed_record')
             if not isinstance(data['native'].get('session_id'), str) or not data['native']['session_id']:
                 raise Refusal('malformed_record')

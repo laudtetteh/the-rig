@@ -44,7 +44,7 @@ while i < len(ARGS):
     else:
         options[key] = ARGS[i + 1]
     i += 2
-if options.get("--provider") not in (None, "claude", "codex"):
+if options.get("--provider") not in (None, "claude", "codex", "opencode"):
     fail("invalid_input")
 if options.get("--sort") not in (None, "created", "activity"):
     fail("invalid_input")
@@ -232,7 +232,7 @@ def record_error(data):
         return "unbound_record"
     if (not isinstance(data.get("anchor"), str) or
         not re.fullmatch(r"[A-Za-z0-9._-]+", data["anchor"]) or
-        data.get("agent") not in ("claude", "codex") or
+        data.get("agent") not in ("claude", "codex", "opencode") or
         not isinstance(data["native"].get("session_id"), str) or
         not data["native"]["session_id"] or
         not isinstance(project.get("identity"), str) or
@@ -394,7 +394,8 @@ for rig_dir, scope in scopes.items():
                        "provider_live_state": "unknown", "schema": "v1",
                        "provenance": {"rig_dir": str(rig_dir), "record": relative,
                                       "sources": scope["sources"]},
-                       "resume_hint": "claude --resume" if data["agent"] == "claude" else "codex resume --all",
+                       "resume_hint": {"claude": "claude --resume", "codex": "codex resume --all",
+                            "opencode": "opencode --continue"}.get(data["agent"]),
                        "ambiguous": False, "_created": created, "_activity": activity,
                        "_native": native_id, "_lineage": lineage}
                 if STALE:

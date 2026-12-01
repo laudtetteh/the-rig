@@ -41,6 +41,11 @@ def option(name):
     except (ValueError, IndexError): return ""
 agent, native_id = option("--agent"), option("--native-session-id")
 verbose = "--verbose" in args
+def native_env_name(agent_name):
+    # Claude and Codex expose native session identity through process env vars.
+    # OpenCode does not: its native session ID is observed from a plugin hook,
+    # not an ambient env var, so there is no `--from-env` source for it.
+    return {"codex": "CODEX_THREAD_ID", "claude": "CLAUDE_CODE_SESSION_ID"}.get(agent_name)
 def project_identity():
     try:
         common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True, stderr=subprocess.DEVNULL).strip()
@@ -100,19 +105,23 @@ def emit(path, data, confidence, reason):
         out["no_write"] = True
     if reason in ("not_found", "invalid_launcher_file", "ended_record"):
         if agent:
-            env_name = "CODEX_THREAD_ID" if agent == "codex" else "CLAUDE_CODE_SESSION_ID"
-            recovery_agent = agent if os.environ.get(env_name) == native_id else None
+            env_name = native_env_name(agent)
+            recovery_agent = agent if env_name and os.environ.get(env_name) == native_id else None
         else:
             recovery_agent = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
         if recovery_agent:
             out["recovery"] = f"bin/rig session retrofit --agent {recovery_agent} --from-env --source resume --json"
+        elif agent == "opencode" and reason == "not_found":
+            # No ambient OpenCode session env exists; recovery names the native
+            # session explicitly rather than inventing an env source.
+            out["recovery"] = f"bin/rig session bind --agent opencode --native-session-id {native_id} --source resume --json"
     if "--json" in sys.argv[1:]:
         print(json.dumps(out))
     elif path:
         print(path)
     else:
         print(f"session not resolved: {reason} (confidence: {confidence})", file=sys.stderr)
-if bool(agent) != bool(native_id) or (agent and agent not in ("claude", "codex")):
+if bool(agent) != bool(native_id) or (agent and agent not in ("claude", "codex", "opencode")):
     emit(None, None, "none", "invalid_input"); raise SystemExit(3)
 records = []
 malformed = False
