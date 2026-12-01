@@ -338,10 +338,12 @@ export default {
         raise SystemExit("context hook never fired")
     if not plugin_observations["title_hook_fired"]:
         raise SystemExit("title hook never fired")
+    # This fixture drives a root session only. A derived session is expected to
+    # report parentage; see identity-lineage-contract.py.
     if plugin_observations["session_get_parentID"] is not None:
-        raise SystemExit("ctx.session.get exposed parentID; the adapter must not read parentage from it")
+        raise SystemExit("a root session reported parentID")
     if plugin_observations["session_get_fork"] is not None:
-        raise SystemExit("ctx.session.get exposed fork; the adapter must not read parentage from it")
+        raise SystemExit("a root session reported fork")
 
     evidence = {
         "version": EXPECTED,
@@ -352,11 +354,12 @@ export default {
         "plugin_identity": plugin_observations,
         "binding_signal": "session ID is exposed to plugin hooks (prompt/context/title and execute.before); no ambient env var carries it",
         "lineage_in_plugin": (
-            "NOT exposed: ctx.session.get omits parentID/fork, so fork/child parentage is not "
-            "readable from a plugin hook"
+            "ROOT ONLY: a root session reports no parentID and no fork. Derived sessions are "
+            "covered by identity-lineage-contract.py, which proves a child reports parentID and a "
+            "fork reports fork.sessionID"
             if plugin_observations["session_get_parentID"] is None
             and plugin_observations["session_get_fork"] is None
-            else "EXPOSED: ctx.session.get returned parentage; the adapter's root-only claim is invalid"
+            else "UNEXPECTED: this root session reported parentage"
         ),
         "lineage_in_storage": "session_v2 columns parent_id / fork_session_id / fork_boundary distinguish root, child, and fork in the native store",
         "resume_command": "opencode --continue (last) or opencode --session <id> (specific); --fork forks before continuing",

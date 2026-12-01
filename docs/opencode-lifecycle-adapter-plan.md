@@ -178,8 +178,9 @@ wrap, subagents, global delivery, and TUI/model execution remain gated.
 ## Release stance
 
 Capability 1 is eligible for release after exact-head CI and the normal review
-gates pass. Wrap obligations and subagent control remain gated and must not be described
-as delivered while these adapters are the only installed OpenCode enforcement.
+gates pass. Wrap obligations remain gated. Plugin-level subagent control is a
+proven runtime surface (#785), but no wait/steer/cancel policy is installed and
+none may be described as delivered while these adapters are observe-only.
 ## Observation log
 
 The prompt/context and compaction observer appends to

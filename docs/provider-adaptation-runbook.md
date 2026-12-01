@@ -50,7 +50,7 @@ must not ship as one.
 |---|---|---|
 | **Delivery** | Install generated commands/skills/instructions the provider will load | Project tier delivered |
 | **Enforcement** | Stop or refuse a mutation the Rig protects | Pre-write guard delivered |
-| **Identity** | Bind a session to a Rig record and resolve it | Root binding delivered |
+| **Identity** | Bind a session to a Rig record and resolve it | Root binding plus runtime-reported fork/child parentage delivered |
 | **Observation** | Record lifecycle events the provider emits | Prompt/context, compaction, end, lineage delivered |
 
 Each surface has its own adapter, its own doctor check, its own fixture, and its
@@ -107,25 +107,68 @@ export default {
 - **No ambient environment variable carries it.** Anything derived from a PID,
   branch, title, or transcript is not native identity and must never be bound.
 - `ctx.session.get` returns `cost`, `id`, `location`, `model`, `projectID`,
-  `time`, `tokens` — **no `parentID`, no fork field.**
+  `time`, `tokens` for a **root**, with no `parentID` and no fork field. That is
+  not the whole story for a derived session: see *Parentage* below.
+
+### Parentage (#785)
+
+- A derived session **does** report its parent, but only on the field that
+  matches the relation: a child carries `parentID`, a fork carries
+  `fork: {sessionID, boundary}`. Reading only `parentID` is why an earlier
+  probe recorded "no parentage".
+- `ctx.session.list({})` returns `{cursor, data}` and every row carries
+  `parentID` and/or `fork`, so a plugin can read the whole lineage graph.
+- `session.created` carries `data.parentID`; `session.forked` carries
+  `data.parentID`, `sessionID`, and the boundary. The `fork` hook fires with
+  only the new `sessionID`.
+- A resumed fork emits no creation/fork event, yet `ctx.session.get` still
+  returns the fork source at the first prompt. Resume is the case that matters
+  for binding, so probe it separately from fork creation.
+- A plain resume reports neither field. Never infer a parent from a PID, title,
+  branch, or transcript.
 
 ### Events
 
 - Session events put their payload under `data`
   (`session.created`, `session.deleted`, `session.execution.succeeded`,
   `session.usage.updated`, `session.compaction.*`).
-- Job events put their payload under `properties.info`
-  (`experimental.job.updated` with `kind`, `sessionID`, `childSessionID`,
+- Job events put their payload under `data.info` (the envelope's `properties`
+  is `null`). Earlier fixtures recorded them under `properties.info`; the
+  observer core tolerates both, but `data.info` is the shape the runtime emits
+  for `experimental.job.updated` (`kind`, `sessionID`, `childSessionID`,
   `status`, `agent`, `description`).
 - Durable events carry `durable: {aggregateID, seq, version}`; use
   `aggregateID:seq` as a replay key.
-- `session.deleted` is the only end signal. It is **activity-gated** (deleting a
-  session that never admitted a prompt emits nothing) and **cascades** (deleting
-  a parent emits one event per child, all carrying the child's ID).
+- `session.deleted` is the only end signal. It is durable (`durable.aggregateID`
+  = session ID), **cascades** (deleting a parent emits one event per
+  descendant, root first), and its payload carries **only** `sessionID` — a
+  cascaded child end cannot be told apart from a deliberate root delete at the
+  event level. It is **not** activity-gated: an API-created session that never
+  admitted a prompt still ends (`seq` 1); only an unknown ID emits nothing.
+- `location.shutdown` is a real event: at `--standalone run` exit (normal and
+  SIGINT), at SIGTERM on `serve`, and on `opencode service stop`. It is
+  **live-only** (no `durable` envelope, no session ID). A synchronous handler
+  write survives; a deferred write is a race and can be lost. A TUI exit is not
+  a session end: a standalone TUI's private server emits `location.shutdown`,
+  but a TUI attached to the background service emits nothing — `service stop`
+  is the shutdown.
 - `session.execution.succeeded` is idle, not end.
 - `experimental.job.updated` only appears when a subagent actually runs; a run
   that never spawns one will not show it, which is not evidence that it doesn't
   exist.
+- **Subagent control exists at the plugin level.** `ctx.session.wait`,
+  `ctx.session.prompt`, and `ctx.session.interrupt` operate on a child ID
+  observed from `session.created`. Wait resolves when the child goes idle and
+  returns `undefined`; an `AbortSignal.timeout` bounds it; `prompt` is accepted
+  with `delivery: "steer"` and joins the running child job; `interrupt` returns
+  `{interrupted: true}` and the job becomes `cancelled`. There is no `ctx.job`.
+  Observation was not the limit — a control *policy* simply was never written.
+- **The event stream is live-only.** Two processes attached to the same runtime
+  receive the same durable `aggregateID:seq` set with no duplicates, but there
+  is no history replay: a late subscriber gets only events after it connects,
+  `Last-Event-ID` is ignored, and `GET /api/event-watches` returns 404 in serve
+  mode (asserted by the replay fixture). Durable keys are for consumer-side
+  de-duplication, not resume.
 - Compaction: `session.compaction.started` / `.delta` / `.failed` / `.ended`.
   **`ended` carries `text`, not `summary`.** `failed` leaves a durable message
   record with `status: "failed"`.
@@ -134,7 +177,20 @@ export default {
 
 - Commands: `.opencode/commands/<name>.md`; skills: `.opencode/skills/<name>/SKILL.md`.
 - Instructions: root/nested `AGENTS.md` loads once each; `CLAUDE.md` is a
-  fallback when no `AGENTS.md` exists. TUI and global precedence are unproven.
+  fallback when no `AGENTS.md` exists. Global `AGENTS.md` also loads. TUI
+  instruction loading is unproven.
+- Global tier: the root is `$XDG_CONFIG_HOME/opencode` (default
+  `~/.config/opencode`). It carries `opencode.jsonc`, `commands/`, `skills/`,
+  `plugins/`, and `AGENTS.md`, all of which load in the tested modes.
+  `~/.claude/skills` is also discovered, but `~/.claude/CLAUDE.md` is not read —
+  so pointing a provider's global layer at another agent's home gives you skills
+  only, never instructions.
+- Plugins load in whatever process runs the agent **from the project directory**.
+  A `serve` process started with the project as its working directory loads the
+  project plugin and runs `setup` and `prompt`; `--standalone run` and the TUI
+  do too. The failure worth remembering is a managed/background service started
+  **without a project location**: the plugin loads with
+  `ctx.location.directory` undefined and never sees that project's events.
 - Resume: `opencode --continue` (last session) or `opencode --session <id>`
   (specific); `--fork` forks before continuing.
 
@@ -143,11 +199,21 @@ export default {
 - A project `deny` **does** stop a model calling `write` or `shell` directly.
   Prove it with an `allow` control; without one, "blocked" and "never ran" look
   identical.
+- `ask` has no single non-interactive answer. A served session with no client
+  creates a pending `per_` permission request and blocks the tool call until a
+  client replies `once`/`always`/`reject` (there is a real HTTP channel for
+  this). `opencode run` without `--auto` instead auto-rejects and tells you on
+  stderr; `--auto` auto-approves. Decide which of those your unattended run
+  actually is before claiming anything.
+- External paths are expressible with an absolute `resource`. `*` matches
+  out-of-project paths too, precedence is last-match-wins, and a `../relative`
+  resource is not normalized — it matches nothing.
+- Config changes reconcile without a restart (sub-second watcher debounce in the
+  probe); `opencode reload` and `POST /api/location/reload` force a synchronous
+  rebuild. Wait for `/api/config` to agree before asserting a policy change.
 - A command template containing `!`-backtick shell preprocessing executes
   **before** the prompt and **ignores `shell: deny`**. This is the real gap.
   The mitigation is to refuse that syntax at generation time.
-- `ask` prompt behaviour, external-path policy, and permission reload are
-  unproven.
 
 ---
 
@@ -174,6 +240,10 @@ When you face a provider you know nothing about, this is the order that works.
 8. **Gate the probe behind an env var** (e.g. `RIG_OPENCODE_*_LIVE=1`), skip
    cleanly in CI without the binary, and run it locally when you change the
    adapter.
+9. **Probe interactive surfaces through a PTY.** A TUI is not unreachable: spawn
+   it with a pseudo-terminal, wait for the first render, type the prompt, and
+   assert against the plugin log. Note which process loads the plugins — in
+   OpenCode that is the CLI/TUI process, not `serve`.
 
 A probe that cannot run in CI is fine. A probe that does not exist is not.
 
@@ -305,9 +375,9 @@ The prompt never executes and the failure looks like a broken model, not a
 plugin. Detach the loop.
 
 **3. Recorded payloads with the wrong envelope make unit tests lie.**
-Session events use `data`; job events use `properties.info`. A fixture that put
-fields at the top level passed while production never took that branch. Capture
-raw events and assert against them.
+Session events use `data`; job events use `data.info` (with `properties: null`).
+A fixture that put fields at the top level passed while production never took
+that branch. Capture raw events and assert against them.
 
 **4. A deny without an allow control is not evidence.**
 If the tool never ran, deny and allow are indistinguishable. Always pair them.
@@ -362,28 +432,63 @@ you.
 At load 11–15, a three-test filtered run took over 30 minutes. Do not conclude a
 test is hung; check load first, and prefer CI for anything install-heavy.
 
+**16. The managed service port is fixed, so an isolated probe collides with the
+developer's service.** `HOME`/XDG isolation does not change the default managed
+port. A probe that starts the background tier must run
+`opencode service set port <free port>` first, or it fails with "port already in
+use" and the TUI never starts. Start the service explicitly
+(`opencode service start`) from the project directory before launching the TUI:
+letting the TUI auto-start it was observed loading the plugin with no project
+location, so project session events never reached it.
+
+**17. The OpenCode TUI needs a pty with a real window size.**
+With a default-size pty the TUI starts and renders but ignores input: Ctrl+C,
+Ctrl+D, Escape and `/exit` were all discarded. Set `TIOCSWINSZ` (for example
+40×120) and quit by typing `:q` (equivalently `exit` or `quit`) into the prompt.
+
+**18. A root-only probe can produce a wrong general claim.**
+`ctx.session.get` was recorded as omitting parentage because the probe only
+inspected a root. A derived session reports `parentID` or `fork`, and the
+field you check for a root is not the field the relation uses. Probe one root,
+one child, and one fork — and resume the fork — before writing a
+"parentage is not exposed" claim.
+
+**19. A server without a project location is not the process that serves the project.**
+A #785 probe that booted `opencode serve` with the project as its working
+directory did load the project plugin and both `setup` and `prompt` fired. What
+failed was a managed/background service started with no project location: the
+plugin loaded with `ctx.location.directory` undefined, so project session events
+never reached it. The same plugin loaded under `--standalone run` and in the
+TUI. Probe each mode you intend to claim, and record the working directory.
+
+**20. A permission probe must wait for the config watcher.**
+OpenCode reconciles project config asynchronously (under a second in the probe).
+A prompt issued immediately after rewriting `opencode.jsonc` can still see the
+previous policy, which looks like "reload does not work". Poll `/api/config`
+until it agrees, then assert the tool call.
+
 ---
 
 ## 10. The parity boundary, and how to talk about it
 
 "Full parity" is not a boolean. At the end of this work the honest statement is:
 
-**Delivered:** project delivery, pre-write enforcement, root session binding,
-prompt/context and compaction observation, durable-end observation, subagent
-lineage observation, direct-call static deny, and a generator guard against the
-command-preprocessor bypass.
+**Delivered:** project delivery, pre-write enforcement, native session binding
+(root plus runtime-reported fork/child parentage), prompt/context and compaction
+observation, durable-end observation, subagent lineage observation, direct-call
+static deny including `ask`, external-path rules and permission reload,
+global-root discovery, TUI hook and identity parity, and a generator guard
+against the command-preprocessor bypass.
 
 **Not delivered, and why:**
 
 | Surface | Why |
 |---|---|
-| Fork/child parentage | The plugin API exposes no parentage; only root binding is honest |
-| Wrap obligations | Depend on a proven end and a defined obligation; end is proven, obligations are not |
-| Subagent control | Only observation is proven; steering/waiting is untested |
-| `ask` prompts, external paths, permission reload | Not probed |
-| Global installation | No global fixture; installer rejects it |
-| TUI behaviour | Only the standalone CLI was probed |
-| Cross-process replay, ordering | Not probed |
+| Wrap obligations | End is proven, but the delete payload carries no parentage and no coverage of process exit; the only shutdown signal is live-only |
+| Subagent control | The plugin API can wait, steer, and cancel a child session, and that is proven on a real child; no Rig control policy is installed |
+| Global installation | A real global root exists, but the Rig owns no `~/.config/opencode` destination; its `~/.claude` layer reaches skills only, never instructions |
+| TUI workflow parity | TUI hooks and identity are proven, but TUI instruction loading and command/skill registration are not |
+| Cross-process replay, ordering | Live fan-out is duplicate-free and ordered; no history replay or cursor resume in 2.4.2 |
 
 When writing release notes, name these explicitly. The failure mode to avoid is
 a capability matrix that says "delivered" in one row and "gated" in the next

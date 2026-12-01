@@ -7,28 +7,34 @@
 // it to `bin/rig session bind`, which fails closed on malformed, duplicate, or
 // conflicting records exactly as it does for Claude and Codex.
 //
-// Proven facts and limits (tests/fixtures/opencode/session-binding-contract.py):
+// Proven facts and limits (tests/fixtures/opencode/):
 //   - The session ID is a server-generated `ses_` slug carried by `prompt`,
-//     `context`, `title`, and `execute.before` hooks — not an ambient env var.
-//   - A plugin hook cannot read fork/child parentage (`ctx.session.get` omits
-//     `parentID`/`fork`), so this adapter binds the observed session as a root
-//     and does not fabricate lineage. Fork/child/continuation parentage remains
-//     gated until a hook that exposes the source is proven, or is supplied
-//     explicitly through `bin/rig session bind --parent-native-session-id ...`.
+//     `context`, `title`, and `execute.before` hooks — not an ambient env var
+//     (session-binding-contract.py).
+//   - The runtime DOES report parentage for a derived session:
+//     `ctx.session.get` returns `parentID` for a child and `fork.sessionID` for
+//     a fork, and `session.created` / `session.forked` carry it at creation
+//     time (identity-lineage-contract.py). This adapter reads that relation at
+//     the prompt hook and records it; it never infers one from a PID, title,
+//     branch, or transcript, and a plain resume binds as a root.
 //   - This adapter does not implement prompt/context lifecycle, compaction,
 //     durable end, wrap, or subagent handling.
 
 import { appendFileSync } from "node:fs"
 import { spawn } from "node:child_process"
-import { decide, resolveRigDir, SUPPORTED_VERSION } from "../rig-session/core.mjs"
+import { buildBindArgs, decide, parentageFromSession, resolveRigDir, SUPPORTED_VERSION } from "../rig-session/core.mjs"
 
 export default {
   id: "rig-session",
   async setup(ctx: any) {
-    const root: string = ctx?.location?.directory || process.cwd()
+    // The project location is not guaranteed to be attached when `setup` runs:
+    // a background service started by a client was observed loading the plugin
+    // with `ctx.location.directory` undefined. Prefer a later value, and fall
+    // back to the process directory only as a last resort.
+    const initialRoot: string = ctx?.location?.directory || process.cwd()
+    const projectRoot = () => ctx?.location?.directory || initialRoot
     const version: string = ctx?.app?.version || "unknown"
     const supported = version === SUPPORTED_VERSION
-    const rigDir = resolveRigDir(root)
 
     const log = (record: unknown) => {
       if (!process.env.RIG_OPENCODE_SESSION_LOG) return
@@ -62,7 +68,26 @@ export default {
       if (bound.has(decision.sessionID)) return
       bound.add(decision.sessionID)
 
-      const bindArgs = ["session", "bind", "--agent", "opencode", "--native-session-id", decision.sessionID, "--source", "hook"]
+      // The runtime reports a fork/child relation on the session record. A
+      // failed lookup is not a binding failure: bind the root rather than
+      // inventing a parent.
+      let sessionInfo: any = null
+      try {
+        if (typeof ctx?.session?.get === "function") {
+          sessionInfo = await ctx.session.get({ sessionID: decision.sessionID })
+        }
+      } catch {
+        sessionInfo = null
+      }
+      const parentage = parentageFromSession(sessionInfo, decision.sessionID)
+      const bindArgs = buildBindArgs({
+        sessionID: decision.sessionID,
+        parentNativeSessionId: parentage.parentNativeSessionId,
+        relation: parentage.relation,
+        source: "hook",
+      })
+      const root = projectRoot()
+      const rigDir = resolveRigDir(root)
       try {
         await new Promise<void>((resolve, reject) => {
           const child = spawn(`${root}/bin/rig`, bindArgs, {
@@ -76,7 +101,8 @@ export default {
             else reject(new Error(`bin/rig exited ${code}`))
           })
         })
-        log({ event: "bound", sessionID: decision.sessionID, version, supported })
+        log({ event: "bound", sessionID: decision.sessionID, relation: parentage.relation,
+              parent: parentage.parentNativeSessionId, version, supported })
       } catch (error) {
         // A failed bind is recorded but never retried into a loop.
         log({ event: "bind_error", sessionID: decision.sessionID, error: String(error) })

@@ -10,15 +10,20 @@
 // version from `ctx.app.version` and passes it here; unknown versions are never
 // reported as supported and are not bound.
 //
-// Proven runtime facts (tests/fixtures/opencode/session-binding-contract.py):
+// Proven runtime facts (tests/fixtures/opencode/):
 //   - The native session ID is a server-generated `ses_` slug exposed to plugin
 //     hooks (`prompt`, `context`, `title`, and `execute.before` each carry a
-//     `sessionID`), not an ambient environment variable.
-//   - `ctx.session.get({ sessionID })` omits `parentID` and fork fields, so a
-//     plugin hook cannot read fork/child parentage; lineage authority lives in
-//     the native `session_v2` store (`parent_id`, `fork_session_id`,
-//     `fork_boundary`) and is supplied to `bin/rig session bind` explicitly
-//     via `--parent-native-session-id` / `--source fork` when known.
+//     `sessionID`), not an ambient environment variable
+//     (session-binding-contract.py).
+//   - `ctx.session.get({ sessionID })` omits parentage for a ROOT session only.
+//     For a derived session it does expose it: a child carries `parentID`, and
+//     a fork carries `fork: { sessionID, boundary }`. `ctx.session.list()` also
+//     returns both fields on every visible row, and `session.created` /
+//     `session.forked` events carry `parentID` at creation time
+//     (identity-lineage-contract.py). This adapter therefore binds the native
+//     relation when the runtime reports one instead of discarding it.
+//   - A resumed ordinary session reports neither field, so its binding stays a
+//     root; nothing is inferred from a PID, title, branch, or transcript.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -49,15 +54,43 @@ export function lineageKind({ parentNativeSessionId, source }) {
 }
 
 /**
- * Build the `bin/rig session bind` arguments for a validated native session.
- * The adapter only ever knows the current session ID from a hook, so it binds a
- * root by default; fork/child/continuation parentage is supplied by callers that
- * can prove it (the native store or an explicit `--parent-native-session-id`).
+ * Read the parent relation the runtime reports for one session.
+ *
+ * Returns `{ parentNativeSessionId, relation }`, where `relation` is `child`
+ * (the runtime reported `parentID`), `fork` (the runtime reported
+ * `fork.sessionID`), or `null`. Fail-closed: a non-native parent, a missing
+ * parent, or a session naming itself yields no relation.
  */
-export function buildBindArgs({ sessionID, parentNativeSessionId = null, source = "hook" }) {
+export function parentageFromSession(info, sessionID) {
+  const own = parseSessionID(sessionID);
+  if (!own || !info || typeof info !== "object") {
+    return { parentNativeSessionId: null, relation: null };
+  }
+  const usable = (value) => {
+    const id = parseSessionID(value);
+    return id && id !== own ? id : null;
+  };
+  const child = usable(info.parentID);
+  if (child) return { parentNativeSessionId: child, relation: "child" };
+  const forkSource = info.fork && typeof info.fork === "object" ? info.fork.sessionID : null;
+  const fork = usable(forkSource);
+  if (fork) return { parentNativeSessionId: fork, relation: "fork" };
+  return { parentNativeSessionId: null, relation: null };
+}
+
+/**
+ * Build the `bin/rig session bind` arguments for a validated native session.
+ * A root binds with no parent. When the runtime reports a relation, the parent
+ * native ID and the relation kind travel with it so the record can distinguish
+ * a provider fork from a child session.
+ */
+export function buildBindArgs({ sessionID, parentNativeSessionId = null, relation = null, source = "hook" }) {
   const args = ["session", "bind", "--agent", "opencode", "--native-session-id", sessionID, "--source", source];
   if (parentNativeSessionId) {
     args.push("--parent-native-session-id", parentNativeSessionId);
+    if (relation === "fork" || relation === "child") {
+      args.push("--lineage-relation", relation);
+    }
   }
   return args;
 }

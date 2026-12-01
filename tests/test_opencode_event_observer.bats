@@ -65,6 +65,9 @@ const end = core.classify(records.durable_end, opts)
 if (!end.record || end.record.kind !== "end") throw new Error(JSON.stringify(end))
 if (end.record.signal !== "session.deleted") throw new Error(end.record.signal)
 if (end.record.durable !== true) throw new Error("end not marked durable")
+if (end.record.durableKey !== "ses_root0000000000000000000:22") {
+  throw new Error(`end durable key: ${end.record.durableKey}`)
+}
 
 const rootEvent = core.classify(records.root_created, opts)
 if (rootEvent.record !== null) throw new Error("root creation is not lineage")
@@ -73,11 +76,24 @@ const child = core.classify(records.child_created, opts)
 if (!child.record || child.record.kind !== "lineage") throw new Error(JSON.stringify(child))
 if (child.record.parentID !== "ses_root0000000000000000000") throw new Error(child.record.parentID)
 if (child.record.sessionID !== "ses_child000000000000000000") throw new Error(child.record.sessionID)
+if (child.record.durableKey !== "ses_child000000000000000000:0") throw new Error(child.record.durableKey)
 
 const running = core.classify(records.job_running, opts)
 if (!running.record || running.record.status !== "running") throw new Error(JSON.stringify(running))
+if (running.record.durableKey !== null) throw new Error("job update claimed a durable key")
 const completed = core.classify(records.job_completed, opts)
 if (!completed.record || completed.record.status !== "completed") throw new Error(JSON.stringify(completed))
+
+// The runtime emits the job payload under `data.info` with `properties: null`.
+// The tolerant reader must produce the same edge from that observed shape.
+const dataInfo = core.classify(records.job_running_data_info, opts)
+if (!dataInfo.record || dataInfo.record.kind !== "lineage") throw new Error(JSON.stringify(dataInfo))
+if (dataInfo.record.status !== "running") throw new Error(JSON.stringify(dataInfo))
+if (dataInfo.record.parentID !== "ses_root0000000000000000000") throw new Error(JSON.stringify(dataInfo))
+if (dataInfo.record.sessionID !== "ses_child000000000000000000") throw new Error(JSON.stringify(dataInfo))
+if (core.recordKey(dataInfo.record) !== core.recordKey(running.record)) {
+  throw new Error("data.info job record produced a different edge")
+}
 
 // A replayed job update merges into the same edge and keeps the latest status.
 const key = core.recordKey(running.record)
@@ -177,7 +193,7 @@ checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
 observer = checks["opencode_event_observer"]
 assert observer["state"] == "pass", observer
 assert "durable end" in observer["detail"], observer
-assert "wrap obligations and subagent control remain unavailable" in observer["detail"], observer
+assert "wrap obligations are not installed and no subagent control policy is applied" in observer["detail"], observer
 assert checks["opencode_guard_adapter"]["state"] == "pass", checks["opencode_guard_adapter"]
 PY
 }

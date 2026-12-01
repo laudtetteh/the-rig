@@ -1054,3 +1054,20 @@ assert d["ok"] is False'
   run env HOME="$home" "$CASE_DIR/bin/rig" doctor --json
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; x=c["stealth_exclusions"]; assert not x["ok"] and x["detail"].startswith("stealth: missing: CLAUDE.md, PROJECT_BRIEF.md, .claude, .rigpath"), x'
 }
+
+@test "stealth audit is not abandoned at the generic subprocess timeout" {
+  # The audit walks every Rig artifact; on a large checkout it exceeds the 10s
+  # default that quick git probes use. A 10s cap reported "audit failed to
+  # execute" for a clean audit.
+  local repo_root
+  repo_root="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  run grep -F 'stealth_run = run(stealth_command, timeout=120)' "$repo_root/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+  # A timeout must read as a timeout, and a missing interpreter must not.
+  run grep -F 'except subprocess.TimeoutExpired' "$repo_root/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+  run grep -F '"audit did not run: %s" % (RUN_ERROR or "unknown error")' "$repo_root/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+  run grep -F 'RUN_ERROR = "timed out after %ss" % timeout' "$repo_root/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+}

@@ -67,6 +67,23 @@
       }
     }
   },
+  "job_running_data_info": {
+    "note": "The shape the runtime actually emits: `properties` is null and the payload is under `data.info`.",
+    "type": "experimental.job.updated",
+    "properties": null,
+    "data": {
+      "info": {
+        "kind": "subagent",
+        "id": "ses_child000000000000000000",
+        "sessionID": "ses_root0000000000000000000",
+        "status": "running",
+        "title": "rig lineage probe",
+        "childSessionID": "ses_child000000000000000000",
+        "agent": "General",
+        "description": "rig lineage probe"
+      }
+    }
+  },
   "non_subagent_job": {
     "type": "experimental.job.updated",
     "properties": {
