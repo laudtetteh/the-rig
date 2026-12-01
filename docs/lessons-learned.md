@@ -1,6 +1,6 @@
 # Lessons learned
 
-Twenty-four documented pitfalls — from the original pilot project (#1-#13) through
+Twenty-five documented pitfalls — from the original pilot project (#1-#13) through
 The Rig's own ongoing development (#14 onward) — the failures that shaped The Rig.
 
 Every component in this system exists because something went wrong without it. These are the incidents, in the order they were discovered.
@@ -330,3 +330,38 @@ added a `bin/rig doctor` check for leftovers.
 **Watch for**: Any new shipped command or skill name, and every upstream
 release audit: refresh the reserved list and let the guard fail first. A
 rename is not finished until upgrade retires the old file.
+
+## 25. Stealth-mode `.git/info/exclude` patterns hid stray build output under `templates/`, so local test runs installed files that CI never sees
+
+**Date**: 2026-11-30
+**Area**: installer, tests, repository hygiene
+
+**Symptom**: Three unrelated tests failed only on one machine:
+`test_template_parity.bats` reported every `.opencode/` template missing from a
+`--project-agent both` install, `test_stealth_worktree.bats` case 1 refused
+`docs/INDEX.md` during rollback, and `test_command_name_collisions.bats` refused
+`.mcp.json` and `.playwright-mcp/*`. The same tests passed on a clean `main`
+worktree.
+
+**Root cause**: The stealth install writes unanchored patterns to
+`.git/info/exclude` (`.rigpath`, `.mcp.json`, `.playwright-mcp/`, `.agents/`,
+`.opencode/`, `.claude/`, `docs/INDEX.md`). A pattern without a leading slash
+matches at **every** depth, so generated artifacts that had leaked into
+`templates/project/` were invisible to `git status` and `git ls-files` while
+still being present on disk. `install.sh` copies `templates/project/` with
+`find`, so every local install and every test fixture installed those stray
+files. A stray `.rigpath` pointed each fixture at this repository's real
+`~/.rig/projects/the-rig`; stray `.agents/skills/rig-doc-*` made upgrade
+auto-detect enable feature docs; stray `.mcp.json` and `.playwright-mcp/`
+appeared as unowned rollback targets. CI never saw any of it because those
+files are not tracked.
+
+**Fix**: Archived the stray trees (`_archive/stray-template-artifacts-2026-11-30/`),
+added `test_template_parity.bats` guards that fail when `templates/` contains a
+`.rigpath` or any untracked/ignored file, and kept the real OpenCode guard
+sources tracked so the same check stays meaningful.
+
+**Watch for**: Any `git status` that looks suspiciously clean after a generated
+artifact should have appeared. Run `git ls-files --others templates` before
+trusting a local test result. Anchoring stealth excludes to the repository root
+is the durable fix and is not yet applied.

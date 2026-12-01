@@ -3,7 +3,44 @@
 **Issue:** #752
 **Runtime:** OpenCode V2.4.2, binary SHA-256 `7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649`
 **Reviewed:** 2026-11-30
-**Fixture:** `tests/fixtures/opencode/external-rig-mutation-contract.py`
+**Research fixture:** `tests/fixtures/opencode/external-rig-mutation-contract.py`
+**Shipped adapter fixture:** `tests/fixtures/opencode/guard-contract.sh`
+
+## Shipped pre-write adapter (Capability 1)
+
+The research probe below is superseded for supported routes by the shipped
+project adapter:
+
+- `templates/project/.opencode/plugins/rig-guard.ts`
+- `templates/project/.opencode/rig-guard/core.mjs`
+
+It is installed only when the project target selects OpenCode, is recorded as
+Rig-owned manifest provenance, and is reported by `bin/rig doctor` as
+`opencode_guard_adapter`. The isolated exact-version fixture proved:
+
+| Shipped-adapter case | Result |
+|---|---|
+| `write` to protected `CLAUDE.md` | `RIG_PROTECTED_PATH_DENIED`; file unchanged |
+| `write` to an allowed `src/` path | allowed; file created |
+| `edit` of protected `CLAUDE.md` | denied; original preserved |
+| `shell` writing protected `CLAUDE.md` | denied; file unchanged |
+| `shell` writing external `$RIG_DIR/processes/` | denied; file absent |
+| `write` with no target field | denied as uninspectable |
+
+Unit tests additionally cover relative aliases, `$RIG_DIR` expansion,
+symlink-ancestor escapes (including `..` through a symlink ancestor, resolved
+at the OS destination rather than the lexical parent — see
+`tests/test_opencode_guard_adapter.bats`), multi-target patches containing one
+protected target, unparseable patches, unknown versions, unknown tools, and the
+shipped `protected-paths.txt` itself. The adapter always protects its own two files and
+the `[REPO]/.rigpath` pointer, so an agent cannot repoint governance at a decoy
+directory. Shell protection is conservative string/path detection over the raw
+command, so a shell command that only reads a protected path is refused too; no
+parsed authoritative target list is claimed. FIFO/race behavior, commit policy,
+lifecycle, session, compaction, wrap, subagents, global delivery, and TUI
+execution remain gated.
+
+## Research probe
 
 The fixture runs the exact pinned binary through a disposable project, HOME, XDG roots, an external Rig directory, and a loopback mock model. It reuses the checked-in V2 project plugin probe with fail-closed source substitutions. The plugin throws from `execute.before`; all fixture targets remain unchanged. No real provider credentials are supplied.
 

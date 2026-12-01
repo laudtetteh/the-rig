@@ -155,8 +155,9 @@ PY
   grep -Fq 'opencode_project_instructions' "$command"
   grep -Fq 'opencode_skills' "$command"
   grep -Fq 'opencode_commands' "$command"
+  grep -Fq 'opencode_guard_adapter' "$command"
   grep -Fq 'OpenCode is not selected' "$command"
-  grep -Fq 'no OpenCode lifecycle or protected-path adapter' "$command"
+  grep -Fq 'project-scoped pre-write enforcement only' "$command"
 
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$gen_codex" --base-branch main \
@@ -179,8 +180,9 @@ PY
     [ -f "$rendered" ]
     grep -Fq 'OpenCode project delivery' "$rendered"
     grep -Fq 'opencode_capabilities' "$rendered"
+    grep -Fq 'opencode_guard_adapter' "$rendered"
     grep -Fq 'OpenCode is not selected' "$rendered"
-    grep -Fq 'no OpenCode lifecycle or protected-path adapter' "$rendered"
+    grep -Fq 'project-scoped pre-write enforcement only' "$rendered"
   done
 }
 

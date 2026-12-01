@@ -156,6 +156,8 @@ git_exclude_contains() {
 #              .claude/commands/, .agents/skills/, generated
 #              .opencode/skills/rig-<name>/SKILL.md (one directory only),
 #              .opencode/commands/rig-<name>.md (one file only),
+#              .opencode/plugins/rig-guard.ts and .opencode/rig-guard/ (the
+#              version-pinned pre-write enforcement adapter),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
@@ -164,7 +166,8 @@ git_exclude_contains() {
 # Special:     .claude/settings.json (always smart-merged, not manifest-tracked)
 is_rig_owned() {
   local rel="$1"
-  if is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel"; then
+  if is_generated_opencode_skill "$rel" || is_generated_opencode_command "$rel" || \
+     is_opencode_native_guard "$rel"; then
     return 0
   fi
   case "$rel" in
@@ -193,6 +196,16 @@ is_generated_opencode_skill() {
 
 is_generated_opencode_command() {
   [[ "$1" =~ ^\.opencode/commands/rig-[a-z0-9]+(-[a-z0-9]+)*\.md$ ]]
+}
+
+# The native pre-write guard is copied verbatim from templates/project and is
+# Rig-owned. Unlike the generated command/skill mirrors it has no rename or
+# retirement surface, so it is matched by exact path.
+is_opencode_native_guard() {
+  case "$1" in
+    .opencode/plugins/rig-guard.ts|.opencode/rig-guard/*) return 0 ;;
+  esac
+  return 1
 }
 
 is_structurally_user_owned() {
@@ -288,6 +301,10 @@ manifest_artifact_source() {
     echo generated-opencode
     return
   fi
+  if is_opencode_native_guard "$1"; then
+    echo opencode-native
+    return
+  fi
   case "$1" in
     .agents/skills/*) echo generated-codex ;;
     .codex/*) echo codex-native ;;
@@ -344,7 +361,7 @@ write_manifest_metadata() {
   esac
   case "$source" in
     generated-codex|codex-native) provider="codex" ;;
-    generated-opencode) provider="opencode" ;;
+    generated-opencode|opencode-native) provider="opencode" ;;
     claude-native) provider="claude" ;;
     *)
       # Global-layer CLAUDE.md and personal skills fall through to the
@@ -5161,6 +5178,8 @@ PYEOF
       .claude/hooks/*)                     [[ "$INSTALL_CLAUDE_HOOKS" == true ]] || has_agent "$PROJECT_AGENT" codex ;;
       .claude/settings*)                   [[ "$INSTALL_CLAUDE_HOOKS" == true ]]   ;;
       .codex/*)                            has_agent "$PROJECT_AGENT" codex        ;;
+      .opencode/plugins/*|\
+      .opencode/rig-guard/*)               has_agent "$PROJECT_AGENT" opencode     ;;
       .claude/commands/rig-doc-feature.md|\
       .claude/commands/rig-doc-list.md|\
       .claude/commands/rig-feature-context.md|\
@@ -5836,7 +5855,8 @@ PYEOF
         if [[ -f "$MANIFEST_FILE" ]]; then
           while IFS=' ' read -r _stealth_hash _stealth_rel; do
             if is_generated_opencode_skill "$_stealth_rel" ||
-               is_generated_opencode_command "$_stealth_rel"; then
+               is_generated_opencode_command "$_stealth_rel" ||
+               is_opencode_native_guard "$_stealth_rel"; then
               _stealth_exclude "$_stealth_rel"
             fi
           done < "$MANIFEST_FILE"
@@ -5878,7 +5898,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .opencode/plugins/rig-guard.ts, .opencode/rig-guard/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 

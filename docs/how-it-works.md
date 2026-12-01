@@ -96,7 +96,11 @@ Codex hook adapter. The installer repo runs only during install or upgrade.
 
 For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
-workflow commands.
+workflow commands, and `.opencode/plugins/rig-guard.ts` plus
+`.opencode/rig-guard/core.mjs` install a project-scoped pre-write guard for the
+pinned V2.4.2 runtime. The guard refuses `write`/`edit` calls and `shell`
+commands that reference Rig-protected paths; it is pre-write enforcement only,
+not lifecycle or session support.
 The installer leaves project `opencode.json` and `opencode.jsonc`, user plugins,
 and MCP registrations alone. The session lifecycle diagram below applies to
 the installed Claude Code and Codex adapters; OpenCode delivery does not fire

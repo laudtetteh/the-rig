@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Added OpenCode Capability 1 pre-write enforcement for the exact V2 `2.4.2` runtime. A project-scoped `rig-guard` plugin denies protected `write`, `edit`, `shell`, malformed, alias, symlink-ancestor, and multi-target patch mutations while allowing ordinary writes. Symlink-ancestor targets are resolved component-by-component at the OS destination, so `link/../<protected>` where `link` is a symlink is denied against the symlink target's real parent, not the lexical one (see `tests/test_opencode_guard_adapter.bats`). `bin/rig doctor` reports installation separately from lifecycle/session support, which remains unavailable (#752).
+
 ## [1.31.1] — 2026-11-30
 
 ### Fixed

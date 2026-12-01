@@ -8,4 +8,5 @@
 [RIG_DIR]/contextual-tips.sh
 [REPO]/.husky/
 [REPO]/CLAUDE.md
+[REPO]/.rigpath
 [REPO]/.claude/hooks/

@@ -50,6 +50,7 @@ KNOWN_OWNERS = {"rig", "user"}
 KNOWN_SOURCES = {
     "generated-codex",
     "generated-opencode",
+    "opencode-native",
     "codex-native",
     "claude-native",
     "shared-rig",

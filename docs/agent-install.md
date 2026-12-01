@@ -76,12 +76,14 @@ does not replace, rename, or remove either file.
 For an OpenCode project target, the installer checks for the pinned V2.4.2 CLI,
 keeps the transitional project brain in `CLAUDE.md`, and generates Rig commands
 and skills at exact `.opencode/commands/rig-*.md` and
-`.opencode/skills/rig-*/SKILL.md` paths. The exact V2.4.2
+`.opencode/skills/rig-*/SKILL.md` paths. It also installs the project-scoped
+pre-write guard at `.opencode/plugins/rig-guard.ts` and
+`.opencode/rig-guard/core.mjs`. The exact V2.4.2
 `opencode --standalone run` fixture loaded `CLAUDE.md` without an explicit
 `instructions` setting when no `AGENTS.md` file took precedence. The installer
 does not write `opencode.json`, `opencode.jsonc`, user plugins, or MCP settings.
 OpenCode is project-only: `--global-agent opencode` is rejected. Its native
-session, lifecycle, and provider-side mutation enforcement capabilities are
+session, lifecycle, and commit-policy capabilities are
 unavailable; `bin/rig doctor --json` reports delivery health separately from
 these limits. TUI behavior and other OpenCode versions are not verified by the
 project tier. See the [runtime contract](opencode-runtime-contract.md) and
