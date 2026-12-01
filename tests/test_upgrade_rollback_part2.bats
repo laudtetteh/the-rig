@@ -112,6 +112,43 @@ _rollback_id() {
 # teardown() and the helpers are duplicated deliberately so this file is
 # self-contained and independently runnable.
 
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_project_with_retired_legacy_hook() {
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy skip
+  [ "$status" -eq 0 ]
+  local legacy="$TEST_PROJECT/.claude/hooks/session-end.sh"
+  printf '# legacy Rig hook\n' > "$legacy"
+  printf '%s  .claude/hooks/session-end.sh\n' "$(_sha256 "$legacy")" \
+    >> "$TEST_PROJECT/.rig/memory/.rig-manifest"
+
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ ! -e "$legacy" ]
+}
+
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_latest_report() {
+  ls "$TEST_PROJECT/.rig/upgrade-reports/"[0-9]*.json | tail -1
+}
+
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_project_with_created_file() {
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy merge
+  [ "$status" -eq 0 ]
+  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+}
+
+
 @test "rollback: --dry-run and --confirm together is a usage error, not a silent apply" {
   _upgraded_project
   local version_before
@@ -194,16 +231,6 @@ print('ok')
 # undoing a created file means unlinking it. Adding artifacts is most of what a
 # version bump does, so this is the common case, not an edge one.
 
-_project_with_created_file() {
-  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
-    --project-name "TestProject" --tracking repo --strategy merge
-  [ "$status" -eq 0 ]
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
-  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
-    --project-name "TestProject" --tracking repo --strategy upgrade
-  [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
-}
 
 @test "rollback: deletes a file the upgrade created" {
   _project_with_created_file

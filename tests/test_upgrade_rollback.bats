@@ -116,6 +116,43 @@ _rollback_id() {
 # teardown() and the helpers are duplicated deliberately so this file is
 # self-contained and independently runnable.
 
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_project_with_retired_legacy_hook() {
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy skip
+  [ "$status" -eq 0 ]
+  local legacy="$TEST_PROJECT/.claude/hooks/session-end.sh"
+  printf '# legacy Rig hook\n' > "$legacy"
+  printf '%s  .claude/hooks/session-end.sh\n' "$(_sha256 "$legacy")" \
+    >> "$TEST_PROJECT/.rig/memory/.rig-manifest"
+
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ ! -e "$legacy" ]
+}
+
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_latest_report() {
+  ls "$TEST_PROJECT/.rig/upgrade-reports/"[0-9]*.json | tail -1
+}
+
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_project_with_created_file() {
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy merge
+  [ "$status" -eq 0 ]
+  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+}
+
+
 @test "rollback: is listed in the dispatcher usage" {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy upgrade
@@ -325,20 +362,6 @@ print('ok')
 # retires. Without a recorded `deleted` operation the removal would sit outside
 # the rollback contract entirely: the backup exists, but nothing would ever
 # restore it.
-_project_with_retired_legacy_hook() {
-  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
-    --project-name "TestProject" --tracking repo --strategy skip
-  [ "$status" -eq 0 ]
-  local legacy="$TEST_PROJECT/.claude/hooks/session-end.sh"
-  printf '# legacy Rig hook\n' > "$legacy"
-  printf '%s  .claude/hooks/session-end.sh\n' "$(_sha256 "$legacy")" \
-    >> "$TEST_PROJECT/.rig/memory/.rig-manifest"
-
-  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
-    --project-name "TestProject" --tracking repo --strategy upgrade
-  [ "$status" -eq 0 ]
-  [ ! -e "$legacy" ]
-}
 
 @test "rollback: a retired legacy hook is recorded as a deleted change" {
   _project_with_retired_legacy_hook
@@ -422,9 +445,6 @@ print('ok')
 # rollback performs must be anchored to THIS installation's own roots — which
 # are computed from the running install, never read from the document.
 
-_latest_report() {
-  ls "$TEST_PROJECT/.rig/upgrade-reports/"[0-9]*.json | tail -1
-}
 
 @test "rollback: refuses a report written for another project target" {
   _upgraded_project

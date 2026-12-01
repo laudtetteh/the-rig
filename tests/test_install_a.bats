@@ -119,6 +119,68 @@ _sha256() {
 # setup_file(), teardown() and the helpers are duplicated deliberately
 # so this file is self-contained and independently runnable.
 
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+matrix_upgrade_case() {
+  local tracking="$1" agent="$2" project rig_dir state_file settings_file
+  project="$TEMP_DIR/matrix-${tracking}-${agent}"
+  mkdir -p "$project"
+  git -C "$project" init -q
+  git -C "$project" config user.email "test@test.com"
+  git -C "$project" config user.name "Test"
+  rig_dir="$TEMP_DIR/rig-${tracking}-${agent}"
+  local args=(--project-only --target "$project" --project-name MatrixProject
+    --strategy upgrade --project-agent "$agent" --tracking "$tracking")
+  if [[ "$tracking" == external || "$tracking" == stealth ]]; then
+    args+=(--rig-dir "$rig_dir")
+  fi
+
+  bash "$INSTALLER" "${args[@]}" >/dev/null 2>&1
+  printf '\n# preserved matrix customization\n' >> "$project/CLAUDE.md"
+  if [[ "$tracking" == external || "$tracking" == stealth ]]; then
+    state_file="$rig_dir/install-targets.json"
+  else
+    state_file="$project/.rig/install-targets.json"
+  fi
+  [ -f "$state_file" ]
+  printf '0.1.0\n' > "$(dirname "$state_file")/VERSION"
+
+  bash "$INSTALLER" "${args[@]}" >/dev/null 2>&1
+  grep -q 'preserved matrix customization' "$project/CLAUDE.md"
+  if [[ "$agent" == claude || "$agent" == both ]]; then
+    settings_file="$project/.claude/settings.json"
+  else
+    settings_file="$project/.codex/hooks.json"
+  fi
+  [ -f "$settings_file" ]
+}
+
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_ship_create_commit_sentinel() {
+  # Mirrors Step 7 sentinel creation in /rig-ship.
+  # Creates .rig-commit-ok in $rig_dir/memory/.
+  local rig_dir="$1"
+  touch "$rig_dir/memory/.rig-commit-ok"
+}
+
+# Issue #771: defined mid-file originally; lifted into the shared
+# header so both split halves can call it.
+_worktree_redirect_path() {
+  # Mirrors the worktree redirect logic in pre-tool.sh.
+  # Prints the redirected path, or nothing if not a worktree path.
+  local path="$1"
+  echo "$path" | python3 -c "
+import re, sys
+path = sys.stdin.read().strip()
+m = re.match(r'^(.*)/\.claude/worktrees/[^/]+(/.*|$)', path)
+if not m:
+    sys.exit(0)
+print(m.group(1) + (m.group(2) if m.group(2) else '/'))
+" 2>/dev/null || true
+}
+
+
 @test "overwrite strategy: creates files on fresh install" {
   run_installer --strategy overwrite
   [ "$status" -eq 0 ]
