@@ -541,7 +541,9 @@ the OpenCode adaptation. Ask them in this order.
 6. **Wording to doctor.** A capability described as unavailable next to a
    passing install check is a contradiction a user will find immediately.
 7. **Independence.** No adapter may import another adapter's tree; the doctor
-   reports them as independent, so the code must be.
+   reports each capability as a separate check, which is not the same as verifying
+   that the code is independent — the broken import stayed green for exactly that
+   reason.
 8. **Upgrade path.** A new shipped file, a renamed flag, or a changed manifest
    entry needs a prior-release upgrade check, not just a fresh install.
 

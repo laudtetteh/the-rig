@@ -8,7 +8,7 @@ The audit covered every tracked Markdown file under `templates/`, including proj
 
 Use `$RIG_DIR/...` for Rig-managed state, resolved from `<repo>/.rigpath` and falling back to `<repo>/.rig`. Use `<repo>/...` for repository files. Native `@./...` imports are relative to `<repo>/CLAUDE.md`.
 
-## Reference decisions (187 prose references)
+## Reference decisions (186 prose references)
 
 | Baseline source location | Original path | Decision |
 |---|---|---|

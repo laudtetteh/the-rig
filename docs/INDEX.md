@@ -14,7 +14,7 @@ One-liner per file. Keep this current when a doc is added, removed, or substanti
 | [`troubleshooting.md`](troubleshooting.md) | Symptoms, causes, and fixes for common issues |
 | [`agent-install.md`](agent-install.md) | Non-interactive and scripted installation patterns |
 | [`provider-neutral-project-brain.md`](provider-neutral-project-brain.md) | Spike for moving provider-neutral project context away from a Claude-named canonical file |
-| [`provider-adaptation-runbook.md`](provider-adaptation-runbook.md) | How The Rig was adapted to a new provider: runtime surface map, probing playbook, installer/doctor checklists, gotcha catalogue, and a porting checklist for the plug-and-play project |
+| [`provider-adaptation-runbook.md`](provider-adaptation-runbook.md) | How The Rig was adapted to a new provider: runtime surface map, probing playbook, installer/doctor checklists, gotcha catalogue, a porting checklist for the plug-and-play project, and a reviewer's checklist for provider work |
 | [`opencode-runtime-contract.md`](opencode-runtime-contract.md) | What the pinned OpenCode V2 `2.4.2` runtime actually does: process, config, plugin API, identity, events, permissions — version by version |
 | [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md) | Authoritative per-capability OpenCode status: what is delivered, what is gated, and the evidence for each |
 | [`opencode-mutation-contract.md`](opencode-mutation-contract.md) | Pre-write guard decision table, protected-path rules, and the documented limits of shell detection |

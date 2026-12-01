@@ -18,6 +18,9 @@ MARKERS = ("<<<<<<< ", ">>>>>>> ", "||||||| ")
 
 
 def main() -> int:
+    if len(sys.argv) > 2:
+        print("usage: check-conflict-markers.py [repo-root]", file=sys.stderr)
+        return 2
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     try:
         files = subprocess.run(

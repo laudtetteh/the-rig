@@ -339,36 +339,63 @@ PY
   [ -z "$output" ]
 }
 
-@test "no doc repeats a level-two heading" {
-  # Merge resolutions kept both sides, which duplicated whole sections.
+@test "no doc repeats a section heading or a singleton metadata block" {
+  # Merge resolutions kept both sides: whole sections duplicated, and so did
+  # the "**Status:**" / "**Decision:**" / "**Reviewed:**" paragraphs that open
+  # a document. The heading rule is scoped to docs/ and fence-aware, because a
+  # fenced example may legitimately repeat a heading.
   python3 - "$REPO_ROOT" <<'PYEOF'
 import pathlib, sys
 from collections import Counter
+
 root = pathlib.Path(sys.argv[1])
+singletons = ("**Status:**", "**Reviewed:**", "**Decision:**")
 bad = []
 for path in sorted((root / "docs").glob("*.md")):
-    heads = [l[3:].strip() for l in path.read_text(errors="replace").splitlines() if l.startswith("## ")]
-    dupes = {h: c for h, c in Counter(heads).items() if c > 1}
+    in_fence = False
+    heads, metas = [], []
+    for line in path.read_text(errors="replace").splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("## "):
+            heads.append(line[3:].strip())
+        for label in singletons:
+            if line.startswith(label):
+                metas.append(label)
+    dupes = {k: c for k, c in Counter(heads).items() if c > 1}
     if dupes:
-        bad.append(f"{path.name}: {dupes}")
+        bad.append(f"{path.name}: duplicate headings {dupes}")
+    repeated = {k: c for k, c in Counter(metas).items() if c > 1}
+    if repeated:
+        bad.append(f"{path.name}: repeated metadata blocks {repeated}")
 if bad:
-    raise SystemExit("duplicate level-two headings:\n" + "\n".join(bad))
+    raise SystemExit("duplicated document structure:\n" + "\n".join(bad))
 PYEOF
 }
 
 @test "no doc repeats an identical table row" {
   # The same merge failure duplicates rows instead of sections. Only fully
   # identical rows are flagged: the same first cell may legitimately appear in
-  # different rows of an audit table.
+  # different rows of an audit table. Fenced examples are skipped.
   python3 - "$REPO_ROOT" <<'PYEOF'
 import pathlib, sys
 from collections import Counter
+
 root = pathlib.Path(sys.argv[1])
 bad = []
 for path in sorted((root / "docs").glob("*.md")):
-    lines = path.read_text(errors="replace").splitlines()
+    in_fence = False
     table = []
-    for line in lines + [""]:
+    for line in path.read_text(errors="replace").splitlines() + [""]:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            table = []
+            continue
+        if in_fence:
+            continue
         if line.startswith("|"):
             table.append(line.strip())
             continue
