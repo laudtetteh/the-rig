@@ -61,9 +61,28 @@ for shard in doc["include"]:
 # it did when the upgrade suites were measured properly — and then fails for
 # a reason that has nothing to do with the planner's behaviour.
 weights = json.load(open(os.path.join(sys.argv[1], "tests/.ci-shard-weights.json")))
-weights.pop("_default", None)
+# Keys beginning with "_" are metadata (_default, _method), not weights. The
+# planner skips them; this inline reader must too or the sort below compares
+# a float against a string.
+weights = {path: value for path, value in weights.items() if not path.startswith("_")}
 heavy = [path for path, _ in sorted(weights.items(), key=lambda kv: -kv[1])[:4]]
 assert all(path in owner for path in heavy), [p for p in heavy if p not in owner]
 assert len({owner[path] for path in heavy}) == len(heavy), {p: owner[p] for p in heavy}
+PYEOF
+}
+
+@test "weighted CI shard plan keeps every shard under the 15-minute target" {
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  [ "$status" -eq 0 ]
+
+  JSON_OUTPUT="$output" python3 - <<'PYEOF'
+import json
+import os
+
+target_seconds = 15 * 60
+doc = json.loads(os.environ["JSON_OUTPUT"])
+over = [(shard["shard"], shard["weight"]) for shard in doc["include"] if shard["weight"] > target_seconds]
+if over:
+    raise SystemExit(f"shards over the {target_seconds}s wall-clock target: {over}")
 PYEOF
 }

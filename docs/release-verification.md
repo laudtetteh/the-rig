@@ -46,7 +46,9 @@ The required checks are:
    file was claimed by some shard. Sharding's own failure mode is a file
    silently belonging to no shard and therefore never running.
 4. `macOS bash 3.2 portability subset` — checks the selected installer, command,
-   hook and CLI paths on macOS's stock Bash.
+   hook and CLI paths on macOS's stock Bash. Runs as two parallel matrix groups
+   (`install`, `hooks`) so the subset does not become the workflow's critical
+   path; every file in the subset belongs to exactly one group.
 5. `shell and static checks` — Bash syntax, Python compilation, ShellCheck, and
    whitespace/error checks.
 6. `security and recovery gates` — focused path, symlink, permission,
@@ -76,7 +78,7 @@ fixture per class, not an unbounded matrix:
 | Historical base, legacy flat manifest, no provenance | `tests/test_upgrade_historical_base.bats` |
 | Convergence and true-conflict refusal | `tests/test_convergence_engine.bats` |
 | Durable report schema and redaction | `tests/test_upgrade_reports.bats` |
-| Completed-upgrade rollback and its refusals | `tests/test_upgrade_rollback.bats` |
+| Completed-upgrade rollback and its refusals | `tests/test_upgrade_rollback.bats`, `tests/test_upgrade_rollback_part2.bats` |
 | Agent contract: zero-write plan, exit 3, stealth idempotence | `tests/test_upgrade_agent_contract.bats` |
 | Stealth/external manifest layouts, wrong-type and symlink refusal | `tests/test_stale_manifest_layouts.bats` |
 | Mutation scope confinement during upgrade prepare | `tests/test_upgrade_prepare_mutation_scope.bats` |

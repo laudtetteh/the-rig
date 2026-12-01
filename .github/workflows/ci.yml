@@ -111,9 +111,35 @@ jobs:
     # is left out of the subset only when it fails because of one of them,
     # and is listed here with that issue number:
     #   (none currently excluded)
-    name: macOS bash 3.2 portability subset
+    #
+    # Issue #771 splits the subset across two parallel jobs: run serially it
+    # measured ~16 minutes on macOS while the Ubuntu shards came in under 10,
+    # so it became the workflow's critical path once the shard weights were
+    # fixed. macOS runners are free on public repositories, so the extra job
+    # costs wall clock, not money. The smoke install stays on one group only.
+    name: macOS bash 3.2 portability subset (${{ matrix.group }})
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: hooks
+            files: >-
+              tests/test_hook_lifecycle.bats
+              tests/test_upgrade_recovery.bats
+              tests/test_commit_attribution.bats
+              tests/test_contextual_tips.bats
+          - group: install
+            files: >-
+              tests/test_install_concurrency.bats
+              tests/test_install_idempotence.bats
+              tests/test_base_branch_manifest_freshness.bats
+              tests/test_commit_policy_runtime.bats
+              tests/test_codex_config_merge.bats
+              tests/test_provider_reminders.bats
+              tests/test_precommit_skip_list.bats
+              tests/test_security_recovery_gates.bats
 
     steps:
       - name: Checkout
@@ -153,6 +179,7 @@ jobs:
           git config --global user.email "ci-tests@example.invalid"
 
       - name: Smoke install, upgrade and git hooks with /bin/bash
+        if: matrix.group == 'install'
         run: |
           set -o pipefail
           smoke="$RUNNER_TEMP/macos-smoke"
@@ -194,20 +221,9 @@ jobs:
             "$rig_dir/memory/PROGRESS.md"
 
       - name: Run macOS portability subset
-        run: |
-          bats \
-            tests/test_install_idempotence.bats \
-            tests/test_base_branch_manifest_freshness.bats \
-            tests/test_codex_config_merge.bats \
-            tests/test_upgrade_recovery.bats \
-            tests/test_security_recovery_gates.bats \
-            tests/test_hook_lifecycle.bats \
-            tests/test_commit_policy_runtime.bats \
-            tests/test_commit_attribution.bats \
-            tests/test_precommit_skip_list.bats \
-            tests/test_provider_reminders.bats \
-            tests/test_contextual_tips.bats \
-            tests/test_install_concurrency.bats
+        env:
+          SUBSET_FILES: ${{ matrix.files }}
+        run: bats $SUBSET_FILES
 
   static:
     name: shell and static checks
