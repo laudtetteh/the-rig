@@ -22,6 +22,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Rebalanced the CI shard plan against measured wall clock instead of estimates, and split `test_install_a.bats` and `test_upgrade_rollback.bats` — the two files that could not share a shard with anything. The heaviest shard's planned weight drops from a measured 24-minute wall clock to about 9.8 minutes of median test time, before checkout and per-file setup, without changing shard count or test coverage (#771). `tests/measure-ci-timings.py` reproduces the measurement from GitHub Actions TAP timestamps, and a planner test now fails if any shard exceeds the 15-minute target.
 
+### Fixed
+
+- Anchored stealth `.git/info/exclude` entries to the repository root and migrated legacy unanchored lines. An unanchored `.claude/` hides a directory of that name at any depth, which silently hid shipped template sources (#779).
+- Removed merge conflict markers committed to `CHANGELOG.md`, `docs/customizing.md`, and the shipped `rig-audit` command template, and dropped duplicate changelog entries. A guard now fails when any tracked file contains a conflict marker (#786).
+
 ## [1.31.1] — 2026-11-30
 
 ### Fixed
