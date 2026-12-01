@@ -1,6 +1,6 @@
 # Lessons learned
 
-Twenty-five documented pitfalls — from the original pilot project (#1-#13) through
+Twenty-seven documented pitfalls — from the original pilot project (#1-#13) through
 The Rig's own ongoing development (#14 onward) — the failures that shaped The Rig.
 
 Every component in this system exists because something went wrong without it. These are the incidents, in the order they were discovered.
@@ -365,3 +365,25 @@ sources tracked so the same check stays meaningful.
 artifact should have appeared. Run `git ls-files --others templates` before
 trusting a local test result. Anchoring stealth excludes to the repository root
 is the durable fix and is not yet applied.
+
+---
+
+## 26. Merge resolutions re-added conflict markers to the main branch, and no test could see them
+
+**Date**: 2026-12-01
+**Area**: docs, CI, merge hygiene
+
+Resolving eight concurrent branches against shared files — the changelog, the customizing doctor table, and the shipped audit command template — left closing conflict-marker lines in the committed tree, and the changelog repeated one capability entry three times. The docs-drift checks read prose and no test parsed the changelog, so a conflict marker was valid text to every existing check.
+
+**Fix:** removed the markers and duplicates, and added a test that fails when any tracked file contains an opening or closing conflict marker, or a diff3 base marker. Verified non-vacuous by running it against the pre-fix commit, where it fails. Lesson: a guard that checks only one direction (index to tracked) cannot see the defect it was written for; add the reverse assertion too.
+
+---
+
+## 27. "Not exposed" was generalised from a root-session probe
+
+**Date**: 2026-12-01
+**Area**: provider adaptation, evidence discipline
+
+An early probe asked the session lookup about a root session, saw no parent field, and that became "the plugin API exposes no parentage — a permanent runtime limit" in the matrix, the runbook, and two reports. A later probe asked the same question of a fork and of an API-created child: both expose parentage, as do the session list rows and the creation and fork payloads.
+
+**Fix:** derived sessions now bind with a parent link, and the stale claims were removed. Lesson: probe a negative per variant, not once on the most convenient instance. "The runtime does not expose X" needs the same sample discipline as a positive claim.

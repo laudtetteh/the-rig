@@ -514,3 +514,15 @@ fresh install, upgrade from the previous release, generated Claude/Codex
 guidance, and the relevant remote, label, or provider-directory edge cases.
 This entry records the design; it does not claim that those settings are
 implemented yet.
+
+---
+
+## 24. Provider support is capability-gated per surface, not per provider
+
+**Date**: 2026-12-01
+
+**Decision:** Treat each provider surface as an independent capability with its own adapter, doctor check, fixture, and documentation row. A provider is never described as "supported" or "at parity"; each surface is described as proven for an exact version, or explicitly gated with the evidence that it is unavailable.
+
+**Rationale:** OpenCode `2.4.2` accepts generated commands and skills, enforces pre-write denial, exposes native session identity (including parentage for derived sessions), and emits lifecycle events — but it has no durable shutdown signal and no Rig-owned global destination. A single "OpenCode support: yes/no" answer would have been wrong in both directions: it would have hidden four working capabilities and implied two the runtime forbids. The four surfaces (delivery, enforcement, identity, observation) also fail independently, so one broken adapter should not invalidate the others.
+
+**Consequences:** Every capability needs a pinned fixture before it is claimed, and every unproven surface must appear in doctor, the parity matrix, and user docs. "Not exposed by this version" is a valid, closable outcome and must be recorded rather than left as pending work. Claims are version-scoped: V1 and V2 are separate contracts, and no result transfers between them. The method is in `docs/provider-adaptation-runbook.md`; the current status is `docs/opencode-parity-acceptance-matrix.md`.
