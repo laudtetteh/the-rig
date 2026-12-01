@@ -126,6 +126,18 @@ export default {
 - `experimental.job.updated` only appears when a subagent actually runs; a run
   that never spawns one will not show it, which is not evidence that it doesn't
   exist.
+- **Subagent control exists at the plugin level.** `ctx.session.wait`,
+  `ctx.session.prompt`, and `ctx.session.interrupt` operate on a child ID
+  observed from `session.created`. Wait resolves when the child goes idle and
+  returns `undefined`; an `AbortSignal.timeout` bounds it; `prompt` is accepted
+  with `delivery: "steer"` and joins the running child job; `interrupt` returns
+  `{interrupted: true}` and the job becomes `cancelled`. There is no `ctx.job`.
+  Observation was not the limit — a control *policy* simply was never written.
+- **The event stream is live-only.** Two processes attached to the same runtime
+  receive the same durable `aggregateID:seq` set with no duplicates, but there
+  is no history replay: a late subscriber gets only events after it connects,
+  `Last-Event-ID` is ignored, and `/api/event-watches` is not mounted in serve
+  mode. Durable keys are for consumer-side de-duplication, not resume.
 - Compaction: `session.compaction.started` / `.delta` / `.failed` / `.ended`.
   **`ended` carries `text`, not `summary`.** `failed` leaves a durable message
   record with `status: "failed"`.
@@ -379,11 +391,11 @@ command-preprocessor bypass.
 |---|---|
 | Fork/child parentage | The plugin API exposes no parentage; only root binding is honest |
 | Wrap obligations | Depend on a proven end and a defined obligation; end is proven, obligations are not |
-| Subagent control | Only observation is proven; steering/waiting is untested |
+| Subagent control | The plugin API can wait, steer, and cancel a child session; no Rig control policy is installed |
 | `ask` prompts, external paths, permission reload | Not probed |
 | Global installation | No global fixture; installer rejects it |
 | TUI behaviour | Only the standalone CLI was probed |
-| Cross-process replay, ordering | Not probed |
+| Cross-process replay, ordering | Live fan-out is duplicate-free and ordered; no history replay or cursor resume in 2.4.2 |
 
 When writing release notes, name these explicitly. The failure mode to avoid is
 a capability matrix that says "delivered" in one row and "gated" in the next

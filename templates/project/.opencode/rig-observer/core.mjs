@@ -21,6 +21,15 @@
 //
 // Version contract: OpenCode 2.4.2 only. Unknown versions and malformed
 // events produce no record and never throw into the runtime.
+//
+// Replay boundary (probed under #785): the event stream is a live fan-out.
+// Two independent observer processes attached to the same runtime received the
+// same durable `aggregateID:seq` set with no duplicates, but the runtime keeps
+// no history: a subscriber that connects late receives only events emitted
+// after it connects, `Last-Event-ID` is ignored, and `/api/event-watches` is
+// not mounted. Each record therefore carries `durableKey` when the runtime
+// supplied one, so a sink shared by more than one observer can de-duplicate
+// without guessing.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -48,6 +57,20 @@ export function resolveRigDir(root, readFile = readFileSync) {
 
 
 const SES = /^ses_[A-Za-z0-9_-]+$/;
+
+/**
+ * The runtime's replay identity for one durable event. `session.created` and
+ * `session.deleted` carry `durable: {aggregateID, seq, version}`; job updates
+ * do not. The key is stable across consumers and processes, so a shared sink
+ * can de-duplicate records that more than one observer appended.
+ */
+export function durableKeyOf(event) {
+  const durable = event && typeof event === "object" ? event.durable : null;
+  if (!durable || typeof durable !== "object") return null;
+  if (typeof durable.aggregateID !== "string" || !durable.aggregateID) return null;
+  if (typeof durable.seq !== "number") return null;
+  return `${durable.aggregateID}:${durable.seq}`;
+}
 
 export function isNativeSessionID(value) {
   return typeof value === "string" && SES.test(value) && value.length >= 8 && value.length <= 256;
@@ -92,6 +115,7 @@ export function classify(event, { version, supported } = {}) {
   }
   const fields = eventFields(event);
   if (!fields.type) return { record: null, reason: "malformed" };
+  const durableKey = durableKeyOf(event);
 
   if (fields.type === "session.deleted") {
     if (!isNativeSessionID(fields.sessionID)) return { record: null, reason: "malformed" };
@@ -101,6 +125,7 @@ export function classify(event, { version, supported } = {}) {
         signal: "session.deleted",
         sessionID: fields.sessionID,
         durable: true,
+        durableKey,
       },
       reason: null,
     };
@@ -122,6 +147,7 @@ export function classify(event, { version, supported } = {}) {
         agent: fields.agent,
         description: fields.description,
         status: null,
+        durableKey,
       },
       reason: null,
     };
@@ -145,6 +171,7 @@ export function classify(event, { version, supported } = {}) {
         agent: fields.agent,
         description: fields.description,
         status: fields.status,
+        durableKey,
       },
       reason: null,
     };

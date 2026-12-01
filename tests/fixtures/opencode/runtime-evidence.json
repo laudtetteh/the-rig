@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-11-30",
+  "reviewed_on": "2026-12-01",
   "platform": "Darwin 24.4.0 x86_64",
   "candidates": [
     {
@@ -53,7 +53,13 @@
         "Throwing from execute.before prevented those exact tool calls and left fixture targets unchanged; the shell event exposed raw command text but no parsed target list was established.",
         "A patch-like tool was not offered in one malformed-write request; this does not establish runtime-wide patch availability.",
         "The server API created native ses_ session IDs; GET round-tripped root/child identities and child parentID; fork returned a distinct ID with source sessionID and a through-message boundary.",
-        "A live session.created event carried the created session ID and durable aggregate sequence 0; absence from active sessions did not establish a durable end."
+        "A live session.created event carried the created session ID and durable aggregate sequence 0; absence from active sessions did not establish a durable end.",
+        "A plugin that observed a real subagent's child session (session.created with parentID) called ctx.session.wait({sessionID}) and it resolved 4094 ms into a 4 s child run, after the child's session.execution.succeeded and job completed, returning undefined.",
+        "The same plugin bounded the wait with AbortSignal.timeout(1200); it rejected after 1202 ms while the child was still running.",
+        "ctx.session.prompt({sessionID, text}) on the running child returned a user message with delivery: \"steer\"; the child's next model request contained the steer text and the job emitted one running->completed pair.",
+        "ctx.session.interrupt({sessionID}) returned {interrupted: true}; the job became cancelled, the child step finished error/aborted, the child outcome was interrupted, and the parent received a cancelled background result.",
+        "Two independent OS-process observers on /api/event, attached before any durable event, received the same durable aggregateID:seq sequence (53 keys in the recorded run) in per-aggregate order with no duplicates, including session.deleted.",
+        "A late /api/event subscriber received only events emitted after it connected; Last-Event-ID with the raw evt_ id or the durable key replayed nothing; /api/event-watches returned 404 in serve mode."
       ],
       "fixture_results": {
         "project_config_source_discovery": "verified_for_exact_v2_4_2_api_queries",
@@ -72,7 +78,10 @@
         "complete_mutation_target_interception": "inconclusive",
         "native_session_create_child_and_fork": "verified_for_api_identity_fields",
         "successful_provider_continuation": "inconclusive",
-        "durable_end_and_lifecycle_ordering": "inconclusive"
+        "durable_end_and_lifecycle_ordering": "inconclusive",
+        "subagent_wait_steer_interrupt": "verified_for_exact_v2_4_2_plugin_calls",
+        "cross_process_event_fanout": "verified_duplicate_free_and_ordered_live_only",
+        "history_replay_and_cursor_resume": "unavailable_no_history_last_event_id_ignored"
       },
       "inconclusive": [
         "TUI/global instruction loading and precedence, live instruction updates, and deduplication after compaction or revert remain untested",
@@ -80,8 +89,8 @@
         "permission enforcement and shell-block safety",
         "MCP non-interference",
         "complete target extraction for shell commands and any patch-like tool pathway",
-        "successful provider-backed continuation and actual subagent execution",
-        "durable end versus idle/background-service state, event replay/order/retry, and compaction"
+        "successful provider-backed continuation and TUI subagent execution; control of a child not observed through lineage",
+        "durable end in TUI and background-shutdown modes, late-subscriber history replay (unavailable in serve mode), and compaction retry ordering"
       ]
     }
   ],
@@ -91,7 +100,9 @@
     "instruction_contract": "tests/test_opencode_instruction_contract.bats",
     "invocation": "tests/fixtures/opencode/invocation-contract.sh",
     "plugin": "tests/fixtures/opencode/plugin-contract.sh",
-    "session": "tests/fixtures/opencode/session-contract.sh"
+    "session": "tests/fixtures/opencode/session-contract.sh",
+    "subagent_control": "tests/fixtures/opencode/subagent-control-contract.py",
+    "event_replay": "tests/fixtures/opencode/event-replay-contract.py"
   },
   "decision": "Neither candidate has first-class support approval. Delivery and lifecycle capabilities remain gated until the inconclusive rows are tested or explicitly excluded from the supported contract."
 }
