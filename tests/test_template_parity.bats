@@ -121,3 +121,26 @@ PYEOF
   run grep -F '[How it works](docs/how-it-works.md)' "$REPO_ROOT/README.md"
   [ "$status" -ne 0 ]
 }
+
+@test "every tracked doc under docs/ is listed in the docs index" {
+  # The original defect was a tracked, unindexed doc that no test could see:
+  # the existing check only proves index -> tracked, not tracked -> index.
+  python3 - "$REPO_ROOT" <<'PYEOF'
+import pathlib
+import subprocess
+import sys
+
+repo = pathlib.Path(sys.argv[1])
+tracked = subprocess.run(
+    ["git", "-C", str(repo), "ls-files", "docs"], capture_output=True, text=True, check=True
+).stdout.split()
+index = (repo / "docs/INDEX.md").read_text()
+missing = [
+    path for path in tracked
+    if path.count("/") == 1 and path != "docs/INDEX.md"
+    and f"({path.split('/', 1)[1]})" not in index
+]
+if missing:
+    raise SystemExit("tracked docs missing from docs/INDEX.md: " + ", ".join(missing))
+PYEOF
+}
