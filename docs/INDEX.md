@@ -14,6 +14,7 @@ One-liner per file. Keep this current when a doc is added, removed, or substanti
 | [`troubleshooting.md`](troubleshooting.md) | Symptoms, causes, and fixes for common issues |
 | [`agent-install.md`](agent-install.md) | Non-interactive and scripted installation patterns |
 | [`provider-neutral-project-brain.md`](provider-neutral-project-brain.md) | Spike for moving provider-neutral project context away from a Claude-named canonical file |
+| [`provider-adaptation-runbook.md`](provider-adaptation-runbook.md) | How The Rig was adapted to a new provider: runtime surface map, probing playbook, installer/doctor checklists, gotcha catalogue, and a porting checklist for the plug-and-play project |
 | `features/README.md` (optional) | Local feature documentation index, present when feature docs are installed |
 | [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging a release |
 | [`rig-gaps-triage-2026-11-07.md`](rig-gaps-triage-2026-11-07.md) | Preliminary cross-project Rig gap inventory and source references |
