@@ -332,8 +332,80 @@ PY
 
 @test "tracked files contain no merge conflict markers" {
   # A merge resolution that keeps ">>>>>>> <ref>" leaves a marker in the tree.
-  # Nothing caught it: the docs checks read prose, and no test parses CHANGELOG.
-  run git -C "$REPO_ROOT" grep -nE '^(<<<<<<< |>>>>>>> |\|\|\|\|\|\|\| )' -- .
-  [ "$status" -eq 1 ]
+  # Nothing caught it: the docs checks read prose, and no test parses the
+  # changelog. The same script is runnable before a commit.
+  run python3 "$REPO_ROOT/installer/check-conflict-markers.py" "$REPO_ROOT"
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "no doc repeats a section heading or a singleton metadata block" {
+  # Merge resolutions kept both sides: whole sections duplicated, and so did
+  # the "**Status:**" / "**Decision:**" / "**Reviewed:**" paragraphs that open
+  # a document. The heading rule is scoped to docs/ and fence-aware, because a
+  # fenced example may legitimately repeat a heading.
+  python3 - "$REPO_ROOT" <<'PYEOF'
+import pathlib, sys
+from collections import Counter
+
+root = pathlib.Path(sys.argv[1])
+singletons = ("**Status:**", "**Reviewed:**", "**Decision:**")
+bad = []
+for path in sorted((root / "docs").glob("*.md")):
+    in_fence = False
+    heads, metas = [], []
+    for line in path.read_text(errors="replace").splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("## "):
+            heads.append(line[3:].strip())
+        for label in singletons:
+            if line.startswith(label):
+                metas.append(label)
+    dupes = {k: c for k, c in Counter(heads).items() if c > 1}
+    if dupes:
+        bad.append(f"{path.name}: duplicate headings {dupes}")
+    repeated = {k: c for k, c in Counter(metas).items() if c > 1}
+    if repeated:
+        bad.append(f"{path.name}: repeated metadata blocks {repeated}")
+if bad:
+    raise SystemExit("duplicated document structure:\n" + "\n".join(bad))
+PYEOF
+}
+
+@test "no doc repeats an identical table row" {
+  # The same merge failure duplicates rows instead of sections. Only fully
+  # identical rows are flagged: the same first cell may legitimately appear in
+  # different rows of an audit table. Fenced examples are skipped.
+  python3 - "$REPO_ROOT" <<'PYEOF'
+import pathlib, sys
+from collections import Counter
+
+root = pathlib.Path(sys.argv[1])
+bad = []
+for path in sorted((root / "docs").glob("*.md")):
+    in_fence = False
+    table = []
+    for line in path.read_text(errors="replace").splitlines() + [""]:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            table = []
+            continue
+        if in_fence:
+            continue
+        if line.startswith("|"):
+            table.append(line.strip())
+            continue
+        if table:
+            dupes = {r: c for r, c in Counter(table).items()
+                     if c > 1 and not set(r) <= set("|-: ")}
+            if dupes:
+                bad.append(f"{path.name}: {len(dupes)} duplicated row(s)")
+            table = []
+if bad:
+    raise SystemExit("identical table rows repeated:\n" + "\n".join(bad))
+PYEOF
 }

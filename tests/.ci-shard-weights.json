@@ -129,5 +129,6 @@
   "tests/test_opencode_event_replay.bats": 0.9,
   "tests/test_opencode_identity_end.bats": 51.7,
   "tests/test_opencode_delivery_breadth.bats": 0.8,
-  "tests/test_install_bytecode_hygiene.bats": 20.0
+  "tests/test_install_bytecode_hygiene.bats": 20.0,
+  "tests/test_opencode_adapter_independence.bats": 1.0
 }
