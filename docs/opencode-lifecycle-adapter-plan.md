@@ -1,9 +1,10 @@
 # OpenCode lifecycle adapter plan (#752)
 
-Status: **Capability 1 delivered; later capabilities remain gated.** OpenCode stays
-project-only. The shipped adapter enforces pre-write protection for the exact
-V2 `2.4.2` runtime and makes no lifecycle, session, compaction, wrap, subagent,
-global-delivery, or full protected-path parity claim.
+Status: **Capabilities 1, 3, and 4 delivered; later capabilities remain gated.**
+OpenCode stays project-only. The shipped adapter enforces pre-write protection
+(Cap 1) and observes prompt admission, context snapshots, and compaction
+(Caps 3 and 4) for the exact V2 `2.4.2` runtime, and makes no session-binding,
+wrap, subagent, global-delivery, or full protected-path parity claim.
 
 ## Goal
 
@@ -146,7 +147,7 @@ Shipped artifacts:
 OpenCode commands and skills are **generated at install time** from
 `templates/project/.claude/commands/*.md` by `installer/generate-opencode-*.py`,
 exactly like the Codex tree. No rendered OpenCode command or skill is checked
-into `templates/`; only the guard's two source files are shipped, and
+into `templates/`; the guard's and the lifecycle observer's source files are shipped, and
 `tests/test_template_parity.bats` fails if untracked build output reappears
 under `templates/`.
 
@@ -171,11 +172,25 @@ and unknown tools (no denial).
 Limits kept explicit: shell targets are detected conservatively from the raw
 command, not from a parsed authoritative target list, so a shell command that
 merely reads a protected path is refused as well. FIFO/race behavior is not
-proven. Commit-policy parity, session binding, lifecycle events, compaction,
+proven. Commit-policy parity, session binding, wrap obligations,
 wrap, subagents, global delivery, and TUI/model execution remain gated.
 
 ## Release stance
 
 Capability 1 is eligible for release after exact-head CI and the normal review
-gates pass. Later capabilities remain gated and must not be described as
+gates pass. Durable end, wrap, and subagents remain gated and must not be described as
 delivered while this adapter is the only installed OpenCode enforcement.
+## Observation log
+
+The prompt/context and compaction observer appends to
+`$RIG_DIR/memory/opencode-lifecycle.jsonl` (one JSON object per line,
+unbounded). Each line carries `time`, `kind`, `sessionID`, and the normalized
+payload: for prompt admission the prompt text and delivery mode, for context
+the model/agent/system/message identifiers and tool names, for compaction the
+reason and, on `delta`, the streamed compaction text.
+
+**It contains conversation content.** Prompt text and compaction deltas are
+recorded verbatim, which means anything a user or model typed can appear in
+this file. Treat it as sensitive, keep it out of commits and shared logs, and
+prune it like other `$RIG_DIR/memory/` diagnostics. Nothing rotates it and no
+retention policy is implemented; that is a known gap, not a feature.

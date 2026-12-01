@@ -157,7 +157,9 @@ git_exclude_contains() {
 #              .opencode/skills/rig-<name>/SKILL.md (one directory only),
 #              .opencode/commands/rig-<name>.md (one file only),
 #              .opencode/plugins/rig-guard.ts and .opencode/rig-guard/ (the
-#              version-pinned pre-write enforcement adapter),
+#              version-pinned pre-write enforcement adapter), and
+#              .opencode/plugins/rig-lifecycle.ts and .opencode/rig-lifecycle/
+#              (the version-pinned prompt/context + compaction observer),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only)
@@ -200,13 +202,15 @@ is_generated_opencode_command() {
 
 # Native OpenCode adapters are copied verbatim from templates/project and are
 # Rig-owned. Unlike the generated command/skill mirrors they have no rename or
-# retirement surface, so each is matched by exact path. The pre-write guard is
-# #752 Capability 1; the session adapter is Capability 2. Both are installed
-# only for an OpenCode project target and neither implies the other.
+# retirement surface, so each is matched by exact path: pre-write guard
+# (Capability 1), session binding (Capability 2), and prompt/context +
+# compaction observation (Capabilities 3 and 4). Each is installed only for an
+# OpenCode project target and no one of them implies the others.
 is_opencode_native_adapter() {
   case "$1" in
     .opencode/plugins/rig-guard.ts|.opencode/rig-guard/*) return 0 ;;
     .opencode/plugins/rig-session.ts|.opencode/rig-session/*) return 0 ;;
+    .opencode/plugins/rig-lifecycle.ts|.opencode/rig-lifecycle/*) return 0 ;;
   esac
   return 1
 }
@@ -5183,7 +5187,8 @@ PYEOF
       .codex/*)                            has_agent "$PROJECT_AGENT" codex        ;;
       .opencode/plugins/*|\
       .opencode/rig-guard/*|\
-      .opencode/rig-session/*)             has_agent "$PROJECT_AGENT" opencode     ;;
+      .opencode/rig-session/*|\
+      .opencode/rig-lifecycle/*)           has_agent "$PROJECT_AGENT" opencode     ;;
       .claude/commands/rig-doc-feature.md|\
       .claude/commands/rig-doc-list.md|\
       .claude/commands/rig-feature-context.md|\
@@ -5902,7 +5907,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .opencode/plugins/rig-guard.ts, .opencode/rig-guard/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .opencode/plugins/rig-guard.ts, .opencode/rig-guard/, .opencode/plugins/rig-lifecycle.ts, .opencode/rig-lifecycle/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 
