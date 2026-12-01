@@ -15,6 +15,13 @@ One-liner per file. Keep this current when a doc is added, removed, or substanti
 | [`agent-install.md`](agent-install.md) | Non-interactive and scripted installation patterns |
 | [`provider-neutral-project-brain.md`](provider-neutral-project-brain.md) | Spike for moving provider-neutral project context away from a Claude-named canonical file |
 | [`provider-adaptation-runbook.md`](provider-adaptation-runbook.md) | How The Rig was adapted to a new provider: runtime surface map, probing playbook, installer/doctor checklists, gotcha catalogue, and a porting checklist for the plug-and-play project |
+| [`opencode-runtime-contract.md`](opencode-runtime-contract.md) | What the pinned OpenCode V2 `2.4.2` runtime actually does: process, config, plugin API, identity, events, permissions — version by version |
+| [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md) | Authoritative per-capability OpenCode status: what is delivered, what is gated, and the evidence for each |
+| [`opencode-mutation-contract.md`](opencode-mutation-contract.md) | Pre-write guard decision table, protected-path rules, and the documented limits of shell detection |
+| [`opencode-lifecycle-adapter-plan.md`](opencode-lifecycle-adapter-plan.md) | Capability plan, observation-log schema and retention note |
+| [`opencode-lifecycle-evidence.md`](opencode-lifecycle-evidence.md) | Recorded lifecycle observations behind the runtime contract |
+| [`opencode-lifecycle-events-evidence.md`](opencode-lifecycle-events-evidence.md) | Recorded event-stream observations used by the lifecycle consumer |
+| [`opencode-installed-delivery-evidence.md`](opencode-installed-delivery-evidence.md) | Recorded evidence that generated commands and skills are delivered and discovered by the pinned runtime |
 | `features/README.md` (optional) | Local feature documentation index, present when feature docs are installed |
 | [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging a release |
 | [`rig-gaps-triage-2026-11-07.md`](rig-gaps-triage-2026-11-07.md) | Preliminary cross-project Rig gap inventory and source references |
