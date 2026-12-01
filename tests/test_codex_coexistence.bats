@@ -339,7 +339,7 @@ PY
     --project-agent codex --target "$TEST_PROJECT" --tracking stealth --strategy merge
   [ "$status" -eq 0 ]
   exclude="$TEST_PROJECT/.git/info/exclude"
-  for entry in .agents/ .codex/ .mcp.json .playwright-mcp/; do
+  for entry in /.agents/ /.codex/ /.mcp.json /.playwright-mcp/; do
     grep -Fxq "$entry" "$exclude"
   done
   [ -z "$(git -C "$TEST_PROJECT" status --porcelain -- .agents .codex .mcp.json .playwright-mcp)" ]

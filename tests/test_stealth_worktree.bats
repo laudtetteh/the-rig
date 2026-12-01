@@ -29,9 +29,11 @@ setup() {
   hooks="$(git -C "$linked" rev-parse --git-path hooks)"
   exclude="$(git -C "$linked" rev-parse --git-path info/exclude)"
   [ -f "$hooks/pre-commit" ]
-  # Entries are anchored to the repository root (#779).
+  # Entries are anchored to the repository root (#779). An unanchored line for
+  # the same path must be gone.
   grep -qxF '/bin/rig-path.py' "$exclude"
-  ! grep -qxF 'bin/rig-path.py' "$exclude"
+  run grep -qxF 'bin/rig-path.py' "$exclude"
+  [ "$status" -ne 0 ]
   local linked_status
   linked_status="$(git -C "$linked" status --short)"
   if [ -n "$linked_status" ]; then
