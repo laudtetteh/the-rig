@@ -120,6 +120,34 @@ assert "pre-write enforcement installed" in checks["opencode_guard_adapter"]["de
 PY
 }
 
+@test "Claude-only install writes neither guard file and records neither in the manifest" {
+  local target="$BATS_TEST_TMPDIR/claude-only-project"
+  mkdir -p "$target"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  run bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent claude --yes
+  [ "$status" -eq 0 ]
+  [ ! -e "$target/.opencode/plugins/rig-guard.ts" ]
+  [ ! -e "$target/.opencode/rig-guard/core.mjs" ]
+  python3 - "$target" <<'PY'
+import json, sys
+from pathlib import Path
+target = Path(sys.argv[1])
+guard = (".opencode/plugins/rig-guard.ts", ".opencode/rig-guard/core.mjs")
+flat = target / ".rig/memory/.rig-manifest"
+if flat.exists():
+    for line in flat.read_text().splitlines():
+        for rel in guard:
+            assert rel not in line, (rel, line)
+provenance = target / ".rig/memory/.rig-manifest.json"
+if provenance.exists():
+    entries = json.loads(provenance.read_text()).get("entries", {})
+    for rel in guard:
+        assert rel not in entries, (rel, entries.get(rel))
+PY
+}
+
 @test "stealth worktree bootstrap copies only the Rig-owned guard, not user plugins" {
   local primary="$BATS_TEST_TMPDIR/primary"
   local external="$BATS_TEST_TMPDIR/external"
@@ -249,6 +277,86 @@ for (const [name, result, expected] of [
   ["shipped: ordinary file", shipped("write", { path: path.join(shippedRoot, "src/a.ts") }), false],
 ]) {
   if (result.deny !== expected) throw new Error(`${name}: expected deny=${expected}, got ${JSON.stringify(result)}`)
+}
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "guard core denies the OS destination of a symlink-ancestor .. bypass" {
+  command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, realpathSync, existsSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+
+const core = await import(pathToFileURL(process.argv[2]).href)
+const T = mkdtempSync(path.join(tmpdir(), "rig-guard-symlink-"))
+const root = path.join(T, "repo")
+const rig = path.join(T, "rig")
+const outside = path.join(T, "outside")
+mkdirSync(root, { recursive: true })
+mkdirSync(path.join(rig, "processes"), { recursive: true })
+mkdirSync(path.join(rig, "rules"), { recursive: true })
+mkdirSync(path.join(rig, "sub", "sub"), { recursive: true })
+mkdirSync(path.join(outside, "sub"), { recursive: true })
+writeFileSync(path.join(root, ".rigpath"), rig + "\n")
+writeFileSync(path.join(rig, "rules", "protected-paths.txt"),
+  "[RIG_DIR]/processes/\n[RIG_DIR]/rules/\n[RIG_DIR]/contextual-tips.sh\n[REPO]/CLAUDE.md\n[REPO]/.rigpath\n")
+writeFileSync(path.join(rig, "contextual-tips.sh"), "x\n")
+writeFileSync(path.join(root, "CLAUDE.md"), "x\n")
+// link -> rig/sub (a directory inside the Rig dir); outlink -> outside/sub.
+symlinkSync(path.join(rig, "sub"), path.join(root, "link"))
+symlinkSync(path.join(outside, "sub"), path.join(root, "outlink"))
+
+// Prove the OS destination first: writing through link/../ must NOT touch the
+// lexical parent, it must land next to the symlink target's real parent.
+writeFileSync(root + "/link/../os-probe.md", "x\n")
+if (existsSync(path.join(root, "os-probe.md"))) {
+  throw new Error("OS wrote through a symlink-ancestor .. onto the lexical parent")
+}
+
+const rigDir = core.resolveRigDir(root)
+const rules = core.loadRules({ root, rigDir })
+const decide = (tool, input) =>
+  core.decide({ event: { tool, input }, root, rigDir, rules, cwd: root, version: "2.4.2", supported: true })
+const deny = (name, result) => {
+  if (result.deny !== true) throw new Error(`${name}: expected deny=true, got ${JSON.stringify(result)}`)
+}
+const allow = (name, result) => {
+  if (result.deny !== false) throw new Error(`${name}: expected deny=false, got ${JSON.stringify(result)}`)
+}
+
+// 1. symlink/../<protected file> denied, and the same path denied for every
+//    mutation tool.
+deny("write link/../contextual-tips.sh", decide("write", { path: "link/../contextual-tips.sh" }))
+deny("edit link/../contextual-tips.sh", decide("edit", { filePath: "link/../contextual-tips.sh" }))
+deny("multiedit link/../contextual-tips.sh", decide("multiedit", { edits: [{ filePath: "link/../contextual-tips.sh" }] }))
+deny("patch link/../contextual-tips.sh", decide("apply_patch", { patch: "*** Begin Patch\n*** Update File: link/../contextual-tips.sh\n@@\n-a\n+b\n*** End Patch\n" }))
+
+// 2. multi-.. through a symlink ancestor.
+deny("multi-.. protected dir", decide("write", { path: "link/sub/../../processes/state.md" }))
+
+// 3. symlink into the Rig dir, then .. back into a protected tree.
+deny("symlink into rig then .. back", decide("write", { path: "link/../processes/state.md" }))
+
+// 4. a genuinely outside destination stays allowed (no over-block).
+allow("outside via symlink ..", decide("write", { path: "outlink/../ok.txt" }))
+allow("plain non-protected", decide("write", { path: "src/ok.ts" }))
+
+// 5. path.resolve equivalence: the guard target equals realpathSync of the
+//    nearest existing ancestor plus the remaining components, for the bypass
+//    case. The nearest existing ancestor is the symlink target's parent joined
+//    with the (existing) "processes" directory; "state.md" is the remainder.
+const linkTarget = realpathSync(root + "/link")                      // .../rig/sub
+const nearest = realpathSync(path.join(path.dirname(linkTarget), "processes")) // .../rig/processes
+const osCanonical = path.join(nearest, "state.md")
+const guardCanonical = core.canonicalPath(root + "/link/../processes/state.md")
+if (guardCanonical !== osCanonical) {
+  throw new Error(`guard target ${guardCanonical} != nearest-ancestor+remainder ${osCanonical}`)
+}
+if (guardCanonical !== path.join(realpathSync(rig), "processes", "state.md")) {
+  throw new Error(`guard target is not the OS destination: ${guardCanonical}`)
 }
 JS
   [ "$status" -eq 0 ]

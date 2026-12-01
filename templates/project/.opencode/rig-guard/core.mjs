@@ -74,7 +74,7 @@ export function parseRules(text, { root, rigDir }) {
     else if (line.startsWith("[REPO]/")) absolute = path.join(root, line.slice("[REPO]/".length));
     else continue;
     const isDirectory = /\/$/.test(line);
-    rules.push({ raw: line, absolute: path.resolve(absolute), directory: isDirectory });
+    rules.push({ raw: line, absolute, directory: isDirectory });
   }
   return rules;
 }
@@ -85,15 +85,20 @@ export function loadRules({ root, rigDir, readFile = readFileSync }) {
   const text = readText(rulesFile, readFile);
   const parsed = text === null ? [] : parseRules(text, { root, rigDir });
   const rules = (parsed.length ? parsed : parseRules(DEFAULT_RULES.join("\n"), { root, rigDir }))
-    .map((rule) => ({ ...rule, absolute: canonicalPath(rule.absolute, path.dirname(rule.absolute)) }));
-  // The adapter's own files are always protected, even if a project rule file
-  // omits them. An agent must not be able to disable its own guard.
+    .map((rule) => ({ ...rule, absolute: canonicalPath(rule.absolute) }));
+  // The adapter's own files and the .rigpath pointer are always protected,
+  // even if a project rule file omits them. An agent must not be able to
+  // disable its own guard or repoint governance at a decoy directory.
   for (const raw of [
     "[REPO]/.opencode/plugins/rig-guard.ts",
     "[REPO]/.opencode/rig-guard/core.mjs",
+    "[REPO]/.rigpath",
   ]) {
     for (const rule of parseRules(raw, { root, rigDir })) {
-      if (!rules.some((existing) => existing.absolute === rule.absolute)) rules.push(rule);
+      const canonical = canonicalPath(rule.absolute);
+      if (!rules.some((existing) => existing.absolute === canonical)) {
+        rules.push({ ...rule, absolute: canonical });
+      }
     }
   }
   return rules;
@@ -106,31 +111,67 @@ function expandHome(value) {
 }
 
 /**
- * Resolve a path even when it does not exist yet: the nearest existing
- * ancestor is realpath-resolved, so a symlinked parent cannot hide a
- * protected target behind a different lexical path.
+ * Resolve a path the way the operating system does: component by component,
+ * left to right. Each existing component is resolved with `realpathSync`
+ * before the next `..` is applied, so `..` climbs the resolved (symlink-safe)
+ * parent rather than the lexical one. `link/../x` where `link` is a symlink to
+ * a directory therefore resolves to `dirname(target)/x`, matching what an OS
+ * write actually touches. For a path that does not exist yet, the nearest
+ * existing ancestor is realpath-resolved and the remaining components are
+ * appended unchanged.
  */
 export function canonicalPath(value, cwd) {
   const expanded = expandHome(String(value));
-  const absolute = path.isAbsolute(expanded) ? expanded : path.resolve(cwd, expanded);
-  let current = path.resolve(absolute);
-  const remainder = [];
-  while (true) {
+  let absolute;
+  if (path.isAbsolute(expanded)) {
+    absolute = expanded;
+  } else {
+    const base = cwd == null ? "" : String(cwd);
+    absolute = path.isAbsolute(base) ? joinRaw(base, expanded) : path.resolve(base || ".", expanded);
+  }
+  return resolveLeftToRight(absolute);
+}
+
+/** Join a base and a relative path without normalizing away a `..`. */
+function joinRaw(base, rel) {
+  if (!rel) return base;
+  if (!base) return rel;
+  return base.replace(/\/+$/, "") + path.sep + rel;
+}
+
+/**
+ * Resolve components left to right, realpath-ing each existing prefix so that
+ * a following `..` acts on the resolved parent. Non-existent trailing
+ * components are collected in order and re-appended after the last existing
+ * ancestor. A `..` after a non-existent component cancels that component (the
+ * OS treats `missing/..` as the current directory), otherwise it climbs the
+ * resolved parent.
+ */
+function resolveLeftToRight(absolute) {
+  const root = path.parse(absolute).root;
+  const rest = absolute.slice(root.length);
+  const components = rest.split(path.sep).filter((component) => component !== "" && component !== ".");
+  let current = root;
+  const suffix = [];
+  for (const component of components) {
+    if (component === "..") {
+      if (suffix.length > 0) suffix.pop();
+      else if (current !== root) current = path.dirname(current);
+      continue;
+    }
+    const candidate = current === root ? root + component : current + path.sep + component;
     try {
-      const real = realpathSync(current);
-      return path.resolve(real, ...remainder.reverse());
+      current = realpathSync(candidate);
     } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return path.resolve(absolute);
-      remainder.push(path.basename(current));
-      current = parent;
+      suffix.push(component);
     }
   }
+  return path.join(current, ...suffix);
 }
 
 /** True when a canonical target is the protected file or inside a protected dir. */
-export function isProtectedTarget(target, rules) {
-  const canonical = canonicalPath(target, path.dirname(target));
+export function isProtectedTarget(target, rules, cwd) {
+  const canonical = canonicalPath(target, cwd);
   for (const rule of rules) {
     if (rule.directory) {
       if (canonical === rule.absolute || canonical.startsWith(rule.absolute + path.sep)) return true;
@@ -254,14 +295,12 @@ export function extractTargets(tool, input, cwd, rigDir = "") {
     const command = [input.command, input.cmd, input.script].find((value) => typeof value === "string");
     if (!command) return { targets, raw, unparseable: true };
     raw = command;
-    const workdir = typeof input.workdir === "string" ? input.workdir : cwd;
     const expanded = expandShellVariables(command, { root: cwd, rigDir });
     for (const token of tokenizeShell(expanded)) {
       const candidate = token.includes("=") ? token.slice(token.indexOf("=") + 1) : token;
       if (!candidate) continue;
       if (candidate.startsWith("/") || candidate.startsWith("~/") || candidate === "~" || candidate.includes("/") || /^\.{1,2}\//.test(candidate)) {
         targets.push(candidate);
-        if (!path.isAbsolute(expandHome(candidate))) targets.push(path.resolve(workdir, candidate));
       }
     }
     // Shell parsing is not authoritative. A raw substring match against every
@@ -306,13 +345,14 @@ export function decide({ event, rigDir, rules, cwd, version, supported }) {
   if (!event || typeof event !== "object" || !event.input || typeof event.input !== "object") {
     return { deny: true, supported: Boolean(supported), version, reason: `${tool} payload has no inspectable input object` };
   }
-  const workdir = typeof event.input.workdir === "string" ? event.input.workdir : cwd;
+  const rawWorkdir = typeof event.input.workdir === "string" ? event.input.workdir : cwd;
+  const workdir = path.isAbsolute(rawWorkdir) ? rawWorkdir : canonicalPath(rawWorkdir, cwd);
   const extraction = extractTargets(tool, event.input, workdir, rigDir);
   if (extraction.unparseable) {
     return { deny: true, supported: Boolean(supported), version, reason: `${tool} payload could not be fully inspected` };
   }
   for (const target of extraction.targets) {
-    if (isProtectedTarget(path.isAbsolute(expandHome(target)) ? target : path.resolve(workdir, expandHome(target)), rules)) {
+    if (isProtectedTarget(target, rules, workdir)) {
       return { deny: true, supported: Boolean(supported), version, reason: `protected path: ${target}` };
     }
   }

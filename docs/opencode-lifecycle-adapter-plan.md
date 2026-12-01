@@ -162,9 +162,11 @@ Verified behavior in the exact V2.4.2 standalone runtime (2026-11-30):
 | `write` with no target field | denied as uninspectable |
 
 Unit coverage additionally proves relative aliases, `$RIG_DIR` expansion,
-symlink-ancestor escapes, multi-target patches with one protected target,
-unparseable patches, unknown versions (conservative denial), and unknown tools
-(no denial).
+symlink-ancestor escapes (including `..` through a symlink ancestor, resolved
+at the OS destination rather than the lexical parent — see
+`tests/test_opencode_guard_adapter.bats`), multi-target patches with one
+protected target, unparseable patches, unknown versions (conservative denial),
+and unknown tools (no denial).
 
 Limits kept explicit: shell targets are detected conservatively from the raw
 command, not from a parsed authoritative target list, so a shell command that

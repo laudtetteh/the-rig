@@ -28,9 +28,11 @@ Rig-owned manifest provenance, and is reported by `bin/rig doctor` as
 | `write` with no target field | denied as uninspectable |
 
 Unit tests additionally cover relative aliases, `$RIG_DIR` expansion,
-symlink-ancestor escapes, multi-target patches containing one protected target,
-unparseable patches, unknown versions, unknown tools, and the shipped
-`protected-paths.txt` itself. The adapter always protects its own two files and
+symlink-ancestor escapes (including `..` through a symlink ancestor, resolved
+at the OS destination rather than the lexical parent — see
+`tests/test_opencode_guard_adapter.bats`), multi-target patches containing one
+protected target, unparseable patches, unknown versions, unknown tools, and the
+shipped `protected-paths.txt` itself. The adapter always protects its own two files and
 the `[REPO]/.rigpath` pointer, so an agent cannot repoint governance at a decoy
 directory. Shell protection is conservative string/path detection over the raw
 command, so a shell command that only reads a protected path is refused too; no
