@@ -139,7 +139,7 @@ _sha256() {
   run_installer --strategy skip --tracking stealth --rig-dir "$rig_ext"
   [ "$status" -eq 0 ]
   [ -x "$TEST_PROJECT/bin/rig" ]
-  grep -qx "bin/rig" "$TEST_PROJECT/.git/info/exclude"
+  grep -qx "/bin/rig" "$TEST_PROJECT/.git/info/exclude"
   grep -q "  bin/rig$" "$rig_ext/memory/.rig-manifest"
   run "$TEST_PROJECT/bin/rig" version --json
   [ "$status" -eq 0 ]
@@ -157,7 +157,7 @@ _sha256() {
   # three launcher names, so an exact-line check matters here).
   local launcher
   for launcher in "$REPO_ROOT/templates/project/bin/"*; do
-    grep -qx "bin/$(basename "$launcher")" "$TEST_PROJECT/.git/info/exclude"
+    grep -qx "/bin/$(basename "$launcher")" "$TEST_PROJECT/.git/info/exclude"
   done
 
   # git status must show zero untracked bin/ artifacts — this is the

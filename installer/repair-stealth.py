@@ -101,7 +101,10 @@ def main():
         existing_lines = {line.rstrip("\n") for line in fh}
 
     leaked = [a["path"] for a in audit.get("artifacts", []) if a.get("status") in ("tracked_leak", "untracked_leak")]
-    to_add = [p for p in leaked if p not in existing_lines]
+    # Anchor to the repository root. An unanchored path also matches the same
+    # name at any depth, which hides unrelated files (and template sources).
+    to_add = [pattern for pattern in ("/" + p.lstrip("/") for p in leaked)
+              if pattern not in existing_lines and pattern[1:] not in existing_lines]
 
     if to_add:
         with open(exclude_path, "a", encoding="utf-8") as fh:

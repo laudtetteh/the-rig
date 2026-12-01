@@ -2006,7 +2006,9 @@ if rigpath.exists():
     # Linked worktrees keep the shared exclude file in the primary worktree.
     extra_content_anchors.append(resolved_exclude.parent)
     exclude = read(resolved_exclude).splitlines()
-    entries = {line.strip().rstrip("/") for line in exclude if line.strip() and not line.lstrip().startswith("#")}
+    # Entries may be anchored to the repository root ("/.claude/") or legacy
+    # unanchored (".claude/"); normalize both to the bare name for comparison.
+    entries = {line.strip().lstrip("/").rstrip("/") for line in exclude if line.strip() and not line.lstrip().startswith("#")}
     # External installs (--tracking external) also write .rigpath but track
     # CLAUDE.md and .claude/ in git; only .rigpath is excluded. Treat the
     # install as stealth when its Rig directory sits under ~/.rig/projects/
