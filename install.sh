@@ -5330,6 +5330,13 @@ PYEOF
   # ── COPY PROJECT FILES ────────────────────────────────────────────────────
   while IFS= read -r -d '' src_file; do
     rel="${src_file#$PROJECT_TEMPLATES/}"
+    # Never install Python bytecode. A dirty template tree -- any test or
+    # developer that imported a helper from templates/project/bin -- would
+    # otherwise copy __pycache__ into the project, and a fresh stealth install
+    # is asserted to be bytecode-free.
+    if [[ "$rel" == *__pycache__* || "$rel" == *.pyc ]]; then
+      continue
+    fi
     if ! should_install_file "$rel"; then
       info "Component not selected — skipped: $rel"
       continue
