@@ -147,7 +147,7 @@ Shipped artifacts:
 OpenCode commands and skills are **generated at install time** from
 `templates/project/.claude/commands/*.md` by `installer/generate-opencode-*.py`,
 exactly like the Codex tree. No rendered OpenCode command or skill is checked
-into `templates/`; only the guard's two source files are shipped, and
+into `templates/`; the guard's and the lifecycle observer's source files are shipped, and
 `tests/test_template_parity.bats` fails if untracked build output reappears
 under `templates/`.
 
@@ -172,13 +172,13 @@ and unknown tools (no denial).
 Limits kept explicit: shell targets are detected conservatively from the raw
 command, not from a parsed authoritative target list, so a shell command that
 merely reads a protected path is refused as well. FIFO/race behavior is not
-proven. Commit-policy parity, session binding, lifecycle events, compaction,
+proven. Commit-policy parity, session binding, wrap obligations,
 wrap, subagents, global delivery, and TUI/model execution remain gated.
 
 ## Release stance
 
 Capability 1 is eligible for release after exact-head CI and the normal review
-gates pass. Later capabilities remain gated and must not be described as
+gates pass. Durable end, wrap, and subagents remain gated and must not be described as
 delivered while this adapter is the only installed OpenCode enforcement.
 ## Observation log
 
