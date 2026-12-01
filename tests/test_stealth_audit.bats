@@ -159,7 +159,7 @@ make_leaky_stealth_fixture() {
   run python3 "$REPAIR" "$project"
   [ "$status" -eq 0 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); assert d["repaired"] == []'
-  [ "$(grep -cx 'bin/rig-sprint' "$project/.git/info/exclude")" -eq 1 ]
+  [ "$(grep -cx '/bin/rig-sprint' "$project/.git/info/exclude")" -eq 1 ]
 }
 
 @test "repair: never untracks an already-tracked leak, only reports it" {
