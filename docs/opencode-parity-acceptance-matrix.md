@@ -57,6 +57,14 @@ The [official V1/V2 migration guide](https://opencode.ai/docs/migrate-v1/) and [
 
 For every capability that ships, record positive and negative fixture results over its applicable dimensions: Claude only, Codex only, OpenCode only, Claude+Codex, Claude+OpenCode, Codex+OpenCode, all, none; repository, external, stealth, linked worktree; exact runtime/API and default/background versus standalone modes; fresh, repeat, legacy, customized, missing, and user-owned artifact states; allowed/asked/denied, malformed, unknown-version, external, path-alias, symlink/FIFO/race, multi-target patch, shell-write, and command shell-block security states; new, resumed, forked, child, compacted, idle, explicitly ended, and retried session states wherever exposed. An unavailable dimension must be named as gated rather than silently omitted.
 
+## v1.32.0 release outcome
+
+The [v1.32.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.32.0) was published on 2026-12-01 at `c0f4f9a`, tagged `v1.32.0`.
+
+Downstream pilot: a disposable project installed the prior release (`v1.31.1`) with project-only stealth tracking, then upgraded with the `v1.32.0` installer. The upgrade exited 0, updated 9 files, reported 0 conflicts, and cleared `RIG_UPGRADE_REVIEW_REQUIRED`; the installed version moved from `1.31.1` to `1.32.0`; `bin/rig upgrade rollback --last --dry-run` was accepted with 0 refusals. Doctor reported 33 checks with two expected pilot-only failures: `github_auth` (no credentials in the sandbox HOME) and `template_placeholder_content` (a freshly scaffolded brain with unfilled placeholders).
+
+The release contains every capability above that is marked delivered. No gated item became delivered: membership of the gated list is unchanged, though the evidence behind several rows improved (the global root, TUI hooks, subagent control, and the absence of history replay). Hosted CI passed all 18 checks at `c0f4f9a`. The gated list is the remaining acceptance gate for any future claim of broader OpenCode parity.
+
 ## v1.31.0 release outcome and continuing gate
 
 The [v1.31.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.31.0) was published on 2026-11-30 at `95f0016`. The single-project, project-only downstream pilot passed: 11 Rig-owned files updated with no conflict, 26 user-owned files preserved, and a refusal-free rollback dry-run. Its two GitHub tracker-reference doctor failures predated the upgrade. No global layer was changed. [#754](https://github.com/laudtetteh/the-rig/issues/754) and [#757](https://github.com/laudtetteh/the-rig/issues/757) are closed; #752 remains open for the wrap obligation and commit-policy parity that stay gated.
