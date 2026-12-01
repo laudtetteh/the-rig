@@ -1059,8 +1059,10 @@ assert d["ok"] is False'
   # The audit walks every Rig artifact; on a large checkout it exceeds the 10s
   # default that quick git probes use. A 10s cap reported "audit failed to
   # execute" for a clean audit.
-  run grep -F 'stealth_run = run(stealth_command, timeout=120)' "$REPO_ROOT/templates/project/bin/rig"
+  local repo_root
+  repo_root="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  run grep -F 'stealth_run = run(stealth_command, timeout=120)' "$repo_root/templates/project/bin/rig"
   [ "$status" -eq 0 ]
-  run grep -F 'audit did not complete within 120s' "$REPO_ROOT/templates/project/bin/rig"
+  run grep -F 'audit did not complete within 120s' "$repo_root/templates/project/bin/rig"
   [ "$status" -eq 0 ]
 }
