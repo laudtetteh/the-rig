@@ -85,8 +85,10 @@ does not write `opencode.json`, `opencode.jsonc`, user plugins, or MCP settings.
 OpenCode is project-only: `--global-agent opencode` is rejected. Its native
 session, lifecycle, and commit-policy capabilities are
 unavailable; `bin/rig doctor --json` reports delivery health separately from
-these limits. TUI behavior and other OpenCode versions are not verified by the
-project tier. See the [runtime contract](opencode-runtime-contract.md) and
+these limits. TUI hook and session-identity behavior is verified for
+`--standalone`; TUI instruction loading, global installation, and other OpenCode
+versions are not verified by the project tier. See the
+[runtime contract](opencode-runtime-contract.md) and
 [parity matrix](opencode-parity-acceptance-matrix.md).
 
 Run a read-only machine check before automation:
