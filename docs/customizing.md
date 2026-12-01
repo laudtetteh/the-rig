@@ -218,8 +218,9 @@ short purpose, source scope (project or global), opt-in status, and per-provider
 availability — run `/rig-skills` (Codex `$rig-skills`, OpenCode `rig-skills`). It
 reads the install manifest, so it lists only Rig-owned skills and never a user,
 plugin, or provider-native one; a missing or unreadable manifest is reported
-instead of guessed at. Add or remove a command by editing `.claude/commands/`
-and reinstalling; the inventory follows automatically.
+instead of guessed at. The inventory reflects installer-managed files only: a
+command you add to `.claude/commands/` by hand is not in the install manifest,
+so `/rig-skills` will not list it.
 
 ---
 

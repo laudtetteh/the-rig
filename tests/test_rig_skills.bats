@@ -260,3 +260,36 @@ SH
   [ -f "$legacy/.opencode/commands/rig-skills.md" ]
   [ -f "$legacy/.opencode/skills/rig-skills/SKILL.md" ]
 }
+
+@test "inventory reads a generated global skill's purpose instead of reporting it unavailable" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory" "$HOME/.claude/skills/rig-refactor"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
+  # The shape the installer generates: frontmatter, a heading, then a blockquote.
+  printf -- '---\nname: rig-refactor\ndescription: Refactor a module without changing behaviour.\n---\n\n# Skill: rig-refactor\n\n> Triggered by "refactor this to..."\n\nBody text.\n' \
+    > "$HOME/.claude/skills/rig-refactor/SKILL.md"
+  write_manifest "$HOME/.claude/.rig-global-manifest" "skills/rig-refactor/SKILL.md"
+
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+rows = {row["name"]: row for row in data["skills"]}
+assert "rig-refactor" in rows, data
+assert rows["rig-refactor"]["purpose"] == "Refactor a module without changing behaviour.", rows["rig-refactor"]
+assert rows["rig-refactor"]["scope"] == "global", rows["rig-refactor"]
+PY
+}
+
+@test "inventory refuses a manifest that records no entries" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  printf '# Rig manifest\n' > "$rig/memory/.rig-manifest"
+
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 2 ]
+  case "$output" in *"records no Rig-owned entries"*) ;; *) return 1 ;; esac
+}

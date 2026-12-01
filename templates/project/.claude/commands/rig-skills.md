@@ -87,16 +87,25 @@ def read_file(path):
 def first_purpose(text):
     lines = text.splitlines()
     i = 0
+    front = {}
     if lines and lines[0].strip() == "---":
         i = 1
         while i < len(lines) and lines[i].strip() != "---":
+            key, sep, value = lines[i].partition(":")
+            if sep:
+                front[key.strip().lower()] = value.strip()
             i += 1
         i += 1
-    if i < len(lines) and lines[i].lstrip().startswith("# "):
-        i += 1
+    # Generated global skills carry the canonical purpose in frontmatter; prefer
+    # it over the body, which starts with a heading and a blockquote.
+    if front.get("description"):
+        return front["description"]
+    # Skip blank lines, headings, and blockquotes before the body text. A single
+    # heading skip was not enough: after frontmatter the next line is blank, so
+    # the heading test never fired and every global row lost its purpose.
     while i < len(lines):
         stripped = lines[i].strip()
-        if not stripped or stripped.startswith(">"):
+        if not stripped or stripped.startswith("#") or stripped.startswith(">"):
             i += 1
             continue
         break
@@ -211,6 +220,14 @@ not_installed = sorted(
     component for component, names in OPT_IN_COMPONENTS.items()
     if not (names & installed_names)
 )
+
+if not project_entries:
+    result = {"ok": False, "error": "project install manifest records no Rig-owned entries"}
+    if json_out:
+        print(json.dumps(result, separators=(",", ":")))
+    else:
+        print("Rig skill inventory unavailable: " + result["error"])
+    sys.exit(2)
 
 result = {"ok": True, "skills": items, "opt_in_not_installed": not_installed}
 
