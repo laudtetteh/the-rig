@@ -191,7 +191,7 @@ PY
   printf '// core\n' > "$CASE_DIR/.opencode/rig-guard/core.mjs"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
-  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="pass"; assert c["opencode_capabilities"]["state"]=="advisory" and "global delivery, prompt/context, compaction, wrap, and subagent support are unavailable" in c["opencode_capabilities"]["detail"]; assert c["opencode_guard_adapter"]["state"]=="advisory" and "pre-write enforcement" in c["opencode_guard_adapter"]["detail"]'
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="pass"; assert c["opencode_capabilities"]["state"]=="advisory" and "global delivery, wrap, and subagent support are unavailable" in c["opencode_capabilities"]["detail"]; assert c["opencode_guard_adapter"]["state"]=="advisory" and "pre-write enforcement" in c["opencode_guard_adapter"]["detail"]'
 }
 
 @test "doctor fails when the guard is manifest-recorded but its files are missing" {
