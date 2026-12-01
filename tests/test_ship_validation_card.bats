@@ -46,7 +46,7 @@ SHIP_WORKFLOW="$REPO_ROOT/templates/project/.rig/processes/SHIP_WORKFLOW.md"
 
 @test "canonical workflow carries the validation-card contract" {
   grep -q '## Step 2.4 — Live validation plan and evidence' "$SHIP_WORKFLOW"
-  grep -q '## Step 2.5 — Commit gate: evidence block, validation card' "$SHIP_WORKFLOW"
+  grep -q '## Step 3.5 — Commit gate: evidence block, validation card' "$SHIP_WORKFLOW"
   grep -q 'Approval does not claim you' "$SHIP_WORKFLOW"
   grep -q 'PR \*\*Test plan\*\*' "$SHIP_WORKFLOW"
 }
@@ -150,7 +150,9 @@ assert_merge_block() {
   grep -q 'pre-commit or' <<<"$rule"
   grep -q 'post-commit with the commit reviewed' <<<"$rule"
   grep -q 'what the approval covers' <<<"$rule"
-  grep -q 'before' <<<"$rule"
+  # Distinguishes a correct rule (block shown before the commit prompt) from a
+  # wrong one (block shown afterwards). A bare 'before' matches anywhere. (#732)
+  grep -Fq 'Before presenting the commit prompt' <<<"$rule"
   grep -q 'asking to merge' <<<"$rule"
 }
 
@@ -201,9 +203,27 @@ gate_notes() {
 
 @test "commit gate step headings no longer call the step optional (#716 review)" {
   grep -q '^## Step 5 — Commit gate: evidence block' "$SHIP_COMMAND" || return 1
-  grep -q '^## Step 2.5 — Commit gate: evidence block' "$SHIP_WORKFLOW" || return 1
+  grep -q '^## Step 3.5 — Commit gate: evidence block' "$SHIP_WORKFLOW" || return 1
   if grep -q '^## Step 5 — Optional' "$SHIP_COMMAND"; then return 1; fi
-  if grep -q '^## Step 2.5 — Optional' "$SHIP_WORKFLOW"; then return 1; fi
+  if grep -q '^## Step 3.5 — Optional' "$SHIP_WORKFLOW"; then return 1; fi
+}
+
+@test "commit gate runs after the branch safety check so it names the committed branch (#732)" {
+  local gate branch howto
+  gate="$(grep -n '^## Step 3\.5 — Commit gate: evidence block' "$SHIP_WORKFLOW" | head -1 | cut -d: -f1)"
+  branch="$(grep -n '^### 3c — Confirm base branch' "$SHIP_WORKFLOW" | head -1 | cut -d: -f1)"
+  [[ -n "$gate" && -n "$branch" ]] || return 1
+  # 3c may create a new branch, so the gate it feeds must come after it.
+  [[ "$branch" -lt "$gate" ]] || return 1
+  sed -n "${gate},$((gate + 12))p" "$SHIP_WORKFLOW" \
+    | grep -Fq 'This gate runs after Step 3.' || return 1
+
+  # docs/how-it-works.md repeats the sequence; it must not call Commit Step 3.
+  howto="$REPO_ROOT/docs/how-it-works.md"
+  grep -Fq 'Step 3:   Branch safety check' "$howto" || return 1
+  grep -Fq 'Step 3.5: Show the commit gate evidence block' "$howto" || return 1
+  grep -Fq 'Step 4:   Commit (conventional format' "$howto" || return 1
+  if grep -Fq 'Step 2.5: Show the commit gate' "$howto"; then return 1; fi
 }
 
 @test "global rule 11 requires stopping after the merge gate block (#716 review)" {
@@ -212,6 +232,8 @@ gate_notes() {
   [[ -n "$rule" ]] || return 1
   grep -q 'untracked files' <<<"$rule" || return 1
   grep -q 'CI result at the exact PR head' <<<"$rule" || return 1
-  grep -q 'new' <<<"$rule" || return 1
+  # A bare 'new' matched "a new user message" anywhere; require the whole clause
+  # that makes the stop-after-the-block rule enforceable. (#732)
+  grep -Fq 'an explicit go-ahead in a new user message' <<<"$rule" || return 1
   grep -q 'never show the merge block and merge in the same turn' <<<"$rule" || return 1
 }

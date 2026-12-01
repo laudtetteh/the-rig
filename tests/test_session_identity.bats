@@ -91,6 +91,15 @@ hook_output() {
   cat "$RUN_OUTPUT_FILE" 2>/dev/null || true
 }
 
+# additionalContext from the last hook run, as plain text.
+tip_context() {
+  python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(d['hookSpecificOutput']['additionalContext'])
+" "$RUN_OUTPUT_FILE" 2>/dev/null || true
+}
+
 # ── session-start.sh ─────────────────────────────────────────────────────────
 
 @test "session-start: startup creates session file with anchor UUID" {
@@ -429,19 +438,28 @@ assert '/rig-session-name' not in ctx, f'/rig-session-name tip repeated on secon
 "
 }
 
-@test "tips: fewer-prompts tip suppressed when .fewer-prompts-enabled exists" {
+@test "tips: fewer-prompts sentinel does not change the emitted tip context" {
+  local baseline with_sentinel
   git -C "$REPO" commit --allow-empty -m "first commit" -q
-  touch "$RIG_DIR/memory/.fewer-prompts-enabled"
 
+  # Behavioural replacement for the old absence check (#732): run with and
+  # without the sentinel and require identical output. The baseline assertion
+  # proves a tip is really emitted, so this cannot pass by emitting nothing.
+  rm -rf "$RIG_DIR/memory/tips"
   run_hook_exec "session-start.sh" '{"source":"startup"}'
+  baseline="$(tip_context)"
+  [ -n "$baseline" ]
+  case "$baseline" in
+    *'Rig tip ('*) ;;
+    *) echo "no tip emitted before the sentinel: $baseline"; return 1 ;;
+  esac
 
-  hook_output | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-ctx = d['hookSpecificOutput']['additionalContext']
-assert 'fewer-prompts-enabled' not in ctx, \
-  f'fewer-prompts tip fired when feature already enabled: {ctx[:300]}'
-"
+  touch "$RIG_DIR/memory/.fewer-prompts-enabled"
+  rm -rf "$RIG_DIR/memory/tips"
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  with_sentinel="$(tip_context)"
+
+  [ "$with_sentinel" = "$baseline" ]
 }
 
 @test "tips: sprint tip fires when 3+ distinct issue refs in PROGRESS.md" {

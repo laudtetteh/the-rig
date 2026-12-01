@@ -68,26 +68,48 @@ handoff_surfaces() {
     "$REPO_ROOT/templates/global/CLAUDE.md"
 }
 
+# Returned for a surface this helper does not know. It is not empty, so
+# `grep -Fq` can never match it, and the caller rejects it explicitly: adding a
+# fourth path to handoff_surfaces() fails the test until a phrase is defined,
+# instead of silently grepping for "" and matching every file. (#732)
+SNAPSHOT_POINTER_PHRASE_MISSING='__no snapshot pointer phrase defined__'
+
 # Each surface's own wording for "point at the snapshot instead of restating it".
 # These phrases are new with #717, so the check cannot pass on older text.
+# Patterns are the full surface path, not `*/CLAUDE.md`: an unrelated CLAUDE.md
+# elsewhere must not inherit templates/global/CLAUDE.md's phrase. (#732)
 snapshot_pointer_phrase() {
   case "$1" in
-    */rig-handoff.md) printf '%s' 'Do not restate the full snapshot' ;;
-    */rig-wrap.md) printf '%s' 'instead of restating their contents' ;;
-    */CLAUDE.md) printf '%s' 'point the next agent at `CONTEXT_SNAPSHOT.md`' ;;
+    "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md")
+      printf '%s' 'Do not restate the full snapshot' ;;
+    "$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md")
+      printf '%s' 'instead of restating their contents' ;;
+    "$REPO_ROOT/templates/global/CLAUDE.md")
+      printf '%s' 'point the next agent at `CONTEXT_SNAPSHOT.md`' ;;
+    *)
+      printf '%s' "$SNAPSHOT_POINTER_PHRASE_MISSING" ;;
   esac
 }
 
 @test "handoff guidance: every shipped surface makes handoff prompts display-only" {
+  local surface phrase checked=0
   while IFS= read -r surface; do
+    [ -f "$surface" ] || { echo "missing surface: $surface"; return 1; }
+    phrase="$(snapshot_pointer_phrase "$surface")"
+    [ -n "$phrase" ] || { echo "empty snapshot pointer phrase: $surface"; return 1; }
+    [ "$phrase" != "$SNAPSHOT_POINTER_PHRASE_MISSING" ] \
+      || { echo "no snapshot pointer phrase defined for: $surface"; return 1; }
     grep -Fq 'display-only' "$surface" || { echo "missing display-only: $surface"; return 1; }
     grep -Fq '$RIG_DIR/memory/NEXT_SESSION_PROMPT.md' "$surface" || { echo "missing fixed path: $surface"; return 1; }
     case "$surface" in
       */rig-handoff.md) grep -Fq 'Never create dated copies' "$surface" || { echo "missing dated-file ban: $surface"; return 1; } ;;
       *) grep -Fq 'Never create a' "$surface" || { echo "missing dated-file ban: $surface"; return 1; } ;;
     esac
-    grep -Fq "$(snapshot_pointer_phrase "$surface")" "$surface" || { echo "missing snapshot pointer: $surface"; return 1; }
+    grep -Fq "$phrase" "$surface" || { echo "missing snapshot pointer: $surface"; return 1; }
+    checked=$((checked + 1))
   done < <(handoff_surfaces)
+  # A loop over an unexpectedly empty list must not pass by iterating zero times.
+  [ "$checked" -ge 3 ] || { echo "checked only $checked surface(s)"; return 1; }
 }
 
 @test "handoff guidance: saving a prompt requires an explicit user request" {

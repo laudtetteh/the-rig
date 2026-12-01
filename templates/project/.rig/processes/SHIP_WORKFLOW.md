@@ -159,72 +159,6 @@ Retain the steps and actual results for the PR **Test plan**.
 
 ---
 
-## Step 2.5 — Commit gate: evidence block, validation card + commit pause
-
-**Before presenting this prompt, confirm you have worked through the Step 1 checklist.**
-Do not jump here from Step 0 or mid-implementation — the checklist is not optional.
-
-If you skipped Step 1 for any reason: run through it now before continuing.
-
-Then stop. Do not commit yet.
-
-### Commit gate evidence block
-
-Show this required evidence block immediately before the approval request. Keep
-it to these bullets; link long output instead of pasting it. Fill every bullet
-from results you actually observed in this session:
-
-```text
-Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <branch> @ <commit SHA>)
-• Diff: <N> files, +<added>/−<deleted> — <one-line scope>
-• Checks: <name> <passed>/<total> ✓ · <name> ✓   (or ✗ with the failing check name)
-• Review: <independent diff review result> — pre-commit on staged diff   (or post-commit @ <SHA>, or not run + why)
-• Live validation: <passed>/<total> PASS · <skipped> skipped (<reason>)
-• Open risk: none   (or one line each, including every skipped check)
-• Approving covers: this commit + push to <branch>
-```
-
-- **Heading:** before the commit, `HEAD` is the parent commit, so write
-  `staged on <HEAD short SHA>`. Use `@ <commit SHA>` only when the review covered
-  a commit that already exists.
-- **Diff:** count every change, including new files. Run
-  `git diff HEAD --shortstat` for tracked changes, then
-  `git ls-files --others --exclude-standard` for untracked files, and add each
-  untracked file to the file count and its lines to the added count.
-- **Checks:** list the required checks (lint, unit, static) with pass counts. A
-  check that did not run is listed as not run, never as passed.
-- **Review:** label provenance. *Pre-commit* means the review covered the staged
-  diff; *post-commit* means it covered a pushed commit, named by SHA. If the diff
-  changed after the review, say so and re-run the review or disclose the gap.
-- **Approving covers:** name exactly what the approval authorizes. It never
-  covers a merge, tag, or release.
-
-### Optional manual validation card
-
-Then present the Step 2.4 live steps as a concise, copyable card; omit lint,
-unit, and static checks, which belong in the commit gate evidence block:
-
-```text
-Optional manual validation (agent results: PASS / SKIPPED as noted)
-1. Setup: <exact setup or None>
-   Run: <exact command or action>
-   Expect: <observable result>
-   Agent result: <PASS / SKIPPED — actual observation, reason/risk if skipped>
-   Cleanup: <exact cleanup or None>
-```
-
-Ask the user:
-> "Pre-ship checklist and agent validation complete. The card above is optional
-> to repeat. Say **'commit approved'** (or 'ship it', 'lgtm', 'go') to approve
-> what the evidence block lists under 'Approving covers'.
-> Approval does not claim you personally reviewed the diff or ran the card."
-
-Wait for one of those trigger phrases (or equivalent clear confirmation).
-This step is **non-negotiable** — it cannot be skipped regardless of autonomy
-level or how confident the agent is in the changes.
-
----
-
 ## Step 3 — Branch safety check
 
 Before committing, verify you are on a suitable branch:
@@ -301,6 +235,79 @@ for this task). Skip this step if you are already on a suitable feature branch.
 - **High autonomy** — surface and proceed:
   > "Creating `[branch-name]` off `$BASE`."
   Run `git checkout -b [branch-name]` without waiting.
+
+---
+
+## Step 3.5 — Commit gate: evidence block, validation card + commit pause
+
+**This gate runs after Step 3.** The branch safety check (3a–3c) and any new
+branch it creates are resolved first, so `<branch>` below is the branch the
+commit will actually land on. If 3c created a branch, that is the name to use.
+
+**Before presenting this prompt, confirm you have worked through the Step 1 checklist.**
+Do not jump here from Step 0 or mid-implementation — the checklist is not optional.
+
+If you skipped Step 1 for any reason: run through it now before continuing.
+
+If Step 3 changed the branch after you drafted the block, redraft the block: an
+approval that names the wrong branch does not authorize the commit.
+
+Then stop. Do not commit yet.
+
+### Commit gate evidence block
+
+Show this required evidence block immediately before the approval request. Keep
+it to these bullets; link long output instead of pasting it. Fill every bullet
+from results you actually observed in this session:
+
+```text
+Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <branch> @ <commit SHA>)
+• Diff: <N> files, +<added>/−<deleted> — <one-line scope>
+• Checks: <name> <passed>/<total> ✓ · <name> ✓   (or ✗ with the failing check name)
+• Review: <independent diff review result> — pre-commit on staged diff   (or post-commit @ <SHA>, or not run + why)
+• Live validation: <passed>/<total> PASS · <skipped> skipped (<reason>)
+• Open risk: none   (or one line each, including every skipped check)
+• Approving covers: this commit + push to <branch>
+```
+
+- **Heading:** before the commit, `HEAD` is the parent commit, so write
+  `staged on <HEAD short SHA>`. Use `@ <commit SHA>` only when the review covered
+  a commit that already exists.
+- **Diff:** count every change, including new files. Run
+  `git diff HEAD --shortstat` for tracked changes, then
+  `git ls-files --others --exclude-standard` for untracked files, and add each
+  untracked file to the file count and its lines to the added count.
+- **Checks:** list the required checks (lint, unit, static) with pass counts. A
+  check that did not run is listed as not run, never as passed.
+- **Review:** label provenance. *Pre-commit* means the review covered the staged
+  diff; *post-commit* means it covered a pushed commit, named by SHA. If the diff
+  changed after the review, say so and re-run the review or disclose the gap.
+- **Approving covers:** name exactly what the approval authorizes. It never
+  covers a merge, tag, or release.
+
+### Optional manual validation card
+
+Then present the Step 2.4 live steps as a concise, copyable card; omit lint,
+unit, and static checks, which belong in the commit gate evidence block:
+
+```text
+Optional manual validation (agent results: PASS / SKIPPED as noted)
+1. Setup: <exact setup or None>
+   Run: <exact command or action>
+   Expect: <observable result>
+   Agent result: <PASS / SKIPPED — actual observation, reason/risk if skipped>
+   Cleanup: <exact cleanup or None>
+```
+
+Ask the user:
+> "Pre-ship checklist and agent validation complete. The card above is optional
+> to repeat. Say **'commit approved'** (or 'ship it', 'lgtm', 'go') to approve
+> what the evidence block lists under 'Approving covers'.
+> Approval does not claim you personally reviewed the diff or ran the card."
+
+Wait for one of those trigger phrases (or equivalent clear confirmation).
+This step is **non-negotiable** — it cannot be skipped regardless of autonomy
+level or how confident the agent is in the changes.
 
 ---
 

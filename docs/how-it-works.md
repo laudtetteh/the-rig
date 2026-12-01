@@ -327,12 +327,16 @@ Step 0:   For GitHub tracking, create the issue before code; commit references [
 Step 1:   Pre-ship checklist (AC, no debug code, no secrets, Docker verification)
 Step 2:   Self-review — does this do ONLY what was asked?
 Step 2.4: Derive and run 1–5 task-specific live checks; record results, skips, and risk
-Step 2.5: Show the commit gate evidence block, then the optional copyable validation card;
+Step 3:   Branch safety check — read the base branch, check it is not stale, and create the
+          feature branch if needed (so the gate below names the branch actually committed to)
+Step 3.5: Show the commit gate evidence block, then the optional copyable validation card;
           approval covers what the block lists, not a claim the user reviewed the diff
-Step 3:   Commit (conventional format, issue reference; one-use sentinel via Git hook or visible-command fallback)
-Step 4:   Update memory (verify task file accuracy; move task; PROGRESS; SNAPSHOT; ERRORS;
+Step 4:   Commit (conventional format, issue reference; one-use sentinel via Git hook or visible-command fallback)
+Step 5:   Update memory (verify task file accuracy; move task; PROGRESS; SNAPSHOT; ERRORS;
           RIG_GAPS; close GitHub Issue with actual-scope comment)
-Step 5:   Open PR (body describes what was actually built; read template; labels at creation time)
+Step 6:   Open PR (body describes what was actually built; read template; labels at creation time)
+Step 7:   Housekeeping commit (if needed)
+Step 8:   Review PR metadata at the merge boundary
 ```
 
 ### DEBUG_WORKFLOW

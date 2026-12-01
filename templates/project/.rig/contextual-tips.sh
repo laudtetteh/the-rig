@@ -14,14 +14,33 @@ tip_command_available() {
     -f "$REPO/.codex/skills/$1/SKILL.md" ]]
 }
 
-# Evidence of use is a whole invocation (/name or $name) not embedded in a
-# path or a longer name, so ".rig/tasks/" or "/rig-task-list" never count as /rig-task.
+# Evidence of use is a whole command invocation (/name or $name) sitting where a
+# command word would sit. A path, a filename, or a shell snippet is not:
+#   "docs/rig-task"      → no (path segment)
+#   "see /rig-task.md"   → no (a file, not a command)
+#   "cd ~/rig-task"      → no (home-relative path)
+#   "echo $rig_task"     → no (shell variable)
+# A sentence-final "/rig-task." still counts.
 tip_command_already_used() {
-  local escaped
+  local name="$1" escaped invocation prefix suffix
+  local files=("$RIG_DIR/memory/PROGRESS.md" "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md")
   # Escape ERE metacharacters so a name such as "a.b" matches only itself.
-  escaped=$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
-  grep -Eq -- "(^|[^A-Za-z0-9_./-])[/\$]${escaped}([^A-Za-z0-9_/-]|$)" \
-    "$RIG_DIR/memory/PROGRESS.md" "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md" 2>/dev/null
+  escaped=$(printf '%s' "$name" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
+  # A "/" or "$" only opens an invocation when it is not glued to a path
+  # ("docs/rig-task", "~/rig-task"), and the name must not run into a path
+  # character or a filename extension ("/rig-task.md", "/rig-task-list").
+  prefix='(^|[^A-Za-z0-9_./~-])'
+  suffix='([^A-Za-z0-9_/.~-]|$)'
+  if [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    # "$name" is exactly how a shell variable expands, so an un-hyphenated name
+    # can only be evidenced by the slash form. A missed suppression costs one
+    # extra tip; a false one hides the tip forever.
+    invocation="/${escaped}"
+  else
+    invocation="[/\$]${escaped}"
+  fi
+  grep -Eq -- "${prefix}${invocation}${suffix}" "${files[@]}" 2>/dev/null ||
+    grep -Eq -- "${prefix}${invocation}\.[[:space:]]*$" "${files[@]}" 2>/dev/null
 }
 
 # How the active provider invokes a Rig workflow, matching session-start.sh's
