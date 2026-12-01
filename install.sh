@@ -5750,11 +5750,17 @@ PYEOF
     if [[ -f "$GIT_EXCLUDE" ]]; then
       if guard_destination_before_write "$GIT_COMMON_DIR" "$GIT_EXCLUDE" "info/exclude"; then
         begin_direct_writer_report "$GIT_COMMON_DIR" "$GIT_EXCLUDE" "info/exclude"
-        if ! grep -qF ".rigpath" "$GIT_EXCLUDE"; then
-          echo ".rigpath" >> "$GIT_EXCLUDE"
-          success "Added .rigpath to .git/info/exclude"
+        # Anchor to the repository root; migrate a legacy unanchored line.
+        if grep -qxF ".rigpath" "$GIT_EXCLUDE" 2>/dev/null; then
+          _rig_exclude_tmp="$(mktemp "${TMPDIR:-/tmp}/rig-exclude.XXXXXX")"
+          grep -vxF ".rigpath" "$GIT_EXCLUDE" > "$_rig_exclude_tmp" || true
+          mv "$_rig_exclude_tmp" "$GIT_EXCLUDE"
+        fi
+        if ! grep -qxF "/.rigpath" "$GIT_EXCLUDE" 2>/dev/null; then
+          echo "/.rigpath" >> "$GIT_EXCLUDE"
+          success "Added /.rigpath to .git/info/exclude"
         else
-          info ".rigpath already in .git/info/exclude"
+          info "/.rigpath already in .git/info/exclude"
         fi
         finish_direct_writer_report
       else
@@ -5848,9 +5854,22 @@ PYEOF
         # silently skipping the real "bin/rig" entry depending on find(1)'s
         # enumeration order. Exact-line matching removes that ordering hazard
         # for every entry, not just the bin/rig* ones.
+        # Entries are anchored to the repository root. An unanchored ".claude/"
+        # matches a directory of that name at any depth, which silently hides
+        # template sources and new files under them (it hid a shipped command
+        # template twice). Anchoring also migrates a legacy unanchored line the
+        # installer previously wrote for the same path.
         _stealth_exclude() {
-          local entry="$1"
-          if ! grep -qxF "$entry" "$GIT_EXCLUDE"; then
+          local entry="/${1#/}"
+          local legacy="${1#/}"
+          local tmp
+          if [ "$legacy" != "$entry" ] && grep -qxF "$legacy" "$GIT_EXCLUDE" 2>/dev/null; then
+            tmp="$(mktemp "${TMPDIR:-/tmp}/rig-exclude.XXXXXX")"
+            grep -vxF "$legacy" "$GIT_EXCLUDE" > "$tmp" || true
+            mv "$tmp" "$GIT_EXCLUDE"
+            info "Stealth: anchored legacy exclude $legacy -> $entry"
+          fi
+          if ! grep -qxF "$entry" "$GIT_EXCLUDE" 2>/dev/null; then
             echo "$entry" >> "$GIT_EXCLUDE"
             success "Stealth: excluded $entry from git"
           else
