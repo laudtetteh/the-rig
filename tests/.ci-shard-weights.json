@@ -115,5 +115,6 @@
   "tests/test_opencode_installed_delivery.bats": 45.0,
   "tests/test_opencode_bootstrap_provenance.bats": 10.0,
   "tests/test_opencode_external_rig_mutation.bats": 5.0,
-  "tests/test_opencode_lifecycle_events.bats": 5.0
+  "tests/test_opencode_lifecycle_events.bats": 5.0,
+  "tests/test_opencode_guard_adapter.bats": 45.0
 }

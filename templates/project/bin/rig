@@ -122,17 +122,26 @@ if manifest.is_file():
                     and not (primary / rel).is_symlink()):
                 paths.append(rel)
             # A text hash alone is not ownership proof: require matching
-            # generated-OpenCode provenance and unchanged regular content.
+            # OpenCode provenance and unchanged regular content. Generated
+            # mirrors and the native pre-write guard have different
+            # generators, so classify each exact allowlisted path first.
             owned = re.fullmatch(r"([0-9a-fA-F]{64})  (.+)", line)
-            if owned and re.fullmatch(
+            source = None
+            if re.fullmatch(
                 r"\.opencode/(?:skills/rig-[a-z0-9]+(?:-[a-z0-9]+)*/SKILL\.md|"
                 r"commands/rig-[a-z0-9]+(?:-[a-z0-9]+)*\.md)", rel
             ):
+                source, generator = "generated-opencode", "opencode-mirror"
+            elif re.fullmatch(
+                r"\.opencode/(?:plugins/rig-guard\.ts|rig-guard/core\.mjs)", rel
+            ):
+                source, generator = "opencode-native", "install.sh"
+            if owned and source is not None:
                 entry = entries.get(rel)
                 digest = owned.group(1).lower()
                 if (isinstance(entry, dict) and entry.get("owner") == "rig"
-                        and entry.get("source") == "generated-opencode"
-                        and entry.get("generator") == "opencode-mirror"
+                        and entry.get("source") == source
+                        and entry.get("generator") == generator
                         and entry.get("provider") == "opencode"
                         and entry.get("type") == "file"
                         and entry.get("sha256") == digest
@@ -1971,7 +1980,7 @@ except (OSError, ValueError):
 state_agents = state_data.get("agents") if isinstance(state_data, dict) else None
 if isinstance(state_agents, list) and "opencode" in state_agents:
     check("opencode_capabilities", True,
-          "OpenCode project target selected; global delivery and lifecycle/session support are unavailable",
+          "OpenCode project target selected; global delivery and lifecycle/session support are unavailable (pre-write enforcement is reported separately by opencode_guard_adapter)",
           state=ADVISORY)
 else:
     check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
@@ -2111,6 +2120,38 @@ for family, pattern in (
                                   "inspect the listed paths and preview a project-only Rig installer upgrade", None)
 check("opencode_skills", *opencode_inventory["skills"])
 check("opencode_commands", *opencode_inventory["commands"])
+
+# Capability 1 of #752 is a project-scoped pre-write adapter, not lifecycle
+# support. Report it separately so a missing adapter cannot be mistaken for
+# full OpenCode parity.
+opencode_guard_paths = [".opencode/plugins/rig-guard.ts", ".opencode/rig-guard/core.mjs"]
+if target_metadata_invalid:
+    check("opencode_guard_adapter", True, "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_guard_adapter", True, "OpenCode is not selected", state=SKIPPED)
+else:
+    guard_missing = [rel for rel in opencode_guard_paths if not regular_content_file(root / rel)]
+    guard_recorded = [rel for rel in opencode_guard_paths
+                      if isinstance((opencode_entries or {}).get(rel), dict)
+                      and (opencode_entries or {})[rel].get("owner") == "rig"
+                      and rel in manifest_paths]
+    if guard_recorded and guard_missing:
+        check("opencode_guard_adapter", False,
+              "missing pre-write enforcement adapter: " + ", ".join(guard_missing),
+              fix="preview a project-only Rig installer upgrade")
+    elif not guard_recorded:
+        # An install from before Capability 1 has no baseline. Report the gap
+        # without failing a project that predates the adapter.
+        check("opencode_guard_adapter", True,
+              "pre-write enforcement is not recorded as Rig-owned manifest provenance; preview a project-only Rig installer upgrade to add it",
+              state=ADVISORY)
+    elif len(guard_recorded) != len(opencode_guard_paths):
+        check("opencode_guard_adapter", True,
+              "pre-write enforcement present but only partly recorded as Rig-owned manifest provenance",
+              state=ADVISORY)
+    else:
+        check("opencode_guard_adapter", True,
+              "pre-write enforcement installed for OpenCode 2.4.2; lifecycle/session support remains unavailable")
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"

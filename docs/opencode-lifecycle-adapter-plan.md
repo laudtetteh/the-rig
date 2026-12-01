@@ -1,7 +1,9 @@
 # OpenCode lifecycle adapter plan (#752)
 
-Status: **design + scope only**. No adapter is installed. OpenCode remains project-only
-and capability-gated until the acceptance below passes.
+Status: **Capability 1 delivered; later capabilities remain gated.** OpenCode stays
+project-only. The shipped adapter enforces pre-write protection for the exact
+V2 `2.4.2` runtime and makes no lifecycle, session, compaction, wrap, subagent,
+global-delivery, or full protected-path parity claim.
 
 ## Goal
 
@@ -14,8 +16,9 @@ implement, advertise, or test capabilities beyond the evidence available.
 | Capability | Status | Evidence |
 |---|---|---|
 | Exact version/API fail-closed gate | Supported project tier | runtime-evidence.json, probe-runtime.sh |
-| Mutation interception (selected calls) | Gated | plugin-contract.sh, external-rig-mutation-contract.py |
-| Protected paths / commit policy | Gated | no complete target inventory |
+| Mutation interception (selected calls) | Gated (research only) | plugin-contract.sh, external-rig-mutation-contract.py |
+| Capability 1: pre-write enforcement | **Delivered for V2.4.2** | `templates/project/.opencode/`, `guard-contract.sh`, `test_opencode_guard_adapter.bats` |
+| Protected paths / commit policy | Gated (pre-write paths only) | adapter rules; commit-policy parity not implemented |
 | Static permission behavior | Gated | config parsed only |
 | Native session identity | Gated | bounded ses_/child/fork + one continuation |
 | Session consumers | Gated | no OpenCode persisted-session integration |
@@ -124,7 +127,53 @@ Required checks:
 - no lifecycle/session claim
 - no protected-path parity claim beyond tested paths
 
+## Capability 1 delivered
+
+Shipped artifacts:
+
+- `templates/project/.opencode/plugins/rig-guard.ts` — the only plugin entry. It
+  reads `ctx.app.version`, resolves `.rigpath`/`.rig`, loads project protected
+  rules, and registers one `execute.before` hook.
+- `templates/project/.opencode/rig-guard/core.mjs` — plain ESM decision logic
+  (version pin, rule expansion, target extraction, path canonicalization,
+  symlink-ancestor resolution, shell tokenization, patch headers).
+- `tests/fixtures/opencode/guard-contract.sh` — isolated exact-version live
+  fixture using the shipped files and the shipped `protected-paths.txt`.
+- `tests/test_opencode_guard_adapter.bats` — static, unit, and gated live tests.
+- `bin/rig doctor` — `opencode_guard_adapter` reports presence and manifest
+  ownership independently of the lifecycle/global capability advisory.
+
+OpenCode commands and skills are **generated at install time** from
+`templates/project/.claude/commands/*.md` by `installer/generate-opencode-*.py`,
+exactly like the Codex tree. No rendered OpenCode command or skill is checked
+into `templates/`; only the guard's two source files are shipped, and
+`tests/test_template_parity.bats` fails if untracked build output reappears
+under `templates/`.
+
+Verified behavior in the exact V2.4.2 standalone runtime (2026-11-30):
+
+| Case | Result |
+|---|---|
+| `write` to in-repo `CLAUDE.md` | denied; file unchanged |
+| `write` to an allowed `src/` path | allowed; file created |
+| `edit` of in-repo `CLAUDE.md` | denied; original preserved |
+| `shell` writing `CLAUDE.md` | denied; file unchanged |
+| `shell` writing external `$RIG_DIR/processes/` | denied; file absent |
+| `write` with no target field | denied as uninspectable |
+
+Unit coverage additionally proves relative aliases, `$RIG_DIR` expansion,
+symlink-ancestor escapes, multi-target patches with one protected target,
+unparseable patches, unknown versions (conservative denial), and unknown tools
+(no denial).
+
+Limits kept explicit: shell targets are detected conservatively from the raw
+command, not from a parsed authoritative target list, so a shell command that
+merely reads a protected path is refused as well. FIFO/race behavior is not
+proven. Commit-policy parity, session binding, lifecycle events, compaction,
+wrap, subagents, global delivery, and TUI/model execution remain gated.
+
 ## Release stance
 
-No release until Capability 1 (and any later capabilities) pass full acceptance
-and exact-head CI. OpenCode parity claims must remain gated in the meantime.
+Capability 1 is eligible for release after exact-head CI and the normal review
+gates pass. Later capabilities remain gated and must not be described as
+delivered while this adapter is the only installed OpenCode enforcement.

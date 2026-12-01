@@ -186,9 +186,12 @@ PY
 
 @test "OpenCode target metadata is valid and doctor reports unavailable lifecycle support" {
   printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.opencode/plugins" "$CASE_DIR/.opencode/rig-guard"
+  printf '// guard\n' > "$CASE_DIR/.opencode/plugins/rig-guard.ts"
+  printf '// core\n' > "$CASE_DIR/.opencode/rig-guard/core.mjs"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
-  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="pass"; assert c["opencode_capabilities"]["state"]=="advisory" and "global delivery and lifecycle/session support are unavailable" in c["opencode_capabilities"]["detail"]'
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="pass"; assert c["opencode_capabilities"]["state"]=="advisory" and "global delivery and lifecycle/session support are unavailable" in c["opencode_capabilities"]["detail"]; assert c["opencode_guard_adapter"]["state"]=="advisory" and "pre-write enforcement" in c["opencode_guard_adapter"]["detail"]'
 }
 
 @test "legacy manifest requires Claude settings when target metadata is absent or malformed" {

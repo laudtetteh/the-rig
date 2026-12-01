@@ -1,6 +1,6 @@
 # OpenCode runtime contract
 
-**Status:** OpenCode V2 `2.4.2` supports the bounded project delivery tier in v1.31.0. V1 `1.18.10`, other versions, and unverified modes remain unsupported.
+**Status:** OpenCode V2 `2.4.2` supports the bounded project delivery tier in v1.31.0 and the project-scoped Capability 1 pre-write adapter for #752. V1 `1.18.10`, other versions, and unverified modes remain unsupported.
 
 **Reviewed:** 2026-11-30
 **Fixture:** [`tests/fixtures/opencode/`](../tests/fixtures/opencode/)
@@ -8,7 +8,7 @@
 
 ## Decision
 
-Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate runtime contracts. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown; V1 is unsupported. V2 has a project-only delivery tier: the installer selects and maintains generated project commands and skills for the exact `2.4.2` version. The isolated fixture proves root/nested project instruction loading in `--standalone run`, project command invocation through the session API, and experimental skill activation through its API. It does not prove model execution or TUI behavior for delivered Rig workflows. Selected plugin interception and native session identity observations are research evidence; no OpenCode lifecycle adapter is installed. Command-list and skill-list endpoints do not expose the project definitions exercised by the invocation fixture.
+Track OpenCode V1 `1.18.10` and V2 `2.4.2` as separate runtime contracts. V1 project command and skill discovery is reproduced, but instruction loading and command execution remain unknown; V1 is unsupported. V2 has a project-only delivery tier: the installer selects and maintains generated project commands and skills for the exact `2.4.2` version. The isolated fixture proves root/nested project instruction loading in `--standalone run`, project command invocation through the session API, and experimental skill activation through its API. It does not prove model execution or TUI behavior for delivered Rig workflows. Selected plugin interception and native session identity observations are research evidence. A project-scoped pre-write adapter (`rig-guard`) is installed for Capability 1; no lifecycle, session, compaction, wrap, or subagent adapter is installed. Command-list and skill-list endpoints do not expose the project definitions exercised by the invocation fixture.
 
 Do not infer behavior across the V1/V2 boundary. The official migration guide documents distinct configuration and plugin contracts, and the official plugin migration guide warns that V1 plugins do not automatically run on V2. Documentation is a lead for fixture design; it is not runtime evidence for either pinned version.
 
@@ -49,8 +49,8 @@ The machine on which these probes ran had the V2 executable locally installed. V
 | Project skills | File discovery verified | Experimental session skill API loaded `.opencode`, `.agents`, and `.claude` skill bodies; list endpoint omitted them | Generated V2 project skills are delivered; experimental route stability and TUI behavior remain gated |
 | Instructions (`AGENTS.md`, `CLAUDE.md`) | Inconclusive | Root/nested AGENTS precedence and default CLAUDE fallback each loaded once in exact `--standalone run`; explicit JSONC CLAUDE path also observed | Verified in the exact V2 CLI mode; gate TUI, global precedence, and reload |
 | Global paths and precedence | Untested | Untested | Not established; keep capability-gated |
-| Plugin hook registration | Untested | V2 `setup(ctx)` and `execute.before` registered | Candidate evidence only |
-| Mutation interception | Untested | Exact write/edit/shell probe calls denied; full target coverage unproven | No protected-path or commit-policy parity claim |
+| Plugin hook registration | Untested | V2 `setup(ctx)` and `execute.before` registered; shipped `rig-guard` uses one `execute.before` hook | Pre-write adapter only; no lifecycle registration |
+| Mutation interception | Untested | Shipped adapter denies protected `write`/`edit`/`shell`/malformed payloads and allows ordinary writes in the exact standalone fixture; shell targets remain conservative | Pre-write paths only; no commit-policy parity, FIFO/race, TUI, or full-route claim |
 | Static permission behavior | Untested | Configuration parsed; enforcement not proven | No static-policy guarantee |
 | MCP/config non-interference | Untested | Untested | User-owned; Rig must not rewrite it |
 | Sessions and lifecycle | Untested | Create/child/fork identity fields and `session.created` verified; one model-backed native-root continuation succeeded in isolated standalone mode; general resume, end, and compaction remain unproven | No lifecycle adapter or session support claim |

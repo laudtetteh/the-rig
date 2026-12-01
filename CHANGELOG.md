@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Added OpenCode Capability 1 pre-write enforcement for the exact V2 `2.4.2` runtime. A project-scoped `rig-guard` plugin denies protected `write`, `edit`, `shell`, malformed, alias, symlink-ancestor, and multi-target patch mutations while allowing ordinary writes. `bin/rig doctor` reports installation separately from lifecycle/session support, which remains unavailable (#752).
+
 ## [1.31.1] — 2026-11-30
 
 ### Fixed

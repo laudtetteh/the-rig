@@ -10,6 +10,21 @@ teardown() {
   rm -rf "$TEST_ROOT"
 }
 
+@test "template source never ships a generated .rigpath pointer" {
+  run find "$REPO_ROOT/templates" -name .rigpath -print
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "template source has no untracked or ignored build artifacts" {
+  run git -C "$REPO_ROOT" ls-files --others --exclude-standard templates
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run git -C "$REPO_ROOT" ls-files --others --ignored --exclude-standard templates
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "project GitHub templates have canonical source parity" {
   for rel in \
     .github/PULL_REQUEST_TEMPLATE.md \
@@ -40,7 +55,7 @@ teardown() {
 
   run bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
     --project-name Test --tracking repo --strategy merge \
-    --project-agent both --feature-docs --subagents --contribute
+    --project-agent all --feature-docs --subagents --contribute
   [ "$status" -eq 0 ]
 
   python3 - "$REPO_ROOT/templates/project" "$target" > "$missing_report" <<'PYEOF'
