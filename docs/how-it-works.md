@@ -881,6 +881,7 @@ its TUI, lifecycle, and provider-side enforcement are not covered by this table.
 | `/rig-status` | State dashboard + health | Default: current branch, active tasks (with goals), backlog count, recent PROGRESS entries, pending housekeeping flags, and a one-line health verdict from `bin/rig doctor`. Fast alternative to loading full context files. `--health` runs the full check below. Replaces `/status`, which shadowed Claude Code's built-in `/status` panel (#714). |
 | `/rig-doc-list` | Docs index | Reads `docs/INDEX.md` and displays the table. Use before loading a full doc file to identify which one covers what you need. |
 | `/rig-help` | Command reference | Prints all Rig commands with one-liner descriptions and key flags. Self-contained — no individual command files are loaded. |
+| `/rig-skills` / `$rig-skills` | Skill inventory | Lists the Rig-provided skills installed in the project — purpose, source scope (project/global), opt-in status, and per-provider availability — read from the install manifest rather than filenames, so user, plugin, and provider-native skills are never claimed. |
 | `/rig-status --health` | Rig health check | Runs provider-neutral status checks for hooks, memory, adapter wiring, and pending flags. |
 
 ### Governance and housekeeping

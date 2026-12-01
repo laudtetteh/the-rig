@@ -84,6 +84,7 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 | `/rig-connector-preflight` | Check declared connector dependencies before a workflow needs them. | — |
 | `/rig-propose` | _(opt-in: `--contribute`)_ Propose a change to Rig governance files (hooks, processes, rules, CLAUDE.md). Writes a diff for human review — never applies it directly. | — |
 | `/rig-gaps` | _(opt-in: `--contribute`)_ Log and submit workflow friction observed during a task. | `--push` (append to local Rig repo), `--submit` (create GitHub issue) |
+| `/rig-skills` | List the Rig-provided skills installed in this project — purpose, source scope (project/global), opt-in status, and per-provider availability — read from the install manifest, not filenames. | — |
 | `/rig-help` | This command. | — |
 
 ---
@@ -120,5 +121,6 @@ For Claude Code, the project wiring and bundled Claude Code commands provide fou
 ## Notes
 
 - This table is maintained manually; update it when a new command is added or flags change
+- For a complete provider-aware skill inventory (which Rig skills are installed, with scope and per-provider availability), run `/rig-skills` (Codex `$rig-skills`)
 - For full command details, read the relevant `.claude/commands/[name].md` file
 - For Rig storage, identity, and manifest terms, see the [glossary](https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md)

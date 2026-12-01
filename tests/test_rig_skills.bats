@@ -1,0 +1,295 @@
+#!/usr/bin/env bats
+#
+# tests/test_rig_skills.bats — issue #734.
+#
+# `/rig-skills` is a read-only, provider-aware inventory of the skills The Rig
+# provides. It is authored once as a canonical Claude command
+# (templates/project/.claude/commands/rig-skills.md); Codex and OpenCode entry
+# points are generated from that source at install time. The inventory is read
+# from the install manifest(s), never inferred from filenames, so it lists only
+# Rig-owned skills and never a user, plugin, or provider-native skill.
+
+REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-skills.md"
+
+setup() {
+  TEST_ROOT="$(mktemp -d)"
+  export HOME="$TEST_ROOT/home"
+  mkdir -p "$HOME"
+}
+
+teardown() {
+  rm -rf "$TEST_ROOT"
+}
+
+# Extract the self-contained inventory script embedded in the canonical command.
+inventory_script() {
+  sed -n '/# rig-skills-inventory:start/,/# rig-skills-inventory:end/p' "$COMMAND" | sed '1d;$d'
+}
+
+# A 64-hex manifest hash placeholder; the inventory reader parses paths only.
+HEX="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+write_manifest() {
+  local manifest="$1"
+  shift
+  : > "$manifest"
+  for rel in "$@"; do
+    printf '%s  %s\n' "$HEX" "$rel" >> "$manifest"
+  done
+}
+
+run_inventory() {
+  run python3 -c "$(inventory_script)" "$1" "$2" --json
+}
+
+# ── Canonical source and three-provider parity ────────────────────────────────
+
+@test "rig-skills renders to Claude, Codex, and OpenCode from one canonical source" {
+  local gen_codex="$TEST_ROOT/codex" gen_oc_cmd="$TEST_ROOT/oc-cmd" gen_oc_skill="$TEST_ROOT/oc-skill"
+
+  run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$gen_codex" --base-branch main "$COMMAND"
+  [ "$status" -eq 0 ]
+  run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$gen_oc_cmd" --base-branch main "$COMMAND"
+  [ "$status" -eq 0 ]
+  run python3 "$REPO_ROOT/installer/generate-opencode-skills.py" \
+    --output "$gen_oc_skill" --base-branch main "$COMMAND"
+  [ "$status" -eq 0 ]
+
+  for rendered in \
+    "$COMMAND" \
+    "$gen_codex/rig-skills/references/command.md" \
+    "$gen_oc_cmd/rig-skills.md" \
+    "$gen_oc_skill/rig-skills/SKILL.md"; do
+    [ -f "$rendered" ]
+    grep -Fq '# rig-skills-inventory:start' "$rendered"
+    grep -Fq 'install manifest' "$rendered"
+  done
+
+  # Codex rewrites slash invocations to dollar form; the inventory script body
+  # is preserved byte-for-byte apart from that translation.
+  grep -Fq '# Command: $rig-skills' "$gen_codex/rig-skills/references/command.md"
+  grep -Fq '$rig-help' "$gen_codex/rig-skills/references/command.md"
+
+  # OpenCode renders carry the project-tier capability boundary.
+  grep -Fq 'OpenCode project delivery boundary (V2.4.2)' "$gen_oc_cmd/rig-skills.md"
+  grep -Fq 'OpenCode project delivery boundary (V2.4.2)' "$gen_oc_skill/rig-skills/SKILL.md"
+}
+
+@test "rig-skills is a rig-prefixed name clear of the reserved command list" {
+  [ "$(head -1 "$COMMAND")" = "# Command: /rig-skills" ]
+  local reserved
+  reserved="$(awk 'NF == 2 && $1 !~ /^#/ { print $2 }' "$REPO_ROOT/installer/reserved-command-names.txt" | sort -u)"
+  if printf '%s\n' "$reserved" | grep -Fxq 'rig-skills'; then
+    echo "rig-skills is reserved"; return 1
+  fi
+}
+
+# ── Inventory behaviour ───────────────────────────────────────────────────────
+
+@test "inventory lists Rig skills with purpose, scope, and per-provider availability" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$repo/.agents/skills/rig-task/references" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.agents/skills/rig-task/references/command.md"
+  write_manifest "$rig/memory/.rig-manifest" \
+    ".claude/commands/rig-task.md" \
+    ".agents/skills/rig-task/SKILL.md" \
+    ".agents/skills/rig-task/references/command.md"
+
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+assert data["ok"] is True
+names = {s["name"]: s for s in data["skills"]}
+assert "rig-task" in names, names
+task = names["rig-task"]
+assert task["scope"] == "project"
+assert task["purpose"] == "Start a new unit of work."
+assert task["providers"] == {"claude": True, "codex": True, "opencode": False}
+PY
+}
+
+@test "inventory reports opt-in components and their install status truthfully" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+
+  # Without the opt-in flag, the feature-docs command is absent and reported.
+  write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+names = {s["name"] for s in data["skills"]}
+assert "rig-doc-feature" not in names
+assert "feature-docs" in data["opt_in_not_installed"]
+assert "contribute" in data["opt_in_not_installed"]
+PY
+
+  # With the flag, the command appears and is labelled opt-in.
+  printf '# Command: /rig-doc-feature\n\nWrite a feature doc.\n' > "$repo/.claude/commands/rig-doc-feature.md"
+  write_manifest "$rig/memory/.rig-manifest" \
+    ".claude/commands/rig-task.md" ".claude/commands/rig-doc-feature.md"
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+by_name = {s["name"]: s for s in data["skills"]}
+assert by_name["rig-doc-feature"]["opt_in"] == "feature-docs"
+assert "feature-docs" not in data["opt_in_not_installed"]
+PY
+}
+
+@test "inventory never lists a user or plugin skill absent from the manifest" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  printf '# Command: /my-custom\n\nA user command.\n' > "$repo/.claude/commands/my-custom.md"
+
+  write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+names = {s["name"] for s in data["skills"]}
+assert "rig-task" in names
+assert "my-custom" not in names
+PY
+}
+
+@test "inventory marks an unselected provider as not installed" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+
+  write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+task = {s["name"]: s for s in data["skills"]}["rig-task"]
+assert task["providers"] == {"claude": True, "codex": False, "opencode": False}
+PY
+}
+
+@test "inventory reports a missing or unreadable manifest instead of guessing" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+
+  # No manifest at all: the JSON form reports the reason, and the human form
+  # says it is unavailable rather than printing an empty inventory.
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 2 ]
+  python3 - "$output" <<'JSONCHECK'
+import json, sys
+data = json.loads(sys.argv[1])
+assert data["ok"] is False, data
+assert "missing or unreadable" in data["error"], data
+JSONCHECK
+  run python3 -c "$(inventory_script)" "$repo" "$rig"
+  [ "$status" -eq 2 ]
+  case "$output" in *unavailable*) ;; *) return 1 ;; esac
+
+  # A manifest that is not a regular file is refused the same way.
+  rm -rf "$rig/memory/.rig-manifest"
+  mkfifo "$rig/memory/.rig-manifest"
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 2 ]
+  rm -f "$rig/memory/.rig-manifest"
+
+  # A malformed manifest line is refused the same way.
+  printf 'not-a-valid-manifest-line\n' > "$rig/memory/.rig-manifest"
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 2 ]
+}
+
+# ── Fresh install and upgrade migration ───────────────────────────────────────
+
+@test "fresh install and upgrade both deliver rig-skills to every selected provider" {
+  local project="$TEST_ROOT/project"
+  local bin="$TEST_ROOT/bin"
+  mkdir -p "$project" "$bin"
+  git -C "$project" init -q
+  git -C "$project" config user.email test@example.com
+  git -C "$project" config user.name Test
+  # Hosted CI has no OpenCode binary, and the installer requires the pinned
+  # version for an OpenCode project target. Stub the exact reported version.
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+
+  # Fresh install with all three providers.
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$project" \
+    --project-name Test --tracking repo --strategy merge --project-agent all </dev/null
+  [ "$status" -eq 0 ]
+  [ -f "$project/.claude/commands/rig-skills.md" ]
+  [ -f "$project/.agents/skills/rig-skills/SKILL.md" ]
+  [ -f "$project/.opencode/commands/rig-skills.md" ]
+  [ -f "$project/.opencode/skills/rig-skills/SKILL.md" ]
+
+  # Upgrade migration from the prior release.
+  local old="$TEST_ROOT/installer-v1.31.1" legacy="$TEST_ROOT/legacy"
+  mkdir -p "$old"
+  git -C "$REPO_ROOT" archive v1.31.1 | tar -xf - -C "$old"
+  mkdir -p "$legacy"
+  git -C "$legacy" init -q
+  git -C "$legacy" config user.email test@example.com
+  git -C "$legacy" config user.name Test
+  run env PATH="$bin:$PATH" bash "$old/install.sh" --project-only --target "$legacy" \
+    --project-name Legacy --tracking repo --strategy merge --project-agent all </dev/null
+  [ "$status" -eq 0 ]
+  [ ! -e "$legacy/.claude/commands/rig-skills.md" ]
+
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$legacy" \
+    --project-name Legacy --tracking repo --strategy upgrade --project-agent all </dev/null
+  [ "$status" -eq 0 ]
+  [ -f "$legacy/.claude/commands/rig-skills.md" ]
+  [ -f "$legacy/.agents/skills/rig-skills/SKILL.md" ]
+  [ -f "$legacy/.opencode/commands/rig-skills.md" ]
+  [ -f "$legacy/.opencode/skills/rig-skills/SKILL.md" ]
+}
+
+@test "inventory reads a generated global skill's purpose instead of reporting it unavailable" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory" "$HOME/.claude/skills/rig-refactor"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
+  # The shape the installer generates: frontmatter, a heading, then a blockquote.
+  printf -- '---\nname: rig-refactor\ndescription: Refactor a module without changing behaviour.\n---\n\n# Skill: rig-refactor\n\n> Triggered by "refactor this to..."\n\nBody text.\n' \
+    > "$HOME/.claude/skills/rig-refactor/SKILL.md"
+  write_manifest "$HOME/.claude/.rig-global-manifest" "skills/rig-refactor/SKILL.md"
+
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+rows = {row["name"]: row for row in data["skills"]}
+assert "rig-refactor" in rows, data
+assert rows["rig-refactor"]["purpose"] == "Refactor a module without changing behaviour.", rows["rig-refactor"]
+assert rows["rig-refactor"]["scope"] == "global", rows["rig-refactor"]
+PY
+}
+
+@test "inventory refuses a manifest that records no entries" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo/.claude/commands" "$rig/memory"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  printf '# Rig manifest\n' > "$rig/memory/.rig-manifest"
+
+  run_inventory "$repo" "$rig"
+  [ "$status" -eq 2 ]
+  case "$output" in *"records no Rig-owned entries"*) ;; *) return 1 ;; esac
+}
