@@ -86,6 +86,7 @@ The Rig has two layers that load in sequence at every session start:
 | Task lifecycle | `templates/project/.rig/tasks/` | Structured task files through backlog → active → done |
 | Claude/Codex adapters | `templates/project/.claude/`, `.codex/`, generated `.agents/skills/` | Shared command behavior and protected-path enforcement across both agents |
 | OpenCode project delivery | Generated `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`, plus the `.opencode/plugins/rig-guard.ts` pre-write guard | Project workflows rendered from the canonical Claude commands, with protected-path pre-write enforcement for V2 `2.4.2`; no OpenCode lifecycle or session adapter |
+| Skill inventory | `templates/project/.claude/commands/rig-skills.md` (generated Codex `$rig-skills` and OpenCode `rig-skills`) | Lists the Rig-provided skills installed in the project — purpose, source scope, opt-in status, and per-provider availability — read from the install manifest |
 | Feature docs | `templates/project/docs/features/` | README index + `/rig-doc-feature` and `/rig-refresh-feature-doc` commands for capturing and maintaining business-critical feature knowledge |
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
 | GitHub templates | `templates/project/.github/` | PR template + 3 issue templates |
@@ -418,6 +419,7 @@ bin/rig session index [--json] → read-only, bounded search of Rig session reco
 /rig-status   →  project dashboard (branch, active tasks, backlog, recent progress, flags) + one-line health verdict
 /rig-doc-list     →  show docs/INDEX.md without loading full doc files
 /rig-help     →  print all Rig commands with descriptions and key flags
+/rig-skills   →  list Rig-provided skills: purpose, scope (project/global), opt-in status, and per-provider availability
 Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 /rig-status --health  →  full provider-neutral health check for hooks, memory, adapters, and flags
 ```
