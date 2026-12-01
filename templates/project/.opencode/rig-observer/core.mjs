@@ -19,9 +19,13 @@
 //
 //   Capability 6 — subagent lineage. A spawned subagent is a real child
 //     session: `session.created` carries `parentID` and the child executes its
-//     own steps. `experimental.job.updated` carries `childSessionID`, the
-//     parent `sessionID`, status, agent and description. The observer records
-//     the parent→child edge; it does not control or wait on subagents.
+//     own steps. `experimental.job.updated` carries its payload under
+//     `data.info` (the envelope's `properties` is `null`), including
+//     `childSessionID`, the parent `sessionID`, status, agent and description.
+//     Earlier fixtures recorded the same payload under `properties.info`, so
+//     the reader stays tolerant of both shapes while `data.info` is the one
+//     the runtime emits. The observer records the parent→child edge; it does
+//     not control or wait on subagents.
 //
 // Version contract: OpenCode 2.4.2 only. Unknown versions and malformed
 // events produce no record and never throw into the runtime.
@@ -88,8 +92,9 @@ export function eventFields(event) {
   const envelope = event && typeof event === "object" ? event : {};
   const data = envelope.data && typeof envelope.data === "object" ? envelope.data : {};
   const props = envelope.properties && typeof envelope.properties === "object" ? envelope.properties : data;
-  // Real session events carry `data`; job events carry `properties.info`.
-  // Read `data` first so the observed shape is the one that matters.
+  // Real session events carry `data`; job events carry `data.info` with
+  // `properties: null`, while older recordings used `properties.info`. Read
+  // `data` first so the observed shape is the one that matters.
   const info = props.info && typeof props.info === "object"
     ? props.info
     : data.info && typeof data.info === "object" ? data.info : {};

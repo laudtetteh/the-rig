@@ -1063,6 +1063,11 @@ assert d["ok"] is False'
   repo_root="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   run grep -F 'stealth_run = run(stealth_command, timeout=120)' "$repo_root/templates/project/bin/rig"
   [ "$status" -eq 0 ]
-  run grep -F 'audit did not complete within 120s' "$repo_root/templates/project/bin/rig"
+  # A timeout must read as a timeout, and a missing interpreter must not.
+  run grep -F 'except subprocess.TimeoutExpired' "$repo_root/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+  run grep -F '"audit did not run: %s" % (RUN_ERROR or "unknown error")' "$repo_root/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+  run grep -F 'RUN_ERROR = "timed out after %ss" % timeout' "$repo_root/templates/project/bin/rig"
   [ "$status" -eq 0 ]
 }

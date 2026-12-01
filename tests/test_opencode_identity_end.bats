@@ -176,6 +176,14 @@ assert parent["lineage"]["kind"] == "root", parent["lineage"]
 assert "relation" not in parent["lineage"], parent["lineage"]
 PY
 
+  # The human-readable line names the relation, not the stored edge kind: a
+  # derived child must not print "fork of".
+  run env RIG_ROOT="$target" RIG_DIR="$rigdir" "$target/bin/rig" session current \
+    --agent opencode --native-session-id ses_child0001
+  [ "$status" -eq 0 ]
+  case "$output" in *"child of"*) ;; *) return 1 ;; esac
+  case "$output" in *"fork of"*) return 1 ;; esac
+
   # An unknown relation is refused before a record is written.
   run env RIG_ROOT="$target" RIG_DIR="$rigdir" "$target/bin/rig" session bind \
     --agent opencode --native-session-id ses_bad0001 --source hook \

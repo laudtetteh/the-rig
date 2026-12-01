@@ -26,6 +26,10 @@ setup() {
   [ "$status" -eq 0 ]
   run grep -F '"live_fanout_complete": keys_a == keys_b and len(keys_a) > 0' "$FIXTURE"
   [ "$status" -eq 0 ]
+  run grep -F '"/api/event-watches"' "$FIXTURE"
+  [ "$status" -eq 0 ]
+  run grep -F '"event_watches_route_status": watches_status' "$FIXTURE"
+  [ "$status" -eq 0 ]
 }
 
 @test "observer core exposes the durable replay key without changing the merge key" {
@@ -80,5 +84,6 @@ assert evidence["resume_event_id"]["third_session_keys"], evidence["resume_event
 assert evidence["resume_durable_key"]["first_session_keys"] == [], evidence["resume_durable_key"]
 assert evidence["resume_durable_key"]["fourth_session_keys"], evidence["resume_durable_key"]
 assert evidence["history_replay_available"] is False, evidence
+assert evidence["event_watches_route_status"] == 404, evidence
 PY
 }

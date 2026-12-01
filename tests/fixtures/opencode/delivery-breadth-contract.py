@@ -15,10 +15,14 @@ Isolation: disposable HOME/XDG roots, a fresh git project, a loopback mock model
 and a runtime-generated password. No real credentials and no machine-wide
 OpenCode configuration are read.
 
-Mode note: plugins are loaded by the CLI process, not by `opencode serve`. The
-global plugin and global instruction probes therefore use
-`opencode --standalone run`; the global command and skill probes use the served
-API, which is the route the invocation fixture already proves.
+Mode note: a plugin loads in whichever process runs the agent from the project
+directory — `opencode serve` with a project cwd, `--standalone run`, and the
+TUI. What failed in an earlier probe was a managed/background service started
+without a project location, where the plugin loaded with
+`ctx.location.directory` undefined. The global plugin and global instruction
+probes therefore use `opencode --standalone run`; the global command and skill
+probes use the served API with the project cwd, which is the route the
+invocation fixture already proves.
 
 Usage: delivery-breadth-contract.py /path/to/opencode
 """
@@ -188,7 +192,9 @@ class Layout:
             'export default { id: "global-probe", async setup(ctx: any) { '
             'log({ kind: "setup", which: "global", version: ctx?.app?.version }) } }\n',
             encoding="utf-8")
-        # The Rig's current global layer writes here. OpenCode must not read it.
+        # The Rig's current global layer writes here. OpenCode reads the skills
+        # from it but not `CLAUDE.md`, so this fixture proves partial visibility
+        # rather than invisibility.
         (self.legacy_root / "CLAUDE.md").write_text(LEGACY_AGENTS_MARKER + "\n", encoding="utf-8")
         (self.legacy_root / "skills" / "rig-legacy-probe" / "SKILL.md").write_text(
             f"---\nname: rig-legacy-probe\ndescription: legacy global skill probe\n---\n{LEGACY_SKILL_MARKER}\n",

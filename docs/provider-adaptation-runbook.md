@@ -50,7 +50,7 @@ must not ship as one.
 |---|---|---|
 | **Delivery** | Install generated commands/skills/instructions the provider will load | Project tier delivered |
 | **Enforcement** | Stop or refuse a mutation the Rig protects | Pre-write guard delivered |
-| **Identity** | Bind a session to a Rig record and resolve it | Root binding delivered |
+| **Identity** | Bind a session to a Rig record and resolve it | Root binding plus runtime-reported fork/child parentage delivered |
 | **Observation** | Record lifecycle events the provider emits | Prompt/context, compaction, end, lineage delivered |
 
 Each surface has its own adapter, its own doctor check, its own fixture, and its
@@ -132,8 +132,10 @@ export default {
 - Session events put their payload under `data`
   (`session.created`, `session.deleted`, `session.execution.succeeded`,
   `session.usage.updated`, `session.compaction.*`).
-- Job events put their payload under `properties.info`
-  (`experimental.job.updated` with `kind`, `sessionID`, `childSessionID`,
+- Job events put their payload under `data.info` (the envelope's `properties`
+  is `null`). Earlier fixtures recorded them under `properties.info`; the
+  observer core tolerates both, but `data.info` is the shape the runtime emits
+  for `experimental.job.updated` (`kind`, `sessionID`, `childSessionID`,
   `status`, `agent`, `description`).
 - Durable events carry `durable: {aggregateID, seq, version}`; use
   `aggregateID:seq` as a replay key.
@@ -164,8 +166,9 @@ export default {
 - **The event stream is live-only.** Two processes attached to the same runtime
   receive the same durable `aggregateID:seq` set with no duplicates, but there
   is no history replay: a late subscriber gets only events after it connects,
-  `Last-Event-ID` is ignored, and `/api/event-watches` is not mounted in serve
-  mode. Durable keys are for consumer-side de-duplication, not resume.
+  `Last-Event-ID` is ignored, and `GET /api/event-watches` returns 404 in serve
+  mode (asserted by the replay fixture). Durable keys are for consumer-side
+  de-duplication, not resume.
 - Compaction: `session.compaction.started` / `.delta` / `.failed` / `.ended`.
   **`ended` carries `text`, not `summary`.** `failed` leaves a durable message
   record with `status: "failed"`.
@@ -182,8 +185,12 @@ export default {
   `~/.claude/skills` is also discovered, but `~/.claude/CLAUDE.md` is not read —
   so pointing a provider's global layer at another agent's home gives you skills
   only, never instructions.
-- Plugins load in the **CLI/TUI process**, not in `opencode serve`. An API-only
-  client gets no hooks even with a project plugin installed.
+- Plugins load in whatever process runs the agent **from the project directory**.
+  A `serve` process started with the project as its working directory loads the
+  project plugin and runs `setup` and `prompt`; `--standalone run` and the TUI
+  do too. The failure worth remembering is a managed/background service started
+  **without a project location**: the plugin loads with
+  `ctx.location.directory` undefined and never sees that project's events.
 - Resume: `opencode --continue` (last session) or `opencode --session <id>`
   (specific); `--fork` forks before continuing.
 
@@ -368,9 +375,9 @@ The prompt never executes and the failure looks like a broken model, not a
 plugin. Detach the loop.
 
 **3. Recorded payloads with the wrong envelope make unit tests lie.**
-Session events use `data`; job events use `properties.info`. A fixture that put
-fields at the top level passed while production never took that branch. Capture
-raw events and assert against them.
+Session events use `data`; job events use `data.info` (with `properties: null`).
+A fixture that put fields at the top level passed while production never took
+that branch. Capture raw events and assert against them.
 
 **4. A deny without an allow control is not evidence.**
 If the tool never ran, deny and allow are indistinguishable. Always pair them.
@@ -446,13 +453,15 @@ field you check for a root is not the field the relation uses. Probe one root,
 one child, and one fork — and resume the fork — before writing a
 "parentage is not exposed" claim.
 
-**16. `serve` is not the process that loads plugins.**
-A fixture that booted `opencode serve` and expected a project plugin to fire
-observed nothing; the same plugin loaded under `--standalone run` and in the
-TUI. Plugin hooks belong to the CLI/TUI process, so an API-only client has no
-adapter at all. Probe each mode you intend to claim.
+**19. A server without a project location is not the process that serves the project.**
+A #785 probe that booted `opencode serve` with the project as its working
+directory did load the project plugin and both `setup` and `prompt` fired. What
+failed was a managed/background service started with no project location: the
+plugin loaded with `ctx.location.directory` undefined, so project session events
+never reached it. The same plugin loaded under `--standalone run` and in the
+TUI. Probe each mode you intend to claim, and record the working directory.
 
-**17. A permission probe must wait for the config watcher.**
+**20. A permission probe must wait for the config watcher.**
 OpenCode reconciles project config asynchronously (under a second in the probe).
 A prompt issued immediately after rewriting `opencode.jsonc` can still see the
 previous policy, which looks like "reload does not work". Poll `/api/config`
@@ -467,36 +476,19 @@ until it agrees, then assert the tool call.
 **Delivered:** project delivery, pre-write enforcement, native session binding
 (root plus runtime-reported fork/child parentage), prompt/context and compaction
 observation, durable-end observation, subagent lineage observation, direct-call
-static deny, and a generator guard against the command-preprocessor bypass.
-
-**Delivered:** project delivery, pre-write enforcement, root session binding,
-prompt/context and compaction observation, durable-end observation, subagent
-lineage observation, direct-call static deny including `ask`, external-path rules
-and reload, global-root discovery, TUI hook and identity parity, and a generator
-guard against the command-preprocessor bypass.
+static deny including `ask`, external-path rules and permission reload,
+global-root discovery, TUI hook and identity parity, and a generator guard
+against the command-preprocessor bypass.
 
 **Not delivered, and why:**
 
 | Surface | Why |
 |---|---|
-| Fork/child parentage | The plugin API exposes no parentage; only root binding is honest |
-| Wrap obligations | Depend on a proven end and a defined obligation; end is proven, obligations are not |
-| Subagent control | The plugin API can wait, steer, and cancel a child session; no Rig control policy is installed |
-| `ask` prompts, external paths, permission reload | Not probed |
-| Global installation | No global fixture; installer rejects it |
-| TUI behaviour | Only the standalone CLI was probed |
-| Cross-process replay, ordering | Live fan-out is duplicate-free and ordered; no history replay or cursor resume in 2.4.2 |
-
-| Wrap obligations | End is proven, but it is a delete payload with no parentage and no coverage of process exit; the only shutdown signal is live-only |
-| Subagent control | Only observation is proven; steering/waiting is untested |
-
-| Subagent control | Only observation is proven; steering/waiting is untested |
+| Wrap obligations | End is proven, but the delete payload carries no parentage and no coverage of process exit; the only shutdown signal is live-only |
+| Subagent control | The plugin API can wait, steer, and cancel a child session, and that is proven on a real child; no Rig control policy is installed |
 | Global installation | A real global root exists, but the Rig owns no `~/.config/opencode` destination; its `~/.claude` layer reaches skills only, never instructions |
 | TUI workflow parity | TUI hooks and identity are proven, but TUI instruction loading and command/skill registration are not |
-| Cross-process replay, ordering | Not probed |
-| `ask` prompts, external paths, permission reload | Not probed |
-| Global installation | No global fixture; installer rejects it |
-| TUI behaviour | The standalone TUI emits `location.shutdown` on exit; a TUI attached to the background service emits nothing. Model execution of delivered Rig workflows in the TUI was not probed |
+| Cross-process replay, ordering | Live fan-out is duplicate-free and ordered; no history replay or cursor resume in 2.4.2 |
 
 When writing release notes, name these explicitly. The failure mode to avoid is
 a capability matrix that says "delivered" in one row and "gated" in the next

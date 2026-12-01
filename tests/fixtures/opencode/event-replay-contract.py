@@ -272,6 +272,14 @@ def main():
         if not wait_for(lambda: api("/api/session", timeout=3)[0] == 200, 120):
             raise SystemExit("server never became ready:\n" + (root / "server.log").read_text()[-2000:])
 
+        # `/api/event-watches` appears as a route string in the binary, so a
+        # claim that it is unmounted needs its own request. One GET is enough.
+        watches_status, _ = api("/api/event-watches")
+        if watches_status != 404:
+            raise SystemExit(
+                f"/api/event-watches was expected to be unmounted (404), got {watches_status}"
+            )
+
         first_a = spawn_observer("first-a")
         first_b = spawn_observer("first-b")
         first_session = drive_session("replay-first")
@@ -372,6 +380,7 @@ def main():
             },
             "history_replay_available": False,
             "live_fanout_complete": keys_a == keys_b and len(keys_a) > 0,
+            "event_watches_route_status": watches_status,
         }
 
         if not evidence["live_fanout_complete"]:

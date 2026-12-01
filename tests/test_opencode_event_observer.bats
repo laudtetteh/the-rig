@@ -84,6 +84,17 @@ if (running.record.durableKey !== null) throw new Error("job update claimed a du
 const completed = core.classify(records.job_completed, opts)
 if (!completed.record || completed.record.status !== "completed") throw new Error(JSON.stringify(completed))
 
+// The runtime emits the job payload under `data.info` with `properties: null`.
+// The tolerant reader must produce the same edge from that observed shape.
+const dataInfo = core.classify(records.job_running_data_info, opts)
+if (!dataInfo.record || dataInfo.record.kind !== "lineage") throw new Error(JSON.stringify(dataInfo))
+if (dataInfo.record.status !== "running") throw new Error(JSON.stringify(dataInfo))
+if (dataInfo.record.parentID !== "ses_root0000000000000000000") throw new Error(JSON.stringify(dataInfo))
+if (dataInfo.record.sessionID !== "ses_child000000000000000000") throw new Error(JSON.stringify(dataInfo))
+if (core.recordKey(dataInfo.record) !== core.recordKey(running.record)) {
+  throw new Error("data.info job record produced a different edge")
+}
+
 // A replayed job update merges into the same edge and keeps the latest status.
 const key = core.recordKey(running.record)
 if (key !== core.recordKey(completed.record)) throw new Error("lineage key unstable")

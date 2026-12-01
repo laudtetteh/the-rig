@@ -1939,11 +1939,20 @@ def run(command, timeout=10):
     # Most callers are quick git probes. The stealth audit walks every Rig
     # artifact in the project and takes 12s+ on a large checkout, so it needs
     # its own budget; a 10s cap made doctor report "audit failed to execute"
-    # for a clean audit on a slow machine.
+    # for a clean audit on a slow machine. The failure reason is kept so a
+    # timeout is not reported as a missing interpreter.
+    global RUN_ERROR
+    RUN_ERROR = None
     try:
         return subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
+    except subprocess.TimeoutExpired:
+        RUN_ERROR = "timed out after %ss" % timeout
         return None
+    except (OSError, subprocess.SubprocessError) as error:
+        RUN_ERROR = str(error) or error.__class__.__name__
+        return None
+
+RUN_ERROR = None
 
 def project_identity():
     try:
@@ -2974,7 +2983,8 @@ if stealth_script is not None:
     stealth_run = run(stealth_command, timeout=120)
     if stealth_run is None:
         check("stealth_status", False,
-              "audit did not complete within 120s", fix=shlex.join(stealth_command))
+              "audit did not run: %s" % (RUN_ERROR or "unknown error"),
+              fix=shlex.join(stealth_command))
     else:
         try:
             stealth_payload = json.loads(stealth_run.stdout)
@@ -3600,7 +3610,10 @@ line = "%s  %s  %s  %s" % (d.get("anchor") or "-", d.get("agent") or "legacy", d
 lineage = d.get("lineage") or {}
 kind = lineage.get("kind")
 if kind and kind != "root":
-    line += "  %s of %s" % (kind, lineage.get("parent_anchor") or "an unrecorded parent")
+    # A derived edge is either a fork (source session) or a child (spawned
+    # session). Both are stored with kind "fork"; `relation` says which.
+    label = lineage.get("relation") or kind
+    line += "  %s of %s" % (label, lineage.get("parent_anchor") or "an unrecorded parent")
 print(line)'
   fi
 }

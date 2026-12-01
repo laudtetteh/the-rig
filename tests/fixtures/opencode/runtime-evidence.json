@@ -59,7 +59,7 @@
         "ctx.session.prompt({sessionID, text}) on the running child returned a user message with delivery: \"steer\"; the child's next model request contained the steer text and the job emitted one running->completed pair.",
         "ctx.session.interrupt({sessionID}) returned {interrupted: true}; the job became cancelled, the child step finished error/aborted, the child outcome was interrupted, and the parent received a cancelled background result.",
         "Two independent OS-process observers on /api/event, attached before any durable event, received the same durable aggregateID:seq sequence (53 keys in the recorded run) in per-aggregate order with no duplicates, including session.deleted.",
-        "A late /api/event subscriber received only events emitted after it connected; Last-Event-ID with the raw evt_ id or the durable key replayed nothing; /api/event-watches returned 404 in serve mode."
+        "A late /api/event subscriber received only events emitted after it connected; Last-Event-ID with the raw evt_ id or the durable key replayed nothing; a single GET of /api/event-watches returned 404 in serve mode (asserted by event-replay-contract.py)."
       ],
       "fixture_results": {
         "project_config_source_discovery": "verified_for_exact_v2_4_2_api_queries",

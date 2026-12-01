@@ -3,13 +3,15 @@
 > Coexistence: The Rig’s shared `.rig` processes run across Claude Code and Codex. Provider adapters expose the same workflows through Claude commands/hooks and Codex skills/hooks; provider-specific mechanics below are labeled explicitly.
 
 OpenCode V2.4.2 currently receives a project delivery tier: the installer renders
-Rig commands and skills from the canonical command sources into `.opencode/`.
-The exact `--standalone run` fixture verifies default `CLAUDE.md` instruction
-fallback when no `AGENTS.md` takes precedence. OpenCode has no Rig lifecycle
-adapter, native Rig session records, or provider-side protected-path enforcement.
-TUI hooks and native session identity match the standalone CLI for
-`--standalone`; global installation and TUI instruction loading are outside this
-tier. See the
+Rig commands and skills from the canonical command sources into `.opencode/`, and
+installs four project-scoped adapters — a pre-write guard, native session binding
+(root plus runtime-reported fork/child parentage), a prompt/context and compaction
+observer, and a durable-end and subagent-lineage observer. The exact
+`--standalone run` fixture verifies default `CLAUDE.md` instruction fallback when
+no `AGENTS.md` takes precedence. Wrap obligations and a subagent control policy
+are not installed, and global installation and TUI instruction loading are
+outside this tier. TUI hooks and native session identity match the standalone
+CLI for `--standalone`. See the
 [OpenCode parity matrix](opencode-parity-acceptance-matrix.md).
 
 A technical deep-dive into the architecture, components, and session lifecycle. For short definitions of recurring terms, see the [glossary](glossary.md).
@@ -98,15 +100,20 @@ Codex hook adapter. The installer repo runs only during install or upgrade.
 
 For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
-workflow commands, and `.opencode/plugins/rig-guard.ts` plus
-`.opencode/rig-guard/core.mjs` install a project-scoped pre-write guard for the
-pinned V2.4.2 runtime. The guard refuses `write`/`edit` calls and `shell`
-commands that reference Rig-protected paths; it is pre-write enforcement only,
-not lifecycle support. OpenCode native session binding is delivered by `rig-session`; it records the fork/child parentage the runtime reports and binds a plain resume as a root.
+workflow commands, and four project-scoped adapters install for the pinned
+V2.4.2 runtime: `rig-guard` (pre-write enforcement), `rig-session` (native
+session binding, including the fork/child parentage the runtime reports),
+`rig-lifecycle` (prompt/context and compaction observation), and `rig-observer`
+(durable end and subagent-lineage observation). The guard refuses
+`write`/`edit` calls and `shell` commands that reference Rig-protected paths;
+it is pre-write enforcement only. No adapter runs a wrap obligation or controls
+a subagent.
 The installer leaves project `opencode.json` and `opencode.jsonc`, user plugins,
-and MCP registrations alone. The session lifecycle diagram below applies to
-the installed Claude Code and Codex adapters; OpenCode delivery does not fire
-those provider hooks. For OpenCode, `rig-session` binds the native session id at the prompt hook into a Rig session record and records the fork/child parentage `ctx.session.get` reports; nothing is inferred from a PID, title, or branch.
+and MCP registrations alone. The session lifecycle diagram below describes the
+Claude Code and Codex adapters; the OpenCode adapters record their own lifecycle
+signals. For OpenCode, `rig-session` binds the native session id at the prompt
+hook into a Rig session record and records the fork/child parentage
+`ctx.session.get` reports; nothing is inferred from a PID, title, or branch.
 
 ---
 
@@ -837,8 +844,9 @@ proportion to the complexity of the work — not because of Rig overhead.
 
 Canonical workflows are delivered as Claude slash commands, generated Codex
 skills, and project OpenCode commands and skills. OpenCode invocation and skill
-loading have been observed only through the pinned V2.4.2 fixture surfaces;
-its TUI, lifecycle, and provider-side enforcement are not covered by this table.
+loading have been observed only through the pinned V2.4.2 fixture surfaces; its
+TUI instruction loading and command/skill registration are not covered by this
+table. The OpenCode guard, session, and observation adapters are described above.
 
 ### Project bootstrap
 | Command | Triggers | Key behaviour |
