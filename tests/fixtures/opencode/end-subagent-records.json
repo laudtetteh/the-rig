@@ -1,0 +1,80 @@
+{
+  "version": "2.4.2",
+  "note": "Captured from the exact V2.4.2 runtime. The session.* envelopes were dumped verbatim from the plugin event stream in a loopback-mock serve run; they carry `data`, not top-level fields. The experimental.job.updated payloads were captured in a separate subagent-driving probe run that returned the child session ID through the tool result; that event does not appear in a run that never spawns a subagent. Session and message IDs are fixture values.",
+  "idle_is_not_end": {
+    "type": "session.execution.succeeded",
+    "durable": { "aggregateID": "ses_idle0000000000000000000", "seq": 11, "version": 1 },
+    "data": { "sessionID": "ses_idle0000000000000000000" }
+  },
+  "durable_end": {
+    "type": "session.deleted",
+    "durable": { "aggregateID": "ses_root0000000000000000000", "seq": 22, "version": 2 },
+    "data": { "sessionID": "ses_root0000000000000000000" }
+  },
+  "root_created": {
+    "type": "session.created",
+    "durable": { "aggregateID": "ses_root0000000000000000000", "seq": 0, "version": 1 },
+    "location": { "directory": "/tmp/fixture/project" },
+    "data": {
+      "sessionID": "ses_root0000000000000000000",
+      "projectID": "global",
+      "parentID": null,
+      "slug": "sunny-cabin",
+      "title": "subagent-root",
+      "version": "2.4.2"
+    }
+  },
+  "child_created": {
+    "type": "session.created",
+    "durable": { "aggregateID": "ses_child000000000000000000", "seq": 0, "version": 1 },
+    "location": { "directory": "/tmp/fixture/project" },
+    "data": {
+      "sessionID": "ses_child000000000000000000",
+      "projectID": "global",
+      "parentID": "ses_root0000000000000000000",
+      "slug": "proud-canyon",
+      "title": "rig lineage probe",
+      "version": "2.4.2"
+    }
+  },
+  "job_running": {
+    "type": "experimental.job.updated",
+    "properties": {
+      "info": {
+        "kind": "subagent",
+        "id": "ses_child000000000000000000",
+        "sessionID": "ses_root0000000000000000000",
+        "status": "running",
+        "title": "rig lineage probe",
+        "childSessionID": "ses_child000000000000000000",
+        "agent": "General",
+        "description": "rig lineage probe"
+      }
+    }
+  },
+  "job_completed": {
+    "type": "experimental.job.updated",
+    "properties": {
+      "info": {
+        "kind": "subagent",
+        "id": "ses_child000000000000000000",
+        "sessionID": "ses_root0000000000000000000",
+        "status": "completed",
+        "title": "rig lineage probe",
+        "childSessionID": "ses_child000000000000000000",
+        "agent": "General",
+        "description": "rig lineage probe"
+      }
+    }
+  },
+  "non_subagent_job": {
+    "type": "experimental.job.updated",
+    "properties": {
+      "info": { "kind": "background", "id": "job_other", "sessionID": "ses_root0000000000000000000", "status": "running" }
+    }
+  },
+  "unrelated_event": {
+    "type": "session.usage.updated",
+    "data": { "sessionID": "ses_root0000000000000000000", "cost": 0 }
+  }
+}
