@@ -180,3 +180,77 @@ PY
   [ ! -e "$target/.opencode/plugins/rig-session.ts" ]
   [ ! -e "$target/.opencode/rig-session/core.mjs" ]
 }
+
+@test "OpenCode bind validates a ses_ identity and the session commands consume it" {
+  local target="$BATS_TEST_TMPDIR/oc-bind"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+
+  local rigdir
+  # Repo tracking keeps .rig/ inside the project; stealth/external use .rigpath.
+  if [ -f "$target/.rigpath" ]; then
+    rigdir="$(cat "$target/.rigpath")"
+  else
+    rigdir="$target/.rig"
+  fi
+
+  # A fabricated identity is refused by the authority, not just by the plugin.
+  run env RIG_ROOT="$target" RIG_DIR="$rigdir" "$target/bin/rig" session bind \
+    --agent opencode --native-session-id not-a-native-id --source hook
+  [ "$status" -eq 3 ]
+  case "$output" in *invalid_native_id*) ;; *) return 1 ;; esac
+
+  # A native slug binds, resolves, and survives session doctor.
+  run env RIG_ROOT="$target" RIG_DIR="$rigdir" "$target/bin/rig" session bind \
+    --agent opencode --native-session-id ses_abc123def456 --source hook
+  [ "$status" -eq 0 ]
+  case "$output" in *'"ok":true'*|*'"ok": true'*) ;; *) return 1 ;; esac
+
+  run env RIG_ROOT="$target" RIG_DIR="$rigdir" "$target/bin/rig" session resolve \
+    --agent opencode --native-session-id ses_abc123def456 --json
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+assert data.get("ok") is True, data
+assert data.get("agent") == "opencode", data
+PY
+
+  run env RIG_ROOT="$target" RIG_DIR="$rigdir" "$target/bin/rig" session doctor --json
+  python3 - "$output" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+checks = {c["name"]: c for c in data.get("checks", [])}
+assert checks["v1_required_fields"]["ok"] is True, checks.get("v1_required_fields")
+PY
+}
+
+@test "session-binding live fixture proves hook exposure and absent parentage" {
+  [ "${RIG_OPENCODE_SESSION_LIVE:-0}" = "1" ] || skip "set RIG_OPENCODE_SESSION_LIVE=1 for the exact installed V2.4.2 session probe"
+  [ -x "${OPENCODE_BIN:-}" ] || skip "OPENCODE_BIN must name the exact installed OpenCode 2.4.2 binary"
+  run python3 "$REPO_ROOT/tests/fixtures/opencode/session-binding-contract.py" "$OPENCODE_BIN"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+evidence = json.loads(sys.argv[1])
+assert evidence["version"] == "2.4.2"
+plugin = evidence["plugin_identity"]
+assert plugin["prompt_hook_session_id_is_native"] is True
+assert plugin["context_hook_fired"] is True
+assert plugin["title_hook_fired"] is True
+assert plugin["session_get_parentID"] is None
+assert plugin["session_get_fork"] is None
+assert evidence["session_claim"] is False
+assert evidence["subagent_claim"] is False
+PY
+}

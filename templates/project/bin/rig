@@ -3169,7 +3169,7 @@ session_resolve() {
 
 session_bind() {
   RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" RIG_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" python3 - "$@" <<'PY'
-import datetime, fcntl, hashlib, json, os, pathlib, subprocess, sys, tempfile, uuid
+import datetime, fcntl, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, uuid
 args=sys.argv[1:]
 def option(name, default=""):
     try: return args[args.index(name)+1]
@@ -3181,6 +3181,11 @@ allow_continuation="--allow-continuation" in args
 verbose="--verbose" in args
 if agent not in ("claude","codex","opencode") or not native_id:
     print(json.dumps({"ok":False,"reason":"invalid_input"})); raise SystemExit(3)
+# OpenCode's native identity is a server-generated `ses_` slug. Enforce it here,
+# not only in the plugin, so a fabricated ID cannot be bound at exact
+# confidence and one ID cannot be bound under two providers.
+if agent == "opencode" and not re.fullmatch(r"ses_[A-Za-z0-9_-]{4,251}", native_id):
+    print(json.dumps({"ok":False,"reason":"invalid_native_id"})); raise SystemExit(3)
 root=pathlib.Path(os.environ["RIG_ROOT"]).resolve(); rig=pathlib.Path(os.environ["RIG_DIR"]); sessions=rig/"memory"/"sessions"; sessions.mkdir(parents=True,exist_ok=True)
 def confined_session_path(value):
     if not value:
@@ -3613,7 +3618,7 @@ if action=="doctor":
     check("schema_support",not future,"supported" if not future else "%d future schema"%len(future))
     invalid=[]
     for p,d in records:
-        if d.get("schema_version")==1 and not (d.get("anchor") and d.get("agent") in ("claude","codex") and d.get("native",{}).get("session_id") and d.get("project",{}).get("identity") and d.get("lifecycle",{}).get("state") and isinstance(d.get("revision"),int)):
+        if d.get("schema_version")==1 and not (d.get("anchor") and d.get("agent") in ("claude","codex","opencode") and d.get("native",{}).get("session_id") and d.get("project",{}).get("identity") and d.get("lifecycle",{}).get("state") and isinstance(d.get("revision"),int)):
             invalid.append(p.name)
     check("v1_required_fields",not invalid,"present" if not invalid else "%d invalid"%len(invalid))
     anchors={}; natives={}
@@ -4919,7 +4924,7 @@ PY
 subcommand_help() {
   case "$1:$2" in
     session:resolve) cat <<'EOF'
-Usage: rig session resolve [--agent claude|codex] [--native-session-id ID] [--json] [--verbose]
+Usage: rig session resolve [--agent claude|codex|opencode] [--native-session-id ID] [--json] [--verbose]
 
 Resolves the current session record read-only from the native session ID
 (argument or provider environment) and prints its record path, or JSON with
@@ -4928,7 +4933,7 @@ the anchor, state, confidence and reason. Native IDs are redacted unless
 EOF
       ;;
     session:current) cat <<'EOF'
-Usage: rig session current [--agent claude|codex] [--native-session-id ID] [--json] [--verbose]
+Usage: rig session current [--agent claude|codex|opencode] [--native-session-id ID] [--json] [--verbose]
 
 Shows the exact current session safely: anchor, provider, state and lineage.
 Fails closed instead of guessing when the session cannot be resolved exactly.
@@ -4943,7 +4948,7 @@ EOF
       ;;
     session:index) cat <<'EOF'
 Usage: rig session index [--root PROJECT]... [--project current|PROJECT]
-                         [--provider claude|codex] [--state STATE]
+                         [--provider claude|codex|opencode] [--state STATE]
                          [--search TEXT] [--sort created|activity]
                          [--stale [--older-than DAYS]] [--json] [--verbose]
 
@@ -4983,7 +4988,7 @@ A record still marked active also requires --acknowledge-active.
 EOF
       ;;
     session:repair) cat <<'EOF'
-Usage: rig session repair [--anchor ANCHOR] [--agent claude|codex] [--native-session-id ID]
+Usage: rig session repair [--anchor ANCHOR] [--agent claude|codex|opencode] [--native-session-id ID]
                           [--match-prompt | --match-transcript] [--exported-text FILE]
                           [--authorize-last-resort] [--confirm TOKEN --reason REASON] [--json]
 
@@ -4992,7 +4997,7 @@ Previews an explicit orphan-record repair. Nothing is written unless both
 EOF
       ;;
     session:bind) cat <<'EOF'
-Usage: rig session bind --agent claude|codex --native-session-id ID [--source SOURCE]
+Usage: rig session bind --agent claude|codex|opencode --native-session-id ID [--source SOURCE]
                         [--root-session-id ID] [--parent-native-session-id ID]
                         [--native-title TITLE] [--allow-continuation] [--json] [--verbose]
 
@@ -5001,7 +5006,7 @@ Rig session record. Use session retrofit for manual recovery.
 EOF
       ;;
     session:retrofit) cat <<'EOF'
-Usage: rig session retrofit --agent claude|codex (--from-env | --native-session-id ID)
+Usage: rig session retrofit --agent claude|codex|opencode (--from-env | --native-session-id ID)
                             [--source SOURCE] [--json] [--verbose]
 
 Binds this process' native session ID to an exact Rig session record, or

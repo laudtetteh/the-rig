@@ -20,8 +20,7 @@
 
 import { appendFileSync } from "node:fs"
 import { spawn } from "node:child_process"
-import { resolveRigDir } from "../rig-guard/core.mjs"
-import { decide, SUPPORTED_VERSION } from "../rig-session/core.mjs"
+import { decide, resolveRigDir, SUPPORTED_VERSION } from "../rig-session/core.mjs"
 
 export default {
   id: "rig-session",

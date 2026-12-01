@@ -333,6 +333,15 @@ export default {
         raise SystemExit("execute.before sessionID did not match the prompt-hook session ID")
     if any(k in env_keys for k in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID")):
         raise SystemExit("unexpected ambient Claude/Codex session env var in the OpenCode fixture")
+    # The two claims the docs make must be asserted, not printed as conclusions.
+    if not plugin_observations["context_hook_fired"]:
+        raise SystemExit("context hook never fired")
+    if not plugin_observations["title_hook_fired"]:
+        raise SystemExit("title hook never fired")
+    if plugin_observations["session_get_parentID"] is not None:
+        raise SystemExit("ctx.session.get exposed parentID; the adapter must not read parentage from it")
+    if plugin_observations["session_get_fork"] is not None:
+        raise SystemExit("ctx.session.get exposed fork; the adapter must not read parentage from it")
 
     evidence = {
         "version": EXPECTED,
@@ -342,7 +351,13 @@ export default {
         "persistence": db_observations,
         "plugin_identity": plugin_observations,
         "binding_signal": "session ID is exposed to plugin hooks (prompt/context/title and execute.before); no ambient env var carries it",
-        "lineage_in_plugin": "NOT exposed: ctx.session.get omits parentID/fork, so fork/child parentage is not readable from a plugin hook",
+        "lineage_in_plugin": (
+            "NOT exposed: ctx.session.get omits parentID/fork, so fork/child parentage is not "
+            "readable from a plugin hook"
+            if plugin_observations["session_get_parentID"] is None
+            and plugin_observations["session_get_fork"] is None
+            else "EXPOSED: ctx.session.get returned parentage; the adapter's root-only claim is invalid"
+        ),
         "lineage_in_storage": "session_v2 columns parent_id / fork_session_id / fork_boundary distinguish root, child, and fork in the native store",
         "resume_command": "opencode --continue (last) or opencode --session <id> (specific); --fork forks before continuing",
         "fork_note": "forking an empty session returns 400 'Cannot fork empty session'; a successful fork's source sessionID is proven by tests/fixtures/opencode/session-contract.sh after a real user message is persisted",

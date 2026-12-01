@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -395,7 +396,7 @@ for rig_dir, scope in scopes.items():
                        "provenance": {"rig_dir": str(rig_dir), "record": relative,
                                       "sources": scope["sources"]},
                        "resume_hint": {"claude": "claude --resume", "codex": "codex resume --all",
-                            "opencode": "opencode --continue"}.get(data["agent"]),
+                            "opencode": "opencode --session " + shlex.quote(str(native_id))}.get(data["agent"]),
                        "ambiguous": False, "_created": created, "_activity": activity,
                        "_native": native_id, "_lineage": lineage}
                 if STALE:

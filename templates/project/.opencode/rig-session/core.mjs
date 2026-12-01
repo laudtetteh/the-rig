@@ -20,6 +20,9 @@
 //     `fork_boundary`) and is supplied to `bin/rig session bind` explicitly
 //     via `--parent-native-session-id` / `--source fork` when known.
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 export const SUPPORTED_VERSION = "2.4.2";
 
 // A native OpenCode session ID is always a `ses_` slug. Anything else — a PID,
@@ -74,4 +77,24 @@ export function decide({ sessionID, version, supported, source = "hook", parentN
   }
   const kind = lineageKind({ parentNativeSessionId, source });
   return { bind: true, sessionID: id, kind, reason: null };
+}
+
+/**
+ * Resolve the Rig directory for this project. Duplicated from the guard core on
+ * purpose: the session adapter must load and work when the pre-write guard is
+ * absent, and doctor reports the two checks as independent.
+ */
+export function resolveRigDir(root, readFile = readFileSync) {
+  const pointer = path.join(root, ".rigpath");
+  let raw = null;
+  try {
+    raw = String(readFile(pointer, "utf8"));
+  } catch {
+    raw = null;
+  }
+  if (raw) {
+    const first = raw.split(/\r?\n/, 1)[0].trim();
+    if (first) return path.resolve(root, first);
+  }
+  return path.join(root, ".rig");
 }
