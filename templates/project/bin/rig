@@ -1935,10 +1935,14 @@ def read_bytes_regular(path):
         except OSError:
             return None
 
-def run(command):
+def run(command, timeout=10):
+    # Most callers are quick git probes. The stealth audit walks every Rig
+    # artifact in the project and takes 12s+ on a large checkout, so it needs
+    # its own budget; a 10s cap made doctor report "audit failed to execute"
+    # for a clean audit on a slow machine.
     try:
-        return subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
         return None
 
 def project_identity():
@@ -2967,9 +2971,10 @@ elif provenance_script is not None:
 stealth_script = find_installer_script("audit-stealth.py")
 if stealth_script is not None:
     stealth_command = ["python3", str(stealth_script), str(root)]
-    stealth_run = run(stealth_command)
+    stealth_run = run(stealth_command, timeout=120)
     if stealth_run is None:
-        check("stealth_status", False, "audit failed to execute", fix=shlex.join(stealth_command))
+        check("stealth_status", False,
+              "audit did not complete within 120s", fix=shlex.join(stealth_command))
     else:
         try:
             stealth_payload = json.loads(stealth_run.stdout)

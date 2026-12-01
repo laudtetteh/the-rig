@@ -1054,3 +1054,13 @@ assert d["ok"] is False'
   run env HOME="$home" "$CASE_DIR/bin/rig" doctor --json
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; x=c["stealth_exclusions"]; assert not x["ok"] and x["detail"].startswith("stealth: missing: CLAUDE.md, PROJECT_BRIEF.md, .claude, .rigpath"), x'
 }
+
+@test "stealth audit is not abandoned at the generic subprocess timeout" {
+  # The audit walks every Rig artifact; on a large checkout it exceeds the 10s
+  # default that quick git probes use. A 10s cap reported "audit failed to
+  # execute" for a clean audit.
+  run grep -F 'stealth_run = run(stealth_command, timeout=120)' "$REPO_ROOT/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+  run grep -F 'audit did not complete within 120s' "$REPO_ROOT/templates/project/bin/rig"
+  [ "$status" -eq 0 ]
+}
