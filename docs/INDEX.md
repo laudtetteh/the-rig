@@ -5,7 +5,7 @@ One-liner per file. Keep this current when a doc is added, removed, or substanti
 | File | What it covers |
 |---|---|
 | [`how-it-works.md`](how-it-works.md) | End-to-end architecture: components, data flow, install mechanics, upgrade strategy |
-| [`glossary.md`](glossary.md) | Short definitions of Rig storage, identity, manifest, checkpoint, and obligation terms |
+| [`glossary.md`](glossary.md) | Short definitions of Rig storage, identity, manifest, checkpoint, obligation, and provider adapter terms |
 | [`customizing.md`](customizing.md) | Configuring and extending The Rig: hooks, commands, rules, settings, tracking modes |
 | [`command-prefix-audit.md`](command-prefix-audit.md) | Per-reference decisions for the #715 public command and skill prefix migration |
 | [`rig-dir-path-audit.md`](rig-dir-path-audit.md) | Line-level root decisions for unambiguous paths in shipped guidance (#720) |

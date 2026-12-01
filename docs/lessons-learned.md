@@ -375,7 +375,7 @@ is the durable fix and is not yet applied.
 
 Resolving eight concurrent branches against shared files — the changelog, the customizing doctor table, and the shipped audit command template — left closing conflict-marker lines in the committed tree, and the changelog repeated one capability entry three times. The docs-drift checks read prose and no test parsed the changelog, so a conflict marker was valid text to every existing check.
 
-**Fix:** removed the markers and duplicates, and added a test that fails when any tracked file contains an opening or closing conflict marker, or a diff3 base marker. Verified non-vacuous by running it against the pre-fix commit, where it fails. Lesson: a guard that checks only one direction (index to tracked) cannot see the defect it was written for; add the reverse assertion too.
+**Fix:** removed the markers and duplicates, and added a test that fails when any tracked file contains an opening or closing conflict marker, or a diff3 base marker. Verified non-vacuous by running it against the pre-fix commit, where it fails. Lesson: run the guard's command against the unfixed tree before trusting it — a marker check that never fires is indistinguishable from a clean tree. The related one-direction gap in the documentation index guard was found in the same week and fixed separately (#782).
 
 ---
 

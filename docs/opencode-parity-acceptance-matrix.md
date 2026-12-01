@@ -63,7 +63,7 @@ The [v1.32.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.32.0
 
 Downstream pilot: a disposable project installed the prior release (`v1.31.1`) with project-only stealth tracking, then upgraded with the `v1.32.0` installer. The upgrade exited 0, updated 9 files, reported 0 conflicts, and cleared `RIG_UPGRADE_REVIEW_REQUIRED`; the installed version moved from `1.31.1` to `1.32.0`; `bin/rig upgrade rollback --last --dry-run` was accepted with 0 refusals. Doctor reported 33 checks with two expected pilot-only failures: `github_auth` (no credentials in the sandbox HOME) and `template_placeholder_content` (a freshly scaffolded brain with unfilled placeholders).
 
-The release contains every capability above that is marked delivered. Nothing gated became delivered; the gated list is unchanged and is the remaining acceptance gate for any future claim of broader OpenCode parity.
+The release contains every capability above that is marked delivered. No gated item became delivered: membership of the gated list is unchanged, though the evidence behind several rows improved (the global root, TUI hooks, subagent control, and the absence of history replay). Hosted CI passed all 18 checks at `c0f4f9a`. The gated list is the remaining acceptance gate for any future claim of broader OpenCode parity.
 
 ## v1.31.0 release outcome and continuing gate
 
