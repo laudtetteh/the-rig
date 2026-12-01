@@ -107,7 +107,25 @@ export default {
 - **No ambient environment variable carries it.** Anything derived from a PID,
   branch, title, or transcript is not native identity and must never be bound.
 - `ctx.session.get` returns `cost`, `id`, `location`, `model`, `projectID`,
-  `time`, `tokens` — **no `parentID`, no fork field.**
+  `time`, `tokens` for a **root**, with no `parentID` and no fork field. That is
+  not the whole story for a derived session: see *Parentage* below.
+
+### Parentage (#785)
+
+- A derived session **does** report its parent, but only on the field that
+  matches the relation: a child carries `parentID`, a fork carries
+  `fork: {sessionID, boundary}`. Reading only `parentID` is why an earlier
+  probe recorded "no parentage".
+- `ctx.session.list({})` returns `{cursor, data}` and every row carries
+  `parentID` and/or `fork`, so a plugin can read the whole lineage graph.
+- `session.created` carries `data.parentID`; `session.forked` carries
+  `data.parentID`, `sessionID`, and the boundary. The `fork` hook fires with
+  only the new `sessionID`.
+- A resumed fork emits no creation/fork event, yet `ctx.session.get` still
+  returns the fork source at the first prompt. Resume is the case that matters
+  for binding, so probe it separately from fork creation.
+- A plain resume reports neither field. Never infer a parent from a PID, title,
+  branch, or transcript.
 
 ### Events
 
@@ -119,9 +137,19 @@ export default {
   `status`, `agent`, `description`).
 - Durable events carry `durable: {aggregateID, seq, version}`; use
   `aggregateID:seq` as a replay key.
-- `session.deleted` is the only end signal. It is **activity-gated** (deleting a
-  session that never admitted a prompt emits nothing) and **cascades** (deleting
-  a parent emits one event per child, all carrying the child's ID).
+- `session.deleted` is the only end signal. It is durable (`durable.aggregateID`
+  = session ID), **cascades** (deleting a parent emits one event per
+  descendant, root first), and its payload carries **only** `sessionID` — a
+  cascaded child end cannot be told apart from a deliberate root delete at the
+  event level. It is **not** activity-gated: an API-created session that never
+  admitted a prompt still ends (`seq` 1); only an unknown ID emits nothing.
+- `location.shutdown` is a real event: at `--standalone run` exit (normal and
+  SIGINT), at SIGTERM on `serve`, and on `opencode service stop`. It is
+  **live-only** (no `durable` envelope, no session ID). A synchronous handler
+  write survives; a deferred write is a race and can be lost. A TUI exit is not
+  a session end: a standalone TUI's private server emits `location.shutdown`,
+  but a TUI attached to the background service emits nothing — `service stop`
+  is the shutdown.
 - `session.execution.succeeded` is idle, not end.
 - `experimental.job.updated` only appears when a subagent actually runs; a run
   that never spawns one will not show it, which is not evidence that it doesn't
@@ -374,16 +402,37 @@ you.
 At load 11–15, a three-test filtered run took over 30 minutes. Do not conclude a
 test is hung; check load first, and prefer CI for anything install-heavy.
 
+**16. The managed service port is fixed, so an isolated probe collides with the
+developer's service.** `HOME`/XDG isolation does not change the default managed
+port. A probe that starts the background tier must run
+`opencode service set port <free port>` first, or it fails with "port already in
+use" and the TUI never starts. Start the service explicitly
+(`opencode service start`) from the project directory before launching the TUI:
+letting the TUI auto-start it was observed loading the plugin with no project
+location, so project session events never reached it.
+
+**17. The OpenCode TUI needs a pty with a real window size.**
+With a default-size pty the TUI starts and renders but ignores input: Ctrl+C,
+Ctrl+D, Escape and `/exit` were all discarded. Set `TIOCSWINSZ` (for example
+40×120) and quit by typing `:q` (equivalently `exit` or `quit`) into the prompt.
+
+**18. A root-only probe can produce a wrong general claim.**
+`ctx.session.get` was recorded as omitting parentage because the probe only
+inspected a root. A derived session reports `parentID` or `fork`, and the
+field you check for a root is not the field the relation uses. Probe one root,
+one child, and one fork — and resume the fork — before writing a
+"parentage is not exposed" claim.
+
 ---
 
 ## 10. The parity boundary, and how to talk about it
 
 "Full parity" is not a boolean. At the end of this work the honest statement is:
 
-**Delivered:** project delivery, pre-write enforcement, root session binding,
-prompt/context and compaction observation, durable-end observation, subagent
-lineage observation, direct-call static deny, and a generator guard against the
-command-preprocessor bypass.
+**Delivered:** project delivery, pre-write enforcement, native session binding
+(root plus runtime-reported fork/child parentage), prompt/context and compaction
+observation, durable-end observation, subagent lineage observation, direct-call
+static deny, and a generator guard against the command-preprocessor bypass.
 
 **Not delivered, and why:**
 
@@ -396,6 +445,13 @@ command-preprocessor bypass.
 | Global installation | No global fixture; installer rejects it |
 | TUI behaviour | Only the standalone CLI was probed |
 | Cross-process replay, ordering | Live fan-out is duplicate-free and ordered; no history replay or cursor resume in 2.4.2 |
+
+| Wrap obligations | End is proven, but it is a delete payload with no parentage and no coverage of process exit; the only shutdown signal is live-only |
+| Subagent control | Only observation is proven; steering/waiting is untested |
+| Cross-process replay, ordering | Not probed |
+| `ask` prompts, external paths, permission reload | Not probed |
+| Global installation | No global fixture; installer rejects it |
+| TUI behaviour | The standalone TUI emits `location.shutdown` on exit; a TUI attached to the background service emits nothing. Model execution of delivered Rig workflows in the TUI was not probed |
 
 When writing release notes, name these explicitly. The failure mode to avoid is
 a capability matrix that says "delivered" in one row and "gated" in the next

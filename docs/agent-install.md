@@ -116,7 +116,7 @@ aborts before the first destination write when a required prerequisite is missin
 Use `--project-agent claude,opencode` or `codex,opencode` for mixed projects;
 `both` remains Claude+Codex. Run `bin/rig doctor --json` from the installed
 project after installation. OpenCode commands and skills are project files;
-there is no OpenCode global install; the project tier installs a root session-binding adapter, while fork/child lineage and lifecycle support remain gated.
+there is no OpenCode global install; the project tier installs a native session-binding adapter that records runtime-reported fork/child parentage, while wrap obligations and lifecycle support remain gated.
 
 ---
 

@@ -6,12 +6,16 @@
 //   Capability 5 — durable end. `session.deleted` is the only end signal, and
 //     the session is gone afterwards (GET returns 404). Idle is not end: a
 //     completed execution (`session.execution.succeeded`) leaves the session
-//     resumable. Two limits are observed rather than assumed: the event is
-//     activity-gated (deleting a session that never admitted a prompt emits
-//     nothing), and deleting a parent cascades, so one DELETE can produce an
-//     end for the parent and for each child. The observer records an end
-//     record for every `session.deleted` it sees and does not attempt to
-//     de-duplicate a cascade; a wrap consumer must resolve that itself.
+//     resumable. Two limits are observed rather than assumed: deleting a
+//     parent cascades, so one DELETE produces an end for the parent and for
+//     each child, and the payload carries only the session ID — a cascade
+//     cannot be told apart from a deliberate single delete at the event level.
+//     An API-created session that never admitted a prompt still emits a
+//     durable end (seq 1); only an ID that never existed emits nothing (404).
+//     The observer records an end record for every `session.deleted` it sees
+//     and does not attempt to de-duplicate a cascade; a wrap consumer must
+//     resolve that itself. `location.shutdown` exists but is not durable (no
+//     durable envelope), so it is not recorded as an end.
 //
 //   Capability 6 — subagent lineage. A spawned subagent is a real child
 //     session: `session.created` carries `parentID` and the child executes its
