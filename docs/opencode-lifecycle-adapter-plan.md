@@ -1,9 +1,10 @@
 # OpenCode lifecycle adapter plan (#752)
 
-Status: **Capability 1 delivered; later capabilities remain gated.** OpenCode stays
-project-only. The shipped adapter enforces pre-write protection for the exact
-V2 `2.4.2` runtime and makes no lifecycle, session, compaction, wrap, subagent,
-global-delivery, or full protected-path parity claim.
+Status: **Capabilities 1, 3, and 4 delivered; later capabilities remain gated.**
+OpenCode stays project-only. The shipped adapter enforces pre-write protection
+(Cap 1) and observes prompt admission, context snapshots, and compaction
+(Caps 3 and 4) for the exact V2 `2.4.2` runtime, and makes no session-binding,
+wrap, subagent, global-delivery, or full protected-path parity claim.
 
 ## Goal
 

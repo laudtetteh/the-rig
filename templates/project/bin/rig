@@ -133,7 +133,8 @@ if manifest.is_file():
             ):
                 source, generator = "generated-opencode", "opencode-mirror"
             elif re.fullmatch(
-                r"\.opencode/(?:plugins/rig-(?:guard|session)\.ts|rig-(?:guard|session)/[A-Za-z0-9._-]+)",
+                r"\.opencode/(?:plugins/rig-(?:guard|session|lifecycle)\.ts|"
+                r"rig-(?:guard|session|lifecycle)/[A-Za-z0-9._-]+)",
                 rel,
             ):
                 source, generator = "opencode-native", "install.sh"
@@ -1981,7 +1982,7 @@ except (OSError, ValueError):
 state_agents = state_data.get("agents") if isinstance(state_data, dict) else None
 if isinstance(state_agents, list) and "opencode" in state_agents:
     check("opencode_capabilities", True,
-          "OpenCode project target selected; global delivery, prompt/context, compaction, wrap, and subagent support are unavailable (pre-write enforcement and session binding are reported separately)",
+          "OpenCode project target selected; global delivery, wrap, and subagent support are unavailable (pre-write enforcement, session binding, and prompt/context + compaction observation are reported separately)",
           state=ADVISORY)
 else:
     check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
@@ -2186,6 +2187,37 @@ else:
     else:
         check("opencode_session_binding", True,
               "session binding installed for OpenCode 2.4.2 (root sessions only; fork/child parentage remains gated); prompt/context, compaction, wrap, and subagents remain unavailable")
+
+# Capabilities 3 and 4 of #752 are observation-only: a version-pinned consumer
+# normalizes prompt admission, context snapshots, and compaction events into an
+# observation log. It does not persist session records, so it is reported
+# separately from the guard and never implies session or wrap support.
+opencode_lifecycle_paths = [".opencode/plugins/rig-lifecycle.ts", ".opencode/rig-lifecycle/core.mjs"]
+if target_metadata_invalid:
+    check("opencode_lifecycle_consumer", True, "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_lifecycle_consumer", True, "OpenCode is not selected", state=SKIPPED)
+else:
+    lifecycle_missing = [rel for rel in opencode_lifecycle_paths if not regular_content_file(root / rel)]
+    lifecycle_recorded = [rel for rel in opencode_lifecycle_paths
+                          if isinstance((opencode_entries or {}).get(rel), dict)
+                          and (opencode_entries or {})[rel].get("owner") == "rig"
+                          and rel in manifest_paths]
+    if lifecycle_recorded and lifecycle_missing:
+        check("opencode_lifecycle_consumer", False,
+              "missing prompt/context + compaction observer: " + ", ".join(lifecycle_missing),
+              fix="preview a project-only Rig installer upgrade")
+    elif not lifecycle_recorded:
+        check("opencode_lifecycle_consumer", True,
+              "prompt/context + compaction observer is not recorded as Rig-owned manifest provenance; preview a project-only Rig installer upgrade to add it",
+              state=ADVISORY)
+    elif len(lifecycle_recorded) != len(opencode_lifecycle_paths):
+        check("opencode_lifecycle_consumer", True,
+              "prompt/context + compaction observer present but only partly recorded as Rig-owned manifest provenance",
+              state=ADVISORY)
+    else:
+        check("opencode_lifecycle_consumer", True,
+              "prompt/context + compaction observation installed for OpenCode 2.4.2; session records, wrap, and end semantics remain unavailable")
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"
