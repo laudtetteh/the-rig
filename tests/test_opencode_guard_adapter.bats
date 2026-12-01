@@ -84,10 +84,17 @@ PY
 
 @test "OpenCode install records the guard as Rig-owned and doctor reports it" {
   local target="$BATS_TEST_TMPDIR/oc-project"
-  mkdir -p "$target"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
   git -C "$target" init -q
   printf '{"scripts":{}}\n' > "$target/package.json"
-  run bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+  # CI has no OpenCode binary; the installer requires the pinned version.
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
     --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
   [ "$status" -eq 0 ]
   [ -f "$target/.opencode/plugins/rig-guard.ts" ]

@@ -46,14 +46,22 @@ teardown() {
 }
 
 @test "full project install covers every project template file or documents an explicit exception" {
-  local target missing_report
+  local target missing_report fake_bin
   target="$TEST_ROOT/project"
   missing_report="$TEST_ROOT/missing.txt"
-  mkdir -p "$target"
+  fake_bin="$TEST_ROOT/bin"
+  mkdir -p "$target" "$fake_bin"
   git -C "$target" init -q
   printf '%s\n' '{"scripts":{}}' > "$target/package.json"
+  # CI has no OpenCode binary. The installer requires the pinned version for an
+  # OpenCode project target, so supply the exact reported version.
+  cat > "$fake_bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$fake_bin/opencode"
 
-  run bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+  run env PATH="$fake_bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
     --project-name Test --tracking repo --strategy merge \
     --project-agent all --feature-docs --subagents --contribute
   [ "$status" -eq 0 ]
