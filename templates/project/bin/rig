@@ -2188,7 +2188,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_session_binding", True,
-              "session binding installed for OpenCode 2.4.2 (root sessions only; fork/child parentage remains gated); prompt/context, compaction, wrap, and subagents remain unavailable")
+              "session binding installed for OpenCode 2.4.2 (root sessions plus native fork/child parentage when the runtime reports it); prompt/context, compaction, wrap, and subagents remain unavailable")
 
 # Capabilities 3 and 4 of #752 are observation-only: a version-pinned consumer
 # normalizes prompt admission, context snapshots, and compaction events into an
@@ -3240,11 +3240,17 @@ def option(name, default=""):
     except (ValueError, IndexError): return default
 agent=option("--agent"); native_id=option("--native-session-id"); source=option("--source", "hook")
 root_native=option("--root-session-id") or native_id; parent=option("--parent-native-session-id") or None
+relation=option("--lineage-relation") or None
 native_title=option("--native-title") or None
 allow_continuation="--allow-continuation" in args
 verbose="--verbose" in args
 if agent not in ("claude","codex","opencode") or not native_id:
     print(json.dumps({"ok":False,"reason":"invalid_input"})); raise SystemExit(3)
+# Optional provider relation for a derived native session. It travels with the
+# parent ID so a fork and a child session stay distinguishable in the record;
+# the graph kind remains `fork` for both derived edges.
+if relation not in (None,"fork","child") or (relation and not parent):
+    print(json.dumps({"ok":False,"reason":"invalid_lineage_relation"})); raise SystemExit(3)
 # OpenCode's native identity is a server-generated `ses_` slug. Enforce it here,
 # not only in the plugin, so a fabricated ID cannot be bound at exact
 # confidence and one ID cannot be bound under two providers.
@@ -3442,12 +3448,14 @@ if not matches:
         else:
             parent_anchor=None
     lineage_kind="continuation" if allow_continuation and parent_anchor else ("fork" if source=="fork" or parent else "root")
+    lineage_record={"parent_anchor":parent_anchor,"parent_native_session_id":parent,"kind":lineage_kind}
+    if lineage_kind=="fork" and relation: lineage_record["relation"]=relation
     d={"schema_version":1,"anchor":anchor,"agent":agent,
        "native":{"session_id":native_id,"root_session_id":root_native,"bound_at":now,"source":"launcher_hint" if hint else source},
        "project":{"root_realpath":str(root),"identity":project_id,"worktree_realpath":str(root)},
        "created_at":created,"updated_at":now,
        "runtime":{"pid":int(os.environ.get("RIG_SESSION_PID",os.getppid())),"launcher":"rig" if hint else "raw","cwd":os.getcwd(),"branch":"unknown","head":None},
-       "lineage":{"parent_anchor":parent_anchor,"parent_native_session_id":parent,"kind":lineage_kind},
+       "lineage":lineage_record,
        "names":{"tentative":legacy.get("tentative_name"),"final":legacy.get("final_name"),"native_title":native_title,"display_title":legacy.get("final_name") or legacy.get("tentative_name") or native_title,"native_sync":"in-sync" if native_title and not (legacy.get("final_name") or legacy.get("tentative_name")) else ("suggested" if native_title else "unknown")},
        "lifecycle":{"state":"active","last_event":"session_start","last_event_at":now,"end_reason":None},
        "flags":{"wrap_needed":False,"post_merge_pending":False},
@@ -5063,6 +5071,7 @@ EOF
     session:bind) cat <<'EOF'
 Usage: rig session bind --agent claude|codex|opencode --native-session-id ID [--source SOURCE]
                         [--root-session-id ID] [--parent-native-session-id ID]
+                        [--lineage-relation fork|child]
                         [--native-title TITLE] [--allow-continuation] [--json] [--verbose]
 
 Hook-internal: binds a provider's documented native session ID to an exact

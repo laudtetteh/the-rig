@@ -5,8 +5,9 @@
 # The session adapter binds the native OpenCode session identity to a Rig
 # session record so `bin/rig session resolve/list/index/archive --agent
 # opencode` can consume it. It is not lifecycle support: prompt/context,
-# compaction, durable end, wrap, and subagents stay gated, and a plugin hook
-# cannot read fork/child parentage, so only root binding is claimed.
+# compaction, durable end, wrap, and subagents stay gated. Native fork/child
+# parentage is read from `ctx.session.get` and covered by
+# tests/test_opencode_identity_end.bats; a plain resume still binds as a root.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -28,14 +29,16 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
-@test "session adapter claims root binding only and names the gated surfaces" {
+@test "session adapter records native parentage and names the gated surfaces" {
   run grep -F 'does not implement' "$PLUGIN"
   [ "$status" -eq 0 ]
-  run grep -F 'Fork/child/continuation parentage remains' "$PLUGIN"
+  run grep -F 'parentageFromSession' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'never infers one from a PID, title,' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'plain resume binds as a root' "$PLUGIN"
   [ "$status" -eq 0 ]
   run grep -F 'does not implement prompt/context lifecycle, compaction' "$PLUGIN"
-  [ "$status" -eq 0 ]
-  run grep -F 'does not fabricate lineage' "$PLUGIN"
   [ "$status" -eq 0 ]
 }
 
@@ -134,8 +137,8 @@ import json, sys
 checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
 binding = checks["opencode_session_binding"]
 assert binding["state"] == "pass", binding
-assert "root sessions only" in binding["detail"], binding
-assert "fork/child parentage remains gated" in binding["detail"], binding
+assert "root sessions plus native fork/child parentage" in binding["detail"], binding
+assert "wrap, and subagents remain unavailable" in binding["detail"], binding
 # The guard check must stay independent: it is not reworded into a parity claim.
 guard = checks["opencode_guard_adapter"]
 assert guard["state"] == "pass", guard

@@ -100,11 +100,11 @@ workflow commands, and `.opencode/plugins/rig-guard.ts` plus
 `.opencode/rig-guard/core.mjs` install a project-scoped pre-write guard for the
 pinned V2.4.2 runtime. The guard refuses `write`/`edit` calls and `shell`
 commands that reference Rig-protected paths; it is pre-write enforcement only,
-not lifecycle support. OpenCode root session binding is delivered by `rig-session`; fork/child lineage remains gated.
+not lifecycle support. OpenCode native session binding is delivered by `rig-session`; it records the fork/child parentage the runtime reports and binds a plain resume as a root.
 The installer leaves project `opencode.json` and `opencode.jsonc`, user plugins,
 and MCP registrations alone. The session lifecycle diagram below applies to
 the installed Claude Code and Codex adapters; OpenCode delivery does not fire
-those provider hooks. For OpenCode, `rig-session` binds the native session id at the prompt hook into a Rig session record; fork/child parentage is not readable from a hook and stays gated.
+those provider hooks. For OpenCode, `rig-session` binds the native session id at the prompt hook into a Rig session record and records the fork/child parentage `ctx.session.get` reports; nothing is inferred from a PID, title, or branch.
 
 ---
 
