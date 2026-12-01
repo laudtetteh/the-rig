@@ -133,8 +133,8 @@ if manifest.is_file():
             ):
                 source, generator = "generated-opencode", "opencode-mirror"
             elif re.fullmatch(
-                r"\.opencode/(?:plugins/rig-(?:guard|session|lifecycle)\.ts|"
-                r"rig-(?:guard|session|lifecycle)/[A-Za-z0-9._-]+)",
+                r"\.opencode/(?:plugins/rig-(?:guard|session|lifecycle|observer)\.ts|"
+                r"rig-(?:guard|session|lifecycle|observer)/[A-Za-z0-9._-]+)",
                 rel,
             ):
                 source, generator = "opencode-native", "install.sh"
@@ -2218,6 +2218,36 @@ else:
     else:
         check("opencode_lifecycle_consumer", True,
               "prompt/context + compaction observation installed for OpenCode 2.4.2; session records, wrap, and end semantics remain unavailable")
+
+# Capabilities 5 and 6 of #752 are observation-only: a version-pinned observer
+# records the durable end signal and subagent lineage. It runs no wrap
+# obligation and controls no subagent, so it is reported on its own.
+opencode_observer_paths = [".opencode/plugins/rig-observer.ts", ".opencode/rig-observer/core.mjs"]
+if target_metadata_invalid:
+    check("opencode_event_observer", True, "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_event_observer", True, "OpenCode is not selected", state=SKIPPED)
+else:
+    observer_missing = [rel for rel in opencode_observer_paths if not regular_content_file(root / rel)]
+    observer_recorded = [rel for rel in opencode_observer_paths
+                         if isinstance((opencode_entries or {}).get(rel), dict)
+                         and (opencode_entries or {})[rel].get("owner") == "rig"
+                         and rel in manifest_paths]
+    if observer_recorded and observer_missing:
+        check("opencode_event_observer", False,
+              "missing event observer: " + ", ".join(observer_missing),
+              fix="preview a project-only Rig installer upgrade")
+    elif not observer_recorded:
+        check("opencode_event_observer", True,
+              "event observation is not recorded as Rig-owned manifest provenance; preview a project-only Rig installer upgrade to add it",
+              state=ADVISORY)
+    elif len(observer_recorded) != len(opencode_observer_paths):
+        check("opencode_event_observer", True,
+              "event observer present but only partly recorded as Rig-owned manifest provenance",
+              state=ADVISORY)
+    else:
+        check("opencode_event_observer", True,
+              "durable end (session.deleted) and subagent lineage are observed for OpenCode 2.4.2; wrap obligations and subagent control remain unavailable")
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"

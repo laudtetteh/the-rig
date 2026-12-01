@@ -122,5 +122,6 @@
   "tests/test_opencode_guard_adapter.bats": 21.4,
   "tests/test_rig_skills.bats": 30.0,
   "tests/test_opencode_session_binding.bats": 210.0,
-  "tests/test_opencode_lifecycle_consumer.bats": 6.0
+  "tests/test_opencode_lifecycle_consumer.bats": 6.0,
+  "tests/test_opencode_event_observer.bats": 6.0
 }

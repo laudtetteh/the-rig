@@ -203,14 +203,16 @@ is_generated_opencode_command() {
 # Native OpenCode adapters are copied verbatim from templates/project and are
 # Rig-owned. Unlike the generated command/skill mirrors they have no rename or
 # retirement surface, so each is matched by exact path: pre-write guard
-# (Capability 1), session binding (Capability 2), and prompt/context +
-# compaction observation (Capabilities 3 and 4). Each is installed only for an
-# OpenCode project target and no one of them implies the others.
+# (Capability 1), session binding (Capability 2), prompt/context + compaction
+# observation (Capabilities 3 and 4), and durable end + lineage observation
+# (Capabilities 5 and 6). Each is installed only for an OpenCode project target
+# and no one of them implies the others.
 is_opencode_native_adapter() {
   case "$1" in
     .opencode/plugins/rig-guard.ts|.opencode/rig-guard/*) return 0 ;;
     .opencode/plugins/rig-session.ts|.opencode/rig-session/*) return 0 ;;
     .opencode/plugins/rig-lifecycle.ts|.opencode/rig-lifecycle/*) return 0 ;;
+    .opencode/plugins/rig-observer.ts|.opencode/rig-observer/*) return 0 ;;
   esac
   return 1
 }
@@ -5188,7 +5190,8 @@ PYEOF
       .opencode/plugins/*|\
       .opencode/rig-guard/*|\
       .opencode/rig-session/*|\
-      .opencode/rig-lifecycle/*)           has_agent "$PROJECT_AGENT" opencode     ;;
+      .opencode/rig-lifecycle/*|\
+      .opencode/rig-observer/*)            has_agent "$PROJECT_AGENT" opencode     ;;
       .claude/commands/rig-doc-feature.md|\
       .claude/commands/rig-doc-list.md|\
       .claude/commands/rig-feature-context.md|\
