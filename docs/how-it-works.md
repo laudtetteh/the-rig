@@ -412,7 +412,9 @@ liveness remains unknown, even when a recorded PID is absent. The index gives
 an archive preview command only for an unambiguous record in the current Rig
 directory; records from other projects remain read-only. If the index's Rig
 directory and the CLI's `.rigpath` resolution disagree, it suppresses the
-archive suggestion until the path is corrected.
+archive suggestion until the path is corrected. The index applies the same
+lineage gate as `session archive`, so it never advertises a record the archive
+command would refuse for a lineage reason.
 
 `bin/rig session archive --anchor ANCHOR --json` previews an exact v1 record.
 The default minimum age is 30 days; `--older-than DAYS` accepts 7 or more.
@@ -421,7 +423,9 @@ Archive requires `--confirm TOKEN`, where the token binds the selected bytes,
 obligation markers, snapshot, threshold and acknowledgement. A lineage component
 must be selected in full with repeated `--anchor` flags. Live PID evidence,
 pending obligations, checkpoint handoffs, malformed records and changed input
-block the operation. `--list` shows archives, and `--restore ARCHIVE_ID` previews
+block the operation. A historical flat record sits outside the v1 lineage graph:
+it never blocks archiving v1 records, and `session legacy` remains its only
+repair path. `--list` shows archives, and `--restore ARCHIVE_ID` previews
 a separate confirmation token before restoring the original bytes. An archived
 conversation that resumes may create a new binding, in which case restore
 refuses the old record. Provider transcripts are never changed.

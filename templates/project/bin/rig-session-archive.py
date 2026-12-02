@@ -417,12 +417,26 @@ def content_token(items, days, acknowledge):
     return sha(json.dumps(baseline, sort_keys=True).encode())[:20]
 
 
+def lineage_check():
+    """Return None when the resolver accepts the current lineage graph.
+
+    `session index --stale` calls this too, so both commands decide
+    eligibility from one gate instead of two (#812).
+    """
+    graph = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name('rig-session-resolve.py')),
+                            '--graph-check'], capture_output=True, text=True, env=os.environ, check=False)
+    if graph.returncode == 0:
+        return None
+    try:
+        return json.loads(graph.stdout).get('reason') or 'invalid_lineage'
+    except (UnicodeError, ValueError):
+        return 'invalid_lineage'
+
+
 def selected(anchors, days, acknowledge):
     items = records()
     groups = components(items)
-    graph = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name('rig-session-resolve.py')),
-                            '--graph-check'], capture_output=True, env=os.environ, check=False)
-    if graph.returncode != 0:
+    if lineage_check() is not None:
         raise Refusal('invalid_lineage')
     chosen_anchors = set(anchors)
     if not chosen_anchors or not chosen_anchors <= groups.keys():

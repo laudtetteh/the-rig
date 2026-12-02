@@ -328,6 +328,68 @@ PY
   [ -f "$file" ]
 }
 
+@test "flat historical record does not block the documented stale archive flow" {
+  result=$(bind_old codex flat-neighbour-native)
+  anchor=$(field "$result" anchor); file=$(field "$result" session_file)
+  RECORD_FILE="$file" python3 - <<'PY'
+import json,os
+p=os.environ['RECORD_FILE']; d=json.load(open(p))
+d['lifecycle']['state']='inactive'; d['lifecycle']['last_event']='session_end'
+json.dump(d,open(p,'w'))
+PY
+  flat="$CASE_DIR/.rig/memory/sessions/session-old-flat.json"
+  PROJECT="$CASE_DIR" FLAT="$flat" python3 - <<'PY'
+import json,os
+with open(os.environ['FLAT'],'w') as stream:
+    json.dump({'schema_version':1,'anchor':'old-flat','agent':'claude','status':'inactive',
+               'binding':'historical hint','project_root':os.environ['PROJECT'],
+               'started_at':'2020-01-01T00:00:00Z'}, stream)
+PY
+  flat_before=$(shasum -a 256 "$flat" | awk '{print $1}')
+  run env HOME="$BATS_TEST_TMPDIR/empty-home" "$CASE_DIR/bin/rig" session index --project current --stale --json
+  [ "$status" -eq 2 ]
+  next_step=$(printf '%s' "$output" | python3 -c 'import json,sys; rows=json.load(sys.stdin)["sessions"]; assert len(rows)==1, rows; row=rows[0]; assert row["stale_evidence"]["archive_eligible"], row; print(row["next_step"])')
+  case "$next_step" in *"--anchor $anchor"*) ;; *) printf '%s\n' "$next_step"; return 1 ;; esac
+  preview=$(cd "$CASE_DIR" && eval "$next_step")
+  token=$(field "$preview" confirmation_token)
+  run bash -c 'cd "$1" && shift; eval "$*"' _ "$CASE_DIR" "${next_step% --json} --confirm $token --json"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["reason"]=="archived", d'
+  [ ! -e "$file" ]
+  [ "$(shasum -a 256 "$flat" | awk '{print $1}')" = "$flat_before" ]
+  [ -f "$flat" ]
+}
+
+@test "genuine two-active lineage ambiguity still refuses beside a flat record" {
+  result=$(bind_old claude ambiguous-native)
+  parent=$(field "$result" anchor); parent_file=$(field "$result" session_file)
+  child=$(PARENT_FILE="$parent_file" python3 - <<'PY'
+import json,os,uuid
+p=os.environ['PARENT_FILE']; d=json.load(open(p))
+child=dict(d); child['anchor']=str(uuid.uuid4()); child['lifecycle']=dict(d['lifecycle'])
+child['lineage']={'kind':'continuation','parent_anchor':d['anchor'],
+                  'parent_native_session_id':d['native']['session_id']}
+with open(os.path.join(os.path.dirname(p),'session-'+child['anchor']+'.json'),'w') as stream:
+    json.dump(child,stream)
+print(child['anchor'])
+PY
+  )
+  PROJECT="$CASE_DIR" python3 - <<'PY'
+import json,os
+with open(os.path.join(os.environ['PROJECT'],'.rig/memory/sessions/session-old-flat.json'),'w') as stream:
+    json.dump({'schema_version':1,'anchor':'old-flat','agent':'claude','status':'inactive',
+               'binding':'historical hint','project_root':os.environ['PROJECT'],
+               'started_at':'2020-01-01T00:00:00Z'}, stream)
+PY
+  run "$CASE_DIR/bin/rig" session archive --anchor "$parent" --anchor "$child" --acknowledge-active --json
+  [ "$status" -eq 3 ]
+  case "$output" in *invalid_lineage*) ;; *) printf '%s\n' "$output"; return 1 ;; esac
+  [ -f "$parent_file" ]
+  run env HOME="$BATS_TEST_TMPDIR/empty-home" "$CASE_DIR/bin/rig" session index --project current --stale --json
+  [ "$status" -eq 2 ]
+  printf '%s' "$output" | python3 -c 'import json,sys; rows=json.load(sys.stdin)["sessions"]; assert len(rows)==2, rows; assert not any(row["stale_evidence"]["archive_eligible"] for row in rows), rows'
+}
+
 @test "staging directory without manifest recovers before any record move" {
   result=$(bind_old codex prestage-native)
   file=$(field "$result" session_file)
