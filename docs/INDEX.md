@@ -1,14 +1,11 @@
 # Docs index
 
 Documents a reader of this repository needs live here: architecture, configuration,
-decisions, incident lessons, provider contracts, and the evidence behind them. One-off
-material — research, sprint plans, audits, reviews, status reports — belongs in the
-external Rig docs directory (`$RIG_DIR/docs/`, resolved through `.rigpath`), which lives
-with the Rig's own files rather than these project docs. A document that only informs the
-session that produced it is not a repo doc. Every tracked file here needs a row below,
-and the row is its required reference: add it with the file, and update it when the
-file's scope changes. The index itself is the only exception. See
-[`customizing.md` — Where documents go](customizing.md#where-documents-go).
+decisions, incident lessons, provider contracts, and the evidence behind them. Every
+tracked file needs a row below, and the row is its required reference: add it with the
+file, update it when the file's scope changes. The index itself is the only exception.
+Where new material belongs, and the grandfathering rule for audits already tracked
+here, is in [`customizing.md` — Where documents go](customizing.md#where-documents-go).
 
 | File | What it covers |
 |---|---|

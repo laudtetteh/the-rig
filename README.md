@@ -44,21 +44,24 @@ tested with the versions above.
 
 - **Two installs, once.** The global layer per machine, the project layer per
   project. Nothing runs in the background: hooks are local scripts invoked per
-  event, and they make no network calls.
+  event. The only network call is a best-effort `gh pr view` during compaction
+  when no PR number can be read from the last commit; it is silent on failure.
 - **Bounded session context.** A normal session start injects the current
-  `CONTEXT_SNAPSHOT.md`, any pending flag warnings, and at most one feature tip;
-  a start after compaction injects the checkpoint instead. `PROGRESS.md` and
-  `ERRORS.md` load only when that snapshot is absent or stale, so the per-session
+  `CONTEXT_SNAPSHOT.md`, any pending flag warnings, and at most one tip from the catalog;
+  a start after compaction injects the checkpoint instead. `PROGRESS.md` loads only
+  when that snapshot is absent or stale; `ERRORS.md` loads whenever a task needs
+  the pitfall log, and `PROJECT_CONVENTIONS.md` always loads. The per-session
   overhead tracks the snapshot you keep, not the size of memory.
 - **Setup effort.** One `## Personal context` edit in the global `CLAUDE.md`, a
   `## Project settings` block per project, and a task intake per task. The
   command set below is the daily surface; everything else runs inside those
   workflows.
 - **Files and review.** An install writes the files listed under
-  [What's included](#whats-included); every Rig-owned file is hashed in
-  `$RIG_DIR/memory/.rig-manifest`, which is how an upgrade tells your edit from
-  an incoming change. Upgrades can rewrite hooks and commands, so a change of
-  four or more files is treated as branch-and-PR work.
+  [What's included](#whats-included); every project-layer Rig-owned file is hashed
+  in `$RIG_DIR/memory/.rig-manifest`, which is how an upgrade tells your edit from
+  an incoming change. The global layer keeps its own manifest under `~/.claude/`
+  and `~/.agents/`. Upgrades can rewrite hooks and commands, so an upgrade that
+  touches more than three files is treated as branch-and-PR work.
 
 ---
 

@@ -84,14 +84,22 @@ Two directories hold documents, and the audience decides which one:
   `<repo>/docs/INDEX.md` in the same change; that row is its reference (the
   index itself is the only exception).
 - `$RIG_DIR/docs/` — session material: research, sprint plans, audits, reviews,
-  and status reports. It lives with the Rig's own files rather than the project
-  docs, and in stealth or external tracking it is outside the repository.
+  and status reports. In stealth or external tracking that directory sits
+  outside the repository; in repo or local tracking it is inside it but is not
+  part of the shipped docs.
 
-If a document only informs the session that produced it, it is not a repo doc —
-file it under `$RIG_DIR/docs/` (create the directory if needed) and leave the
-tracked `docs/` alone.
+**The test is whether a future reader of the repository needs it.** A dated
+audit or plan qualifies only when it is the authoritative record for a shipped
+decision — for example the per-reference decision record for a migration, or the
+validated inventory an epic was closed against. If the same content is already
+summarised in a contract or decision entry, the dated file is session material
+and belongs in `$RIG_DIR/docs/`.
 
----
+Existing tracked audits are grandfathered: moving them out is a deletion that
+needs explicit approval, so the rule governs new material rather than forcing a
+bulk move. When one of them is superseded, retire it in the change that
+supersedes it.
+
 
 ## Adapting for your language stack
 
