@@ -544,3 +544,42 @@ are separate contracts, and no result transfers between them. Provider-level
 prose such as "supports Claude Code and Codex" refers to installed tiers, not to
 surface-equivalence; where it could be read as a parity claim it is documentation
 debt to reconcile.
+
+---
+
+## 25. A command wraps a CLI operation only when someone would ask for it in workflow language
+
+**Superseded by decision 26 (2026-12-01).** The policy below was reversed by the owner in favour of exposing the CLI as skills. Kept for the reasoning about delivery cost, which still constrains how the wrappers are built.
+
+**Decided (2026-12-01, issue #802):** `bin/rig` remains the provider-neutral contract for deterministic operations, and a command or skill is added only when a person or agent would ask for the operation in natural language and needs an agent-facing contract. A wrapper is a thin adapter: it resolves the repo, calls the CLI with `--json`, and renders the result. It never reimplements discovery.
+
+**Applied:** `/rig-sprint` and `/rig-connector-preflight` already follow this shape. #802 adds one `/rig-sessions` router covering seven session verbs rather than a command per verb. Internal substrate (`session resolve`, `session retrofit`, `session obligation`, `session-name set`, the `memory` verbs, `pr review-metadata`) and launchers (`rig codex`, `rig claude`, `rig version`) stay CLI-only and are documented as internal or direct rather than wrapped.
+
+**Rejected:** Converting every subcommand to a skill or slash command. Each wrapper must be delivered and kept in sync across Claude Code, Codex, and OpenCode; for an operation with no judgment in it, that is three surfaces of drift and no added capability, because the model can invoke the CLI directly.
+
+**Rationale:** A real session asked to "list my sessions" guessed at `session:index` and then fell back to `session list` — not because the CLI was wrong, but because nothing gave it an agent-facing contract and `/rig-help` mixed CLI rows into a table of slash commands. The gap is discoverability, not capability.
+
+**Consequences:** Wrapping is the exception, so the decision must name what is *not* wrapped, or the omission looks like debt. `/rig-help` separates slash commands from directly run CLI verbs, and a test asserts that every documented `bin/rig` invocation names a subcommand that exists.
+
+**Scoping consequence (same issue):** user-facing index commands default to the current project rather than the machine. A machine-wide query exits non-zero when *any* scanned scope has errors, so one unrelated project with a malformed record makes an otherwise successful index look like a failure to every caller. Machine-wide search stays available as an explicit flag, and the wrapper explains a non-zero exit instead of reporting it as a crash.
+
+---
+
+## 26. The CLI is the implementation; skills are the front end
+
+**Decided (owner direction 2026-12-01, issue #805):** Expose the CLI as skills for convenience and UX. A person or agent should be able to reach any `bin/rig` verb through a skill, and no flag may become unreachable in the process.
+
+**Supersedes:** Decision 25's rule that a wrapper is added only when someone would ask for the operation in workflow language. That policy optimized for surface count; the owner's judgment is that discoverability and rendering are worth the surface.
+
+**Structure:** Two layers.
+1. `/rig-do <verb> [args...]` — a universal passthrough. Forwards every argument and flag verbatim, injects `--json` only when the caller did not choose an output mode, and delegates `--help` to the CLI. This layer alone makes 100% of the CLI reachable.
+2. Curated commands for high-frequency verbs (`/rig-sessions`, `/rig-doctor`, `/rig-worktree`, `/rig-memory`, `/rig-task-inventory`, `/rig-version`), each a thin adapter with a `-- <raw args>` escape hatch.
+
+**Invariants that preserve capability:**
+- No CLI verb is removed or deprecated, and no flag loses its meaning.
+- Hooks and other commands keep calling `bin/rig` directly. A hook cannot invoke a skill, so wrapping must never become the only path.
+- A curated command documents the flags it uses and forwards everything after `--` untouched.
+- Name collisions are resolved by keeping both: `/rig-sprint` is the planning workflow, `rig sprint` is durable sprint state via `/rig-do sprint`. No existing command is renamed to make room.
+- Launchers (`rig claude`, `rig codex`) are not wrapped — a skill cannot start the session it runs in — and `/rig-do` prints the resolved command instead of executing it.
+
+**Consequences:** The earlier objection was three delivered surfaces per wrapper. That cost is real and is paid automatically by the Codex and OpenCode generators, so the constraint is that every new command stays a thin adapter whose body is one CLI call plus rendering. A wrapper that grows its own logic is the failure mode to review for.
