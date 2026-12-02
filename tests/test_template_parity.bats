@@ -87,7 +87,7 @@ for rel in sorted(missing):
 raise SystemExit(1 if missing else 0)
 PYEOF
 
-  [ ! -s "$missing_report" ]
+  [ ! -s "$missing_report" ] || { echo "template files not installed:"; cat "$missing_report"; false; }
 }
 
 @test "project template ships canonical docs index" {
