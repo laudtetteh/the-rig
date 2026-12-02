@@ -70,6 +70,15 @@ run_pretool() {
     _ "$TEST_PROJECT" "$payload" "$positional"
 }
 
+# Run the hook against a file so byte streams containing NUL survive; a shell
+# variable cannot hold one.
+run_pretool_bytes() {
+  local file="$1"
+  run env PATH="$SHIM_DIR:$PATH" bash -c \
+    'cd "$1" && bash .claude/hooks/pre-tool.sh < "$2"' \
+    _ "$TEST_PROJECT" "$file"
+}
+
 spawn_count() {
   local count
   count=$(grep -c "^$1\$" "$SPAWN_LOG" 2>/dev/null || true)
@@ -109,7 +118,7 @@ elif kind == "legacy":
   # Refusing the write is not deferred to a branch the collapsed pass skips:
   # the policy is loaded and matched inside this one call. The write path adds
   # only its own path resolution on top of the event pass.
-  [ "$(spawn_count python3)" -le 2 ]
+  [ "$(spawn_count python3)" -eq 2 ]
 }
 
 @test "hot path: an external .rigpath policy is still the one enforced" {
@@ -169,4 +178,43 @@ elif kind == "legacy":
   # call is not a Bash call.
   run_pretool "$(payload legacy "git commit -m feat:x")" Read
   [ "$status" -eq 0 ]
+}
+
+# A NUL byte is the one input a JSON text reader cannot represent. The hook used
+# to read its event with `$(cat)`, which dropped NULs and joined the bytes: two
+# documents became one invalid document and were refused. Reading the event
+# without spawning `cat` must not truncate at the first NUL instead, which would
+# turn that refusal into an allow.
+@test "hot path: a NUL split payload is still refused as one invalid document" {
+  local read_doc commit_doc
+  read_doc='{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"x"},"cwd":"/tmp"}'
+  commit_doc='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m feat:x"},"cwd":"/tmp"}'
+  printf '%s\0%s' "$read_doc" "$commit_doc" > "$BATS_TEST_TMPDIR/split.bin"
+
+  run_pretool_bytes "$BATS_TEST_TMPDIR/split.bin"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"PreToolUse payload is malformed or has no trustworthy tool name"* ]] || return 1
+}
+
+@test "hot path: a NUL split between two benign documents is still refused" {
+  local read_doc grep_doc
+  read_doc='{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"x"},"cwd":"/tmp"}'
+  grep_doc='{"hook_event_name":"PreToolUse","tool_name":"Grep","tool_input":{"pattern":"x"},"cwd":"/tmp"}'
+  printf '%s\0%s' "$read_doc" "$grep_doc" > "$BATS_TEST_TMPDIR/benign-split.bin"
+
+  # Both halves are harmless on their own, so this proves the refusal comes
+  # from treating the bytes as one document, not from the second half.
+  run_pretool_bytes "$BATS_TEST_TMPDIR/benign-split.bin"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"PreToolUse payload is malformed or has no trustworthy tool name"* ]] || return 1
+}
+
+@test "hot path: a trailing NUL still leaves a valid event valid" {
+  local read_doc
+  read_doc='{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"x"},"cwd":"/tmp"}'
+  printf '%s\0' "$read_doc" > "$BATS_TEST_TMPDIR/trailing-nul.bin"
+
+  run_pretool_bytes "$BATS_TEST_TMPDIR/trailing-nul.bin"
+  [ "$status" -eq 0 ]
+  [ "$(spawn_count python3)" -eq 1 ]
 }

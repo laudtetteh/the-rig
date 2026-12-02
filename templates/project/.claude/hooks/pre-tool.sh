@@ -13,10 +13,16 @@
 # in production for 30+ PRs before it was caught.
 
 TOOL="${1:-}"
-# Read the event without a `cat` process. `read -d ''` consumes standard input
-# up to a NUL (there is never one in an event), and the loop below reproduces
-# what command substitution does to a trailing newline.
-IFS= read -r -d '' INPUT
+# Read the event without a `cat` process. `read -d ''` stops at a NUL, so the
+# loop concatenates the pieces instead of truncating: command substitution
+# dropped NUL bytes and kept reading, and stopping at the first one would turn
+# a single invalid document into a valid-looking prefix. The trailing-newline
+# loop then reproduces what command substitution does to a terminating newline.
+INPUT=""
+while IFS= read -r -d '' chunk || [[ -n "$chunk" ]]; do
+  INPUT="$INPUT$chunk"
+  chunk=""
+done
 while [[ "$INPUT" == *$'\n' ]]; do INPUT="${INPUT%$'\n'}"; done
 
 fail_closed() {
@@ -103,7 +109,9 @@ for candidate in self_and_ancestors(sys.argv[1]):
 # A tool may run after /cd; its cwd must not decide which policy protects it.
 # This is derived from the installed hook, and it is needed by the event reader
 # below because the Rig directory hangs off the project root.
-HOOK_ROOT=$(cd "$(dirname "$0")/../.." && pwd -P) || fail_closed "cannot resolve the installed hook root."
+hook_dir="${0%/*}"
+if [[ "$hook_dir" == "$0" ]]; then hook_dir="."; fi
+HOOK_ROOT=$(cd "$hook_dir/../.." && pwd -P) || fail_closed "cannot resolve the installed hook root."
 
 # ── One interpreter for the whole event ──────────────────────────────────────
 # Decoding the payload, locating RIG_DIR, and extracting the per-tool fields
@@ -141,14 +149,13 @@ def resolve_rig_dir(root):
     value = captured.getvalue()
     return value[:-1] if value.endswith("\n") else value
 
-payload = sys.stdin.read()
+try:
+    data = json.loads(sys.stdin.read())
+except (ValueError, UnicodeError):
+    refuse("PreToolUse payload is malformed or has no trustworthy tool name.")
+
 hook_root = sys.argv[1]
 positional = sys.argv[2] if len(sys.argv) > 2 else ""
-
-try:
-    data = json.loads(payload)
-except ValueError:
-    refuse("PreToolUse payload is malformed or has no trustworthy tool name.")
 
 try:
     if not isinstance(data, dict): raise ValueError("event is not an object")
