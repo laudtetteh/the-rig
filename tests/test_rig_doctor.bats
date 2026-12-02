@@ -1201,3 +1201,200 @@ if bad:
     sys.exit(1)
 PY
 }
+
+# ── Source-repository context (issue #808) ────────────────────────────────────
+# Four checks are permanently red in The Rig's own checkout for reasons that are
+# deliberate there (see #756). Doctor must downgrade exactly those findings —
+# and only in a context it actually detects — while keeping every unexplained
+# finding a failure.
+
+write_fixture_context_auditor() {
+  # Minimal stand-in for installer/audit-stealth.py. Leaks come from a fixture
+  # file so each test can name the classification it wants to exercise.
+  mkdir -p "$1"
+  cat > "$1/audit-stealth.py" <<'PYEOF'
+import json, os, sys
+target = os.path.abspath(sys.argv[1])
+if not os.path.isdir(os.path.join(target, ".git")):
+    print(json.dumps({"ok": False, "error": {"code": "not-a-git-repo", "message": "not a git repo"}}))
+    sys.exit(2)
+if not os.path.exists(os.path.join(target, ".rigpath")):
+    print(json.dumps({"ok": True, "target": target, "stealth": False, "message": "not a stealth install", "artifacts": []}))
+    sys.exit(0)
+leaks = []
+try:
+    with open(os.path.join(target, ".git", "context-fixture-leaks"), encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                path, status = line.rsplit(":", 1)
+                leaks.append({"path": path, "status": status})
+except OSError:
+    pass
+print(json.dumps({"ok": not leaks, "target": target, "stealth": True, "artifacts": leaks, "leak_count": len(leaks)}))
+sys.exit(0 if not leaks else 1)
+PYEOF
+}
+
+# Give CASE_DIR every marker doctor uses to detect the source repository, plus
+# the stealth excludes a project install of the same shape would have.
+make_source_checkout() {
+  mkdir -p "$CASE_DIR/templates/project" "$CASE_DIR/templates/global" \
+    "$CASE_DIR/.github/workflows" "$CASE_DIR/docs"
+  : > "$CASE_DIR/install.sh"
+  : > "$CASE_DIR/PROJECT_BRIEF.md"
+  : > "$CASE_DIR/docs/INDEX.md"
+  : > "$CASE_DIR/.github/workflows/ci.yml"
+  printf '%s\n' "$CASE_DIR/.rig" > "$CASE_DIR/.rigpath"
+  printf 'CLAUDE.md\nPROJECT_BRIEF.md\n.claude/\n.agents/\n.rigpath\n' > "$CASE_DIR/.git/info/exclude"
+  git -C "$CASE_DIR" add -f install.sh PROJECT_BRIEF.md docs/INDEX.md .github/workflows/ci.yml
+  git -C "$CASE_DIR" -c user.email=test@example.com -c user.name=Test commit -qm "source markers"
+}
+
+# Seed one defect of each #808 type: manifest-recorded commands the local
+# mirror does not have, generated-skill reference drift, manifest hash drift,
+# and the three tracked source leaks a stealth install would exclude.
+seed_source_context_defects() {
+  printf 'hash .claude/commands/propose.md\nhash .claude/commands/new-feature.md\n' \
+    >> "$CASE_DIR/.rig/memory/.rig-manifest"
+  make_generated_skill rig-task
+  printf 'locally diverged reference\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
+  cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
+{
+  "schema_version": 1,
+  "entries": {
+    ".claude/commands/rig-task.md": {"sha256": "0000000000000000000000000000000000000000000000000000000000000000", "owner": "rig", "mode": "644"}
+  }
+}
+EOF
+  printf '.github/:tracked_leak\nPROJECT_BRIEF.md:tracked_leak\ndocs/INDEX.md:tracked_leak\n' \
+    > "$CASE_DIR/.git/context-fixture-leaks"
+  write_fixture_context_auditor "$BATS_TEST_TMPDIR/installer-fixture"
+}
+
+assert_context_advisory() {
+  # Every name in the argument list must be advisory for the source context,
+  # and no other check may carry the downgrade reason.
+  JSON_OUTPUT="$output" python3 - "$@" <<'PY'
+import json, os, sys
+data = json.loads(os.environ["JSON_OUTPUT"])
+checks = {item["name"]: item for item in data["checks"]}
+assert data["context"]["kind"] == "source", data["context"]
+for name in sys.argv[1:]:
+    item = checks[name]
+    assert item["state"] == "advisory", item
+    assert item["ok"] is True, item
+    assert "expected in the source repository" in item["detail"], item
+expected = set(sys.argv[1:])
+flagged = {item["name"] for item in data["checks"]
+           if "expected in the source repository" in item["detail"]}
+assert flagged == expected, (sorted(flagged), sorted(expected))
+assert set(data["context"]["source_advisories"]) == expected, data["context"]
+PY
+}
+
+@test "source checkout reports the four known differences as advisory with the detected context" {
+  seed_source_context_defects
+  make_source_checkout
+
+  run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor --json
+  assert_context_advisory claude_commands codex_skill_parity stealth_status manifest_mode_hash
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "pass", c["stale_manifest_entries"]
+assert c["content_file_types"]["state"] == "pass", c["content_file_types"]
+assert "source repository (stealth)" in d["context"]["detail"]'
+
+  run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor
+  case "$output" in
+    *"Context: source repository"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"advisory for this context: claude_commands, codex_skill_parity, stealth_status, manifest_mode_hash"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "installed project with the same defects and tracked artifacts still fails every check" {
+  seed_source_context_defects
+  # Same tracked artifacts and same .rigpath a source checkout has, but no
+  # templates/ and no install.sh: the context is a project, so nothing is
+  # explained. This is the guard against a hardcoded name list.
+  mkdir -p "$CASE_DIR/docs" "$CASE_DIR/.github/workflows"
+  : > "$CASE_DIR/PROJECT_BRIEF.md"
+  : > "$CASE_DIR/docs/INDEX.md"
+  : > "$CASE_DIR/.github/workflows/ci.yml"
+  printf '%s\n' "$CASE_DIR/.rig" > "$CASE_DIR/.rigpath"
+  printf 'CLAUDE.md\nPROJECT_BRIEF.md\n.claude/\n.agents/\n.rigpath\n' > "$CASE_DIR/.git/info/exclude"
+  git -C "$CASE_DIR" add -f PROJECT_BRIEF.md docs/INDEX.md .github/workflows/ci.yml
+
+  run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert d["context"]["kind"] == "project", d["context"]
+for name in ("claude_commands", "codex_skill_parity", "stealth_status", "manifest_mode_hash"):
+    assert c[name]["state"] == "fail", (name, c[name])
+    assert "expected in the source repository" not in c[name]["detail"], (name, c[name])
+assert not any("expected in the source repository" in x["detail"] for x in d["checks"])'
+}
+
+@test "source checkout keeps failing what the context does not explain" {
+  seed_source_context_defects
+  make_source_checkout
+  # A tracked Rig artifact hashes differently: that is real source drift, not
+  # local dogfood install state.
+  printf 'tracked artifact\n' > "$CASE_DIR/bin/rig-owned-tracked.txt"
+  git -C "$CASE_DIR" add -f bin/rig-owned-tracked.txt
+  # A stealth-excluded file that is tracked is not a public source artifact.
+  printf 'CLAUDE.md:tracked_leak\n' >> "$CASE_DIR/.git/context-fixture-leaks"
+  # No Rig-owned command mirror and no generated skill wrapper: both
+  # command findings are structural, not local customization.
+  rm -f "$CASE_DIR/.claude/commands"/*.md "$CASE_DIR/.agents/skills/rig-task/SKILL.md"
+  printf 'legacy command\n' > "$CASE_DIR/.claude/commands/status.md"
+  cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
+{
+  "schema_version": 1,
+  "entries": {
+    ".claude/commands/rig-task.md": {"sha256": "0000000000000000000000000000000000000000000000000000000000000000", "owner": "rig", "mode": "644"},
+    "bin/rig-owned-tracked.txt": {"sha256": "1111111111111111111111111111111111111111111111111111111111111111", "owner": "rig", "mode": "644"}
+  }
+}
+EOF
+
+  run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert d["context"]["kind"] == "source", d["context"]
+assert c["claude_commands"]["state"] == "fail", c["claude_commands"]
+assert c["codex_skill_parity"]["state"] == "fail", c["codex_skill_parity"]
+assert c["stealth_status"]["state"] == "fail", c["stealth_status"]
+assert "CLAUDE.md" in c["stealth_status"]["detail"], c["stealth_status"]
+assert c["manifest_mode_hash"]["state"] == "fail", c["manifest_mode_hash"]
+assert "bin/rig-owned-tracked.txt" in c["manifest_mode_hash"]["detail"], c["manifest_mode_hash"]'
+}
+
+@test "source checkout keeps parity failing when only copied Claude skills exist" {
+  seed_source_context_defects
+  make_source_checkout
+  # Every generated rig-* wrapper is gone (0/30), but the copied Claude skill
+  # tree is still present. Copied skills are not generated output, so this
+  # must not be mistaken for a healthy mirror and downgraded.
+  local generated
+  for generated in "$CASE_DIR/.agents/skills"/rig-*; do
+    [ -e "$generated" ] || continue
+    rm -rf "$generated"
+  done
+  mkdir -p "$CASE_DIR/.claude/skills/copied" "$CASE_DIR/.agents/skills/copied"
+  printf 'copied source\n' > "$CASE_DIR/.claude/skills/copied/SKILL.md"
+  cp "$CASE_DIR/.claude/skills/copied/SKILL.md" "$CASE_DIR/.agents/skills/copied/SKILL.md"
+
+  run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert d["context"]["kind"] == "source", d["context"]
+assert c["codex_skill_parity"]["state"] == "fail", c["codex_skill_parity"]
+assert "0/" in c["codex_skill_parity"]["detail"], c["codex_skill_parity"]
+assert "expected in the source repository" not in c["codex_skill_parity"]["detail"], c["codex_skill_parity"]
+assert "codex_skill_parity" not in d["context"]["source_advisories"], d["context"]
+assert c["claude_commands"]["state"] == "advisory", c["claude_commands"]'
+}
