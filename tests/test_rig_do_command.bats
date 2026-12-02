@@ -61,6 +61,7 @@ rows = re.findall(r"^\| `([a-z][a-z0-9 -]*)` \| (yes|no|n/a) \|", command, re.M)
 if not rows:
     raise SystemExit("no JSON-support table rows in rig-do.md")
 listed = [verb for verb, _ in rows]
+values = {verb: value for verb, value in rows}
 
 missing = sorted(set(verbs) - set(listed))
 extra = sorted(set(listed) - set(verbs))
@@ -72,6 +73,23 @@ if extra:
     problems.append("rows that name no usage() verb: " + ", ".join(extra))
 if duplicates:
     problems.append("duplicate rows: " + ", ".join(duplicates))
+
+# The verb set alone is not the contract: the value decides whether `--json`
+# is injected. Pin the verbs whose value would break a call if flipped.
+expected_values = {
+    "worktree bootstrap": "no",   # rejects any extra argument
+    "claude": "n/a",              # launcher, printed not executed
+    "codex": "n/a",               # launcher, printed not executed
+    "doctor": "yes",
+    "version": "yes",             # supports --json despite undocumented help
+}
+for verb, expected in sorted(expected_values.items()):
+    actual = values.get(verb)
+    if actual != expected:
+        problems.append(
+            f"{verb} must be {expected!r}, found {actual!r}; "
+            "the value decides whether --json is injected"
+        )
 if problems:
     raise SystemExit("\n".join(problems))
 
@@ -93,10 +111,13 @@ text = re.sub(r"\s+", " ", pathlib.Path(sys.argv[1]).read_text())
 required = [
     "The first `--` is the skill separator and is not sent to the CLI",
     "If the invocation already contains `--json`, change nothing.",
-    "append `--json` at the end when the table says **yes**",
+    "insert `--json` immediately after the verb and its subcommand",
+    "before the caller's arguments",
+    "Never append it after the arguments",
     "do not append it",
     "`--help` or `-h` delegates to the CLI",
     "never append `--json` to a help request",
+    "before the literal CLI `--`",
     "For an unknown verb, run",
     "Do not guess a nearby verb.",
 ]
@@ -105,6 +126,28 @@ if missing:
     raise SystemExit("rig-do.md no longer states:\n" + "\n".join(missing))
 PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "rig-do: injected --json lands before a forwarded literal -- and the form parses" {
+  # D1 regression: the documented `/rig-do session-name set -- -- -name` must
+  # become `session-name set --json -- -name`. Appending --json after the
+  # arguments makes the CLI treat it as a second positional and exit 64.
+  local project="$BATS_TEST_TMPDIR/cli"
+  mkdir -p "$project"
+  cp -R "$REPO_ROOT/templates/project/bin" "$project/bin"
+  git -C "$project" init -q
+  git -C "$project" config user.email test@example.com
+  git -C "$project" config user.name Test
+  git -C "$project" commit -q --allow-empty -m init
+  mkdir -p "$project/.rig/memory/sessions"
+  cd "$project"
+
+  run bin/rig session-name set --json -- -name
+  [ "$status" -ne 64 ] || { echo "injected form hit a usage error: $output"; return 1; }
+  [[ "$output" == *not_found* ]] || return 1
+
+  run bin/rig session-name set -- -name --json
+  [ "$status" -eq 64 ] || { echo "appended --json unexpectedly parsed"; return 1; }
 }
 
 @test "rig-do: launchers are printed and explicitly never executed" {
@@ -262,14 +305,17 @@ PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
 
-@test "docs and changelog: the new surface is documented" {
+@test "docs, README, and changelog: the new surface is documented" {
   local docs="$REPO_ROOT/docs/how-it-works.md"
+  local readme="$REPO_ROOT/README.md"
   local changelog="$REPO_ROOT/CHANGELOG.md"
   local name
   for name in rig-do rig-doctor rig-worktree rig-memory rig-task-inventory rig-version; do
     grep -Fq "| \`/$name" "$docs" || { echo "how-it-works omits /$name"; return 1; }
+    grep -Fq "/$name" "$readme" || { echo "README omits /$name"; return 1; }
     grep -Fq "/$name" "$changelog" || { echo "CHANGELOG omits /$name"; return 1; }
   done
+  grep -Fq '/rig-do <verb> [args...]' "$readme"
   grep -Fq '#805' "$changelog"
 }
 
@@ -296,6 +342,7 @@ verbs = [
 def check(text, usage_verbs):
     rows = re.findall(r"^\| `([a-z][a-z0-9 -]*)` \| (yes|no|n/a) \|", text, re.M)
     listed = [verb for verb, _ in rows]
+    values = {verb: value for verb, value in rows}
     problems = []
     missing = sorted(set(usage_verbs) - set(listed))
     extra = sorted(set(listed) - set(usage_verbs))
@@ -303,6 +350,10 @@ def check(text, usage_verbs):
         problems.append("missing")
     if extra:
         problems.append("extra")
+    if values.get("worktree bootstrap") != "no":
+        problems.append("no-json-value")
+    if values.get("claude") != "n/a" or values.get("codex") != "n/a":
+        problems.append("launcher-value")
     if "Every argument and flag is passed through verbatim" not in text:
         problems.append("passthrough")
     return problems
@@ -317,6 +368,16 @@ seeded_sentence = command.replace(
     "Every argument and flag is passed through verbatim", "Arguments are forwarded."
 )
 assert check(seeded_sentence, verbs), "removing the passthrough sentence must fail"
+# A wrong JSON-support value is the defect that would inject `--json` into a
+# verb that rejects it. Flipping the one `no` row must fail the checker.
+seeded_value = command.replace(
+    "| `worktree bootstrap` | no |", "| `worktree bootstrap` | yes |", 1
+)
+assert seeded_value != command, "seed did not flip a value"
+assert check(seeded_value, verbs), "a flipped JSON-support value must fail"
+seeded_launcher = command.replace("| `claude` | n/a |", "| `claude` | yes |", 1)
+assert seeded_launcher != command, "seed did not flip a launcher value"
+assert check(seeded_launcher, verbs), "a flipped launcher value must fail"
 PY
   [ "$status" -eq 0 ]
 }

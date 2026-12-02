@@ -13,7 +13,7 @@ preview and apply `doctor fix`.
 
 ```
 /rig-doctor
-/rig-doctor --fix [--check worktree_bootstrap|codex_skill_parity]
+/rig-doctor --fix --check worktree_bootstrap|codex_skill_parity
 /rig-doctor -h|--help
 ```
 
@@ -31,24 +31,27 @@ missing, report that the install is stale and stop; do not reimplement a check.
 | Invocation | CLI call |
 |---|---|
 | `/rig-doctor` | `"$REPO/bin/rig" doctor --json` |
-| `/rig-doctor --fix` | `"$REPO/bin/rig" doctor fix --check worktree_bootstrap --json` (preview) |
+| `/rig-doctor --fix --check worktree_bootstrap` | `"$REPO/bin/rig" doctor fix --check worktree_bootstrap --json` (preview) |
 | `/rig-doctor --fix --check codex_skill_parity` | `"$REPO/bin/rig" doctor fix --check codex_skill_parity --json` (preview) |
 
 `doctor` is read-only. `doctor fix` has two allowlisted checks only:
-`worktree_bootstrap` and `codex_skill_parity`. Any other `--check` value is a CLI
+`worktree_bootstrap` and `codex_skill_parity`, and `--check` is required — this
+command never picks a default repair. Any other `--check` value is a CLI
 refusal; show it and stop.
 
 ## Confirm
 
 A fix is two calls: the preview above, with the exact `--check` value, then **the
 same preview invocation with `--confirm` appended**. `--confirm` is a boolean for
-this verb; there is no token. Nothing else changes. The preview reports whether
-the check is `fail`, `already_complete`, or `not_applicable`, and the CLI refuses
-a repair whose input changed since the preview.
+this verb; there is no token. Nothing else changes. The JSON payload carries
+`check`, `detail`, and a `status` of `preview`, `applied`, `already_complete`,
+`not_applicable`, or `failed` — that is the repair's status, not the doctor
+check's state. The check's own `state` is `fail` when a repair is needed. The
+CLI refuses a repair whose input changed since the preview.
 
-Show the preview — the check name, its state, and the planned changes — then wait
-for the user to approve that exact repair before appending `--confirm`. Never
-auto-confirm from an earlier run.
+Show the preview — the check name, its `status`, `detail`, and the planned
+changes — then wait for the user to approve that exact repair before appending
+`--confirm`. Never auto-confirm from an earlier run.
 
 ## Raw arguments
 
@@ -68,7 +71,7 @@ Keep these visible instead of summarising them away:
 - `ok` and the exit code.
 - Every `checks[]` row whose `state` is not `ok` (especially `fail`), with its
   `detail` and its `fix` text. A `skipped` check is not a failure; show why.
-- For a fix: the check name, its preview state, and the applied result.
+- For a fix: `check`, `status`, `detail`, and the applied result.
 
 Exit 0 is healthy or applied. Exit 3 means a refusal, invalid input, or a repair
 that is not applicable — report the CLI's reason rather than a crash. Never

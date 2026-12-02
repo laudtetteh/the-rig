@@ -42,7 +42,7 @@ No arguments. Output the tables below directly — do not read individual comman
 | Command | What it does |
 |---|---|
 | `/rig-do` | Universal passthrough to the project CLI, invoked as `/rig-do <verb> [args...]`. Reaches every verb the CLI advertises, forwards every argument and flag verbatim, accepts `-- <raw args>`, and delegates `--help` to the CLI instead of re-documenting flags. Use it for any verb without a curated command. |
-| `/rig-doctor` | Run the installation diagnosis; `--fix [--check worktree_bootstrap\|codex_skill_parity]` previews one allowlisted repair and applies it only after `--confirm`. Distinct from `/rig-status --health`, which is the dashboard's health mode. |
+| `/rig-doctor` | Run the installation diagnosis; `--fix --check worktree_bootstrap\|codex_skill_parity` previews one allowlisted repair and applies it only after `--confirm` (no default check). Distinct from `/rig-status --health`, which is the dashboard's health mode. |
 | `/rig-worktree` | Restore the stealth artifacts a linked worktree is missing. Text output only — this verb has no JSON mode. |
 | `/rig-memory` | `memory validate` by default, or `memory repair-markers` with `--repair`. Snapshots and workflow locks stay reachable through `/rig-do`. |
 | `/rig-task-inventory` | Classify the task lifecycle as installed, omitted, or uncertain from the install manifest. Distinct from `/rig-task`, the intake wizard. |
@@ -143,7 +143,12 @@ They are not part of the human-facing surface, but each remains reachable throug
 current`, `rig session bind`, `rig session retrofit`, `rig session obligation`,
 `rig session decision`, `rig session-name set`, `rig memory append-gap`, `rig memory
 append-progress`, `rig memory write-snapshot`, `rig memory restore-snapshot`,
-`rig memory workflow-lock`, `rig upgrade rollback`, `rig codex`, `rig claude`.
+`rig memory workflow-lock`, `rig upgrade rollback`.
+
+The launchers are listed here but are not runnable through a skill: `/rig-do codex`
+and `/rig-do claude` print the resolved launcher command (`rig codex` or
+`rig claude`) for the user to run, because a skill cannot start the session it
+runs inside.
 
 The one judgement call: `memory validate` and `memory repair-markers` are listed above
 because they are safe to run by hand during recovery and `/rig-memory` curates them.

@@ -74,8 +74,15 @@ template_root, target = sys.argv[1:]
 explicit_exceptions = set()
 
 missing = []
-for root, _, files in os.walk(template_root):
+for root, dirs, files in os.walk(template_root):
+    # #791: the installer never ships Python bytecode, so a cache directory or
+    # .pyc under templates/ can never be "missing" from the install target. A
+    # test that imports a module from templates/ (the gap collector) must use
+    # `python3 -B`; this skip only keeps the walk honest if a cache appears.
+    dirs[:] = [name for name in dirs if name != "__pycache__"]
     for name in files:
+        if name.endswith(".pyc"):
+            continue
         rel = os.path.relpath(os.path.join(root, name), template_root)
         if rel in explicit_exceptions:
             continue

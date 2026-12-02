@@ -121,7 +121,7 @@ set -eu
 REPO=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 ROOTS_BIN="$REPO/bin"
 [[ -f "$ROOTS_BIN/rig_project_roots.py" ]] || ROOTS_BIN="$REPO/templates/project/bin"
-PYTHONPATH="$ROOTS_BIN" python3 - <<'PY'
+PYTHONPATH="$ROOTS_BIN" python3 -B - <<'PY'
 import pathlib
 import re
 from rig_project_roots import read_project_roots

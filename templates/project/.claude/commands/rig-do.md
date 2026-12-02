@@ -46,7 +46,9 @@ separator and is not sent to the CLI; every token after it is forwarded
 unchanged. Because each curated command accepts the same separator, this form
 works identically there. When the underlying verb itself needs a literal `--`
 (for example `session-name set -- -name`), pass the separator twice:
-`/rig-do session-name set -- -- -name`.
+`/rig-do session-name set -- -- -name`. The injected `--json` lands before the
+literal CLI `--`, so that example runs
+`bin/rig session-name set --json -- -name` and parses.
 
 ## Output mode
 
@@ -55,7 +57,12 @@ only where the table below says so. Do not assume every verb does: some reject
 unknown options, so an injected `--json` turns a working call into a usage error.
 
 - If the invocation already contains `--json`, change nothing.
-- Otherwise, append `--json` at the end when the table says **yes**.
+- Otherwise, insert `--json` immediately after the verb and its subcommand —
+  before the caller's arguments — when the table says **yes**:
+  `bin/rig session list --json --search 805`, not
+  `bin/rig session list --search 805 --json`. Never append it after the
+  arguments: a verb that ends option parsing at `--` treats the trailing
+  `--json` as a positional and fails with a usage error.
 - Otherwise (table says **no**, or the verb is not listed), do not append it.
   An unlisted verb means this file is stale relative to the CLI; forward the
   invocation without `--json` and say the support matrix is stale. Never guess,
@@ -81,7 +88,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `sprint` | yes | `audit`, `plan`, or `status`. |
 | `task inventory` | yes | Install-manifest task classification. |
 | `pr review-metadata` | yes | Requires caller-fetched `--pr FILE`. |
-| `session-name set` | yes | Use `-- -- -name` for a leading dash. |
+| `session-name set` | yes | `-- -- -name` for a leading dash; `--json` is inserted before the literal `--`. |
 | `memory validate` | yes | Read-only. |
 | `memory repair-markers` | yes | Repositions unambiguous markers only. |
 | `memory append-gap` | yes | Appends one `RIG_GAPS.md` entry. |
@@ -110,6 +117,12 @@ guess a nearby verb.
 
 `version` has no per-verb help text, so `/rig-do version --help` shows
 `"$REPO/bin/rig" --help`; that is the CLI's own help for the verb.
+
+**Known CLI listing gap:** `session bind` is dispatched by the CLI but absent
+from `usage()`, so it has no matrix row and `/rig-do` reports the matrix as
+stale for it. Treat it like any unlisted verb — forward it without injecting
+`--json` — and pass `--json` explicitly when the output is wanted. Do not edit
+the CLI from this command to close the gap.
 
 ## Launchers
 

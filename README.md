@@ -478,6 +478,7 @@ for a full snapshot — hooks are a safety net, not a replacement.
 
 **Orientation and docs**
 ```
+/rig-do <verb> [args...]  →  run any bin/rig verb as a skill: flags passed verbatim, --help delegated, launchers printed instead of executed
 /rig-sessions  →  list and search this project's Rig session records; `--all` goes machine-wide; `--archive` / `--restore` / `--doctor` / `--legacy` / `--repair` preview before writing
 /rig-status   →  project dashboard (branch, active tasks, backlog, recent progress, flags) + one-line health verdict
 /rig-doc-list     →  show docs/INDEX.md without loading full doc files
@@ -485,11 +486,16 @@ for a full snapshot — hooks are a safety net, not a replacement.
 /rig-skills   →  list Rig-provided skills: purpose, scope (project/global), opt-in status, and per-provider availability
 Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 /rig-status --health  →  full provider-neutral health check for hooks, memory, adapters, and flags
+/rig-doctor   →  installation diagnosis via bin/rig doctor; --fix --check worktree_bootstrap|codex_skill_parity previews, then --confirm
+/rig-version  →  print this project's installed Rig version
 ```
 
 **Governance and housekeeping**
 ```
 /rig-post-merge        →  verify exact merge SHA on fetched base, update memory and task file, then housekeeping
+/rig-worktree      →  restore missing stealth artifacts in a linked worktree (bin/rig worktree bootstrap)
+/rig-memory        →  validate memory files; --repair repositions unambiguous Rig memory markers
+/rig-task-inventory →  classify the task lifecycle as installed, omitted, or uncertain from the install manifest
 /rig-propose       →  submit a change to governance files for human approval before anything is touched
 /rig-session-name      →  derive a name strictly from the current conversation/session and present it as a suggestion
 /rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, ensure memory is current

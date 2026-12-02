@@ -41,8 +41,10 @@ This verb is read-only. It reports one of three outcomes:
 ## Raw arguments
 
 `/rig-task-inventory -- <raw args>` forwards everything after `--` verbatim to
-`task inventory`. The verb currently accepts only `--json`; the CLI's own usage
-error is the honest result for anything else. Do not strip the tokens.
+`task inventory`. The escape hatch expects raw flags for the verb, not a repeat
+of flags this command already added: `-- --json` sends `--json --json`, which the
+verb rejects. The verb currently accepts only one `--json`; anything else is the
+CLI's own usage error, and the tokens are not stripped.
 
 ## Help
 
