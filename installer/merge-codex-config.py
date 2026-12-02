@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import sys
 import tempfile
 
@@ -212,6 +213,18 @@ def merged_text(text):
 #     that are not bare filenames are ignored.
 #   * the chain stops at the project root (project_root_markers, ".git" by
 #     default); with no marker, only the starting directory is read.
+#   * `.codex/config.toml` is layered from the project root down to the cwd.
+#     Each layer is gated by a trust decision looked up with the layer
+#     directory's keys first, then the project root's keys, then the git
+#     checkout root's keys (the main checkout for a linked worktree). A trusted
+#     project root therefore enables a nested layer that has no entry of its own,
+#     while an explicit `untrusted` on the nested directory disables only that
+#     layer. Project layers override user values; a deeper layer wins.
+#   * marker discovery for config layers accepts a `.git` file or a `.git`
+#     directory containing `HEAD` (not a bare `.git` directory). Instruction
+#     discovery only checks that the marker exists.
+#   * an explicit `trust_level = "untrusted"` for the cwd or the git checkout
+#     root makes Codex skip project instructions entirely.
 # ---------------------------------------------------------------------------
 
 
@@ -332,24 +345,38 @@ def _toml_string(raw):
         raise ValueError(f"invalid TOML string literal: {exc}") from exc
 
 
-def _same_path(key, project_root):
-    """True when a `[projects.*]` key names the canonical project path.
+MAX_GIT_METADATA_BYTES = 64 * 1024
+# A project layer replaces the user value rather than extending it. Codex also
+# ignores project-layer `project_root_markers` when it discovers the root, so a
+# repository cannot move its own root; only these two keys are merged.
+PROJECT_LAYER_KEYS = (KEY, MAX_BYTES_KEY)
 
-    Codex looks the entry up by the canonicalized project directory (symlinks
-    resolved, matching `std::fs::canonicalize`), so a key written from the
-    logical path does not match and the project stays untrusted.
+
+def trust_keys(path):
+    """Trust-map key spellings Codex tries for a directory, canonical first.
+
+    `normalized_project_trust_keys` returns the canonical path followed by the
+    path as written, so a trust entry recorded from either spelling matches.
     """
-    canonical = os.path.realpath(str(project_root))
-    return key.rstrip("/") == canonical
+    if path is None:
+        return []
+    keys = []
+    for spelling in (os.path.realpath(str(path)), os.path.abspath(str(path))):
+        if spelling not in keys:
+            keys.append(spelling)
+    if os.name == "nt":
+        keys = [key.lower() for key in keys]
+    return keys
 
 
-def trust_level_for(text, project_root):
-    """`[projects.<path>] trust_level` from a user config, or None.
+def trust_entries(text):
+    """`[projects.<path>] trust_level` entries recorded in a user config.
 
-    Codex loads a project's `.codex/config.toml` only when the user config
-    records `trust_level = "trusted"` for that project; an absent entry or any
-    other level means the project layer is not applied at all.
+    Codex drops entries without a `trust_level`, so an empty table is not a
+    decision and falls through to the next candidate directory.
     """
+    if text is None:
+        return {}
     use_tomllib = tomllib is not None and os.environ.get("_RIG_TEST_NO_TOMLLIB") != "1"
     if use_tomllib:
         try:
@@ -359,39 +386,195 @@ def trust_level_for(text, project_root):
         projects = data.get("projects") or {}
         if not isinstance(projects, dict):
             raise ValueError("user config: projects must be a table")
+        entries = {}
         for key, entry in projects.items():
-            if not isinstance(entry, dict) or not _same_path(str(key), project_root):
+            if not isinstance(entry, dict):
                 continue
             level = entry.get("trust_level")
-            return level if isinstance(level, str) else None
-        return None
+            if isinstance(level, str):
+                entries[str(key)] = level
+        return entries
     header = re.compile(
         r"(?m)^[ \t]*\[[ \t]*projects[ \t]*\.[ \t]*(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')"
         r"[ \t]*\][ \t]*(?:#.*)?$")
+    entries = {}
     for match in header.finditer(text):
-        key = _toml_string(match.group(1))
-        if not _same_path(key, project_root):
-            continue
         following = re.search(r"(?m)^[ \t]*\[", text[match.end():])
         body = text[match.end(): match.end() + following.start()] if following else text[match.end():]
         found = re.search(r"(?m)^[ \t]*trust_level[ \t]*=[ \t]*(\"[^\"\\\\]*\"|'[^']*')", body)
-        return _toml_string(found.group(1)) if found else None
-    return None
+        if found:
+            entries[_toml_string(match.group(1))] = _toml_string(found.group(1))
+    return entries
 
 
-def layered_settings(project_root, project_text=None):
-    """User config first; the project config only when Codex would load it.
+def layer_decision(entries, directory, root_keys, repo_keys):
+    """Trust decision Codex applies to one `.codex` layer directory.
 
-    Codex applies a project's `.codex/config.toml` only when the user config
-    records `trust_level = "trusted"` for that project, so an untrusted project
-    is measured with the user layer alone. project_text overrides the on-disk
-    project config so the preflight can evaluate the post-merge state without
-    writing anything.
+    Codex tries the directory's own keys first, then the marker-discovered
+    project root, then the git checkout root used for trust (the main checkout
+    for a linked worktree). The first recorded decision wins, including an
+    explicit `"untrusted"`.
+    """
+    keys = trust_keys(directory) + list(root_keys) + list(repo_keys)
+    for key in keys:
+        level = entries.get(key)
+        if level is not None:
+            return {"trusted": level == TRUSTED, "level": level, "key": key}
+    fallback = (repo_keys or root_keys or [str(directory)])[0]
+    return {"trusted": False, "level": None, "key": fallback}
+
+
+def docs_blocked(entries, start, repo_root):
+    """True when Codex skips project instructions entirely for this cwd.
+
+    Codex resolves the active project by the working directory, then the git
+    checkout root, and an explicit `trust_level = "untrusted"` there suppresses
+    project instructions instead of merely disabling the config layer.
+    """
+    keys = trust_keys(start)
+    if repo_root is not None:
+        keys += trust_keys(repo_root)
+    for key in keys:
+        level = entries.get(key)
+        if level is not None:
+            return level == "untrusted", key
+    return False, None
+
+
+def trust_root_for(start, markers):
+    """Project root Codex uses for config layers and trust decisions.
+
+    A `.git` file (linked worktree) is a root. A `.git` directory is only a
+    root when it contains `HEAD`; a bare `.git` directory is skipped, matching
+    the loader's discovery instead of the looser instruction-chain walk.
+    """
+    if not markers:
+        return start
+    current = pathlib.Path(start)
+    while True:
+        for marker in markers:
+            candidate = current / marker
+            try:
+                if marker == ".git" and candidate.is_dir():
+                    if (candidate / "HEAD").exists():
+                        return current
+                    continue
+                if candidate.exists():
+                    return current
+            except OSError:
+                continue
+        if current.parent == current:
+            return None
+        current = current.parent
+
+
+def _metadata_file(path):
+    """Contents of a small regular file Codex reads for git metadata, or None."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_GIT_METADATA_BYTES:
+        return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _git_pointer(path, prefix=b""):
+    """Path stored in a `.git`/`gitdir`/`commondir` pointer file, or None."""
+    data = _metadata_file(path)
+    if data is None:
+        return None
+    raw = data.strip()
+    if prefix:
+        if not raw.startswith(prefix):
+            return None
+        raw = raw[len(prefix):].strip()
+    if not raw:
+        return None
+    try:
+        target = pathlib.Path(os.fsdecode(raw))
+    except (UnicodeError, ValueError):
+        return None
+    return target if target.is_absolute() else path.parent / target
+
+
+def repo_root_for_trust(start):
+    """Main checkout root Codex uses as the last trust-lookup candidate.
+
+    A linked worktree's own path and its main checkout are different trust
+    keys. Codex resolves the main checkout from `.git` metadata so trust
+    granted to the main checkout also covers the worktree.
+    """
+    root = trust_root_for(start, [".git"])
+    if root is None:
+        return None
+    dot_git = root / ".git"
+    if dot_git.is_dir():
+        return root
+    git_dir = _git_pointer(dot_git, b"gitdir:")
+    if git_dir is None:
+        return None
+    canonical_git_dir = pathlib.Path(os.path.realpath(git_dir))
+    if canonical_git_dir.parent.name != "worktrees":
+        return None
+    registered = _git_pointer(canonical_git_dir / "gitdir")
+    common = _git_pointer(canonical_git_dir / "commondir")
+    if registered is None or common is None or registered.name != ".git":
+        return None
+    if os.path.realpath(registered.parent) != os.path.realpath(root):
+        return None
+    common_dir = canonical_git_dir.parent.parent
+    if os.path.realpath(common) != os.path.realpath(common_dir):
+        return None
+    main_root = common_dir.parent
+    main_dot_git = main_root / ".git"
+    main_git_dir = main_dot_git if main_dot_git.is_dir() else _git_pointer(main_dot_git, b"gitdir:")
+    if main_git_dir is None:
+        return None
+    if os.path.realpath(main_git_dir) != os.path.realpath(common_dir):
+        return None
+    return main_root
+
+
+def layer_directories(root, start):
+    """Directories from the project root down to `start`, inclusive."""
+    directories = [root]
+    try:
+        parts = start.relative_to(root).parts
+    except ValueError:
+        return [start]
+    for part in parts:
+        directories.append(directories[-1] / part)
+    return directories
+
+
+def same_file(left, right):
+    """True when two paths name the same location without requiring it to exist.
+
+    `realpath` resolves existing ancestors even when the leaf does not exist,
+    so a target path reached through a symlinked temporary directory still
+    matches its canonical spelling.
+    """
+    return os.path.realpath(str(left)) == os.path.realpath(str(right))
+
+
+def layered_settings(project_root, start=None, project_text=None):
+    """Effective Codex settings after applying every config layer Codex loads.
+
+    Codex walks `.codex/config.toml` from the marker-discovered project root
+    down to the working directory and enables each layer whose directory is
+    trusted by its own key, the project root key, or the git checkout root key.
+    A trusted ancestor therefore enables a nested layer that has no trust entry
+    of its own. project_text overrides the on-disk config at `project_root` so
+    the install preflight can evaluate the post-merge state without writing.
     """
     project_root = pathlib.Path(project_root)
-    values, sources = {}, {}
-    user_path = codex_home() / "config.toml"
-    project_path = project_root / ".codex" / "config.toml"
+    start = pathlib.Path(start).resolve() if start is not None else project_root.resolve()
+    home = codex_home()
+    user_path = home / "config.toml"
     try:
         user_text = user_path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -399,24 +582,45 @@ def layered_settings(project_root, project_text=None):
     except OSError as exc:
         raise ValueError(f"user config: {exc}") from exc
     user_values = config_values(user_text, "user config") if user_text is not None else {}
-    level = trust_level_for(user_text, project_root) if user_text is not None else None
-    applied = level == TRUSTED
-    trust = {"project": project_root, "trusted": applied, "level": level,
-             "user_config": user_path, "project_config": project_path}
+    markers = user_values.get(ROOT_MARKERS_KEY, DEFAULT_ROOT_MARKERS)
+    if not isinstance(markers, list) or not all(isinstance(m, str) and m for m in markers):
+        raise ValueError(f"{ROOT_MARKERS_KEY} must be a list of non-empty strings")
+    root = trust_root_for(start, markers) or start
+    repo_root = repo_root_for_trust(start)
+    root_keys = trust_keys(root)
+    repo_keys = trust_keys(repo_root) if repo_root is not None else []
+    entries = trust_entries(user_text)
+    values, sources = {}, {}
     for key in KNOWN_KEYS:
         if key in user_values:
             values[key] = user_values[key]
             sources[key] = user_path
-    if applied:
-        if project_text is not None:
-            project_values = config_values(project_text, "project config")
+    target_config = project_root / ".codex" / "config.toml"
+    layers = []
+    for directory in layer_directories(root, start):
+        dot_codex = directory / ".codex"
+        config_path = dot_codex / "config.toml"
+        simulated = project_text is not None and same_file(config_path, target_config)
+        if not dot_codex.is_dir() and not simulated:
+            continue
+        decision = layer_decision(entries, directory, root_keys, repo_keys)
+        layers.append({"dir": directory, "config": config_path,
+                       "trusted": decision["trusted"], "level": decision["level"],
+                       "key": decision["key"]})
+        if not decision["trusted"]:
+            continue
+        if simulated:
+            layer_values = config_values(project_text, "project config")
         else:
-            project_values = read_config(project_path, "project config")
-        for key in KNOWN_KEYS:
-            if key in project_values:
-                values[key] = project_values[key]
-                sources[key] = project_path
-    return values, sources, trust
+            layer_values = read_config(config_path, "project config")
+        for key in PROJECT_LAYER_KEYS:
+            if key in layer_values:
+                values[key] = layer_values[key]
+                sources[key] = config_path
+    return {"values": values, "sources": sources, "layers": layers,
+            "home": home, "user_config": user_path, "entries": entries,
+            "root": root, "repo_root": repo_root, "start": start,
+            "project_decision": layer_decision(entries, project_root, root_keys, repo_keys)}
 
 
 def project_root_for(start, markers):
@@ -479,11 +683,35 @@ def chain_verdict(chain, limit):
     return total, first_dropped
 
 
+def trust_detail(settings):
+    """One sentence per config layer, so an ignored nested layer cannot hide."""
+    user_config = settings["user_config"]
+    loaded = [layer for layer in settings["layers"] if layer["trusted"]]
+    ignored = [layer for layer in settings["layers"] if not layer["trusted"]]
+    parts = []
+    if loaded:
+        configs = ", ".join(str(layer["config"]) for layer in loaded)
+        reasons = []
+        for layer in loaded:
+            reason = f"{layer['key']} is trusted in {user_config}"
+            if reason not in reasons:
+                reasons.append(reason)
+        parts.append(f"Codex loads project config {configs} ({'; '.join(reasons)})")
+    for layer in ignored:
+        parts.append(f"Codex does not load project config {layer['config']}: "
+                     f"trust_level={layer['level'] or 'not recorded'} for "
+                     f"{layer['key']} in {user_config}")
+    if not settings["layers"]:
+        parts.append("no project .codex/config.toml layers exist")
+    return "; " + "; ".join(parts)
+
+
 def chain_report(project_root, start=None, project_text=None):
     """Resolve and measure the chain; returns a state/detail/fix report dict."""
     project_root = pathlib.Path(project_root)
-    start = pathlib.Path(start) if start is not None else project_root
-    values, sources, trust = layered_settings(project_root, project_text)
+    settings = layered_settings(project_root, start, project_text)
+    start = settings["start"]
+    values, sources = settings["values"], settings["sources"]
     limit = values.get(MAX_BYTES_KEY, DEFAULT_MAX_BYTES)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
         raise ValueError(f"{MAX_BYTES_KEY} must be a non-negative integer")
@@ -491,8 +719,12 @@ def chain_report(project_root, start=None, project_text=None):
     if not isinstance(fallbacks, list):
         raise ValueError(f"{KEY} must be a list")
     markers = values.get(ROOT_MARKERS_KEY, DEFAULT_ROOT_MARKERS)
-    if not isinstance(markers, list) or not all(isinstance(m, str) and m for m in markers):
-        raise ValueError(f"{ROOT_MARKERS_KEY} must be a list of non-empty strings")
+    blocked, blocked_key = docs_blocked(settings["entries"], start, settings["repo_root"])
+    if blocked:
+        detail = (f"Codex does not load project instructions for {start}: "
+                  f"{blocked_key} is marked untrusted in {settings['user_config']}")
+        return {"state": "skipped", "detail": detail, "fix": "", "limit": limit,
+                "bytes": 0, "files": []}
     chain = instruction_chain(start, fallbacks, markers)
     base = project_root_for(start, markers) or start
     if not chain:
@@ -503,7 +735,7 @@ def chain_report(project_root, start=None, project_text=None):
     if MAX_BYTES_KEY in sources:
         origin = f"from {sources[MAX_BYTES_KEY]}"
     else:
-        origin = f"Codex default; {codex_home() / 'config.toml'} does not set it"
+        origin = f"Codex default; {settings['home'] / 'config.toml'} does not set it"
 
     def shown(path):
         try:
@@ -519,13 +751,7 @@ def chain_report(project_root, start=None, project_text=None):
         detail += f"; first truncation hits {shown(path)} (keeps {kept} bytes); later files are dropped"
     else:
         detail += "; nothing is truncated"
-    if trust["trusted"]:
-        detail += (f"; Codex loads project config {trust['project_config']} "
-                   f"({trust['project']} is trusted in {trust['user_config']})")
-    else:
-        detail += (f"; Codex does not load project config {trust['project_config']}: "
-                   f"trust_level={trust['level'] or 'not recorded'} for {trust['project']} "
-                   f"in {trust['user_config']}")
+    detail += trust_detail(settings)
     limit_path = sources.get(MAX_BYTES_KEY, codex_home() / "config.toml")
     fix = (f"raise {MAX_BYTES_KEY} in {limit_path} or split instructions "
            "into nested AGENTS.md files so the files nearest the working directory stay small")
@@ -570,10 +796,11 @@ def main():
         project_root = args.chain_report
         project_config = project_root / ".codex" / "config.toml"
         try:
-            # Only a trusted project's config is loaded, so only then is the
-            # post-merge text worth simulating.
-            _, _, trust = layered_settings(project_root)
-            if trust["trusted"]:
+            # Only an enabled project layer is measured, so only then is the
+            # post-merge text worth simulating. The layer can be enabled by the
+            # project's own key or by a trusted project-root key.
+            settings = layered_settings(project_root)
+            if settings["project_decision"]["trusted"]:
                 original = project_config.read_text(encoding="utf-8") if project_config.exists() else ""
                 merged, _ = merged_text(original)
                 report = chain_report(project_root, project_text=merged)
