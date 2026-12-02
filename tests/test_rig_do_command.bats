@@ -291,10 +291,10 @@ missing = [name for name in new_names if name not in listed]
 if missing:
     raise SystemExit("rig-help omits: " + ", ".join(missing))
 
-if ("Every runnable verb below" not in help_text
-        or "reachable through `/rig-do" not in help_text):
+flat = " ".join(help_text.split())
+if not re.search(r"Every runnable verb below.{0,140}?reachable through `/rig-do", flat):
     raise SystemExit("rig-help does not advertise /rig-do over the CLI table")
-if "launchers are the exception" not in " ".join(help_text.split()):
+if "launchers are the exception" not in flat:
     raise SystemExit("rig-help no longer states the launcher exception")
 for name in ("rig-doctor", "rig-worktree", "rig-memory", "rig-task-inventory", "rig-version"):
     if f"`/{name}`" not in help_text:
