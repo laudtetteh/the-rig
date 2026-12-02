@@ -816,8 +816,8 @@ runs these current postflight checks:
 | `opencode_event_observer` | The shipped event observer files (`.opencode/plugins/rig-observer.ts`, `.opencode/rig-observer/core.mjs`) recorded as Rig-owned manifest provenance are present as regular files; a recorded path that is missing fails with an upgrade preview. Observation only — records durable end and subagent lineage, runs no wrap obligation and controls no subagent | OpenCode is unselected, target metadata is invalid, or the install predates the adapter (no recorded baseline is advisory) |
 | `settings_json` | Selected, present, or manifest-recorded Claude settings and present Codex hooks JSON files parse correctly | Neither provider's settings file is selected, present, or recorded |
 | `content_file_types` | Files read for doctor checks are regular files; named pipes, symlinks, devices, and directories are refused before opening | Never; a non-regular content input fails |
-| `claude_commands` | Installed Claude command files match the manifest or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists |
-| `codex_skill_parity` | Manifest-recorded Codex skill inventory is present; wrappers and references for available Claude commands match after the generator's substitutions; copied Claude skill trees match by content | Codex mirroring is not enabled, or Claude command source is absent |
+| `claude_commands` | Installed Claude command files match the manifest or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists. Reports `advisory` (with "expected in the source repository") only in the detected source repository, where the git-excluded command mirror is maintained by hand and is present |
+| `codex_skill_parity` | Manifest-recorded Codex skill inventory is present; wrappers and references for available Claude commands match after the generator's substitutions; copied Claude skill trees match by content | Codex mirroring is not enabled, or Claude command source is absent. Reports `advisory` only in the detected source repository, when the finding comes from its hand-maintained mirror rather than an empty one |
 | `codex_project_instructions` | Codex has an effective `AGENTS*` file or configured `CLAUDE.md` fallback when Codex is an installed target | Codex is not an installed project target, or present target metadata is invalid |
 | `codex_instruction_chain` | Measures the project instruction chain Codex concatenates from the project root to the working directory (`AGENTS.override.md`, then `AGENTS.md`, then `project_doc_fallback_filenames`, at most one file per directory) against `project_doc_max_bytes` read from `$CODEX_HOME/config.toml` or the project `.codex/config.toml` (default 32 KiB), and names the file Codex would truncate first. The global `$CODEX_HOME/AGENTS.md` is reported but is not counted against the limit. Codex only loads the project `.codex/config.toml` when `$CODEX_HOME/config.toml` records `trust_level = "trusted"` for that project; an untrusted project is measured with the user layer alone and the detail states which layer applied. An explicit `project_root_markers = []` means the working directory is the root. Advisory at 80% or more, failure above the limit | Codex is not configured, no instruction file exists, or the Codex config is unreadable |
 | `codex_project_target_runtime` | A live Codex runtime has the project target infrastructure it needs | Codex runtime is not detected, or present target metadata is invalid |
@@ -831,8 +831,8 @@ runs these current postflight checks:
 | `connector_declarations` | Optional connector dependency declarations have the expected public envelope | No connector declaration file exists |
 | `template_placeholder_content` | Core project docs are not still showing raw scaffold placeholder content | Never; unfilled content is a failure, but its cause is not assumed |
 | `manifest_provenance` | Every `.rig-manifest.json` entry's `owner`/`source`/`generator`/`provider`/`type` value is within its known vocabulary. Reported only where `installer/validate-manifest-provenance.py` is present (The Rig's own source checkout) | No manifest metadata file exists |
-| `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install. Reported only where `installer/audit-stealth.py` is present (The Rig's own source checkout) | The project isn't a stealth/external install |
-| `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists |
+| `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install. Reported only where `installer/audit-stealth.py` is present (The Rig's own source checkout) | The project isn't a stealth/external install. Reports `advisory` only in the detected source repository, and only for the public source artifacts that repository tracks on purpose |
+| `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists. Reports `advisory` only in the detected source repository, where Rig files are a local git-excluded dogfood install and no git-tracked artifact has drifted |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
 | `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the 8,000-character warn threshold; advisory between 8,000 and 10,000, and a failure above Claude Code's 10,000-character `additionalContext` cap, with the exact size and a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
 | `global_brain_rules` | Every `rig-rules/*.md` referenced by `~/.claude/CLAUDE.md` is present. A missing file fails; a customized or untracked file is advisory because this table tells you to edit these files. An installed brain that references no rule files while `~/.claude/rig-rules/` exists is reported as a stale, pre-split core | No global Claude brain is installed, or no rule files are installed and the brain references none |
@@ -848,6 +848,23 @@ executes it. For a linked stealth worktree,
 Add `--confirm` to copy missing artifacts. That repair preserves existing
 files and symlinks, and reports failure if a symlink blocks a required path. Direct `bin/rig worktree bootstrap` also
 reports the blocked path and exits nonzero.
+
+`doctor` states the install context it detected before listing checks, and
+repeats it in JSON as `context.kind` (`source` or `project`), `context.detail`,
+and `context.source_advisories`. The source repository is detected from
+independent evidence — `.rigpath`, `templates/project` plus `templates/global`,
+`install.sh`, and at least one git-tracked artifact that a stealth install
+excludes (`PROJECT_BRIEF.md`, `docs/INDEX.md`, `.github/workflows/ci.yml`).
+Only in that context, and only for a finding it actually explains, does doctor
+report `advisory` with an "expected in the source repository" detail instead
+of `fail`: missing manifest commands while the local command mirror exists,
+Codex parity differences generated from that mirror, tracked leaks that are
+public source artifacts, and manifest drift on git-excluded local install
+files. Everything else keeps failing — a tracked Rig artifact that drifted, a
+tracked stealth-excluded path, an empty command mirror, or any finding in an
+installed project — because an always-suppressed check is as useless as an
+always-failing one. The downgrade is keyed to the detected context, never to a
+check name alone.
 
 Malformed or unsupported `install-targets.json` fails `install_targets`.
 The file must explicitly declare `schema_version: 1`.
