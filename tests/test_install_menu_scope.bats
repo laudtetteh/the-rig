@@ -20,6 +20,38 @@ make_repo() {
   [ ! -e "$home/.claude" ]
 }
 
+@test "global-only with no strategy installs the global layer when stdin is EOF" {
+  local home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$home"
+  run env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only </dev/null
+  [ "$status" -eq 0 ]
+  [ -f "$home/.claude/CLAUDE.md" ]
+  [ -d "$home/.claude/skills" ]
+  echo "$output" | grep -q 'Created CLAUDE.md'
+  if echo "$output" | grep -q 'All enabled layers selected none'; then return 1; fi
+}
+
+@test "project-only with no strategy installs only the project layer when stdin is EOF" {
+  local home="$BATS_TEST_TMPDIR/home" project="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$home"
+  make_repo "$project"
+  run env HOME="$home" bash "$REPO_ROOT/install.sh" --project-only \
+    --target "$project" --project-name project --tracking repo --project-agent claude </dev/null
+  [ "$status" -eq 0 ]
+  [ -f "$project/bin/rig" ]
+  [ ! -e "$home/.claude" ]
+}
+
+@test "global-only and project-only together are rejected before any writes" {
+  local home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$home"
+  run env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only --project-only </dev/null
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -q 'mutually exclusive'
+  [ ! -e "$home/.claude" ]
+  [ ! -e "$home/.rig" ]
+}
+
 @test "global upgrade migrates clean flat skills and preserves customized flat skills" {
   local home="$BATS_TEST_TMPDIR/home" skills manifest
   local baseline="$BATS_TEST_TMPDIR/installer-712c08c"

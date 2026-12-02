@@ -853,6 +853,7 @@ fi
 # ── Parse flags ───────────────────────────────────────────────────────────────
 DO_GLOBAL=true
 DO_PROJECT=true
+_FLAG_GLOBAL_ONLY=false
 _FLAG_PROJECT_ONLY=false
 ADOPT_LEGACY_RIG_DIR=false # explicit migration of pre-owner external installs
 EXTERNAL_RIG_DIR=""   # set via --rig-dir <path>
@@ -887,7 +888,7 @@ AGENT_DRY_RUN=false
 
 for arg in "$@"; do
   case "$arg" in
-    --global-only)      DO_PROJECT=false ;;
+    --global-only)      DO_PROJECT=false; _FLAG_GLOBAL_ONLY=true ;;
     --project-only)     DO_GLOBAL=false; _FLAG_PROJECT_ONLY=true ;;
     --adopt-legacy-rig-dir) ADOPT_LEGACY_RIG_DIR=true ;;
     --skip-git-hooks)   SKIP_GIT_HOOKS=true ;;
@@ -921,6 +922,8 @@ for arg in "$@"; do
       echo "Layer flags (override the intent menu):"
       echo "  --global-only         Install ~/.claude/ layer only (CLAUDE.md + skills)"
       echo "  --project-only        Scaffold project layer only"
+      echo "                        --global-only and --project-only are mutually exclusive;"
+      echo "                        omit both to install both layers."
       echo "  --global-agent <name> Global agent target: claude | codex | both | none"
       echo "  --project-agent <name> Project agent target: claude | codex | opencode | both | all | comma-separated providers | none"
       echo "                        OpenCode is project-only; global and lifecycle support are unavailable."
@@ -1025,6 +1028,10 @@ for (( i=0; i<${#args[@]}; i++ )); do
   fi
 done
 
+if [[ "$_FLAG_GLOBAL_ONLY" == true && "$_FLAG_PROJECT_ONLY" == true ]]; then
+  error "--global-only and --project-only are mutually exclusive; omit one to install its layer"
+  exit 2
+fi
 if [[ -n "$_FLAG_PROJECTS_ROOT" && "$DO_PROJECT" != true ]]; then
   error "--projects-root requires the project layer"
   exit 2
@@ -1925,8 +1932,16 @@ else
 fi
 
 # The explicit scope flag wins even when an intent menu choice enables the
-# global layer for its usual combined workflow.
-[[ "$_FLAG_PROJECT_ONLY" != true ]] || DO_GLOBAL=false
+# global layer for its usual combined workflow, or when an EOF on stdin takes
+# the menu default (2) and disables it.
+if [[ "$_FLAG_PROJECT_ONLY" == true ]]; then
+  DO_GLOBAL=false
+  DO_PROJECT=true
+fi
+if [[ "$_FLAG_GLOBAL_ONLY" == true ]]; then
+  DO_PROJECT=false
+  DO_GLOBAL=true
+fi
 
 [[ "$JSON_OUTPUT" != true ]] && blank
 if [[ "$JSON_OUTPUT" != true ]]; then info "Strategy: ${COLLISION_STRATEGY}"; blank; fi
