@@ -13,7 +13,11 @@
 # in production for 30+ PRs before it was caught.
 
 TOOL="${1:-}"
-INPUT=$(cat)
+# Read the event without a `cat` process. `read -d ''` consumes standard input
+# up to a NUL (there is never one in an event), and the loop below reproduces
+# what command substitution does to a trailing newline.
+IFS= read -r -d '' INPUT
+while [[ "$INPUT" == *$'\n' ]]; do INPUT="${INPUT%$'\n'}"; done
 
 fail_closed() {
   echo "Blocked: $1" >&2
@@ -21,6 +25,39 @@ fail_closed() {
 }
 
 command -v python3 >/dev/null 2>&1 || fail_closed "python3 is required to inspect PreToolUse payloads."
+
+# ── Physical paths ───────────────────────────────────────────────────────────
+# These resolve on every tool call, so they use the shell's own resolver rather
+# than spawning an interpreter. `pwd -P` is the shell's realpath: it walks the
+# live directory and normalises every symlink the operating system would.
+# Usage: physical_path <path>
+physical_path() {
+  local value="$1" resolved parent name
+  if resolved=$(cd "$value" 2>/dev/null && pwd -P); then
+    printf '%s\n' "$resolved"
+    return 0
+  fi
+  while [[ "$value" == */ && "$value" != / ]]; do value="${value%/}"; done
+  parent=$(dirname "$value")
+  name="${value##*/}"
+  if [[ "$parent" != "$value" ]] && resolved=$(cd "$parent" 2>/dev/null && pwd -P); then
+    printf '%s\n' "$resolved/$name"
+    return 0
+  fi
+  # Nothing in the chain resolves. Report the input so callers compare like
+  # with like and fail closed on the mismatch.
+  printf '%s\n' "$value"
+}
+
+# Resolve the Git directory Git names for a checkout: `.git` relative to the
+# project for a normal repository, an absolute path for a linked worktree.
+# Both forms name an existing directory, so physical_path is exact here.
+# Usage: common_git_dir_path <project-root> <value>
+common_git_dir_path() {
+  local base="$1" value="$2"
+  [[ "$value" == /* ]] || value="$base/$value"
+  physical_path "$value"
+}
 
 # Print the first protected entry that names a path or one of its ancestors.
 # Existing components are compared by filesystem identity, so case variants on
@@ -62,12 +99,59 @@ for candidate in self_and_ancestors(sys.argv[1]):
         break
 ' "$@"
 }
-TOOL=$(printf '%s' "$INPUT" | python3 -c '
-import json, sys
+# ── Installed hook root ──────────────────────────────────────────────────────
+# A tool may run after /cd; its cwd must not decide which policy protects it.
+# This is derived from the installed hook, and it is needed by the event reader
+# below because the Rig directory hangs off the project root.
+HOOK_ROOT=$(cd "$(dirname "$0")/../.." && pwd -P) || fail_closed "cannot resolve the installed hook root."
+
+# ── One interpreter for the whole event ──────────────────────────────────────
+# Decoding the payload, locating RIG_DIR, and extracting the per-tool fields
+# used to cost four python3 spawns before any policy check ran. On a read-only
+# tool call that was the entire cost of the hook, so all of it now happens in a
+# single pass. The result is shell-quoted and evaluated; Bash commands contain
+# newlines, so a line-oriented protocol would not be safe here.
+unset RIG_FAIL_MESSAGE
+RIG_EVENT=$(printf '%s' "$INPUT" | python3 -c '
+import contextlib, importlib.util, io, json, os, shlex, sys
+
+def refuse(message):
+    print("RIG_FAIL_MESSAGE=" + shlex.quote(message))
+    raise SystemExit(1)
+
+def resolve_rig_dir(root):
+    # The policy directory is resolved by the installed helper, never by a
+    # second copy of its rules and never by a target worktree helper.
+    helper = os.path.join(root, "bin", "rig-path.py")
+    spec = importlib.util.spec_from_file_location("rig_path", helper)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    captured = io.StringIO()
+    saved = sys.argv
+    sys.argv = [helper, root]
+    try:
+        with contextlib.redirect_stdout(captured):
+            status = module.main()
+    finally:
+        sys.argv = saved
+    if status != 0:
+        return None
+    value = captured.getvalue()
+    return value[:-1] if value.endswith("\n") else value
+
+payload = sys.stdin.read()
+hook_root = sys.argv[1]
+positional = sys.argv[2] if len(sys.argv) > 2 else ""
+
 try:
-    data = json.load(sys.stdin)
+    data = json.loads(payload)
+except ValueError:
+    refuse("PreToolUse payload is malformed or has no trustworthy tool name.")
+
+try:
     if not isinstance(data, dict): raise ValueError("event is not an object")
-    positional = sys.argv[1]
     native = data.get("tool_name", "")
     if not isinstance(native, str) or (native and positional and native != positional):
         raise ValueError("tool name mismatch")
@@ -79,39 +163,104 @@ try:
         raise ValueError("tool input is not an object")
     event = data.get("hook_event_name", "PreToolUse")
     if event != "PreToolUse": raise ValueError("unexpected hook event")
-    print(name)
 except (ValueError, TypeError):
-    raise SystemExit(1)
-' "$TOOL") || fail_closed "PreToolUse payload is malformed or has no trustworthy tool name."
-EVENT_CWD=$(printf '%s' "$INPUT" | python3 -c '
-import json, os, sys
-data = json.load(sys.stdin)
-cwd = data.get("cwd")
-if isinstance(cwd, str) and cwd:
-    print(os.path.abspath(cwd), end="")
-') || fail_closed "PreToolUse event cwd could not be read."
+    refuse("PreToolUse payload is malformed or has no trustworthy tool name.")
+
+try:
+    cwd = data.get("cwd")
+    event_cwd = os.path.abspath(cwd) if isinstance(cwd, str) and cwd else ""
+except (OSError, TypeError, ValueError):
+    refuse("PreToolUse event cwd could not be read.")
+
+try:
+    rig_dir = resolve_rig_dir(hook_root)
+except Exception:
+    rig_dir = None
+if rig_dir is None:
+    refuse("project .rigpath is invalid.")
+
+write_tools = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+path_arg = ""
+path_canonical = ""
+if name in write_tools:
+    tool_input = data.get("tool_input", data)
+    if not isinstance(tool_input, dict):
+        refuse("write tool input has no file path.")
+    path_arg = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if not isinstance(path_arg, str) or not path_arg:
+        refuse("write tool input has no file path.")
+    if not os.path.isabs(path_arg):
+        base = data.get("cwd") if isinstance(data.get("cwd"), str) else None
+        path_arg = os.path.abspath(os.path.join(base or os.getcwd(), path_arg))
+    try:
+        path_canonical = os.path.realpath(path_arg)
+    except (OSError, ValueError):
+        refuse("write path could not be resolved.")
+
+bash_command = None
+if name == "Bash":
+    tool_input = data.get("tool_input", data)
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if isinstance(command, str):
+        bash_command = command
+
+print("TOOL=" + shlex.quote(name))
+print("EVENT_CWD=" + shlex.quote(event_cwd))
+print("RIG_DIR=" + shlex.quote(rig_dir))
+if name in write_tools:
+    print("PATH_ARG=" + shlex.quote(path_arg))
+    print("PATH_CANONICAL=" + shlex.quote(path_canonical))
+if name == "Bash":
+    print("BASH_CMD_SET=" + ("1" if bash_command is not None else "0"))
+    if bash_command is not None:
+        print("BASH_CMD=" + shlex.quote(bash_command))
+' "$HOOK_ROOT" "$TOOL")
+RIG_EVENT_STATUS=$?
+eval "$RIG_EVENT"
+[[ "$RIG_EVENT_STATUS" -eq 0 ]] || \
+  fail_closed "${RIG_FAIL_MESSAGE:-PreToolUse payload is malformed or has no trustworthy tool name.}"
 EVENT_CWD="${EVENT_CWD:-$PWD}"
 
-# ── Repo root — derive from the installed hook, not the current directory ───
-# A tool may run after /cd; its cwd must not decide which policy protects it.
-HOOK_ROOT=$(cd "$(dirname "$0")/../.." && pwd -P) || fail_closed "cannot resolve the installed hook root."
-REPO=$(git -C "$HOOK_ROOT" rev-parse --show-toplevel 2>/dev/null) || fail_closed "cannot resolve the installed project root."
+# ── Repo root ────────────────────────────────────────────────────────────────
+# The installed hook must sit at the project root it protects. Both roots come
+# from a single Git query; a partial failure falls back to the individual
+# queries so it still names the root that could not be resolved.
+if GIT_ROOTS=$(git -C "$HOOK_ROOT" rev-parse --show-toplevel --git-common-dir 2>/dev/null); then
+  REPO="${GIT_ROOTS%%$'\n'*}"
+  COMMON_GIT_DIR="${GIT_ROOTS#*$'\n'}"
+else
+  REPO=$(git -C "$HOOK_ROOT" rev-parse --show-toplevel 2>/dev/null) || fail_closed "cannot resolve the installed project root."
+  COMMON_GIT_DIR=$(git -C "$HOOK_ROOT" rev-parse --git-common-dir 2>/dev/null) || fail_closed "cannot resolve the project Git directory."
+fi
 [[ "$REPO" == "$HOOK_ROOT" ]] || fail_closed "hook path is outside its project root."
-COMMON_GIT_DIR=$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null) || fail_closed "cannot resolve the project Git directory."
-COMMON_GIT_DIR=$(python3 -c 'import os,sys; print(os.path.realpath(os.path.join(sys.argv[1],sys.argv[2])))' "$REPO" "$COMMON_GIT_DIR")
+# Only a worktree comparison needs the physical form, so it is resolved on the
+# first comparison instead of on every tool call.
+if [[ "$COMMON_GIT_DIR" == /* ]]; then
+  COMMON_GIT_DIR_RAW="$COMMON_GIT_DIR"
+else
+  COMMON_GIT_DIR_RAW="$REPO/$COMMON_GIT_DIR"
+fi
+COMMON_GIT_DIR_PHYSICAL=""
+common_git_dir_physical() {
+  if [[ -z "$COMMON_GIT_DIR_PHYSICAL" ]]; then
+    COMMON_GIT_DIR_PHYSICAL=$(physical_path "$COMMON_GIT_DIR_RAW")
+  fi
+  printf '%s\n' "$COMMON_GIT_DIR_PHYSICAL"
+}
 
 # Return the linked worktree containing a path, including a path whose final
 # directories do not exist yet. A nested, unrelated Git repository is ignored.
 same_project_root_for_path() {
-  local path="$1" directory root common
+  local path="$1" directory root common roots
   directory=$(python3 -c 'import os,sys; p=os.path.realpath(sys.argv[1]); print(p if os.path.isdir(p) else os.path.dirname(p))' "$path") || return 1
   while [[ ! -d "$directory" && "$directory" != / ]]; do
     directory=$(dirname "$directory")
   done
-  root=$(git -C "$directory" rev-parse --show-toplevel 2>/dev/null) || return 1
-  common=$(git -C "$directory" rev-parse --git-common-dir 2>/dev/null) || return 1
-  common=$(python3 -c 'import os,sys; print(os.path.realpath(os.path.join(sys.argv[1],sys.argv[2])))' "$directory" "$common") || return 1
-  [[ "$common" == "$COMMON_GIT_DIR" ]] || return 1
+  roots=$(git -C "$directory" rev-parse --show-toplevel --git-common-dir 2>/dev/null) || return 1
+  root="${roots%%$'\n'*}"
+  common="${roots#*$'\n'}"
+  common=$(common_git_dir_path "$directory" "$common") || return 1
+  [[ "$common" == "$(common_git_dir_physical)" ]] || return 1
   printf '%s\n' "$root"
 }
 
@@ -124,7 +273,9 @@ rig_dir_for_root() {
 # Supports external .rig/ installations (see install.sh --rig-dir).
 # If .rigpath exists in the repo root, it contains the absolute path to the
 # .rig/ directory (which may be outside the repo). Otherwise default to $REPO/.rig.
-RIG_DIR=$(rig_dir_for_root "$REPO") || fail_closed "project .rigpath is invalid."
+# RIG_DIR was resolved in the event pass above; the project root it was derived
+# from is the installed hook root, which is asserted equal to $REPO there.
+[[ -n "$RIG_DIR" ]] || fail_closed "project .rigpath is invalid."
 
 # Only the hookless fallback consumes approval here. Active Rig Git hooks
 # validate expiry and claim approval at commit time instead.
@@ -156,21 +307,15 @@ print(hashlib.sha256(value.encode()).hexdigest()[:16] if isinstance(value, str) 
 # Logs every tool call with a timestamp. Useful for debugging agent behaviour.
 # Scoped per-project so concurrent sessions on different projects don't
 # contaminate each other's commit counts. Override with RIG_SESSION_LOG env var.
-SESSION_LOG="${RIG_SESSION_LOG:-/tmp/the-rig-session-$(basename "$REPO").log}"
+SESSION_LOG="${RIG_SESSION_LOG:-/tmp/the-rig-session-${REPO##*/}.log}"
 echo "[$(date +%H:%M:%S)] PRE  $TOOL" >> "$SESSION_LOG"
 
 # The early Bash gate rejects visible unmarked commits before execution. It is
 # a heuristic over shell text; generated scripts and shell escapes can evade it.
 # The Git hook is authoritative for explicitly marked subprocesses.
 if [[ "$TOOL" == "Bash" ]]; then
-  BASH_CMD=$(printf '%s' "$INPUT" | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-tool_input = data.get("tool_input", data)
-command = tool_input.get("command") if isinstance(tool_input, dict) else None
-if not isinstance(command, str): raise SystemExit(1)
-print(command, end="")
-') || fail_closed "Bash tool input has no command."
+  # Extracted from the event payload in the single pass above.
+  [[ "${BASH_CMD_SET:-0}" == 1 ]] || fail_closed "Bash tool input has no command."
 
   # A plain Bash call need not be shell-parsed. In particular, opaque scripts
   # and heredoc bodies may contain quoting that shlex cannot interpret, while
@@ -488,24 +633,14 @@ fi
 # ── Block writes to protected paths ──────────────────────────────────────────
 if [[ "$TOOL" == "Write" || "$TOOL" == "Edit" || "$TOOL" == "MultiEdit" || "$TOOL" == "NotebookEdit" ]]; then
 
-  PATH_ARG=$(printf '%s' "$INPUT" | python3 -c '
-import json, os, sys
-data = json.load(sys.stdin)
-tool_input = data.get("tool_input", data)
-if not isinstance(tool_input, dict): raise SystemExit(1)
-path = tool_input.get("file_path") or tool_input.get("notebook_path")
-if not isinstance(path, str) or not path: raise SystemExit(1)
-if not os.path.isabs(path):
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-    path = os.path.abspath(os.path.join(cwd or os.getcwd(), path))
-print(path, end="")
-') || fail_closed "write tool input has no file path."
+  # PATH_ARG and PATH_CANONICAL were extracted and resolved in the single pass.
+  [[ -n "${PATH_ARG:-}" ]] || fail_closed "write tool input has no file path."
+  [[ -n "${PATH_CANONICAL:-}" ]] || fail_closed "write path could not be resolved."
 
   # ── Claude-managed worktree write policy ──────────────────────────────────
   # Keep writes in the session's own isolated checkout. A session rooted in a
   # different checkout must not silently edit that worktree's files.
   REDIRECT_ORIGINAL=""
-  PATH_CANONICAL=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PATH_ARG") || fail_closed "write path could not be resolved."
   if [[ "$PATH_CANONICAL" == *"/.claude/worktrees/"* ]]; then
     TARGET_REPO=$(same_project_root_for_path "$PATH_CANONICAL") || \
       fail_closed "managed worktree path could not be associated with this project."
@@ -530,7 +665,13 @@ print(match.group(1) + (match.group(2) or "/"), end="")
   [[ "$PATH_ARG" == "$PATH_CANONICAL" ]] || \
     PATH_CANONICAL=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PATH_ARG") || fail_closed "write path could not be resolved."
   TARGET_REPO=$(same_project_root_for_path "$PATH_ARG") || TARGET_REPO="$REPO"
-  TARGET_RIG_DIR=$(rig_dir_for_root "$TARGET_REPO") || fail_closed "write target .rigpath is invalid."
+  # The installed project root already resolved RIG_DIR through the same
+  # helper, so a write inside this project reuses it instead of re-resolving.
+  if [[ "$TARGET_REPO" == "$REPO" ]]; then
+    TARGET_RIG_DIR="$RIG_DIR"
+  else
+    TARGET_RIG_DIR=$(rig_dir_for_root "$TARGET_REPO") || fail_closed "write target .rigpath is invalid."
+  fi
   if [[ "$TARGET_REPO" != "$REPO" && ! -e "$TARGET_REPO/.rigpath" &&
         ! -L "$TARGET_REPO/.rigpath" && ! -d "$TARGET_RIG_DIR" ]]; then
     TARGET_RIG_DIR="$RIG_DIR"
