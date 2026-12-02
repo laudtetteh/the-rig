@@ -234,7 +234,9 @@ truncate_chars() {
     printf '%s' "$text" | KEEP="$keep" python3 -c 'import os, sys
 n = int(os.environ["KEEP"])
 text = sys.stdin.buffer.read().decode("utf-8", "replace")
-sys.stdout.write(text[:n])' && return 0
+# Bytes out as well: text stdout would be ASCII-encoded under LC_ALL=C with
+# PYTHONUTF8=0 and raise on the very characters this helper exists to keep.
+sys.stdout.buffer.write(text[:n].encode("utf-8"))' && return 0
   fi
   printf '%s' "${text:0:$keep}"
 }
@@ -279,9 +281,9 @@ marker = "\n---\n"
 index = text.find(marker)
 header = text[:index + len(marker)] if index >= 0 else ""
 if len(header) >= budget:
-    sys.stdout.write(header[:budget])
+    sys.stdout.buffer.write(header[:budget].encode("utf-8"))
 else:
-    sys.stdout.write(header + text[len(header):len(header) + (budget - len(header))])' && return 0
+    sys.stdout.buffer.write((header + text[len(header):len(header) + (budget - len(header))]).encode("utf-8"))' && return 0
   fi
   printf '%s' "$text" | cut -c1-"$budget"
 }
@@ -326,7 +328,11 @@ emit_context() {
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$ctx" | python3 -c "
 import json, os, sys
-ctx = sys.stdin.read()
+# Decode the payload as UTF-8 explicitly. Reading stdin as text uses the
+# process locale, so under LC_ALL=C with PYTHONUTF8=0 every byte of a
+# multibyte character became a surrogate here and the model received
+# mojibake (#813).
+ctx = sys.stdin.buffer.read().decode('utf-8', 'replace')
 out = {
     'hookSpecificOutput': {
         'hookEventName': 'SessionStart',
@@ -336,7 +342,9 @@ out = {
 title = os.environ.get('RIG_PUBLIC_SESSION_TITLE', '')
 if title:
     out['hookSpecificOutput']['sessionTitle'] = title
-print(json.dumps(out))
+# Write bytes, not locale-encoded text: json.dumps escapes non-ASCII, so the
+# payload is ASCII either way, but stdout must never depend on the caller.
+sys.stdout.buffer.write((json.dumps(out) + '\n').encode('utf-8'))
 " 2>/dev/null || true
   fi
 }

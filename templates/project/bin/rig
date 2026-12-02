@@ -1671,7 +1671,7 @@ finally:
             {"check": "codex_skill_parity", "created": stamp, "files": written}, indent=2) + "\n")
 
 after = subprocess.run(["bash", os.environ["RIG_SCRIPT"], "doctor", "--json"], cwd=root,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
 try:
     item_after = parity_item(after.stdout)
 except ValueError:
@@ -1979,7 +1979,11 @@ def run(command, timeout=10):
     global RUN_ERROR
     RUN_ERROR = None
     try:
-        return subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=timeout)
+        # Decode child output as UTF-8 no matter what the process locale is:
+        # `gh auth status` prints UTF-8, and under LC_ALL=C with PYTHONUTF8=0
+        # the default ASCII decode raised UnicodeDecodeError from inside the
+        # doctor, discarding every check (#813).
+        return subprocess.run(command, cwd=root, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         RUN_ERROR = "timed out after %ss" % timeout
         return None
@@ -1991,7 +1995,7 @@ RUN_ERROR = None
 
 def project_identity():
     try:
-        common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True, stderr=subprocess.DEVNULL).strip()
+        common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL).strip()
         common = pathlib.Path(common if os.path.isabs(common) else root / common).resolve()
         return hashlib.sha256(str(common).encode()).hexdigest()
     except (OSError, subprocess.SubprocessError):
@@ -3829,7 +3833,7 @@ def confined_session_path(value):
         return None
 lock=open(sessions/".bind.lock","a+"); fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
 try:
-    common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,stderr=subprocess.DEVNULL).strip()
+    common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,encoding="utf-8",errors="replace",stderr=subprocess.DEVNULL).strip()
     common=pathlib.Path(common if os.path.isabs(common) else root/common).resolve()
 except (OSError,subprocess.SubprocessError): common=root
 project_id=hashlib.sha256(str(common).encode()).hexdigest(); now=datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -3883,7 +3887,7 @@ def graph_state(candidate=None, path=None):
     command=[sys.executable,os.environ["RIG_RESOLVER"],"--graph-check"]
     if candidate is not None: command.extend(["--candidate-path",str(path)])
     result=subprocess.run(command,input=json.dumps(candidate) if candidate is not None else None,
-                          text=True,capture_output=True,env=os.environ)
+                          text=True,capture_output=True,encoding="utf-8",errors="replace",env=os.environ)
     try: data=json.loads(result.stdout)
     except (ValueError,TypeError): data={"reason":"lineage_validation_failed"}
     if result.returncode not in (0,2) or "invalid_anchors" not in data:
@@ -4006,7 +4010,7 @@ if not matches:
        "lifecycle":{"state":"active","last_event":"session_start","last_event_at":now,"end_reason":None},
        "flags":{"wrap_needed":False,"post_merge_pending":False},
        "migration":{"legacy_anchor":legacy.get("anchor") if legacy else None,"legacy_pid":legacy.get("pid") if legacy else None,"migrated_at":now if legacy else None},"revision":1}
-try: d["runtime"]["branch"]=subprocess.check_output(["git","-C",str(root),"rev-parse","--abbrev-ref","HEAD"],text=True,stderr=subprocess.DEVNULL).strip()
+try: d["runtime"]["branch"]=subprocess.check_output(["git","-C",str(root),"rev-parse","--abbrev-ref","HEAD"],text=True,encoding="utf-8",errors="replace",stderr=subprocess.DEVNULL).strip()
 except (OSError,subprocess.SubprocessError): pass
 if matches:
     d["updated_at"]=now; d["runtime"].update({"pid":int(os.environ.get("RIG_SESSION_PID",os.getppid())),"cwd":os.getcwd()}); d["project"]["worktree_realpath"]=str(root)
@@ -4170,7 +4174,7 @@ root=pathlib.Path(os.environ["RIG_ROOT"]).resolve(); sessions=pathlib.Path(os.en
 verbose="--verbose" in args; as_json="--json" in args
 def project_identity():
     try:
-        common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,stderr=subprocess.DEVNULL).strip()
+        common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,encoding="utf-8",errors="replace",stderr=subprocess.DEVNULL).strip()
         common=pathlib.Path(common if os.path.isabs(common) else root/common).resolve()
     except (OSError,subprocess.SubprocessError): common=root
     return hashlib.sha256(str(common).encode()).hexdigest()
@@ -4249,7 +4253,7 @@ if action=="doctor":
         if native: natives.setdefault((d.get("project",{}).get("identity"),d.get("agent"),native),[]).append(p.name)
     dup_a=[k for k,v in anchors.items() if k and len(v)>1]
     graph_run=subprocess.run([sys.executable,os.environ["RIG_RESOLVER"],"--graph-check"],
-                             text=True,capture_output=True,env=os.environ)
+                             text=True,capture_output=True,encoding="utf-8",errors="replace",env=os.environ)
     try: graph=json.loads(graph_run.stdout)
     except (ValueError,TypeError): graph={}
     graph_invalid=set(graph.get("invalid_anchors",[]))
@@ -4490,7 +4494,7 @@ if not anchor or agent not in ("claude","codex") or not native_id: emit(False,"i
 if reason and (len(reason)>120 or native_id in reason or anchor in reason): emit(False,"unsafe_reason",{"no_write":True},3)
 root=pathlib.Path(os.environ["RIG_ROOT"]).resolve(); sessions=pathlib.Path(os.environ["RIG_DIR"])/"memory"/"sessions"; sessions.mkdir(parents=True,exist_ok=True)
 try:
-    common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,stderr=subprocess.DEVNULL).strip(); common=pathlib.Path(common if os.path.isabs(common) else root/common).resolve()
+    common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,encoding="utf-8",errors="replace",stderr=subprocess.DEVNULL).strip(); common=pathlib.Path(common if os.path.isabs(common) else root/common).resolve()
 except (OSError,subprocess.SubprocessError): common=root
 project_id=hashlib.sha256(str(common).encode()).hexdigest(); lock=open(sessions/".bind.lock","a+"); fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
 def safe_record_path(path):
@@ -4626,7 +4630,7 @@ if isinstance(d.get("schema_version"),int) and d["schema_version"]>1:
 if d.get("schema_version") == 1:
     root=pathlib.Path(os.environ["SESSION_ROOT"])
     try:
-        common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,stderr=subprocess.DEVNULL).strip()
+        common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,encoding="utf-8",errors="replace",stderr=subprocess.DEVNULL).strip()
         common=pathlib.Path(common if os.path.isabs(common) else root/common).resolve()
     except (OSError,subprocess.SubprocessError): common=root.resolve()
     project_id=hashlib.sha256(str(common).encode()).hexdigest()
@@ -4639,7 +4643,7 @@ if d.get("schema_version") == 1:
     if destination!=p and (destination.exists() or destination.is_symlink()): refuse("destination_exists")
     graph_env=dict(os.environ,RIG_ROOT=os.environ["SESSION_ROOT"],RIG_DIR=os.environ["SESSION_RIG"])
     graph_run=subprocess.run([sys.executable,os.environ["SESSION_RESOLVER"],"--graph-check"],
-                             text=True,capture_output=True,env=graph_env)
+                             text=True,capture_output=True,encoding="utf-8",errors="replace",env=graph_env)
     try: graph=json.loads(graph_run.stdout)
     except (ValueError,TypeError): graph={}
     if "invalid_anchors" not in graph: refuse(graph.get("reason","lineage_validation_failed"),4)
@@ -4758,7 +4762,7 @@ reports_dir = os.environ["RIG_REPORTS_DIR"]
 PROJECT_ROOT = os.path.realpath(os.environ["RIG_ANCHOR_ROOT"])
 RIG_DIR = os.path.realpath(os.environ["RIG_ANCHOR_DIR"])
 git_hooks = subprocess.run(["git", "-C", PROJECT_ROOT, "rev-parse", "--git-common-dir"],
-                           capture_output=True, text=True, check=False)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
 GIT_COMMON_DIR = ""
 if git_hooks.returncode == 0 and git_hooks.stdout.strip():
     common_path = git_hooks.stdout.strip()

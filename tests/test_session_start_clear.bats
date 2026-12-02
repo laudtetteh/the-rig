@@ -42,6 +42,15 @@ run_startup() {
     > "$OUTPUT" 2>/dev/null <<<'{"source":"startup"}')
 }
 
+run_startup_without_utf8_mode() {
+  # LC_ALL=C alone still enables Python's UTF-8 mode (PEP 540). The two extra
+  # variables force the interpreter out of it, which is what a cron job, a CI
+  # container, or a user with PYTHONUTF8=0 hits (#813).
+  (cd "$REPO" && LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 \
+    RIG_SESSION_PID="$$" RIG_AGENT="$1" bash .claude/hooks/session-start.sh \
+    > "$OUTPUT" 2>/dev/null <<<'{"source":"startup"}')
+}
+
 install_doctor() {
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$REPO/bin/rig"
   chmod +x "$REPO/bin/rig"
@@ -227,3 +236,53 @@ assert "8000 characters" in check["detail"], check
   [ "$hook_cap" = "$doctor_cap" ]
   [ "$hook_warn" -lt "$hook_cap" ]
 }
+
+@test "startup: a non-ASCII snapshot is injected intact without UTF-8 mode" {
+  # 4,000 characters but 8,000 bytes. Reading stdin with the process locale
+  # decoded each byte as a surrogate, so the model saw 8,000 replacement
+  # characters instead of the snapshot (#813).
+  python3 -c 'import sys; sys.stdout.write("é" * 4000)' \
+    > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run_startup_without_utf8_mode claude
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+with open(os.environ["PAYLOAD"], encoding="utf-8") as handle:
+    ctx = json.load(handle)["hookSpecificOutput"]["additionalContext"]
+assert len(ctx) == 4000, len(ctx)
+assert ctx.count("é") == 4000, ctx.count("é")
+assert not any(0xD800 <= ord(char) <= 0xDFFF for char in ctx), "surrogates injected"
+assert "CONTEXT SNAPSHOT NEAR CAP" not in ctx
+PY
+}
+
+@test "startup: UTF-8 mode injects the same bytes as a non-UTF-8 locale" {
+  # LC_ALL=C alone leaves Python in UTF-8 mode, which is the realistic macOS
+  # case and must behave exactly as before #813. Comparing the decoded context
+  # rather than the JSON bytes keeps the assertion about the payload.
+  python3 -c 'import sys; sys.stdout.write("é" * 4000)' \
+    > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run_startup claude
+  cp "$OUTPUT" "$TEST_ROOT/utf8-mode.json"
+  run_startup_without_utf8_mode claude
+  UTF8_MODE="$TEST_ROOT/utf8-mode.json" NO_UTF8="$OUTPUT" python3 - <<'PY'
+import json, os
+
+def context(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)["hookSpecificOutput"]["additionalContext"]
+
+assert context(os.environ["UTF8_MODE"]) == context(os.environ["NO_UTF8"])
+assert context(os.environ["NO_UTF8"]).count("é") == 4000
+PY
+}
+
+@test "session-start never reads stdin with the process locale" {
+  local hook
+  hook="$BATS_TEST_DIRNAME/../templates/project/.claude/hooks/session-start.sh"
+  grep -Fq "sys.stdin.buffer.read().decode('utf-8', 'replace')" "$hook"
+  if grep -Fq 'sys.stdin.read()' "$hook"; then
+    grep -n 'sys.stdin.read()' "$hook" >&2
+    return 1
+  fi
+}
+
