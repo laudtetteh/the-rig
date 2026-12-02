@@ -41,6 +41,7 @@ def option(name):
     except (ValueError, IndexError): return ""
 agent, native_id = option("--agent"), option("--native-session-id")
 verbose = "--verbose" in args
+graph_check = "--graph-check" in args
 def native_env_name(agent_name):
     # Claude and Codex expose native session identity through process env vars.
     # OpenCode does not: its native session ID is observed from a plugin hook,
@@ -64,11 +65,38 @@ def valid_v1_shapes(data):
                 (data.get("anchor"), data.get("agent"), data["native"].get("session_id"),
                  data["project"].get("identity"), data["lifecycle"].get("state"),
                  (data.get("lineage") or {}).get("parent_anchor"))))
-def load(path):
+SKIP = object()
+def historical_flat(data):
+    """True for pre-v1 flat records, which `session legacy` quarantines.
+
+    These carry `schema_version: 1` but none of the nested v1 objects, so
+    `valid_v1_shapes` rejects them. That rejection is deliberate for identity
+    resolution, but they are not v1 lineage nodes and their shape is not a v1
+    malformation; a lineage check must not treat them as one (#812). Mirror the
+    exact shape `rig-session-index.py` labels `historical_flat_record`.
+    """
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        return False
+    if any(key in data for key in ("native", "project", "lifecycle")):
+        return False
+    if (not isinstance(data.get("anchor"), str) or not data["anchor"] or
+            data.get("agent") not in ("claude", "codex") or
+            data.get("status") not in ("active", "inactive", "complete", "ended_no_wrap") or
+            not isinstance(data.get("binding"), str) or
+            not isinstance(data.get("project_root"), str)):
+        return False
+    if data.get("status") != "active":
+        return True
+    prefix = data.get("native_session_id_sha256_prefix")
+    return (isinstance(prefix, str) and len(prefix) == 16 and
+            all(char in "0123456789abcdef" for char in prefix) and
+            isinstance(data.get("started_at"), str) and isinstance(data.get("privacy_note"), str))
+def load(path, skip_historical_flat=False):
     try:
         data = json.loads(path.read_text())
         if not isinstance(data, dict): return None
         # Sparse v1 records may omit optional objects, but present ones must be maps.
+        if skip_historical_flat and historical_flat(data): return SKIP
         return data if valid_v1_shapes(data) else None
     except (OSError, ValueError, TypeError): return None
 def original_active_path(data):
@@ -134,7 +162,11 @@ for base in (session_dir, session_dir / "done"):
             if confined_session_path(str(p)) is None:
                 unsafe_path = True
                 continue
-            d = load(p)
+            d = load(p, graph_check)
+            if d is SKIP:
+                # Pre-v1 flat records are legacy-owned and carry no lineage;
+                # they are not v1 graph nodes and are not malformed v1.
+                continue
             if d is None: malformed = True
             elif isinstance(d.get("schema_version"), int) and d["schema_version"] > 1: unsupported = True
             else: records.append((p, d))

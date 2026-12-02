@@ -308,6 +308,8 @@ for rig_dir, scope in scopes.items():
             data = None
             try:
                 data = read_record(path)
+                # Keep this shape in sync with historical_flat() in
+                # rig-session-resolve.py; both classify pre-v1 flat records.
                 if (isinstance(data, dict) and data.get("schema_version") == 1 and
                     not any(key in data for key in ("native", "project", "lifecycle")) and
                     isinstance(data.get("anchor"), str) and
@@ -572,6 +574,10 @@ if STALE:
         component_anchors = archive.components(component_items)
         component_by_anchor = {item["data"]["anchor"]: item for item in component_items}
         component_error = "archive_recovery_required" if archive.pending_transactions() else None
+        if component_error is None:
+            # `session archive` refuses outright when the resolver rejects the
+            # graph, so the index must not advertise a record as eligible then.
+            component_error = archive.lineage_check()
     except archive.Refusal as exc:
         component_anchors, component_by_anchor, component_error = {}, {}, exc.reason
     for row in rows:
