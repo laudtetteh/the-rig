@@ -572,8 +572,8 @@ debt to reconcile.
 **Supersedes:** Decision 25's rule that a wrapper is added only when someone would ask for the operation in workflow language. That policy optimized for surface count; the owner's judgment is that discoverability and rendering are worth the surface.
 
 **Structure:** Two layers.
-1. `/rig-do <verb> [args...]` — a universal passthrough. Forwards every argument and flag verbatim, injects `--json` only when the caller did not choose an output mode, and delegates `--help` to the CLI. This layer alone makes 100% of the CLI reachable.
-2. Curated commands for high-frequency verbs (`/rig-sessions`, `/rig-doctor`, `/rig-worktree`, `/rig-memory`, `/rig-task-inventory`, `/rig-version`), each a thin adapter with a `-- <raw args>` escape hatch.
+1. `/rig-do <verb> [args...]` — a universal passthrough. Forwards every argument and flag verbatim, injects `--json` only for verbs that support it and only when the caller did not choose an output mode, and delegates `--help` to the CLI. This layer alone makes 100% of the CLI reachable.
+2. Curated commands for high-frequency verbs (`/rig-sessions`, `/rig-doctor`, `/rig-worktree`, `/rig-memory`, `/rig-task-inventory`, `/rig-version`), each a thin adapter. The five added with decision 26 carry a `-- <raw args>` escape hatch; `/rig-sessions` predates the policy and routes only the arguments in its table.
 
 **Invariants that preserve capability:**
 - No CLI verb is removed or deprecated, and no flag loses its meaning.
