@@ -106,8 +106,9 @@ write = re.compile(
     r"|gh\s+api\b[^\n]*(?:-X|--method)\s+(?:POST|PATCH|PUT|DELETE)"
     r"|git\s+(?:commit|push|tag|reset|clean|rm|mv|merge|rebase|cherry-pick|checkout|switch)"
     r"|git\s+branch\s+-[dD]"
-    r"|bin/rig\s+doctor\s+fix"
-    r"|bin/rig\s+session\s+(?:archive|repair|legacy)"
+    r"|git\s+worktree\s+prune(?!\s+-n\b)"
+    r"|bin/rig\"?\s+doctor\s+fix"
+    r"|bin/rig\"?\s+session\s+(?:archive|repair|legacy)"
     r"|install\.sh"
     r")\b"
 )
@@ -210,7 +211,8 @@ PY
 
 @test "rig-sweep: session window uses real record fields, not the resolve payload" {
   grep -Fq 'Record `confidence`, `state`, and `session_file`.' "$COMMAND"
-  grep -Fq '`created_at` for the start and `lifecycle.last_event_at` for the latest evidence' "$COMMAND"
+  grep -Fq '`created_at` for the start, then `updated_at` (preferred) or `lifecycle.last_event_at` for the latest activity' "$COMMAND"
+  grep -Fq 'the index also prefers `updated_at` over `last_event_at`' "$COMMAND"
   grep -Fq 'There is no `started_at` field in the resolve payload' "$COMMAND"
   grep -Fq 'A legacy flat record may carry `started_at` instead' "$COMMAND"
   run grep -Fq 'Record `started_at`' "$COMMAND"
@@ -228,10 +230,43 @@ PY
   grep -Fq 'Never treat the field name as proof the tracker is GitHub.' "$COMMAND"
 }
 
+@test "rig-sweep: documented commented config lines parse like the Rig's own reader" {
+  local project="$BATS_TEST_TMPDIR/config-project"
+  mkdir -p "$project"
+  cat > "$project/CLAUDE.md" <<'MD'
+base-branch: main          # integration branch all PRs target
+issue-tracking: linear     # github | none | any tracker name
+MD
+  run python3 - "$COMMAND" "$project" <<'PY'
+import os
+import pathlib
+import subprocess
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+project = sys.argv[2]
+start = text.index("BASE=$(sed -n")
+end = text.index("TRACKER=${TRACKER:-github}") + len("TRACKER=${TRACKER:-github}")
+script = text[start:end] + '\nprintf "%s %s\\n" "$BASE" "$TRACKER"\n'
+result = subprocess.run(
+    ["bash", "-c", script],
+    capture_output=True,
+    text=True,
+    env=dict(os.environ, REPO=project),
+)
+assert result.returncode == 0, result.stderr
+assert result.stdout.strip() == "main linear", result.stdout
+PY
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+  [ "$status" -eq 0 ]
+}
+
 @test "rig-sweep: non-zero session-index status is a completed query" {
   grep -Fq 'A non-zero exit with a complete payload is a completed query, not a failed one.' "$COMMAND"
   grep -Fq 'exits `0` when `errors` is empty and `2` when it is not' "$COMMAND"
   grep -Fq 'do not skip this step because the exit status was 2' "$COMMAND"
+  grep -Fq 'Exit `3` is different: it is a refusal' "$COMMAND"
+  grep -Fq 'invalid_project_filter' "$COMMAND"
   grep -Fq 'session index --json --project current' "$COMMAND"
 }
 

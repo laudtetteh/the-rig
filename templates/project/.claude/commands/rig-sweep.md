@@ -39,9 +39,12 @@ if [ -e "$REPO/.rigpath" ] || [ -L "$REPO/.rigpath" ]; then
 else
   RIG_DIR="$REPO/.rig"
 fi
-BASE=$(sed -n 's/^base-branch:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null | head -1)
+# Strip a trailing "# comment" and trailing whitespace, as the Rig's own shlex-based reader does.
+BASE=$(sed -n 's/^base-branch:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null |
+  sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)
 BASE=${BASE:-main}
-TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null | head -1)
+TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null |
+  sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)
 TRACKER=${TRACKER:-github}
 ```
 
@@ -53,7 +56,7 @@ Read the exact session first:
 "$REPO/bin/rig" session resolve --json
 ```
 
-Record `confidence`, `state`, and `session_file`. When `session_file` is present, read the session window from that record: `created_at` for the start and `lifecycle.last_event_at` for the latest evidence. A legacy flat record may carry `started_at` instead; use it only when `created_at` is absent. There is no `started_at` field in the resolve payload and no `created_at` in the payload either — the payload names the file, and the file holds the times. If the result is not `confidence: exact` and `state: active`, say so in **What could not be determined** and fall back to the timestamps of the files and tracker items themselves — never borrow another session's window.
+Record `confidence`, `state`, and `session_file`. When `session_file` is present, read the session window from that record: `created_at` for the start, then `updated_at` (preferred) or `lifecycle.last_event_at` for the latest activity — the index also prefers `updated_at` over `last_event_at`. A legacy flat record may carry `started_at` instead; use it only when `created_at` is absent. There is no `started_at` field in the resolve payload and no `created_at` in the payload either — the payload names the file, and the file holds the times. If the result is not `confidence: exact` and `state: active`, say so in **What could not be determined** and fall back to the timestamps of the files and tracker items themselves — never borrow another session's window.
 
 Then open a **command ledger**: a running list of every command you execute, verbatim, with a one-line result. The ledger is part of the report (see **Commands this audit runs**), so another agent can reproduce the audit without reading this file.
 
@@ -176,7 +179,7 @@ Discover projects generically. Do not hardcode a machine's project list, directo
 "$REPO/bin/rig" session index --json
 ```
 
-**A non-zero exit with a complete payload is a completed query, not a failed one.** `rig-session-index.py` prints the full JSON and then exits `0` when `errors` is empty and `2` when it is not. On a machine that needs sweeping, the index is expected to exit `2`. Read `ok`, `coverage`, `sessions`, and `errors`; do not skip this step because the exit status was 2. When only this repository is needed, `"$REPO/bin/rig" session index --json --project current` confines the status and the rows to the current project.
+**A non-zero exit with a complete payload is a completed query, not a failed one.** `rig-session-index.py` prints the full JSON and then exits `0` when `errors` is empty and `2` when it is not. On a machine that needs sweeping, the index is expected to exit `2`. Read `ok`, `coverage`, `sessions`, and `errors`; do not skip this step because the exit status was 2. Exit `3` is different: it is a refusal (`invalid_input`, `invalid_project_filter`) and the payload says so — report the refusal and its reason instead of treating it as a query result. When only this repository is needed, `"$REPO/bin/rig" session index --json --project current` confines the status and the rows to the current project.
 
 Use only what the Rig's own index reports:
 
