@@ -2465,25 +2465,19 @@ elif skills_available:
     names = "|".join(sorted(map(re.escape, known_commands), key=len, reverse=True))
     invocation = re.compile(rf"(?<![A-Za-z0-9_./-])/({names})(?![A-Za-z0-9_-])")
     # Must stay byte-identical to installer/generate-codex-skills.py.
-    command_reference = re.compile(
-        r"\.claude/commands(?:/(?P<rest>[^\s`'\"),]*))?(?![A-Za-z0-9_.-])"
-    )
+    command_reference = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
     multi_provider_line = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
     unwritten_prefixes = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
     delete_context = re.compile(r"\bdelete\s+`?$", re.IGNORECASE)
-    written_reference = re.compile(
-        r'^(?P<indent>\s*)RIG_WRITTEN_PATHS\+=\("'
-        r'(?P<path>\.agents/skills/[^"]+)/references/command\.md"\)'
-        r'(?P<tail>\s*)$',
-        re.MULTILINE,
-    )
+    claude_target_start = "rig:claude-target-only:start"
+    claude_target_end = "rig:claude-target-only:end"
 
     def rewrite_command_paths(body):
         def map_reference(match):
             before = match.string[:match.start()]
             if before.endswith(unwritten_prefixes):
                 return match.group(0)
-            rest = match.group("rest") or ""
+            rest = match.group("rest")
             trailing = ""
             if rest.endswith(".") and not rest.endswith(".md"):
                 trailing, rest = ".", rest[:-1]
@@ -2502,16 +2496,18 @@ elif skills_available:
             if not stem:
                 return ".agents/skills/"
             return ".agents/skills/" + stem + "/references/command.md" + trailing
-        rendered = "\n".join(
-            line if multi_provider_line.search(line)
-            else command_reference.sub(map_reference, line)
-            for line in body.split("\n"))
-
-        def record(match):
-            return (match.group("indent") + 'RIG_WRITTEN_PATHS+=("' +
-                    match.group("path") + '/references/command.md" "' +
-                    match.group("path") + '/SKILL.md")' + match.group("tail"))
-        return written_reference.sub(record, rendered)
+        rendered = []
+        claude_target = False
+        for line in body.split("\n"):
+            if claude_target_start in line:
+                claude_target = True
+            if claude_target or multi_provider_line.search(line):
+                rendered.append(line)
+                if claude_target_end in line:
+                    claude_target = False
+                continue
+            rendered.append(command_reference.sub(map_reference, line))
+        return "\n".join(rendered)
     brain_text = read(root / "CLAUDE.md")
     base_matches = re.findall(r"(?m)^base-branch:\s*([^\s#]+)", brain_text)
     base_branch = base_matches[0] if len(base_matches) == 1 else None

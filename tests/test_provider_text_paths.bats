@@ -31,9 +31,11 @@ install_provider() {
 
 # Scan generated provider artifacts for project-local `.claude/` references.
 # A reference is allowed only from its own context, exactly as the production
-# transform decides: a template-tree prefix, the Claude global layer, or a
-# regex matcher that must classify every provider's manifest entries. A line
-# that merely mentions one of those elsewhere does not excuse another match.
+# transform decides: a template-tree prefix, the Claude global layer, a regex
+# matcher that must classify every provider's manifest entries, or a block that
+# operates on Claude's own install (inventory and diagnostics name real paths).
+# A line that merely mentions one of those elsewhere does not excuse another
+# match.
 scan_provider_artifacts() {
   local target="$1"
   shift
@@ -46,6 +48,8 @@ target = Path(sys.argv[1])
 roots = [target / name for name in sys.argv[2:]]
 reference = re.compile(r"\.claude/(?:commands|skills)(?:/[^\s`'\")]*)?(?![A-Za-z0-9_.-])")
 inventory_call = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\([^)]*$")
+claude_target_start = "rig:claude-target-only:start"
+claude_target_end = "rig:claude-target-only:end"
 
 
 def allowed(line, start):
@@ -61,13 +65,18 @@ def allowed(line, start):
 failures = []
 for root in roots:
     for path in sorted(root.rglob("*.md")):
+        claude_target = False
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if claude_target_start in line:
+                claude_target = True
             for match in reference.finditer(line):
-                if allowed(line, match.start()):
+                if claude_target or allowed(line, match.start()):
                     continue
                 failures.append(
                     "%s:%d: %s" % (path.relative_to(target), number, match.group(0))
                 )
+            if claude_target_end in line:
+                claude_target = False
 if failures:
     print("\n".join(failures))
     raise SystemExit(1)
@@ -94,11 +103,9 @@ PY
     "$TEST_ROOT/codex/.agents/skills/rig-kickoff/references/command.md"; then
     return 1
   fi
-  # Staging records the wrapper beside the reference, and the inventory prose
-  # matches the skill directories the step lists.
-  /usr/bin/grep -Fq 'RIG_WRITTEN_PATHS+=(".agents/skills/${name%.md}/references/command.md" ".agents/skills/${name%.md}/SKILL.md")' \
-    "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
-  /usr/bin/grep -Fq 'every canonical command should be present' \
+  # A Claude-target-gated diagnostic keeps naming the real directory, so the
+  # operator can act on it.
+  /usr/bin/grep -Fq 'commands: no .claude/commands/ directory' \
     "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
 }
 

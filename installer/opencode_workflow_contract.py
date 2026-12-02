@@ -46,19 +46,22 @@ def guard_body(name: str, body: str) -> str:
 #
 # A skill inventory that classifies every provider's manifest entries must keep
 # naming all artifact roots, so its matchers are left as written.
-_COMMAND_REFERENCE = re.compile(
-    r"\.claude/commands(?:/(?P<rest>[^\s`'\"),]*))?(?![A-Za-z0-9_.-])"
-)
+_COMMAND_REFERENCE = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
 _MULTI_PROVIDER_LINE = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
 _UNREWRITTEN_PREFIXES = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
 _OPENCODE_COMMAND_ROOT = ".opencode/commands/"
+# A block that operates on Claude's own install (inventory, diagnostics, real
+# filesystem paths) names those paths as they are. It is gated on the Claude
+# target and is never an instruction to read a generated OpenCode artifact.
+_CLAUDE_TARGET_START = "rig:claude-target-only:start"
+_CLAUDE_TARGET_END = "rig:claude-target-only:end"
 
 
 def _rewrite_reference(match: re.Match) -> str:
     """Map one `.claude/commands/` reference onto the OpenCode command."""
     if match.string[: match.start()].endswith(_UNREWRITTEN_PREFIXES):
         return match.group(0)
-    rest = match.group("rest") or ""
+    rest = match.group("rest")
     trailing = ""
     if rest.endswith(".") and not rest.endswith(".md"):
         trailing, rest = ".", rest[:-1]  # a sentence period, not the path
@@ -82,9 +85,14 @@ def _rewrite_reference(match: re.Match) -> str:
 def rewrite_command_paths(body: str) -> str:
     """Point copied canonical text at this install's OpenCode commands."""
     rendered = []
+    claude_target = False
     for line in body.split("\n"):
-        if _MULTI_PROVIDER_LINE.search(line):
+        if _CLAUDE_TARGET_START in line:
+            claude_target = True
+        if claude_target or _MULTI_PROVIDER_LINE.search(line):
             rendered.append(line)
+            if _CLAUDE_TARGET_END in line:
+                claude_target = False
             continue
         rendered.append(_COMMAND_REFERENCE.sub(_rewrite_reference, line))
     return "\n".join(rendered)

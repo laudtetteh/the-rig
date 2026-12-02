@@ -30,20 +30,17 @@ def rewrite_invocations(body: str, command_names: set[str]) -> str:
 # This block is intentionally duplicated from opencode_workflow_contract.py
 # rather than imported: installer/resolve-historical-base.py replays this file
 # standalone at a historical tag, where a sibling module may not exist.
-_COMMAND_REFERENCE = re.compile(
-    r"\.claude/commands(?:/(?P<rest>[^\s`'\"),]*))?(?![A-Za-z0-9_.-])"
-)
+_COMMAND_REFERENCE = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
 _MULTI_PROVIDER_LINE = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
 _UNREWRITTEN_PREFIXES = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
 _CODEX_COMMAND_ROOT = ".agents/skills/"
 _CODEX_COMMAND_SUFFIX = "/references/command.md"
 _DELETE_CONTEXT = re.compile(r"\bdelete\s+`?$", re.IGNORECASE)
-_WRITTEN_REFERENCE = re.compile(
-    r'^(?P<indent>\s*)RIG_WRITTEN_PATHS\+=\("'
-    r'(?P<path>\.agents/skills/[^"]+)/references/command\.md"\)'
-    r'(?P<tail>\s*)$',
-    re.MULTILINE,
-)
+# A block that operates on Claude's own install (inventory, diagnostics, real
+# filesystem paths) names those paths as they are. It is gated on the Claude
+# target and is never an instruction to read a generated Codex artifact.
+_CLAUDE_TARGET_START = "rig:claude-target-only:start"
+_CLAUDE_TARGET_END = "rig:claude-target-only:end"
 
 
 def _rewrite_codex_reference(match: re.Match) -> str:
@@ -51,7 +48,7 @@ def _rewrite_codex_reference(match: re.Match) -> str:
     before = match.string[: match.start()]
     if before.endswith(_UNREWRITTEN_PREFIXES):
         return match.group(0)
-    rest = match.group("rest") or ""
+    rest = match.group("rest")
     trailing = ""
     if rest.endswith(".") and not rest.endswith(".md"):
         trailing, rest = ".", rest[:-1]  # a sentence period, not the path
@@ -77,32 +74,20 @@ def _rewrite_codex_reference(match: re.Match) -> str:
     return _CODEX_COMMAND_ROOT + stem + _CODEX_COMMAND_SUFFIX + trailing
 
 
-def record_skill_wrappers(body: str) -> str:
-    """Record the generated wrapper next to its reference in upgrade staging.
-
-    A generated skill is two files. A canonical step that records the
-    reference path for staging must record SKILL.md too, or an upgrade leaves
-    the new wrapper unstaged.
-    """
-    def replace(match: re.Match) -> str:
-        return (
-            f'{match.group("indent")}RIG_WRITTEN_PATHS+=('
-            f'"{match.group("path")}/references/command.md" '
-            f'"{match.group("path")}/SKILL.md"){match.group("tail")}'
-        )
-
-    return _WRITTEN_REFERENCE.sub(replace, body)
-
-
 def rewrite_command_paths(body: str) -> str:
     """Point copied canonical text at this install's Codex skill artifacts."""
     rendered = []
+    claude_target = False
     for line in body.split("\n"):
-        if _MULTI_PROVIDER_LINE.search(line):
+        if _CLAUDE_TARGET_START in line:
+            claude_target = True
+        if claude_target or _MULTI_PROVIDER_LINE.search(line):
             rendered.append(line)
+            if _CLAUDE_TARGET_END in line:
+                claude_target = False
             continue
         rendered.append(_COMMAND_REFERENCE.sub(_rewrite_codex_reference, line))
-    return record_skill_wrappers("\n".join(rendered))
+    return "\n".join(rendered)
 
 
 def copy_project_skills(output: Path, skills_source: Optional[Path]) -> None:
