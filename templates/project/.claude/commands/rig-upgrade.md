@@ -231,14 +231,16 @@ Then stop — do not proceed to Phase 0.
 ### `--scope` flag
 
 Read the scope flag before Phase 0. The effective default depends on the layers
-this install actually has, resolved at the start of Phase 0 (0f) and again in
-Phase 4:
+this install can actually use, resolved at the start of Phase 0 (0f) and again
+in Phase 4:
 
-- either global manifest exists (`~/.claude/.rig-global-manifest` for Claude,
-  `~/.agents/.rig-global-manifest` for Codex) → the default is `both`;
-- neither exists (OpenCode-only, a project-only install, or
-  `--global-agent none`) → the default is project scope, and a global upgrade
-  must be requested explicitly.
+- the project targets Claude or Codex **and** a global manifest exists
+  (`~/.claude/.rig-global-manifest` for Claude, `~/.agents/.rig-global-manifest`
+  for Codex) → the default is `both`;
+- otherwise (an OpenCode-only project, no global layer installed, a
+  project-only install, or `--global-agent none`) → the default is project
+  scope, and a global upgrade must be requested explicitly with
+  `--scope=global`.
 
 - `--scope=project`: set `SKIP_GLOBAL=true`. Phase 4 is skipped entirely.
 - `--scope=global`: set `SKIP_PROJECT=true`. Project checkout and `$RIG_DIR`
@@ -1366,6 +1368,8 @@ project has no `.claude/settings.json`, and this step must not try to open it.
 ```bash
 if [[ "${CLAUDE_PROJECT:-false}" != true ]]; then
   echo "settings.json: not selected (Claude is not a project target; nothing to deduplicate)"
+elif [[ ! -f "$REPO/.claude/settings.json" ]]; then
+  echo "settings.json: not present (Claude is a project target but .claude/settings.json is missing; re-run the project upgrade)"
 else
 python3 -c "
 import json
@@ -1400,6 +1404,8 @@ project that did not select Claude.
 ```bash
 if [[ "${CLAUDE_PROJECT:-false}" != true ]]; then
   echo "commands: not selected (Claude is not a project target; no .claude/commands/ inventory)"
+elif [[ ! -d "$REPO/.claude/commands" ]]; then
+  echo "commands: no .claude/commands/ directory (Claude is a project target but the command set is missing; re-run the project upgrade)"
 else
   ls "$REPO/.claude/commands/"
 fi
@@ -1475,12 +1481,12 @@ Append the gate name from each `FAIL` line to `DOCTOR_FAILURES`.
 
 > **Scope gate:** If `SKIP_GLOBAL=true` (from `--scope=project`), skip Phase 4
 > entirely. Jump to Phase 5. Otherwise this phase runs only when the install
-> actually has a global layer. Resolve that here (Phase 0f resolves the same
-> values for the project phase; the global half is repeated because
-> `--scope=global` skips Phase 0):
+> actually has a global layer **and** the project selected a provider that owns
+> one. Resolve both here (Phase 0f resolves the same values for the project
+> phase; they are repeated because `--scope=global` skips Phase 0):
 
 ```bash
-# rig-upgrade Phase 4 gate: which global layers exist?
+# rig-upgrade Phase 4 gate: which global layers exist, and can this project use them?
 GLOBAL_UPDATED=()
 GLOBAL_SKIPPED=()
 CLAUDE_GLOBAL=false
@@ -1491,10 +1497,35 @@ HAVE_GLOBAL=false
 if [[ "$CLAUDE_GLOBAL" == true || "$CODEX_GLOBAL" == true ]]; then
   HAVE_GLOBAL=true
 fi
+
+# Project selection. 0f already resolved it when the project phase ran; a
+# --scope=global invocation skips Phase 0, so read the metadata here too.
+if [[ -z "${PROJECT_AGENTS:-}" && -n "${RIG_DIR:-}" && -f "$RIG_DIR/install-targets.json" ]]; then
+  PROJECT_AGENTS=$(python3 - "$RIG_DIR/install-targets.json" <<'PY' 2>/dev/null || true
+import json, sys
+with open(sys.argv[1]) as fh:
+    print(",".join(json.load(fh).get("agents", [])))
+PY
+)
+fi
+PROJECT_HAS_GLOBAL_AGENT=false
+case ",${PROJECT_AGENTS:-}," in
+  *",claude,"*|*",codex,"*) PROJECT_HAS_GLOBAL_AGENT=true ;;
+esac
+
+# An explicit --scope=global also skips Phase 0, which leaves SKIP_PROJECT=true
+# and no project selection; honor the explicit request rather than inferring a
+# skip from a missing project.
+GLOBAL_EXPLICIT=false
+if [[ "${SKIP_PROJECT:-false}" == true ]]; then GLOBAL_EXPLICIT=true; fi
+
 if [[ "${SKIP_GLOBAL:-false}" == true ]]; then
   echo "GLOBAL_PHASE=skip: project scope selected (--scope=project)"
 elif [[ "$CLAUDE_GLOBAL" != true && "$CODEX_GLOBAL" != true ]]; then
   echo "GLOBAL_PHASE=skip: no global Rig layer installed for this project's agents"
+  SKIP_GLOBAL=true
+elif [[ "$GLOBAL_EXPLICIT" != true && "$PROJECT_HAS_GLOBAL_AGENT" != true ]]; then
+  echo "GLOBAL_PHASE=skip: project agents (${PROJECT_AGENTS:-none}) have no global layer"
   SKIP_GLOBAL=true
 else
   GLOBAL_LAYERS=""
@@ -1510,12 +1541,18 @@ fi
 
 - `GLOBAL_PHASE=skip` with "project scope selected": obey `--scope=project` and
   jump to Phase 5.
-- `GLOBAL_PHASE=skip` with "no global Rig layer installed": this is an
-  OpenCode-only, project-only, or `--global-agent none` install. Say
+- `GLOBAL_PHASE=skip` with "no global Rig layer installed": this is a
+  project-only or `--global-agent none` install. Say
   "No global Rig layer is installed for this project's agents; nothing to
-  upgrade globally." and jump to Phase 5. Do not run 4a/4b/4c and do not ask.
+  upgrade globally." and jump to Phase 5. Do not run 4a/4b and do not ask.
   An explicit `--scope=global` cannot invent a layer that was never installed —
   report the same message and stop.
+- `GLOBAL_PHASE=skip` with "project agents ... have no global layer": an
+  OpenCode-only project has no global layer even when this machine has one
+  installed for another project's providers. Say "This project targets
+  `$PROJECT_AGENTS`; none of those providers install a global layer, so there
+  is nothing to upgrade globally." and jump to Phase 5. A deliberate
+  `--scope=global` overrides this skip.
 - `GLOBAL_PHASE=run`: continue. `$GLOBAL_LAYERS` names exactly the layers that
   exist; use it in every prompt below instead of a hardcoded `~/.claude/`.
 
@@ -1526,44 +1563,35 @@ If **no**: skip to Phase 5.
 
 If **yes**: proceed.
 
-### 4a — Refresh the generated global Codex skills through the installer
+### 4a — Refresh the global layer through the installer
 
-Only when `CODEX_GLOBAL=true`. Never hand-edit, hand-copy, or hand-generate
-`~/.agents/skills`: the global Codex tree is produced from
-`templates/global/skills/` by `installer/generate-codex-skills.py`, and
-`install.sh` is the only writer that also records the manifest entries the next
-upgrade and `bin/rig doctor` depend on. Refresh the layer through the
-installer's own global path.
+Only when `HAVE_GLOBAL=true`. This is the single refresh path for the installed
+global skill trees in every provider: `~/.claude/skills/<stem>/SKILL.md` and
+`~/.agents/skills/`. The Codex tree is generated from the installer's global
+skills source by `installer/generate-codex-skills.py`, and `install.sh` is the
+only writer that also records the manifest entries the next upgrade and
+`bin/rig doctor` depend on. Never hand-edit, hand-copy, or hand-generate either
+tree.
 
-Pass the provider selection that is already persisted (union with whichever
-global manifests exist) so a refresh of one provider can never narrow a mixed
-install's target metadata to the other. In a mixed install this also converges
-the Claude generated skills — that is the installer's normal global behavior,
-and it preserves any customized skill instead of overwriting it.
+Derive the provider selection from the manifests that actually exist, not from
+`~/.rig/install-targets.json`: the manifest is the proof that a layer is
+installed, so a layer the user removed is not reinstalled by an upgrade, and a
+mixed install still passes `both`. The installer preserves the user-owned global
+`CLAUDE.md` and any customized skill instead of overwriting them; 4b handles the
+remaining instruction-file diff.
 
 ```bash
-# rig-upgrade 4a: refresh generated global skills through install.sh
-if [[ "${CODEX_GLOBAL:-false}" != true ]]; then
-  echo "Generated global skills: not installed (no Codex global layer; skipping)"
+# rig-upgrade 4a: refresh the global layer through install.sh
+if [[ "${HAVE_GLOBAL:-false}" != true ]]; then
+  echo "Global refresh: no global layer installed (skipping)"
 else
-  GLOBAL_SELECTION=$(python3 - "$HOME/.rig/install-targets.json" \
-    "${CLAUDE_GLOBAL:-false}" "${CODEX_GLOBAL:-false}" <<'PY' 2>/dev/null || printf 'codex'
-import json, sys
-path, claude_global, codex_global = sys.argv[1:4]
-try:
-    agents = [a for a in json.load(open(path)).get("agents", []) if a in ("claude", "codex")]
-except Exception:
-    agents = []
-# The manifests are ground truth: a layer that exists is refreshed even if the
-# persisted metadata forgot it (for example after a partial provider switch).
-for provider, present in (("claude", claude_global), ("codex", codex_global)):
-    if present == "true" and provider not in agents:
-        agents.append(provider)
-print("both" if set(agents) == {"claude", "codex"}
-      else (",".join(agents) if agents else "codex"))
-PY
-)
-  if [[ -z "$GLOBAL_SELECTION" ]]; then GLOBAL_SELECTION="codex"; fi
+  if [[ "${CLAUDE_GLOBAL:-false}" == true && "${CODEX_GLOBAL:-false}" == true ]]; then
+    GLOBAL_SELECTION="both"
+  elif [[ "${CLAUDE_GLOBAL:-false}" == true ]]; then
+    GLOBAL_SELECTION="claude"
+  else
+    GLOBAL_SELECTION="codex"
+  fi
   if bash "$INSTALLER_SRC/install.sh" --global-only \
       --global-agent "$GLOBAL_SELECTION" --strategy agent-upgrade; then
     GLOBAL_REFRESH_STATUS=0
@@ -1571,9 +1599,9 @@ PY
     GLOBAL_REFRESH_STATUS=$?
   fi
   case "$GLOBAL_REFRESH_STATUS" in
-    0) GLOBAL_UPDATED+=("generated global skills: $GLOBAL_LAYERS") ;;
-    3) GLOBAL_UPDATED+=("generated global skills: refreshed; customized files need review (see the installer's conflicts[] above)") ;;
-    *) echo "⚠️ Generated global skill refresh failed (exit $GLOBAL_REFRESH_STATUS); the installed global skill files were left as they were." ;;
+    0) GLOBAL_UPDATED+=("global layer: $GLOBAL_LAYERS") ;;
+    3) GLOBAL_UPDATED+=("global layer: refreshed; customized files need review (see the installer's conflicts[] above)") ;;
+    *) echo "⚠️ Global refresh failed (exit $GLOBAL_REFRESH_STATUS); the installed global files were left as they were." ;;
   esac
 fi
 ```
@@ -1588,7 +1616,11 @@ Only when `CLAUDE_GLOBAL=true`; Codex has no equivalent global instruction file
 in the Rig's global layer.
 
 ```bash
-diff ~/.claude/CLAUDE.md "$INSTALLER_SRC/templates/global/CLAUDE.md"
+if [[ "${CLAUDE_GLOBAL:-false}" != true ]]; then
+  echo "Global CLAUDE.md: not installed (no Claude global layer; skipping)"
+else
+  diff -u ~/.claude/CLAUDE.md "$INSTALLER_SRC/templates/global/CLAUDE.md" || true
+fi
 ```
 
 Show the diff to the user. Identify which **sections** changed (look for `## Section Name`
@@ -1608,34 +1640,6 @@ GLOBAL_UPDATED+=("CLAUDE.md: ## $section_name")
 If the user says no or skip:
 ```bash
 GLOBAL_SKIPPED+=("CLAUDE.md: ## $section_name")
-```
-
-### 4c — Claude global skills
-
-Only when `CLAUDE_GLOBAL=true`.
-
-```bash
-for f in "$INSTALLER_SRC/templates/global/skills/"*.md; do
-  name=$(basename "$f")
-  target=~/.claude/skills/"$name"
-  if [[ ! -f "$target" ]]; then
-    echo "NEW skill: $name"
-    # offer to install
-  elif ! diff -q "$f" "$target" >/dev/null 2>&1; then
-    echo "CHANGED: $name"
-    # show diff, offer to update
-  else
-    echo "up-to-date: $name"
-  fi
-done
-```
-
-For each changed skill, show the diff and ask: update or keep?
-```bash
-# On update:
-GLOBAL_UPDATED+=("skill: $name")
-# On keep:
-GLOBAL_SKIPPED+=("skill: $name")
 ```
 
 ---
