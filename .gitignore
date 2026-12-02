@@ -21,6 +21,7 @@ node_modules/
 
 # Python bytecode
 # The installer refuses to ship these, but a stray one under templates/
-# would otherwise be one `git add -A` from a future tag.
+# would otherwise be one `git add -A` away from landing in a future tag.
+# See #791 (shipping fix) and #795 (retiring paths already recorded).
 __pycache__/
 *.pyc
