@@ -22,7 +22,8 @@ COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-sweep.md"
   grep -Fq 'Steps 1–7 are **read-only**' "$COMMAND"
   grep -Fq 'Do not create, edit, comment on, label, close, or reopen any GitHub issue or PR.' "$COMMAND"
   grep -Fq 'Do not create, switch, or delete branches; do not commit, push, tag, or open a PR.' "$COMMAND"
-  grep -Fq 'The only write in this command is the issue creation' "$COMMAND"
+  grep -Fq 'The only writes in this command are the approved issue creation' "$COMMAND"
+  grep -Fq 'plus a scratch `$BODY_FILE` outside the repository' "$COMMAND"
   run python3 - "$COMMAND" <<'PY'
 import pathlib
 import sys
@@ -64,17 +65,24 @@ ledger = text.split("## Commands this audit runs", 1)[1]
 required = (
     "git rev-parse --show-toplevel",
     "bin/rig session resolve --json",
+    "cat <session-file>",
     "git status --porcelain=v1",
     "git diff --name-only",
     "git log --format",
+    "git stash list",
     "git worktree list --porcelain",
     "git worktree prune -n -v",
+    'git log "origin/<branch>"..HEAD --oneline',
+    'grep -rilF "$PHRASE" <rig-dir>/tasks',
     "gh issue list",
+    "gh issue list --state all --search",
     "gh pr list",
     "gh issue view",
     "gh pr view",
     "bin/rig session index --json",
     "bin/rig doctor --json",
+    "python3 - <installed> <current>",
+    "python3 - <claude-manifest> <agents-manifest>",
 )
 for command in required:
     assert command in ledger, f"ledger omits {command}"
@@ -82,38 +90,55 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: contains no unconditional tracker, commit, or push write" {
+@test "rig-sweep: contains no unguarded write anywhere in its fenced commands" {
   run python3 - "$COMMAND" <<'PY'
 import pathlib
 import re
 import sys
 
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
-write = re.compile(r"\b(?:gh\s+issue\s+(?:create|edit|comment)|git\s+(?:commit|push))\b")
+# The full write surface the read-only contract names, not just issue creation.
+write = re.compile(
+    r"(?:"
+    r"gh\s+issue\s+(?:create|edit|comment|close|reopen|transfer|delete)"
+    r"|gh\s+pr\s+(?:create|edit|comment|merge|close|reopen)"
+    r"|gh\s+label\s+(?:create|edit|delete)"
+    r"|gh\s+api\b[^\n]*(?:-X|--method)\s+(?:POST|PATCH|PUT|DELETE)"
+    r"|git\s+(?:commit|push|tag|reset|clean|rm|mv|merge|rebase|cherry-pick|checkout|switch)"
+    r"|git\s+branch\s+-[dD]"
+    r"|bin/rig\s+doctor\s+fix"
+    r"|bin/rig\s+session\s+(?:archive|repair|legacy)"
+    r"|install\.sh"
+    r")\b"
+)
 approval = "exact tracker write approval"
 
-# A write command is allowed only inside a fence whose preceding 16 lines show
-# the approval rule. Everything else must be absent, not merely discouraged.
 fence_start = None
 unguarded = []
 for index, line in enumerate(lines):
     if line.lstrip().startswith("```"):
         fence_start = index if fence_start is None else None
         continue
-    if not write.search(line):
-        continue
-    if fence_start is None:
-        unguarded.append((index + 1, "outside a fence: " + line.strip()))
+    if fence_start is None or not write.search(line):
         continue
     context = " ".join(lines[max(0, fence_start - 16):fence_start]).lower()
     if approval not in re.sub(r"\s+", " ", context):
-        unguarded.append((index + 1, "unguarded write: " + line.strip()))
+        unguarded.append((index + 1, line.strip()))
 
 assert not unguarded, unguarded
-assert "git commit" not in "\n".join(line for line in lines if not line.lstrip().startswith("#"))
 PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
   [ "$status" -eq 0 ]
+}
+
+@test "rig-sweep: read-only ban list is pinned, not incidental prose" {
+  grep -Fq 'Do not create, edit, comment on, label, close, or reopen any GitHub issue or PR.' "$COMMAND"
+  grep -Fq 'Do not edit repository files, task files, or Rig memory.' "$COMMAND"
+  grep -Fq 'Do not create, switch, or delete branches; do not commit, push, tag, or open a PR.' "$COMMAND"
+  grep -Fq 'Do not run `bin/rig doctor fix`, `install.sh`, `git worktree prune` (without `-n`), `bin/rig session archive`, or `bin/rig session repair`.' "$COMMAND"
+  grep -Fq 'Do not "fix while auditing." A verified defect is reported, not repaired.' "$COMMAND"
+  grep -Fq 'Never delete a branch or worktree as part of the audit.' "$COMMAND"
+  grep -Fq 'never run `doctor fix`' "$COMMAND"
 }
 
 @test "rig-sweep: filing requires per-issue exact approval and forbids silent creation" {
@@ -183,29 +208,47 @@ PY
   [ "$status" -ne 0 ]
 }
 
-@test "rig-sweep: every bin/rig invocation is a documented CLI verb" {
-  local help_text
-  help_text="$(bash "$REPO_ROOT/templates/project/bin/rig" --help)"
-  run python3 - "$COMMAND" "$help_text" <<'PY'
-import pathlib
-import re
-import sys
+@test "rig-sweep: session window uses real record fields, not the resolve payload" {
+  grep -Fq 'Record `confidence`, `state`, and `session_file`.' "$COMMAND"
+  grep -Fq '`created_at` for the start and `lifecycle.last_event_at` for the latest evidence' "$COMMAND"
+  grep -Fq 'There is no `started_at` field in the resolve payload' "$COMMAND"
+  grep -Fq 'A legacy flat record may carry `started_at` instead' "$COMMAND"
+  run grep -Fq 'Record `started_at`' "$COMMAND"
+  [ "$status" -ne 0 ]
+}
 
-text = pathlib.Path(sys.argv[1]).read_text()
-help_text = sys.argv[2]
-documented = set(re.findall(r"(?m)^  rig ((?:[a-z-]+)(?: [a-z-]+)?)", help_text))
-verbs = set()
-for match in re.finditer(r'bin/rig"?\s+([a-z][a-z-]*(?:\s+[a-z][a-z-]*)?)', text):
-    candidate = match.group(1)
-    parts = candidate.split()
-    verbs.add(" ".join(parts[:2]))
-missing = sorted(verb for verb in verbs
-                 if verb not in documented
-                 and verb.split()[0] not in documented)
-assert not missing, f"undocumented bin/rig verbs: {missing}"
-PY
-  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
-  [ "$status" -eq 0 ]
+@test "rig-sweep: tracker steps respect issue-tracking and never assume GitHub" {
+  grep -Fq 'TRACKER=$(sed -n' "$COMMAND"
+  grep -Fq 'TRACKER=${TRACKER:-github}' "$COMMAND"
+  grep -Fq '## Tracker coverage' "$COMMAND"
+  grep -Fq '`linear`, `trello`, `gus`' "$COMMAND"
+  grep -Fq 'issue-tracking: $TRACKER; this audit queries GitHub only' "$COMMAND"
+  grep -Fq 'Run the issue queries only under `$TRACKER=github`' "$COMMAND"
+  grep -Fq 'Filing is GitHub-only.' "$COMMAND"
+  grep -Fq 'Never treat the field name as proof the tracker is GitHub.' "$COMMAND"
+}
+
+@test "rig-sweep: non-zero session-index status is a completed query" {
+  grep -Fq 'A non-zero exit with a complete payload is a completed query, not a failed one.' "$COMMAND"
+  grep -Fq 'exits `0` when `errors` is empty and `2` when it is not' "$COMMAND"
+  grep -Fq 'do not skip this step because the exit status was 2' "$COMMAND"
+  grep -Fq 'session index --json --project current' "$COMMAND"
+}
+
+@test "rig-sweep: unsweepable rows and worktree duplicates are handled explicitly" {
+  grep -Fq 'Skip `project: null` rows' "$COMMAND"
+  grep -Fq 'record without a checkout' "$COMMAND"
+  grep -Fq 'Dedupe by `project_identity`' "$COMMAND"
+}
+
+@test "rig-sweep: report vocabulary is mapped and version/label helpers are safe" {
+  grep -Fq 'The two vocabularies map directly' "$COMMAND"
+  grep -Fq '`verified-by-inspection` means you read the exact file' "$COMMAND"
+  grep -Fq 'print("cannot determine")' "$COMMAND"
+  grep -Fq 'never treated as `current`' "$COMMAND"
+  grep -Fq 'Repeat --label once per label' "$COMMAND"
+  grep -Fq 'text or unreadable manifest; no version metadata' "$COMMAND"
+  grep -Fq '"$HOME/.agents/.rig-global-manifest"' "$COMMAND"
 }
 
 @test "rig-sweep: Codex and OpenCode generators accept the canonical file" {

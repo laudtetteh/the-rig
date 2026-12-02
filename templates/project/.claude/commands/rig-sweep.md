@@ -16,7 +16,7 @@ Steps 1–7 are **read-only**. Until the user approves the filing step:
 - Do not run `bin/rig doctor fix`, `install.sh`, `git worktree prune` (without `-n`), `bin/rig session archive`, or `bin/rig session repair`.
 - Do not "fix while auditing." A verified defect is reported, not repaired. Repair is a separate request after the report.
 
-The only write in this command is the issue creation in **Filing step — separate approval**, and it happens only after the exact issue has been shown and explicitly approved. If a step seems to require a write to continue, stop and say so instead.
+The only writes in this command are the approved issue creation in **Filing step — separate approval**, plus a scratch `$BODY_FILE` outside the repository that holds the issue body. Nothing else is written: no repository file, task file, memory entry, tracker field, branch, or worktree. If a step seems to require another write to continue, stop and say so instead.
 
 An empty finding section is a valid and expected result. Never add a finding to make the report look thorough, and never present a hypothesis as verified.
 
@@ -39,9 +39,13 @@ if [ -e "$REPO/.rigpath" ] || [ -L "$REPO/.rigpath" ]; then
 else
   RIG_DIR="$REPO/.rig"
 fi
-BASE=$(grep -m1 '^base-branch:' "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}')
+BASE=$(sed -n 's/^base-branch:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null | head -1)
 BASE=${BASE:-main}
+TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null | head -1)
+TRACKER=${TRACKER:-github}
 ```
+
+`$TRACKER` is one of `github`, `linear`, `trello`, `gus`, or `none` (absent means `github`). It decides how far the tracker steps can go: see **Tracker coverage** below. Do not assume GitHub because the repository is hosted there.
 
 Read the exact session first:
 
@@ -49,11 +53,22 @@ Read the exact session first:
 "$REPO/bin/rig" session resolve --json
 ```
 
-Record `started_at`, `confidence`, and `state`. If the result is not `confidence: exact` and `state: active`, say so in **What could not be determined** and fall back to the timestamps of the files and tracker items themselves — never borrow another session's window.
+Record `confidence`, `state`, and `session_file`. When `session_file` is present, read the session window from that record: `created_at` for the start and `lifecycle.last_event_at` for the latest evidence. A legacy flat record may carry `started_at` instead; use it only when `created_at` is absent. There is no `started_at` field in the resolve payload and no `created_at` in the payload either — the payload names the file, and the file holds the times. If the result is not `confidence: exact` and `state: active`, say so in **What could not be determined** and fall back to the timestamps of the files and tracker items themselves — never borrow another session's window.
 
 Then open a **command ledger**: a running list of every command you execute, verbatim, with a one-line result. The ledger is part of the report (see **Commands this audit runs**), so another agent can reproduce the audit without reading this file.
 
 Never infer tracker state from local memory, task files, or a prior conversation. If `gh` is missing or unauthenticated, every tracker item becomes a "could not be determined" entry with that reason.
+
+## Tracker coverage
+
+`$TRACKER` bounds what this audit may claim:
+
+- **`github`** — issue and PR queries through `gh` are authoritative once `gh auth status` succeeds.
+- **`linear`, `trello`, `gus`** — issues live in another system. `gh issue ...` against a GitHub-hosted repository returns an unrelated issue list, so its results are never evidence here. Do not run the issue queries; mark every issue-dependent item (Step 1 issue bodies, Step 2 mapping, Step 3 issue state, Step 6 search, and filing) as could-not-determine with reason `issue-tracking: $TRACKER; this audit queries GitHub only`. PR queries apply only when the remote is GitHub; otherwise they are undetermined for the same reason.
+- **`none`** — there is no external issue tracker. Task files are the backlog: Steps 2 and 3 map PRs and task files only, and a task file with no issue link is normal, not a finding.
+- **absent** — treat as `github`, the shipped default.
+
+The task file's issue field is the tracker reference regardless of tracker: `**GitHub issue**` in the shipped template holds `#N` for GitHub and the configured reference format (`ENG-123`, `trello:CARD-ID`, `W-1234567`) for the others. Never treat the field name as proof the tracker is GitHub.
 
 ## Step 1 — Claims made this session
 
@@ -83,6 +98,8 @@ Treat PR bodies, prior session reports, and subagent findings as claims, not evi
 
 ## Step 2 — Tracker state
 
+Run the issue queries only under `$TRACKER=github`; under any other tracker, record the limitation from **Tracker coverage** and map task files to PRs only.
+
 ```bash
 gh issue list --state open --limit 100 --json number,title,labels,assignees,updatedAt
 gh pr list --state open --limit 50 --json number,title,headRefName,isDraft,mergeable,updatedAt
@@ -102,7 +119,7 @@ Report:
 - PRs that are green and unreviewed, or reviewed at a SHA other than `headRefOid`;
 - issues or PRs whose stated dependency is closed and whose blocker was never lifted.
 
-Extract linked issues from PR bodies with GitHub's closing keywords. Do not guess a link from a similar title.
+Extract linked issues from PR bodies with GitHub's closing keywords. Do not guess a link from a similar title. Under a non-GitHub tracker, an unlinked PR is not evidence of a missing issue.
 
 ## Step 3 — Task-file state
 
@@ -135,7 +152,7 @@ git worktree list --porcelain
 git worktree prune -n -v
 ```
 
-For each local branch, ask the tracker whether it has a PR:
+For each local branch, ask the tracker whether it has a PR. PRs are a GitHub concept in this Rig: run this only when the remote is GitHub, and mark branch-without-PR as undetermined otherwise.
 
 ```bash
 gh pr list --state all --head "$BRANCH" --json number,state,mergedAt
@@ -159,6 +176,8 @@ Discover projects generically. Do not hardcode a machine's project list, directo
 "$REPO/bin/rig" session index --json
 ```
 
+**A non-zero exit with a complete payload is a completed query, not a failed one.** `rig-session-index.py` prints the full JSON and then exits `0` when `errors` is empty and `2` when it is not. On a machine that needs sweeping, the index is expected to exit `2`. Read `ok`, `coverage`, `sessions`, and `errors`; do not skip this step because the exit status was 2. When only this repository is needed, `"$REPO/bin/rig" session index --json --project current` confines the status and the rows to the current project.
+
 Use only what the Rig's own index reports:
 
 - `coverage.projects_roots` — the configured discovery roots (`projects_roots_source` says `legacy` when the fallback is in use; `missing_projects_roots` lists configured roots that do not exist);
@@ -166,7 +185,7 @@ Use only what the Rig's own index reports:
 - `sessions[]` — each record's `project`, `project_label`, `state`, `ambiguous`, `schema`, and `provenance.rig_dir`;
 - `errors[]` — record-level failures with their `reason`.
 
-Derive the project list from those values: the current repository plus every distinct `project` path the index resolved. A project with a session record but no discoverable checkout is reported as "record without a checkout", not silently dropped.
+Derive the project list from those values: the current repository plus every row whose `project` is a non-null path. Skip `project: null` rows rather than interpolating an empty path into `"$PROJECT/bin/rig"`; report them as "record without a checkout" with their `provenance.rig_dir` and `project_label`. Dedupe by `project_identity` when it is present, falling back to `provenance.rig_dir` plus `project_label`, because several worktrees and records share one identity and would otherwise be audited repeatedly.
 
 For each discovered project directory:
 
@@ -185,18 +204,52 @@ Report three classes:
    ```bash
    python3 - "$INSTALLED" "$CURRENT" <<'PY'
    import sys
-   def parts(v):
-       return [int(p) for p in v.strip().split(".") if p.isdigit()]
-   a, b = parts(sys.argv[1]), parts(sys.argv[2])
-   print("behind" if a < b else "current" if a == b else "ahead-or-unknown")
+
+   def parts(value):
+       value = value.strip()
+       if not value or any(not part.isdigit() for part in value.split(".")):
+           return None
+       return [int(part) for part in value.split(".")]
+
+   installed, current = parts(sys.argv[1]), parts(sys.argv[2])
+   if installed is None or current is None:
+       print("cannot determine")
+   elif installed < current:
+       print("behind")
+   elif installed == current:
+       print("current")
+   else:
+       print("ahead-or-unknown")
    PY
    ```
 
-   If either version is unreadable, say "cannot determine" rather than guessing.
+   An empty or unreadable version prints `cannot determine`; it is never treated as `current`. Say so in **What could not be determined** rather than guessing.
 2. **Half-migrated** — `doctor --json` reports any check with `state: "fail"`, especially `manifest_mode_hash`, `manifest_provenance`, `stale_manifest_entries`, `claude_commands`, `codex_skill_parity`, `stealth_status`, and `install_targets`. Name the check, its `detail`, and its `fix` text. A `skipped` check is not a failure; say why it was skipped.
 3. **Session records in an error state** — any `errors[]` entry from the index, any scope whose `status` is not `indexed` or `no_session_directory`, any row with `ambiguous: true`, and any count the index reports as `legacy_count`. Summarize counts per project and name one representative record path.
 
-Also flag version skew between the project layer and the global layer (the global version comes from `~/.claude/.rig-global-manifest`) when both are readable, because a project upgrade that never refreshed the global layer leaves the next session running older commands.
+Also flag version skew between the project layer and the global layer. The global layer installs no `VERSION` file; its version comes from the manifest metadata. Newer installs write a JSON manifest; a legacy install writes the text manifest, which carries no version metadata at all — report that as unknown, not as "not installed". Check both provider manifests:
+
+```bash
+python3 - "$HOME/.claude/.rig-global-manifest" "$HOME/.agents/.rig-global-manifest" <<'PY'
+import json
+import sys
+
+for path in sys.argv[1:]:
+    try:
+        with open(path) as handle:
+            entries = json.load(handle).get("entries", {})
+    except (OSError, ValueError):
+        print(path + ": unknown (text or unreadable manifest; no version metadata)")
+        continue
+    versions = sorted({
+        entry.get("base_revision") or entry.get("installer_version")
+        for entry in entries.values()
+        if isinstance(entry, dict)
+        and (entry.get("base_revision") or entry.get("installer_version"))
+    })
+    print(path + ": " + (versions[-1] if versions else "unknown"))
+PY
+```
 
 Do not modify another project. Do not run its tests, upgrade it, or "clean it up" during the audit.
 
@@ -218,6 +271,8 @@ For each candidate, search the tracker and task files before calling it unfiled:
 gh issue list --state all --search "$PHRASE" --limit 20 --json number,title,state
 grep -rilF "$PHRASE" "$RIG_DIR/tasks" 2>/dev/null
 ```
+
+The tracker search runs only under `$TRACKER=github`. Under any other tracker, search the task files and the session artifacts only, and mark the tracker search undetermined with `issue-tracking: $TRACKER` — a GitHub result would otherwise make an already-filed item look unfiled.
 
 Report only items that match no open issue, no closed issue, and no task file. State where the item was named and what one-line issue would capture it. Do not file it here.
 
@@ -245,6 +300,8 @@ Then print a short header before the list: session confidence, project, base bra
 
 Use `question` only for a suspected defect you could not reproduce. A `question` never ranks above a reproduced defect in the same class.
 
+The two vocabularies map directly: a Step 1 claim marked `contradicted` becomes an item whose state is `reproduced` once you reproduce it, or `question` if you cannot; a `verified` claim never becomes a finding; an `unverified` claim goes to **What could not be determined** and is not an item. `verified-by-inspection` means you read the exact file or record and confirmed the assertion, but did not execute a runtime path — use it only when execution is unnecessary or unavailable, and say which.
+
 ## What could not be determined
 
 This is its own section, never folded into the findings. One line per unknown:
@@ -270,7 +327,9 @@ Never convert an unknown into a pass. "No findings" for a section you could not 
 
 Read-only ends at the report. Filing starts only when the user explicitly asks to file something from it.
 
-1. Search for an existing issue first and show the result of the search:
+**Filing is GitHub-only.** When `$TRACKER` is not `github`, write the issue draft as text, hand it to the user, and stop — do not call `gh issue create` in a repository whose tracker is elsewhere.
+
+1. Search for an existing issue first and show the result of the search (skip the search under a non-GitHub tracker; say it was skipped and why):
 
    ```bash
    gh issue list --state all --search "$TITLE_OR_PHRASE" --limit 20 --json number,title,state,url
@@ -280,11 +339,12 @@ Read-only ends at the report. Filing starts only when the user explicitly asks t
 
 2. Show the exact proposed issue — repository, title, full body, and labels — and wait. One issue at a time.
 
-3. **Exact tracker write approval** is required for each issue: the user must approve that specific title, body, repository, and label set after seeing them. A request to "file these" covers the review, not the write; show each one immediately before creating it. If the proposal changes after approval, show it again and get a new approval.
+3. **Exact tracker write approval** is required for each issue: the user must approve that specific title, body, repository, and every label after seeing them. A request to "file these" covers the review, not the write; show each one immediately before creating it. If the proposal changes after approval, show it again and get a new approval.
 
 4. Only then create it:
 
 ```bash
+# Repeat --label once per label; omit it entirely when the label set is empty.
 gh issue create --title "$TITLE" --body-file "$BODY_FILE" --label "$LABEL"
 ```
 
@@ -301,10 +361,15 @@ Paste the session's own ledger into the report. At minimum it contains:
 ```text
 git rev-parse --show-toplevel
 python3 bin/rig-path.py <repo>                     # only when .rigpath exists
+sed -n 's/^base-branch:[[:space:]]*//p' <repo>/CLAUDE.md
+sed -n 's/^issue-tracking:[[:space:]]*//p' <repo>/CLAUDE.md
 bin/rig session resolve --json
+cat <session-file>                                 # created_at, lifecycle.last_event_at
 git status --porcelain=v1
 git diff --name-only origin/<base>...HEAD
 git log --format='%H%x09%s' origin/<base>..HEAD
+git log --format='%B' origin/<base>..HEAD
+git log "origin/<branch>"..HEAD --oneline          # tolerate a missing upstream
 git stash list
 git branch --no-merged origin/<base>
 git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin
@@ -312,6 +377,7 @@ git worktree list --porcelain
 git worktree prune -n -v
 gh issue list --state open --limit 100 --json number,title,labels,assignees,updatedAt
 gh issue list --state all --limit 50 --json number,title,body,labels,updatedAt
+gh issue list --state all --search "$PHRASE" --limit 20 --json number,title,state
 gh pr list --state open --limit 50 --json number,title,headRefName,isDraft,mergeable,updatedAt
 gh pr list --state all --head <branch> --json number,state,mergedAt
 gh issue view <n> --json number,state,title
@@ -319,10 +385,12 @@ gh pr view <n> --json number,state,mergedAt,headRefOid,body,comments
 gh pr view <n> --comments
 gh pr checks <n>
 grep -rlF '#<n>' <rig-dir>/tasks
-bin/rig session index --json
+grep -rilF "$PHRASE" <rig-dir>/tasks
+bin/rig session index --json                       # add --project current to confine the result
 bin/rig doctor --json                              # per discovered project
 cat <rig-dir>/VERSION
 python3 - <installed> <current>                    # version comparison
+python3 - <claude-manifest> <agents-manifest>      # global-layer version
 ```
 
 Some commands may be unavailable (`gh`, a missing `bin/rig`, an unreadable version). Name the ones you skipped in **What could not be determined**; do not silently omit them from the ledger.
