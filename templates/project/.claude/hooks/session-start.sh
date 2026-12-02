@@ -245,7 +245,11 @@ sys.stdout.write(text[:n])' && return 0
 # provider's silent 2,000-character preview (#797).
 build_context() {
   local context="$1" warnings="$2" tips="$3" warning="$4" full excess keep
-  full=$(assemble_context "$context" "$warnings" "$tips" "$warning")
+  # The sentinel keeps command substitution from stripping trailing newlines
+  # before they are counted; otherwise an ending newline makes `excess` too
+  # small by one per newline and the final payload lands over the cap.
+  full=$(assemble_context "$context" "$warnings" "$tips" "$warning"; printf x)
+  full=${full%x}
   if [[ -n "$warning" ]]; then
     excess=$(( $(snapshot_char_count "$full") - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
     if [[ "$excess" -gt 0 ]]; then
@@ -256,7 +260,8 @@ build_context() {
       # the cap rather than just under it.
       context=$(truncate_chars "$context" "$keep"; printf x)
       context=${context%x}
-      full=$(assemble_context "$context" "$warnings" "$tips" "$warning")
+      full=$(assemble_context "$context" "$warnings" "$tips" "$warning"; printf x)
+      full=${full%x}
     fi
   fi
   printf '%s' "$full"
@@ -286,7 +291,10 @@ else:
 CHECKPOINT_TRUNCATION_NOTE="Checkpoint truncated to fit Claude Code's 10000-character injection cap. Run /rig-wrap to refresh it."
 fit_checkpoint() {
   local context="$1" warnings="$2" note="$3" full excess keep kept
-  full=$(assemble_context "$context" "$warnings" "" "")
+  # Same sentinel rule as build_context: count the checkpoint's trailing
+  # newlines instead of letting command substitution hide them.
+  full=$(assemble_context "$context" "$warnings" "" ""; printf x)
+  full=${full%x}
   excess=$(( $(snapshot_char_count "$full") + $(snapshot_char_count "$note") + 2 - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
   if [[ "$excess" -le 0 ]]; then
     printf '%s' "$full"

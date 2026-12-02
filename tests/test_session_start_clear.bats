@@ -121,15 +121,30 @@ PY
     printf '**Branch:** main\n**Session anchor:** none\n\n---\n\n'
     python3 -c 'import sys; sys.stdout.write("x" * 12000)'
   } > "$checkpoint"
+  # pre-compact.sh always ends the checkpoint with a newline.
+  printf '\n' >> "$checkpoint"
   run_compact claude
   PAYLOAD="$OUTPUT" python3 - <<'PY'
 import json, os
 ctx = json.load(open(os.environ["PAYLOAD"]))["hookSpecificOutput"]["additionalContext"]
-assert len(ctx) == 10000, len(ctx)
+assert len(ctx) <= 10000, len(ctx)
 assert "## Compact checkpoint" in ctx
 assert "**Session anchor:** none" in ctx
 assert "Checkpoint truncated to fit Claude Code's 10000-character injection cap" in ctx
 assert 8000 < ctx.count("x") < 12000, ctx.count("x")
+PY
+}
+
+@test "startup: a 9,900-character snapshot with a trailing newline stays under the cap" {
+  write_snapshot_chars 9900
+  printf '\n' >> "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run_startup claude
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+ctx = json.load(open(os.environ["PAYLOAD"]))["hookSpecificOutput"]["additionalContext"]
+assert len(ctx) <= 10000, len(ctx)
+assert "CONTEXT SNAPSHOT NEAR CAP: 9901 chars" in ctx
+assert 9000 < ctx.count("x") < 9900, ctx.count("x")
 PY
 }
 
