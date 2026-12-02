@@ -211,8 +211,16 @@ fi
 
 HOOK_DIR="$REPO/.claude/hooks"
 notify_event() {
-  [[ -x "$HOME/.claude/bin/rig-notify" ]] || return 0
-  "$HOME/.claude/bin/rig-notify" "$1" >/dev/null 2>&1 || true
+  # Codex-only installs get their own helper under ~/.agents (issue #831);
+  # fall back to the Claude global path for machines that installed it there.
+  local helper
+  for helper in "$HOME/.agents/bin/rig-notify" "$HOME/.claude/bin/rig-notify"; do
+    if [[ -x "$helper" ]]; then
+      "$helper" "$1" >/dev/null 2>&1 || true
+      return 0
+    fi
+  done
+  return 0
 }
 case "$EVENT" in
   PreToolUse)

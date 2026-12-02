@@ -153,7 +153,8 @@ git_exclude_contains() {
 # messaging/warning decisions only, not as a skip gate.
 #
 # Rig-owned:   bin/rig and its shipped helpers, .claude/hooks/,
-#              .claude/commands/, .agents/skills/, generated
+#              .claude/commands/, .agents/skills/, the global Codex
+#              notification helper at .agents/bin/rig-notify (#831), generated
 #              .opencode/skills/rig-<name>/SKILL.md (one directory only),
 #              .opencode/commands/rig-<name>.md (one file only),
 #              .opencode/plugins/rig-guard.ts and .opencode/rig-guard/ (the
@@ -179,6 +180,7 @@ is_rig_owned() {
     .claude/commands/*|\
     .claude/agents/*|\
     .agents/skills/*|\
+    .agents/bin/*|\
     .codex/skills/rig-sprint/SKILL.md|\
     .codex/hooks.json|\
     .codex/hooks/*|\
@@ -332,6 +334,7 @@ manifest_artifact_source() {
     return
   fi
   case "$1" in
+    .agents/bin/*) echo codex-native ;;
     .agents/skills/*) echo generated-codex ;;
     .codex/*) echo codex-native ;;
     .claude/*) echo claude-native ;;
@@ -977,9 +980,14 @@ for arg in "$@"; do
       echo "                        event in settings.json. Skipped by default — add for"
       echo "                        projects that use Claude Code multi-agent workflows."
       echo "  --contribute          Install Rig contributor commands (opt-in)."
-      echo "  --notifications       Enable audible/visual agent notifications (opt-in)."
       echo "                        Installs /rig-gaps and /rig-propose. Useful for"
       echo "                        developers who maintain The Rig or a fork."
+      echo "  --notifications       Enable audible/visual agent notifications (opt-in)."
+      echo "                        Global layer only; has no effect with --project-only."
+      echo "                        Claude: installs ~/.claude/bin/rig-notify and wires"
+      echo "                        settings.json hooks. Codex: installs"
+      echo "                        ~/.agents/bin/rig-notify, which the project .codex"
+      echo "                        hook adapter invokes. macOS only."
       echo "  --skip-git-hooks      Stealth mode only: skip writing hooks to .git/hooks/."
       echo "                        Use when the project already manages git hooks via Husky"
       echo "                        or another tool and you want to avoid the conflict."
@@ -2066,6 +2074,18 @@ fi
   if [[ "$_preflight_status" -ne 0 ]]; then error "Required preflight checks failed before writes."; exit "$_preflight_status"; fi
 }
 if [[ -n "$_GLOBAL_STATE_ERROR" ]]; then error "$_GLOBAL_STATE_ERROR"; [[ "$_GLOBAL_STATE_FUTURE" == true ]] && exit 2 || exit 1; fi
+
+# --notifications is a global-layer capability: it installs a helper binary
+# and, for Claude, wires settings.json. Accepting the flag on an invocation
+# that cannot apply it used to be a silent no-op (issue #831). Say so instead,
+# before the all-none fast path can swallow it too.
+if [[ "$INSTALL_NOTIFICATIONS" == true && "$AGENT_DRY_RUN" != true ]]; then
+  if [[ "$DO_GLOBAL" != true ]]; then
+    warn "--notifications requires the global layer; no notification helper was installed."
+  elif [[ "$GLOBAL_AGENT" == none ]]; then
+    warn "--notifications has no target (global agent: none); no notification helper was installed."
+  fi
+fi
 
 _all_enabled_none=true
 [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]] && _all_enabled_none=false
@@ -4778,6 +4798,41 @@ PYEOF
       fi
     done < <(find "$_CODEX_GLOBAL_STAGE" -type f -print0)
     rm -rf "$_CODEX_GLOBAL_STAGE"
+
+    # Notifications for Codex (issue #831). The Claude branch above wires
+    # settings.json because Claude owns its global hook config; Codex's hooks
+    # are per-project (.codex/hooks.json), so the global layer's job is only to
+    # install the helper those hooks call. templates/project/.codex/hooks/
+    # rig-adapter.sh looks for it at ~/.agents/bin/rig-notify before falling
+    # back to the Claude path, so a Codex-only machine is no longer inert.
+    if [[ "$INSTALL_NOTIFICATIONS" == true && "$AGENT_DRY_RUN" != true ]]; then
+      _codex_notify_rel=".agents/bin/rig-notify"
+      _codex_notify_dest="$HOME/$_codex_notify_rel"
+      if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+        _copy_global_file_upgrade "$GLOBAL_TEMPLATES/bin/rig-notify" \
+          "$_codex_notify_dest" "$HOME" "$_codex_notify_rel" \
+          "$CODEX_GLOBAL_MANIFEST_FILE"
+        # The manifest-aware copy path writes content only; the adapter tests
+        # -x before invoking the helper, so without this a Codex install under
+        # --strategy upgrade would still be inert (issue #831).
+        if [[ -f "$_codex_notify_dest" && ! -L "$_codex_notify_dest" ]]; then
+          chmod +x "$_codex_notify_dest"
+        fi
+      elif guard_destination_before_write "$HOME" "$_codex_notify_dest" "$_codex_notify_rel"; then
+        mkdir -p "$HOME/.agents/bin"
+        cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$_codex_notify_dest"
+        chmod +x "$_codex_notify_dest"
+        success "Created $_codex_notify_rel"
+        write_manifest_entry "$(sha256_file "$_codex_notify_dest")" \
+          "$_codex_notify_rel" "$CODEX_GLOBAL_MANIFEST_FILE" "$_codex_notify_dest"
+      else
+        warn "Skipped Codex notification helper due to a conflicting destination; Codex notifications will not fire."
+      fi
+      if [[ -x "$_codex_notify_dest" ]]; then
+        info "Codex notifications: $_codex_notify_rel is invoked by the project .codex hook adapter."
+      fi
+    fi
+
     retire_rig_artifacts codex-global || exit 1
   fi
 

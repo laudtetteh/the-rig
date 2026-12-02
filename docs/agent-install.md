@@ -31,7 +31,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 | `--feature-docs` | — | Install optional feature documentation helpers |
 | `--subagents` | — | Install optional subagent hook support |
 | `--contribute` | — | Enable opt-in contribution helpers |
-| `--notifications` | — | Install optional notification support |
+| `--notifications` | — | Install optional notification support. Global layer only: Claude gets `~/.claude/bin/rig-notify` plus settings hooks; Codex gets `~/.agents/bin/rig-notify`, invoked by the project `.codex` hook adapter |
 
 **Tracking modes:**
 
