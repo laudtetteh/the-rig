@@ -1152,3 +1152,52 @@ assert check.get("fix"), check
   run "$CASE_DIR/bin/rig" doctor --json
   DOCTOR_JSON="$output" doctor_snapshot_assert skipped 'no CONTEXT_SNAPSHOT.md'
 }
+
+@test "doctor decodes UTF-8 child output under a non-UTF-8 locale" {
+  # `gh auth status` prints UTF-8. Without an explicit encoding the doctor's
+  # ASCII decode raised UnicodeDecodeError inside its own subprocess call and
+  # discarded every check in the run (#813).
+  printf 'issue-tracking: github\n' > "$CASE_DIR/CLAUDE.md"
+  cat > "$FAKE_BIN/gh" <<'SH'
+#!/usr/bin/env bash
+if [ "$1 $2" = "auth status" ]; then
+  printf '\342\234\223 Logged in to github.com account example\n' >&2
+  exit 0
+fi
+if [ "$1 $2" = "pr list" ]; then
+  printf '%s\n' '[]'
+  exit 0
+fi
+exit 99
+SH
+  chmod +x "$FAKE_BIN/gh"
+  run env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 PATH="$FAKE_BIN:$PATH" \
+    "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["github_auth"]["state"]=="pass", c["github_auth"]; assert len(d["checks"]) > 25, len(d["checks"])'
+}
+
+@test "doctor subprocess text decodes always state an explicit encoding" {
+  # A text=True or universal_newlines=True call without a real encoding=
+  # decodes with the process locale, which is the class of bug in #813.
+  # encoding=None is the same defect spelled differently. Guard every call.
+  local doctor
+  doctor="$BATS_TEST_DIRNAME/../templates/project/bin/rig"
+  python3 - "$doctor" <<'PY'
+import re, sys
+
+text_decode = re.compile(r"\b(?:text|universal_newlines)\s*=\s*True\b")
+explicit_encoding = re.compile(r"\bencoding\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+bad = []
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for number, line in enumerate(handle, 1):
+        if not text_decode.search(line):
+            continue
+        match = explicit_encoding.search(line)
+        if match is None or not (match.group(1) or match.group(2) or "").strip():
+            bad.append("%d: %s" % (number, line.strip()))
+if bad:
+    sys.stderr.write("text decodes without an explicit encoding:\n%s\n" % "\n".join(bad))
+    sys.exit(1)
+PY
+}
