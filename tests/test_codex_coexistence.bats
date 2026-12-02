@@ -99,7 +99,7 @@ run_install() {
   JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "doc-feature" in c["codex_skill_parity"]["detail"]'
 }
 
-@test "known Rig invocations are rewritten without changing paths or unknown commands" {
+@test "known Rig invocations and command paths are rewritten without touching other paths" {
   source_dir="$TEST_ROOT/commands"
   output_dir="$TEST_ROOT/output"
   mkdir -p "$source_dir"
@@ -111,7 +111,7 @@ run_install() {
   [ "$status" -eq 0 ]
   reference="$output_dir/status/references/command.md"
   grep -Fq 'Run $status then $ship.' "$reference"
-  grep -Fq 'Keep /unknown, /tmp/status, //server/status, https://host/status, and ./.claude/commands/status.md.' "$reference"
+  grep -Fq 'Keep /unknown, /tmp/status, //server/status, https://host/status, and ./.agents/skills/status/references/command.md.' "$reference"
 }
 
 @test "project Claude skill trees are copied intact into Codex skills" {

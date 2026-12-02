@@ -1820,7 +1820,7 @@ that install.sh already reported in `conflicts[]` or as a customized file;
 leave it alone and follow that guidance instead of overwriting it.
 
 Do not patch generated `.agents/skills/*/references/command.md` files by hand
-without making the matching canonical `.claude/commands/*.md` change first.
+without making the matching canonical command change first.
 
 ### 5a — Commit strategy recommendation
 

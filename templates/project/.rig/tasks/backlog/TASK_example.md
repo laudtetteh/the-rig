@@ -60,7 +60,7 @@
 ## Batches *(optional — delete this section for single-commit tasks)*
 
 > Use when a task spans multiple commits. Record each sub-goal as it lands.
-> `/rig-run` updates the Commit column automatically after each commit in the task.
+> The `rig-run` command updates the Commit column automatically after each commit in the task.
 
 | # | Sub-goal | Commit | PR checkpoint |
 |---|---|---|---|
@@ -105,7 +105,7 @@
 
 ## Operating mode
 
-> Set by the `/rig-task` intake wizard. This is the source of truth for how the agent
+> Set by the `rig-task` intake wizard. This is the source of truth for how the agent
 > operates on this task. Do not change mid-task without noting it in Prompt history.
 
 | Setting | Value |
@@ -121,7 +121,7 @@ updates at milestones, and flag any change that touches more than 5 files.
 
 ## Testing
 
-> Set during `/rig-task` intake. Read by `/rig-ship` Step 3.8.
+> Set during `rig-task` intake. Read by the `rig-ship` command, Step 3.8.
 
 **Required**: `yes` | `no` | `optional`
 **What to test**: [describe what tests are expected, or "N/A"]

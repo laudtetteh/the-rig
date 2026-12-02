@@ -1,8 +1,8 @@
 # RIG_GAPS_TRIAGE
 
 This is the validated machine-wide triage workflow for Rig gap collection.
-Claude `/rig-gaps --triage` and Codex `$rig-gaps --triage` are thin adapters;
-this process defines the validation, dedupe, scoping, priority, privacy, and
+The `rig-gaps --triage` adapter is thin for every provider; this process
+defines the validation, dedupe, scoping, priority, privacy, and
 ticket-readiness contract.
 
 ## Lifecycle
@@ -13,9 +13,8 @@ source gap entries submitted.
 
 ## 1. Collect
 
-Run the provider's collect command first — Claude `/rig-gaps --collect` or Codex
-`$rig-gaps --collect` — or reuse a fresh collector report from the same calendar
-day. Collection covers canonical `memory/RIG_GAPS.md` files in external Rig
+Run the `rig-gaps --collect` adapter for the active provider first, or reuse a
+fresh collector report from the same calendar day. Collection covers canonical `memory/RIG_GAPS.md` files in external Rig
 storage and direct configured project-root projects (legacy `~/code` fallback), including `.rigpath` targets, and excludes
 backups and duplicate physical paths. Preserve source file and heading line,
 project, scope, title, date, category, severity, workflow, observation, and

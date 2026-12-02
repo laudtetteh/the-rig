@@ -1,0 +1,136 @@
+#!/usr/bin/env bats
+
+# Provider text must name this install's own artifacts in its own invocation
+# form. Canonical command bodies are written for Claude Code; the Codex and
+# OpenCode renderers rewrite them, and shared process text stays
+# provider-neutral. These tests hold both rules in place.
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  INSTALLER="$REPO_ROOT/install.sh"
+  TEST_ROOT="$(mktemp -d)"
+  TEST_HOME="$TEST_ROOT/home"
+  FAKE_BIN="$TEST_ROOT/bin"
+  mkdir -p "$TEST_HOME" "$FAKE_BIN"
+  printf '#!/usr/bin/env bash\nif [ "${1:-}" = "--version" ]; then printf "opencode v2.4.2\\n"; fi\n' \
+    > "$FAKE_BIN/opencode"
+  chmod +x "$FAKE_BIN/opencode"
+}
+
+teardown() { rm -rf "$TEST_ROOT"; }
+
+install_provider() {
+  local provider="$1"
+  local project="$TEST_ROOT/$provider"
+  mkdir -p "$project"
+  git -C "$project" init -q
+  env HOME="$TEST_HOME" PATH="$FAKE_BIN:$PATH" bash "$INSTALLER" \
+    --project-only --project-agent "$provider" --target "$project" \
+    --strategy merge --tracking repo
+}
+
+# Scan generated provider artifacts for project-local `.claude/` references.
+# References to the installer's own template tree and to the Claude global
+# layer are not artifacts this install replaced; a skill inventory that
+# classifies every provider's manifest entries keeps naming every artifact
+# root by design.
+scan_provider_artifacts() {
+  local target="$1"
+  shift
+  python3 - "$target" "$@" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+target = Path(sys.argv[1])
+roots = [target / name for name in sys.argv[2:]]
+reference = re.compile(r"\.claude/(?:commands|skills)/[^\s`'\")]*")
+allowed = (
+    re.compile(r"templates/project/"),
+    re.compile(r"\$TEMPLATES/"),
+    re.compile(r"(?:^|[^A-Za-z0-9_~/])~/\.claude/"),
+    re.compile(r"\$HOME/\.claude/"),
+    re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\("),
+)
+failures = []
+for root in roots:
+    for path in sorted(root.rglob("*.md")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for match in reference.finditer(line):
+                if any(pattern.search(line) for pattern in allowed):
+                    continue
+                failures.append(
+                    "%s:%d: %s" % (path.relative_to(target), number, match.group(0))
+                )
+if failures:
+    print("\n".join(failures))
+    raise SystemExit(1)
+PY
+}
+
+@test "Codex artifacts name Codex skill paths, never Claude command paths" {
+  run install_provider codex
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md" ]
+  run scan_provider_artifacts "$TEST_ROOT/codex" .agents/skills
+  if [ "$status" -ne 0 ]; then
+    printf '%s\n' "$output"
+    return 1
+  fi
+  # The rewrite points at the generated artifact this install created.
+  /usr/bin/grep -Fq '.agents/skills/${f%.md}/references/command.md' \
+    "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
+  /usr/bin/grep -Fq '.agents/skills/rig-kickoff/references/command.md' \
+    "$TEST_ROOT/codex/.agents/skills/rig-kickoff/references/command.md"
+}
+
+@test "OpenCode artifacts name OpenCode command paths, never Claude command paths" {
+  run install_provider opencode
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_ROOT/opencode/.opencode/commands/rig-upgrade.md" ]
+  run scan_provider_artifacts "$TEST_ROOT/opencode" .opencode/commands .opencode/skills
+  if [ "$status" -ne 0 ]; then
+    printf '%s\n' "$output"
+    return 1
+  fi
+  /usr/bin/grep -Fq '.opencode/commands/${f%.md}.md' \
+    "$TEST_ROOT/opencode/.opencode/commands/rig-upgrade.md"
+  /usr/bin/grep -Fq '.opencode/commands/rig-kickoff.md' \
+    "$TEST_ROOT/opencode/.opencode/commands/rig-kickoff.md"
+}
+
+@test "shared process, rule, memory, and task text names commands without a prefix" {
+  python3 - "$REPO_ROOT/templates/project" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+# The Claude command sources and the project brain are Claude's own adapters,
+# where `/rig-*` is the correct invocation form. Everything else ships to
+# every provider and must stay neutral. Add an exact substring to the
+# allowlist only for a quoted historical record, with the reason beside it.
+allowlist = ()
+shared = []
+for directory in ("processes", "rules", "memory", "tasks/backlog"):
+    shared.extend(sorted((root / ".rig" / directory).glob("*.md")))
+shared.extend([root / "PROJECT_BRIEF.md", root / "docs/features/README.md"])
+invocations = (
+    re.compile(r"(?<![A-Za-z0-9_./-])/(rig-[a-z0-9-]+)"),
+    re.compile(r"(?<![A-Za-z0-9_.-])\$(rig-[a-z0-9-]+)"),
+)
+failures = []
+for path in shared:
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if any(text in line for text in allowlist):
+            continue
+        for pattern in invocations:
+            for match in pattern.finditer(line):
+                failures.append(
+                    "%s:%d: %s" % (path.relative_to(root), number, match.group(0))
+                )
+if failures:
+    print("\n".join(failures))
+    raise SystemExit(1)
+PY
+}

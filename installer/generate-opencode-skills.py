@@ -14,7 +14,7 @@ import argparse
 import re
 from pathlib import Path
 
-from opencode_workflow_contract import guard_body
+from opencode_workflow_contract import guard_body, rewrite_command_paths
 
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -42,6 +42,7 @@ def generate(output: Path, sources: list[Path], base_branch: str) -> None:
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"command source must be a regular file: {source}")
         body = source.read_text(encoding="utf-8").replace("[BASE_BRANCH]", base_branch)
+        body = rewrite_command_paths(body)
         if not body.strip():
             raise ValueError(f"empty Rig command source: {source}")
         if SHELL_BLOCK.search(body):

@@ -1,7 +1,7 @@
 # SPRINT_WORKFLOW
 
-This is the canonical audit-to-close workflow for sprint mode. Claude `/rig-sprint`
-and Codex `$rig-sprint` are thin adapters; all deterministic audit, parity, conflict,
+This is the canonical audit-to-close workflow for sprint mode. Each provider's
+`rig-sprint` adapter is thin; all deterministic audit, parity, conflict,
 durability, and resume behavior comes from `rig sprint`.
 
 ## Lifecycle
@@ -73,7 +73,7 @@ Planning approval authorizes no task implementation, commit, push, PR, merge,
 release, destructive action, or tracker write.
 
 Before launch, write a **Dependency Surface Audit (DSA)** for every planned
-ticket or lane. Use the same dependency-impact terms as `/rig-ship` so planning and
+ticket or lane. Use the same dependency-impact terms as the `rig-ship` command so planning and
 pre-ship evidence line up. The DSA must list:
 
 - **Upstream inputs:** commands, hooks, scripts, schemas, external CLIs, memory
@@ -107,7 +107,7 @@ ownership/order creates a superseding plan revision and requires approval.
 Launch only from the exact root session; subagents and side conversations
 cannot approve, launch, or close. Do not introduce another resolver.
 
-Delegate each approved item to its unchanged task card and `/rig-run` lifecycle.
+Delegate each approved item to its unchanged task card and the `rig-run` lifecycle.
 Respect exclusive shared-file lanes and worktrees. Checkpoint task and sprint
 state on pause, blocker, deviation, or mode transition.
 
@@ -152,5 +152,5 @@ No merge or release is automatic.
 
 When several related PRs have merged, close the sprint with a batch post-merge
 summary: one line per PR with merge SHA, closed issues, moved task cards, and
-remaining rows. The summary may aggregate evidence, but `/rig-post-merge` hygiene
+remaining rows. The summary may aggregate evidence, but `rig-post-merge` hygiene
 still runs against each merged PR's repository state and exact merge SHA.

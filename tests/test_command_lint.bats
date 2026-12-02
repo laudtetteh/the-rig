@@ -367,11 +367,10 @@ PY
     "$REPO_ROOT/docs/customizing.md"
 }
 
-@test "rig-gaps triage process names Claude and Codex collect commands" {
+@test "rig-gaps triage process names collect without provider invocation syntax" {
   local process="$REPO_ROOT/templates/project/.rig/processes/RIG_GAPS_TRIAGE.md"
-  grep -Fq 'Claude `/rig-gaps --collect` or Codex' "$process"
-  grep -Fq '`$rig-gaps --collect`' "$process"
-  if grep -Fq 'Run `/rig-gaps --collect` first' "$process"; then return 1; fi
+  grep -Fq 'Run the `rig-gaps --collect` adapter for the active provider first' "$process"
+  if grep -Eq '(^|[^A-Za-z0-9_./-])/(rig-gaps|[$]rig-gaps)' "$process"; then return 1; fi
 }
 
 @test "rig-run.md surfaces scaffold generator refusals and verifies expected files" {
@@ -759,8 +758,9 @@ PY
 import pathlib, sys
 run, ship, task, workflow, post = [pathlib.Path(p).read_text() for p in sys.argv[1:]]
 assert '/rig-post-merge` owns the single active-to-done move' in run
-for text in (ship, task, workflow):
-    assert 'tasks/active/' in text and '/rig-post-merge' in text
+assert '/rig-post-merge' in ship
+for text in (task, workflow):
+    assert 'tasks/active/' in text and '`rig-post-merge`' in text
     assert 'until the PR merges' in text or 'after merge' in text
 assert 'moves the task file from `$RIG_DIR/tasks/active/`' in post
 assert '--retire-task' in post

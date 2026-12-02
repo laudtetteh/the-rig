@@ -1,7 +1,7 @@
 # Rig Gaps & Improvement Log
 
 Observations, friction points, bugs, and improvement ideas captured during real use of The Rig.
-Entries are added by the agent — at `/rig-wrap`, task completion, or any time a workflow gap is noticed.
+Entries are added by the agent — when the `rig-wrap` command runs, at task completion, or any time a workflow gap is noticed.
 
 This file is committed to the repo so it persists across machines and accumulates over time.
 
@@ -9,7 +9,7 @@ This file is committed to the repo so it persists across machines and accumulate
 
 ## How to submit gaps for action
 
-1. If you installed Rig contributor commands with `--contribute`, run `/rig-gaps` in this project and copy the formatted output. Otherwise, share the observation with your Rig maintainer.
+1. If you installed Rig contributor commands with `--contribute`, run the `rig-gaps` command in this project and copy the formatted output. Otherwise, share the observation with your Rig maintainer.
 2. A maintainer can review the report in a checkout of The Rig or its fork.
 3. Ask for triage and a proposed next step; creating issues or implementing changes requires the maintainer's review and approval.
 
