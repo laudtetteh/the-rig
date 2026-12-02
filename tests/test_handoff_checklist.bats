@@ -113,13 +113,17 @@ snapshot_pointer_phrase() {
 }
 
 @test "handoff guidance: saving a prompt requires an explicit user request" {
+  local checked=0
   while IFS= read -r surface; do
+    checked=$((checked + 1))
     case "$surface" in
       */rig-handoff.md) grep -Fq 'If the user explicitly asks to save the prompt' "$surface" ;;
       *) grep -Fq 'only when the user explicitly asks' "$surface" ;;
     esac \
       || { echo "missing explicit-request gate: $surface"; return 1; }
   done < <(handoff_surfaces)
+  # An emptied handoff_surfaces() would otherwise pass this test vacuously.
+  [ "$checked" -ge 3 ]
 }
 
 @test "handoff guidance: generated Codex skills carry the display-only rule" {

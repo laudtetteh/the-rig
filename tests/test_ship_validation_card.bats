@@ -209,12 +209,16 @@ gate_notes() {
 }
 
 @test "commit gate runs after the branch safety check so it names the committed branch (#732)" {
-  local gate branch howto
+  local gate branch commit howto
   gate="$(grep -n '^## Step 3\.5 — Commit gate: evidence block' "$SHIP_WORKFLOW" | head -1 | cut -d: -f1)"
   branch="$(grep -n '^### 3c — Confirm base branch' "$SHIP_WORKFLOW" | head -1 | cut -d: -f1)"
-  [[ -n "$gate" && -n "$branch" ]] || return 1
+  commit="$(grep -n '^## Step 4 — Commit' "$SHIP_WORKFLOW" | head -1 | cut -d: -f1)"
+  [[ -n "$gate" && -n "$branch" && -n "$commit" ]] || return 1
   # 3c may create a new branch, so the gate it feeds must come after it.
   [[ "$branch" -lt "$gate" ]] || return 1
+  # ...and before the commit it authorizes. Without this bound, moving the whole
+  # block after Step 4 — Commit still passes.
+  [[ "$gate" -lt "$commit" ]] || return 1
   sed -n "${gate},$((gate + 12))p" "$SHIP_WORKFLOW" \
     | grep -Fq 'This gate runs after Step 3.' || return 1
 
@@ -223,6 +227,12 @@ gate_notes() {
   grep -Fq 'Step 3:   Branch safety check' "$howto" || return 1
   grep -Fq 'Step 3.5: Show the commit gate evidence block' "$howto" || return 1
   grep -Fq 'Step 4:   Commit (conventional format' "$howto" || return 1
+  # The doc must order them the same way the workflow does.
+  local how_gate how_commit
+  how_gate="$(grep -n 'Step 3.5: Show the commit gate' "$howto" | head -1 | cut -d: -f1)"
+  how_commit="$(grep -n 'Step 4:   Commit (conventional format' "$howto" | head -1 | cut -d: -f1)"
+  [[ -n "$how_gate" && -n "$how_commit" ]] || return 1
+  [[ "$how_gate" -lt "$how_commit" ]] || return 1
   if grep -Fq 'Step 2.5: Show the commit gate' "$howto"; then return 1; fi
 }
 
