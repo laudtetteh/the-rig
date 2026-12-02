@@ -74,6 +74,33 @@ For deeper customization of individual components, see the sections below.
 
 ---
 
+## Where documents go
+
+Two directories hold documents, and the audience decides which one:
+
+- `<repo>/docs/` — documents a reader of the repository needs: architecture,
+  configuration, decisions, incident lessons, provider contracts and their
+  evidence. It ships with the project, so every file here needs a row in
+  `<repo>/docs/INDEX.md` in the same change; that row is its reference (the
+  index itself is the only exception).
+- `$RIG_DIR/docs/` — session material: research, sprint plans, audits, reviews,
+  and status reports. In stealth or external tracking that directory sits
+  outside the repository; in repo or local tracking it is inside it but is not
+  part of the shipped docs.
+
+**The test is whether a future reader of the repository needs it.** A dated
+audit or plan qualifies only when it is the authoritative record for a shipped
+decision — for example the per-reference decision record for a migration, or the
+validated inventory an epic was closed against. If the same content is already
+summarised in a contract or decision entry, the dated file is session material
+and belongs in `$RIG_DIR/docs/`.
+
+Existing tracked audits are grandfathered: moving them out is a deletion that
+needs explicit approval, so the rule governs new material rather than forcing a
+bulk move. When one of them is superseded, retire it in the change that
+supersedes it.
+
+
 ## Adapting for your language stack
 
 ### Python-only project

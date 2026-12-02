@@ -1,25 +1,12 @@
 # The Rig
 
-> The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.4.2 has a project-only tier with generated commands and skills, a pre-write guard, root and derived session binding, lifecycle and compaction observation, and static permission enforcement; global installation and TUI instruction loading are not part of it.
-
 **An opinionated agentic coding system for Claude Code, Codex, and project-level OpenCode workflows.**
 
 The Rig wraps Claude Code and Codex with shared structured memory, enforced workflows, automated safety hooks, and commit-history discipline — so AI-assisted development stays consistent across sessions, agents, projects, and months.
 
-OpenCode receives the project workflow files described below. The global layer
-and provider hook lifecycle in the architecture diagram apply to Claude Code
-and Codex.
-
 Built and refined across 100+ pull requests on a real production project.
 
-## Requirements
-
-The installer and shipped workflows are tested with Bash 3.2+, Python 3.9+,
-and Git 2.23+. The installed project also needs standard command-line tools
-such as `grep`, `awk`, `sed`, and `sha256sum` or `shasum`. `jq` is not required
-by the installer. `gitleaks` is optional; install it from Homebrew on macOS, a
-package manager such as `apt`, `dnf`, or `pacman`, or the official Gitleaks
-release binaries on other systems.
+> **OpenCode scope.** The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.4.2 has a project-only tier with generated commands and skills, a pre-write guard, root and derived session binding, lifecycle and compaction observation, and static permission enforcement; global installation and TUI instruction loading are not part of it. OpenCode receives the project workflow files described below. The global layer and provider hook lifecycle in the architecture diagram apply to Claude Code and Codex.
 
 ---
 
@@ -33,6 +20,69 @@ Coding agents are powerful but session-local. Without structure, every session:
 - Leaves no trail — no record of why things were built the way they were
 
 The Rig solves all of this. Not through better prompts — through enforced structure.
+
+---
+
+## Requirements
+
+| Requirement | Notes |
+|---|---|
+| [Claude Code](https://docs.anthropic.com/claude-code) and/or [Codex](https://developers.openai.com/codex/) | At least one supported coding-agent CLI; both may be installed. OpenCode is optional and project-tier only |
+| Bash 3.2+ | `install.sh` and the hook scripts; CI runs a portability subset under macOS Bash 3.2 |
+| Git 2.23+ | Hooks, worktrees, and the commit-history workflows |
+| Python 3.9+ | Installer, CLI helpers, and hooks for structured file and JSON handling |
+| Standard CLI tools | `grep`, `awk`, `sed`, and `sha256sum` or `shasum` |
+| [gitleaks](https://github.com/gitleaks/gitleaks) (optional) | Secret scanning in the pre-commit hook; install from Homebrew, `apt`, `dnf`, `pacman`, or the official release binaries |
+| npm / npx (optional) | Husky initialization for Node projects |
+
+`jq` is not required by the installer. The installer and shipped workflows are
+tested with the versions above.
+
+---
+
+## What it costs
+
+- **Two installs, once.** The global layer per machine, the project layer per
+  project. Nothing runs in the background: hooks are local scripts invoked per
+  event. The only network call is a best-effort `gh pr view` during compaction
+  when no PR number can be read from the last commit; it is silent on failure.
+- **Bounded session context.** A normal session start injects the current
+  `CONTEXT_SNAPSHOT.md`, any pending flag warnings, and at most one tip from the catalog;
+  a start after compaction injects the checkpoint instead. `PROGRESS.md` loads only
+  when that snapshot is absent or stale; `ERRORS.md` loads whenever a task needs
+  the pitfall log, and `PROJECT_CONVENTIONS.md` always loads. The per-session
+  overhead tracks the snapshot you keep, not the size of memory.
+- **Setup effort.** One `## Personal context` edit in the global `CLAUDE.md`, a
+  `## Project settings` block per project, and a task intake per task. The
+  command set below is the daily surface; everything else runs inside those
+  workflows.
+- **Files and review.** An install writes the files listed under
+  [What's included](#whats-included); every project-layer Rig-owned file is hashed
+  in `$RIG_DIR/memory/.rig-manifest`, which is how an upgrade tells your edit from
+  an incoming change. The global layer keeps its own manifest under `~/.claude/`
+  and `~/.agents/`. Upgrades can rewrite hooks and commands, so an upgrade that
+  touches more than three files is treated as branch-and-PR work.
+
+---
+
+## What it will not do
+
+- **It does not run the agent.** There is no model, proxy, or hosted service.
+  The Rig is prompt, hook, and file structure around a provider CLI you already use.
+- **It does not sandbox the agent.** The Claude Code and Codex hooks block
+  writes to protected paths made through the write/edit tools, and gate visible
+  commits; they do not parse every shell command for protected paths. OpenCode's
+  pre-write adapter does inspect shell commands, conservatively — see the
+  [mutation contract](docs/opencode-mutation-contract.md) for its documented limits.
+- **It does not scan for secrets continuously.** Gitleaks runs in the pre-commit
+  hook, on staged files, and only when it is installed; `secret-scanner: none`
+  turns it off.
+- **It does not replace review.** Hooks and workflows catch known failure modes;
+  they do not tell you whether a change is good.
+- **It supports only three providers.** Claude Code and Codex, plus OpenCode at
+  the project tier only. Outside that tier: OpenCode global installation, TUI
+  instruction loading, a subagent control policy, history replay (absent in the
+  runtime), and versions other than the pinned `2.4.2`.
 
 ---
 
@@ -139,6 +189,18 @@ git init
 
 The Rig stays in `~/tools/the-rig/`. Your project is clean. By default, Rig memory
 and task files are stored in `~/.rig/projects/<project-name>/` — not committed to your repo.
+
+### Step 3 — Verify
+
+```bash
+cd ~/code/my-project
+bin/rig doctor --json
+```
+
+Then, inside Claude Code or Codex, run `/rig-status --health` or
+`$rig-status --health` for the provider-neutral check — hooks, memory files,
+provider wiring, and pending flags in one pass. `docs/troubleshooting.md` covers
+what to do when a check fails.
 
 ### OpenCode project delivery
 
@@ -476,22 +538,9 @@ titles, transcripts, or singleton state.
 
 ---
 
-## Requirements
-
-| Requirement | Notes |
-|---|---|
-| [Claude Code](https://docs.anthropic.com/claude-code) or [Codex](https://developers.openai.com/codex/) | At least one supported coding-agent CLI; both may be installed |
-| bash 3.2+ | For `install.sh` and hook scripts |
-| git | For hooks and version control |
-| python3 | Required by the installer, CLI helpers, and hooks for structured file handling and JSON parsing. |
-| [gitleaks](https://github.com/gitleaks/gitleaks) | Secret scanning (`brew install gitleaks`) |
-| npm / npx | For Husky initialization (optional if not using Node projects) |
-
----
-
 ## Documentation
 
-See [docs/INDEX.md](docs/INDEX.md) for the canonical documentation index, including the [glossary](docs/glossary.md).
+See [docs/INDEX.md](docs/INDEX.md) for the canonical documentation index, including the [glossary](docs/glossary.md). It also states what belongs in this repository's `docs/` and what belongs in the external Rig docs directory.
 
 ---
 

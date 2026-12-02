@@ -1,6 +1,11 @@
 # Docs index
 
-One-liner per file. Keep this current when a doc is added, removed, or substantially changes scope.
+Documents a reader of this repository needs live here: architecture, configuration,
+decisions, incident lessons, provider contracts, and the evidence behind them. Every
+tracked file needs a row below, and the row is its required reference: add it with the
+file, update it when the file's scope changes. The index itself is the only exception.
+Where new material belongs, and the grandfathering rule for audits already tracked
+here, is in [`customizing.md` — Where documents go](customizing.md#where-documents-go).
 
 | File | What it covers |
 |---|---|
