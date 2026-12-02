@@ -18,3 +18,10 @@ node_modules/
 
 # The Rig runtime artifacts
 # (CONTEXT_SNAPSHOT.md is gitignored in deployed projects via install.sh — not here)
+
+# Python bytecode
+# The installer refuses to ship these, but a stray one under templates/
+# would otherwise be one `git add -A` away from landing in a future tag.
+# See #791 (shipping fix) and #795 (retiring paths already recorded).
+__pycache__/
+*.pyc
