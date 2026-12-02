@@ -477,7 +477,7 @@ for a full snapshot — hooks are a safety net, not a replacement.
 
 **Orientation and docs**
 ```
-bin/rig session index [--json] → read-only, bounded search of Rig session records across installed projects
+/rig-sessions  →  list and search this project's Rig session records; `--all` goes machine-wide; `--archive` / `--restore` / `--doctor` / `--legacy` / `--repair` preview before writing
 /rig-status   →  project dashboard (branch, active tasks, backlog, recent progress, flags) + one-line health verdict
 /rig-doc-list     →  show docs/INDEX.md without loading full doc files
 /rig-help     →  print all Rig commands with descriptions and key flags

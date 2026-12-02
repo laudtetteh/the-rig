@@ -1,6 +1,7 @@
 # Command: /rig-help
 
-Print a reference table of all Rig slash commands with descriptions and key flags.
+Print a reference table of all Rig slash commands, followed by the CLI verbs that are
+run directly, with descriptions and key flags.
 
 ## Usage
 
@@ -8,7 +9,7 @@ Print a reference table of all Rig slash commands with descriptions and key flag
 /rig-help
 ```
 
-No arguments. Output the table below directly — do not read individual command files to build it.
+No arguments. Output the tables below directly — do not read individual command files to build them.
 
 ---
 
@@ -32,8 +33,7 @@ No arguments. Output the table below directly — do not read individual command
 | `/rig-post-merge` | Post-merge housekeeping. Fetches the base branch and verifies each exact merge SHA before logging the PR to `PROGRESS.md`, moving the task file to done, refreshing `CONTEXT_SNAPSHOT.md`, checking feature doc freshness, and surfacing what's next. A clean base checkout is fast-forwarded only when tracked housekeeping needs it. |
 | `/rig-status` | Project state dashboard: current branch, active tasks, backlog count, recent `PROGRESS.md` entries, pending flags, and a one-line health verdict. Add `--health` for the full installation health check (hooks, memory, settings, flags). Read-only. Use Claude Code's built-in `/status` for version, model and account details. |
 | `/rig-session-name` | Derive and set a session name from work completed so far. Uses the same tiered format as `/rig-wrap` and `/rig-post-merge` but callable at any time without triggering a full cycle. |
-| `bin/rig session index` | Search Rig session records across the current project, immediate configured project-root projects (legacy `~/code/` fallback), and external `~/.rig/projects/` directories. Use `--root PROJECT` for another location. The index is read-only, reports coverage and ambiguity, and never scans provider transcripts. |
-| `bin/rig session archive` | Preview stale v1 records by exact anchor, confirm a content-bound token to archive, or preview and confirm byte-exact restore. `session index --stale` reports evidence. Active records require explicit acknowledgement; archives stay in the current project's Rig memory. |
+| `/rig-sessions` | List, search, archive, restore, and check this project's Rig session records. Read-only by default (`--search`, `--stale`, `--doctor`); `--archive`, `--restore`, `--legacy`, and `--repair` preview first and write only on a confirmed content-bound token. Index queries pass `--project current` so another project's bad records cannot make them exit non-zero; `--all` opts into the machine-wide index. Distinct from `/rig-session-name`, which names the *current* session. |
 
 ### Provider-native aids for concurrent conversations
 
@@ -89,6 +89,45 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 
 ---
 
+## CLI commands (run directly)
+
+`bin/rig` is the project-local dispatcher. These verbs are typed directly, not through
+a slash command; `"$REPO/bin/rig" <verb> --json` is the scriptable form. Resolve
+`REPO=$(git rev-parse --show-toplevel)` first and never call a global `rig`.
+
+| Command | What it does |
+|---|---|
+| `rig doctor` | Diagnose the installation. Read-only; `/rig-status --health` renders the full report. |
+| `rig doctor fix` | Preview or apply one allowlisted repair: `--check worktree_bootstrap\|codex_skill_parity`, then `--confirm`. |
+| `rig connector preflight` | Check declared connector dependencies before a workflow needs them. Wrapped by `/rig-connector-preflight`. |
+| `rig worktree bootstrap` | Restore missing stealth artifacts in a linked worktree. `/rig-upgrade` runs it when needed. |
+| `rig session list` | Redacted public summaries of this project's session records. Wrapped by `/rig-sessions`. |
+| `rig session index` | Search records across configured project roots and external project directories; reports coverage and ambiguity and never scans transcripts. `--search TEXT`, `--stale`, `--older-than DAYS` (needs `--stale`), `--project current\|PROJECT` (scopes both rows and exit status), `--root PROJECT`, `--provider`, `--state`, `--sort`. Machine-wide it exits 2 when any scanned scope has bad records, even though the query completed; `--project current` confines that status to this project. Wrapped by `/rig-sessions --search`, `--stale`, and `--all`. |
+| `rig session archive` | Preview stale anchors by `--anchor`, apply by repeating the preview plus `--confirm TOKEN` (the token is bound to `--older-than` and `--acknowledge-active`), or `--list` an archive, `--restore ARCHIVE_ID` (preview, then `--confirm TOKEN`), or `--recover ARCHIVE_ID`. Wrapped by `/rig-sessions --archive` and `--restore`. |
+| `rig session doctor` | Session-record integrity and privacy check. Wrapped by `/rig-sessions --doctor`. |
+| `rig session legacy` | Preview, quarantine, or restore one historical flat record. Requires `--file NAME`; `--confirm TOKEN` quarantines and `--restore TOKEN` restores the preview the CLI printed. Wrapped by `/rig-sessions --legacy`. |
+| `rig session repair` | Preview or confirm an explicit orphan repair. Requires `--anchor`, `--agent claude\|codex`, and `--native-session-id`; applying also requires `--confirm TOKEN --reason REASON`. Wrapped by `/rig-sessions --repair`. |
+| `rig sprint` | `audit\|plan\|status` over a durable sprint. Wrapped by `/rig-sprint`. |
+| `rig task inventory` | Classify installed, omitted, or uncertain task lifecycle from the install manifest. |
+| `rig pr review-metadata` | Read-only final merge-boundary review of a PR's title, body, labels, and closing links. `/rig-ship` runs it; no command wraps it. |
+| `rig memory validate` | Validate Rig memory files. |
+| `rig memory repair-markers` | Reposition unambiguous Rig memory markers. |
+| `rig version` | Print the installed Rig version. |
+
+### Internal and hook verbs
+
+These are called by hooks, other commands, and generators, or are provider plumbing.
+They are not part of the human-facing surface: `rig session resolve`, `rig session
+current`, `rig session bind`, `rig session retrofit`, `rig session obligation`,
+`rig session decision`, `rig session-name set`, `rig memory append-gap`, `rig memory
+append-progress`, `rig memory write-snapshot`, `rig memory restore-snapshot`,
+`rig memory workflow-lock`, `rig upgrade rollback`, `rig codex`, `rig claude`.
+
+The one judgement call: `memory validate` and `memory repair-markers` are listed above
+because they are safe to run by hand during recovery, even though no command wraps them.
+
+---
+
 ## Installer opt-in flags
 
 Some features are not installed by default. Pass these flags to `install.sh` (or `/rig-upgrade`) to enable them:
@@ -120,7 +159,10 @@ For Claude Code, the project wiring and bundled Claude Code commands provide fou
 
 ## Notes
 
-- This table is maintained manually; update it when a new command is added or flags change
+- These tables are maintained manually; update them when a command is added or flags change
+- Slash-command tables list only `/rig-*` entries; `bin/rig` verbs belong in the CLI
+  section above, and internal or hook-only verbs are named there rather than presented
+  as invocations
 - For a complete provider-aware skill inventory (which Rig skills are installed, with scope and per-provider availability), run `/rig-skills` (Codex `$rig-skills`)
 - For full command details, read the relevant `.claude/commands/[name].md` file
 - For Rig storage, identity, and manifest terms, see the [glossary](https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md)

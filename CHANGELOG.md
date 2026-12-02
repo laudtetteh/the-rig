@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Added `/rig-sessions` (generated Codex `$rig-sessions` and OpenCode `rig-sessions`), a thin provider-neutral adapter over the existing `bin/rig session` verbs: `list` by default, `--search`/`--stale` for the cross-project index, `--archive`/`--restore` with preview and a content-bound confirmation token, and `--doctor`/`--repair`/`--legacy` for integrity and quarantine. Index queries pass `--project current` so another project's bad records cannot make the default exit 2; `--all` opts into the machine-wide index, and an index exit 2 is rendered as a completed query naming the error-carrying scopes rather than as a crash or a retry. The adapter renders the CLI's `--json` output, surfaces `ok: false`, coverage, and ambiguity, and never reimplements discovery. `/rig-help` now keeps CLI rows out of its slash-command tables and documents every user-facing `bin/rig` verb in a separate section, and a new test fails any command file that documents a `bin/rig` subcommand the CLI usage does not advertise (#802).
+
 ## [1.32.1] — 2026-12-01
 
 ### Fixed
