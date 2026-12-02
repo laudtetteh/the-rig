@@ -42,10 +42,14 @@ if [[ -f "$CLAUDE_MD" ]]; then
     CONVENTIONS=$(python3 -c "
 import re, sys
 try:
-    text = open(sys.argv[1]).read()
+    # Decode the file as UTF-8 explicitly. The default text mode uses the
+    # process locale, so under LC_ALL=C with PYTHONUTF8=0 this raised and the
+    # conventions block vanished (#839).
+    text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
     m = re.search(r'## Key conventions\n(.*?)(?=\n## |\Z)', text, re.DOTALL)
     if m:
-        print(m.group(1).strip())
+        # Bytes out as well: the section may contain non-ASCII (#839).
+        sys.stdout.buffer.write(m.group(1).strip().encode('utf-8'))
 except Exception:
     pass
 " "$CLAUDE_MD" 2>/dev/null || true)
@@ -59,10 +63,12 @@ if [[ -f "$CLAUDE_MD" ]] && command -v python3 >/dev/null 2>&1; then
   OFF_LIMITS=$(python3 -c "
 import re, sys
 try:
-    text = open(sys.argv[1]).read()
+    # Same explicit UTF-8 decode as the conventions block above (#839).
+    text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
     m = re.search(r'## Off-limits.*?\n(.*?)(?=\n## |\Z)', text, re.DOTALL)
     if m:
-        print(m.group(1).strip())
+        # Same byte-safe output as the conventions block above (#839).
+        sys.stdout.buffer.write(m.group(1).strip().encode('utf-8'))
 except Exception:
     pass
 " "$CLAUDE_MD" 2>/dev/null || true)
@@ -95,14 +101,19 @@ fi
 if command -v python3 >/dev/null 2>&1; then
   printf '%s' "$CONTEXT" | python3 -c "
 import json, sys
-ctx = sys.stdin.read()
+# Bytes in, UTF-8 decoded explicitly: reading stdin as text uses the process
+# locale, so under LC_ALL=C with PYTHONUTF8=0 every multibyte character became
+# a surrogate here (#839).
+ctx = sys.stdin.buffer.read().decode('utf-8', 'replace')
 out = {
     'hookSpecificOutput': {
         'hookEventName': 'SubagentStart',
         'additionalContext': ctx
     }
 }
-print(json.dumps(out))
+# Bytes out as well: json.dumps escapes non-ASCII, but stdout must never
+# depend on the caller's locale.
+sys.stdout.buffer.write((json.dumps(out) + '\n').encode('utf-8'))
 " 2>/dev/null || true
 fi
 

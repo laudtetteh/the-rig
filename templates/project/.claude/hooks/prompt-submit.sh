@@ -161,11 +161,14 @@ rig_branch_change_warning() {
   fields=$(printf '%s' "$1" | python3 -c '
 import json, sys
 try:
-    d = json.load(sys.stdin)
+    # Bytes in, UTF-8 decoded explicitly: the resolver JSON carries branch
+    # and anchor values, and a text read would use the process locale (#839).
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     anchor, branch = d.get("anchor"), d.get("branch")
     if (d.get("confidence") == "exact" and isinstance(anchor, str) and isinstance(branch, str)
             and anchor and branch and not any(c in anchor + branch for c in "\t\n\r")):
-        print(anchor + "\t" + branch)
+        # Bytes out: a branch name may be non-ASCII (#839).
+        sys.stdout.buffer.write((anchor + "\t" + branch + "\n").encode("utf-8"))
 except (ValueError, TypeError, AttributeError):
     pass
 ' 2>/dev/null) || return 0
@@ -208,11 +211,12 @@ if [[ "$PROMPT_AGENT" == codex || "$PROMPT_AGENT" == claude ]]; then
   PROMPT_NATIVE_ID=$(printf '%s' "$PROMPT_PAYLOAD" | python3 -c '
 import json,sys
 try:
-    event=json.load(sys.stdin)
+    # The prompt payload is arbitrary user text (#839).
+    event=json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     if event.get("hook_event_name",event.get("hookEventName"))!="UserPromptSubmit": raise ValueError()
     value=event.get("session_id")
     if not isinstance(value,str) or not value: raise ValueError()
-    print(value)
+    sys.stdout.buffer.write((value + "\n").encode("utf-8"))
 except (ValueError,TypeError,AttributeError):
     pass
 ' 2>/dev/null || true)
@@ -220,7 +224,7 @@ except (ValueError,TypeError,AttributeError):
     RESOLVE_STATUS=0
     RESOLVED=$("$REPO/bin/rig" session resolve --agent "$PROMPT_AGENT" --native-session-id "$PROMPT_NATIVE_ID" --json) || RESOLVE_STATUS=$?
     if [[ "$RESOLVE_STATUS" -ne 0 ]]; then
-      RESOLVE_REASON=$(printf '%s' "$RESOLVED" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("reason") or "resolver_failed")' 2>/dev/null || printf resolver_failed)
+      RESOLVE_REASON=$(printf '%s' "$RESOLVED" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")).get("reason") or "resolver_failed")' 2>/dev/null || printf resolver_failed)
       if [[ "$RESOLVE_REASON" == not_found || "$RESOLVE_REASON" == ended_record ]]; then
         BIND_ARGS=(session bind --agent "$PROMPT_AGENT" --native-session-id "$PROMPT_NATIVE_ID" --source prompt_resume --json)
         [[ "$RESOLVE_REASON" == ended_record ]] && BIND_ARGS+=(--allow-continuation)
@@ -252,8 +256,8 @@ NUDGE_PENDING=false
 PROMPT_SESSION_FILE=""
 PROMPT_SESSION_ANCHOR=""
 if [[ -n "$PROMPT_SESSION_JSON" ]]; then
-  PROMPT_SESSION_FILE=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("session_file") or "") if d.get("confidence")=="exact" else "")' 2>/dev/null || true)
-  PROMPT_SESSION_ANCHOR=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")' 2>/dev/null || true)
+  PROMPT_SESSION_FILE=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; d=json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")); print((d.get("session_file") or "") if d.get("confidence")=="exact" else "")' 2>/dev/null || true)
+  PROMPT_SESSION_ANCHOR=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")).get("anchor") or "")' 2>/dev/null || true)
 fi
 HANDOFF_PENDING=false
 if [[ -n "$PROMPT_SESSION_FILE" && -n "$PROMPT_SESSION_ANCHOR" ]] && \
@@ -290,7 +294,9 @@ import sys
 # time in created_at; other sessions' records are never consulted.
 threshold = int(os.environ.get("HANDOFF_SECONDS", "7200"))
 try:
-    with open(sys.argv[1]) as fh:
+    # The session record may carry non-ASCII names or branches; decode UTF-8
+    # explicitly so the process locale cannot hide it (#839).
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
         doc = json.load(fh)
     if (doc.get("lifecycle") or {}).get("state") != "active":
         raise SystemExit(0)
@@ -317,7 +323,7 @@ if [[ "$NUDGE_PENDING" == true ]] && command -v python3 >/dev/null 2>&1; then
     allowed_count=$(python3 -c "
 import json, sys
 try:
-    d = json.load(open(sys.argv[1]))
+    d = json.load(open(sys.argv[1], encoding='utf-8', errors='replace'))
     print(len(d.get('permissions', {}).get('allow', [])))
 except Exception:
     print(99)
@@ -337,8 +343,12 @@ fi
 if command -v python3 >/dev/null 2>&1; then
   printf '%s' "$WARNINGS" | python3 -c "
 import json, sys
-warnings = sys.stdin.read()
-print(json.dumps({'additionalContext': warnings}))
+# Bytes in, UTF-8 decoded explicitly: the warning text contains non-ASCII
+# (warning signs, em dashes), and a text read would use the process locale
+# (#839). Keep this snippet ASCII: -c source is decoded with the filesystem
+# encoding, which is ASCII under LC_ALL=C with PYTHONUTF8=0.
+warnings = sys.stdin.buffer.read().decode('utf-8', 'replace')
+sys.stdout.buffer.write((json.dumps({'additionalContext': warnings}) + '\n').encode('utf-8'))
 " 2>/dev/null || true
 fi
 
