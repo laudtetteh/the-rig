@@ -421,10 +421,15 @@ the warning. A deliberate truncation is better than Claude Code's silent
 2,000-character preview. Below the 8,000-character threshold the hook stays
 silent.
 
+The guarantee covers every source the hook injects: startup and resume
+snapshots, the compact fallback, and compact checkpoints. A checkpoint keeps its
+leading metadata header and is truncated only in the body, with a short note
+naming the cap and pointing at `/rig-wrap`.
+
 Sizes are counted in characters (Unicode code points), not bytes — accented and
 emoji content makes the two diverge. The hook counts through Python with an
 explicit UTF-8 decode, so it is independent of the shell's locale, and the
-doctor uses the same definition.
+doctor reads with an explicit UTF-8 encoding and uses the same definition.
 
 `bin/rig doctor` reports the same thresholds as `context_snapshot_size`:
 `pass` under 8,000 characters, `advisory` at or above 8,000, and `fail` above
@@ -827,7 +832,7 @@ runs these current postflight checks:
 | `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install. Reported only where `installer/audit-stealth.py` is present (The Rig's own source checkout) | The project isn't a stealth/external install |
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
-| `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the 8,000-character warn threshold; advisory between 8,000 and 10,000, and a failure above Claude Code's 10,000-character `additionalContext` cap, with the exact size and a fix hint | No snapshot exists, or the checkout is not a project install |
+| `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the 8,000-character warn threshold; advisory between 8,000 and 10,000, and a failure above Claude Code's 10,000-character `additionalContext` cap, with the exact size and a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
 | `idempotence` | Not verified live by `doctor` itself (a read-only command has no safe way to mutate and roll back a real project tree). Reported only in The Rig's own source checkout, as a pointer to `bats tests/test_install_idempotence.bats` | Always, where reported; it is a pointer to the real check, not a live result |
 | `upgrade_pattern_blanked_file` | `CLAUDE.md`/`PROJECT_BRIEF.md` didn't revert to raw, unsubstituted template content (i.e. reintroduce the `[Project Name]` placeholder) since the last pre-flight snapshot — the signature of lessons-learned #14 | No pre-flight snapshot exists yet (issue #472 hasn't taken one — e.g. no upgrade-family run has happened on this project since the check shipped) |
 | `upgrade_pattern_symlink_replaced` | No path that was a symlink in the last pre-flight snapshot now exists as a regular file — the signature of a symlink-refusal guard being bypassed (lessons-learned #15) | No pre-flight snapshot exists yet |

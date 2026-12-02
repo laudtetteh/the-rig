@@ -262,6 +262,43 @@ build_context() {
   printf '%s' "$full"
 }
 
+# Keep the checkpoint's leading header (through its "---" divider) intact and
+# truncate only the body to $2 characters.
+keep_checkpoint_header() {
+  local text="$1" budget="$2"
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$text" | BUDGET="$budget" python3 -c 'import os, sys
+budget = int(os.environ["BUDGET"])
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
+marker = "\n---\n"
+index = text.find(marker)
+header = text[:index + len(marker)] if index >= 0 else ""
+if len(header) >= budget:
+    sys.stdout.write(header[:budget])
+else:
+    sys.stdout.write(header + text[len(header):len(header) + (budget - len(header))])' && return 0
+  fi
+  printf '%s' "$text" | cut -c1-"$budget"
+}
+
+# Same cap guarantee for compact checkpoints: keep the metadata header, cut the
+# body, and spend the leftover on a short truncation note.
+CHECKPOINT_TRUNCATION_NOTE="Checkpoint truncated to fit Claude Code's 10000-character injection cap. Run /rig-wrap to refresh it."
+fit_checkpoint() {
+  local context="$1" warnings="$2" note="$3" full excess keep kept
+  full=$(assemble_context "$context" "$warnings" "" "")
+  excess=$(( $(snapshot_char_count "$full") + $(snapshot_char_count "$note") + 2 - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
+  if [[ "$excess" -le 0 ]]; then
+    printf '%s' "$full"
+    return 0
+  fi
+  keep=$(( $(snapshot_char_count "$context") - excess ))
+  [[ "$keep" -lt 0 ]] && keep=0
+  kept=$(keep_checkpoint_header "$context" "$keep"; printf x)
+  kept=${kept%x}
+  assemble_context "${kept}"$'\n\n'"${note}" "$warnings" "" ""
+}
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 flag_warnings() {
@@ -466,8 +503,11 @@ print(json.dumps({
       fi
       fi
     fi
+    CONTEXT_IS_CHECKPOINT=0
     if [[ -n "$COMPACT_CHECKPOINT" ]] && [[ -f "$COMPACT_CHECKPOINT" ]]; then
-      CONTEXT=$(cat "$COMPACT_CHECKPOINT")
+      CONTEXT=$(cat "$COMPACT_CHECKPOINT"; printf x)
+      CONTEXT=${CONTEXT%x}
+      CONTEXT_IS_CHECKPOINT=1
     elif [[ -f "$SNAPSHOT" ]]; then
       CONTEXT=$(cat "$SNAPSHOT"; printf x)
       CONTEXT=${CONTEXT%x}
@@ -476,7 +516,11 @@ print(json.dumps({
       exit 0
     fi
     WARNINGS=$(flag_warnings)
-    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "" "$SNAPSHOT_WARNING")
+    if [[ "$CONTEXT_IS_CHECKPOINT" == 1 ]]; then
+      FULL_CTX=$(fit_checkpoint "$CONTEXT" "$WARNINGS" "$CHECKPOINT_TRUNCATION_NOTE")
+    else
+      FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "" "$SNAPSHOT_WARNING")
+    fi
     emit_context "$FULL_CTX"
     ;;
 

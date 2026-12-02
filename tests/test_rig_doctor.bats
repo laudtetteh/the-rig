@@ -24,6 +24,10 @@ setup() {
   unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID
 }
 
+teardown() {
+  chmod -R u+rwX "$BATS_TEST_TMPDIR" 2>/dev/null || true
+}
+
 json_assert() {
   JSON_OUTPUT="$output" python3 -c "$1"
 }
@@ -1091,7 +1095,7 @@ assert d["ok"] is False'
 @test "doctor: context_snapshot_size passes under the 8,000-character threshold" {
   write_snapshot_chars 7999
   run "$CASE_DIR/bin/rig" doctor --json
-  DOCTOR_JSON="$output" doctor_snapshot_assert pass '7999 characters (80% of the 10000-character injection cap)'
+  DOCTOR_JSON="$output" doctor_snapshot_assert pass '7999 characters (79% of the 10000-character injection cap)'
 }
 
 @test "doctor: context_snapshot_size is advisory between the threshold and the cap" {
@@ -1111,11 +1115,32 @@ assert d["ok"] is False'
   write_snapshot_chars 10001
   run "$CASE_DIR/bin/rig" doctor --json
   doctor_json="$output"
-  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail '10001 characters (101% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail '10001 characters (100% of the 10000-character injection cap)'
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail '2,000-character preview instead of the snapshot'
   [ "$status" -eq 0 ]
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail 'above the cap'
   [ "$status" -eq 0 ]
+  [ -n "$output" ]
+  case "$output" in
+    *CONTEXT_SNAPSHOT.md*) ;;
+    *) printf 'fix hint missing the snapshot path: %s\n' "$output" >&2; return 1 ;;
+  esac
+}
+
+@test "doctor: an unreadable context snapshot fails instead of passing at zero" {
+  write_snapshot_chars 12000
+  chmod 000 "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
+  run "$CASE_DIR/bin/rig" doctor --json
+  chmod 644 "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
+  DOCTOR_JSON="$output" python3 -c '
+import json, os
+check = next(x for x in json.loads(os.environ["DOCTOR_JSON"])["checks"] if x["name"] == "context_snapshot_size")
+assert check["state"] != "pass", check
+assert check["state"] == "fail", check
+assert "could not read" in check["detail"], check
+assert "0 characters" not in check["detail"], check
+assert check.get("fix"), check
+'
 }
 
 @test "doctor: context_snapshot_size is skipped when no snapshot exists" {

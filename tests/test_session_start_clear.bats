@@ -47,6 +47,11 @@ install_doctor() {
   chmod +x "$REPO/bin/rig"
 }
 
+run_compact() {
+  (cd "$REPO" && LC_ALL=C RIG_SESSION_PID="$$" RIG_AGENT="$1" bash .claude/hooks/session-start.sh \
+    > "$OUTPUT" 2>/dev/null <<<'{"source":"compact"}')
+}
+
 @test "clear: Claude is told to run /rig-status, not the built-in /status" {
   run_clear claude
   context | grep -Fq 'Session cleared — run /rig-status for current state.'
@@ -107,6 +112,48 @@ assert "CONTEXT SNAPSHOT NEAR CAP: 9900 chars" in ctx
 ctx.encode("utf-8").decode("utf-8")  # strict: no split character
 assert ctx.count("é") > 3000, ctx.count("é")
 PY
+}
+
+@test "compact: an oversized checkpoint is truncated to the cap with its header intact" {
+  checkpoint="$RIG_DIR/memory/.compact-checkpoint-$$.md"
+  {
+    printf 'Advisory: historical handoff context.\n\n## Compact checkpoint — test\n\n'
+    printf '**Branch:** main\n**Session anchor:** none\n\n---\n\n'
+    python3 -c 'import sys; sys.stdout.write("x" * 12000)'
+  } > "$checkpoint"
+  run_compact claude
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+ctx = json.load(open(os.environ["PAYLOAD"]))["hookSpecificOutput"]["additionalContext"]
+assert len(ctx) == 10000, len(ctx)
+assert "## Compact checkpoint" in ctx
+assert "**Session anchor:** none" in ctx
+assert "Checkpoint truncated to fit Claude Code's 10000-character injection cap" in ctx
+assert 8000 < ctx.count("x") < 12000, ctx.count("x")
+PY
+}
+
+@test "hook and doctor count UTF-8 characters without locale UTF-8 mode" {
+  install_doctor
+  # 4,000 characters but 8,000 bytes. A locale-decoded read would count 8,000
+  # and falsely cross the warn threshold.
+  python3 -c 'import sys; sys.stdout.write("é" * 4000)' \
+    > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run_startup claude
+  if context | grep -Fq 'CONTEXT SNAPSHOT NEAR CAP'; then
+    echo "hook counted bytes instead of characters" >&2
+    return 1
+  fi
+  run env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 "$REPO/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 -c '
+import json, os
+check = next(x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"] if x["name"] == "context_snapshot_size")
+assert check["state"] == "pass", check
+assert "4000 characters" in check["detail"], check
+' || {
+    printf '%s\n' "$output" >&2
+    return 1
+  }
 }
 
 @test "hook and doctor count characters, not bytes, for a non-ASCII snapshot" {
