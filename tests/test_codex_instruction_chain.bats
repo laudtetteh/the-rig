@@ -12,6 +12,14 @@
 # records trust_level = "trusted" for that project, and an explicit
 # project_root_markers = [] makes the working directory the root. Both are
 # covered here because either one changes what the check should measure.
+#
+# Codex layers .codex/config.toml from the project root down to the working
+# directory. Each layer is gated by its own directory's trust entry first, then
+# the project root's, then the git checkout root's (the main checkout for a
+# linked worktree). A trusted ancestor therefore enables a nested layer that has
+# no trust entry of its own, an explicit "untrusted" nested entry disables only
+# that layer, and an explicit "untrusted" cwd or checkout root makes Codex skip
+# project instructions entirely (#827).
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -503,4 +511,233 @@ SH
     --project-agent codex --target "$PROJECT" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -Fq "Could not evaluate the Codex instruction chain: evaluator exploded"
+}
+
+# Canonical spelling of a directory, matching the paths the check prints.
+canon_dir() {
+  ( cd "$1" && pwd -P )
+}
+
+# Record an explicit trust decision for an arbitrary directory.
+record_trust() {
+  local dir decision
+  dir="$(canon_dir "$1")"
+  decision="$2"
+  cat >> "$CODEX_DIR/config.toml" <<EOF
+
+[projects."$dir"]
+trust_level = "$decision"
+EOF
+}
+
+# Project instructions Codex actually injects for a directory, or NO_INSTRUCTIONS.
+codex_project_instructions() {
+  local dir="$1" bin="$2"
+  local out="$BATS_TEST_TMPDIR/prompt-input.json"
+  ( cd "$dir" && CODEX_HOME="$CODEX_DIR" "$bin" debug prompt-input "hi" ) \
+    > "$out" 2>"$BATS_TEST_TMPDIR/codex.err"
+  python3 - "$out" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1]))
+text = ""
+for item in items:
+    content = item.get("content")
+    body = content if isinstance(content, str) else " ".join(
+        part.get("text", "") for part in content or [] if isinstance(part, dict))
+    if "instructions for" in body and item.get("role") == "user":
+        text = body
+if not text:
+    print("NO_INSTRUCTIONS")
+else:
+    print(text.split("<INSTRUCTIONS>", 1)[1].split("</INSTRUCTIONS>", 1)[0].strip("\n"))
+PY
+}
+
+@test "a nested .codex/config.toml applies when only the project root is trusted" {
+  local nested
+  nested="$(canon_dir "$PROJECT")/sub"
+  mkdir -p "$nested/.codex"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'SUBDOC123456' > "$nested/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$nested/.codex/config.toml"
+  set_limit 1000
+  trust_project
+
+  run_doctor "$nested"
+  [ "$(chain_field state)" = "fail" ]
+  chain_field detail | grep -Fq "limit from $nested/.codex/config.toml"
+  chain_field detail | grep -Fq "first truncation hits AGENTS.md (keeps 10 bytes)"
+  chain_field detail | grep -Fq "Codex loads project config $nested/.codex/config.toml"
+  chain_field detail | grep -Fq "$(canon_dir "$PROJECT") is trusted in"
+  chain_field fix | grep -Fq "$nested/.codex/config.toml"
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" \
+    --chain-report "$nested"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "fail" ]
+  printf '%s' "$output" | grep -Fq "limit from $nested/.codex/config.toml"
+
+  run env _RIG_TEST_NO_TOMLLIB=1 CODEX_HOME="$CODEX_DIR" \
+    python3 "$REPO_ROOT/installer/merge-codex-config.py" --chain-report "$nested"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "fail" ]
+}
+
+@test "an explicit untrusted nested layer is disabled while the chain still loads" {
+  local mid
+  mid="$(canon_dir "$PROJECT")/mid"
+  mkdir -p "$mid/deep/.codex" "$mid/.codex"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'MIDDOC_12345' > "$mid/AGENTS.md"
+  printf 'DEEPDOC_1234' > "$mid/deep/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$mid/.codex/config.toml"
+  set_limit 1000
+  trust_project
+  record_trust "$mid" untrusted
+
+  run_doctor "$mid/deep"
+  [ "$(chain_field state)" = "pass" ]
+  chain_field detail | grep -Fq "3 file(s), 36 bytes"
+  chain_field detail | grep -Fq "nothing is truncated"
+  chain_field detail | grep -Fq "Codex does not load project config $mid/.codex/config.toml"
+  chain_field detail | grep -Fq "trust_level=untrusted"
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" \
+    --chain-report "$mid/deep"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "pass" ]
+  printf '%s' "$output" | grep -Fq "3 file(s), 36 bytes"
+  printf '%s' "$output" | grep -Fq "trust_level=untrusted"
+}
+
+@test "a project without a nested config is not over-reported" {
+  mkdir -p "$PROJECT/sub"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'SUBDOC123456' > "$PROJECT/sub/AGENTS.md"
+  set_limit 1000
+  trust_project
+
+  run_doctor "$PROJECT/sub"
+  [ "$(chain_field state)" = "pass" ]
+  chain_field detail | grep -Fq "project chain 2 file(s), 24 bytes"
+  if chain_field detail | grep -Fq "sub/.codex"; then
+    printf 'over-reported a nested config: %s\n' "$(chain_field detail)"
+    return 1
+  fi
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" \
+    --chain-report "$PROJECT/sub"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "pass" ]
+  printf '%s' "$output" | grep -Fq "2 file(s), 24 bytes"
+
+  # An empty nested .codex directory is an empty layer, not a phantom setting.
+  mkdir -p "$PROJECT/sub/.codex"
+  run_doctor "$PROJECT/sub"
+  [ "$(chain_field state)" = "pass" ]
+  chain_field detail | grep -Fq "project chain 2 file(s), 24 bytes"
+}
+
+@test "an explicit untrusted working directory makes Codex skip project instructions" {
+  local sub
+  sub="$(canon_dir "$PROJECT")/sub"
+  mkdir -p "$sub/.codex"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'SUBDOC123456' > "$sub/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$sub/.codex/config.toml"
+  set_limit 1000
+  trust_project
+  record_trust "$sub" untrusted
+
+  run_doctor "$sub"
+  [ "$(chain_field state)" = "skipped" ]
+  chain_field detail | grep -Fq "does not load project instructions"
+  chain_field detail | grep -Fq "marked untrusted"
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" \
+    --chain-report "$sub"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "skipped" ]
+  printf '%s' "$output" | grep -Fq "marked untrusted"
+}
+
+@test "a linked worktree inherits trust granted to its main checkout" {
+  local main wt
+  main="$BATS_TEST_TMPDIR/main"
+  wt="$BATS_TEST_TMPDIR/wt"
+  mkdir -p "$main"
+  git -C "$main" init -q
+  git -C "$main" config user.email test@example.com
+  git -C "$main" config user.name test
+  printf 'seed' > "$main/seed"
+  git -C "$main" add seed
+  git -C "$main" commit -qm init
+  git -C "$main" worktree add -q "$wt" -b worktree-branch
+
+  mkdir -p "$wt/sub/.codex"
+  printf 'ROOT_ROOT123' > "$wt/AGENTS.md"
+  printf 'SUBDOC123456' > "$wt/sub/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$wt/sub/.codex/config.toml"
+  printf 'project_doc_max_bytes = 1000\n' > "$CODEX_DIR/config.toml"
+  record_trust "$main" trusted
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" \
+    --chain-report "$wt/sub"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "fail" ]
+  printf '%s' "$output" | grep -Fq "$(canon_dir "$wt")/sub/.codex/config.toml"
+  printf '%s' "$output" | grep -Fq "$(canon_dir "$main") is trusted in"
+}
+
+@test "the nested truncation matches what Codex loads" {
+  local nested bin instructions
+  CODEX_BIN="$(real_codex)" || skip "no real codex CLI on PATH"
+  bin="$CODEX_BIN"
+  nested="$(canon_dir "$PROJECT")/sub"
+  mkdir -p "$nested/.codex"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'SUBDOC123456' > "$nested/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$nested/.codex/config.toml"
+  set_limit 1000
+  trust_project
+
+  instructions="$(codex_project_instructions "$nested" "$bin")"
+  [ "$instructions" = "ROOT_ROOT1" ]
+}
+
+@test "an explicitly untrusted nested layer matches what Codex loads" {
+  local mid bin instructions
+  CODEX_BIN="$(real_codex)" || skip "no real codex CLI on PATH"
+  bin="$CODEX_BIN"
+  mid="$(canon_dir "$PROJECT")/mid"
+  mkdir -p "$mid/deep" "$mid/.codex"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'MIDDOC_12345' > "$mid/AGENTS.md"
+  printf 'DEEPDOC_1234' > "$mid/deep/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$mid/.codex/config.toml"
+  set_limit 1000
+  trust_project
+  record_trust "$mid" untrusted
+
+  instructions="$(codex_project_instructions "$mid/deep" "$bin")"
+  printf '%s' "$instructions" | grep -Fq "ROOT_ROOT123"
+  printf '%s' "$instructions" | grep -Fq "MIDDOC_12345"
+  printf '%s' "$instructions" | grep -Fq "DEEPDOC_1234"
+}
+
+@test "an explicitly untrusted working directory skips instructions in Codex" {
+  local sub bin instructions
+  CODEX_BIN="$(real_codex)" || skip "no real codex CLI on PATH"
+  bin="$CODEX_BIN"
+  sub="$(canon_dir "$PROJECT")/sub"
+  mkdir -p "$sub/.codex"
+  printf 'ROOT_ROOT123' > "$PROJECT/AGENTS.md"
+  printf 'SUBDOC123456' > "$sub/AGENTS.md"
+  printf 'project_doc_max_bytes = 10\n' > "$sub/.codex/config.toml"
+  set_limit 1000
+  trust_project
+  record_trust "$sub" untrusted
+
+  instructions="$(codex_project_instructions "$sub" "$bin")"
+  [ "$instructions" = "NO_INSTRUCTIONS" ]
 }
