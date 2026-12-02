@@ -19,10 +19,10 @@ teardown() {
 @test "template source has no untracked or ignored build artifacts" {
   run git -C "$REPO_ROOT" ls-files --others --exclude-standard templates
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ -z "$output" ] || { echo "untracked files under templates: $output"; false; }
   run git -C "$REPO_ROOT" ls-files --others --ignored --exclude-standard templates
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ -z "$output" ] || { echo "ignored files under templates: $output"; false; }
 }
 
 @test "project GitHub templates have canonical source parity" {
