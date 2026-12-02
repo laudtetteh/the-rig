@@ -223,6 +223,12 @@ slash-command name. For Codex-enabled installs, the installer generates the
 corresponding `$name` skill under `.agents/skills/name/` from this canonical
 source. Do not hand-edit generated skills; change the command source or a shared
 `.rig/processes/` contract and regenerate through the installer.
+Generated artifacts also point at their own provider's paths: a canonical
+`.claude/commands/<name>.md` reference becomes
+`.agents/skills/<name>/references/command.md` for Codex or
+`.opencode/commands/<name>.md` for OpenCode. Shared `.rig/processes/` and
+`.rig/rules/` text names commands without an invocation prefix (for example,
+"the `rig-run` command") so each adapter can state its own form.
 Structure follows the existing commands: what it does, usage, steps, notes.
 
 Example — `/review-pr`:

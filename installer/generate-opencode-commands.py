@@ -7,7 +7,7 @@ import argparse
 import re
 from pathlib import Path
 
-from opencode_workflow_contract import guard_body
+from opencode_workflow_contract import guard_body, rewrite_command_paths
 
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -42,6 +42,7 @@ def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str
     # rewriting awk's current-record $0 to ${0} breaks the awk program.
     body = POSITIONAL.sub(lambda match: "${" + match.group(1) + "}", body)
     body = body.replace("[BASE_BRANCH]", base_branch)
+    body = rewrite_command_paths(body)
     if SHELL_BLOCK.search(body) or ARG_TEMPLATE.search(body) or BARE_POSITIONAL.search(body):
         raise ValueError(f"unsafe rendered OpenCode template in {source}")
     return name, (

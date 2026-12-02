@@ -1395,6 +1395,7 @@ FIXED+=("settings.json: removed duplicate hook entries")
 RIG_WRITTEN_PATHS+=(".claude/settings.json")
 ```
 
+<!-- rig:claude-target-only:start -->
 ### 3c — Commands inventory check
 
 Only when Claude is a project target (0f). When it is not, do not inventory
@@ -1418,6 +1419,7 @@ one installed:
 FIXED+=("commands: installed $name")
 RIG_WRITTEN_PATHS+=(".claude/commands/$name")
 ```
+<!-- rig:claude-target-only:end -->
 
 ### 3d — `bin/rig doctor` postflight gates
 
@@ -1820,7 +1822,7 @@ that install.sh already reported in `conflicts[]` or as a customized file;
 leave it alone and follow that guidance instead of overwriting it.
 
 Do not patch generated `.agents/skills/*/references/command.md` files by hand
-without making the matching canonical `.claude/commands/*.md` change first.
+without making the matching canonical command change first.
 
 ### 5a — Commit strategy recommendation
 

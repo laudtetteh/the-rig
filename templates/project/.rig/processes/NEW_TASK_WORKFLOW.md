@@ -41,12 +41,12 @@ Also read `issue-creator:` (default: `user`).
 tracker-specific field; for GitHub projects this is `**GitHub issue**: [ref]`.
 Apply these rules:
 - If the field is empty, `N/A`, `TBD`, or absent: **stop. Do not proceed to Step 1.**
-  Either run `/rig-task` to create a proper intake, or add the ticket reference manually.
+  Either run the `rig-task` command to create a proper intake, or add the ticket reference manually.
 - Run `python3 bin/rig-tracker-config.py validate-ref CLAUDE.md "REF"`
   with the field's reference replacing `REF`. Proceed only on exit 0.
   For a multi-issue field, validate every reference separately.
 
-This check applies whether the task was opened via `/rig-task`, picked from the backlog,
+This check applies whether the task was opened via the `rig-task` command, picked from the backlog,
 or resumed from `$RIG_DIR/tasks/active/`.
 
 The ticket reference belongs in:
@@ -207,7 +207,7 @@ In this order:
    - Compare `## Approach` with what was actually implemented
    - If scope changed, approach deviated, or unexpected files were touched — note it
    - Do NOT rewrite `## Approach` (it's the historical plan); record deviations
-     in the active task's pre-merge checkpoint for `/rig-post-merge` to carry into
+     in the active task's pre-merge checkpoint for the `rig-post-merge` command to carry into
      final `## Done notes` after the PR merges
 
 2. **Update the active task file** with a pre-merge checkpoint. Leave its status
@@ -216,7 +216,7 @@ In this order:
    - Any deviations from the plan and why
    - Actual files touched and follow-ups opened
 
-   After the PR merges, `/rig-post-merge` owns the final `**Status**: done`, the
+   After the PR merges, the `rig-post-merge` command owns the final `**Status**: done`, the
    active-to-done move, and substantive `## Done notes`, including:
      - **What was built:** actual implementation, specific files and behaviours
      - **Deviations from plan:** where scope or approach changed and why
@@ -224,17 +224,17 @@ In this order:
      - **Follow-ups opened:** any new task files or issues created
      - **Updated date:** set `**Updated**` to the merge closeout date
 
-3. Keep the task in `$RIG_DIR/tasks/active/` while `/rig-ship` opens the PR. Do not
-   move it to done before merge; `/rig-post-merge` performs that move once.
+3. Keep the task in `$RIG_DIR/tasks/active/` while the `rig-ship` command opens the PR. Do not
+   move it to done before merge; the `rig-post-merge` command performs that move once.
 
 4. Record an implementation checkpoint in `$RIG_DIR/memory/PROGRESS.md`; the
-   completion entry is recorded by `/rig-post-merge` after merge.
+   completion entry is recorded by the `rig-post-merge` command after merge.
 
 5. Log any new pitfalls or surprises in `$RIG_DIR/memory/ERRORS.md`
 
 6. Log any Rig workflow gaps or friction points in `$RIG_DIR/memory/RIG_GAPS.md`
    *(Was there anything about The Rig itself that slowed you down, was missing, or felt wrong?
-   Log it here. If contributor commands were installed with `--contribute`, see `/rig-gaps` for the submission workflow.)*
+   Log it here. If contributor commands were installed with `--contribute`, see the `rig-gaps` command for the submission workflow.)*
 
 7. **If the task has a `## Batches` section:** verify all batch rows have a commit
    hash filled in before moving to done. Leave any pending rows blank — do not
@@ -245,5 +245,5 @@ In this order:
 9. Follow `SHIP_WORKFLOW.md` to open the PR
 
 > **Staging note:** Keep the active task file uncommitted while the PR is open.
-> `/rig-post-merge` stages the final done path only after the merge, when it is
+> The `rig-post-merge` command stages the final done path only after the merge, when it is
 > stageable in this repository.

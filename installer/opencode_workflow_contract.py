@@ -1,5 +1,7 @@
 """Capability boundary shared by generated OpenCode commands and skills."""
 
+import re
+
 OPEN_CODE_BOUNDARY = """**OpenCode project delivery boundary (V2.4.2).** The Rig installs a
 project-scoped pre-write guard that denies protected-path mutations for `write`
 and `edit` calls and denies `shell` calls whose raw command text references a
@@ -33,3 +35,64 @@ def guard_body(name: str, body: str) -> str:
     """Keep canonical workflow text while making its runtime limits explicit."""
     gate = SESSION_ENTRY_GATE + "\n" if name in SESSION_REQUIRED else ""
     return gate + OPEN_CODE_BOUNDARY + "\n" + body
+
+
+# Canonical command bodies are written against Claude Code's artifact paths.
+# A provider artifact that keeps a `.claude/commands/...` reference sends that
+# provider's agent to a path the install never creates, so rewrite it to the
+# provider's own artifact. Installer-template paths (`templates/project/...`)
+# and the install's Claude global layer (`~/.claude/...`) stay untouched: they
+# name a real tree, not a project artifact this provider replaced.
+#
+# A skill inventory that classifies every provider's manifest entries must keep
+# naming all artifact roots, so its matchers are left as written.
+_COMMAND_REFERENCE = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
+_MULTI_PROVIDER_LINE = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
+_UNREWRITTEN_PREFIXES = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
+_OPENCODE_COMMAND_ROOT = ".opencode/commands/"
+# A block that operates on Claude's own install (inventory, diagnostics, real
+# filesystem paths) names those paths as they are. It is gated on the Claude
+# target and is never an instruction to read a generated OpenCode artifact.
+_CLAUDE_TARGET_START = "rig:claude-target-only:start"
+_CLAUDE_TARGET_END = "rig:claude-target-only:end"
+
+
+def _rewrite_reference(match: re.Match) -> str:
+    """Map one `.claude/commands/` reference onto the OpenCode command."""
+    if match.string[: match.start()].endswith(_UNREWRITTEN_PREFIXES):
+        return match.group(0)
+    rest = match.group("rest")
+    trailing = ""
+    if rest.endswith(".") and not rest.endswith(".md"):
+        trailing, rest = ".", rest[:-1]  # a sentence period, not the path
+    if rest == "*":
+        return _OPENCODE_COMMAND_ROOT + "*"
+    if rest == "*.md":
+        return _OPENCODE_COMMAND_ROOT + "*.md"
+    if rest.endswith(".md"):
+        stem = rest[:-3]
+    elif re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", rest):
+        # A loop variable may or may not carry the `.md` extension; strip it
+        # conditionally so the mapped path is right either way.
+        stem = "${" + rest[1:] + "%.md}"
+    else:
+        stem = rest
+    if not stem:
+        return _OPENCODE_COMMAND_ROOT
+    return _OPENCODE_COMMAND_ROOT + stem + ".md" + trailing
+
+
+def rewrite_command_paths(body: str) -> str:
+    """Point copied canonical text at this install's OpenCode commands."""
+    rendered = []
+    claude_target = False
+    for line in body.split("\n"):
+        if _CLAUDE_TARGET_START in line:
+            claude_target = True
+        if claude_target or _MULTI_PROVIDER_LINE.search(line):
+            rendered.append(line)
+            if _CLAUDE_TARGET_END in line:
+                claude_target = False
+            continue
+        rendered.append(_COMMAND_REFERENCE.sub(_rewrite_reference, line))
+    return "\n".join(rendered)

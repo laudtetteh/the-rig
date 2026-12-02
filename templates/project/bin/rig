@@ -2517,8 +2517,9 @@ elif skills_available:
         if not identical:
             copied_drift.append(name)
 
-    # The generator makes exactly two content changes: [BASE_BRANCH] becomes
-    # the selected branch, and source command /name invocations become $name.
+    # The generator makes exactly three content changes: [BASE_BRANCH] becomes
+    # the selected branch, a `.claude/commands/...` reference becomes the
+    # generated skill path, and source command /name invocations become $name.
     # Its template directory includes optional commands even when not selected
     # for this install. Copied Claude skills are never command invocations.
     # Unknown /name tokens are never an allowed difference.
@@ -2530,15 +2531,57 @@ elif skills_available:
     known_commands = command_names | expected_generated | optional_commands | candidate_commands
     names = "|".join(sorted(map(re.escape, known_commands), key=len, reverse=True))
     invocation = re.compile(rf"(?<![A-Za-z0-9_./-])/({names})(?![A-Za-z0-9_-])")
+    # Must stay byte-identical to installer/generate-codex-skills.py.
+    command_reference = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
+    multi_provider_line = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
+    unwritten_prefixes = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
+    delete_context = re.compile(r"\bdelete\s+`?$", re.IGNORECASE)
+    claude_target_start = "rig:claude-target-only:start"
+    claude_target_end = "rig:claude-target-only:end"
+
+    def rewrite_command_paths(body):
+        def map_reference(match):
+            before = match.string[:match.start()]
+            if before.endswith(unwritten_prefixes):
+                return match.group(0)
+            rest = match.group("rest")
+            trailing = ""
+            if rest.endswith(".") and not rest.endswith(".md"):
+                trailing, rest = ".", rest[:-1]
+            if rest == "*":
+                return ".agents/skills/*"
+            if rest == "*.md":
+                return ".agents/skills/*/references/command.md"
+            if rest.endswith(".md"):
+                stem = rest[:-3]
+                if delete_context.search(before):
+                    return ".agents/skills/" + stem + "/" + trailing
+            elif re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", rest):
+                stem = "${" + rest[1:] + "%.md}"
+            else:
+                stem = rest
+            if not stem:
+                return ".agents/skills/"
+            return ".agents/skills/" + stem + "/references/command.md" + trailing
+        rendered = []
+        claude_target = False
+        for line in body.split("\n"):
+            if claude_target_start in line:
+                claude_target = True
+            if claude_target or multi_provider_line.search(line):
+                rendered.append(line)
+                if claude_target_end in line:
+                    claude_target = False
+                continue
+            rendered.append(command_reference.sub(map_reference, line))
+        return "\n".join(rendered)
     brain_text = read(root / "CLAUDE.md")
     base_matches = re.findall(r"(?m)^base-branch:\s*([^\s#]+)", brain_text)
     base_branch = base_matches[0] if len(base_matches) == 1 else None
 
     def generated_body_matches(source, mirror):
-        allowed = {match.start() for match in invocation.finditer(source)}
-        return len(source) == len(mirror) and all(
-            left == right or (left == "/" and right == "$" and index in allowed)
-            for index, (left, right) in enumerate(zip(source, mirror)))
+        rendered = invocation.sub(r"$\1", rewrite_command_paths(source))
+        return rendered == mirror
 
     reference_drift, wrapper_drift, unverified = [], [], []
     for name in sorted(command_names & skill_names):
@@ -2598,8 +2641,8 @@ elif skills_available:
         # Repair plan for `rig doctor fix --check codex_skill_parity` (#604).
         # Doctor itself stays read-only; the fix command applies this plan.
         # Content must match the installer byte for byte: generated files use
-        # generate-codex-skills.py's text transform with only Rig command
-        # names, and copied skills are raw byte copies.
+        # generate-codex-skills.py's text transform (command paths plus Rig
+        # command names), and copied skills are raw byte copies.
         import base64
         actions, refusals = [], []
         rig_command_names = (generated_baseline | optional_commands) if generated_baseline else set()
@@ -2660,7 +2703,9 @@ elif skills_available:
                                      "reason": "base-branch is not set exactly once in CLAUDE.md; content cannot be generated"})
                     continue
                 source = source.replace("[BASE_BRANCH]", base_branch)
-            generated = rig_invocation.sub(r"$\1", source) if rig_invocation else source
+            generated = rewrite_command_paths(source)
+            if rig_invocation:
+                generated = rig_invocation.sub(r"$\1", generated)
             wrapper_text = ("---\n" + f"name: {name}\n" +
                             f"description: Run The Rig {name} workflow for this repository.\n" +
                             "---\n\n" + f"# {name}\n\n" +

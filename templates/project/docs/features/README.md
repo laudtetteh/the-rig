@@ -22,14 +22,14 @@ operating notes in `<repo>/docs/agent-ops/`.
 ## When to update these
 
 - **After any PR that changes** a documented feature's data model, query logic,
-  render logic, or business rules — run `/rig-refresh-feature-doc <feature>` to
+  render logic, or business rules — run the `rig-refresh-feature-doc` command to
   keep the doc current
 
 ## When to create new docs
 
 - **After researching any non-obvious feature** — if you had to read 5+ files
-  to understand how something works, future sessions will too. Run
-  `/rig-doc-feature <name>` to capture it while the knowledge is fresh.
+  to understand how something works, future sessions will too. Run the
+  `rig-doc-feature` command with the new name to capture it while the knowledge is fresh.
 
 ---
 
@@ -37,4 +37,4 @@ operating notes in `<repo>/docs/agent-ops/`.
 
 | Feature | Doc | Last updated |
 |---|---|---|
-| *(none yet — run `/rig-doc-feature <name>` to create the first one)* | — | — |
+| *(none yet — run the `rig-doc-feature` command to create the first one)* | — | — |

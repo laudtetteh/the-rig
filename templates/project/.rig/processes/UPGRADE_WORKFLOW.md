@@ -25,8 +25,8 @@ surgical edit so personal sections remain intact.
 
 Before starting:
 
-- [ ] Run `/rig-wrap` to snapshot current session state
-- [ ] Check for `$RIG_DIR/memory/.post-merge-pending` — if present, run `/rig-post-merge` first
+- [ ] Run the `rig-wrap` command to snapshot current session state
+- [ ] Check for `$RIG_DIR/memory/.post-merge-pending` — if present, run the `rig-post-merge` command first
 - [ ] Note the current version: `cat "$RIG_DIR/VERSION"`
 - [ ] Confirm no in-flight task work you don't want to checkpoint
 - [ ] Set `RIG_INSTALLER_SRC` to the installer repository root, unless this repository contains `install.sh` and `<repo>/templates/project/`
@@ -538,7 +538,7 @@ Set `RIG_INSTALLER_SRC` to the repository root whose templates you intend to ins
 
 Use `--strategy agent-plan` when a calling agent or script needs a
 machine-readable, read-only preview of what an upgrade would do before
-deciding whether to run it — for example inside `/rig-upgrade`'s survey phase
+deciding whether to run it — for example inside the `rig-upgrade` survey phase
 (see `<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 1c-bis).
 
 Use `--strategy agent-upgrade` when a calling agent or script wants to apply
@@ -888,7 +888,7 @@ classification, exactly like any other customized artifact.
 
 ### Post-upgrade verification: `bin/rig doctor` gates
 
-Post-upgrade verification runs through the installed project's `bin/rig doctor`. `install.sh` and direct `agent-upgrade` runs do not invoke it. `/rig-upgrade` runs `bin/rig doctor --json` after project-layer upgrades and surfaces gate failures. When invoking the installer directly, run `bin/rig doctor --json` afterward to check the installed project.
+Post-upgrade verification runs through the installed project's `bin/rig doctor`. `install.sh` and direct `agent-upgrade` runs do not invoke it. The `rig-upgrade` command runs `bin/rig doctor --json` after project-layer upgrades and surfaces gate failures. When invoking the installer directly, run `bin/rig doctor --json` afterward to check the installed project.
 
 | Gate | Verifies | Reports "skipped" (not "failed") when |
 |---|---|---|
@@ -933,7 +933,7 @@ or restore from `.rig-backup/` and re-run to accept the incoming template)
 or re-run with a strategy that explicitly accepts the incoming version for
 that file (interactive `--strategy upgrade` will prompt per file). Re-running
 `agent-upgrade` unchanged against the same unresolved conflict refuses again
-by design — that is not a bug to retry around. `/rig-upgrade` Phase 2b-agent
-presents each `conflicts[]` entry (`path`/`reason`/`repair_guidance`)
+by design — that is not a bug to retry around. The `rig-upgrade` command's
+Phase 2b-agent presents each `conflicts[]` entry (`path`/`reason`/`repair_guidance`)
 automatically when running in `agent` mode — see
 `<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 2b-agent.

@@ -28,7 +28,7 @@ At session end (or before an anticipated context reset), overwrite this file wit
 
 ```markdown
 **Last updated:** [YYYY-MM-DD HH:MM] — [session description, e.g. "after merging PR #<number>"]
-**Session name:** [set by /rig-session-name, or blank if unnamed]
+**Session name:** [set by the `rig-session-name` command, or blank if unnamed]
 
 ---
 
