@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Read-only session identity resolver invoked by bin/rig.
-import hashlib, json, os, pathlib, subprocess, sys
+import hashlib, json, os, pathlib, re, subprocess, sys
 root = pathlib.Path(os.environ["RIG_ROOT"])
 session_dir = pathlib.Path(os.environ["RIG_DIR"]) / "memory" / "sessions"
 args = sys.argv[1:]
@@ -99,6 +99,19 @@ def load(path, skip_historical_flat=False):
         if skip_historical_flat and historical_flat(data): return SKIP
         return data if valid_v1_shapes(data) else None
     except (OSError, ValueError, TypeError): return None
+if "--classify-file" in args:
+    # `session bind` needs the same flat-vs-malformed distinction this script
+    # already makes. Expose it instead of duplicating the shape test there, so
+    # the two commands cannot drift (#843).
+    target = confined_session_path(option("--classify-file"))
+    if target is None or not target.is_file():
+        print(json.dumps({"ok": False, "reason": "invalid_session_path"})); raise SystemExit(4)
+    try:
+        raw = json.loads(target.read_text())
+    except (OSError, ValueError, TypeError):
+        raw = None
+    kind = "historical_flat" if isinstance(raw, dict) and historical_flat(raw) else "other"
+    print(json.dumps({"ok": True, "kind": kind})); raise SystemExit(0)
 def original_active_path(data):
     recorded = (data.get("runtime") or {}).get("completed_from")
     if recorded:
@@ -129,8 +142,17 @@ def emit(path, data, confidence, reason):
            "warnings": []}
     if reason in ("unsupported_schema", "invalid_native_binding", "ambiguous_native_provider",
                   "invalid_continuation_lineage", "duplicate_native_id", "invalid_lifecycle_transition",
-                  "invalid_session_anchor"):
+                  "invalid_session_anchor", "historical_flat_record"):
         out["no_write"] = True
+    if reason == "historical_flat_record" and path:
+        # Name the record and the one command that repairs it. A bare
+        # `malformed_record` left the operator with no file and no next step
+        # on the session-start path (#843).
+        try: name = path.relative_to(session_dir).as_posix()
+        except ValueError: name = path.name
+        out["session_file"] = name
+        if re.fullmatch(r"(?:done/)?session-[A-Za-z0-9._-]+\.json", name):
+            out["next_step"] = "bin/rig session legacy --file " + name + " --json"
     if reason in ("not_found", "invalid_launcher_file", "ended_record"):
         if agent:
             env_name = native_env_name(agent)
@@ -145,6 +167,10 @@ def emit(path, data, confidence, reason):
             out["recovery"] = f"bin/rig session bind --agent opencode --native-session-id {native_id} --source resume --json"
     if "--json" in sys.argv[1:]:
         print(json.dumps(out))
+    elif reason == "historical_flat_record":
+        print(f"session not resolved: {reason} (confidence: {confidence})", file=sys.stderr)
+        if out.get("next_step"):
+            print(f"historical flat record {out['session_file']}: run `{out['next_step']}` to quarantine it", file=sys.stderr)
     elif path:
         print(path)
     else:
@@ -155,6 +181,7 @@ records = []
 malformed = False
 unsupported = False
 unsafe_path = False
+flat_paths = []
 ended_states = ("complete", "inactive", "ended_no_wrap", "orphaned")
 for base in (session_dir, session_dir / "done"):
     if base.is_dir():
@@ -162,14 +189,20 @@ for base in (session_dir, session_dir / "done"):
             if confined_session_path(str(p)) is None:
                 unsafe_path = True
                 continue
-            d = load(p, graph_check)
+            d = load(p, True)
             if d is SKIP:
                 # Pre-v1 flat records are legacy-owned and carry no lineage;
                 # they are not v1 graph nodes and are not malformed v1.
+                flat_paths.append(p)
                 continue
             if d is None: malformed = True
             elif isinstance(d.get("schema_version"), int) and d["schema_version"] > 1: unsupported = True
             else: records.append((p, d))
+if not graph_check and flat_paths and not (unsafe_path or unsupported or malformed):
+    # Keep refusing to resolve on top of an ambiguous store, but name the one
+    # record and the command that clears it. A genuine malformed v1 record or
+    # an unsafe path still wins above and reports `malformed_record` (#843).
+    emit(flat_paths[0], None, "none", "historical_flat_record"); raise SystemExit(4)
 def lineage_graph(items):
     nodes = [(p, d) for p, d in items if d.get("schema_version") == 1 and isinstance(d.get("anchor"), str) and d.get("anchor")]
     by_anchor = {}

@@ -515,7 +515,10 @@ active leaf. Native IDs stay redacted unless `--verbose` is requested.
 An older flat session record can declare schema v1 while lacking the native,
 project, and lifecycle objects required by current v1 records. `session doctor --json`
 names such a record as `historical_flat_record` and gives a read-only
-next step. Run `bin/rig session legacy --file <reported-file> --json` to preview
+next step. `session bind` and `session resolve` refuse with the same reason and
+name the record and `next_step` instead of a bare `malformed_record`; a genuine
+malformed v1 record still reports `malformed_record` and cannot be quarantined
+through this path. Run `bin/rig session legacy --file <reported-file> --json` to preview
 quarantine and get a confirmation token. `--confirm <token>` backs up the
 original bytes and moves only that record out of the resolver's scan. Its
 result includes a `--restore <token>` command that restores the original only

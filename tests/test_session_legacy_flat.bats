@@ -45,7 +45,13 @@ PY
 
     run bash -c 'cd "$1" && bin/rig session resolve --agent codex --native-session-id current-probe --json' _ "$CASE_PROJECT"
     [ "$status" -eq 4 ]
-    printf '%s' "$output" | jq -e '.reason == "malformed_record"' >/dev/null
+    printf '%s' "$output" | jq -e \
+      '.reason == "historical_flat_record" and .session_file == "session-old-flat.json" and .next_step == "bin/rig session legacy --file session-old-flat.json --json" and .no_write == true' >/dev/null
+
+    run bash -c 'cd "$1" && bin/rig session bind --agent codex --native-session-id fresh-probe --source startup' _ "$CASE_PROJECT"
+    [ "$status" -eq 4 ]
+    printf '%s' "$output" | jq -e \
+      '.reason == "historical_flat_record" and .session_file == "session-old-flat.json" and .next_step == "bin/rig session legacy --file session-old-flat.json --json" and .no_write == true' >/dev/null
 
     run bash -c 'cd "$1" && bin/rig session doctor --json' _ "$CASE_PROJECT"
     [ "$status" -eq 2 ]
@@ -81,6 +87,7 @@ PY
     [ "$(cksum "$current_file")" = "$current_before" ]
     run bash -c 'cd "$1" && bin/rig session resolve --agent codex --native-session-id current-probe --json' _ "$CASE_PROJECT"
     [ "$status" -eq 4 ]
+    printf '%s' "$output" | jq -e '.reason == "historical_flat_record"' >/dev/null
   done
 }
 
@@ -245,4 +252,46 @@ PY
   run bash -c 'cd "$1" && bin/rig session legacy --file done/session-old-flat.json --restore "$2" --json' _ "$CASE_PROJECT" "$token"
   [ "$status" -eq 0 ]
   [ -f "$CASE_RIG/memory/sessions/done/session-old-flat.json" ]
+}
+
+@test "bind names the historical flat record and succeeds after the named quarantine" {
+  make_project repo
+  local before_count token
+  before_count="$(find "$CASE_RIG/memory/sessions" -maxdepth 1 -name 'session-*.json' ! -name 'session-old-flat.json' | wc -l | tr -d ' ')"
+  run bash -c 'cd "$1" && bin/rig session bind --agent codex --native-session-id fresh-probe --source startup' _ "$CASE_PROJECT"
+  [ "$status" -eq 4 ]
+  printf '%s' "$output" | jq -e \
+    '.reason == "historical_flat_record" and .session_file == "session-old-flat.json" and .next_step == "bin/rig session legacy --file session-old-flat.json --json" and .no_write == true' >/dev/null
+  [ "$(find "$CASE_RIG/memory/sessions" -maxdepth 1 -name 'session-*.json' ! -name 'session-old-flat.json' | wc -l | tr -d ' ')" -eq "$before_count" ]
+
+  run bash -c 'cd "$1" && bin/rig session legacy --file session-old-flat.json --json' _ "$CASE_PROJECT"
+  [ "$status" -eq 0 ]
+  token="$(printf '%s' "$output" | jq -r '.confirmation_token')"
+  [ -n "$token" ]
+  run bash -c 'cd "$1" && bin/rig session legacy --file session-old-flat.json --confirm "$2" --json' _ "$CASE_PROJECT" "$token"
+  [ "$status" -eq 0 ]
+
+  run bash -c 'cd "$1" && bin/rig session bind --agent codex --native-session-id fresh-probe --source startup' _ "$CASE_PROJECT"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.ok == true and .reason == "native_id"' >/dev/null
+  [ "$(find "$CASE_RIG/memory/sessions" -maxdepth 1 -name 'session-*.json' | wc -l | tr -d ' ')" -eq "$((before_count + 1))" ]
+}
+
+@test "genuine malformed v1 record still refuses with malformed_record beside a flat record" {
+  make_project repo
+  printf '{"schema_version":1,"native":"bad current object"}\n' > "$CASE_RIG/memory/sessions/session-current-bad.json"
+  run bash -c 'cd "$1" && bin/rig session bind --agent codex --native-session-id fresh-probe --source startup' _ "$CASE_PROJECT"
+  [ "$status" -eq 4 ]
+  printf '%s' "$output" | jq -e '.reason == "malformed_record"' >/dev/null
+  run bash -c 'cd "$1" && bin/rig session resolve --agent codex --native-session-id fresh-probe --json' _ "$CASE_PROJECT"
+  [ "$status" -eq 4 ]
+  printf '%s' "$output" | jq -e '.reason == "malformed_record"' >/dev/null
+}
+
+@test "bind is unchanged when no historical flat record exists" {
+  make_project repo
+  rm "$CASE_LEGACY"
+  run bash -c 'cd "$1" && bin/rig session bind --agent codex --native-session-id fresh-probe --source startup' _ "$CASE_PROJECT"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.ok == true and .reason == "native_id"' >/dev/null
 }

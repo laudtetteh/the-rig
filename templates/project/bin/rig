@@ -3983,6 +3983,7 @@ hint_path=confined_session_path(hint) if hint else None
 if hint and hint_path is None:
     print(json.dumps({"ok":False,"reason":"invalid_session_path","no_write":True})); raise SystemExit(3)
 records=[]
+flat_paths=[]
 unsafe_path=False
 for base in (sessions,sessions/"done"):
     if base.is_dir():
@@ -3992,12 +3993,29 @@ for base in (sessions,sessions/"done"):
                 continue
             d=read(p)
             if d is None:
+                # Resolve the flat-vs-malformed distinction with the resolver
+                # rather than a second copy of the shape test (#843).
+                classified=subprocess.run([sys.executable,os.environ["RIG_RESOLVER"],"--classify-file",str(p)],
+                                          text=True,capture_output=True,encoding="utf-8",errors="replace",env=os.environ)
+                try: kind=json.loads(classified.stdout).get("kind")
+                except (ValueError,TypeError): kind=None
+                if kind=="historical_flat":
+                    flat_paths.append(p)
+                    continue
                 print(json.dumps({"ok":False,"reason":"malformed_record"})); raise SystemExit(4)
             if isinstance(d.get("schema_version"),int) and d["schema_version"]>1:
                 print(json.dumps({"ok":False,"reason":"unsupported_schema"})); raise SystemExit(4)
             records.append((p,d))
 if unsafe_path:
     print(json.dumps({"ok":False,"reason":"invalid_session_path","no_write":True})); raise SystemExit(4)
+if flat_paths:
+    # Refuse to start a session on top of an ambiguous store, but name the
+    # record and the command that clears it instead of a bare malformed code.
+    relative=flat_paths[0].relative_to(sessions).as_posix()
+    refusal={"ok":False,"reason":"historical_flat_record","session_file":relative,"no_write":True}
+    if re.fullmatch(r"(?:done/)?session-[A-Za-z0-9._-]+\.json",relative):
+        refusal["next_step"]="bin/rig session legacy --file "+relative+" --json"
+    print(json.dumps(refusal)); raise SystemExit(4)
 def graph_state(candidate=None, path=None):
     command=[sys.executable,os.environ["RIG_RESOLVER"],"--graph-check"]
     if candidate is not None: command.extend(["--candidate-path",str(path)])
