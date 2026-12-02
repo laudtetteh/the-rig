@@ -5621,6 +5621,29 @@ PYEOF
     # --project-agent codex never actually refused a symlinked/conflicting
     # .codex/config.toml (issue #477).
     if guard_destination_before_write "$TARGET" "$_CODEX_CONFIG" ".codex/config.toml"; then
+      # Codex silently truncates its instruction chain at project_doc_max_bytes
+      # (32 KiB by default) at startup, and the files nearest the working
+      # directory are the ones it drops. Report the post-merge headroom here,
+      # before the fallback is written. This is a read-only prediction and it
+      # never blocks the install: refusing an install (or an upgrade) because
+      # instructions are already long would strand the project on an old Rig
+      # version. `rig doctor` is the gate that fails on an over-limit chain.
+      _codex_chain_report="$(python3 "$SCRIPT_DIR/installer/merge-codex-config.py" \
+        --chain-report "$TARGET" 2>/dev/null || true)"
+      if [[ -n "$_codex_chain_report" ]]; then
+        _codex_chain_state="${_codex_chain_report%%$'\t'*}"
+        _codex_chain_rest="${_codex_chain_report#*$'\t'}"
+        _codex_chain_detail="${_codex_chain_rest%%$'\t'*}"
+        _codex_chain_fix="${_codex_chain_rest#*$'\t'}"
+        case "$_codex_chain_state" in
+          fail)
+            warn "Codex instruction chain is over its limit: $_codex_chain_detail. Fix: $_codex_chain_fix"
+            ;;
+          advisory)
+            warn "Codex instruction chain is close to its limit: $_codex_chain_detail. Fix: $_codex_chain_fix"
+            ;;
+        esac
+      fi
       # agent-plan: classification only, never invoke the merge script --
       # it performs a real write via merge-codex-config.py's atomic_write()
       # (including creating .codex/config.toml and its parent directory if

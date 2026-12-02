@@ -43,6 +43,7 @@
   "tests/test_ci_shard_planner.bats": 0.6,
   "tests/test_cli_subcommand_help.bats": 2.4,
   "tests/test_codex_config_merge.bats": 10.8,
+  "tests/test_codex_instruction_chain.bats": 60.0,
   "tests/test_codex_fallback.bats": 65.8,
   "tests/test_codex_parity.bats": 30.5,
   "tests/test_opencode_runtime_contract.bats": 18.0,

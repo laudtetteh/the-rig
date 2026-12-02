@@ -2668,6 +2668,202 @@ elif "codex" in target_agents:
 else:
     check("codex_project_instructions", True, "Codex project target not enabled", state=SKIPPED)
 
+# Codex concatenates one instruction file per directory from the project root
+# down to the working directory and truncates that chain at
+# project_doc_max_bytes. Measured against codex-cli 0.172.0 with
+# `codex debug prompt-input` (#800):
+#   * the limit covers only the project chain; the global $CODEX_HOME/AGENTS.md
+#     is always included in full and never consumes the budget;
+#   * only file bytes count, the "\n\n" join between files is free; a file that
+#     starts before the limit is cut at the remaining bytes and every later
+#     file is dropped silently, with no marker in the prompt;
+#   * per directory Codex takes AGENTS.override.md, else AGENTS.md, else the
+#     first matching project_doc_fallback_filenames entry. The project config
+#     layer replaces the user list rather than extending it.
+CODEX_DEFAULT_MAX_BYTES = 32 * 1024
+CODEX_ADVISORY_PERCENT = 80
+CODEX_OVERRIDE_NAME = "AGENTS.override.md"
+CODEX_AGENTS_NAME = "AGENTS.md"
+CODEX_DEFAULT_ROOT_MARKERS = [".git"]
+
+
+def codex_top_level_array(text, key, table_start):
+    """Top-level array value for `key`, or None. Mirrors merge-codex-config.py."""
+    matches = list(re.finditer(rf"(?ms)^[ \t]*{re.escape(key)}[ \t]*=[ \t]*\[(.*?)\]", text))
+    if len(matches) > 1:
+        raise ValueError(f"multiple top-level {key} assignments are ambiguous")
+    if not matches:
+        return None
+    if matches[0].start() > table_start:
+        raise ValueError(f"{key} must be a top-level setting")
+    return re.findall(r'["\']([^"\']+)["\']', matches[0].group(1))
+
+
+def codex_config_values(text, label):
+    """Top-level Codex settings the chain check needs, from raw config text."""
+    if tomllib is not None and os.environ.get("_RIG_TEST_NO_TOMLLIB") != "1":
+        try:
+            return tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"{label}: invalid TOML: {exc}")
+    table = re.search(r"(?m)^[ \t]*\[", text)
+    table_start = table.start() if table else len(text)
+    values = {}
+    for key in ("project_doc_fallback_filenames", "project_root_markers"):
+        parsed = codex_top_level_array(text, key, table_start)
+        if parsed is not None:
+            values[key] = parsed
+    limit_matches = list(re.finditer(r"(?m)^[ \t]*project_doc_max_bytes[ \t]*=[ \t]*([^\n#]*)", text))
+    if len(limit_matches) > 1:
+        raise ValueError("multiple top-level project_doc_max_bytes assignments are ambiguous")
+    if limit_matches:
+        if limit_matches[0].start() > table_start:
+            raise ValueError("project_doc_max_bytes must be a top-level setting")
+        try:
+            values["project_doc_max_bytes"] = int(limit_matches[0].group(1).strip())
+        except ValueError:
+            raise ValueError("project_doc_max_bytes must be an integer")
+    return values
+
+
+def codex_chain_settings(project_root):
+    """Layered Codex settings: user config first, then the project config."""
+    home = pathlib.Path(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"))
+    values, sources = {}, {}
+    for path, label in ((home / "config.toml", "user config"),
+                        (project_root / ".codex" / "config.toml", "project config")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"{label}: {exc}")
+        for key, value in codex_config_values(text, label).items():
+            values[key] = value
+            sources[key] = path
+    return values, sources, home
+
+
+def codex_plain_filename(name):
+    """Codex ignores fallback entries that are not bare filenames."""
+    return (isinstance(name, str) and bool(name) and name not in (".", "..")
+            and "/" not in name and "\\" not in name and "\0" not in name)
+
+
+def codex_project_root(start, markers):
+    """Nearest directory at or above `start` containing a project root marker."""
+    current = start
+    while True:
+        if any((current / marker).exists() for marker in markers):
+            return current
+        if current.parent == current:
+            return None
+        current = current.parent
+
+
+def codex_instruction_chain(start, fallbacks, markers):
+    """Ordered (path, bytes) chain Codex loads, project root down to `start`."""
+    names = [CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME]
+    for name in fallbacks:
+        if codex_plain_filename(name) and name not in names:
+            names.append(name)
+    base = codex_project_root(start, markers) or start
+    directories = [base]
+    for part in start.relative_to(base).parts:
+        directories.append(directories[-1] / part)
+    chain = []
+    for directory in directories:
+        for name in names:
+            candidate = directory / name
+            try:
+                info = candidate.stat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                chain.append((candidate, info.st_size))
+                break
+    return chain, base
+
+
+try:
+    chain_values, chain_sources, chain_home = codex_chain_settings(root)
+except (OSError, ValueError, UnicodeError) as exc:
+    check("codex_instruction_chain", True, f"Codex config is unreadable: {exc}", state=SKIPPED)
+else:
+    chain_limit = chain_values.get("project_doc_max_bytes", CODEX_DEFAULT_MAX_BYTES)
+    chain_markers = chain_values.get("project_root_markers") or CODEX_DEFAULT_ROOT_MARKERS
+    chain_fallbacks = chain_values.get("project_doc_fallback_filenames") or []
+    chain_start = pathlib.Path.cwd().resolve()
+    try:
+        chain_start.relative_to(pathlib.Path(root).resolve())
+    except ValueError:
+        chain_start = pathlib.Path(root).resolve()
+    chain_error = None
+    if not isinstance(chain_limit, int) or isinstance(chain_limit, bool) or chain_limit < 0:
+        chain_error = "project_doc_max_bytes must be a non-negative integer"
+    elif not isinstance(chain_markers, list) or not all(isinstance(m, str) and m for m in chain_markers):
+        chain_error = "project_root_markers must be a list of non-empty strings"
+    elif not isinstance(chain_fallbacks, list):
+        chain_error = "project_doc_fallback_filenames must be a list"
+    if chain_error:
+        check("codex_instruction_chain", True, f"Codex config is unusable: {chain_error}", state=SKIPPED)
+    else:
+        chain, chain_base = codex_instruction_chain(chain_start, chain_fallbacks, chain_markers)
+        if not chain:
+            reason = ("Codex is not configured and no project instruction files exist"
+                      if not chain_sources else "no project instruction files in the Codex chain")
+            check("codex_instruction_chain", True, reason, state=SKIPPED)
+        else:
+            chain_total = sum(size for _, size in chain)
+            chain_percent = 0 if chain_limit == 0 else chain_total * 100 // chain_limit
+            chain_consumed = 0
+            chain_dropped = None
+            for path, size in chain:
+                if chain_consumed + size > chain_limit:
+                    chain_dropped = (path, max(0, chain_limit - chain_consumed))
+                    break
+                chain_consumed += size
+
+            def chain_name(path):
+                try:
+                    return str(path.relative_to(chain_base))
+                except ValueError:
+                    return str(path)
+
+            chain_limit_source = chain_sources.get("project_doc_max_bytes")
+            if chain_limit_source is None:
+                chain_origin = f"Codex default; {chain_home / 'config.toml'} does not set it"
+            else:
+                chain_origin = f"from {chain_limit_source}"
+            chain_detail = (f"project chain {len(chain)} file(s), {chain_total} bytes "
+                            f"({chain_percent}% of the {chain_limit}-byte project_doc_max_bytes limit "
+                            f"{chain_origin}): "
+                            + ", ".join(f"{chain_name(path)} {size} B" for path, size in chain))
+            if chain_dropped is None:
+                chain_detail += "; nothing is truncated"
+            else:
+                chain_detail += (f"; first truncation hits {chain_name(chain_dropped[0])} "
+                                 f"(keeps {chain_dropped[1]} bytes) and later files are dropped silently")
+            global_file = next((chain_home / name for name in (CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME)
+                                if (chain_home / name).is_file()), None)
+            if global_file is not None:
+                chain_detail += (f"; global {global_file} ({global_file.stat().st_size} bytes) is "
+                                 "included in full and is not counted against this limit")
+            chain_fix = (f"raise project_doc_max_bytes in {chain_home / 'config.toml'} or split "
+                         "instructions into nested AGENTS.md files so the files nearest the working "
+                         "directory stay small")
+            if chain_total > chain_limit:
+                check("codex_instruction_chain", False,
+                      chain_detail + "; Codex cuts the chain mid-file at startup with no warning",
+                      fix=chain_fix)
+            elif chain_total * 100 >= chain_limit * CODEX_ADVISORY_PERCENT:
+                check("codex_instruction_chain", True,
+                      chain_detail + f"; at or above the {CODEX_ADVISORY_PERCENT}% advisory threshold. "
+                      + chain_fix,
+                      state=ADVISORY)
+            else:
+                check("codex_instruction_chain", True, chain_detail)
+
 codex_runtime_id = os.environ.get("CODEX_THREAD_ID", "")
 if target_metadata_invalid:
     check("codex_project_target_runtime", True, "requires valid install-target metadata", state=SKIPPED)
