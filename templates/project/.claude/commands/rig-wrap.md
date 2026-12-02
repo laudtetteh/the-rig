@@ -112,7 +112,10 @@ later to perform all finalization gates.
    `RIG_SESSION_ANCHOR` set to the exact values from step 2. If no task handoff
    is owned, use only `--shared-only`. The writer preserves other
    owners' sections. On a writer error, release the lock and keep the draft for
-   retry. In the shell executing the snapshot block, set
+   retry. Keep the final snapshot under 8,000 characters: Claude Code replaces
+   any injected context above 10,000 characters with a 2,000-character preview,
+   so trim resolved history rather than dropping current decisions or open work.
+   In the shell executing the snapshot block, set
    `WRAP_SNAPSHOT_MODE=checkpoint`, `RIG_SESSION_FILE="$CHECKPOINT_FILE"`,
    `RIG_SESSION_ANCHOR="$CHECKPOINT_ANCHOR"`, `CHECKPOINT_FILE`, and
    `CHECKPOINT_ANCHOR` for the entire block, including

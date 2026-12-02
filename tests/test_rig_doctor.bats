@@ -28,6 +28,22 @@ json_assert() {
   JSON_OUTPUT="$output" python3 -c "$1"
 }
 
+write_snapshot_chars() {
+  python3 -c 'import sys; sys.stdout.write("x" * int(sys.argv[1]))' "$1" \
+    > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
+}
+
+doctor_snapshot_assert() {
+  DOCTOR_JSON="$DOCTOR_JSON" python3 -c '
+import json, os, sys
+check = next(x for x in json.loads(os.environ["DOCTOR_JSON"])["checks"] if x["name"] == "context_snapshot_size")
+expected, needle = sys.argv[1], sys.argv[2]
+assert check["state"] == expected, check
+assert needle in check["detail"], check
+print(check.get("fix", ""))
+' "$1" "$2"
+}
+
 make_generated_skill() {
   local name="$1" skill_dir="$CASE_DIR/.agents/skills/$1"
   mkdir -p "$skill_dir/references"
@@ -1070,4 +1086,39 @@ assert d["ok"] is False'
   [ "$status" -eq 0 ]
   run grep -F 'RUN_ERROR = "timed out after %ss" % timeout' "$repo_root/templates/project/bin/rig"
   [ "$status" -eq 0 ]
+}
+
+@test "doctor: context_snapshot_size passes under the 8,000-character threshold" {
+  write_snapshot_chars 7999
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert pass '7999 characters (80% of the 10000-character injection cap)'
+}
+
+@test "doctor: context_snapshot_size is advisory between the threshold and the cap" {
+  local doctor_json
+  write_snapshot_chars 9000
+  run "$CASE_DIR/bin/rig" doctor --json
+  doctor_json="$output"
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert advisory '9000 characters (90% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory 'warn threshold'
+  [ "$status" -eq 0 ]
+  DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory '/rig-wrap'
+  [ "$status" -eq 0 ]
+}
+
+@test "doctor: context_snapshot_size fails above the 10,000-character cap with a fix" {
+  local doctor_json
+  write_snapshot_chars 10001
+  run "$CASE_DIR/bin/rig" doctor --json
+  doctor_json="$output"
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail '10001 characters (101% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail '2,000-character preview instead of the snapshot'
+  [ "$status" -eq 0 ]
+  DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail 'above the cap'
+  [ "$status" -eq 0 ]
+}
+
+@test "doctor: context_snapshot_size is skipped when no snapshot exists" {
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert skipped 'no CONTEXT_SNAPSHOT.md'
 }

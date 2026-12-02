@@ -176,6 +176,92 @@ elif [[ -n "$NATIVE_SESSION_ID" && -x "$REPO/bin/rig" ]]; then
   export RIG_SESSION_FILE="$SESSION_FILE" RIG_SESSION_ANCHOR="$SESSION_UUID"
 fi
 
+# ── Context snapshot size (#797) ──────────────────────────────────────────────
+# Claude Code replaces the SessionStart additionalContext payload with a file
+# path plus a 2,000-character preview when it exceeds 10,000 characters, and it
+# never tells the model to read the file. These two values are the hook's copy
+# of the threshold; `bin/rig doctor`'s context_snapshot_size check carries an
+# identical documented pair, and tests/test_session_start_clear.bats asserts
+# the two copies never drift.
+RIG_CONTEXT_SNAPSHOT_WARN_CHARS=8000
+RIG_CONTEXT_SNAPSHOT_CAP_CHARS=10000
+
+# Count characters (Unicode code points), not bytes. Python decodes the UTF-8
+# input explicitly, so this is independent of the caller's locale: under
+# LC_ALL=C bash's ${#var} would count bytes instead. Python is the single
+# counting helper for the hook; the doctor's check uses len() on decoded text,
+# so both places count identically. emit_context() already requires python3 to
+# produce any output, so the ${#1} fallback never affects a real payload.
+snapshot_char_count() {
+  local size
+  size=$(printf '%s' "$1" | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8", "replace")))' 2>/dev/null || true)
+  if [[ -n "$size" ]]; then
+    printf '%s' "$size"
+  else
+    printf '%s' "${#1}"
+  fi
+}
+
+# Print a prepended warning when the snapshot is at or above the warn
+# threshold, or nothing below it. Kept short: the warning is itself injected
+# context, and it leads the payload so the model sees it first.
+snapshot_size_warning() {
+  local text="$1" size invocation
+  size=$(snapshot_char_count "$text")
+  [[ "$size" -ge "$RIG_CONTEXT_SNAPSHOT_WARN_CHARS" ]] || return 0
+  invocation=$(rig_workflow_invocation rig-wrap)
+  printf '⚠️ CONTEXT SNAPSHOT NEAR CAP: %s chars (injection cap %s). Above the cap Claude Code replaces this context with a 2,000-character preview and never tells the model to read the file, so an over-budget snapshot is truncated here — read %s for the full text. Run %s and trim it under %s chars.' \
+    "$size" "$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" "$SNAPSHOT" "$invocation" "$RIG_CONTEXT_SNAPSHOT_WARN_CHARS"
+}
+
+# Assemble the injected context in a fixed order: other warnings, snapshot,
+# tips, then the size warning on top.
+assemble_context() {
+  local context="$1" warnings="$2" tips="$3" warning="$4" out
+  out="$context"
+  [[ -n "$warnings" ]] && out="${warnings}"$'\n\n---\n\n'"${out}"
+  [[ -n "$tips" ]]     && out="${out}"$'\n\n---\n\n'"Rig tip relay: say exactly this to the user before other work: ${tips}"
+  [[ -n "$warning" ]]  && out="${warning}"$'\n\n---\n\n'"${out}"
+  printf '%s' "$out"
+}
+
+# Return the first $2 characters of $1, decoding UTF-8 explicitly so a
+# non-UTF-8 locale (LC_ALL=C) cannot make bash slice bytes and split a
+# multibyte character.
+truncate_chars() {
+  local text="$1" keep="$2"
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$text" | KEEP="$keep" python3 -c 'import os, sys
+n = int(os.environ["KEEP"])
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
+sys.stdout.write(text[:n])' && return 0
+  fi
+  printf '%s' "${text:0:$keep}"
+}
+
+# Keep the payload at or under the cap when the warning would otherwise push
+# it over: remove exactly the overflow from the snapshot, leaving the warning
+# and every other block intact. Deterministic truncation is better than the
+# provider's silent 2,000-character preview (#797).
+build_context() {
+  local context="$1" warnings="$2" tips="$3" warning="$4" full excess keep
+  full=$(assemble_context "$context" "$warnings" "$tips" "$warning")
+  if [[ -n "$warning" ]]; then
+    excess=$(( $(snapshot_char_count "$full") - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
+    if [[ "$excess" -gt 0 ]]; then
+      keep=$(( $(snapshot_char_count "$context") - excess ))
+      [[ "$keep" -lt 0 ]] && keep=0
+      # The sentinel keeps truncate_chars' trailing newlines from being
+      # stripped by command substitution, so the payload lands exactly on
+      # the cap rather than just under it.
+      context=$(truncate_chars "$context" "$keep"; printf x)
+      context=${context%x}
+      full=$(assemble_context "$context" "$warnings" "$tips" "$warning")
+    fi
+  fi
+  printf '%s' "$full"
+}
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 flag_warnings() {
@@ -279,13 +365,15 @@ case "$SOURCE" in
     # Passive cleanup: remove stale compact checkpoints older than 1 day.
     find "$RIG_DIR/memory" -name ".compact-checkpoint-*.md" -mtime +1 -delete 2>/dev/null || true
 
-    CONTEXT=$(cat "$SNAPSHOT")
+    # Read the snapshot without command-substitution trimming its trailing
+    # newlines, so the size counted here matches the file the doctor measures.
+    CONTEXT=$(cat "$SNAPSHOT"; printf x)
+    CONTEXT=${CONTEXT%x}
+    SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
     WARNINGS=$(flag_warnings)
     TIPS=$(collect_tips 2>/dev/null || true)
 
-    FULL_CTX="$CONTEXT"
-    [[ -n "$WARNINGS" ]] && FULL_CTX="${WARNINGS}"$'\n\n---\n\n'"${FULL_CTX}"
-    [[ -n "$TIPS" ]]    && FULL_CTX="${FULL_CTX}"$'\n\n---\n\n'"Rig tip relay: say exactly this to the user before other work: ${TIPS}"
+    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING")
     if [[ -z "$AGENT_ID" && "${RIG_AGENT:-claude}" == "claude" && -f "$SESSION_FILE" ]]; then
       RIG_PUBLIC_SESSION_TITLE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); n=d.get("names",{}); print(n.get("display_title") or n.get("final") or n.get("tentative") or "")' 2>/dev/null || true)
       export RIG_PUBLIC_SESSION_TITLE
@@ -294,6 +382,7 @@ case "$SOURCE" in
     ;;
 
   compact)
+    SNAPSHOT_WARNING=""
     # ── Re-establish session identity after compaction ────────────────────────
     # Two scenarios:
     #   A) Same process (in-session compaction): PPID unchanged, session file exists.
@@ -380,16 +469,15 @@ print(json.dumps({
     if [[ -n "$COMPACT_CHECKPOINT" ]] && [[ -f "$COMPACT_CHECKPOINT" ]]; then
       CONTEXT=$(cat "$COMPACT_CHECKPOINT")
     elif [[ -f "$SNAPSHOT" ]]; then
-      CONTEXT=$(cat "$SNAPSHOT")
+      CONTEXT=$(cat "$SNAPSHOT"; printf x)
+      CONTEXT=${CONTEXT%x}
+      SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
     else
       exit 0
     fi
     WARNINGS=$(flag_warnings)
-    if [[ -n "$WARNINGS" ]]; then
-      emit_context "${WARNINGS}"$'\n\n---\n\n'"${CONTEXT}"
-    else
-      emit_context "$CONTEXT"
-    fi
+    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "" "$SNAPSHOT_WARNING")
+    emit_context "$FULL_CTX"
     ;;
 
   clear)
