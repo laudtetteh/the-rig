@@ -1372,3 +1372,29 @@ assert "CLAUDE.md" in c["stealth_status"]["detail"], c["stealth_status"]
 assert c["manifest_mode_hash"]["state"] == "fail", c["manifest_mode_hash"]
 assert "bin/rig-owned-tracked.txt" in c["manifest_mode_hash"]["detail"], c["manifest_mode_hash"]'
 }
+
+@test "source checkout keeps parity failing when only copied Claude skills exist" {
+  seed_source_context_defects
+  make_source_checkout
+  # Every generated rig-* wrapper is gone (0/30), but the copied Claude skill
+  # tree is still present. Copied skills are not generated output, so this
+  # must not be mistaken for a healthy mirror and downgraded.
+  local generated
+  for generated in "$CASE_DIR/.agents/skills"/rig-*; do
+    [ -e "$generated" ] || continue
+    rm -rf "$generated"
+  done
+  mkdir -p "$CASE_DIR/.claude/skills/copied" "$CASE_DIR/.agents/skills/copied"
+  printf 'copied source\n' > "$CASE_DIR/.claude/skills/copied/SKILL.md"
+  cp "$CASE_DIR/.claude/skills/copied/SKILL.md" "$CASE_DIR/.agents/skills/copied/SKILL.md"
+
+  run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert d["context"]["kind"] == "source", d["context"]
+assert c["codex_skill_parity"]["state"] == "fail", c["codex_skill_parity"]
+assert "0/" in c["codex_skill_parity"]["detail"], c["codex_skill_parity"]
+assert "expected in the source repository" not in c["codex_skill_parity"]["detail"], c["codex_skill_parity"]
+assert "codex_skill_parity" not in d["context"]["source_advisories"], d["context"]
+assert c["claude_commands"]["state"] == "advisory", c["claude_commands"]'
+}

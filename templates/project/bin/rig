@@ -2012,7 +2012,9 @@ def git_tracks(rel):
     return rel in tracked_files
 
 # These paths are inside the stealth exclude set for an installed project but
-# are intentionally public (and tracked) in the source repository.
+# are intentionally public (and tracked) in the source repository. This is a
+# strict allowlist: a leak outside it — or any untracked leak — is not
+# explained by the source context and keeps failing.
 SOURCE_TRACKED_PATHS = ("PROJECT_BRIEF.md", "docs/INDEX.md", ".github/workflows/ci.yml")
 source_tracked = [rel for rel in SOURCE_TRACKED_PATHS if git_tracks(rel)]
 source_markers = {
@@ -2032,16 +2034,22 @@ else:
     context_detail = ("installed project — source-repository markers absent (" +
                       ", ".join(absent) + "); every finding is a failure")
 
-def source_expectation(explained, reason):
-    """Advisory state and detail suffix for a finding the source repo explains.
+def apply_source_expectation(name, explained, detail, reason):
+    """Advisory state and detail for a finding the source repo explains.
 
-    Returns (None, "") for anything the detected context does not explain, so
-    the caller keeps its normal state. Never downgrades outside the detected
-    source repository, and never downgrades a finding just because of its name.
+    Returns (None, detail) for anything the detected context does not explain,
+    so the caller keeps its normal state. The downgrade is recorded by check
+    name here, not later by matching the human-readable detail string, so the
+    JSON ``context.source_advisories`` list cannot drift from the checks.
+    Never downgrades outside the detected source repository, and never
+    downgrades a finding just because of its name.
     """
     if install_context == "source" and explained:
-        return ADVISORY, " — expected in the source repository (" + reason + ")"
-    return None, ""
+        source_advisory_names.add(name)
+        return ADVISORY, detail + " — expected in the source repository (" + reason + ")"
+    return None, detail
+
+source_advisory_names = set()
 
 def project_identity():
     try:
@@ -2449,10 +2457,10 @@ else:
     # locally are expected there. An empty mirror is not: that is drift, and
     # the finding stays a failure.
     mirror_present = command_dir.is_dir() and any(command_dir.glob("rig-*.md"))
-    state, suffix = source_expectation(
-        bool(missing) and mirror_present,
+    state, command_detail = apply_source_expectation(
+        "claude_commands", bool(missing) and mirror_present, command_detail,
         "the local command mirror intentionally diverges from the installed manifest")
-    check("claude_commands", not missing, command_detail + suffix,
+    check("claude_commands", not missing, command_detail,
           fix="/rig-upgrade --scope=project --mode=agent (restores Rig-owned command files)",
           state=state)
 
@@ -2573,14 +2581,17 @@ elif skills_available:
         detail += "; " + "; ".join(problems)
     # Generated Codex skills are derived from the source checkout's
     # hand-maintained command mirror, so parity differences there are
-    # expected. A mirror that produced no generated skills at all is still a
-    # failure, because that means the generator or its inputs are broken.
-    state, suffix = source_expectation(
-        bool(problems) and bool(command_names) and bool(skill_names),
+    # expected. Copied Claude skills are not generated output: an all-copied
+    # mirror means the generator or its inputs are broken, and the finding
+    # stays a failure.
+    state, detail = apply_source_expectation(
+        "codex_skill_parity",
+        bool(problems) and bool(command_names) and bool(skill_names - copied_names),
+        detail,
         "Codex skills are generated from the hand-maintained local command mirror")
     if state is None and (unverified or inventory_unverified) and not problems:
         state = ADVISORY
-    check("codex_skill_parity", not problems, detail + suffix,
+    check("codex_skill_parity", not problems, detail,
           fix="inspect listed paths; preview bin/rig doctor fix --check codex_skill_parity --json, then add --confirm after review",
           state=state)
     if os.environ.get("RIG_DOCTOR_PARITY_PLAN") == "1":
@@ -3528,7 +3539,7 @@ if stealth_script is not None:
         else:
             leaks = [a for a in stealth_payload.get("artifacts", [])
                      if a.get("status") in ("tracked_leak", "untracked_leak")]
-            suffix, state = "", None
+            state = None
             if leaks:
                 detail = f"{stealth_payload.get('leak_count', len(leaks))} leak(s): " + \
                     ", ".join(f"{a['path']} ({a['status']})" for a in leaks[:5])
@@ -3542,12 +3553,12 @@ if stealth_script is not None:
                     a.get("status") == "tracked_leak" and
                     a.get("path", "").rstrip("/") in SOURCE_TRACKED_PATHS + (".github",)
                     for a in leaks)
-                state, suffix = source_expectation(
-                    explained,
+                state, detail = apply_source_expectation(
+                    "stealth_status", explained, detail,
                     "the source repository tracks public artifacts that a stealth install excludes")
             else:
                 detail = "no leaks detected"
-            check("stealth_status", stealth_payload.get("ok", False), detail + suffix,
+            check("stealth_status", stealth_payload.get("ok", False), detail,
                   fix=shlex.join(stealth_command) + " (then review installer/repair-stealth.py guidance)",
                   state=state)
 
@@ -3637,10 +3648,12 @@ if manifest_metadata.is_file():
             # copies and retired install paths (recorded in #756) diverge
             # freely. Drift on a git-tracked artifact is still source drift,
             # not local install state, and keeps failing.
-            state, suffix = source_expectation(
+            state, mode_hash_detail = apply_source_expectation(
+                "manifest_mode_hash",
                 bool(drift) and all(not git_tracks(rel) for rel in drift_paths),
+                mode_hash_detail,
                 "Rig files here are a local, git-excluded dogfood install (recorded in #756)")
-            check("manifest_mode_hash", not drift, mode_hash_detail + suffix,
+            check("manifest_mode_hash", not drift, mode_hash_detail,
                   fix="/rig-upgrade --scope=project --mode=agent (review hand-edits to the listed files first)",
                   state=state)
         elif manifest_entries:
@@ -3857,8 +3870,7 @@ check("content_file_types", not unsafe_content_inputs,
 summary = {state: sum(1 for item in checks if item["state"] == state)
            for state in ("pass", "fail", SKIPPED, ADVISORY)}
 source_advisories = [item["name"] for item in checks
-                     if item["state"] == ADVISORY
-                     and "expected in the source repository" in item["detail"]]
+                     if item["state"] == ADVISORY and item["name"] in source_advisory_names]
 result = {"ok": summary["fail"] == 0, "command": "doctor", "root": str(root), "rig_dir": str(rig),
           "context": {"kind": install_context, "detail": context_detail,
                       "source_advisories": source_advisories},
