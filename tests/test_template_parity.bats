@@ -77,8 +77,9 @@ missing = []
 for root, dirs, files in os.walk(template_root):
     # #791: the installer never ships Python bytecode, so a cache directory or
     # .pyc under templates/ can never be "missing" from the install target. A
-    # test that imports a module from templates/ (the gap collector) must use
-    # `python3 -B`; this skip only keeps the walk honest if a cache appears.
+    # test or shipped command that imports a module from templates/ must run
+    # with `python3 -B`; this skip only keeps the walk honest if a cache
+    # appears.
     dirs[:] = [name for name in dirs if name != "__pycache__"]
     for name in files:
         if name.endswith(".pyc"):
