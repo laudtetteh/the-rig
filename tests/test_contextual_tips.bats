@@ -220,12 +220,27 @@ EOF
   if context | grep -Fq '/rig-sprint'; then return 1; fi
 }
 
-@test "#317 regression: enabled fewer-prompts feature stays suppressed" {
-  touch "$RIG_DIR/memory/.fewer-prompts-enabled"
-  mkdir -p "$RIG_DIR/memory/tips"
-  touch "$RIG_DIR/memory/tips/.tip-session-name-shown"
+@test "#317 regression: the fewer-prompts sentinel does not change emitted tips" {
+  # Behavioural replacement for the old absence check: run the hook with and
+  # without the sentinel and require the emitted context to be identical. The
+  # first run proves a tip really is emitted, so the comparison cannot pass by
+  # the hook emitting nothing. (#732)
+  local baseline with_sentinel
+  rm -rf "$RIG_DIR/memory/tips"
   run_start
-  if context | grep -Fq '.fewer-prompts-enabled'; then return 1; fi
+  baseline="$(context)"
+  [ -n "$baseline" ]
+  case "$baseline" in
+    *'Rig tip ('*) ;;
+    *) echo "no tip emitted before the sentinel: $baseline"; return 1 ;;
+  esac
+
+  touch "$RIG_DIR/memory/.fewer-prompts-enabled"
+  rm -rf "$RIG_DIR/memory/tips"
+  run_start
+  with_sentinel="$(context)"
+
+  [ "$with_sentinel" = "$baseline" ]
   [ ! -e "$RIG_DIR/memory/tips/.tip-fewer-prompts-shown" ]
 }
 
@@ -330,6 +345,86 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+# ── #732: only a real invocation counts as using a command ────────────────────
+
+# Writes $2 to PROGRESS.md and reports whether it counts as using command $1.
+tip_matcher_matches() {
+  printf '%s\n' "$2" > "$RIG_DIR/memory/PROGRESS.md"
+  bash -c 'source "$1"; RIG_DIR="$2"; tip_command_already_used "$3"' \
+    _ "$RIG_DIR/contextual-tips.sh" "$RIG_DIR" "$1"
+}
+
+@test "#732: a path or shell snippet mentioning a command is not evidence of use" {
+  local text
+  # "task" is the weaker case: with no hyphen it is also a valid shell
+  # variable name, exactly the shape the old matcher accepted as invocation.
+  while IFS= read -r text; do
+    if tip_matcher_matches task "$text"; then
+      echo "false positive for 'task': $text"
+      return 1
+    fi
+  done <<'EOF'
+log=$(cat "$RIG_DIR/memory/ERRORS.md")
+echo "$task" | tr -d '\n'
+see /task.md for the command definition
+rewrote the /task.md stub by hand
+cd ~/task
+ran docs/task earlier
+ran /task-list earlier
+EOF
+
+  # The shipped names all contain a hyphen; the same shapes must stay inert.
+  while IFS= read -r text; do
+    if tip_matcher_matches rig-task "$text"; then
+      echo "false positive for 'rig-task': $text"
+      return 1
+    fi
+  done <<'EOF'
+see /rig-task.md for the command definition
+cd ~/rig-task
+Updated .rig/tasks/active/rig-task.md
+EOF
+}
+
+@test "#732: a real /task or \$task invocation is still evidence of use" {
+  local text
+  # Slash form: bare, inside backticks, in parentheses, sentence-final.
+  while IFS= read -r text; do
+    if ! tip_matcher_matches task "$text"; then
+      echo "false negative for 'task': $text"
+      return 1
+    fi
+  done <<'EOF'
+Opened intake with `/task` for the parser fix.
+Ran /task before editing.
+run /task
+(/task)
+Ran /task.
+EOF
+
+  # A hyphenated name cannot be a shell variable, so the Codex form is evidence.
+  while IFS= read -r text; do
+    if ! tip_matcher_matches rig-task "$text"; then
+      echo "false negative for 'rig-task': $text"
+      return 1
+    fi
+  done <<'EOF'
+Opened intake with `/rig-task` for the parser fix.
+Run $rig-task in a Codex session.
+(/rig-task)
+Ran /rig-task.
+EOF
+}
+
+@test "#732: a /rig-task.md path in PROGRESS.md does not suppress the /rig-task tip" {
+  touch "$RIG_DIR/memory/sessions/session-1.json" "$RIG_DIR/memory/sessions/session-2.json"
+  printf 'Rewrote the /rig-task.md command file.\n' > "$RIG_DIR/memory/PROGRESS.md"
+
+  run_start
+
+  context | grep -Fq 'Run /rig-task to give multi-file work a recovery anchor'
+}
+
 @test "#727: no tip promotes the disabled permission-pattern scan" {
   mkdir -p "$RIG_DIR/memory/tips"
   touch "$RIG_DIR/memory/tips/.tip-session-name-shown"
@@ -337,6 +432,16 @@ EOF
   run_start
 
   [ "$(tip_count)" -eq 0 ]
-  if grep -Fq 'fewer-prompts' "$RIG_DIR/contextual-tips.sh"; then return 1; fi
   [ ! -e "$RIG_DIR/memory/tips/.tip-fewer-prompts-shown" ]
+
+  # Behaviour alone cannot show a removed tip is gone, so also pin the catalog
+  # the hook actually evaluates (the data, not incidental script text). (#732)
+  run bash -c 'source "$1"; tip_catalog' _ "$RIG_DIR/contextual-tips.sh"
+  [ "$status" -eq 0 ]
+  [ -n "$output" ]
+  if grep -Fq 'fewer-prompts' <<<"$output"; then
+    echo "catalog still promotes fewer-prompts"
+    return 1
+  fi
+  if grep -Fq 'fewer-prompts' "$RIG_DIR/contextual-tips.sh"; then return 1; fi
 }
