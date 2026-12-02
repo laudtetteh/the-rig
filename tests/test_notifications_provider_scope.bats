@@ -65,7 +65,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
   [ "$status" -eq 0 ]
 
   [ -x "$TEST_HOME/.claude/bin/rig-notify" ]
-  grep -Fq 'bash ~/.claude/bin/rig-notify' "$TEST_HOME/.claude/settings.json"
+  grep -Fq "bash $TEST_HOME/.claude/bin/rig-notify" "$TEST_HOME/.claude/settings.json"
   [ ! -e "$TEST_HOME/.agents/bin/rig-notify" ]
 }
 
@@ -123,11 +123,11 @@ teardown() { rm -rf "$TEST_ROOT"; }
     *) return 1 ;;
   esac
   case "$output" in
-    *"Claude: installs ~/.claude/bin/rig-notify"*) ;;
+    *"Claude: installs \$CLAUDE_CONFIG_DIR/bin/rig-notify"*) ;;
     *) return 1 ;;
   esac
   case "$output" in
-    *"Codex: installs"*"~/.agents/bin/rig-notify"*) ;;
+    *"Codex: installs \$CODEX_HOME/bin/rig-notify"*) ;;
     *) return 1 ;;
   esac
 }

@@ -59,8 +59,9 @@ tested with the versions above.
 - **Files and review.** An install writes the files listed under
   [What's included](#whats-included); every project-layer Rig-owned file is hashed
   in `$RIG_DIR/memory/.rig-manifest`, which is how an upgrade tells your edit from
-  an incoming change. The global layer keeps its own manifest under `~/.claude/`
-  and `~/.agents/`. Upgrades can rewrite hooks and commands, so an upgrade that
+  an incoming change. The global layer keeps its own manifest under the resolved
+  Claude and Codex artifact roots (`CLAUDE_CONFIG_DIR`, default `~/.claude/`;
+  Codex via `CODEX_HOME`, default `~/.agents/`). Upgrades can rewrite hooks and commands, so an upgrade that
   touches more than three files is treated as branch-and-PR work.
 
 ---
@@ -164,10 +165,11 @@ cd ~/tools/the-rig
 $EDITOR ~/.claude/CLAUDE.md   # look for the ## Personal context section
 ```
 
-This installs the global layer (`~/.claude/CLAUDE.md`, personal skills, and
-`~/.claude/commands/rig-upgrade.md`) once. For Codex targets, the matching
-global personal skill is generated under `~/.agents/skills/rig-upgrade/`.
-Every project on your machine shares it.
+This installs the global layer (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default
+`~/.claude/CLAUDE.md`, personal skills, and `commands/rig-upgrade.md`) once.
+For Codex targets, the matching global personal skill is generated under the
+resolved Codex root (`$CODEX_HOME/skills/rig-upgrade/` when set, default
+`~/.agents/skills/rig-upgrade/`). Every project on your machine shares it.
 
 ---
 

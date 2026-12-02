@@ -13,7 +13,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 
 | Flag | Values | What it does |
 |---|---|---|
-| `--global-only` | — | Install only the global layer (`~/.claude/`) |
+| `--global-only` | — | Install only the global layer (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) |
 | `--project-only` | — | Install only the project layer (target repo) |
 | `--global-agent` | `claude` \| `codex` \| `both` \| `none` | Select global integrations independently |
 | `--project-agent` | `claude` \| `codex` \| `opencode` \| `both` \| `all` \| comma-separated providers \| `none` | Select project integrations independently; `both` stays Claude+Codex, `all` selects all three |
@@ -31,7 +31,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 | `--feature-docs` | — | Install optional feature documentation helpers |
 | `--subagents` | — | Install optional subagent hook support |
 | `--contribute` | — | Enable opt-in contribution helpers |
-| `--notifications` | — | Install optional notification support. Global layer only: Claude gets `~/.claude/bin/rig-notify` plus settings hooks; Codex gets `~/.agents/bin/rig-notify`, invoked by the project `.codex` hook adapter |
+| `--notifications` | — | Install optional notification support. Global layer only: Claude gets `$CLAUDE_CONFIG_DIR/bin/rig-notify` (default `~/.claude/bin`) plus settings hooks; Codex gets `$CODEX_HOME/bin/rig-notify` when `CODEX_HOME` is set (default `~/.agents/bin`), invoked by the project `.codex` hook adapter |
 
 **Tracking modes:**
 
@@ -128,16 +128,35 @@ there is no OpenCode global install; the project tier installs a native session-
 cd ~/tools/the-rig
 ./install.sh --global-only --strategy merge
 # Then fill in the "## Stack defaults" and "## Personal context" sections:
-$EDITOR ~/.claude/CLAUDE.md
+$EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 ```
 
-The Claude global layer installs `~/.claude/CLAUDE.md`, the on-demand rules under
-`~/.claude/rig-rules/`, `~/.claude/skills/`, and the global bootstrap command at
-`~/.claude/commands/rig-upgrade.md`. Codex personal skills are generated under
-`~/.agents/skills/`, including the matching `$rig-upgrade` bootstrap skill;
+The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
+`~/.claude/CLAUDE.md`), the on-demand rules under `CLAUDE_CONFIG_DIR/rig-rules/`,
+`CLAUDE_CONFIG_DIR/skills/`, and the global bootstrap command at
+`CLAUDE_CONFIG_DIR/commands/rig-upgrade.md`. Codex personal skills are generated
+under `$CODEX_HOME/skills/` when `CODEX_HOME` is set, and under `~/.agents/skills/`
+otherwise, including the matching `$rig-upgrade` bootstrap skill;
 selecting both agents installs both delivery surfaces while project workflows
 remain shared across all projects on the machine. Run this once per machine,
 not per project.
+
+#### Provider configuration roots
+
+The installer resolves each provider root once and uses it for the install
+destination, the global manifest, the upgrade comparison, and `rig doctor`:
+
+| Provider | Environment override | Default |
+|---|---|---|
+| Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` |
+| Codex | `CODEX_HOME` | `~/.codex` for Codex config reads; `~/.agents` for Rig's user skills and notification helper when unset |
+
+When an override is set, the installer never writes the legacy path. An
+upgrade with a relocated root reads the existing `~/.claude` or `~/.agents`
+manifest as its baseline, so unchanged files update in place and customized
+files are still preserved instead of being treated as untracked. `rig doctor`
+fails `provider_config_roots` when a manifest and the provider config root
+disagree.
 
 ---
 
@@ -251,7 +270,7 @@ cd ~/tools/the-rig
 ./install.sh --global-only --strategy merge
 
 # 3. Fill in the "## Stack defaults" and "## Personal context" sections of the global brain
-$EDITOR ~/.claude/CLAUDE.md
+$EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 
 # 4. Clone your project
 git clone <project-url> ~/code/my-project

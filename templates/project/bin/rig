@@ -3517,16 +3517,24 @@ retired_rig_names = {"status": "/rig-status", "code-review": "/rig-review", "deb
                      "explain": "/rig-explain-basics", "refactor": "/rig-refactor-basics",
                      "write-tests": "/rig-write-tests-basics"}
 home = pathlib.Path(os.path.expanduser("~"))
+# Provider configuration roots (#706). Resolve exactly as install.sh does so a
+# relocated install is measured where the provider actually reads. OpenCode
+# has no global Rig-owned destination and is not represented here.
+def _provider_root(variable, fallback):
+    value = os.environ.get(variable, "").strip().rstrip("/")
+    return pathlib.Path(os.path.expanduser(value)) if value else home / fallback
+claude_home = _provider_root("CLAUDE_CONFIG_DIR", ".claude")
+codex_global_home = _provider_root("CODEX_HOME", ".agents")
 claude_leftovers, codex_leftovers = [], []
 for name in sorted(retired_rig_names):
     for candidate in (command_dir / f"{name}.md", root / ".claude" / "skills" / name / "SKILL.md",
-                      home / ".claude" / "commands" / f"{name}.md", home / ".claude" / "skills" / name / "SKILL.md",
+                      claude_home / "commands" / f"{name}.md", claude_home / "skills" / name / "SKILL.md",
                       root / ".claude" / "skills" / f"{name}.md",
-                      home / ".claude" / "skills" / f"{name}.md"):
+                      claude_home / "skills" / f"{name}.md"):
         if candidate.is_file():
             claude_leftovers.append((name, candidate))
     for candidate in (root / ".agents" / "skills" / name / "SKILL.md",
-                      home / ".agents" / "skills" / name / "SKILL.md",
+                      codex_global_home / "skills" / name / "SKILL.md",
                       root / ".codex" / "skills" / name / "SKILL.md"):
         if candidate.is_file():
             codex_leftovers.append((name, candidate))
@@ -3537,14 +3545,14 @@ def global_manifest_paths(path):
         if len(fields) == 2:
             paths.add(fields[1])
     return paths
-claude_global_manifest = global_manifest_paths(home / ".claude" / ".rig-global-manifest")
+claude_global_manifest = global_manifest_paths(claude_home / ".rig-global-manifest")
 def rig_installed_leftover(path):
     """True when a Rig manifest records this path, i.e. Rig put it there."""
     try:
         return str(path.relative_to(root)) in manifest_paths
     except ValueError:
         try:
-            return str(path.relative_to(home / ".claude")) in claude_global_manifest
+            return str(path.relative_to(claude_home)) in claude_global_manifest
         except ValueError:
             return False
 # Only Rig-installed Claude leftovers fail; user-owned old files are reported
@@ -3556,7 +3564,10 @@ def describe_leftover(name, path):
     try:
         shown = str(path.relative_to(root))
     except ValueError:
-        shown = "~/" + str(path.relative_to(home))
+        try:
+            shown = "~/" + str(path.relative_to(home))
+        except ValueError:
+            shown = str(path)
     return f"{shown} (use {retired_rig_names[name]})"
 if claude_leftovers:
     check("retired_command_names", False,
@@ -3970,9 +3981,9 @@ def read_global(path):
     except OSError:
         return ""
 
-global_core = home / ".claude" / "CLAUDE.md"
-global_rules_dir = home / ".claude" / "rig-rules"
-global_hashes = global_manifest_hashes(home / ".claude" / ".rig-global-manifest")
+global_core = claude_home / "CLAUDE.md"
+global_rules_dir = claude_home / "rig-rules"
+global_hashes = global_manifest_hashes(claude_home / ".rig-global-manifest")
 referenced_rules = sorted(set(re.findall(r"rig-rules/([A-Za-z0-9_.-]+\.md)", read_global(global_core))))
 installed_rule_files = sorted(
     path.name for path in global_rules_dir.glob("*.md")
@@ -3983,8 +3994,8 @@ elif not referenced_rules:
     if installed_rule_files or any(rel.startswith("rig-rules/") for rel in global_hashes):
         check("global_brain_rules", True,
               "installed global brain predates the on-demand rule split; it references none of the "
-              "%d rule files in ~/.claude/rig-rules/ — diff ~/.claude/CLAUDE.md against the installer template to adopt the split"
-              % len(installed_rule_files),
+              "%d rule files in %s/rig-rules/ — diff %s/CLAUDE.md against the installer template to adopt the split"
+              % (len(installed_rule_files), global_core.parent, global_core.parent),
               state=ADVISORY)
     else:
         check("global_brain_rules", True,
@@ -4023,6 +4034,35 @@ else:
     else:
         check("global_brain_rules", True,
               "%d on-demand rule files present and unchanged" % len(referenced_rules))
+
+# ── Provider configuration roots (#706) ──────────────────────────────────────
+# The global manifest is the inventory upgrade and doctor trust. It must live
+# in the same root the provider actually reads; a manifest under the historical
+# path while an override points elsewhere is the silent state this exists to
+# catch -- install looks healthy while the provider never sees the files.
+provider_roots, root_problems = [], []
+for provider, variable, resolved, legacy in (
+    ("claude", "CLAUDE_CONFIG_DIR", claude_home, home / ".claude"),
+    ("codex", "CODEX_HOME", codex_global_home, home / ".agents"),
+):
+    override = os.environ.get(variable, "").strip()
+    manifest = resolved / ".rig-global-manifest"
+    legacy_manifest = legacy / ".rig-global-manifest"
+    if manifest.is_file():
+        provider_roots.append(f"{provider}: {manifest}")
+        continue
+    if override and legacy_manifest.is_file() and legacy_manifest != manifest:
+        message = (f"{provider}: manifest lives at {legacy_manifest} but "
+                   f"{variable} resolves to {resolved}")
+        provider_roots.append(message)
+        root_problems.append(message)
+        continue
+    provider_roots.append(f"{provider}: no Rig global install")
+check("provider_config_roots", not root_problems,
+      "global manifests match the resolved provider roots: " + "; ".join(provider_roots)
+      if not root_problems else "; ".join(root_problems),
+      fix="re-run the global layer with --strategy upgrade and the override set; "
+          "it reads the legacy manifest as the baseline and writes the resolved root")
 
 # Idempotence gate: doctor is a read-only diagnostic and deliberately never
 # re-invokes the installer against a live project tree (there is no safe way
