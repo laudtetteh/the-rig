@@ -1178,12 +1178,26 @@ SH
 }
 
 @test "doctor subprocess text decodes always state an explicit encoding" {
-  # A text=True call without encoding= decodes with the process locale, which
-  # is the class of bug in #813. Guard every call, not just the one that broke.
-  local doctor offending
+  # A text=True or universal_newlines=True call without a real encoding=
+  # decodes with the process locale, which is the class of bug in #813.
+  # encoding=None is the same defect spelled differently. Guard every call.
+  local doctor
   doctor="$BATS_TEST_DIRNAME/../templates/project/bin/rig"
-  if offending=$(grep -n 'text=True' "$doctor" | grep -v 'encoding='); then
-    printf 'text=True without encoding=:\n%s\n' "$offending" >&2
-    return 1
-  fi
+  python3 - "$doctor" <<'PY'
+import re, sys
+
+text_decode = re.compile(r"\b(?:text|universal_newlines)\s*=\s*True\b")
+explicit_encoding = re.compile(r"\bencoding\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+bad = []
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for number, line in enumerate(handle, 1):
+        if not text_decode.search(line):
+            continue
+        match = explicit_encoding.search(line)
+        if match is None or not (match.group(1) or match.group(2) or "").strip():
+            bad.append("%d: %s" % (number, line.strip()))
+if bad:
+    sys.stderr.write("text decodes without an explicit encoding:\n%s\n" % "\n".join(bad))
+    sys.exit(1)
+PY
 }

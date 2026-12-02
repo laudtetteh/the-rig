@@ -129,7 +129,9 @@ if command -v python3 >/dev/null 2>&1; then
   _identity_input=$(printf '%s' "$INPUT" | python3 -c "
 import json, sys
 try:
-    d=json.load(sys.stdin)
+    # Bytes in, UTF-8 decoded explicitly: the payload is not ASCII, and the
+    # process locale must not decide how it is read (#813).
+    d=json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
     def text(value): return value if isinstance(value, str) else ''
     print(json.dumps([
         text(d.get('source')), text(d.get('session_id')),
@@ -140,12 +142,12 @@ try:
 except Exception:
     pass
 " 2>/dev/null || true)
-  SOURCE=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0])' 2>/dev/null || true)
-  NATIVE_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.load(sys.stdin)[1])' 2>/dev/null || true)
-  ROOT_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.load(sys.stdin)[2])' 2>/dev/null || true)
-  PARENT_NATIVE_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.load(sys.stdin)[3])' 2>/dev/null || true)
-  NATIVE_TITLE=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.load(sys.stdin)[4])' 2>/dev/null || true)
-  AGENT_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.load(sys.stdin)[5])' 2>/dev/null || true)
+  SOURCE=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[0])' 2>/dev/null || true)
+  NATIVE_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[1])' 2>/dev/null || true)
+  ROOT_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[2])' 2>/dev/null || true)
+  PARENT_NATIVE_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[3])' 2>/dev/null || true)
+  NATIVE_TITLE=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[4])' 2>/dev/null || true)
+  AGENT_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[5])' 2>/dev/null || true)
 fi
 
 SNAPSHOT="$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
@@ -161,8 +163,8 @@ if [[ -n "$NATIVE_SESSION_ID" && -n "$AGENT_ID" && -x "$REPO/bin/rig" ]]; then
   # Provider-documented subagent hooks retain the root session ID and add
   # agent_id. Resolve read-only: a child must never bootstrap or rename a root.
   BIND_RESULT=$("$REPO/bin/rig" session resolve --agent "${RIG_AGENT:-claude}" --native-session-id "$NATIVE_SESSION_ID" --json 2>/dev/null) || exit 0
-  SESSION_FILE=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])' 2>/dev/null) || exit 0
-  SESSION_UUID=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])' 2>/dev/null) || exit 0
+  SESSION_FILE=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))["session_file"])' 2>/dev/null) || exit 0
+  SESSION_UUID=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))["anchor"])' 2>/dev/null) || exit 0
   export RIG_SESSION_FILE="$SESSION_FILE" RIG_SESSION_ANCHOR="$SESSION_UUID"
 elif [[ -n "$NATIVE_SESSION_ID" && -x "$REPO/bin/rig" ]]; then
   BIND_ARGS=(--agent "${RIG_AGENT:-claude}" --native-session-id "$NATIVE_SESSION_ID" --source "$SOURCE")
@@ -171,8 +173,8 @@ elif [[ -n "$NATIVE_SESSION_ID" && -x "$REPO/bin/rig" ]]; then
   [[ -n "$NATIVE_TITLE" ]] && BIND_ARGS+=(--native-title "$NATIVE_TITLE")
   [[ "$SOURCE" == resume ]] && BIND_ARGS+=(--allow-continuation)
   BIND_RESULT=$(RIG_SESSION_PID="$SESSION_PID" "$REPO/bin/rig" session bind "${BIND_ARGS[@]}" 2>/dev/null) || exit 0
-  SESSION_FILE=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])' 2>/dev/null) || exit 0
-  SESSION_UUID=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])' 2>/dev/null) || exit 0
+  SESSION_FILE=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))["session_file"])' 2>/dev/null) || exit 0
+  SESSION_UUID=$(printf '%s' "$BIND_RESULT" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))["anchor"])' 2>/dev/null) || exit 0
   export RIG_SESSION_FILE="$SESSION_FILE" RIG_SESSION_ANCHOR="$SESSION_UUID"
 fi
 
