@@ -30,10 +30,10 @@ install_provider() {
 }
 
 # Scan generated provider artifacts for project-local `.claude/` references.
-# References to the installer's own template tree and to the Claude global
-# layer are not artifacts this install replaced; a skill inventory that
-# classifies every provider's manifest entries keeps naming every artifact
-# root by design.
+# A reference is allowed only from its own context, exactly as the production
+# transform decides: a template-tree prefix, the Claude global layer, or a
+# regex matcher that must classify every provider's manifest entries. A line
+# that merely mentions one of those elsewhere does not excuse another match.
 scan_provider_artifacts() {
   local target="$1"
   shift
@@ -44,20 +44,26 @@ import sys
 
 target = Path(sys.argv[1])
 roots = [target / name for name in sys.argv[2:]]
-reference = re.compile(r"\.claude/(?:commands|skills)/[^\s`'\")]*")
-allowed = (
-    re.compile(r"templates/project/"),
-    re.compile(r"\$TEMPLATES/"),
-    re.compile(r"(?:^|[^A-Za-z0-9_~/])~/\.claude/"),
-    re.compile(r"\$HOME/\.claude/"),
-    re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\("),
-)
+reference = re.compile(r"\.claude/(?:commands|skills)(?:/[^\s`'\")]*)?(?![A-Za-z0-9_.-])")
+inventory_call = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\([^)]*$")
+
+
+def allowed(line, start):
+    before = line[:start]
+    if before.endswith(("templates/project/", "$TEMPLATES/")):
+        return True
+    if before.endswith(("~/", "$HOME/")):
+        return True
+    # Inside an unclosed re.<fn>(...) call that classifies manifest paths.
+    return bool(inventory_call.search(before))
+
+
 failures = []
 for root in roots:
     for path in sorted(root.rglob("*.md")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             for match in reference.finditer(line):
-                if any(pattern.search(line) for pattern in allowed):
+                if allowed(line, match.start()):
                     continue
                 failures.append(
                     "%s:%d: %s" % (path.relative_to(target), number, match.group(0))
@@ -77,11 +83,23 @@ PY
     printf '%s\n' "$output"
     return 1
   fi
-  # The rewrite points at the generated artifact this install created.
+  # The rewrite points at the generated artifact this install created. A
+  # delete instruction names the whole skill directory, because the wrapper
+  # and the reference are one installed skill.
   /usr/bin/grep -Fq '.agents/skills/${f%.md}/references/command.md' \
     "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
-  /usr/bin/grep -Fq '.agents/skills/rig-kickoff/references/command.md' \
+  /usr/bin/grep -Fq 'delete `.agents/skills/rig-kickoff/`' \
     "$TEST_ROOT/codex/.agents/skills/rig-kickoff/references/command.md"
+  if /usr/bin/grep -Fq 'delete `.agents/skills/rig-kickoff/references/command.md`' \
+    "$TEST_ROOT/codex/.agents/skills/rig-kickoff/references/command.md"; then
+    return 1
+  fi
+  # Staging records the wrapper beside the reference, and the inventory prose
+  # matches the skill directories the step lists.
+  /usr/bin/grep -Fq 'RIG_WRITTEN_PATHS+=(".agents/skills/${name%.md}/references/command.md" ".agents/skills/${name%.md}/SKILL.md")' \
+    "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
+  /usr/bin/grep -Fq 'every canonical command should be present' \
+    "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
 }
 
 @test "OpenCode artifacts name OpenCode command paths, never Claude command paths" {
@@ -108,12 +126,10 @@ import sys
 root = Path(sys.argv[1])
 # The Claude command sources under .claude/commands/ are Claude's adapters,
 # where `/rig-*` is the correct invocation form. Everything else ships to
-# every provider and must stay neutral. A line that explicitly frames the
-# slash form as Claude Code's own syntax is a legitimate context, not a
-# violation; add its exact framing to the allowlist.
-allowlist = (
-    re.compile(r"in Claude Code,? `/rig-"),
-)
+# every provider and must stay neutral. A match is allowed only when the text
+# immediately before it frames the slash form as Claude Code's own syntax, so
+# the framing cannot excuse an unrelated invocation later on the same line.
+claude_context = re.compile(r"in Claude Code,? `$")
 shared = [root / "CLAUDE.md", root / "PROJECT_BRIEF.md",
           root / "docs/features/README.md"]
 for directory in ("processes", "rules", "memory", "tasks/backlog"):
@@ -125,10 +141,10 @@ invocations = (
 failures = []
 for path in shared:
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if any(pattern.search(line) for pattern in allowlist):
-            continue
         for pattern in invocations:
             for match in pattern.finditer(line):
+                if claude_context.search(line[:match.start()]):
+                    continue
                 failures.append(
                     "%s:%d: %s" % (path.relative_to(root), number, match.group(0))
                 )

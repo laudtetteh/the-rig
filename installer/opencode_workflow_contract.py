@@ -46,7 +46,9 @@ def guard_body(name: str, body: str) -> str:
 #
 # A skill inventory that classifies every provider's manifest entries must keep
 # naming all artifact roots, so its matchers are left as written.
-_COMMAND_REFERENCE = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
+_COMMAND_REFERENCE = re.compile(
+    r"\.claude/commands(?:/(?P<rest>[^\s`'\"),]*))?(?![A-Za-z0-9_.-])"
+)
 _MULTI_PROVIDER_LINE = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
 _UNREWRITTEN_PREFIXES = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
 _OPENCODE_COMMAND_ROOT = ".opencode/commands/"
@@ -56,7 +58,7 @@ def _rewrite_reference(match: re.Match) -> str:
     """Map one `.claude/commands/` reference onto the OpenCode command."""
     if match.string[: match.start()].endswith(_UNREWRITTEN_PREFIXES):
         return match.group(0)
-    rest = match.group("rest")
+    rest = match.group("rest") or ""
     trailing = ""
     if rest.endswith(".") and not rest.endswith(".md"):
         trailing, rest = ".", rest[:-1]  # a sentence period, not the path

@@ -1398,22 +1398,21 @@ RIG_WRITTEN_PATHS+=(".claude/settings.json")
 ### 3c — Commands inventory check
 
 Only when Claude is a project target (0f). When it is not, do not inventory
-`.claude/commands/` and never offer to install a Claude command set into a
-project that did not select Claude.
+the Claude command directory and never offer to install a Claude command set
+into a project that did not select Claude.
 
 ```bash
 if [[ "${CLAUDE_PROJECT:-false}" != true ]]; then
-  echo "commands: not selected (Claude is not a project target; no .claude/commands/ inventory)"
+  echo "commands: not selected (Claude is not a project target; no Claude command inventory)"
 elif [[ ! -d "$REPO/.claude/commands" ]]; then
-  echo "commands: no .claude/commands/ directory (Claude is a project target but the command set is missing; re-run the project upgrade)"
+  echo "commands: no command set (the project upgrade did not deliver the command artifacts; re-run the project upgrade)"
 else
   ls "$REPO/.claude/commands/"
 fi
 ```
 
-When Claude *is* a project target, every command in `$TEMPLATES/.claude/commands/`
-should be present. List any that are missing and offer to install them. For each
-one installed:
+When Claude *is* a project target, every canonical command should be present.
+List any that are missing and offer to install them. For each one installed:
 ```bash
 FIXED+=("commands: installed $name")
 RIG_WRITTEN_PATHS+=(".claude/commands/$name")

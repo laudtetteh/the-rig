@@ -30,18 +30,28 @@ def rewrite_invocations(body: str, command_names: set[str]) -> str:
 # This block is intentionally duplicated from opencode_workflow_contract.py
 # rather than imported: installer/resolve-historical-base.py replays this file
 # standalone at a historical tag, where a sibling module may not exist.
-_COMMAND_REFERENCE = re.compile(r"\.claude/commands/(?P<rest>[^\s`'\"),]*)")
+_COMMAND_REFERENCE = re.compile(
+    r"\.claude/commands(?:/(?P<rest>[^\s`'\"),]*))?(?![A-Za-z0-9_.-])"
+)
 _MULTI_PROVIDER_LINE = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\(")
 _UNREWRITTEN_PREFIXES = ("templates/project/", "$TEMPLATES/", "~/", "$HOME/")
 _CODEX_COMMAND_ROOT = ".agents/skills/"
 _CODEX_COMMAND_SUFFIX = "/references/command.md"
+_DELETE_CONTEXT = re.compile(r"\bdelete\s+`?$", re.IGNORECASE)
+_WRITTEN_REFERENCE = re.compile(
+    r'^(?P<indent>\s*)RIG_WRITTEN_PATHS\+=\("'
+    r'(?P<path>\.agents/skills/[^"]+)/references/command\.md"\)'
+    r'(?P<tail>\s*)$',
+    re.MULTILINE,
+)
 
 
 def _rewrite_codex_reference(match: re.Match) -> str:
     """Map one `.claude/commands/` reference onto the generated Codex skill."""
-    if match.string[: match.start()].endswith(_UNREWRITTEN_PREFIXES):
+    before = match.string[: match.start()]
+    if before.endswith(_UNREWRITTEN_PREFIXES):
         return match.group(0)
-    rest = match.group("rest")
+    rest = match.group("rest") or ""
     trailing = ""
     if rest.endswith(".") and not rest.endswith(".md"):
         trailing, rest = ".", rest[:-1]  # a sentence period, not the path
@@ -51,6 +61,11 @@ def _rewrite_codex_reference(match: re.Match) -> str:
         return _CODEX_COMMAND_ROOT + "*" + _CODEX_COMMAND_SUFFIX
     if rest.endswith(".md"):
         stem = rest[:-3]
+        # A delete instruction must remove the whole generated skill: its
+        # wrapper is as much a part of the install as the reference, so
+        # pointing at the reference file alone would leave SKILL.md dangling.
+        if _DELETE_CONTEXT.search(before):
+            return _CODEX_COMMAND_ROOT + stem + "/" + trailing
     elif re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", rest):
         # A loop variable may or may not carry the `.md` extension; strip it
         # conditionally so the mapped path is right either way.
@@ -62,6 +77,23 @@ def _rewrite_codex_reference(match: re.Match) -> str:
     return _CODEX_COMMAND_ROOT + stem + _CODEX_COMMAND_SUFFIX + trailing
 
 
+def record_skill_wrappers(body: str) -> str:
+    """Record the generated wrapper next to its reference in upgrade staging.
+
+    A generated skill is two files. A canonical step that records the
+    reference path for staging must record SKILL.md too, or an upgrade leaves
+    the new wrapper unstaged.
+    """
+    def replace(match: re.Match) -> str:
+        return (
+            f'{match.group("indent")}RIG_WRITTEN_PATHS+=('
+            f'"{match.group("path")}/references/command.md" '
+            f'"{match.group("path")}/SKILL.md"){match.group("tail")}'
+        )
+
+    return _WRITTEN_REFERENCE.sub(replace, body)
+
+
 def rewrite_command_paths(body: str) -> str:
     """Point copied canonical text at this install's Codex skill artifacts."""
     rendered = []
@@ -70,7 +102,7 @@ def rewrite_command_paths(body: str) -> str:
             rendered.append(line)
             continue
         rendered.append(_COMMAND_REFERENCE.sub(_rewrite_codex_reference, line))
-    return "\n".join(rendered)
+    return record_skill_wrappers("\n".join(rendered))
 
 
 def copy_project_skills(output: Path, skills_source: Optional[Path]) -> None:

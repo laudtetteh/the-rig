@@ -204,18 +204,88 @@ raw = {
     "project": units("raw", [project_path]),
 }
 
+# #832 rewrote the project brain's Claude invocation tokens into the neutral
+# form used by every other shared artifact. Each entry is an exact unit pair:
+# the old unit must be gone from live text and the replacement must exist in
+# the file (live or comment) so a directive cannot disappear silently.
+REWORDED = {
+    "`/rig-task` reads this section to orient itself when working on an existing project.":
+        "The `rig-task` command reads this section to orient itself when working on an existing project.",
+    "`/rig-post-merge`, `/rig-ship`, and related workflows read this field.":
+        "The `rig-post-merge` and `rig-ship` commands, and related workflows, read this field.",
+    "**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.":
+        "**Upgrade commits are not covered by this setting.** When the `rig-upgrade` command modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.",
+    "| `github` | GitHub issues required. `/rig-task` blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |":
+        "| `github` | GitHub issues required. The `rig-task` command blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |",
+    "| `none` | No issue tracker. Issue requirement is skipped in `/rig-task`, `/rig-ship`, and commit messages. Use for personal projects or prototypes. |":
+        "| `none` | No issue tracker. Issue requirement is skipped in the `rig-task` and `rig-ship` commands, and in commit messages. Use for personal projects or prototypes. |",
+    "**Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:":
+        "**Contribute mode** — opt-in GitHub issue submission via the `rig-gaps --submit` command:",
+    "# Enable once to allow /rig-gaps --submit to post public GitHub issues:":
+        "# Enable once to allow the rig-gaps --submit command to post public GitHub issues:",
+    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.':
+        'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running the `rig-wrap` command.',
+    "Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.":
+        "Run the `rig-wrap` command now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.",
+    'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.':
+        'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since the `rig-post-merge` command was last run.',
+    "Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway.\" Wait for the user's response before continuing.":
+        "Run the `rig-post-merge` command now — or say 'skip post-merge' to proceed anyway.\" Wait for the user's response before continuing.",
+    "**Before touching code** that overlaps with a documented feature, run `/rig-feature-context <feature>` to load the doc into context":
+        "**Before touching code** that overlaps with a documented feature, run the `rig-feature-context` command to load the doc into context",
+    "**After any PR** that changes a documented feature's logic, run `/rig-refresh-feature-doc <feature>` to keep the doc current":
+        "**After any PR** that changes a documented feature's logic, run the `rig-refresh-feature-doc` command to keep the doc current",
+    "**To document a new feature**, run `/rig-doc-feature <feature name>` immediately after researching it — capture the knowledge while it's fresh":
+        "**To document a new feature**, run the `rig-doc-feature` command with the feature name immediately after researching it — capture the knowledge while it's fresh",
+    "New project with no established backlog: `/rig-kickoff` (project mode).":
+        "New project with no established backlog: the `rig-kickoff` command (project mode).",
+    "Define or configure one unit of work: `/rig-task` (task intake).":
+        "Define or configure one unit of work: the `rig-task` command (task intake).",
+    "Execute one task or a simple ordered queue: `/rig-run` (task mode).":
+        "Execute one task or a simple ordered queue: the `rig-run` command (task mode).",
+    "Coordinate multiple tasks with conflicts/dependencies: `/rig-sprint` (sprint mode).":
+        "Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).",
+    "A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.":
+        "A task embedded in a `rig-run` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.",
+    "Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.":
+        "Controls how the `rig-post-merge` command handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.",
+    "If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.":
+        "If set to `playwright`, the `rig-review` command runs `npx playwright test` as an additional validation step and includes the result in the review report.",
+    "Included in `/rig-review` reports when set — links review findings to the environment under test.":
+        "Included in the `rig-review` command's reports when set — links review findings to the environment under test.",
+    "Read by `/rig-review` alongside `test-command`.":
+        "Read by the `rig-review` command alongside `test-command`.",
+    "Read by `/rig-review` to validate changes before reviewing the diff.":
+        "Read by the `rig-review` command to validate changes before reviewing the diff.",
+    "Set this once and every future `/rig-review` run uses it automatically.":
+        "Set this once and every future `rig-review` run uses it automatically.",
+    "The `/rig-doc-feature`, `/rig-feature-context`, and `/rig-refresh-feature-doc` commands resolve this path from the repository root.":
+        "The `rig-doc-feature`, `rig-feature-context`, and `rig-refresh-feature-doc` commands resolve this path from the repository root.",
+    "When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.":
+        "When set, the `rig-gaps --push` command appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.",
+    "When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.":
+        "When this sentinel file exists, the `rig-gaps --submit` command can create issues in `laudtetteh/the-rig` via the `gh` CLI.",
+}
+
 problems = []
+for old, new in REWORDED.items():
+    if new not in raw["project"]:
+        problems.append("reworded directive is missing from the brain: %s" % new[:160])
+    if old in live["project"]:
+        problems.append("reworded directive is still live: %s" % old[:160])
 for tag in ("global", "project"):
     if not pre[tag]:
         problems.append("empty pre-change fixture for %s" % tag)
         continue
-    removed = pre[tag] - live[tag]
-    if removed != moved[tag]:
-        for unit in sorted(removed - moved[tag]):
+    reworded = set(REWORDED) if tag == "project" else set()
+    removed = (pre[tag] - live[tag]) - reworded
+    reviewed_moved = moved[tag] - reworded
+    if removed != reviewed_moved:
+        for unit in sorted(removed - reviewed_moved):
             problems.append("%s unit disappeared without review: %s" % (tag, unit[:160]))
-        for unit in sorted(moved[tag] - removed):
+        for unit in sorted(reviewed_moved - removed):
             problems.append("%s unit on the move list is still live or renamed: %s" % (tag, unit[:160]))
-    gone = moved[tag] - raw[tag]
+    gone = (moved[tag] - raw[tag]) - reworded
     for unit in sorted(gone):
         problems.append("%s moved unit is not in the file at all (deleted, not commented): %s" % (tag, unit[:160]))
 
