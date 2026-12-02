@@ -121,6 +121,10 @@ set -eu
 REPO=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 ROOTS_BIN="$REPO/bin"
 [[ -f "$ROOTS_BIN/rig_project_roots.py" ]] || ROOTS_BIN="$REPO/templates/project/bin"
+# -B keeps the import from writing __pycache__ beside the source. A maintainer
+# checkout has bin/, but CI and a fresh clone do not, so the fallback resolves
+# into the shipped template tree and a stray .pyc there is an ignored build
+# artifact (#791: the installer refuses to copy bytecode).
 PYTHONPATH="$ROOTS_BIN" python3 -B - <<'PY'
 import pathlib
 import re
