@@ -125,6 +125,8 @@ PYEOF
 @test "every tracked doc under docs/ is listed in the docs index" {
   # The original defect was a tracked, unindexed doc that no test could see:
   # the existing check only proves index -> tracked, not tracked -> index.
+  # Nested docs are included: a category subdirectory is still a tracked doc
+  # with no other discovery path.
   python3 - "$REPO_ROOT" <<'PYEOF'
 import pathlib
 import subprocess
@@ -137,7 +139,7 @@ tracked = subprocess.run(
 index = (repo / "docs/INDEX.md").read_text()
 missing = [
     path for path in tracked
-    if path.count("/") == 1 and path != "docs/INDEX.md"
+    if path != "docs/INDEX.md"
     and f"({path.split('/', 1)[1]})" not in index
 ]
 if missing:

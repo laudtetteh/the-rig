@@ -74,6 +74,25 @@ For deeper customization of individual components, see the sections below.
 
 ---
 
+## Where documents go
+
+Two directories hold documents, and the audience decides which one:
+
+- `<repo>/docs/` — documents a reader of the repository needs: architecture,
+  configuration, decisions, incident lessons, provider contracts and their
+  evidence. It ships with the project, so every file here needs a row in
+  `<repo>/docs/INDEX.md` in the same change; that row is its reference (the
+  index itself is the only exception).
+- `$RIG_DIR/docs/` — session material: research, sprint plans, audits, reviews,
+  and status reports. It lives with the Rig's own files rather than the project
+  docs, and in stealth or external tracking it is outside the repository.
+
+If a document only informs the session that produced it, it is not a repo doc —
+file it under `$RIG_DIR/docs/` (create the directory if needed) and leave the
+tracked `docs/` alone.
+
+---
+
 ## Adapting for your language stack
 
 ### Python-only project

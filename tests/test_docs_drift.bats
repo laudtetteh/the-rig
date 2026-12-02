@@ -342,8 +342,10 @@ PY
 @test "no doc repeats a section heading or a singleton metadata block" {
   # Merge resolutions kept both sides: whole sections duplicated, and so did
   # the "**Status:**" / "**Decision:**" / "**Reviewed:**" paragraphs that open
-  # a document. The heading rule is scoped to docs/ and fence-aware, because a
-  # fenced example may legitimately repeat a heading.
+  # a document. README.md is included because it is the most-read document and
+  # duplicated its Requirements section twice. The heading rule is scoped to
+  # tracked prose, and is fence-aware, because a fenced example may
+  # legitimately repeat a heading.
   python3 - "$REPO_ROOT" <<'PYEOF'
 import pathlib, sys
 from collections import Counter
@@ -351,7 +353,8 @@ from collections import Counter
 root = pathlib.Path(sys.argv[1])
 singletons = ("**Status:**", "**Reviewed:**", "**Decision:**")
 bad = []
-for path in sorted((root / "docs").glob("*.md")):
+paths = sorted((root / "docs").glob("*.md")) + [root / "README.md"]
+for path in paths:
     in_fence = False
     heads, metas = [], []
     for line in path.read_text(errors="replace").splitlines():
@@ -386,7 +389,7 @@ from collections import Counter
 
 root = pathlib.Path(sys.argv[1])
 bad = []
-for path in sorted((root / "docs").glob("*.md")):
+for path in sorted((root / "docs").glob("*.md")) + [root / "README.md"]:
     in_fence = False
     table = []
     for line in path.read_text(errors="replace").splitlines() + [""]:
@@ -407,5 +410,24 @@ for path in sorted((root / "docs").glob("*.md")):
             table = []
 if bad:
     raise SystemExit("identical table rows repeated:\n" + "\n".join(bad))
+PYEOF
+}
+
+@test "changelog keeps one change-type section per release" {
+  # v1.6.0 carried a second "### Added" / "### Changed" block with no version
+  # heading above it. A version-heading check cannot see that, and neither can
+  # the heading or row guards, because the duplicate is valid text. Keep a
+  # Changelog permits each type once per release, so this is objective.
+  python3 - "$REPO_ROOT/CHANGELOG.md" <<'PYEOF'
+import pathlib, sys
+
+version, seen = None, set()
+for number, line in enumerate(pathlib.Path(sys.argv[1]).read_text().splitlines(), 1):
+    if line.startswith("## ["):
+        version, seen = line[3:].strip(), set()
+    elif line.startswith("### "):
+        if line in seen:
+            raise SystemExit(f"duplicate {line!r} in {version} at line {number}")
+        seen.add(line)
 PYEOF
 }
