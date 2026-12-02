@@ -69,7 +69,7 @@ CLI's own text. Do not reproduce a flag list.
 Keep these visible instead of summarising them away:
 
 - `ok` and the exit code.
-- Every `checks[]` row whose `state` is not `ok` (especially `fail`), with its
+- Every `checks[]` row whose `state` is not `pass` (especially `fail`), with its
   `detail` and its `fix` text. A `skipped` check is not a failure; show why.
 - For a fix: `check`, `status`, `detail`, and the applied result.
 

@@ -41,7 +41,7 @@ No arguments. Output the tables below directly — do not read individual comman
 
 | Command | What it does |
 |---|---|
-| `/rig-do` | Universal passthrough to the project CLI, invoked as `/rig-do <verb> [args...]`. Reaches every verb the CLI advertises, forwards every argument and flag verbatim, accepts `-- <raw args>`, and delegates `--help` to the CLI instead of re-documenting flags. Use it for any verb without a curated command. |
+| `/rig-do` | Universal passthrough to the project CLI, invoked as `/rig-do <verb> [args...]`. Reaches every runnable verb the CLI advertises (the `codex` and `claude` launchers are printed, not run), forwards every argument and flag verbatim, accepts `-- <raw args>`, and delegates `--help` to the CLI instead of re-documenting flags. Use it for any verb without a curated command. |
 | `/rig-doctor` | Run the installation diagnosis; `--fix --check worktree_bootstrap\|codex_skill_parity` previews one allowlisted repair and applies it only after `--confirm` (no default check). Distinct from `/rig-status --health`, which is the dashboard's health mode. |
 | `/rig-worktree` | Restore the stealth artifacts a linked worktree is missing. Text output only — this verb has no JSON mode. |
 | `/rig-memory` | `memory validate` by default, or `memory repair-markers` with `--repair`. Snapshots and workflow locks stay reachable through `/rig-do`. |
@@ -107,9 +107,10 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 
 ## CLI commands (run directly)
 
-`bin/rig` is the project-local dispatcher. **Every verb below — and every verb
-`rig --help` lists — is reachable through `/rig-do <verb> [args...]`**, which
-forwards arguments and flags verbatim. Rows that say "also" name the curated
+`bin/rig` is the project-local dispatcher. **Every runnable verb below — and every
+runnable verb `rig --help` lists — is reachable through `/rig-do <verb> [args...]`**,
+which forwards arguments and flags verbatim. The `codex` and `claude` launchers are
+the exception: `/rig-do` prints them rather than running them. Rows that say "also" name the curated
 front end for that verb; each accepts `-- <raw args>` and forwards the
 remainder to the underlying verb.
 
@@ -145,10 +146,10 @@ current`, `rig session bind`, `rig session retrofit`, `rig session obligation`,
 append-progress`, `rig memory write-snapshot`, `rig memory restore-snapshot`,
 `rig memory workflow-lock`, `rig upgrade rollback`.
 
-The launchers are listed here but are not runnable through a skill: `/rig-do codex`
-and `/rig-do claude` print the resolved launcher command (`rig codex` or
-`rig claude`) for the user to run, because a skill cannot start the session it
-runs inside.
+The launchers are not in the table because they cannot run through a skill:
+`/rig-do codex` and `/rig-do claude` print the resolved launcher command
+(`rig codex` or `rig claude`) for the user to run, because a skill cannot start
+the session it runs inside.
 
 The one judgement call: `memory validate` and `memory repair-markers` are listed above
 because they are safe to run by hand during recovery and `/rig-memory` curates them.
