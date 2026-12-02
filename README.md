@@ -493,6 +493,7 @@ Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 /rig-session-name      →  derive a name strictly from the current conversation/session and present it as a suggestion
 /rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, ensure memory is current
 /rig-gaps          →  compile workflow friction from RIG_GAPS.md + ERRORS.md; format for submission
+/rig-sweep         →  post-work omission audit: verify this session's claims, then tracker, task files, repo, worktrees, related projects, and unfiled work; read-only until an approved filing step
 /rig-gaps --push   →  append unsubmitted entries to local Rig repo (requires rig-gaps-push-target: in CLAUDE.md)
 /rig-gaps --submit →  create public GitHub issues in laudtetteh/the-rig (opt-in; requires .rig-contribute-enabled + gh auth)
 /rig-upgrade                →  refresh latest Rig source and run guarded upgrade
