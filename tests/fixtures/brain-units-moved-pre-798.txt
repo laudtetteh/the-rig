@@ -1,3 +1,4 @@
+# source=e8717257602fad67513b4f95e7ab907cedae5eef
 global	Fill in once.
 global	Installed at: `~/.claude/CLAUDE.md` Loaded automatically by Claude Code at the start of every session, in every project.
 global	Keep this file lean.
@@ -13,7 +14,6 @@ global	The agent uses this to tailor responses to your background and goals.
 global	These instructions are a fallback for sessions where the hooks are absent or fail.
 project	**External $RIG_DIR/ note:** if `.rigpath` exists at the project root, all `$RIG_DIR/` paths above resolve to the external directory it points to.
 project	**Hook-enforced:** The `SessionStart` hook automatically injects `CONTEXT_SNAPSHOT.md` and any pending flag warnings before the first turn.
-project	**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.
 project	Check manually only if the hook is absent or the session started without one.
 project	Claude Code loads this file natively.
 project	Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported global instructions and generated personal skills.
@@ -56,4 +56,3 @@ project	This is the Claude-native compatibility source for a project that may ru
 project	When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.
 project	When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.
 project	`/rig-task` reads this section to orient itself when working on an existing project.
-project	`housekeeping: direct-push` applies to memory and post-merge commits only — not to Rig upgrades.

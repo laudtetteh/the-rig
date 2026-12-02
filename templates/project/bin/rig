@@ -3582,8 +3582,11 @@ else:
 # ── Global on-demand rule files (#798) ────────────────────────────────────────
 # The always-on global brain points at ~/.claude/rig-rules/<name>.md by path.
 # A partially upgraded install leaves the core referencing files that do not
-# exist, or files whose content no longer matches the recorded manifest hash.
-# Both are invisible without this check.
+# exist; that is a failure. A *customized* rule is not: docs/customizing.md
+# tells users to edit these files, and the upgrade preserves their edit, so a
+# changed hash is advisory. An installed core that references no rule files
+# while rig-rules/ exists is the pre-split core: report it as advisory rather
+# than skipped, so a partial upgrade stays visible (#798 review, D2/D3).
 def global_manifest_hashes(path):
     hashes = {}
     try:
@@ -3608,10 +3611,22 @@ global_core = home / ".claude" / "CLAUDE.md"
 global_rules_dir = home / ".claude" / "rig-rules"
 global_hashes = global_manifest_hashes(home / ".claude" / ".rig-global-manifest")
 referenced_rules = sorted(set(re.findall(r"rig-rules/([A-Za-z0-9_.-]+\.md)", read_global(global_core))))
+installed_rule_files = sorted(
+    path.name for path in global_rules_dir.glob("*.md")
+) if global_rules_dir.is_dir() else []
 if not global_core.is_file():
     check("global_brain_rules", True, "skipped: no global Claude brain installed", state=SKIPPED)
 elif not referenced_rules:
-    check("global_brain_rules", True, "skipped: global brain references no on-demand rule files", state=SKIPPED)
+    if installed_rule_files or any(rel.startswith("rig-rules/") for rel in global_hashes):
+        check("global_brain_rules", True,
+              "installed global brain predates the on-demand rule split; it references none of the "
+              "%d rule files in ~/.claude/rig-rules/ — diff ~/.claude/CLAUDE.md against the installer template to adopt the split"
+              % len(installed_rule_files),
+              state=ADVISORY)
+    else:
+        check("global_brain_rules", True,
+              "skipped: no on-demand rule files are installed and the brain references none",
+              state=SKIPPED)
 else:
     missing_rules, drifted_rules, untracked_rules = [], [], []
     for name in referenced_rules:
@@ -3621,8 +3636,6 @@ else:
             continue
         recorded = global_hashes.get("rig-rules/" + name, "")
         if not recorded:
-            # Present but not installed through the manifest: not a broken
-            # upgrade, so advisory rather than a failure.
             untracked_rules.append(name)
             continue
         try:
@@ -3632,17 +3645,17 @@ else:
             continue
         if actual != recorded:
             drifted_rules.append(name)
-    if missing_rules or drifted_rules:
+    if missing_rules:
+        check("global_brain_rules", False, "missing: " + ", ".join(missing_rules),
+              fix="re-run the global layer upgrade (it recreates a missing rule file), or copy the file back from the installer template")
+    elif drifted_rules or untracked_rules:
         detail = []
-        if missing_rules:
-            detail.append("missing: " + ", ".join(missing_rules))
         if drifted_rules:
-            detail.append("drifted: " + ", ".join(drifted_rules))
-        check("global_brain_rules", False, "; ".join(detail),
-              fix="re-run /rig-upgrade for the global layer, or restore the file from the installer template")
-    elif untracked_rules:
+            detail.append("customized since install: " + ", ".join(drifted_rules))
+        if untracked_rules:
+            detail.append("present but not manifest-tracked: " + ", ".join(untracked_rules))
         check("global_brain_rules", True,
-              "present but not manifest-tracked: " + ", ".join(untracked_rules),
+              "; ".join(detail) + " — expected when you edit these files; the upgrade preserves your version",
               state=ADVISORY)
     else:
         check("global_brain_rules", True,

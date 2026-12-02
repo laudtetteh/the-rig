@@ -19,10 +19,10 @@ because the user fills in personal context; the research brief measured one at
 | Global brain, before | 318 | 263 | 16,859 | 31 |
 | Global brain, after | 182 | 114 | 13,185 | 23 |
 | Project brain, before | 391 | 291 | 16,311 | 8 |
-| Project brain, after | 416 | 236 | 12,201 | 8 |
+| Project brain, after | 409 | 240 | 12,512 | 8 |
 
-Totals across both always-on files: **33,170 B → 25,386 B (−23%)**, and
-**554 → 350 live lines (−37%)**. The global template drops 43% of its raw lines
+Totals across both always-on files: **33,170 B → 25,697 B (−23%)**, and
+**554 → 354 live lines (−36%)**. The global template drops 43% of its raw lines
 (318 → 182), which is the line-count target Anthropic publishes: "target under
 200 lines per CLAUDE.md file. Longer files consume more context and reduce
 adherence" (Claude Code memory docs, read 2026-12-01). The project template's
@@ -51,7 +51,8 @@ file loads together with the importing file, which would leave them always-on.
 ## What moved, and where
 
 Each file is installed to `~/.claude/rig-rules/` and indexed by the core's
-`## On-demand rules` table. The table is the index; there is no other pointer.
+`## On-demand rules` table. The intro line above it gives the installed base
+path; the table is the only index, and every shipped file must appear in it.
 
 | Moved from the global brain | New file | Read when |
 |---|---|---|
@@ -83,10 +84,11 @@ records the units that are intentionally no longer live. The test then:
 3. requires every moved unit to still appear in the raw file, so a unit on the
    move list was moved into a comment, never deleted.
 
-The move lists are 13 global and 46 project units, all explanatory prose or
+The move lists are 13 global and 44 project units, all explanatory prose or
 section-introduction text that is now inside an HTML comment. No numbered hard
-rule is on either list. Changing that set is a deliberate act: the fixture must
-be regenerated and reviewed.
+rule is on either list. One project policy sentence — the upgrade-commit rule —
+was initially commented and has been moved back to live text. Changing the set
+is a deliberate act: the fixture must be regenerated and reviewed.
 
 ## What is enforced now
 
@@ -99,7 +101,7 @@ be regenerated and reviewed.
 | On-demand rule files | every shipped file indexed; every indexed file shipped |
 | `@` imports of `rig-rules` | none |
 | Fresh install and v1.32.1 upgrade | files created; row in both global manifests |
-| `rig doctor` | reports missing, drifted, or untracked rule files |
+| `rig doctor` | reports a missing rule file as a failure; a customized or untracked one as advisory; a pre-split core that references none as advisory |
 
 The byte ceilings are the anti-gaming guard: a line-only cap can be satisfied by
 joining lines, and comment growth is invisible to a live-line count.

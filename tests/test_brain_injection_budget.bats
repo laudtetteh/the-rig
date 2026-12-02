@@ -96,16 +96,37 @@ if "Load the matching file from `~/.claude/rig-rules/`" not in core:
     problems.append("the core does not tell the agent to load the file by path")
 
 # The failure mode this guards: an import inlines the file with the importing
-# brain, so an "@-imported" on-demand rule is still always-on (#798).
-import_lines = [
-    line for line in core_raw.splitlines()
-    if re.match(r"^\s*@", line) and "rig-rules/" in line
-]
+# brain, so an "@-imported" on-demand rule is still always-on (#798). An import
+# can be inline ("See @~/.claude/rig-rules/workflow.md"), so scan every live
+# line outside fences and inline code spans, not just line starts (#798 review,
+# D5).
+def inline_imports(text):
+    found = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        outside_code = re.sub(r"`[^`]*`", "", line)
+        if re.search(r"@\S*rig-rules/", outside_code):
+            found.append(line.strip())
+    return found
+
+# Non-vacuous self-check: an inline import must be caught, and a backticked
+# mention of the marker must not be.
+if not inline_imports("See @~/.claude/rig-rules/workflow.md for details"):
+    problems.append("inline @ import detector missed a seeded inline import")
+if inline_imports("These are read by instruction, never `@`-imported."):
+    problems.append("inline @ import detector flagged a backticked mention")
+
+import_lines = inline_imports(core_raw)
 if import_lines:
     problems.append("rig-rules referenced by @ import: " + "; ".join(import_lines))
 for path in sorted(pathlib.Path(rules_path).glob("*.md")):
     text = path.read_text(encoding="utf-8")
-    imports = [line for line in text.splitlines() if re.match(r"^\s*@", line)]
+    imports = inline_imports(text)
     if imports:
         problems.append("%s contains an @ import: %s" % (path.name, imports[0]))
 
@@ -160,7 +181,7 @@ rule_files = sorted(str(path) for path in pathlib.Path(rules_path).glob("*.md"))
 def read_fixture(path):
     tagged = collections.defaultdict(set)
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+        if not line.strip() or line.startswith("#"):
             continue
         tag, unit = line.split("\t", 1)
         tagged[tag].add(unit)
@@ -256,9 +277,22 @@ assert item["state"] == "pass", item
 assert "4 on-demand rule files" in item["detail"], item
 '
 
-  # A partially upgraded install: one file missing, one edited.
-  rm "$fake_home/.claude/rig-rules/workflow.md"
+  # A documented customization must not fail doctor or advertise a fix that
+  # cannot clear it. Only a missing file is a failure (#798 review, D2).
   printf '\nedited\n' >> "$fake_home/.claude/rig-rules/git-conventions.md"
+  run env HOME="$fake_home" bash -c 'cd "$1" && ./bin/rig doctor --json' _ "$project"
+  [ "$status" -le 1 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+item = next(c for c in report["checks"] if c["name"] == "global_brain_rules")
+assert item["state"] == "advisory", item
+assert "customized since install: git-conventions.md" in item["detail"], item
+assert "fix" not in item, item
+'
+
+  # A partially upgraded install: the file the core names is gone.
+  rm "$fake_home/.claude/rig-rules/workflow.md"
   run env HOME="$fake_home" bash -c 'cd "$1" && ./bin/rig doctor --json' _ "$project"
   [ "$status" -le 1 ]
   printf '%s' "$output" | python3 -c '
@@ -267,8 +301,85 @@ report = json.load(sys.stdin)
 item = next(c for c in report["checks"] if c["name"] == "global_brain_rules")
 assert item["state"] == "fail", item
 assert "missing: workflow.md" in item["detail"], item
-assert "drifted: git-conventions.md" in item["detail"], item
+assert "global layer upgrade" in item["fix"], item
 '
+}
+
+@test "both global manifests classify the rule rows as rig-owned (#798 review D4)" {
+  local fake_home="$BATS_TEST_TMPDIR/home"
+  local project="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$fake_home" "$project"
+  git -C "$project" init -q
+  git -C "$project" -c user.email=test@example.com -c user.name=Test commit -q --allow-empty -m init
+
+  run env HOME="$fake_home" bash "$REPO_ROOT/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy merge \
+    --project-agent claude --global-agent both --no-notifications
+  [ "$status" -eq 0 ]
+
+  python3 - "$fake_home/.claude/.rig-global-manifest.json" "$fake_home/.agents/.rig-global-manifest.json" <<'PYEOF'
+import json
+import sys
+
+claude_rows = json.load(open(sys.argv[1]))["entries"]
+codex_rows = json.load(open(sys.argv[2]))["entries"]
+problems = []
+for rel, entry in sorted(claude_rows.items()):
+    if rel.startswith("rig-rules/") and entry.get("owner") != "rig":
+        problems.append("claude row %s owner=%r" % (rel, entry.get("owner")))
+for rel, entry in sorted(codex_rows.items()):
+    if rel.startswith(".claude/rig-rules/"):
+        if entry.get("owner") != "rig":
+            problems.append("codex row %s owner=%r" % (rel, entry.get("owner")))
+        if entry.get("source") != "claude-native":
+            problems.append("codex row %s source=%r" % (rel, entry.get("source")))
+if len([r for r in codex_rows if r.startswith(".claude/rig-rules/")]) != 4:
+    problems.append("expected 4 codex rule rows, got %d" % len([r for r in codex_rows if r.startswith(".claude/rig-rules/")]))
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PYEOF
+  [ "$status" -eq 0 ]
+}
+
+@test "upgrade preserves a user-created rule file instead of overwriting it (#798 review D1)" {
+  local fake_home="$BATS_TEST_TMPDIR/home"
+  local project="$BATS_TEST_TMPDIR/project"
+  local previous="$BATS_TEST_TMPDIR/v1.32.1"
+  mkdir -p "$fake_home" "$project" "$previous"
+  git -C "$project" init -q
+  git -C "$project" -c user.email=test@example.com -c user.name=Test commit -q --allow-empty -m init
+
+  run bash -c 'git -C "$1" archive v1.32.1 | tar -x -C "$2"' _ "$REPO_ROOT" "$previous"
+  [ "$status" -eq 0 ]
+  run env HOME="$fake_home" bash "$previous/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy merge \
+    --project-agent claude --global-agent claude --no-notifications
+  [ "$status" -eq 0 ]
+
+  # The state the review reproduced: a user writes their own rule at the path
+  # the new release introduces, before any Rig upgrade has tracked it.
+  mkdir -p "$fake_home/.claude/rig-rules"
+  printf '# my own workflow rule\n' > "$fake_home/.claude/rig-rules/workflow.md"
+
+  run env HOME="$fake_home" bash "$REPO_ROOT/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy upgrade \
+    --project-agent claude --global-agent claude --no-notifications
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Preserved user-owned rule file: rig-rules/workflow.md"* ]] || return 1
+  grep -q '# my own workflow rule' "$fake_home/.claude/rig-rules/workflow.md"
+  if grep -q '  rig-rules/workflow.md$' "$fake_home/.claude/.rig-global-manifest"; then return 1; fi
+  # The other three still install.
+  [ -f "$fake_home/.claude/rig-rules/code-quality.md" ]
+
+  # A second upgrade must preserve it again, not adopt it as an unchanged
+  # baseline and overwrite on the following run.
+  run env HOME="$fake_home" bash "$REPO_ROOT/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy upgrade \
+    --project-agent claude --global-agent claude --no-notifications
+  [ "$status" -eq 0 ]
+  grep -q '# my own workflow rule' "$fake_home/.claude/rig-rules/workflow.md"
+  if grep -q '  rig-rules/workflow.md$' "$fake_home/.claude/.rig-global-manifest"; then return 1; fi
 }
 
 @test "upgrade from a v1.32.1 install creates the rule files and both manifest rows (#798)" {
@@ -309,4 +420,17 @@ assert "drifted: git-conventions.md" in item["detail"], item
   grep -q '^# CLAUDE.md — Global Identity$' "$fake_home/.claude/CLAUDE.md"
   run grep -q '## On-demand rules' "$fake_home/.claude/CLAUDE.md"
   [ "$status" -ne 0 ]
+
+  # The dominant partial-upgrade state must be visible, not skipped: an old
+  # core that references none of the newly installed rule files (#798 review, D3).
+  run env HOME="$fake_home" bash -c 'cd "$1" && ./bin/rig doctor --json' _ "$project"
+  [ "$status" -le 1 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+item = next(c for c in report["checks"] if c["name"] == "global_brain_rules")
+assert item["state"] == "advisory", item
+assert "predates the on-demand rule split" in item["detail"], item
+assert "4 rule files" in item["detail"], item
+'
 }

@@ -3,6 +3,11 @@
 setup() {
   export CASE_DIR="$BATS_TEST_TMPDIR/project"
   export FAKE_BIN="$BATS_TEST_TMPDIR/bin"
+  # Keep every check hermetic: global checks (for example global_brain_rules)
+  # read ~/.claude, and a developer machine with a real install must not change
+  # the result of a project-doctor test (#798 review).
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME"
   mkdir -p "$CASE_DIR/bin" "$CASE_DIR/.rig/memory" "$CASE_DIR/.claude/commands" "$CASE_DIR/.git/info" "$FAKE_BIN"
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$CASE_DIR/bin/rig"
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$CASE_DIR/bin/rig-path.py"

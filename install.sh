@@ -195,8 +195,14 @@ is_rig_owned() {
       return 1 ;;
     .claude/rig-rules/*)
       # The same files recorded in the Codex global manifest so a both-agent
-      # install reports them for either provider (#798).
-      [[ -n "${MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]] && return 0
+      # install reports them for either provider (#798). is_rig_owned() has no
+      # manifest argument, and this row is written while MANIFEST_FILE is still
+      # the Claude global manifest, so accept either global manifest here.
+      if [[ -n "${MANIFEST_FILE:-}" ]] && \
+         { [[ "$MANIFEST_FILE" == "${GLOBAL_MANIFEST_FILE:-}" ]] || \
+           [[ "$MANIFEST_FILE" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; }; then
+        return 0
+      fi
       return 1 ;;
     *)
       return 1 ;;
@@ -3600,6 +3606,15 @@ PYEOF
       info "Recorded its current hash; rerun Upgrade after reviewing it."
       record_upgrade_result skipped-customized "$rel"
       write_manifest_entry "$dest_hash" "$rel" "$manifest_file" "$dest"
+    elif [[ "$rel" == rig-rules/* ]]; then
+      # A user may create or edit an on-demand rule before the first Rig
+      # upgrade that ships it (documented in docs/customizing.md). With no
+      # manifest entry there is no proof it is ours, so preserve it — and do
+      # not record a baseline, which would let the next Upgrade treat it as
+      # unmodified and overwrite it (#798 review, D1).
+      warn "Preserved user-owned rule file: ${rel}"
+      info "Delete or move it to receive the Rig template version."
+      record_upgrade_result skipped-customized "$rel"
     elif [[ "$rig_owned_default" == true ]] || is_rig_owned "$rel"; then
       _upgrade_write "$src" "$dest" "$base"
       success "Updated: ${rel}"

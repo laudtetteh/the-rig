@@ -142,12 +142,10 @@ housekeeping: direct-push
 
 Change this value to match your project's branching convention.
 
-<!--
-  **Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies
-  more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z`
-  branch and PR regardless of this value. `housekeeping: direct-push` applies to
-  memory and post-merge commits only — not to Rig upgrades.
--->
+**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies
+more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z`
+branch and PR regardless of this value. `housekeeping: direct-push` applies to
+memory and post-merge commits only — not to Rig upgrades.
 
 ---
 
@@ -249,31 +247,26 @@ rig-gaps-push-target:
 # test-command: bats tests/test_<scope>.bats
 ```
 
+<!-- Optional. Command to run the project's test suite. Read by `/rig-review` to validate changes before reviewing the diff. Set this once and every future `/rig-review` run uses it automatically. -->
+
 ```
 # lint-command: bash -n install.sh
 ```
 
+<!-- Optional. Command to run the linter or syntax checker. Read by `/rig-review` alongside `test-command`. -->
+
 ```
 # testing: playwright
 ```
+
+<!-- Optional. If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report. -->
 
 ```
 # staging-url:
 # prod-url:
 ```
 
-<!--
-  Optional. Command to run the project's test suite. Read by `/rig-review` to validate changes before
-  reviewing the diff. Set this once and every future `/rig-review` run uses it automatically.
-
-  Optional. Command to run the linter or syntax checker. Read by `/rig-review` alongside `test-command`.
-
-  Optional. If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional
-  validation step and includes the result in the review report.
-
-  Optional. Included in `/rig-review` reports when set — links review findings to the
-  environment under test.
--->
+<!-- Optional. Included in `/rig-review` reports when set — links review findings to the environment under test. -->
 
 **Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:
 

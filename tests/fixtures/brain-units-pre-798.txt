@@ -1,3 +1,4 @@
+# source=e8717257602fad67513b4f95e7ab907cedae5eef
 global	"10 years Python, new to Rust", "strong backend, weak on CSS"]
 global	"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.
 global	"prefer terse responses", "want a plan before code", "challenge my assumptions"]

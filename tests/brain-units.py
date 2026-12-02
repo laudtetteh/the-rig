@@ -2,7 +2,15 @@
 """Extract comparable sentence units from a brain template.
 
 Used by tests/test_brain_injection_budget.bats (#798/#799) and to regenerate
-tests/fixtures/brain-units-pre-798.txt. Two modes:
+tests/fixtures/brain-units-pre-798.txt. Usage:
+
+  brain-units.py live|raw [--tag TAG] FILE...
+
+With --tag, each line is printed as "TAG<TAB>unit", which is the fixture
+format. Fixture files start with a "# source=<sha>" line; readers skip lines
+beginning with "#".
+
+Two modes:
 
   live   strip HTML comments first (what a provider injects)
   raw    keep comments (what a human opens)
@@ -92,14 +100,26 @@ def units(text, keep_comments):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("live", "raw"):
+    args = sys.argv[1:]
+    if not args or args[0] not in ("live", "raw"):
         print(__doc__, file=sys.stderr)
         return 2
-    keep_comments = sys.argv[1] == "raw"
-    for path in sys.argv[2:]:
+    mode = args.pop(0)
+    tag = None
+    if args[:1] == ["--tag"]:
+        if len(args) < 2:
+            print("--tag needs a value", file=sys.stderr)
+            return 2
+        tag = args[1]
+        del args[:2]
+    if not args:
+        print(__doc__, file=sys.stderr)
+        return 2
+    keep_comments = mode == "raw"
+    for path in args:
         with open(path, encoding="utf-8") as handle:
             for unit in units(handle.read(), keep_comments):
-                print(unit)
+                print(("%s\t%s" % (tag, unit)) if tag else unit)
     return 0
 
 
