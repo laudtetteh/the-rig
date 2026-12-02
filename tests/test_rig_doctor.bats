@@ -1018,7 +1018,7 @@ assert names <= present
 for c in d["checks"]:
     assert set(c) in ({"name","ok","state","detail"}, {"name","ok","state","detail","fix"})
     assert c["state"] in ("pass","fail","skipped","advisory") and c["ok"] is (c["state"] != "fail")
-    assert ("fix" in c) <= (c["state"] == "fail")
+    assert ("fix" in c) <= (c["state"] in ("fail", "advisory"))
     assert isinstance(c["ok"], bool) and isinstance(c["detail"], str)'
 
   cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
@@ -1035,7 +1035,7 @@ EOF
 for c in d["checks"]:
     assert set(c) in ({"name","ok","state","detail"}, {"name","ok","state","detail","fix"})
     assert c["state"] in ("pass","fail","skipped","advisory") and c["ok"] is (c["state"] != "fail")
-    assert ("fix" in c) <= (c["state"] == "fail")
+    assert ("fix" in c) <= (c["state"] in ("fail", "advisory"))
     assert isinstance(c["ok"], bool) and isinstance(c["detail"], str)
 assert d["ok"] is False'
 }

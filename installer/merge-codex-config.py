@@ -18,11 +18,13 @@ except ImportError:  # Python 3.9 compatibility path is exercised on macOS.
 KEY = "project_doc_fallback_filenames"
 MAX_BYTES_KEY = "project_doc_max_bytes"
 ROOT_MARKERS_KEY = "project_root_markers"
+KNOWN_KEYS = (KEY, MAX_BYTES_KEY, ROOT_MARKERS_KEY)
 OVERRIDE_NAME = "AGENTS.override.md"
 AGENTS_NAME = "AGENTS.md"
 DEFAULT_MAX_BYTES = 32 * 1024
 DEFAULT_ROOT_MARKERS = [".git"]
 ADVISORY_PERCENT = 80
+TRUSTED = "trusted"
 
 
 def first_table_offset(text):
@@ -219,8 +221,38 @@ def plain_filename(name):
             and "/" not in name and "\\" not in name and "\0" not in name)
 
 
+def _array_end(text, start):
+    """Offset just past the balanced TOML array beginning at `start`."""
+    depth = 0
+    quote = None
+    escaped = False
+    for position in range(start, len(text)):
+        char = text[position]
+        if quote:
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'":
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+            if depth == 0:
+                return position + 1
+    raise ValueError("unterminated TOML array")
+
+
 def _top_level_block(text, key, table_offset):
-    """Raw value text of a top-level `key = ...` assignment, or None."""
+    """Raw value text of a top-level `key = ...` assignment, or None.
+
+    An array value may span lines, so `key = [\\n "a",\\n]` must not be read
+    as the single character "[".
+    """
     matches = list(re.finditer(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=", text))
     if len(matches) > 1:
         raise ValueError(f"multiple top-level {key} assignments are ambiguous")
@@ -229,8 +261,21 @@ def _top_level_block(text, key, table_offset):
     match = matches[0]
     if table_offset is not None and match.start() > table_offset:
         raise ValueError(f"{key} must be a top-level setting")
-    index = text.find("\n", match.end())
-    raw = text[match.end(): len(text) if index < 0 else index]
+    index = match.end()
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    if index < len(text) and text[index] == "[":
+        end = _array_end(text, index)
+        # Keep a trailing comment attached; parse_string_array skips it.
+        trail = end
+        while trail < len(text) and text[trail] in " \t":
+            trail += 1
+        if trail < len(text) and text[trail] == "#":
+            newline = text.find("\n", trail)
+            end = len(text) if newline < 0 else newline
+        return text[match.end():end].strip()
+    newline = text.find("\n", index)
+    raw = text[index: len(text) if newline < 0 else newline]
     comment = raw.find("#")
     return (raw if comment < 0 else raw[:comment]).strip()
 
@@ -277,32 +322,111 @@ def read_config(path, label):
     return config_values(text, label)
 
 
-def layered_settings(project_root, project_text=None):
-    """User config first, project config second (project wins where it sets a key).
+def _toml_string(raw):
+    """Decode one quoted TOML string literal."""
+    if raw.startswith("'"):
+        return raw[1:-1]
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid TOML string literal: {exc}") from exc
 
-    project_text overrides the on-disk project config so the preflight can
-    evaluate the post-merge state without writing anything.
+
+def _same_path(key, project_root):
+    """True when a `[projects.*]` key names the canonical project path.
+
+    Codex looks the entry up by the canonicalized project directory (symlinks
+    resolved, matching `std::fs::canonicalize`), so a key written from the
+    logical path does not match and the project stays untrusted.
     """
-    values = {}
-    sources = {}
+    canonical = os.path.realpath(str(project_root))
+    return key.rstrip("/") == canonical
+
+
+def trust_level_for(text, project_root):
+    """`[projects.<path>] trust_level` from a user config, or None.
+
+    Codex loads a project's `.codex/config.toml` only when the user config
+    records `trust_level = "trusted"` for that project; an absent entry or any
+    other level means the project layer is not applied at all.
+    """
+    use_tomllib = tomllib is not None and os.environ.get("_RIG_TEST_NO_TOMLLIB") != "1"
+    if use_tomllib:
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"user config: invalid TOML: {exc}") from exc
+        projects = data.get("projects") or {}
+        if not isinstance(projects, dict):
+            raise ValueError("user config: projects must be a table")
+        for key, entry in projects.items():
+            if not isinstance(entry, dict) or not _same_path(str(key), project_root):
+                continue
+            level = entry.get("trust_level")
+            return level if isinstance(level, str) else None
+        return None
+    header = re.compile(
+        r"(?m)^[ \t]*\[[ \t]*projects[ \t]*\.[ \t]*(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')"
+        r"[ \t]*\][ \t]*(?:#.*)?$")
+    for match in header.finditer(text):
+        key = _toml_string(match.group(1))
+        if not _same_path(key, project_root):
+            continue
+        following = re.search(r"(?m)^[ \t]*\[", text[match.end():])
+        body = text[match.end(): match.end() + following.start()] if following else text[match.end():]
+        found = re.search(r"(?m)^[ \t]*trust_level[ \t]*=[ \t]*(\"[^\"\\\\]*\"|'[^']*')", body)
+        return _toml_string(found.group(1)) if found else None
+    return None
+
+
+def layered_settings(project_root, project_text=None):
+    """User config first; the project config only when Codex would load it.
+
+    Codex applies a project's `.codex/config.toml` only when the user config
+    records `trust_level = "trusted"` for that project, so an untrusted project
+    is measured with the user layer alone. project_text overrides the on-disk
+    project config so the preflight can evaluate the post-merge state without
+    writing anything.
+    """
+    project_root = pathlib.Path(project_root)
+    values, sources = {}, {}
     user_path = codex_home() / "config.toml"
     project_path = project_root / ".codex" / "config.toml"
-    for path, label, text in (
-        (user_path, "user config", None),
-        (project_path, "project config", project_text),
-    ):
-        if text is None and not path.exists():
-            continue
-        layer = (config_values(text, label) if text is not None
-                 else read_config(path, label))
-        for key, value in layer.items():
-            values[key] = value
-            sources[key] = path
-    return values, sources
+    try:
+        user_text = user_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        user_text = None
+    except OSError as exc:
+        raise ValueError(f"user config: {exc}") from exc
+    user_values = config_values(user_text, "user config") if user_text is not None else {}
+    level = trust_level_for(user_text, project_root) if user_text is not None else None
+    applied = level == TRUSTED
+    trust = {"project": project_root, "trusted": applied, "level": level,
+             "user_config": user_path, "project_config": project_path}
+    for key in KNOWN_KEYS:
+        if key in user_values:
+            values[key] = user_values[key]
+            sources[key] = user_path
+    if applied:
+        if project_text is not None:
+            project_values = config_values(project_text, "project config")
+        else:
+            project_values = read_config(project_path, "project config")
+        for key in KNOWN_KEYS:
+            if key in project_values:
+                values[key] = project_values[key]
+                sources[key] = project_path
+    return values, sources, trust
 
 
 def project_root_for(start, markers):
-    """Nearest directory at or above `start` containing a root marker."""
+    """Nearest directory at or above `start` containing a root marker.
+
+    An explicit empty `project_root_markers` list means Codex treats the
+    working directory itself as the root, so there is nothing to ascend.
+    """
+    if not markers:
+        return start
     current = start
     while True:
         for marker in markers:
@@ -359,7 +483,7 @@ def chain_report(project_root, start=None, project_text=None):
     """Resolve and measure the chain; returns a state/detail/fix report dict."""
     project_root = pathlib.Path(project_root)
     start = pathlib.Path(start) if start is not None else project_root
-    values, sources = layered_settings(project_root, project_text)
+    values, sources, trust = layered_settings(project_root, project_text)
     limit = values.get(MAX_BYTES_KEY, DEFAULT_MAX_BYTES)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
         raise ValueError(f"{MAX_BYTES_KEY} must be a non-negative integer")
@@ -367,8 +491,8 @@ def chain_report(project_root, start=None, project_text=None):
     if not isinstance(fallbacks, list):
         raise ValueError(f"{KEY} must be a list")
     markers = values.get(ROOT_MARKERS_KEY, DEFAULT_ROOT_MARKERS)
-    if not isinstance(markers, list) or not markers:
-        markers = DEFAULT_ROOT_MARKERS
+    if not isinstance(markers, list) or not all(isinstance(m, str) and m for m in markers):
+        raise ValueError(f"{ROOT_MARKERS_KEY} must be a list of non-empty strings")
     chain = instruction_chain(start, fallbacks, markers)
     base = project_root_for(start, markers) or start
     if not chain:
@@ -395,7 +519,15 @@ def chain_report(project_root, start=None, project_text=None):
         detail += f"; first truncation hits {shown(path)} (keeps {kept} bytes); later files are dropped"
     else:
         detail += "; nothing is truncated"
-    fix = (f"raise {MAX_BYTES_KEY} in {codex_home() / 'config.toml'} or split instructions "
+    if trust["trusted"]:
+        detail += (f"; Codex loads project config {trust['project_config']} "
+                   f"({trust['project']} is trusted in {trust['user_config']})")
+    else:
+        detail += (f"; Codex does not load project config {trust['project_config']}: "
+                   f"trust_level={trust['level'] or 'not recorded'} for {trust['project']} "
+                   f"in {trust['user_config']}")
+    limit_path = sources.get(MAX_BYTES_KEY, codex_home() / "config.toml")
+    fix = (f"raise {MAX_BYTES_KEY} in {limit_path} or split instructions "
            "into nested AGENTS.md files so the files nearest the working directory stay small")
     if total > limit:
         state = "fail"
@@ -438,9 +570,15 @@ def main():
         project_root = args.chain_report
         project_config = project_root / ".codex" / "config.toml"
         try:
-            original = project_config.read_text(encoding="utf-8") if project_config.exists() else ""
-            merged, _ = merged_text(original)
-            report = chain_report(project_root, project_text=merged)
+            # Only a trusted project's config is loaded, so only then is the
+            # post-merge text worth simulating.
+            _, _, trust = layered_settings(project_root)
+            if trust["trusted"]:
+                original = project_config.read_text(encoding="utf-8") if project_config.exists() else ""
+                merged, _ = merged_text(original)
+                report = chain_report(project_root, project_text=merged)
+            else:
+                report = chain_report(project_root)
         except (OSError, UnicodeError, ValueError) as exc:
             report = {"state": "skipped", "detail": f"cannot evaluate the Codex instruction chain: {exc}", "fix": ""}
         print("\t".join((report["state"], report["detail"], report["fix"])))

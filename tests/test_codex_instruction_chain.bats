@@ -7,6 +7,11 @@
 # $CODEX_HOME/AGENTS.md is included in full and never counted), the budget
 # counts file bytes only, and a file that starts before the limit is cut at the
 # remaining bytes while every later file is dropped silently.
+#
+# Codex also loads a project's .codex/config.toml only when the user config
+# records trust_level = "trusted" for that project, and an explicit
+# project_root_markers = [] makes the working directory the root. Both are
+# covered here because either one changes what the check should measure.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -41,6 +46,19 @@ set_limit() {
 
 set_fallbacks() {
   printf 'project_doc_fallback_filenames = %s\n' "$1" > "$CODEX_DIR/config.toml"
+}
+
+# Codex loads a project's .codex/config.toml only when the user config records
+# trust for that project. Codex keys the entry by the canonical project path,
+# so write the resolved path. Append after any top-level keys already set.
+trust_project() {
+  local canonical
+  canonical="$(cd "$PROJECT" && pwd -P)"
+  cat >> "$CODEX_DIR/config.toml" <<EOF
+
+[projects."$canonical"]
+trust_level = "trusted"
+EOF
 }
 
 run_doctor() {
@@ -173,6 +191,175 @@ real_codex() {
   fi
 }
 
+@test "the precedence order and truncation arithmetic do not need the Codex binary" {
+  set_limit 20
+  mkdir -p "$PROJECT/sub/deep"
+  write_bytes "$PROJECT/AGENTS.md" 11
+  printf 'SUB_OVERRIDE\n' > "$PROJECT/sub/AGENTS.override.md"
+  printf 'SUB_AGENTS\n' > "$PROJECT/sub/AGENTS.md"
+  write_bytes "$PROJECT/sub/deep/AGENTS.md" 100
+
+  run_doctor "$PROJECT/sub/deep"
+  local detail
+  detail="$(chain_field detail)"
+  [ "$(chain_field state)" = "fail" ]
+  case "$detail" in
+    *"AGENTS.md 11 B, sub/AGENTS.override.md 13 B, sub/deep/AGENTS.md 100 B"*) ;;
+    *) printf 'unexpected chain order: %s\n' "$detail"; return 1 ;;
+  esac
+  printf '%s' "$detail" | grep -Fq "first truncation hits sub/AGENTS.override.md (keeps 9 bytes)"
+  if printf '%s' "$detail" | grep -Fq "sub/AGENTS.md"; then
+    return 1
+  fi
+}
+
+@test "an advisory carries a machine-readable fix" {
+  set_limit 1000
+  write_bytes "$PROJECT/AGENTS.md" 800
+
+  run_doctor
+  [ "$(chain_field state)" = "advisory" ]
+  chain_field fix | grep -Fq "raise project_doc_max_bytes"
+}
+
+@test "an untrusted project's .codex/config.toml is ignored" {
+  cat > "$CODEX_DIR/config.toml" <<'EOF'
+project_doc_max_bytes = 1000
+project_doc_fallback_filenames = ["BIG.md", "CLAUDE.md"]
+EOF
+  mkdir -p "$PROJECT/.codex"
+  printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$PROJECT/.codex/config.toml"
+  write_bytes "$PROJECT/BIG.md" 1200
+  write_bytes "$PROJECT/CLAUDE.md" 100
+
+  run_doctor
+  [ "$(chain_field state)" = "fail" ]
+  chain_field detail | grep -Fq "BIG.md 1200 B"
+  chain_field detail | grep -Fq "not load project config"
+  chain_field detail | grep -Fq "trust_level=not recorded"
+  if chain_field detail | grep -Fq "CLAUDE.md 100 B"; then
+    return 1
+  fi
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" --chain-report "$PROJECT"
+  [ "$(printf '%s' "$output" | cut -f1)" = "fail" ]
+  printf '%s' "$output" | grep -Fq "BIG.md 1200 B"
+}
+
+@test "a trusted project applies its .codex/config.toml" {
+  cat > "$CODEX_DIR/config.toml" <<'EOF'
+project_doc_max_bytes = 1000
+project_doc_fallback_filenames = ["BIG.md", "CLAUDE.md"]
+EOF
+  trust_project
+  mkdir -p "$PROJECT/.codex"
+  printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$PROJECT/.codex/config.toml"
+  write_bytes "$PROJECT/BIG.md" 1200
+  write_bytes "$PROJECT/CLAUDE.md" 100
+
+  run_doctor
+  [ "$(chain_field state)" = "pass" ]
+  chain_field detail | grep -Fq "CLAUDE.md 100 B"
+  chain_field detail | grep -Fq "$(cd "$PROJECT" && pwd -P) is trusted in"
+  if chain_field detail | grep -Fq "BIG.md"; then
+    return 1
+  fi
+}
+
+@test "trust is keyed by the canonical project path, like Codex" {
+  local logical canonical
+  ( cd "$PROJECT" && pwd -L ) > "$BATS_TEST_TMPDIR/logical"
+  ( cd "$PROJECT" && pwd -P ) > "$BATS_TEST_TMPDIR/canonical"
+  logical="$(cat "$BATS_TEST_TMPDIR/logical")"
+  canonical="$(cat "$BATS_TEST_TMPDIR/canonical")"
+  [ "$logical" != "$canonical" ] || skip "temporary path is already canonical"
+
+  cat > "$CODEX_DIR/config.toml" <<EOF
+project_doc_max_bytes = 1000
+project_doc_fallback_filenames = ["BIG.md", "CLAUDE.md"]
+
+[projects."$logical"]
+trust_level = "trusted"
+EOF
+  mkdir -p "$PROJECT/.codex"
+  printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$PROJECT/.codex/config.toml"
+  write_bytes "$PROJECT/BIG.md" 1200
+  write_bytes "$PROJECT/CLAUDE.md" 100
+
+  run_doctor
+  [ "$(chain_field state)" = "fail" ]
+  chain_field detail | grep -Fq "BIG.md 1200 B"
+}
+
+@test "project_root_markers = [] makes the working directory the root" {
+  printf 'project_root_markers = []\n' > "$CODEX_DIR/config.toml"
+  mkdir -p "$PROJECT/sub"
+  write_bytes "$PROJECT/AGENTS.md" 10
+  write_bytes "$PROJECT/sub/AGENTS.md" 20
+
+  run_doctor "$PROJECT/sub"
+  [ "$(chain_field state)" = "pass" ]
+  chain_field detail | grep -Fq "project chain 1 file(s), 20 bytes"
+  chain_field detail | grep -Fq "AGENTS.md 20 B"
+}
+
+@test "the fix hint names the config file that set the limit" {
+  local canonical
+  canonical="$(cd "$PROJECT" && pwd -P)"
+  printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$canonical" > "$CODEX_DIR/config.toml"
+  mkdir -p "$PROJECT/.codex"
+  printf 'project_doc_max_bytes = 10\n' > "$PROJECT/.codex/config.toml"
+  write_bytes "$PROJECT/AGENTS.md" 100
+
+  run_doctor
+  [ "$(chain_field state)" = "fail" ]
+  chain_field fix | grep -Fq "$PROJECT/.codex/config.toml"
+  if chain_field fix | grep -Fq "$CODEX_DIR/config.toml"; then
+    return 1
+  fi
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" --chain-report "$PROJECT"
+  [ "$(printf '%s' "$output" | cut -f1)" = "fail" ]
+  printf '%s' "$output" | cut -f3 | grep -Fq "$PROJECT/.codex/config.toml"
+}
+
+@test "multiline arrays are read without tomllib, matching doctor" {
+  cat > "$CODEX_DIR/config.toml" <<'EOF'
+project_doc_max_bytes = 10000
+project_doc_fallback_filenames = [
+  "CLAUDE.md",
+]
+project_root_markers = [
+  ".git",
+]
+EOF
+  write_bytes "$PROJECT/CLAUDE.md" 9000
+
+  export _RIG_TEST_NO_TOMLLIB=1
+  run_doctor
+  [ "$(chain_field state)" = "advisory" ]
+  chain_field detail | grep -Fq "CLAUDE.md 9000 B"
+
+  run env _RIG_TEST_NO_TOMLLIB=1 CODEX_HOME="$CODEX_DIR" \
+    python3 "$REPO_ROOT/installer/merge-codex-config.py" --chain-report "$PROJECT"
+  [ "$(printf '%s' "$output" | cut -f1)" = "advisory" ]
+  printf '%s' "$output" | grep -Fq "CLAUDE.md 9000 B"
+}
+
+@test "the install preflight resolves the root above a nested target" {
+  local outer="$BATS_TEST_TMPDIR/outer"
+  mkdir -p "$outer/.git" "$outer/sub/target"
+  write_bytes "$outer/AGENTS.md" 10
+  write_bytes "$outer/sub/target/AGENTS.md" 20
+  printf 'project_doc_max_bytes = 32768\n' > "$CODEX_DIR/config.toml"
+
+  run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" \
+    --chain-report "$outer/sub/target"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -Fq "2 file(s), 30 bytes"
+  printf '%s' "$output" | grep -Fq "AGENTS.md 10 B, sub/target/AGENTS.md 20 B"
+}
+
 @test "the computed chain matches the files Codex actually loads" {
   CODEX_BIN="$(real_codex)" || skip "no real codex CLI on PATH"
   set_limit 32768
@@ -263,6 +450,7 @@ PY
 
 @test "the install preflight counts the fallback the merge would add" {
   set_limit 250
+  trust_project
   write_bytes "$PROJECT/CLAUDE.md" 300
 
   run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" --chain-report "$PROJECT"
@@ -287,9 +475,32 @@ PY
 
 @test "install warns without failing when the chain exceeds the limit" {
   set_limit 5
+  trust_project
   run env HOME="$HOME_DIR" bash "$REPO_ROOT/install.sh" --project-only \
     --project-agent codex --target "$PROJECT" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -Fq "Codex instruction chain is over its limit"
   printf '%s' "$output" | grep -Fq "raise project_doc_max_bytes"
+}
+
+@test "install warns when the chain report cannot be evaluated" {
+  local shim="$BATS_TEST_TMPDIR/shim" real_python3
+  mkdir -p "$shim"
+  real_python3="$(command -v python3)"
+  cat > "$shim/python3" <<SH
+#!/bin/sh
+for arg in "\$@"; do
+  if [ "\$arg" = "--chain-report" ]; then
+    echo "evaluator exploded" >&2
+    exit 1
+  fi
+done
+exec "$real_python3" "\$@"
+SH
+  chmod +x "$shim/python3"
+
+  run env PATH="$shim:$PATH" HOME="$HOME_DIR" bash "$REPO_ROOT/install.sh" --project-only \
+    --project-agent codex --target "$PROJECT" --tracking repo --strategy merge
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -Fq "Could not evaluate the Codex instruction chain: evaluator exploded"
 }

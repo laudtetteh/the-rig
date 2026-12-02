@@ -5628,9 +5628,22 @@ PYEOF
       # never blocks the install: refusing an install (or an upgrade) because
       # instructions are already long would strand the project on an old Rig
       # version. `rig doctor` is the gate that fails on an over-limit chain.
-      _codex_chain_report="$(python3 "$SCRIPT_DIR/installer/merge-codex-config.py" \
-        --chain-report "$TARGET" 2>/dev/null || true)"
-      if [[ -n "$_codex_chain_report" ]]; then
+      _codex_chain_err="$(mktemp "${TMPDIR:-/tmp}/rig-codex-chain.XXXXXX" 2>/dev/null || true)"
+      if [[ -n "$_codex_chain_err" ]]; then
+        _codex_chain_report="$(python3 "$SCRIPT_DIR/installer/merge-codex-config.py" \
+          --chain-report "$TARGET" 2>"$_codex_chain_err" || true)"
+        _codex_chain_failure="$(head -n 1 "$_codex_chain_err" 2>/dev/null || true)"
+        rm -f "$_codex_chain_err"
+      else
+        _codex_chain_report="$(python3 "$SCRIPT_DIR/installer/merge-codex-config.py" \
+          --chain-report "$TARGET" 2>/dev/null || true)"
+        _codex_chain_failure=""
+      fi
+      if [[ -z "$_codex_chain_report" ]]; then
+        # A silent skip would hide a broken evaluation, which is exactly the
+        # case the check exists to catch.
+        warn "Could not evaluate the Codex instruction chain${_codex_chain_failure:+: $_codex_chain_failure}"
+      else
         _codex_chain_state="${_codex_chain_report%%$'\t'*}"
         _codex_chain_rest="${_codex_chain_report#*$'\t'}"
         _codex_chain_detail="${_codex_chain_rest%%$'\t'*}"

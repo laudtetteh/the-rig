@@ -1778,8 +1778,8 @@ checks = []
 #   skipped  -- the check did not run; detail says why
 #   advisory -- informational only; never a failure
 # "ok" stays for backward compatibility: false only for fail. "fix" is a
-# preview (a command to run or a file to inspect) attached to failures only;
-# doctor never applies it.
+# preview (a command to run or a file to inspect) attached to failures and
+# advisories; doctor never applies it.
 SKIPPED = "skipped"
 ADVISORY = "advisory"
 
@@ -1794,7 +1794,7 @@ def check(name, ok, detail, fix=None, state=None):
     if state not in (SKIPPED, ADVISORY):
         state = "pass" if ok else "fail"
     item = {"name": name, "ok": state != "fail", "state": state, "detail": str(detail)}
-    if state == "fail" and fix:
+    if fix and state in ("fail", ADVISORY):
         item["fix"] = str(fix)
     checks.append(item)
 
@@ -2685,18 +2685,98 @@ CODEX_ADVISORY_PERCENT = 80
 CODEX_OVERRIDE_NAME = "AGENTS.override.md"
 CODEX_AGENTS_NAME = "AGENTS.md"
 CODEX_DEFAULT_ROOT_MARKERS = [".git"]
+CODEX_TRUSTED = "trusted"
+CODEX_KEYS = ("project_doc_fallback_filenames", "project_root_markers", "project_doc_max_bytes")
 
 
-def codex_top_level_array(text, key, table_start):
-    """Top-level array value for `key`, or None. Mirrors merge-codex-config.py."""
-    matches = list(re.finditer(rf"(?ms)^[ \t]*{re.escape(key)}[ \t]*=[ \t]*\[(.*?)\]", text))
+def codex_array_bounds(text, key, table_start):
+    """(start, end) of a top-level `key = [...]` array value, or None.
+
+    The value may span lines, so `key = [\n "a",\n]` must not be read as the
+    single character "[".
+    """
+    matches = list(re.finditer(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=", text))
     if len(matches) > 1:
         raise ValueError(f"multiple top-level {key} assignments are ambiguous")
     if not matches:
         return None
-    if matches[0].start() > table_start:
+    match = matches[0]
+    if match.start() > table_start:
         raise ValueError(f"{key} must be a top-level setting")
-    return re.findall(r'["\']([^"\']+)["\']', matches[0].group(1))
+    index = match.end()
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    if index >= len(text) or text[index] != "[":
+        raise ValueError(f"{key} must be a TOML array")
+    depth = 0
+    quote = None
+    escaped = False
+    for position in range(index, len(text)):
+        char = text[position]
+        if quote:
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in "\"'":
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+            if depth == 0:
+                return index + 1, position
+    raise ValueError(f"unterminated {key} array")
+
+
+def codex_array_strings(source, key):
+    """Quoted strings in a TOML array body, skipping comments."""
+    values = []
+    index, length = 0, len(source)
+    while index < length:
+        char = source[index]
+        if char in " \t\r\n,":
+            index += 1
+        elif char == "#":
+            newline = source.find("\n", index)
+            index = length if newline < 0 else newline + 1
+        elif char in "\"'":
+            quote, escaped, start = char, False, index + 1
+            index += 1
+            while index < length:
+                char = source[index]
+                if quote == '"' and escaped:
+                    escaped = False
+                elif quote == '"' and char == "\\":
+                    escaped = True
+                elif char == quote:
+                    break
+                index += 1
+            if index >= length:
+                raise ValueError(f"unterminated string in {key}")
+            raw = source[start:index]
+            if quote == '"':
+                try:
+                    values.append(json.loads('"' + raw + '"'))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"invalid string in {key}: {exc}")
+            else:
+                values.append(raw)
+            index += 1
+        else:
+            raise ValueError(f"{key} must contain only quoted strings")
+    return values
+
+
+def codex_top_level_array(text, key, table_start):
+    """Top-level array value for `key`, or None. Mirrors merge-codex-config.py."""
+    bounds = codex_array_bounds(text, key, table_start)
+    if bounds is None:
+        return None
+    return codex_array_strings(text[bounds[0]:bounds[1]], key)
 
 
 def codex_config_values(text, label):
@@ -2726,22 +2806,101 @@ def codex_config_values(text, label):
     return values
 
 
+def codex_toml_string(raw):
+    """Decode one quoted TOML string literal."""
+    if raw.startswith("'"):
+        return raw[1:-1]
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid TOML string literal: {exc}")
+
+
+def codex_same_path(key, project_root):
+    """True when a `[projects.*]` key names the canonical project path.
+
+    Codex looks the entry up by the canonicalized project directory (symlinks
+    resolved, matching `std::fs::canonicalize`), so a key written from the
+    logical path does not match and the project stays untrusted.
+    """
+    return key.rstrip("/") == os.path.realpath(str(project_root))
+
+
+def codex_trust_level(text, project_root):
+    """`[projects.<path>] trust_level` from the user config, or None.
+
+    Codex applies a project's `.codex/config.toml` only when the user config
+    records `trust_level = "trusted"` for that project; an absent entry or any
+    other level means the project layer is not loaded at all.
+    """
+    if tomllib is not None and os.environ.get("_RIG_TEST_NO_TOMLLIB") != "1":
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"user config: invalid TOML: {exc}")
+        projects = data.get("projects") or {}
+        if not isinstance(projects, dict):
+            raise ValueError("user config: projects must be a table")
+        for key, entry in projects.items():
+            if not isinstance(entry, dict) or not codex_same_path(str(key), project_root):
+                continue
+            level = entry.get("trust_level")
+            return level if isinstance(level, str) else None
+        return None
+    header = re.compile(
+        r"(?m)^[ \t]*\[[ \t]*projects[ \t]*\.[ \t]*(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')"
+        r"[ \t]*\][ \t]*(?:#.*)?$")
+    for match in header.finditer(text):
+        key = codex_toml_string(match.group(1))
+        if not codex_same_path(key, project_root):
+            continue
+        following = re.search(r"(?m)^[ \t]*\[", text[match.end():])
+        body = text[match.end(): match.end() + following.start()] if following else text[match.end():]
+        found = re.search(r"(?m)^[ \t]*trust_level[ \t]*=[ \t]*(\"[^\"\\\\]*\"|'[^']*')", body)
+        return codex_toml_string(found.group(1)) if found else None
+    return None
+
+
 def codex_chain_settings(project_root):
-    """Layered Codex settings: user config first, then the project config."""
+    """User config first, then the project config only when Codex loads it.
+
+    Codex applies a project's `.codex/config.toml` only when the user config
+    records `trust_level = "trusted"` for that project, so an untrusted
+    project is measured with the user layer alone.
+    """
+    project_root = pathlib.Path(project_root)
     home = pathlib.Path(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"))
     values, sources = {}, {}
-    for path, label in ((home / "config.toml", "user config"),
-                        (project_root / ".codex" / "config.toml", "project config")):
+    user_path = home / "config.toml"
+    project_path = project_root / ".codex" / "config.toml"
+    try:
+        user_text = user_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        user_text = None
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"user config: {exc}")
+    user_values = codex_config_values(user_text, "user config") if user_text is not None else {}
+    level = codex_trust_level(user_text, project_root) if user_text is not None else None
+    applied = level == CODEX_TRUSTED
+    trust = {"project": project_root, "trusted": applied, "level": level,
+             "user_config": user_path, "project_config": project_path}
+    for key in CODEX_KEYS:
+        if key in user_values:
+            values[key] = user_values[key]
+            sources[key] = user_path
+    if applied:
         try:
-            text = path.read_text(encoding="utf-8")
+            project_text = project_path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            continue
+            project_text = None
         except (OSError, UnicodeError) as exc:
-            raise ValueError(f"{label}: {exc}")
-        for key, value in codex_config_values(text, label).items():
-            values[key] = value
-            sources[key] = path
-    return values, sources, home
+            raise ValueError(f"project config: {exc}")
+        project_values = codex_config_values(project_text, "project config") if project_text is not None else {}
+        for key in CODEX_KEYS:
+            if key in project_values:
+                values[key] = project_values[key]
+                sources[key] = project_path
+    return values, sources, trust, home
 
 
 def codex_plain_filename(name):
@@ -2751,7 +2910,13 @@ def codex_plain_filename(name):
 
 
 def codex_project_root(start, markers):
-    """Nearest directory at or above `start` containing a project root marker."""
+    """Nearest directory at or above `start` containing a project root marker.
+
+    An explicit empty `project_root_markers` list means Codex treats the
+    working directory itself as the root, so there is nothing to ascend.
+    """
+    if not markers:
+        return start
     current = start
     while True:
         if any((current / marker).exists() for marker in markers):
@@ -2786,12 +2951,12 @@ def codex_instruction_chain(start, fallbacks, markers):
 
 
 try:
-    chain_values, chain_sources, chain_home = codex_chain_settings(root)
+    chain_values, chain_sources, chain_trust, chain_home = codex_chain_settings(root)
 except (OSError, ValueError, UnicodeError) as exc:
     check("codex_instruction_chain", True, f"Codex config is unreadable: {exc}", state=SKIPPED)
 else:
     chain_limit = chain_values.get("project_doc_max_bytes", CODEX_DEFAULT_MAX_BYTES)
-    chain_markers = chain_values.get("project_root_markers") or CODEX_DEFAULT_ROOT_MARKERS
+    chain_markers = chain_values.get("project_root_markers", CODEX_DEFAULT_ROOT_MARKERS)
     chain_fallbacks = chain_values.get("project_doc_fallback_filenames") or []
     chain_start = pathlib.Path.cwd().resolve()
     try:
@@ -2849,7 +3014,15 @@ else:
             if global_file is not None:
                 chain_detail += (f"; global {global_file} ({global_file.stat().st_size} bytes) is "
                                  "included in full and is not counted against this limit")
-            chain_fix = (f"raise project_doc_max_bytes in {chain_home / 'config.toml'} or split "
+            if chain_trust["trusted"]:
+                chain_detail += (f"; Codex loads project config {chain_trust['project_config']} "
+                                 f"({chain_trust['project']} is trusted in {chain_trust['user_config']})")
+            else:
+                chain_detail += (f"; Codex does not load project config {chain_trust['project_config']}: "
+                                 f"trust_level={chain_trust['level'] or 'not recorded'} for "
+                                 f"{chain_trust['project']} in {chain_trust['user_config']}")
+            chain_limit_path = chain_limit_source or (chain_home / "config.toml")
+            chain_fix = (f"raise project_doc_max_bytes in {chain_limit_path} or split "
                          "instructions into nested AGENTS.md files so the files nearest the working "
                          "directory stay small")
             if chain_total > chain_limit:
@@ -2858,9 +3031,8 @@ else:
                       fix=chain_fix)
             elif chain_total * 100 >= chain_limit * CODEX_ADVISORY_PERCENT:
                 check("codex_instruction_chain", True,
-                      chain_detail + f"; at or above the {CODEX_ADVISORY_PERCENT}% advisory threshold. "
-                      + chain_fix,
-                      state=ADVISORY)
+                      chain_detail + f"; at or above the {CODEX_ADVISORY_PERCENT}% advisory threshold",
+                      fix=chain_fix, state=ADVISORY)
             else:
                 check("codex_instruction_chain", True, chain_detail)
 
