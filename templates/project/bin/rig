@@ -1783,6 +1783,13 @@ checks = []
 SKIPPED = "skipped"
 ADVISORY = "advisory"
 
+# Claude Code replaces a SessionStart additionalContext payload above 10,000
+# characters with a path plus a 2,000-character preview, and never asks the
+# model to read the file (#797). Keep these values in sync with the hook's
+# pair; tests/test_session_start_clear.bats asserts the two copies agree.
+CONTEXT_SNAPSHOT_WARN_CHARS = 8000
+CONTEXT_SNAPSHOT_CAP_CHARS = 10000
+
 def check(name, ok, detail, fix=None, state=None):
     if state not in (SKIPPED, ADVISORY):
         state = "pass" if ok else "fail"
@@ -1910,7 +1917,7 @@ def open_regular_content(path, binary=False):
             note_nonregular(path, mode)
             os.close(fd)
             return None
-        return os.fdopen(fd, "rb") if binary else os.fdopen(fd, "r", errors="replace")
+        return os.fdopen(fd, "rb") if binary else os.fdopen(fd, "r", encoding="utf-8", errors="replace")
     except BaseException:
         os.close(fd)
         raise
@@ -1924,6 +1931,34 @@ def read(path):
             return handle.read()
         except OSError:
             return ""
+
+def read_with_error(path):
+    """Read a regular file as UTF-8; return (text, None) or (None, reason).
+
+    read() collapses an unreadable file to "", which would let a size check
+    report a confident zero. This variant keeps the OS-level reason.
+    """
+    handle = open_regular_content(path)
+    if handle is not None:
+        with handle:
+            try:
+                return handle.read(), None
+            except OSError as exc:
+                return None, str(exc) or exc.__class__.__name__
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        return None, str(exc) or exc.__class__.__name__
+    try:
+        handle = os.fdopen(fd, "r", encoding="utf-8", errors="replace")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        try:
+            return handle.read(), None
+        except OSError as exc:
+            return None, str(exc) or exc.__class__.__name__
 
 def read_bytes_regular(path):
     handle = open_regular_content(path, binary=True)
@@ -1986,6 +2021,52 @@ marker = rig / "memory"
 check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_dir(),
       f"resolved {rig}" if rig.is_dir() else f"missing {rig}",
       fix=f"inspect {rig} (expected a readable directory containing memory/)")
+
+# The session-start hook injects CONTEXT_SNAPSHOT.md as additionalContext.
+# Claude Code silently degrades any payload above the cap to a 2,000-character
+# preview, so an oversized snapshot breaks orientation with no error anywhere.
+PROJECT_INSTALL_MARKERS = ("CLAUDE.md", "PROJECT_BRIEF.md", ".claude", ".codex", ".agents", ".rigpath")
+snapshot = rig / "memory" / "CONTEXT_SNAPSHOT.md"
+is_project_install = marker.is_dir() and any((root / name).exists() for name in PROJECT_INSTALL_MARKERS)
+if not is_project_install:
+    check("context_snapshot_size", True, "not a project install", state=SKIPPED)
+elif not snapshot.exists() and not snapshot.is_symlink():
+    check("context_snapshot_size", True, "no CONTEXT_SNAPSHOT.md", state=SKIPPED)
+elif not regular_content_file(snapshot):
+    check("context_snapshot_size", False,
+          "refused: CONTEXT_SNAPSHOT.md is not a regular file",
+          fix=f"replace {snapshot} with a regular file or run /rig-wrap to rewrite it")
+else:
+    # Characters (Unicode code points), not bytes: the cap Claude Code applies
+    # is character-based, and the hook counts the same way through Python.
+    snapshot_text, snapshot_error = read_with_error(snapshot)
+    if snapshot_error is not None:
+        check("context_snapshot_size", False,
+              f"could not read {snapshot}: {snapshot_error}. "
+              "The session-start hook cannot inject it either",
+              fix=f"restore read access to {snapshot} (for example chmod u+r) or run /rig-wrap to rewrite it")
+    else:
+        snapshot_size = len(snapshot_text)
+        # Floor, so an advisory 9,999 or 10,000 cannot render as a
+        # failure-looking "100%"; the state and detail say what matters.
+        snapshot_pct = snapshot_size * 100 // CONTEXT_SNAPSHOT_CAP_CHARS
+        snapshot_detail = (f"{snapshot_size} characters "
+                           f"({snapshot_pct}% of the {CONTEXT_SNAPSHOT_CAP_CHARS}-character injection cap)")
+        snapshot_fix = (f"Run /rig-wrap and trim {snapshot} below {CONTEXT_SNAPSHOT_WARN_CHARS} characters "
+                        "(keep current decisions and open work, drop resolved history)")
+        if snapshot_size > CONTEXT_SNAPSHOT_CAP_CHARS:
+            check("context_snapshot_size", False,
+                  snapshot_detail + "; above the cap Claude Code injects a 2,000-character preview instead "
+                  "of the snapshot and never tells the model to read the file",
+                  fix=snapshot_fix)
+        elif snapshot_size >= CONTEXT_SNAPSHOT_WARN_CHARS:
+            check("context_snapshot_size", True,
+                  snapshot_detail + f"; at or above the {CONTEXT_SNAPSHOT_WARN_CHARS}-character warn threshold. "
+                  + snapshot_fix,
+                  state=ADVISORY)
+        else:
+            check("context_snapshot_size", True, snapshot_detail)
+
 target_state = rig / "install-targets.json"
 try:
     state_text = read(target_state) if target_state.exists() else ""
