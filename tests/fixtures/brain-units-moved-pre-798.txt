@@ -1,0 +1,59 @@
+global	Fill in once.
+global	Installed at: `~/.claude/CLAUDE.md` Loaded automatically by Claude Code at the start of every session, in every project.
+global	Keep this file lean.
+global	Leave blank or delete lines that don't apply.
+global	Only things true everywhere belong here.
+global	Project-specific context lives in the repo's own `CLAUDE.md`.
+global	Replace every [PLACEHOLDER] with your own values before installing.
+global	Replace this table with your own stack.
+global	The `SessionStart` hook injects flag warnings automatically at session start.
+global	The `UserPromptSubmit` hook re-checks on every prompt.
+global	The agent uses it to make informed decisions about which tools and patterns to reach for by default.
+global	The agent uses this to tailor responses to your background and goals.
+global	These instructions are a fallback for sessions where the hooks are absent or fail.
+project	**External $RIG_DIR/ note:** if `.rigpath` exists at the project root, all `$RIG_DIR/` paths above resolve to the external directory it points to.
+project	**Hook-enforced:** The `SessionStart` hook automatically injects `CONTEXT_SNAPSHOT.md` and any pending flag warnings before the first turn.
+project	**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.
+project	Check manually only if the hook is absent or the session started without one.
+project	Claude Code loads this file natively.
+project	Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported global instructions and generated personal skills.
+project	Codex loads it through The Rig's configured project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md` takes precedence.
+project	Command to run the linter or syntax checker.
+project	Command to run the project's test suite.
+project	Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.
+project	Delete lines that don't.
+project	Delete sections that don't apply.
+project	Each entry is reviewed and confirmed individually before submission.
+project	End-to-end traces for business-critical features.
+project	Example: `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
+project	Feature docs live in the project repository's `<repo>/docs/features/` directory in every tracking mode, including stealth and external installs.
+project	Fill in every [PLACEHOLDER].
+project	Fill in everything that applies.
+project	If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.
+project	Included in `/rig-review` reports when set — links review findings to the environment under test.
+project	Keep it lean — only things specific to this project belong here.
+project	Leave blank (or omit the line) when you do not maintain a Rig source checkout.
+project	Optional retention preference, commented out by default.
+project	Optional setting for maintainers of The Rig or a fork.
+project	Optional.
+project	Pruning can resume only after a trustworthy project ownership check is available.
+project	Read by `/rig-review` alongside `test-command`.
+project	Read by `/rig-review` to validate changes before reviewing the diff.
+project	Requires `gh auth login` with public repo access.
+project	Set an absolute path to that checkout's `RIG_GAPS.md`.
+project	Set them once and every future session inherits them — no need to re-state preferences in chat.
+project	Set this once and every future `/rig-review` run uses it automatically.
+project	Shared `.rig` rules apply to either provider; Codex uses its configured context/skill adapter and does not imply Claude-only execution.
+project	The `/rig-doc-feature`, `/rig-feature-context`, and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
+project	The `UserPromptSubmit` hook injects these warnings automatically on every prompt.
+project	The file is gitignored — opt-in is per-machine, not per-repo.
+project	The installer updates these paths automatically when the external tracking option is chosen.
+project	The instructions below are a fallback for sessions where the hook is absent or fails.
+project	The provider-native import below is relative to `<repo>/CLAUDE.md`:
+project	The wrap workflow currently skips automatic transcript pruning even when this is a positive integer: Claude project directory names can collide, and Codex has no documented project-scoped session directory.
+project	These fields are read by Claude commands, Codex skills, and shared workflow files.
+project	This is the Claude-native compatibility source for a project that may run Claude Code and Codex.
+project	When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.
+project	When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.
+project	`/rig-task` reads this section to orient itself when working on an existing project.
+project	`housekeeping: direct-push` applies to memory and post-merge commits only — not to Rig upgrades.

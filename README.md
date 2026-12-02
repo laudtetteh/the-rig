@@ -52,10 +52,10 @@ tested with the versions above.
   when that snapshot is absent or stale; `ERRORS.md` loads whenever a task needs
   the pitfall log, and `PROJECT_CONVENTIONS.md` always loads. The per-session
   overhead tracks the snapshot you keep, not the size of memory.
-- **Setup effort.** One `## Personal context` edit in the global `CLAUDE.md`, a
-  `## Project settings` block per project, and a task intake per task. The
-  command set below is the daily surface; everything else runs inside those
-  workflows.
+- **Setup effort.** Two small edits in the global `CLAUDE.md` (`## Stack defaults` and
+  `## Personal context`), a `## Project settings` block per project, and a task
+  intake per task. The command set below is the daily surface; everything else
+  runs inside those workflows.
 - **Files and review.** An install writes the files listed under
   [What's included](#whats-included); every project-layer Rig-owned file is hashed
   in `$RIG_DIR/memory/.rig-manifest`, which is how an upgrade tells your edit from
@@ -126,7 +126,8 @@ The Rig has two layers that load in sequence at every session start:
 
 | Component | Location | What it does |
 |---|---|---|
-| Global identity | `templates/global/CLAUDE.md` | Hard rules, working style, memory discipline, and a `## Personal context` section to fill in once — loads at every session |
+| Global identity | `templates/global/CLAUDE.md` | Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once |
+| On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed to `~/.claude/rig-rules/` and read by explicit instruction only when a task needs them |
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
 | Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
 | Project brain | `templates/project/CLAUDE.md` | Project-specific identity, stack, conventions, off-limits paths |

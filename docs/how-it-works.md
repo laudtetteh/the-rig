@@ -130,7 +130,8 @@ session-start.sh fires (SessionStart hook)
      │
      ▼
 Selected provider loads its supported global instructions
-     │  Hard rules, working style, memory discipline, personal context
+     │  Identity, hard rules, routing, context loading
+     │  Longer rules load on demand from ~/.claude/rig-rules/
      │
      ▼
 CLAUDE.md instructs: read ./CLAUDE.md
@@ -782,14 +783,22 @@ skills. Exact delivery differs by provider, but the shared `.rig` contract does 
 
 | Source | Typical size | Notes |
 |---|---|---|
-| `~/.claude/CLAUDE.md` (global) | ~14 KB | Hard rules, working style, conventions |
-| Project `CLAUDE.md` | ~14 KB | Stack, structure, off-limits |
+| `~/.claude/CLAUDE.md` (global) | ~13 KB | Identity, hard rules, routing, context loading — comments are stripped |
+| Project `CLAUDE.md` | ~12 KB | Stack, structure, settings, off-limits — comments are stripped |
 | `.rig/rules/` (4 files, via `@`) | ~10 KB | Coding standards, git, security, verification |
 | `docs/features/README.md` (via `@`) | ~1.4 KB | Feature index |
 | `PROJECT_CONVENTIONS.md` | ~1.5 KB initially | Explicitly approved current rules/preferences |
 | `CONTEXT_SNAPSHOT.md` | ~2 KB | Session state — the most important gate |
 
-**Session-start baseline: ~43 KB across these current template files.** Installed project content and provider load order can change the actual amount read.
+**Session-start baseline: ~40 KB across these current template files.** Installed project content and provider load order can change the actual amount read.
+
+The global brain is split: a core of identity, hard rules, command routing, and
+context loading is always on, while workflow, git, code-quality, and skill-trigger
+rules live in `~/.claude/rig-rules/` and are read by instruction only when a task
+needs them (#798). Both brain templates keep explanation and rationale in HTML
+comments, which are stripped before injection (#799).
+[`brain-injection-budget.md`](brain-injection-budget.md) records the measured
+before/after sizes, the sentence-diff proof, and the directive-to-file map.
 
 ### What loads on demand (not at startup)
 
@@ -797,6 +806,7 @@ These are read only when a command is invoked or a workflow is followed:
 
 | File | Size | When |
 |---|---|---|
+| `~/.claude/rig-rules/*.md` | ~5 KB total | The global core's trigger matches: workflow, commit, code, or skill work |
 | `rig-ship.md` | ~10 KB | `/rig-ship` command |
 | `wrap.md` | ~11 KB | `/rig-wrap` command |
 | `SHIP_WORKFLOW.md` | ~10 KB | When `/rig-ship` directs agent to follow it |

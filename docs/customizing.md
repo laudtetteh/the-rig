@@ -61,7 +61,8 @@ For deeper customization of individual components, see the sections below.
 
 | Component | Customize | Leave alone |
 |---|---|---|
-| `CLAUDE.md` (global) | Stack defaults, personal sections | Hard rules, memory discipline, working style |
+| `CLAUDE.md` (global) | Stack and personal sections; comment blocks | Hard rules, memory discipline, working style |
+| `~/.claude/rig-rules/*.md` (global) | The on-demand rules you want this machine to follow | — |
 | `CLAUDE.md` (project) | Everything — it's project-specific | — |
 | `PROJECT_BRIEF.md` | All of it — fill in your project | — |
 | `.rig/rules/coding-standards.md` | All of it — fill in your stack's conventions | Structure (sections by runtime) |
@@ -834,6 +835,7 @@ runs these current postflight checks:
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
 | `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the 8,000-character warn threshold; advisory between 8,000 and 10,000, and a failure above Claude Code's 10,000-character `additionalContext` cap, with the exact size and a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
+| `global_brain_rules` | Every `rig-rules/*.md` referenced by `~/.claude/CLAUDE.md` is present and matches its `~/.claude/.rig-global-manifest` hash; a file that exists but is not manifest-tracked is advisory | No global Claude brain is installed, or it references no on-demand rule files |
 | `idempotence` | Not verified live by `doctor` itself (a read-only command has no safe way to mutate and roll back a real project tree). Reported only in The Rig's own source checkout, as a pointer to `bats tests/test_install_idempotence.bats` | Always, where reported; it is a pointer to the real check, not a live result |
 | `upgrade_pattern_blanked_file` | `CLAUDE.md`/`PROJECT_BRIEF.md` didn't revert to raw, unsubstituted template content (i.e. reintroduce the `[Project Name]` placeholder) since the last pre-flight snapshot — the signature of lessons-learned #14 | No pre-flight snapshot exists yet (issue #472 hasn't taken one — e.g. no upgrade-family run has happened on this project since the check shipped) |
 | `upgrade_pattern_symlink_replaced` | No path that was a symlink in the last pre-flight snapshot now exists as a regular file — the signature of a symlink-refusal guard being bypassed (lessons-learned #15) | No pre-flight snapshot exists yet |

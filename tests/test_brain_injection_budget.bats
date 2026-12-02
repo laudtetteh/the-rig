@@ -1,0 +1,312 @@
+#!/usr/bin/env bats
+#
+# tests/test_brain_injection_budget.bats — #798 and #799
+#
+# #798: the always-on global brain is a small core (identity, hard rules,
+# command routing, context loading) plus on-demand rule files under
+# ~/.claude/rig-rules/, referenced by instruction — never `@`-imported, which
+# would inline them and defeat the split. This file pins the line/byte ceiling,
+# checks index integrity, and proves fresh install, v1.32.1 upgrade, both global
+# manifests, and `rig doctor` coverage.
+#
+# #799: explanation and rationale live in HTML comments (stripped before
+# injection) while directives stay live. The proof is a sentence-unit diff:
+# every unit extracted from the pre-change templates must still be live, or be
+# on the reviewed move list and still present in the raw file (i.e. in a
+# comment). Rewording, deleting, or silently commenting a directive changes the
+# diff and fails the test.
+
+REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+GLOBAL_BRAIN="$REPO_ROOT/templates/global/CLAUDE.md"
+PROJECT_BRAIN="$REPO_ROOT/templates/project/CLAUDE.md"
+GLOBAL_RULES="$REPO_ROOT/templates/global/rig-rules"
+UNIT_HELPER="$REPO_ROOT/tests/brain-units.py"
+PRE_UNITS="$REPO_ROOT/tests/fixtures/brain-units-pre-798.txt"
+MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
+
+# Measured on the split commit. Ceilings sit just above the measured injected
+# size and far below the pre-split 16,859 B (global) and 16,311 B (project).
+GLOBAL_BYTE_CEILING=14000
+PROJECT_BYTE_CEILING=13000
+
+@test "always-on brain templates stay inside the injection budget (#798/#799)" {
+  run python3 - "$GLOBAL_BRAIN" "$GLOBAL_BYTE_CEILING" "$PROJECT_BRAIN" "$PROJECT_BYTE_CEILING" <<'PYEOF'
+import re
+import sys
+
+global_path, global_bytes, project_path, project_bytes = sys.argv[1:]
+comment = re.compile(r"<!--.*?-->", re.S)
+
+
+def measure(path):
+    raw = open(path, encoding="utf-8").read()
+    live = comment.sub("", raw)
+    lines = [line for line in live.splitlines() if line.strip()]
+    return len(raw.splitlines()), len(lines), len(live.encode("utf-8"))
+
+
+problems = []
+for path, ceiling in ((global_path, int(global_bytes)), (project_path, int(project_bytes))):
+    raw_lines, live_lines, live_bytes = measure(path)
+    print("%s: raw %d lines, live %d lines, live %d bytes" % (path, raw_lines, live_lines, live_bytes))
+    # #798: the shipped template is the file this issue changes; Anthropic's
+    # memory-file guidance targets under 200 lines, and the template itself is
+    # the literal shipped artifact. Comments count toward the raw file, so the
+    # core keeps its maintainer notes few.
+    if path == global_path and raw_lines > 200:
+        problems.append("%s is %d raw lines, over the 200-line ceiling" % (path, raw_lines))
+    # The project brain keeps much more prose in comments, so only its
+    # injected text is capped (measured 236 lines at the split).
+    project_line_ceiling = 250
+    if path == project_path and live_lines > project_line_ceiling:
+        problems.append("%s injects %d lines, over the %d-line ceiling" % (path, live_lines, project_line_ceiling))
+    # Bytes are the real injected cost; a line-only cap can be gamed by joining
+    # lines, so the byte ceiling guards the same budget.
+    if live_bytes > ceiling:
+        problems.append("%s injects %d B, over the %d B ceiling" % (path, live_bytes, ceiling))
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PYEOF
+  [ "$status" -eq 0 ]
+}
+
+@test "on-demand rules are reached by instruction, never by @ import (#798)" {
+  run python3 - "$GLOBAL_BRAIN" "$GLOBAL_RULES" <<'PYEOF'
+import pathlib
+import re
+import sys
+
+core_path, rules_path = sys.argv[1:]
+core_raw = pathlib.Path(core_path).read_text(encoding="utf-8")
+core = re.sub(r"<!--.*?-->", "", core_raw, flags=re.S)
+indexed = set(re.findall(r"`rig-rules/([a-z0-9-]+\.md)`", core))
+shipped = {path.name for path in pathlib.Path(rules_path).glob("*.md")}
+
+problems = []
+for missing in sorted(indexed - shipped):
+    problems.append("core indexes %s but the file is not shipped" % missing)
+for orphan in sorted(shipped - indexed):
+    problems.append("%s ships but the always-on core never points at it" % orphan)
+if not indexed:
+    problems.append("the always-on core indexes no on-demand rule files")
+
+if "Load the matching file from `~/.claude/rig-rules/`" not in core:
+    problems.append("the core does not tell the agent to load the file by path")
+
+# The failure mode this guards: an import inlines the file with the importing
+# brain, so an "@-imported" on-demand rule is still always-on (#798).
+import_lines = [
+    line for line in core_raw.splitlines()
+    if re.match(r"^\s*@", line) and "rig-rules/" in line
+]
+if import_lines:
+    problems.append("rig-rules referenced by @ import: " + "; ".join(import_lines))
+for path in sorted(pathlib.Path(rules_path).glob("*.md")):
+    text = path.read_text(encoding="utf-8")
+    imports = [line for line in text.splitlines() if re.match(r"^\s*@", line)]
+    if imports:
+        problems.append("%s contains an @ import: %s" % (path.name, imports[0]))
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PYEOF
+  [ "$status" -eq 0 ]
+}
+
+@test "the core keeps all 13 hard rules and the routing and context sections (#798)" {
+  run python3 - "$GLOBAL_BRAIN" <<'PYEOF'
+import re
+import sys
+
+core = re.sub(r"<!--.*?-->", "", open(sys.argv[1], encoding="utf-8").read(), flags=re.S)
+problems = []
+
+for heading in ("## Context profile", "## Working style", "## Hard rules", "## Memory discipline",
+                "## Command routing", "## On-demand rules"):
+    if heading not in core:
+        problems.append("missing live section: %s" % heading)
+
+numbers = sorted(int(n) for n in re.findall(r"^(\d+)\. \*\*", core, re.M))
+if numbers != list(range(1, 14)):
+    problems.append("hard rules are not numbered 1-13: %r" % numbers)
+
+for row in ("| Something is broken or misbehaving |", "| Building, fixing, or refactoring (multi-file) |",
+            "| Wrapping up the session |", "| [Backend] |"):
+    if row not in core:
+        problems.append("missing live table row: %s" % row)
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PYEOF
+  [ "$status" -eq 0 ]
+}
+
+@test "no directive was lost or moved into a comment by the split (#798/#799)" {
+  run python3 - "$REPO_ROOT" "$UNIT_HELPER" "$PRE_UNITS" "$MOVED_UNITS" "$GLOBAL_BRAIN" "$PROJECT_BRAIN" "$GLOBAL_RULES" <<'PYEOF'
+import collections
+import pathlib
+import subprocess
+import sys
+
+root, helper, pre_path, moved_path, core_path, project_path, rules_path = sys.argv[1:]
+root = pathlib.Path(root)
+rule_files = sorted(str(path) for path in pathlib.Path(rules_path).glob("*.md"))
+
+
+def read_fixture(path):
+    tagged = collections.defaultdict(set)
+    for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        tag, unit = line.split("\t", 1)
+        tagged[tag].add(unit)
+    return tagged
+
+
+def units(mode, paths):
+    output = subprocess.check_output([sys.executable, helper, mode, *paths], text=True)
+    return {line for line in output.splitlines() if line.strip()}
+
+
+pre = read_fixture(pre_path)
+moved = read_fixture(moved_path)
+live = {
+    "global": units("live", [core_path] + rule_files),
+    "project": units("live", [project_path]),
+}
+raw = {
+    "global": units("raw", [core_path] + rule_files),
+    "project": units("raw", [project_path]),
+}
+
+problems = []
+for tag in ("global", "project"):
+    if not pre[tag]:
+        problems.append("empty pre-change fixture for %s" % tag)
+        continue
+    removed = pre[tag] - live[tag]
+    if removed != moved[tag]:
+        for unit in sorted(removed - moved[tag]):
+            problems.append("%s unit disappeared without review: %s" % (tag, unit[:160]))
+        for unit in sorted(moved[tag] - removed):
+            problems.append("%s unit on the move list is still live or renamed: %s" % (tag, unit[:160]))
+    gone = moved[tag] - raw[tag]
+    for unit in sorted(gone):
+        problems.append("%s moved unit is not in the file at all (deleted, not commented): %s" % (tag, unit[:160]))
+
+# The move list is prose, never a hard rule. List markers are stripped by the
+# extractor, so match the lead-in text that identifies each rule.
+hard_rule_leads = (
+    "Never delete files without explicit permission.",
+    "Never run destructive DB commands",
+    "Never commit to the project's base branch directly",
+    "Never expose secrets.",
+    "Write complete code.",
+    "One thing at a time.",
+    "Always run the linter/formatter",
+    "Never touch files outside the current task scope",
+    "Never make architectural decisions silently",
+    "Never assume continuity from a prior session",
+    "Never run `git commit` without the pre-ship checklist",
+    "Work in the checkout this session is using.",
+    "Require exact approval before every external tracker write.",
+)
+all_moved = [unit for tag in moved for unit in moved[tag]]
+for lead in hard_rule_leads:
+    if any(lead in unit for unit in all_moved):
+        problems.append("a numbered hard rule is on the move list: %s" % lead)
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PYEOF
+  [ "$status" -eq 0 ]
+}
+
+@test "fresh install ships the on-demand rules to both global manifests and doctor reports drift (#798)" {
+  local fake_home="$BATS_TEST_TMPDIR/home"
+  local project="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$fake_home" "$project"
+  git -C "$project" init -q
+  git -C "$project" -c user.email=test@example.com -c user.name=Test commit -q --allow-empty -m init
+
+  run env HOME="$fake_home" bash "$REPO_ROOT/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy merge \
+    --project-agent claude --global-agent both --no-notifications
+  [ "$status" -eq 0 ]
+
+  local rule
+  for rule in workflow git-conventions code-quality global-skills; do
+    [ -f "$fake_home/.claude/rig-rules/$rule.md" ]
+    grep -q "  rig-rules/$rule.md\$" "$fake_home/.claude/.rig-global-manifest"
+    grep -q "  .claude/rig-rules/$rule.md\$" "$fake_home/.agents/.rig-global-manifest"
+  done
+
+  run env HOME="$fake_home" bash -c 'cd "$1" && ./bin/rig doctor --json' _ "$project"
+  [ "$status" -le 1 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+item = next(c for c in report["checks"] if c["name"] == "global_brain_rules")
+assert item["state"] == "pass", item
+assert "4 on-demand rule files" in item["detail"], item
+'
+
+  # A partially upgraded install: one file missing, one edited.
+  rm "$fake_home/.claude/rig-rules/workflow.md"
+  printf '\nedited\n' >> "$fake_home/.claude/rig-rules/git-conventions.md"
+  run env HOME="$fake_home" bash -c 'cd "$1" && ./bin/rig doctor --json' _ "$project"
+  [ "$status" -le 1 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+item = next(c for c in report["checks"] if c["name"] == "global_brain_rules")
+assert item["state"] == "fail", item
+assert "missing: workflow.md" in item["detail"], item
+assert "drifted: git-conventions.md" in item["detail"], item
+'
+}
+
+@test "upgrade from a v1.32.1 install creates the rule files and both manifest rows (#798)" {
+  local fake_home="$BATS_TEST_TMPDIR/home"
+  local project="$BATS_TEST_TMPDIR/project"
+  local previous="$BATS_TEST_TMPDIR/v1.32.1"
+  mkdir -p "$fake_home" "$project" "$previous"
+  git -C "$project" init -q
+  git -C "$project" -c user.email=test@example.com -c user.name=Test commit -q --allow-empty -m init
+
+  # Materialize the real prior release. CI checks out with full history and
+  # tags for the historical-base tests, so this is the actual v1.32.1 tree.
+  run bash -c 'git -C "$1" archive v1.32.1 | tar -x -C "$2"' _ "$REPO_ROOT" "$previous"
+  [ "$status" -eq 0 ]
+  [ -x "$previous/install.sh" ]
+
+  run env HOME="$fake_home" bash "$previous/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy merge \
+    --project-agent claude --global-agent both --no-notifications
+  [ "$status" -eq 0 ]
+  [ ! -e "$fake_home/.claude/rig-rules" ]
+  run grep -q 'rig-rules' "$fake_home/.claude/.rig-global-manifest"
+  [ "$status" -ne 0 ]
+
+  run env HOME="$fake_home" bash "$REPO_ROOT/install.sh" \
+    --target "$project" --project-name Test --tracking repo --strategy upgrade \
+    --project-agent claude --global-agent both --no-notifications
+  [ "$status" -eq 0 ]
+
+  local rule
+  for rule in workflow git-conventions code-quality global-skills; do
+    [ -f "$fake_home/.claude/rig-rules/$rule.md" ]
+    grep -q "  rig-rules/$rule.md\$" "$fake_home/.claude/.rig-global-manifest"
+    grep -q "  .claude/rig-rules/$rule.md\$" "$fake_home/.agents/.rig-global-manifest"
+  done
+
+  # The pre-split user-owned brain is preserved, not rewritten.
+  grep -q '^# CLAUDE.md — Global Identity$' "$fake_home/.claude/CLAUDE.md"
+  run grep -q '## On-demand rules' "$fake_home/.claude/CLAUDE.md"
+  [ "$status" -ne 0 ]
+}

@@ -3579,6 +3579,75 @@ else:
     check("manifest_mode_hash", True, "skipped: no manifest metadata file present", state=SKIPPED)
     check("stale_manifest_entries", True, "skipped: no manifest metadata file present", state=SKIPPED)
 
+# ── Global on-demand rule files (#798) ────────────────────────────────────────
+# The always-on global brain points at ~/.claude/rig-rules/<name>.md by path.
+# A partially upgraded install leaves the core referencing files that do not
+# exist, or files whose content no longer matches the recorded manifest hash.
+# Both are invisible without this check.
+def global_manifest_hashes(path):
+    hashes = {}
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        fields = line.split(None, 1)
+        if len(fields) == 2:
+            hashes[fields[1]] = fields[0]
+    return hashes
+
+def read_global(path):
+    # The doctor's safe-content reader only opens paths under the project root
+    # or the Rig directory; ~/.claude is outside both, so read it directly.
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+global_core = home / ".claude" / "CLAUDE.md"
+global_rules_dir = home / ".claude" / "rig-rules"
+global_hashes = global_manifest_hashes(home / ".claude" / ".rig-global-manifest")
+referenced_rules = sorted(set(re.findall(r"rig-rules/([A-Za-z0-9_.-]+\.md)", read_global(global_core))))
+if not global_core.is_file():
+    check("global_brain_rules", True, "skipped: no global Claude brain installed", state=SKIPPED)
+elif not referenced_rules:
+    check("global_brain_rules", True, "skipped: global brain references no on-demand rule files", state=SKIPPED)
+else:
+    missing_rules, drifted_rules, untracked_rules = [], [], []
+    for name in referenced_rules:
+        path = global_rules_dir / name
+        if not path.is_file():
+            missing_rules.append(name)
+            continue
+        recorded = global_hashes.get("rig-rules/" + name, "")
+        if not recorded:
+            # Present but not installed through the manifest: not a broken
+            # upgrade, so advisory rather than a failure.
+            untracked_rules.append(name)
+            continue
+        try:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            drifted_rules.append(name + " (unreadable)")
+            continue
+        if actual != recorded:
+            drifted_rules.append(name)
+    if missing_rules or drifted_rules:
+        detail = []
+        if missing_rules:
+            detail.append("missing: " + ", ".join(missing_rules))
+        if drifted_rules:
+            detail.append("drifted: " + ", ".join(drifted_rules))
+        check("global_brain_rules", False, "; ".join(detail),
+              fix="re-run /rig-upgrade for the global layer, or restore the file from the installer template")
+    elif untracked_rules:
+        check("global_brain_rules", True,
+              "present but not manifest-tracked: " + ", ".join(untracked_rules),
+              state=ADVISORY)
+    else:
+        check("global_brain_rules", True,
+              "%d on-demand rule files present and unchanged" % len(referenced_rules))
+
 # Idempotence gate: doctor is a read-only diagnostic and deliberately never
 # re-invokes the installer against a live project tree (there is no safe way
 # to snapshot/roll back a real target from inside a read-only command).

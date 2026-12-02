@@ -1,14 +1,18 @@
+<!--
+  Project brain — the Claude-native compatibility source for a project that may
+  run Claude Code and Codex.
+
+  This is the Claude-native compatibility source for a project that may run Claude Code and Codex. Shared `.rig` rules apply to either provider; Codex uses its configured context/skill adapter and does not imply Claude-only execution.
+  Claude Code loads this file natively. Codex loads it through The Rig's configured project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md` takes precedence.
+  Fill in every [PLACEHOLDER]. Delete sections that don't apply.
+  Keep it lean — only things specific to this project belong here.
+  Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported global instructions and generated personal skills.
+
+  Everything in a block-level HTML comment like this one is stripped before
+  injection (#799). Directives, tables, and fenced settings blocks stay live.
+-->
+
 # [Project Name] — project brain
-
-> This is the Claude-native compatibility source for a project that may run Claude Code and Codex. Shared `.rig` rules apply to either provider; Codex uses its configured context/skill adapter and does not imply Claude-only execution.
-
-> Claude Code loads this file natively. Codex loads it through The Rig's configured
-> project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md`
-> takes precedence.
-> Fill in every [PLACEHOLDER]. Delete sections that don't apply.
-> Keep it lean — only things specific to this project belong here.
-> Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported
-> global instructions and generated personal skills.
 
 ---
 
@@ -61,8 +65,10 @@
 
 ## Project context for task mode
 
-> `/rig-task` reads this section to orient itself when working on an existing project.
-> Fill in everything that applies. Delete lines that don't.
+<!--
+  `/rig-task` reads this section to orient itself when working on an existing project.
+  Fill in everything that applies. Delete lines that don't.
+-->
 
 - **Entry points**: [e.g. "Backend starts in `backend/app/main.py`. Frontend starts in `frontend/src/app/page.tsx`."]
 - **Key services/modules**: [e.g. "Auth lives in `services/auth.py`. All LLM calls go through `services/llm.py`."]
@@ -120,8 +126,10 @@ worktree-writes: in-place
 
 ## Git workflow convention
 
-Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates,
-task file moves) that were not included in the PR itself.
+<!--
+  Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates,
+  task file moves) that were not included in the PR itself.
+-->
 
 ```
 housekeeping: direct-push
@@ -134,17 +142,21 @@ housekeeping: direct-push
 
 Change this value to match your project's branching convention.
 
-> **Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies
-> more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z`
-> branch and PR regardless of this value. `housekeeping: direct-push` applies to
-> memory and post-merge commits only — not to Rig upgrades.
+<!--
+  **Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies
+  more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z`
+  branch and PR regardless of this value. `housekeeping: direct-push` applies to
+  memory and post-merge commits only — not to Rig upgrades.
+-->
 
 ---
 
 ## Project settings
 
-These fields are read by Claude commands, Codex skills, and shared workflow files. Set them once and every
-future session inherits them — no need to re-state preferences in chat.
+<!--
+  These fields are read by Claude commands, Codex skills, and shared workflow files. Set them once and every
+  future session inherits them — no need to re-state preferences in chat.
+-->
 
 ```
 commit-types: feat,fix,chore,refactor,docs,test,perf,devops,style
@@ -211,51 +223,57 @@ commit-cleanup: yes
 # transcript-retention-days: 14
 ```
 
-Optional retention preference, commented out by default. The wrap workflow
-currently skips automatic transcript pruning even when this is a positive
-integer: Claude project directory names can collide, and Codex has no documented
-project-scoped session directory. Pruning can resume only after a trustworthy
-project ownership check is available.
+<!--
+  Optional retention preference, commented out by default. The wrap workflow
+  currently skips automatic transcript pruning even when this is a positive
+  integer: Claude project directory names can collide, and Codex has no documented
+  project-scoped session directory. Pruning can resume only after a trustworthy
+  project ownership check is available.
+-->
 
 ```
 rig-gaps-push-target:
 ```
 
+<!--
+  Optional setting for maintainers of The Rig or a fork. Set an absolute path to that
+  checkout's `RIG_GAPS.md`. When set, `/rig-gaps --push` appends unsubmitted gap
+  entries directly to that file instead of requiring manual copy-paste.
+
+  Example: `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
+
+  Leave blank (or omit the line) when you do not maintain a Rig source checkout.
+-->
+
 ```
 # test-command: bats tests/test_<scope>.bats
 ```
-
-Optional. Command to run the project's test suite. Read by `/rig-review` to validate changes before
-reviewing the diff. Set this once and every future `/rig-review` run uses it automatically.
 
 ```
 # lint-command: bash -n install.sh
 ```
 
-Optional. Command to run the linter or syntax checker. Read by `/rig-review` alongside `test-command`.
-
 ```
 # testing: playwright
 ```
-
-Optional. If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional
-validation step and includes the result in the review report.
 
 ```
 # staging-url:
 # prod-url:
 ```
 
-Optional. Included in `/rig-review` reports when set — links review findings to the
-environment under test.
+<!--
+  Optional. Command to run the project's test suite. Read by `/rig-review` to validate changes before
+  reviewing the diff. Set this once and every future `/rig-review` run uses it automatically.
 
-Optional setting for maintainers of The Rig or a fork. Set an absolute path to that
-checkout's `RIG_GAPS.md`. When set, `/rig-gaps --push` appends unsubmitted gap
-entries directly to that file instead of requiring manual copy-paste.
+  Optional. Command to run the linter or syntax checker. Read by `/rig-review` alongside `test-command`.
 
-Example: `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
+  Optional. If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional
+  validation step and includes the result in the review report.
 
-Leave blank (or omit the line) when you do not maintain a Rig source checkout.
+  Optional. Included in `/rig-review` reports when set — links review findings to the
+  environment under test.
+-->
 
 **Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:
 
@@ -266,10 +284,12 @@ RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
 touch "$RIG_DIR/memory/.rig-contribute-enabled"
 ```
 
-When this sentinel file exists, `/rig-gaps --submit` can create issues in
-`laudtetteh/the-rig` via the `gh` CLI. Each entry is reviewed and confirmed
-individually before submission. Requires `gh auth login` with public repo access.
-The file is gitignored — opt-in is per-machine, not per-repo.
+<!--
+  When this sentinel file exists, `/rig-gaps --submit` can create issues in
+  `laudtetteh/the-rig` via the `gh` CLI. Each entry is reviewed and confirmed
+  individually before submission. Requires `gh auth login` with public repo access.
+  The file is gitignored — opt-in is per-machine, not per-repo.
+-->
 
 ---
 
@@ -303,9 +323,11 @@ docker compose up
 
 ## Context files — load at session start
 
-> **Hook-enforced:** The `SessionStart` hook automatically injects `CONTEXT_SNAPSHOT.md`
-> and any pending flag warnings before the first turn. The instructions below are a
-> fallback for sessions where the hook is absent or fails.
+<!--
+  **Hook-enforced:** The `SessionStart` hook automatically injects `CONTEXT_SNAPSHOT.md`
+  and any pending flag warnings before the first turn. The instructions below are a
+  fallback for sessions where the hook is absent or fails.
+-->
 
 When starting a new session, read in this order:
 
@@ -323,32 +345,35 @@ When starting a new session, read in this order:
 
 **After reading context, check for pending housekeeping flags:**
 
-> The `UserPromptSubmit` hook injects these warnings automatically on every prompt.
-> Check manually only if the hook is absent or the session started without one.
+<!--
+  The `UserPromptSubmit` hook injects these warnings automatically on every prompt.
+  Check manually only if the hook is absent or the session started without one.
+-->
 
 - If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
-  > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be
-  > stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session
-  > state before we start new work — or say 'skip wrap' to proceed anyway."
+  > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
 - If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
-  > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the
-  > merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
+  > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 
-> **External $RIG_DIR/ note:** if `.rigpath` exists at the project root, all `$RIG_DIR/`
-> paths above resolve to the external directory it points to. The installer
-> updates these paths automatically when the external tracking option is chosen.
+<!--
+  **External $RIG_DIR/ note:** if `.rigpath` exists at the project root, all `$RIG_DIR/`
+  paths above resolve to the external directory it points to. The installer
+  updates these paths automatically when the external tracking option is chosen.
+-->
 
 ---
 
 ## Feature documentation
 
-End-to-end traces for business-critical features. Feature docs live in the
-project repository's `<repo>/docs/features/` directory in every tracking mode,
-including stealth and external installs. The `/rig-doc-feature`, `/rig-feature-context`,
-and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
+<!--
+  End-to-end traces for business-critical features. Feature docs live in the
+  project repository's `<repo>/docs/features/` directory in every tracking mode,
+  including stealth and external installs. The `/rig-doc-feature`, `/rig-feature-context`,
+  and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
+-->
 
 - **Before touching code** that overlaps with a documented feature, run
   `/rig-feature-context <feature>` to load the doc into context
@@ -357,7 +382,7 @@ and `/rig-refresh-feature-doc` commands resolve this path from the repository ro
 - **To document a new feature**, run `/rig-doc-feature <feature name>` immediately
   after researching it — capture the knowledge while it's fresh
 
-The provider-native import below is relative to `<repo>/CLAUDE.md`:
+<!-- The provider-native import below is relative to `<repo>/CLAUDE.md`: -->
 
 @./docs/features/README.md
 
