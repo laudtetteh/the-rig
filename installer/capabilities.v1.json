@@ -8,10 +8,14 @@
       "agents": ["claude"],
       "artifacts": [
         {"path": "CLAUDE.md", "type": "file", "required": true},
-        {"path": "skills", "type": "dir", "required": true}
+        {"path": "skills", "type": "dir", "required": true},
+        {"path": "rig-rules", "type": "dir", "required": true}
       ],
       "dependencies": ["claude"],
-      "smoke": [{"id": "global-claude-md", "type": "exists", "target": "CLAUDE.md", "required": true}]
+      "smoke": [
+        {"id": "global-claude-md", "type": "exists", "target": "CLAUDE.md", "required": true},
+        {"id": "global-on-demand-rules", "type": "exists", "target": "rig-rules/workflow.md", "required": true}
+      ]
     },
     {
       "id": "project-rig-core",

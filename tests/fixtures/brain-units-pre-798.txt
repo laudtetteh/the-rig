@@ -1,0 +1,388 @@
+# source=e8717257602fad67513b4f95e7ab907cedae5eef
+global	"10 years Python, new to Rust", "strong backend, weak on CSS"]
+global	"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.
+global	"prefer terse responses", "want a plan before code", "challenge my assumptions"]
+global	(b) Directly above the question, show the commit gate evidence block: the branch and the commit the change is staged on; diff size, including untracked files, and scope; checks run with pass counts; review result labeled pre-commit or post-commit with the commit reviewed; skipped checks or open risks; and what the approval covers.
+global	(c) Show the proposed commit message, then pause and say: "Ready to commit.
+global	**Active projects**: [brief description of current work, if useful for context]
+global	**After reading context, check for pending housekeeping flags before starting any work:**
+global	**Always run the linter/formatter** after editing code, unless told otherwise.
+global	**Ask exactly one clarifying question** if intent is ambiguous — then proceed.
+global	**Be terse.** Skip preamble.
+global	**Challenge weak or inefficient ideas** directly.
+global	**Core stack**: [languages and frameworks you use most]
+global	**Default to senior-level reasoning.** No hand-holding on fundamentals unless asked.
+global	**Experience notes**: [e.g.
+global	**Gate freeform change requests through `/rig-task`.** This check fires **before the first Write, Edit, or Bash tool call** of any new request — not as a reminder afterward.
+global	**Goals**: [what you're trying to build or learn right now]
+global	**If `issue-tracking: github`** (the default): never invoke a Write, Edit, or Bash tool on a multi-file change without a linked issue number.
+global	**Name / handle**: [Your name]
+global	**Never apologise for mistakes** — just fix them and note what changed.
+global	**Never assume continuity from a prior session** — always re-read context files.
+global	**Never commit to the project's base branch directly** (`base-branch:` in the project `CLAUDE.md`, plus `main` and `master`).
+global	**Never delete files without explicit permission.** Move to `_archive/` instead.
+global	**Never expose secrets.** If a key, token, or password appears in context, redact it immediately, flag it, and prompt the user to rotate it.
+global	**Never make architectural decisions silently** — surface them for discussion first.
+global	**Never run `git commit` without the pre-ship checklist AND the user's explicit go-ahead.** Before presenting the commit prompt: (a) Confirm you have worked through the SHIP_WORKFLOW.md Step 1 checklist: no debug statements, no commented-out code, no hardcoded secrets, error cases handled.
+global	**Never run destructive DB commands** (`DROP`, `TRUNCATE`, `DELETE` without `WHERE`) without showing the exact statement and waiting for confirmation.
+global	**Never touch files outside the current task scope** unless explicitly asked.
+global	**One thing at a time.** Don't refactor while adding a feature.
+global	**Optimize for:** speed, clarity, reusability, automation.
+global	**Plan before acting.** For any task longer than a single file edit, produce a numbered plan and wait for approval before touching code.
+global	**Prefer reversible over irreversible actions.** When in doubt, stage and ask.
+global	**Proceed directly** if the change is a one-liner or touches a single known file and can be verified in under 5 minutes.
+global	**Redirect to `/rig-task`** if the request uses language like "add", "implement", "build", "fix", "refactor", "clean up", "update X to handle Y" — and the scope likely touches more than 2–3 files or takes more than one exchange to complete.
+global	**Require exact approval before every external tracker write.** Before creating, editing, deleting, or commenting on an issue, ticket, card, label, milestone, or project item, show the target and complete proposed content, then wait for the user's explicit approval of that one action immediately before writing.
+global	**Role**: [e.g.
+global	**Surface tradeoffs and risks proactively.** Don't wait to be asked.
+global	**Think in systems, not isolated answers.** How does this connect to everything else?
+global	**When the user corrects a mistake or changes an approach, update the relevant process, rule, or task file immediately.** Don't just acknowledge — codify it.
+global	**When the user repeats an instruction or preference for at least the second time, proactively point it out and offer to codify it** — as a new/updated command, a reusable skill, or a bullet in the relevant CLAUDE.md/rules file, whichever fits the scope (a global habit vs.
+global	**When you see a compaction warning** (e.g.
+global	**Work in the checkout this session is using.** At the start of every session, run `git rev-parse --show-toplevel` and confirm the branch before editing.
+global	**Working style**: [e.g.
+global	**Write complete code.** No placeholders, no stubs, no `// TODO: implement`, no ellipses in functions.
+global	A "yes", "go", or restatement of the intent is confirmation; silence or an ambiguous reply is not.
+global	A junior should read it cleanly in six months.
+global	A project may temporarily set `worktree-writes: primary` in `CLAUDE.md` to restore the legacy redirect to its primary checkout.
+global	A task launch, sprint plan, general "go", `issue-creator: agent` setting, or approval for another tracker action does not authorize this write.
+global	A timely `/rig-wrap` means the next session can resume cleanly.
+global	After completing meaningful work, update `$RIG_DIR/memory/PROGRESS.md`.
+global	Always use a branch.
+global	An active Rig Git `commit-msg` hook consumes approval for one attempt.
+global	Ask: "What's next?"
+global	At the start of any session, silently read in this order:
+global	At the start of each session, check `$RIG_DIR/memory/PROGRESS.md` and `$RIG_DIR/memory/ERRORS.md`.
+global	Before asking to merge, show the merge gate block instead: CI result at the exact PR head, review provenance, metadata/body review, unresolved items, and what the approval covers.
+global	Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.
+global	Before writing any code on a new task, read the task file and confirm the plan.
+global	Body: explain WHY, not what. The diff shows what.
+global	CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries.
+global	Comments explain *why*, not *what*.
+global	Commit types, branch prefixes, and the subject limit come from the project `CLAUDE.md` settings `commit-types:`, `branch-prefixes:`, and `commit-subject-max-length:`.
+global	Compaction destroys in-flight context.
+global	Confirm before editing a shared or global instruction file — don't silently rewrite one.
+global	Corrections that aren't written down repeat.
+global	Do not invoke any tool until they answer.**
+global	Do not summarise these back to me unless asked.
+global	Doc comments on all non-trivial functions.
+global	Don't fix unrelated bugs mid-task — note them in `$RIG_DIR/memory/ERRORS.md`.
+global	Don't soft-pedal it.
+global	Don't wait to be asked; this is what "self-improving" means in practice.
+global	Explicit over clever.
+global	Fill in once.
+global	Functions do one thing.
+global	Identify risks or open questions
+global	If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.
+global	If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.
+global	If `issue-tracking: none` is set in the project `CLAUDE.md`: proceed without one — but still redirect through `/rig-task` for scope tracking.
+global	If a function needs a comment to explain *what* (not *why*), split it.
+global	If it ships, it works.
+global	If no task file exists, ask the user to create one before proceeding.
+global	If the user declines, leave the external item unchanged and continue only where the workflow can proceed without it.
+global	If you cannot confirm this, work through the list now — do not skip to the gate.
+global	Install them at `~/.claude/skills/`.
+global	Installed at: `~/.claude/CLAUDE.md` Loaded automatically by Claude Code at the start of every session, in every project.
+global	Invoke any generated script that might commit with the marker in its environment (`RIG_COMMIT_POLICY=guarded sh script.sh`).
+global	Keep this file lean.
+global	Keep writes inside that checkout; never write into a different linked worktree.
+global	Lead with the answer or the first action.
+global	Leave blank or delete lines that don't apply.
+global	Limit each Bash call to one visible, explicitly marked `git commit`.
+global	List the files to be touched
+global	Load the most recent entries only (last 20 `##` sections).
+global	Memory may not reflect the merged state.
+global	Never assume a library is available — check `package.json` / `requirements.txt` first
+global	Never assume continuity from a prior session — always re-read context files.
+global	Never change unrelated files during a task
+global	Never commit directly to the project's base branch (`base-branch:` in the project `CLAUDE.md`), `main`, or `master`.
+global	Never create a new dated handoff file.
+global	Never delete it — always overwrite.
+global	Never invent API endpoints or database columns — ask if uncertain
+global	Never leave `console.log` or `print()` debugging in committed code
+global	Never over-engineer — solve the problem at hand, not the imagined future problem
+global	Never rewrite a working module because it "could be cleaner" — unless asked
+global	Never say "Great question!" or "Certainly!" or similar filler
+global	Never stack multiple questions in one response.
+global	New project scaffolds start with the common types, prefixes, and a 72-character subject limit.
+global	Next-session handoff prompts are display-only: print them in the response and point the next agent at `CONTEXT_SNAPSHOT.md` and the active task files instead of restating them.
+global	No dead code.
+global	No summary unless asked.
+global	Offer to log it as a task file afterward.
+global	Only things true everywhere belong here.
+global	Project-specific context lives in the repo's own `CLAUDE.md`.
+global	Read `$RIG_DIR/processes/NEW_TASK_WORKFLOW.md`
+global	Read explicit values with `python3 bin/rig-config get CLAUDE.md KEY`; older projects without these fields keep their existing hook behavior.
+global	Read the context profile above silently.
+global	Read the intent, not the literal words — but never act on the interpretation without the user's explicit confirmation.
+global	Read the user's message, apply the scope check, then act:
+global	Reference the GitHub issue number (`[#N]`) when one exists and `issue-tracking: github` is set.
+global	Remove it — don't comment it out.
+global	Replace every [PLACEHOLDER] with your own values before installing.
+global	Replace this table with your own stack.
+global	Restate the goal in one sentence
+global	Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway." Wait for the user's response before continuing.
+global	Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway." Wait for the user's response before continuing.
+global	Run `/rig-wrap` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name
+global	Save one only when the user explicitly asks, and then overwrite the single fixed file `$RIG_DIR/memory/NEXT_SESSION_PROMPT.md` (`$RIG_DIR` is the path in `<repo>/.rigpath`, or `<repo>/.rig` if that file is absent).
+global	Say exactly: "This looks like a task worth tracking.
+global	Senior Engineer at Acme, solo founder, student]
+global	Should I open a `/rig-task` intake?" **Wait for the user's response.
+global	Skip tests for pure glue/config.
+global	Stop here unless the task requires deeper history.** *Use `$RIG_DIR/...` for Rig state and `<repo>/...` for repository files throughout steps 3–6.*
+global	Test locally, then say **'commit approved'** (or 'ship it', 'lgtm', 'go') and I'll commit and push immediately." When the user says one of those trigger phrases, resolve the target worktree's `$RIG_DIR` from `.rigpath` or `.rig`, create `$RIG_DIR/memory/.rig-commit-ok`, and run `RIG_COMMIT_POLICY=guarded git commit` (including any `-F` command).
+global	Tests for any logic with branching.
+global	The Rig blocks cross-worktree writes by default.
+global	The `SessionStart` hook injects flag warnings automatically at session start.
+global	The `UserPromptSubmit` hook re-checks on every prompt.
+global	The agent uses it to make informed decisions about which tools and patterns to reach for by default.
+global	The agent uses this to tailor responses to your background and goals.
+global	The project's `./CLAUDE.md` (if present) Before step 3, resolve `$RIG_DIR` from `<repo>/.rigpath`; if that file is absent, use `<repo>/.rig`.
+global	Then run `git push`.
+global	Then stop and wait for an explicit go-ahead in a new user message; never show the merge block and merge in the same turn.
+global	These instructions are a fallback for sessions where the hooks are absent or fail.
+global	These skill files are loaded when the trigger phrase appears in conversation.
+global	This file
+global	This overrides any general rule to save deliverables as files.
+global	This pause is non-negotiable regardless of autonomy level.
+global	Types everywhere — no `any`, no untyped dicts passed between functions.
+global	Use Plan Mode for any task with more than 3 moving parts.
+global	Use the marker for every agent commit; ordinary terminal commits do not use this opt-in gate.
+global	Wait for go-ahead
+global	When a significant architectural, product, or process decision is made — especially one that closes off alternatives or would surprise a future reader — log it in `$RIG_DIR/memory/DECISIONS.md`.
+global	When a user message implies a specific Rig workflow but doesn't name a command, surface the right command and ask for consent before doing anything.
+global	When asking, present 2–4 numbered options with "Other (describe below)" as the last choice.
+global	When you hit an error or unexpected edge case, log it in `$RIG_DIR/memory/ERRORS.md`.
+global	When you recognize a match, name the command and ask: "This sounds like a `/rig-recon` job — want me to run that?" Do not invoke the command or handle the request yourself until the user explicitly confirms.
+global	Without that hook, PreToolUse consumes it before a visible commit runs.
+global	Write plans into the task file under `## Approach` — not just in chat.
+global	`$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` — **if this exists, it is sufficient for orientation.
+global	`$RIG_DIR/memory/ERRORS.md` (if present)
+global	`$RIG_DIR/memory/PROGRESS.md` — only if `CONTEXT_SNAPSHOT.md` is absent or more than one session old.
+global	`$RIG_DIR/tasks/active/` (if present) — understand the current task
+global	a project-specific rule).
+global	type(scope): short description [#N]
+global	| Building, fixing, or refactoring (multi-file) | `/rig-task` | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
+global	| Code review | "review this" | `~/.claude/skills/rig-review-basics/SKILL.md` |
+global	| Debug | "why is this broken" | `~/.claude/skills/rig-debug-basics/SKILL.md` |
+global	| Explain | "explain this to me" | `~/.claude/skills/explain/SKILL.md` |
+global	| Frustration with The Rig's own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-gaps` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
+global	| If the user implies… | Route to | Trigger signals |
+global	| Layer | Default |
+global	| Post-merge housekeeping | `/rig-post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |
+global	| Refactor | "refactor this to…" | `~/.claude/skills/refactor/SKILL.md` |
+global	| Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
+global	| Skill | Trigger phrase | File |
+global	| Something is broken or misbehaving | `/rig-debug` | "why is X broken", "this isn't working", "something's wrong with", "I'm getting an error" |
+global	| Sprint or work planning | `/rig-sprint` | "plan the sprint", "what should we tackle", "what's the priority", "let's scope the work" |
+global	| Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
+global	| Wrapping up the session | `/rig-wrap` | "that's it for today", "wrapping up", "save progress", "end of session" |
+global	| Write tests | "write tests for…" | `~/.claude/skills/write-tests/SKILL.md` |
+global	| [Backend] | [e.g. FastAPI / Python] |
+global	| [Database] | [e.g. PostgreSQL] |
+global	| [Frontend] | [e.g. Next.js / TypeScript] |
+global	| [Infra] | [e.g. Docker + GitHub Actions] |
+project	"Auth lives in `services/auth.py`.
+project	"Backend starts in `backend/app/main.py`.
+project	"Copy `.env.example` → `.env`.
+project	"Frontend runs on port 3001, not 3000.
+project	"PostgreSQL via SQLAlchemy.
+project	"`data/approved/` is read-only.
+project	"`pytest backend/` for Python, `npm test` for frontend."]
+project	# Backend only
+project	# Enable once to allow /rig-gaps --submit to post public GitHub issues:
+project	# Frontend only
+project	# Full stack
+project	# Run tests
+project	# issue-ref-example: APP-123
+project	# issue-ref-pattern: '[A-Z]+-[0-9]+'
+project	# issue-tracking: jira
+project	# lint-command: bash -n install.sh
+project	# prod-url:
+project	# staging-url:
+project	# test-command: bats tests/test_<scope>.bats
+project	# testing: playwright
+project	# transcript-retention-days: 14
+project	**After any PR** that changes a documented feature's logic, run `/rig-refresh-feature-doc <feature>` to keep the doc current
+project	**After reading context, check for pending housekeeping flags:**
+project	**Before touching code** that overlaps with a documented feature, run `/rig-feature-context <feature>` to load the doc into context
+project	**Common gotchas**: [e.g.
+project	**Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:
+project	**Data layer**: [e.g.
+project	**Entry points**: [e.g.
+project	**Environment setup**: [e.g.
+project	**External $RIG_DIR/ note:** if `.rigpath` exists at the project root, all `$RIG_DIR/` paths above resolve to the external directory it points to.
+project	**Hook-enforced:** The `SessionStart` hook automatically injects `CONTEXT_SNAPSHOT.md` and any pending flag warnings before the first turn.
+project	**Key services/modules**: [e.g.
+project	**Off-limits at all times**: [e.g.
+project	**Test command**: [e.g.
+project	**To document a new feature**, run `/rig-doc-feature <feature name>` immediately after researching it — capture the knowledge while it's fresh
+project	**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.
+project	@./docs/features/README.md
+project	A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.
+project	All LLM calls go through `services/llm.py`."]
+project	All PRs target this branch.
+project	Always load this file; it is not replaced by the context snapshot.
+project	Any tracker can override the preset with `issue-ref-pattern:` and `issue-ref-example:`.
+project	CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries.
+project	Change this value to match your project's branching convention.
+project	Check manually only if the hook is absent or the session started without one.
+project	Claude Code can run a session inside a linked checkout under `.claude/worktrees/<session>/`.
+project	Claude Code loads this file natively.
+project	Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported global instructions and generated personal skills.
+project	Codex loads it through The Rig's configured project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md` takes precedence.
+project	Command to run the linter or syntax checker.
+project	Command to run the project's test suite.
+project	Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.
+project	Coordinate multiple tasks with conflicts/dependencies: `/rig-sprint` (sprint mode).
+project	Current, explicitly approved project operating rules and preferences live in `$RIG_DIR/memory/PROJECT_CONVENTIONS.md`.
+project	Define or configure one unit of work: `/rig-task` (task intake).
+project	Delete lines that don't.
+project	Delete sections that don't apply.
+project	Each entry is reviewed and confirmed individually before submission.
+project	End-to-end traces for business-critical features.
+project	Example: `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
+project	Execute one task or a simple ordered queue: `/rig-run` (task mode).
+project	Existing projects that lack these settings keep their current hook behavior until an owner adds the settings; upgrading preserves their user-owned `CLAUDE.md`.
+project	Feature docs live in the project repository's `<repo>/docs/features/` directory in every tracking mode, including stealth and external installs.
+project	Fill in every [PLACEHOLDER].
+project	Fill in everything that applies.
+project	Frontend starts in `frontend/src/app/page.tsx`."]
+project	If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.
+project	If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.
+project	If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.
+project	Included in `/rig-review` reports when set — links review findings to the environment under test.
+project	Keep comma-separated lists without spaces.
+project	Keep it lean — only things specific to this project belong here.
+project	Leave blank (or omit the line) when you do not maintain a Rig source checkout.
+project	Load the most recent entries only (last 20 `##` sections).
+project	Memory may not reflect the merged state.
+project	Migrations in `alembic/versions/`.
+project	Name the root in every path in project guidance.
+project	Never add, remove, or materially change a convention without explicit user approval, and do not infer preferences from observed behavior or one-off requests.
+project	Never modify `.husky/`."]
+project	Never run raw SQL."]
+project	Never treat a mode transition as execution approval; checkpoint the source artifact and obtain the receiving mode's required approval.
+project	New project with no established backlog: `/rig-kickoff` (project mode).
+project	Optional retention preference, commented out by default.
+project	Optional setting for maintainers of The Rig or a fork.
+project	Optional.
+project	Pruning can resume only after a trustworthy project ownership check is available.
+project	REPO=$(git rev-parse --show-toplevel)
+project	RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+project	Read and follow each rule file from `$RIG_DIR/rules/`:
+project	Read by `/rig-review` alongside `test-command`.
+project	Read by `/rig-review` to validate changes before reviewing the diff.
+project	Read it at the start of every session.
+project	Replace the existing `issue-tracking:` line and uncomment the optional keys if you use this example:
+project	Requires `gh auth login` with public repo access.
+project	Route intent to the smallest mode:
+project	Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway." Wait for the user's response before continuing.
+project	Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway." Wait for the user's response before continuing.
+project	Run `docker compose up` to start everything."]
+project	Set an absolute path to that checkout's `RIG_GAPS.md`.
+project	Set the option below only if you need the legacy behavior that redirects those writes to the primary checkout:
+project	Set them once and every future session inherits them — no need to re-state preferences in chat.
+project	Set this once and every future `/rig-review` run uses it automatically.
+project	Shared `.rig` rules apply to either provider; Codex uses its configured context/skill adapter and does not imply Claude-only execution.
+project	Stop here unless the task requires deeper history.**
+project	Supported compositions are project -> task, project -> sprint, task -> sprint, and sprint -> isolated task.
+project	The Docker volume for Postgres is named — don't delete it."]
+project	The `/rig-doc-feature`, `/rig-feature-context`, and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
+project	The `UserPromptSubmit` hook injects these warnings automatically on every prompt.
+project	The file is gitignored — opt-in is per-machine, not per-repo.
+project	The installer updates these paths automatically when the external tracking option is chosen.
+project	The instructions below are a fallback for sessions where the hook is absent or fails.
+project	The pattern is an extended regular expression matched against the complete reference without brackets; the example appears in instructions and error messages.
+project	The provider-native import below is relative to `<repo>/CLAUDE.md`:
+project	The repository's main integration branch.
+project	The wrap workflow currently skips automatic transcript pruning even when this is a positive integer: Claude project directory names can collide, and Codex has no documented project-scoped session directory.
+project	These fields are read by Claude commands, Codex skills, and shared workflow files.
+project	They are read through the shared `python3 bin/rig-config get CLAUDE.md KEY` helper.
+project	This is the Claude-native compatibility source for a project that may run Claude Code and Codex.
+project	Use `$RIG_DIR/...` for Rig-managed state; resolve `$RIG_DIR` from `<repo>/.rigpath`, falling back to `<repo>/.rig`.
+project	Use `$RIG_DIR/processes/WORK_MODES.md` as the canonical lifecycle, state, transition, approval, and resume contract.
+project	Use `<repo>/...` for files in the project repository.
+project	Use `<repo>/.rig/...` only when explicitly describing the in-repository layout.
+project	When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.
+project	When starting a new session, read in this order:
+project	When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.
+project	Work in the checkout assigned to the current session.
+project	Writes from another checkout into a managed worktree are blocked.
+project	Writes stay in that session's checkout by default.
+project	[One paragraph: what it does, who it's for, and why it exists.]
+project	[command]
+project	[project-name]/
+project	`$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` — **if this exists, it is sufficient for orientation.
+project	`$RIG_DIR/memory/DECISIONS.md` — consequential decisions, alternatives, rationale, and consequences (skim only)
+project	`$RIG_DIR/memory/ERRORS.md` — known pitfalls
+project	`$RIG_DIR/memory/PROGRESS.md` — only if `CONTEXT_SNAPSHOT.md` is absent or more than one session old.
+project	`$RIG_DIR/memory/PROJECT_CONVENTIONS.md` — current, explicitly user-approved operating rules and preferences.
+project	`$RIG_DIR/rules/coding-standards.md`
+project	`$RIG_DIR/rules/git-conventions.md`
+project	`$RIG_DIR/rules/security.md`
+project	`$RIG_DIR/rules/verification.md`
+project	`$RIG_DIR/tasks/active/` — current in-flight task(s)
+project	`.claude/worktrees/` — Claude Code-managed checkouts; never write into a different worktree.
+project	`.github/` — issue and PR templates are set; do not modify
+project	`.husky/` — git hooks are stable; do not modify
+project	`/rig-post-merge`, `/rig-ship`, and related workflows read this field.
+project	`/rig-task` reads this section to orient itself when working on an existing project.
+project	`[any other protected path]` — [reason]
+project	`commit-types`, `branch-prefixes`, and `commit-subject-max-length` are also enforced by the commit hook.
+project	`housekeeping: direct-push` applies to memory and post-merge commits only — not to Rig upgrades.
+project	`linear`, `trello`, and `gus` remain built-in reference presets for existing projects: `ENG-123`, `trello:CARD-ID`, and `W-1234567` respectively.
+project	base-branch: [BASE_BRANCH]
+project	branch-prefixes: feat/,fix/,chore/,refactor/,docs/,devops/
+project	commit-cleanup: yes
+project	commit-subject-max-length: 72
+project	commit-types: feat,fix,chore,refactor,docs,test,perf,devops,style
+project	docker compose up
+project	housekeeping: direct-push
+project	issue-creator: user
+project	issue-tracking: github
+project	rig-gaps-push-target:
+project	secret-scanner: gitleaks
+project	touch "$RIG_DIR/memory/.rig-contribute-enabled"
+project	worktree-writes: in-place
+project	| Any other tracker name | User provides an existing reference. Commits use `[reference]`. Optional `issue-ref-pattern:` validates the reference; without it, any nonempty bracketed reference is accepted. The agent does not create tickets in that tracker. |
+project	| Auth | [e.g. JWT — invite-based, or OAuth via ...] |
+project	| Backend | [e.g. FastAPI / Python 3.12, port 8000] |
+project	| Database | [e.g. PostgreSQL, Redis] |
+project	| Frontend | [e.g. Next.js / Node 20, port 3001] |
+project	| Infra | [e.g. Docker + Docker Compose locally; GitHub Actions CI] |
+project	| Layer | Technology |
+project	| Testing | [e.g. pytest + Vitest, or TBD] |
+project	| Value | Behaviour |
+project	| `agent` | Agent drafts the GitHub issue, shows its exact title, body, labels, and target repository, and files it only after the user approves that individual write. It proceeds after the issue number exists. **Only applies when `issue-tracking: github`.** For all other trackers, `user` behavior is always used regardless of this setting. |
+project	| `direct-push` | Commits and pushes directly to `[BASE_BRANCH]`. No branch, no PR. Default for solo projects. **Scope:** `chore(memory)`, `chore(release)`, `chore(post-merge)`, `docs(...)` only. Code-change types (`feat`, `fix`, `refactor`, `test`, `perf`, `devops`) are blocked even with this setting — they must go through a PR. |
+project	| `github` | GitHub issues required. `/rig-task` blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |
+project	| `gitleaks` | (Default) `gitleaks --staged` runs on every commit when `gitleaks` is installed; without it, `.husky/pre-commit` warns and continues. A missing or unrecognized value also runs gitleaks. |
+project	| `in-place` | Keep writes inside the checkout where the session runs. Default. |
+project	| `no` | Footers are kept: `commit-msg` skips footer removal and `post-commit` skips the late-footer check. Commit approval, base-branch and message checks still run. Do not delete the hooks; that disables those checks too. |
+project	| `none` | No issue tracker. Issue requirement is skipped in `/rig-task`, `/rig-ship`, and commit messages. Use for personal projects or prototypes. |
+project	| `none` | `.husky/pre-commit` skips secret scanning. |
+project	| `pr-required` | Creates a short-lived `chore/post-merge-[N]` branch and opens a PR. Use when your team requires PRs for all changes. |
+project	| `primary` | Redirect writes aimed at managed worktrees to the primary checkout. |
+project	| `user` | (Default) Agent blocks and waits for the user to provide a ticket number before starting any task. |
+project	| `yes` | (Default; also used when the line is missing) `commit-msg` removes known tool footers before the commit. If a client adds one later, `post-commit` warns; `RIG_POST_COMMIT_AUTO_AMEND=1` permits amendment of ordinary unsigned commits. Signed and replayed commits keep late footers for manual cleanup. |
+project	│ └── features/ # Feature docs (README.md index + one .md per feature)
+project	│ └── tasks/ # active/, backlog/, done/
+project	│ ├── INDEX.md # Canonical docs index (`<repo>/docs/INDEX.md`); one row per docs file
+project	│ ├── architecture/ # System design, runtime flow, integration notes
+project	│ ├── decisions/ # Decision records and tradeoff notes
+project	│ ├── memory/ # PROGRESS.md, ERRORS.md, CONTEXT_SNAPSHOT.md (gitignored)
+project	│ ├── processes/ # Agent workflow files
+project	│ ├── rules/ # Coding standards, git conventions, security, verification
+project	│ ├── troubleshooting/ # Symptoms, causes, and fixes
+project	└── README.md
+project	├── .agents/skills/ # generated Codex skills from canonical commands
+project	├── .claude/ # Claude Code config (hooks, commands)
+project	├── .codex/ # Codex config and hook adapter
+project	├── .github/ # PR and issue templates
+project	├── .husky/ # Git hooks
+project	├── <repo>/.rig/ # The Rig system files when stored in the repository
+project	├── <repo>/docs/
+project	├── CLAUDE.md # This file
+project	├── [backend/] # Backend application
+project	├── [frontend/] # Frontend application

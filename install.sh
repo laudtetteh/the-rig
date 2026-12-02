@@ -162,7 +162,8 @@ git_exclude_contains() {
 #              (the version-pinned prompt/context + compaction observer),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
-#              .git/hooks/ (stealth-mode installed hook scripts only)
+#              .git/hooks/ (stealth-mode installed hook scripts only), and the
+#              global-layer rig-rules/*.md on-demand rule files (#798)
 # User-owned:  CLAUDE.md, PROJECT_BRIEF.md, other .rig/rules/, .rig/memory/*.md,
 #              .rig/tasks/, .github/
 # Special:     .claude/settings.json (always smart-merged, not manifest-tracked)
@@ -187,6 +188,22 @@ is_rig_owned() {
     .git/hooks/*|\
     .gitleaks.toml)
       return 0 ;;
+    rig-rules/*)
+      # Global-layer on-demand rule files (#798). Scoped to the global Claude
+      # manifest: a project-root rules/ directory is not a Rig path.
+      [[ -n "${MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "${GLOBAL_MANIFEST_FILE:-}" ]] && return 0
+      return 1 ;;
+    .claude/rig-rules/*)
+      # The same files recorded in the Codex global manifest so a both-agent
+      # install reports them for either provider (#798). is_rig_owned() has no
+      # manifest argument, and this row is written while MANIFEST_FILE is still
+      # the Claude global manifest, so accept either global manifest here.
+      if [[ -n "${MANIFEST_FILE:-}" ]] && \
+         { [[ "$MANIFEST_FILE" == "${GLOBAL_MANIFEST_FILE:-}" ]] || \
+           [[ "$MANIFEST_FILE" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; }; then
+        return 0
+      fi
+      return 1 ;;
     *)
       return 1 ;;
   esac
@@ -320,6 +337,14 @@ manifest_artifact_source() {
     .claude/*) echo claude-native ;;
     .rig/*) echo shared-rig ;;
     .husky/*|.git/hooks/*|.gitleaks.toml) echo project-tooling ;;
+    rig-rules/*)
+      # Global-layer on-demand rules (#798); only the global manifest records
+      # these un-prefixed paths.
+      if [[ "${MANIFEST_FILE:-}" == "${GLOBAL_MANIFEST_FILE:-}" ]]; then
+        echo claude-native
+      else
+        echo project-user
+      fi ;;
     *) echo project-user ;;
   esac
 }
@@ -386,7 +411,7 @@ write_manifest_metadata() {
       # unambiguously Claude-only regardless of GLOBAL_AGENT, instead of
       # stamping them with the layer's agent selection (which could wrongly
       # record "both" or "codex" when --global-agent picks either).
-      if [[ "$manifest_file" == "$GLOBAL_MANIFEST_FILE" && ( "$rel" == "CLAUDE.md" || "$rel" == skills/* ) ]]; then
+      if [[ "$manifest_file" == "$GLOBAL_MANIFEST_FILE" && ( "$rel" == "CLAUDE.md" || "$rel" == skills/* || "$rel" == rig-rules/* ) ]]; then
         provider="claude"
       else
         provider="$layer_agent"
@@ -3581,6 +3606,15 @@ PYEOF
       info "Recorded its current hash; rerun Upgrade after reviewing it."
       record_upgrade_result skipped-customized "$rel"
       write_manifest_entry "$dest_hash" "$rel" "$manifest_file" "$dest"
+    elif [[ "$rel" == rig-rules/* ]]; then
+      # A user may create or edit an on-demand rule before the first Rig
+      # upgrade that ships it (documented in docs/customizing.md). With no
+      # manifest entry there is no proof it is ours, so preserve it — and do
+      # not record a baseline, which would let the next Upgrade treat it as
+      # unmodified and overwrite it (#798 review, D1).
+      warn "Preserved user-owned rule file: ${rel}"
+      info "Delete or move it to receive the Rig template version."
+      record_upgrade_result skipped-customized "$rel"
     elif [[ "$rig_owned_default" == true ]] || is_rig_owned "$rel"; then
       _upgrade_write "$src" "$dest" "$base"
       success "Updated: ${rel}"
@@ -4628,6 +4662,33 @@ PYEOF
     _copy_global_file_upgrade "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE" false
   else
     copy_file "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md"
+  fi
+
+  # ── On-demand rule files (#798) ────────────────────────────────────────────
+  # The always-on CLAUDE.md is capped at 200 lines; longer material lives here
+  # and is read only when a task needs it. These are Rig-owned, so an unchanged
+  # file updates in place and a user-edited one is preserved with a warning.
+  if compgen -G "$GLOBAL_TEMPLATES/rig-rules/*.md" >/dev/null; then
+    for rule_src in "$GLOBAL_TEMPLATES/rig-rules/"*.md; do
+      rule_name="$(basename "$rule_src")"
+      rule_rel="rig-rules/$rule_name"
+      if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+        _copy_global_file_upgrade "$rule_src" "$CLAUDE_DIR/$rule_rel" "$CLAUDE_DIR" "$rule_rel" "$GLOBAL_MANIFEST_FILE"
+      else
+        copy_file "$rule_src" "$CLAUDE_DIR/$rule_rel" "$CLAUDE_DIR" "$rule_rel"
+      fi
+      # Both-agent installs record the same files in the Codex global manifest.
+      # No second copy: the instruction files are Claude's, but the global
+      # inventory must show them for either provider (#798). Mirror the hash the
+      # Claude manifest recorded so a preserved customization is not re-based.
+      if [[ "$AGENT_DRY_RUN" != true ]] && has_agent "$GLOBAL_AGENT" codex; then
+        rule_hash="$(read_manifest_hash "$rule_rel" "$GLOBAL_MANIFEST_FILE")"
+        if [[ -n "$rule_hash" && -f "$CLAUDE_DIR/$rule_rel" ]]; then
+          write_manifest_entry "$rule_hash" ".claude/$rule_rel" \
+            "$CODEX_GLOBAL_MANIFEST_FILE" "$CLAUDE_DIR/$rule_rel"
+        fi
+      fi
+    done
   fi
 
   # ── Skills ────────────────────────────────────────────────────────────────
@@ -6770,8 +6831,9 @@ blank
 
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" claude; then
   echo "  1. Fill in ~/.claude/CLAUDE.md:"
-  echo "     - '## Personal context' — your name, role, stack, and working style"
   echo "     - '## Stack defaults' — the languages and frameworks you use"
+  echo "     - '## Personal context' — your name, role, and working style"
+  echo "  2. Optional: ~/.claude/rig-rules/ holds the longer on-demand rules"
   blank
 fi
 

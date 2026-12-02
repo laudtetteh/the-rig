@@ -127,12 +127,12 @@ there is no OpenCode global install; the project tier installs a native session-
 ```bash
 cd ~/tools/the-rig
 ./install.sh --global-only --strategy merge
-# Then fill in the "## Personal context" section of the global brain:
+# Then fill in the "## Stack defaults" and "## Personal context" sections:
 $EDITOR ~/.claude/CLAUDE.md
 ```
 
-The Claude global layer installs `~/.claude/CLAUDE.md`,
-`~/.claude/skills/`, and the global bootstrap command at
+The Claude global layer installs `~/.claude/CLAUDE.md`, the on-demand rules under
+`~/.claude/rig-rules/`, `~/.claude/skills/`, and the global bootstrap command at
 `~/.claude/commands/rig-upgrade.md`. Codex personal skills are generated under
 `~/.agents/skills/`, including the matching `$rig-upgrade` bootstrap skill;
 selecting both agents installs both delivery surfaces while project workflows
@@ -250,7 +250,7 @@ git clone https://github.com/laudtetteh/the-rig.git ~/tools/the-rig
 cd ~/tools/the-rig
 ./install.sh --global-only --strategy merge
 
-# 3. Fill in the "## Personal context" section of the global brain
+# 3. Fill in the "## Stack defaults" and "## Personal context" sections of the global brain
 $EDITOR ~/.claude/CLAUDE.md
 
 # 4. Clone your project
