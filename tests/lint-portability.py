@@ -36,6 +36,15 @@ OPTIONAL_CONTRIBUTOR_ENTRYPOINTS = {
     "templates/project/.claude/commands/rig-gaps.md",
     "templates/project/.claude/commands/rig-propose.md",
 }
+# A shipped template may only name a global skill the installer actually writes.
+# The installer turns every templates/global/skills/<name>.md into
+# ~/.claude/skills/<name>/SKILL.md, and rewrites a flat `<name>.md` reference in
+# the skill body to that installed form. Both forms resolve to
+# templates/global/skills/<name>.md, so neither may name a file that is not
+# there (issue #822).
+CLAUDE_SKILL_REFERENCE = re.compile(
+    r"~/\.claude/skills/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)"
+    r"(?:/SKILL\.md|\.md)?(?![A-Za-z0-9._/-])")
 
 ALLOW = {("README.md", "pilot_name"):
          re.compile(r"^It was subsequently piloted on \[4Culture\.org\]\(https://4culture\.org\),"),
@@ -75,6 +84,13 @@ def lint(root):
                         and OPTIONAL_CONTRIBUTOR_INSTRUCTION.search(line)
                         and not OPTIONAL_CONTRIBUTOR_CONDITION.search(line)):
                     findings.append(f"{rel}:{number}: unconditional_contribute_command")
+            if rel.parts[0] == "templates":
+                for match in CLAUDE_SKILL_REFERENCE.finditer(line):
+                    name = match.group("name")
+                    if name.endswith(".md"):
+                        name = name[:-3]
+                    if not (root / "templates" / "global" / "skills" / f"{name}.md").is_file():
+                        findings.append(f"{rel}:{number}: unknown_global_skill:{name}")
     return findings
 
 

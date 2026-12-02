@@ -15,8 +15,8 @@ Install them at `~/.claude/skills/`.
 
 | Skill | Trigger phrase | File |
 |---|---|---|
-| Refactor | "refactor this to…" | `~/.claude/skills/refactor/SKILL.md` |
-| Write tests | "write tests for…" | `~/.claude/skills/write-tests/SKILL.md` |
+| Refactor | "refactor this to…" | `~/.claude/skills/rig-refactor-basics/SKILL.md` |
+| Write tests | "write tests for…" | `~/.claude/skills/rig-write-tests-basics/SKILL.md` |
 | Code review | "review this" | `~/.claude/skills/rig-review-basics/SKILL.md` |
 | Debug | "why is this broken" | `~/.claude/skills/rig-debug-basics/SKILL.md` |
-| Explain | "explain this to me" | `~/.claude/skills/explain/SKILL.md` |
+| Explain | "explain this to me" | `~/.claude/skills/rig-explain-basics/SKILL.md` |

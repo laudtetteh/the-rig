@@ -97,3 +97,26 @@ setup() {
   run python3 "$LINT" --root "$CASE_DIR"
   [ "$status" -eq 0 ]
 }
+
+@test "shipped templates name only global skills the installer writes" {
+  run python3 "$LINT" --root "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *unknown_global_skill* ]] || return 1
+}
+
+@test "portability lint rejects a global skill reference the installer never writes" {
+  mkdir -p "$CASE_DIR/templates/global/skills" "$CASE_DIR/templates/global/rig-rules"
+  printf '# Skill: rig-review-basics\n' > "$CASE_DIR/templates/global/skills/rig-review-basics.md"
+  printf '| Code review basics | "review this" | `~/.claude/skills/rig-review-basics/SKILL.md` |\n' > "$CASE_DIR/templates/global/rig-rules/global-skills.md"
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ]
+
+  printf '| Refactor | "refactor this to..." | `~/.claude/skills/refactor/SKILL.md` |\n| Write tests | "write tests for..." | `~/.claude/skills/write-tests.md` |\n' >> "$CASE_DIR/templates/global/rig-rules/global-skills.md"
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *unknown_global_skill:refactor* ]] || return 1
+  [[ "$output" == *unknown_global_skill:write-tests* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c unknown_global_skill)" -eq 2 ] || return 1
+}

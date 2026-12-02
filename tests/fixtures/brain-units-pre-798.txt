@@ -1,4 +1,4 @@
-# source=e8717257602fad67513b4f95e7ab907cedae5eef
+# source=e8717257602fad67513b4f95e7ab907cedae5eef corrected=#822: the three global skill rows name the shipped rig-*-basics files
 global	"10 years Python, new to Rust", "strong backend, weak on CSS"]
 global	"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.
 global	"prefer terse responses", "want a plan before code", "challenge my assumptions"]
@@ -165,19 +165,19 @@ global	type(scope): short description [#N]
 global	| Building, fixing, or refactoring (multi-file) | `/rig-task` | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
 global	| Code review | "review this" | `~/.claude/skills/rig-review-basics/SKILL.md` |
 global	| Debug | "why is this broken" | `~/.claude/skills/rig-debug-basics/SKILL.md` |
-global	| Explain | "explain this to me" | `~/.claude/skills/explain/SKILL.md` |
+global	| Explain | "explain this to me" | `~/.claude/skills/rig-explain-basics/SKILL.md` |
 global	| Frustration with The Rig's own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-gaps` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
 global	| If the user implies… | Route to | Trigger signals |
 global	| Layer | Default |
 global	| Post-merge housekeeping | `/rig-post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |
-global	| Refactor | "refactor this to…" | `~/.claude/skills/refactor/SKILL.md` |
+global	| Refactor | "refactor this to…" | `~/.claude/skills/rig-refactor-basics/SKILL.md` |
 global	| Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
 global	| Skill | Trigger phrase | File |
 global	| Something is broken or misbehaving | `/rig-debug` | "why is X broken", "this isn't working", "something's wrong with", "I'm getting an error" |
 global	| Sprint or work planning | `/rig-sprint` | "plan the sprint", "what should we tackle", "what's the priority", "let's scope the work" |
 global	| Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
 global	| Wrapping up the session | `/rig-wrap` | "that's it for today", "wrapping up", "save progress", "end of session" |
-global	| Write tests | "write tests for…" | `~/.claude/skills/write-tests/SKILL.md` |
+global	| Write tests | "write tests for…" | `~/.claude/skills/rig-write-tests-basics/SKILL.md` |
 global	| [Backend] | [e.g. FastAPI / Python] |
 global	| [Database] | [e.g. PostgreSQL] |
 global	| [Frontend] | [e.g. Next.js / TypeScript] |
