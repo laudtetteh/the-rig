@@ -52,6 +52,7 @@
   "tests/test_opencode_lifecycle_events_contract.bats": 0.6,
   "tests/test_command_lint.bats": 3.0,
   "tests/test_command_cli_contract.bats": 0.5,
+  "tests/test_rig_do_command.bats": 0.8,
   "tests/test_rig_sweep_command.bats": 1.0,
   "tests/test_commit_attribution.bats": 38.0,
   "tests/test_commit_policy_runtime.bats": 27.3,

@@ -19,10 +19,10 @@ teardown() {
 @test "template source has no untracked or ignored build artifacts" {
   run git -C "$REPO_ROOT" ls-files --others --exclude-standard templates
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ -z "$output" ] || { echo "untracked files under templates: $output"; false; }
   run git -C "$REPO_ROOT" ls-files --others --ignored --exclude-standard templates
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ -z "$output" ] || { echo "ignored files under templates: $output"; false; }
 }
 
 @test "project GitHub templates have canonical source parity" {
@@ -74,8 +74,15 @@ template_root, target = sys.argv[1:]
 explicit_exceptions = set()
 
 missing = []
-for root, _, files in os.walk(template_root):
+for root, dirs, files in os.walk(template_root):
+    # #791: the installer never ships Python bytecode, so a cache directory or
+    # .pyc under templates/ can never be "missing" from the install target. A
+    # test that imports a module from templates/ (the gap collector) must use
+    # `python3 -B`; this skip only keeps the walk honest if a cache appears.
+    dirs[:] = [name for name in dirs if name != "__pycache__"]
     for name in files:
+        if name.endswith(".pyc"):
+            continue
         rel = os.path.relpath(os.path.join(root, name), template_root)
         if rel in explicit_exceptions:
             continue
@@ -87,7 +94,7 @@ for rel in sorted(missing):
 raise SystemExit(1 if missing else 0)
 PYEOF
 
-  [ ! -s "$missing_report" ]
+  [ ! -s "$missing_report" ] || { echo "template files not installed:"; cat "$missing_report"; false; }
 }
 
 @test "project template ships canonical docs index" {
