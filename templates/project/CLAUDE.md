@@ -66,7 +66,7 @@
 ## Project context for task mode
 
 <!--
-  `/rig-task` reads this section to orient itself when working on an existing project.
+  The `rig-task` command reads this section to orient itself when working on an existing project.
   Fill in everything that applies. Delete lines that don't.
 -->
 
@@ -99,7 +99,7 @@ approval, and do not infer preferences from observed behavior or one-off request
 ## Base branch
 
 The repository's main integration branch. All PRs target this branch.
-`/rig-post-merge`, `/rig-ship`, and related workflows read this field.
+The `rig-post-merge` and `rig-ship` commands, and related workflows, read this field.
 
 ```
 base-branch: [BASE_BRANCH]
@@ -127,7 +127,7 @@ worktree-writes: in-place
 ## Git workflow convention
 
 <!--
-  Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates,
+  Controls how the `rig-post-merge` command handles housekeeping commits (PROGRESS.md updates,
   task file moves) that were not included in the PR itself.
 -->
 
@@ -142,7 +142,7 @@ housekeeping: direct-push
 
 Change this value to match your project's branching convention.
 
-**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies
+**Upgrade commits are not covered by this setting.** When the `rig-upgrade` command modifies
 more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z`
 branch and PR regardless of this value. `housekeeping: direct-push` applies to
 memory and post-merge commits only — not to Rig upgrades.
@@ -172,9 +172,9 @@ user-owned `CLAUDE.md`.
 
 | Value | Behaviour |
 |---|---|
-| `github` | GitHub issues required. `/rig-task` blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |
+| `github` | GitHub issues required. The `rig-task` command blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |
 | Any other tracker name | User provides an existing reference. Commits use `[reference]`. Optional `issue-ref-pattern:` validates the reference; without it, any nonempty bracketed reference is accepted. The agent does not create tickets in that tracker. |
-| `none` | No issue tracker. Issue requirement is skipped in `/rig-task`, `/rig-ship`, and commit messages. Use for personal projects or prototypes. |
+| `none` | No issue tracker. Issue requirement is skipped in the `rig-task` and `rig-ship` commands, and in commit messages. Use for personal projects or prototypes. |
 
 `linear`, `trello`, and `gus` remain built-in reference presets for existing
 projects: `ENG-123`, `trello:CARD-ID`, and `W-1234567` respectively. Any
@@ -235,7 +235,7 @@ rig-gaps-push-target:
 
 <!--
   Optional setting for maintainers of The Rig or a fork. Set an absolute path to that
-  checkout's `RIG_GAPS.md`. When set, `/rig-gaps --push` appends unsubmitted gap
+  checkout's `RIG_GAPS.md`. When set, the `rig-gaps --push` command appends unsubmitted gap
   entries directly to that file instead of requiring manual copy-paste.
 
   Example: `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
@@ -247,38 +247,38 @@ rig-gaps-push-target:
 # test-command: bats tests/test_<scope>.bats
 ```
 
-<!-- Optional. Command to run the project's test suite. Read by `/rig-review` to validate changes before reviewing the diff. Set this once and every future `/rig-review` run uses it automatically. -->
+<!-- Optional. Command to run the project's test suite. Read by the `rig-review` command to validate changes before reviewing the diff. Set this once and every future `rig-review` run uses it automatically. -->
 
 ```
 # lint-command: bash -n install.sh
 ```
 
-<!-- Optional. Command to run the linter or syntax checker. Read by `/rig-review` alongside `test-command`. -->
+<!-- Optional. Command to run the linter or syntax checker. Read by the `rig-review` command alongside `test-command`. -->
 
 ```
 # testing: playwright
 ```
 
-<!-- Optional. If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report. -->
+<!-- Optional. If set to `playwright`, the `rig-review` command runs `npx playwright test` as an additional validation step and includes the result in the review report. -->
 
 ```
 # staging-url:
 # prod-url:
 ```
 
-<!-- Optional. Included in `/rig-review` reports when set — links review findings to the environment under test. -->
+<!-- Optional. Included in the `rig-review` command's reports when set — links review findings to the environment under test. -->
 
-**Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:
+**Contribute mode** — opt-in GitHub issue submission via the `rig-gaps --submit` command:
 
 ```bash
-# Enable once to allow /rig-gaps --submit to post public GitHub issues:
+# Enable once to allow the rig-gaps --submit command to post public GitHub issues:
 REPO=$(git rev-parse --show-toplevel)
 RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
 touch "$RIG_DIR/memory/.rig-contribute-enabled"
 ```
 
 <!--
-  When this sentinel file exists, `/rig-gaps --submit` can create issues in
+  When this sentinel file exists, the `rig-gaps --submit` command can create issues in
   `laudtetteh/the-rig` via the `gh` CLI. Each entry is reviewed and confirmed
   individually before submission. Requires `gh auth login` with public repo access.
   The file is gitignored — opt-in is per-machine, not per-repo.
@@ -344,11 +344,11 @@ When starting a new session, read in this order:
 -->
 
 - If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
-  > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
+  > "⚠️ The last session ended without running the `rig-wrap` command. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run the `rig-wrap` command now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
 - If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
-  > "⚠️ A merge landed since `/rig-post-merge` was last run. Memory may not reflect the merged state. Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
+  > "⚠️ A merge landed since the `rig-post-merge` command was last run. Memory may not reflect the merged state. Run the `rig-post-merge` command now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 
 <!--
@@ -364,15 +364,15 @@ When starting a new session, read in this order:
 <!--
   End-to-end traces for business-critical features. Feature docs live in the
   project repository's `<repo>/docs/features/` directory in every tracking mode,
-  including stealth and external installs. The `/rig-doc-feature`, `/rig-feature-context`,
-  and `/rig-refresh-feature-doc` commands resolve this path from the repository root.
+  including stealth and external installs. The `rig-doc-feature`, `rig-feature-context`,
+  and `rig-refresh-feature-doc` commands resolve this path from the repository root.
 -->
 
 - **Before touching code** that overlaps with a documented feature, run
-  `/rig-feature-context <feature>` to load the doc into context
+  the `rig-feature-context` command to load the doc into context
 - **After any PR** that changes a documented feature's logic, run
-  `/rig-refresh-feature-doc <feature>` to keep the doc current
-- **To document a new feature**, run `/rig-doc-feature <feature name>` immediately
+  the `rig-refresh-feature-doc` command to keep the doc current
+- **To document a new feature**, run the `rig-doc-feature` command with the feature name immediately
   after researching it — capture the knowledge while it's fresh
 
 <!-- The provider-native import below is relative to `<repo>/CLAUDE.md`: -->
@@ -386,13 +386,13 @@ When starting a new session, read in this order:
 Use `$RIG_DIR/processes/WORK_MODES.md` as the canonical lifecycle, state,
 transition, approval, and resume contract. Route intent to the smallest mode:
 
-- New project with no established backlog: `/rig-kickoff` (project mode).
-- Define or configure one unit of work: `/rig-task` (task intake).
-- Execute one task or a simple ordered queue: `/rig-run` (task mode).
-- Coordinate multiple tasks with conflicts/dependencies: `/rig-sprint` (sprint mode).
+- New project with no established backlog: the `rig-kickoff` command (project mode).
+- Define or configure one unit of work: the `rig-task` command (task intake).
+- Execute one task or a simple ordered queue: the `rig-run` command (task mode).
+- Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).
 
 Supported compositions are project -> task, project -> sprint, task -> sprint,
-and sprint -> isolated task. A task embedded in `/rig-run` or `/rig-sprint` keeps the
+and sprint -> isolated task. A task embedded in a `rig-run` or `rig-sprint` run keeps the
 same task card, operating mode, checkpoint, and ship gate. Never treat a mode
 transition as execution approval; checkpoint the source artifact and obtain the
 receiving mode's required approval.

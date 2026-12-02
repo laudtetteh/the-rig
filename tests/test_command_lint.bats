@@ -622,7 +622,7 @@ PY
   grep -Fq 'including stealth and external installs' "$brain"
   grep -Fq 'project repository' "$brain"
   grep -Fq '`<repo>/docs/features/`' "$brain"
-  grep -Fq '/rig-feature-context' "$brain"
+  grep -Fq '`rig-feature-context`' "$brain"
   if grep -Fq '/feature-doc`' "$brain"; then return 1; fi
   if grep -Fq '$RIG_DIR/docs/features/' "$brain"; then return 1; fi
   grep -Fq 'currently skips automatic transcript pruning' "$brain"

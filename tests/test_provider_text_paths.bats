@@ -99,22 +99,25 @@ PY
     "$TEST_ROOT/opencode/.opencode/commands/rig-kickoff.md"
 }
 
-@test "shared process, rule, memory, and task text names commands without a prefix" {
+@test "shared process, rule, memory, task, and brain text names commands without a prefix" {
   python3 - "$REPO_ROOT/templates/project" <<'PY'
 from pathlib import Path
 import re
 import sys
 
 root = Path(sys.argv[1])
-# The Claude command sources and the project brain are Claude's own adapters,
+# The Claude command sources under .claude/commands/ are Claude's adapters,
 # where `/rig-*` is the correct invocation form. Everything else ships to
-# every provider and must stay neutral. Add an exact substring to the
-# allowlist only for a quoted historical record, with the reason beside it.
-allowlist = ()
-shared = []
+# every provider and must stay neutral. A line that explicitly frames the
+# slash form as Claude Code's own syntax is a legitimate context, not a
+# violation; add its exact framing to the allowlist.
+allowlist = (
+    re.compile(r"in Claude Code,? `/rig-"),
+)
+shared = [root / "CLAUDE.md", root / "PROJECT_BRIEF.md",
+          root / "docs/features/README.md"]
 for directory in ("processes", "rules", "memory", "tasks/backlog"):
     shared.extend(sorted((root / ".rig" / directory).glob("*.md")))
-shared.extend([root / "PROJECT_BRIEF.md", root / "docs/features/README.md"])
 invocations = (
     re.compile(r"(?<![A-Za-z0-9_./-])/(rig-[a-z0-9-]+)"),
     re.compile(r"(?<![A-Za-z0-9_.-])\$(rig-[a-z0-9-]+)"),
@@ -122,7 +125,7 @@ invocations = (
 failures = []
 for path in shared:
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if any(text in line for text in allowlist):
+        if any(pattern.search(line) for pattern in allowlist):
             continue
         for pattern in invocations:
             for match in pattern.finditer(line):
