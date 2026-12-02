@@ -1,0 +1,65 @@
+# Command: /rig-task-inventory
+
+Classify whether the task lifecycle is installed, omitted, or uncertain, from the
+install manifest. The result is `"$REPO/bin/rig" task inventory --json` output
+rendered for the user; this command reads no manifest itself.
+
+**Distinct from `/rig-task`:** `/rig-task` is the intake wizard that creates a
+new task card. `/rig-task-inventory` only reports whether the task component is
+installed and healthy; it creates and edits nothing.
+
+Anything else under `task` is still reachable with `/rig-do task ...`;
+`/rig-do` forwards every argument and flag verbatim.
+
+## Usage
+
+```
+/rig-task-inventory
+/rig-task-inventory -h|--help
+```
+
+## Resolve the CLI
+
+Resolve `REPO="$(git rev-parse --show-toplevel)"` and stop if that fails. Call
+`"$REPO/bin/rig"`, never a global `rig`. Always pass `--json`. If the binary is
+missing, report that the install is stale and stop; do not inspect the manifest
+by hand.
+
+## Run
+
+```
+"$REPO/bin/rig" task inventory --json
+```
+
+This verb is read-only. It reports one of three outcomes:
+
+- installed — the task component and its directory are present;
+- omitted — the component was intentionally not installed (exit 0, not a fault);
+- uncertain — the manifest is missing, malformed, or disagrees with the tree
+  (exit 3).
+
+## Raw arguments
+
+`/rig-task-inventory -- <raw args>` forwards everything after `--` verbatim to
+`task inventory`. The verb currently accepts only `--json`; the CLI's own usage
+error is the honest result for anything else. Do not strip the tokens.
+
+## Help
+
+`/rig-task-inventory --help` or `-h` runs
+`"$REPO/bin/rig" task inventory --help` and shows the CLI's own text. Do not
+reproduce a flag list.
+
+## Render
+
+Show the classification and the evidence it cites (manifest entry, directory, or
+missing component), plus `ok`, `errors[]`, and the exit code. An intentional
+omission exits 0 — do not present it as broken. Uncertainty exits 3 — do not
+present it as installed. Never infer a state from filenames.
+
+## Do not
+
+- Do not create, move, or edit task files.
+- Do not ``/rig-task`` intake from this report; that is a separate command.
+- Do not treat an absent task directory as a broken install without the CLI's
+  classification.

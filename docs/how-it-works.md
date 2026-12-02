@@ -864,6 +864,16 @@ table. The OpenCode guard, session, and observation adapters are described above
 | `/rig-run` | Task execution loop | Executes the active task respecting its stored operating mode. If `## Operating mode` is absent from the task file, surfaces an inline wizard to configure it before proceeding. Chains automatically at High autonomy. |
 | `/rig-sprint` | Conflict-aware planner | Audits tracker evidence when available, previews conflict/dependency waves through `rig sprint ... --json`, requires a Dependency Surface Audit before launch, and resumes only from an explicit sprint ID. |
 
+### CLI access
+| Command | Triggers | Key behaviour |
+|---|---|---|
+| `/rig-do` | Any CLI verb | Universal passthrough to `"$REPO/bin/rig"`: forwards every argument and flag verbatim, injects `--json` only for verbs that support it and only when the caller did not pass it, accepts `-- <raw args>`, and delegates `--help` to the CLI. Makes every advertised verb reachable even without a curated command; `claude` and `codex` are printed, never executed. |
+| `/rig-doctor` | Installation diagnosis | Runs `bin/rig doctor --json` and renders failing checks with their `detail` and `fix` text. `--fix [--check worktree_bootstrap\|codex_skill_parity]` previews one allowlisted repair and applies it only after `--confirm`. Distinct from `/rig-status --health`, the dashboard's health mode. |
+| `/rig-worktree` | Linked-worktree repair | Runs `bin/rig worktree bootstrap`, restoring the stealth artifacts a linked worktree is missing and reporting every path copied, blocked, or already present. No JSON mode. |
+| `/rig-memory` | Memory integrity | Runs `bin/rig memory validate --json` by default, or `memory repair-markers --json` with `--repair`; reports every failed marker and every ambiguous marker left untouched. Appends, snapshots, and workflow locks stay reachable through `/rig-do`. |
+| `/rig-task-inventory` | Task lifecycle check | Runs `bin/rig task inventory --json` to classify the task component as installed, intentionally omitted, or uncertain from the install manifest. Distinct from `/rig-task`, the intake wizard. |
+| `/rig-version` | Installed version | Runs `bin/rig version --json` and prints this project's installed Rig layer. Distinct from `/rig-upgrade --version`, which compares both layers and the latest release. |
+
 ### Ship and debug
 | Command | Triggers | Key behaviour |
 |---|---|---|
