@@ -99,18 +99,22 @@ def load(path, skip_historical_flat=False):
         if skip_historical_flat and historical_flat(data): return SKIP
         return data if valid_v1_shapes(data) else None
     except (OSError, ValueError, TypeError): return None
+def historical_flat_file(path):
+    try: raw = json.loads(path.read_text())
+    except (OSError, ValueError, TypeError): return False
+    return isinstance(raw, dict) and historical_flat(raw)
 if "--classify-file" in args:
-    # `session bind` needs the same flat-vs-malformed distinction this script
-    # already makes. Expose it instead of duplicating the shape test there, so
-    # the two commands cannot drift (#843).
+    # Internal handshake for `session bind`; not part of the public surface.
+    # Bind needs the same flat-vs-malformed distinction this script already
+    # makes, so it asks instead of duplicating the shape test (#843).
+    if os.environ.get("RIG_SESSION_CLASSIFY_INTERNAL") != "1":
+        if "--json" in args: print(json.dumps({"ok": False, "reason": "invalid_input"}))
+        else: print("invalid_input", file=sys.stderr)
+        raise SystemExit(3)
     target = confined_session_path(option("--classify-file"))
     if target is None or not target.is_file():
         print(json.dumps({"ok": False, "reason": "invalid_session_path"})); raise SystemExit(4)
-    try:
-        raw = json.loads(target.read_text())
-    except (OSError, ValueError, TypeError):
-        raw = None
-    kind = "historical_flat" if isinstance(raw, dict) and historical_flat(raw) else "other"
+    kind = "historical_flat" if historical_flat_file(target) else "other"
     print(json.dumps({"ok": True, "kind": kind})); raise SystemExit(0)
 def original_active_path(data):
     recorded = (data.get("runtime") or {}).get("completed_from")
@@ -198,11 +202,15 @@ for base in (session_dir, session_dir / "done"):
             if d is None: malformed = True
             elif isinstance(d.get("schema_version"), int) and d["schema_version"] > 1: unsupported = True
             else: records.append((p, d))
-if not graph_check and flat_paths and not (unsafe_path or unsupported or malformed):
-    # Keep refusing to resolve on top of an ambiguous store, but name the one
-    # record and the command that clears it. A genuine malformed v1 record or
-    # an unsafe path still wins above and reports `malformed_record` (#843).
-    emit(flat_paths[0], None, "none", "historical_flat_record"); raise SystemExit(4)
+def refuse_historical_flat():
+    """Refuse scan-based selection while an unrelated flat record exists.
+
+    An explicit `RIG_SESSION_FILE` that names a valid record returns from the
+    launcher branch before this runs: the caller already chose, so unrelated
+    history must not override that choice (#843 review).
+    """
+    if flat_paths and not (unsafe_path or unsupported or malformed):
+        emit(flat_paths[0], None, "none", "historical_flat_record"); raise SystemExit(4)
 def lineage_graph(items):
     nodes = [(p, d) for p, d in items if d.get("schema_version") == 1 and isinstance(d.get("anchor"), str) and d.get("anchor")]
     by_anchor = {}
@@ -339,6 +347,7 @@ if native_id:
     if unsafe_path: emit(None, None, "none", "invalid_session_path"); raise SystemExit(4)
     if unsupported: emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
     if malformed: emit(None, None, "none", "malformed_record"); raise SystemExit(4)
+    refuse_historical_flat()
     matches = [(p,d) for p,d in records if d.get("schema_version") == 1 and
                d.get("project", {}).get("identity") == project_id and d.get("agent") == agent and
                d.get("native", {}).get("session_id") == native_id]
@@ -362,6 +371,8 @@ if "RIG_SESSION_FILE" in os.environ:
     p = confined_session_path(env_file)
     d = load(p) if p else None
     if p and p.exists() and d is None:
+        if historical_flat_file(p):
+            emit(p, None, "none", "historical_flat_record"); raise SystemExit(4)
         emit(None, None, "none", "malformed_record"); raise SystemExit(4)
     if d and isinstance(d.get("schema_version"), int) and d["schema_version"] > 1:
         emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
@@ -393,6 +404,7 @@ if "RIG_SESSION_FILE" in os.environ:
         if unsafe_path: emit(None, None, "none", "invalid_session_path"); raise SystemExit(4)
         if unsupported: emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
         if malformed: emit(None, None, "none", "malformed_record"); raise SystemExit(4)
+        refuse_historical_flat()
         origins = [(q, record) for q, record in records if record.get("schema_version") == 1 and
                    (("done" in q.parts and record.get("lifecycle", {}).get("state") == "complete" and
                      original_active_path(record) == p) or
@@ -431,6 +443,7 @@ if "RIG_SESSION_FILE" in os.environ:
     emit(None, None, "none", "invalid_launcher_file"); raise SystemExit(3)
 if unsupported: emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
 if malformed: emit(None, None, "none", "malformed_record"); raise SystemExit(4)
+refuse_historical_flat()
 # Claude Code and Codex both expose native session identity through process
 # environment variables, and every subprocess they spawn (hooks, and every
 # ad-hoc tool-call shell) inherits those values via normal fork/exec — unlike

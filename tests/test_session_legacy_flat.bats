@@ -277,6 +277,32 @@ PY
   [ "$(find "$CASE_RIG/memory/sessions" -maxdepth 1 -name 'session-*.json' | wc -l | tr -d ' ')" -eq "$((before_count + 1))" ]
 }
 
+@test "explicit launcher file resolves a valid record beside an unrelated flat record" {
+  make_project repo
+  local current_file current_name
+  current_file="$(find "$CASE_RIG/memory/sessions" -maxdepth 1 -name 'session-*.json' ! -name 'session-old-flat.json' -print -quit)"
+  current_name="$(basename "$current_file")"
+  run bash -c 'cd "$1" && RIG_SESSION_FILE="$2" bin/rig session resolve --json' _ "$CASE_PROJECT" "$current_file"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e --arg name "$current_name" \
+    '.ok == true and .reason == "launcher_file" and (.session_file | endswith("/" + $name))' >/dev/null
+}
+
+@test "an explicit flat file still names the remedy" {
+  make_project repo
+  run bash -c 'cd "$1" && RIG_SESSION_FILE="$2" bin/rig session resolve --json' _ "$CASE_PROJECT" "$CASE_LEGACY"
+  [ "$status" -eq 4 ]
+  printf '%s' "$output" | jq -e \
+    '.reason == "historical_flat_record" and .session_file == "session-old-flat.json" and .next_step == "bin/rig session legacy --file session-old-flat.json --json"' >/dev/null
+}
+
+@test "classify-file is internal and refuses a public call" {
+  make_project repo
+  run bash -c 'cd "$1" && bin/rig session resolve --classify-file "$2" --json' _ "$CASE_PROJECT" "$CASE_LEGACY"
+  [ "$status" -eq 3 ]
+  printf '%s' "$output" | jq -e '.reason == "invalid_input"' >/dev/null
+}
+
 @test "genuine malformed v1 record still refuses with malformed_record beside a flat record" {
   make_project repo
   printf '{"schema_version":1,"native":"bad current object"}\n' > "$CASE_RIG/memory/sessions/session-current-bad.json"

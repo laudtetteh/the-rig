@@ -3996,7 +3996,8 @@ for base in (sessions,sessions/"done"):
                 # Resolve the flat-vs-malformed distinction with the resolver
                 # rather than a second copy of the shape test (#843).
                 classified=subprocess.run([sys.executable,os.environ["RIG_RESOLVER"],"--classify-file",str(p)],
-                                          text=True,capture_output=True,encoding="utf-8",errors="replace",env=os.environ)
+                                          text=True,capture_output=True,encoding="utf-8",errors="replace",
+                                          env=dict(os.environ,RIG_SESSION_CLASSIFY_INTERNAL="1"))
                 try: kind=json.loads(classified.stdout).get("kind")
                 except (ValueError,TypeError): kind=None
                 if kind=="historical_flat":
