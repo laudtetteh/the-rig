@@ -98,6 +98,12 @@ the same `.rig/` memory, rules, and processes: `.claude/` is the Claude adapter,
 `.agents/skills/` contains generated Codex skills, and `.codex/` contains the
 Codex hook adapter. The installer repo runs only during install or upgrade.
 
+The global paths shown above are the defaults. Set `CLAUDE_CONFIG_DIR` to
+relocate the Claude layer (including its manifest) and `CODEX_HOME` to relocate
+the global Codex skills, notification helper, and manifest; with either set the
+installer does not write the legacy path. See
+[agent-install.md](agent-install.md#provider-configuration-roots).
+
 For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
 workflow commands, and four project-scoped adapters install for the pinned

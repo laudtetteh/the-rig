@@ -5,7 +5,7 @@
 #
 # Usage:
 #   ./install.sh                  # Interactive mode — prompts for everything
-#   ./install.sh --global-only    # Install global layer only (~/.claude/)
+#   ./install.sh --global-only    # Install global layer only (CLAUDE_CONFIG_DIR, default ~/.claude/)
 #   ./install.sh --project-only   # Scaffold project layer only
 #   ./install.sh --help           # Show usage
 #   ./install.sh --version        # Print version and exit
@@ -321,10 +321,50 @@ PYEOF
 # with the project and any team member can run an Upgrade.
 
 MANIFEST_FILE=""        # set during project-layer install (after RIG_DIR is resolved)
-GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"  # global layer manifest
-CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
+
+# ── Provider configuration roots (issue #706) ─────────────────────────────────
+# Both providers document an environment override for their configuration
+# tree. Resolve each root exactly once here so every global path below (install
+# destination, manifest, upgrade comparison, postflight smoke, doctor check)
+# measures the tree the provider actually reads. Unset variables keep the
+# historical location, so default installs are byte-identical.
+#
+# Claude Code: CLAUDE_CONFIG_DIR replaces ~/.claude.
+# Codex: CODEX_HOME replaces ~/.codex. Codex's user-level skills are discovered
+# from $CODEX_HOME/skills when it is set and from $HOME/.agents/skills
+# otherwise (the documented HOME-derived user root), so the Rig's generated
+# Codex skills, their manifest, and the notification helper follow the same
+# two-case rule instead of always writing $HOME/.agents.
+_rig_claude_override="${CLAUDE_CONFIG_DIR:-}"
+_rig_codex_override="${CODEX_HOME:-}"
+CLAUDE_CONFIG_ROOT="${_rig_claude_override%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
+if [[ -n "$_rig_codex_override" ]]; then
+  CODEX_GLOBAL_ROOT="${_rig_codex_override%/}"
+  CODEX_GLOBAL_BASE="$CODEX_GLOBAL_ROOT"
+  CODEX_GLOBAL_REL_PREFIX=""
+else
+  CODEX_GLOBAL_ROOT="$HOME/.agents"
+  CODEX_GLOBAL_BASE="$HOME"
+  CODEX_GLOBAL_REL_PREFIX=".agents/"
+fi
+
+GLOBAL_MANIFEST_FILE="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"  # global layer manifest
+CODEX_GLOBAL_MANIFEST_FILE="$CODEX_GLOBAL_ROOT/.rig-global-manifest"
+# Legacy locations, consulted read-only by the upgrade when an override moved
+# the root. Never written while an override is set (issue #706).
+LEGACY_GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"
+LEGACY_CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
 
 manifest_artifact_source() {
+  local rel="$1" manifest_file="${2:-${MANIFEST_FILE:-}}"
+  if [[ "$manifest_file" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; then
+    # A relocated Codex root records "skills/..." and "bin/..." (issue #706).
+    case "$rel" in
+      skills/*) echo generated-codex; return ;;
+      bin/*) echo codex-native; return ;;
+    esac
+  fi
   if is_generated_opencode_skill "$1" || is_generated_opencode_command "$1"; then
     echo generated-opencode
     return
@@ -368,7 +408,14 @@ write_manifest_metadata() {
   metadata_file="${manifest_file}.json"
   local owner="user" kind="missing" mode="" source generator provider layer_agent
   if is_rig_owned "$rel"; then owner="rig"; fi
-  source="$(manifest_artifact_source "$rel")"
+  # Relocated Codex global artifacts are recorded from the Codex root and are
+  # not visible to is_rig_owned(), which has no manifest argument (#706).
+  if [[ "$manifest_file" == "$CODEX_GLOBAL_MANIFEST_FILE" ]]; then
+    case "$rel" in
+      skills/*|bin/*) owner="rig" ;;
+    esac
+  fi
+  source="$(manifest_artifact_source "$rel" "$manifest_file")"
   if [[ -L "$artifact_path" ]]; then kind="symlink"
   elif [[ -f "$artifact_path" ]]; then kind="file"
   elif [[ -d "$artifact_path" ]]; then kind="directory"
@@ -689,13 +736,63 @@ if os.path.isfile(manifest_file):
 PYEOF
 }
 
+# The manifest that holds this root's prior baseline. When an override moved
+# the provider root, an existing install still has its manifest at the legacy
+# location; reading it lets the upgrade compare against the real baseline
+# instead of treating every installed file as untracked and silently creating
+# a second baseline (#706). Writes always target the resolved root.
+manifest_legacy_fallback() {
+  local manifest_file="$1"
+  case "$manifest_file" in
+    "$GLOBAL_MANIFEST_FILE")
+      [[ "$GLOBAL_MANIFEST_FILE" != "$LEGACY_GLOBAL_MANIFEST_FILE" && \
+         -f "$LEGACY_GLOBAL_MANIFEST_FILE" ]] && \
+        printf '%s\n' "$LEGACY_GLOBAL_MANIFEST_FILE" ;;
+    "$CODEX_GLOBAL_MANIFEST_FILE")
+      [[ "$CODEX_GLOBAL_MANIFEST_FILE" != "$LEGACY_CODEX_GLOBAL_MANIFEST_FILE" && \
+         -f "$LEGACY_CODEX_GLOBAL_MANIFEST_FILE" ]] && \
+        printf '%s\n' "$LEGACY_CODEX_GLOBAL_MANIFEST_FILE" ;;
+  esac
+  return 0
+}
+
+# A legacy Codex manifest records $HOME-relative ".agents/..." paths. When
+# CODEX_HOME relocated the root, first try the legacy form of a relocated rel
+# ("skills/x" -> ".agents/skills/x"); rows that were never under .agents (the
+# mirrored rule files) are tried unchanged by the caller.
+manifest_legacy_rel() {
+  local rel="$1" manifest_file="$2"
+  if [[ "$manifest_file" == "$CODEX_GLOBAL_MANIFEST_FILE" && "$CODEX_GLOBAL_REL_PREFIX" == "" ]]; then
+    case "$rel" in
+      .agents/*) printf '%s\n' "$rel" ;;
+      *) printf '%s\n' ".agents/$rel" ;;
+    esac
+  else
+    printf '%s\n' "$rel"
+  fi
+}
+
 read_manifest_hash() {
   # Returns the recorded hash for a given rel path, or empty string if not found.
   local rel="$1"
   local manifest_file="${2:-$MANIFEST_FILE}"
-  [[ -f "$manifest_file" ]] || { echo ""; return 0; }
+  local fallback="" read_rel hash
+  if [[ -f "$manifest_file" ]]; then
+    hash="$(grep "  ${rel}$" "$manifest_file" 2>/dev/null | awk '{print $1}' | head -1 || true)"
+    [[ -n "$hash" ]] && { printf '%s\n' "$hash"; return 0; }
+  fi
+  # The resolved manifest can grow entries during this run; a rel it does not
+  # record yet still has its pre-move baseline in the legacy manifest.
+  fallback="$(manifest_legacy_fallback "$manifest_file")"
+  [[ -n "$fallback" ]] || { echo ""; return 0; }
+  read_rel="$(manifest_legacy_rel "$rel" "$manifest_file")"
   # grep exits 1 when no match; suppress it so set -eo pipefail doesn't kill the installer.
-  grep "  ${rel}$" "$manifest_file" 2>/dev/null | awk '{print $1}' | head -1 || true
+  hash="$(grep "  ${read_rel}$" "$fallback" 2>/dev/null | awk '{print $1}' | head -1 || true)"
+  if [[ -z "$hash" && "$read_rel" != "$rel" ]]; then
+    hash="$(grep "  ${rel}$" "$fallback" 2>/dev/null | awk '{print $1}' | head -1 || true)"
+  fi
+  [[ -n "$hash" ]] && printf '%s\n' "$hash"
+  return 0
 }
 
 read_manifest_owner() {
@@ -704,6 +801,29 @@ read_manifest_owner() {
   local rel="$1"
   local manifest_file="${2:-$MANIFEST_FILE}"
   local metadata_file="${manifest_file}.json"
+  local owner=""
+  if [[ -f "$metadata_file" ]]; then
+    owner="$(read_manifest_owner_from "$metadata_file" "$rel")"
+    [[ -n "$owner" ]] && { printf '%s\n' "$owner"; return 0; }
+  fi
+  local fallback
+  fallback="$(manifest_legacy_fallback "$manifest_file")"
+  [[ -n "$fallback" ]] || { echo ""; return 0; }
+  metadata_file="${fallback}.json"
+  local legacy_rel
+  legacy_rel="$(manifest_legacy_rel "$rel" "$manifest_file")"
+  [[ -f "$metadata_file" ]] || { echo ""; return 0; }
+  owner="$(read_manifest_owner_from "$metadata_file" "$legacy_rel")"
+  if [[ -z "$owner" && "$legacy_rel" != "$rel" ]]; then
+    owner="$(read_manifest_owner_from "$metadata_file" "$rel")"
+  fi
+  [[ -n "$owner" ]] && printf '%s\n' "$owner"
+  return 0
+}
+
+# Print an entry's recorded owner from one metadata file (empty when absent).
+read_manifest_owner_from() {
+  local metadata_file="$1" rel="$2"
   [[ -f "$metadata_file" ]] || { echo ""; return 0; }
   python3 - "$metadata_file" "$rel" <<'PYEOF' || true
 import json
@@ -923,7 +1043,7 @@ for arg in "$@"; do
       echo "Interactive (no flags): prompts 'What are you doing?' and guides from there."
       blank
       echo "Layer flags (override the intent menu):"
-      echo "  --global-only         Install ~/.claude/ layer only (CLAUDE.md + skills)"
+      echo "  --global-only         Install the global layer only (CLAUDE_CONFIG_DIR, default ~/.claude/)"
       echo "  --project-only        Scaffold project layer only"
       echo "                        --global-only and --project-only are mutually exclusive;"
       echo "                        omit both to install both layers."
@@ -984,10 +1104,17 @@ for arg in "$@"; do
       echo "                        developers who maintain The Rig or a fork."
       echo "  --notifications       Enable audible/visual agent notifications (opt-in)."
       echo "                        Global layer only; has no effect with --project-only."
-      echo "                        Claude: installs ~/.claude/bin/rig-notify and wires"
-      echo "                        settings.json hooks. Codex: installs"
-      echo "                        ~/.agents/bin/rig-notify, which the project .codex"
-      echo "                        hook adapter invokes. macOS only."
+      echo "                        Claude: installs \$CLAUDE_CONFIG_DIR/bin/rig-notify"
+      echo "                        (default ~/.claude/bin) and wires settings.json hooks."
+      echo "                        Codex: installs \$CODEX_HOME/bin/rig-notify when"
+      echo "                        CODEX_HOME is set (default ~/.agents/bin), which the"
+      echo "                        project .codex hook adapter invokes. macOS only."
+      blank
+      echo "Provider configuration roots (issue #706):"
+      echo "  CLAUDE_CONFIG_DIR     Relocates the global Claude layer from ~/.claude."
+      echo "  CODEX_HOME            Relocates global Codex skills and the notification"
+      echo "                        helper from ~/.agents; Codex config reads honor it too."
+      echo "                        When unset, the historical paths are used unchanged."
       echo "  --skip-git-hooks      Stealth mode only: skip writing hooks to .git/hooks/."
       echo "                        Use when the project already manages git hooks via Husky"
       echo "                        or another tool and you want to avoid the conflict."
@@ -1654,7 +1781,8 @@ upgrade_prepare_directory() {
 upgrade_manifest_base() {
   local manifest_file="$1"
   case "$manifest_file" in
-    "$GLOBAL_MANIFEST_FILE"|"$CODEX_GLOBAL_MANIFEST_FILE") printf '%s\n' "$HOME" ;;
+    "$GLOBAL_MANIFEST_FILE") printf '%s\n' "$CLAUDE_CONFIG_ROOT" ;;
+    "$CODEX_GLOBAL_MANIFEST_FILE") printf '%s\n' "$CODEX_GLOBAL_BASE" ;;
     *) dirname "$(dirname "$manifest_file")" ;;
   esac
 }
@@ -2048,7 +2176,7 @@ fi
     fi
   fi
   maybe_enable_codex_runtime_project_target "$_preflight_target" "$_preflight_project_state"
-  _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$GLOBAL_AGENT" --project-agent "$PROJECT_AGENT" --global-destination "$HOME/.claude" --project-destination "$_preflight_target")
+  _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$GLOBAL_AGENT" --project-agent "$PROJECT_AGENT" --global-destination "$CLAUDE_CONFIG_ROOT" --project-destination "$_preflight_target")
   [[ "$DO_GLOBAL" == true ]] && _render_args+=(--global-enabled)
   [[ "$DO_PROJECT" == true ]] && _render_args+=(--project-enabled)
   [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none && -f "$_preflight_target/package.json" ]] && _render_args+=(--project-husky)
@@ -3636,7 +3764,8 @@ PYEOF
     #               except newly tracked Codex artifacts whose provenance is unknown.
     #   User-owned: never tracked (e.g. CLAUDE.md, PROJECT_BRIEF.md, memory files).
     #               We can't tell if the user customized it, so skip safely.
-    if [[ "$rel" == .agents/skills/* || "$rel" == .codex/hooks.json || "$rel" == .codex/hooks/* ]]; then
+    if [[ "$rel" == .agents/skills/* || "$rel" == .codex/hooks.json || "$rel" == .codex/hooks/* ]] || \
+       { [[ "$manifest_file" == "$CODEX_GLOBAL_MANIFEST_FILE" && "$rel" == skills/* ]]; }; then
       warn "Preserved untracked Codex artifact: ${rel}"
       info "Recorded its current hash; rerun Upgrade after reviewing it."
       record_upgrade_result skipped-customized "$rel"
@@ -3981,12 +4110,26 @@ rig_artifact_unchanged() {
   return 1
 }
 
+# Translate a Codex retirement row's canonical ".agents/..." path to the
+# active global layout. Relocated roots record "skills/..." and "bin/...".
+codex_global_rel() {
+  local rel="$1"
+  if [[ "$CODEX_GLOBAL_REL_PREFIX" == ".agents/" ]]; then
+    printf '%s\n' "$rel"
+  else
+    case "$rel" in
+      .agents/*) printf '%s\n' "${rel#.agents/}" ;;
+      *) printf '%s\n' "$rel" ;;
+    esac
+  fi
+}
+
 # Print "base|manifest" for a retirement layer, or nothing for an unknown one.
 retire_layer_root() {
   case "$1" in
     project) printf '%s|%s' "$TARGET" "$MANIFEST_FILE" ;;
     claude-global) printf '%s|%s' "$CLAUDE_DIR" "$GLOBAL_MANIFEST_FILE" ;;
-    codex-global) printf '%s|%s' "$HOME" "$CODEX_GLOBAL_MANIFEST_FILE" ;;
+    codex-global) printf '%s|%s' "$CODEX_GLOBAL_BASE" "$CODEX_GLOBAL_MANIFEST_FILE" ;;
   esac
 }
 
@@ -4018,12 +4161,20 @@ retire_blocker() {
 # rel, "|"-joined; the new half is empty when there is no replacement), or
 # nothing for a non-skill entry.
 retire_skill_sibling() {
-  local old_rel="$1" new_rel="$2" sib_new=""
+  local old_rel="$1" new_rel="$2" layer="${3:-}" sib_new=""
   case "$old_rel" in
     .agents/skills/*/SKILL.md)
       [[ -z "$new_rel" ]] || sib_new="${new_rel%SKILL.md}references/command.md"
       printf '%s|%s' "${old_rel%SKILL.md}references/command.md" "$sib_new" ;;
     .agents/skills/*/references/command.md)
+      [[ -z "$new_rel" ]] || sib_new="${new_rel%references/command.md}SKILL.md"
+      printf '%s|%s' "${old_rel%references/command.md}SKILL.md" "$sib_new" ;;
+    skills/*/SKILL.md)
+      [[ "$layer" == codex-global ]] || return 0
+      [[ -z "$new_rel" ]] || sib_new="${new_rel%SKILL.md}references/command.md"
+      printf '%s|%s' "${old_rel%SKILL.md}references/command.md" "$sib_new" ;;
+    skills/*/references/command.md)
+      [[ "$layer" == codex-global ]] || return 0
       [[ -z "$new_rel" ]] || sib_new="${new_rel%references/command.md}SKILL.md"
       printf '%s|%s' "${old_rel%references/command.md}SKILL.md" "$sib_new" ;;
   esac
@@ -4155,7 +4306,7 @@ retire_rig_artifact() {
     why="it is the retired Codex name for ${new_rel}"
   fi
   blocker="$(retire_blocker "$layer" "$old_rel" "$new_rel")"
-  sibling="$(retire_skill_sibling "$old_rel" "$new_rel")"
+  sibling="$(retire_skill_sibling "$old_rel" "$new_rel" "$layer")"
   if [[ -z "$blocker" && -n "$sibling" ]]; then
     sib_old="${sibling%%|*}"; sib_new="${sibling#*|}"
     if [[ -e "$base/$sib_old" || -L "$base/$sib_old" ]]; then
@@ -4238,6 +4389,10 @@ retire_rig_artifacts() {
   for entry in "${rows[@]}"; do
     IFS='|' read -r layer old_rel new_rel builtin reason <<< "$entry"
     [[ "$layer" == "$want" ]] || continue
+    if [[ "$layer" == codex-global ]]; then
+      old_rel="$(codex_global_rel "$old_rel")"
+      new_rel="$(codex_global_rel "$new_rel")"
+    fi
     if [[ "$layer" == project ]]; then
       case "$old_rel" in
         .claude/commands/*) [[ "${INSTALL_COMMANDS:-false}" == true ]] || continue ;;
@@ -4599,7 +4754,16 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
   bold "── Global layer ──"
   blank
 
-  CLAUDE_DIR="$HOME/.claude"
+  CLAUDE_DIR="$CLAUDE_CONFIG_ROOT"
+  CLAUDE_ROOT_PARENT="$(dirname "$CLAUDE_CONFIG_ROOT")"
+  # Guard/backup base stays $HOME for any root under it (the default and most
+  # overrides), preserving the historical ~/.rig-backup location. Only a root
+  # outside HOME needs its parent as the base.
+  CLAUDE_GUARD_BASE="$HOME"
+  case "$CLAUDE_DIR" in
+    "$HOME"|"$HOME"/*) ;;
+    *) CLAUDE_GUARD_BASE="$CLAUDE_ROOT_PARENT" ;;
+  esac
   SKILLS_DIR="$CLAUDE_DIR/skills"
   COMMANDS_DIR="$CLAUDE_DIR/commands"
   DEST_CLAUDE="$CLAUDE_DIR/CLAUDE.md"
@@ -4630,7 +4794,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
   report_future_manifest_revisions "${GLOBAL_MANIFEST_FILE}.json" global
 
   if has_agent "$GLOBAL_AGENT" claude; then
-  if upgrade_prepare_directory "$HOME" "$CLAUDE_DIR" ".claude"; then
+  if upgrade_prepare_directory "$CLAUDE_ROOT_PARENT" "$CLAUDE_DIR" ".claude"; then
     # agent-plan: classification only, never create the global Claude root.
     [[ "$AGENT_DRY_RUN" == true ]] || mkdir -p "$CLAUDE_DIR" "$SKILLS_DIR" "$COMMANDS_DIR"
   else
@@ -4646,31 +4810,44 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
     # (issue #451/#470/#471): under merge/skip/overwrite/interactive,
     # upgrade_prepare_mutation() silently no-ops and returns success without
     # ever checking for a symlinked or conflicting destination (issue #477).
-    if guard_destination_before_write "$HOME" "$CLAUDE_DIR/bin/rig-notify" ".claude/bin/rig-notify"; then
+    if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/bin/rig-notify" "bin/rig-notify"; then
       mkdir -p "$CLAUDE_DIR/bin"
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
     else
       info "Skipped notification helper due to a conflicting destination."
     fi
-    if guard_destination_before_write "$HOME" "$CLAUDE_DIR/settings.json" ".claude/settings.json"; then
+    if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
       _notif_channel=terminal_bell
       [[ -n "${KITTY_WINDOW_ID:-}" ]] && _notif_channel=kitty
       [[ -n "${GHOSTTY_RESOURCES_DIR:-}" ]] && _notif_channel=ghostty
       [[ "${TERM_PROGRAM:-}" == iTerm.app ]] && _notif_channel=iterm2
-      python3 - "$CLAUDE_DIR/settings.json" "$_notif_channel" <<'PYEOF'
-import json, os, sys, tempfile
-p, channel = sys.argv[1:]
+      python3 - "$CLAUDE_DIR/settings.json" "$_notif_channel" "$CLAUDE_DIR" <<'PYEOF'
+import json, os, shlex, sys, tempfile
+p, channel, claude_dir = sys.argv[1:]
 try:
     data = json.load(open(p)) if os.path.exists(p) else {}
 except Exception as e:
     print(f"Invalid Claude settings JSON: {e}", file=sys.stderr); raise SystemExit(1)
 data["preferredNotifChannel"] = channel
 hooks = data.setdefault("hooks", {})
-cmd = 'bash ~/.claude/bin/rig-notify'
+# Absolute resolved path (#706): a relocated CLAUDE_CONFIG_DIR must still
+# produce a hook the provider can execute, without falling back to ~/.claude.
+cmd = "bash " + shlex.quote(os.path.join(claude_dir, "bin", "rig-notify"))
+# Replace a prior rig-notify command entry for the same event argument so a
+# relocated path does not duplicate a stale ~/.claude hook.
+def _stale_notify(item, arg):
+    return any(
+        isinstance(hook, dict)
+        and hook.get("type") == "command"
+        and str(hook.get("command", "")).endswith(f"/bin/rig-notify {arg}")
+        for hook in item.get("hooks", [])
+    ) if isinstance(item, dict) else False
 for event, arg in (("Notification","notification"),("Stop","stop"),("SubagentStop","subagent-stop"),("PermissionRequest","permission-request")):
     entry={"hooks":[{"type":"command","command":f"{cmd} {arg}"}]}
-    if not any(entry == x for x in hooks.setdefault(event, [])): hooks[event].append(entry)
+    existing = hooks.setdefault(event, [])
+    existing[:] = [item for item in existing if not _stale_notify(item, arg)]
+    if not any(entry == x for x in existing): existing.append(entry)
 d=os.path.dirname(p); os.makedirs(d, exist_ok=True)
 fd,tmp=tempfile.mkstemp(dir=d)
 try:
@@ -4786,14 +4963,14 @@ PYEOF
     fi
     while IFS= read -r -d '' _global_skill_src; do
       _global_skill_rel="${_global_skill_src#"$_CODEX_GLOBAL_STAGE"/}"
-      _global_codex_rel=".agents/skills/$_global_skill_rel"
+      _global_codex_rel="${CODEX_GLOBAL_REL_PREFIX}skills/$_global_skill_rel"
       if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
         _copy_global_file_upgrade "$_global_skill_src" \
-          "$HOME/$_global_codex_rel" "$HOME" "$_global_codex_rel" \
+          "$CODEX_GLOBAL_BASE/$_global_codex_rel" "$CODEX_GLOBAL_BASE" "$_global_codex_rel" \
           "$CODEX_GLOBAL_MANIFEST_FILE"
       else
         copy_codex_owned_initial "$_global_skill_src" \
-          "$HOME/$_global_codex_rel" "$HOME" "$_global_codex_rel" \
+          "$CODEX_GLOBAL_BASE/$_global_codex_rel" "$CODEX_GLOBAL_BASE" "$_global_codex_rel" \
           "$CODEX_GLOBAL_MANIFEST_FILE"
       fi
     done < <(find "$_CODEX_GLOBAL_STAGE" -type f -print0)
@@ -4803,14 +4980,15 @@ PYEOF
     # settings.json because Claude owns its global hook config; Codex's hooks
     # are per-project (.codex/hooks.json), so the global layer's job is only to
     # install the helper those hooks call. templates/project/.codex/hooks/
-    # rig-adapter.sh looks for it at ~/.agents/bin/rig-notify before falling
-    # back to the Claude path, so a Codex-only machine is no longer inert.
+    # rig-adapter.sh looks for it in the resolved Codex global root before
+    # falling back to the Claude path, so a Codex-only machine is no longer
+    # inert.
     if [[ "$INSTALL_NOTIFICATIONS" == true && "$AGENT_DRY_RUN" != true ]]; then
-      _codex_notify_rel=".agents/bin/rig-notify"
-      _codex_notify_dest="$HOME/$_codex_notify_rel"
+      _codex_notify_rel="${CODEX_GLOBAL_REL_PREFIX}bin/rig-notify"
+      _codex_notify_dest="$CODEX_GLOBAL_BASE/$_codex_notify_rel"
       if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
         _copy_global_file_upgrade "$GLOBAL_TEMPLATES/bin/rig-notify" \
-          "$_codex_notify_dest" "$HOME" "$_codex_notify_rel" \
+          "$_codex_notify_dest" "$CODEX_GLOBAL_BASE" "$_codex_notify_rel" \
           "$CODEX_GLOBAL_MANIFEST_FILE"
         # The manifest-aware copy path writes content only; the adapter tests
         # -x before invoking the helper, so without this a Codex install under
@@ -4818,8 +4996,8 @@ PYEOF
         if [[ -f "$_codex_notify_dest" && ! -L "$_codex_notify_dest" ]]; then
           chmod +x "$_codex_notify_dest"
         fi
-      elif guard_destination_before_write "$HOME" "$_codex_notify_dest" "$_codex_notify_rel"; then
-        mkdir -p "$HOME/.agents/bin"
+      elif guard_destination_before_write "$CODEX_GLOBAL_BASE" "$_codex_notify_dest" "$_codex_notify_rel"; then
+        mkdir -p "$CODEX_GLOBAL_ROOT/bin"
         cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$_codex_notify_dest"
         chmod +x "$_codex_notify_dest"
         success "Created $_codex_notify_rel"
@@ -4854,7 +5032,7 @@ if [[ "$DO_GLOBAL" == true ]]; then
   # A plan describes the incoming install while the current install can still
   # lack required artifacts. Smoke the destination only after an actual apply.
   if [[ "$AGENT_DRY_RUN" != true ]]; then
-    _global_smoke="$(run_capability_smoke global "$GLOBAL_AGENT" "$HOME/.claude")" || { error "Postflight smoke failed: $_global_smoke"; exit 1; }
+    _global_smoke="$(run_capability_smoke global "$GLOBAL_AGENT" "$CLAUDE_CONFIG_ROOT")" || { error "Postflight smoke failed: $_global_smoke"; exit 1; }
   fi
   if [[ "$_GLOBAL_STATE_FUTURE" != true ]] && \
      guard_destination_before_write "$HOME" "$GLOBAL_TARGET_STATE" ".rig/install-targets.json"; then

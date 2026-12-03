@@ -211,10 +211,15 @@ fi
 
 HOOK_DIR="$REPO/.claude/hooks"
 notify_event() {
-  # Codex-only installs get their own helper under ~/.agents (issue #831);
-  # fall back to the Claude global path for machines that installed it there.
+  # Codex-only installs get their own helper under the resolved Codex global
+  # root: $CODEX_HOME/bin when set, else ~/.agents/bin (issue #831). Fall back
+  # to the resolved Claude global path for machines that installed it there.
+  local codex_helper="$HOME/.agents/bin/rig-notify"
+  [[ -n "${CODEX_HOME:-}" ]] && codex_helper="${CODEX_HOME%/}/bin/rig-notify"
+  local claude_helper="$HOME/.claude/bin/rig-notify"
+  [[ -n "${CLAUDE_CONFIG_DIR:-}" ]] && claude_helper="${CLAUDE_CONFIG_DIR%/}/bin/rig-notify"
   local helper
-  for helper in "$HOME/.agents/bin/rig-notify" "$HOME/.claude/bin/rig-notify"; do
+  for helper in "$codex_helper" "$claude_helper"; do
     if [[ -x "$helper" ]]; then
       "$helper" "$1" >/dev/null 2>&1 || true
       return 0
