@@ -109,8 +109,16 @@ def generate_global_skills(output: Path, source: Optional[Path]) -> None:
     for path in sorted(source.glob("*.md")):
         destination = output / path.stem / "SKILL.md"
         destination.parent.mkdir(parents=True, exist_ok=True)
-        body = path.read_text().replace(
+        body = path.read_text()
+        # The skill header names the resolved Claude root (#852). Codex reads
+        # its own root, so rewrite both the variable form and the historical
+        # flat form to the Codex path the installer writes.
+        body = body.replace(
             f"~/.claude/skills/{path.name}", f"~/.agents/skills/{path.stem}/SKILL.md"
+        ).replace(
+            f"~/.claude/skills/{path.stem}/", f"~/.agents/skills/{path.stem}/"
+        ).replace(
+            f"$CLAUDE_CONFIG_DIR/skills/{path.stem}/", f"$CODEX_HOME/skills/{path.stem}/"
         )
         destination.write_text(
             "---\n"

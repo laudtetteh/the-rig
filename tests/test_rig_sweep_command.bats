@@ -283,7 +283,48 @@ PY
   grep -Fq 'never treated as `current`' "$COMMAND"
   grep -Fq 'Repeat --label once per label' "$COMMAND"
   grep -Fq 'text or unreadable manifest; no version metadata' "$COMMAND"
-  grep -Fq '"$HOME/.agents/.rig-global-manifest"' "$COMMAND"
+  grep -Fq '"$CODEX_GLOBAL_ROOT/.rig-global-manifest"' "$COMMAND"
+  grep -Fq 'not installed (no global manifest at the resolved provider root)' "$COMMAND"
+}
+
+@test "rig-sweep: the global-layer check reads the resolved provider roots" {
+  local block="$BATS_TEST_TMPDIR/global-layer.sh"
+  python3 - "$COMMAND" "$block" <<'PY'
+import pathlib, sys
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+blocks, current = [], None
+for line in lines:
+    if current is None and line.strip().startswith("```bash"):
+        current = []
+    elif current is not None and line.strip().startswith("```"):
+        blocks.append("\n".join(current))
+        current = None
+    elif current is not None:
+        current.append(line)
+for block in blocks:
+    if "not installed (no global manifest" in block:
+        pathlib.Path(sys.argv[2]).write_text(block + "\n")
+        break
+else:
+    raise SystemExit("global-layer block not found")
+PY
+  [ -f "$block" ]
+
+  local home="$BATS_TEST_TMPDIR/home" claude="$BATS_TEST_TMPDIR/claude-config"
+  mkdir -p "$home" "$claude"
+
+  run env HOME="$home" CLAUDE_CONFIG_DIR="$claude" /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$claude/.rig-global-manifest: not installed"* ]] || false
+  [[ "$output" == *"$home/.agents/.rig-global-manifest: not installed"* ]] || false
+
+  # The default layout with a legacy text manifest is still reported as a
+  # legacy install with no version metadata, not as missing.
+  mkdir -p "$home/.claude"
+  printf '# The Rig global manifest\n' > "$home/.claude/.rig-global-manifest"
+  run env HOME="$home" CLAUDE_CONFIG_DIR= /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$home/.claude/.rig-global-manifest: unknown (text or unreadable manifest"* ]] || false
 }
 
 @test "rig-sweep: Codex and OpenCode generators accept the canonical file" {

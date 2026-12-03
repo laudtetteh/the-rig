@@ -293,3 +293,33 @@ PY
   [ "$status" -eq 2 ]
   case "$output" in *"records no Rig-owned entries"*) ;; *) return 1 ;; esac
 }
+
+@test "inventory reads relocated global manifests under the resolved roots" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local claude="$TEST_ROOT/claude-config" codex="$TEST_ROOT/codex-home"
+  mkdir -p "$repo/.claude/commands" "$rig/memory" \
+    "$claude/skills/rig-review" "$codex/skills/rig-debug"
+  printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
+  write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
+  printf -- '---\nname: rig-review\ndescription: Review a change.\n---\n\nBody.\n' \
+    > "$claude/skills/rig-review/SKILL.md"
+  printf -- '---\nname: rig-debug\ndescription: Debug a failure.\n---\n\nBody.\n' \
+    > "$codex/skills/rig-debug/SKILL.md"
+  write_manifest "$claude/.rig-global-manifest" "skills/rig-review/SKILL.md"
+  # A relocated Codex root records root-relative "skills/..." rows.
+  write_manifest "$codex/.rig-global-manifest" "skills/rig-debug/SKILL.md"
+
+  run env CLAUDE_CONFIG_DIR="$claude" CODEX_HOME="$codex" \
+    python3 -c "$(inventory_script)" "$repo" "$rig" --json
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json, sys
+rows = {row["name"]: row for row in json.loads(sys.argv[1])["skills"]}
+assert rows["rig-review"]["scope"] == "global", rows["rig-review"]
+assert rows["rig-review"]["providers"] == {"claude": True, "codex": False, "opencode": False}
+assert rows["rig-review"]["purpose"] == "Review a change.", rows["rig-review"]
+assert rows["rig-debug"]["scope"] == "global", rows["rig-debug"]
+assert rows["rig-debug"]["providers"] == {"claude": False, "codex": True, "opencode": False}
+assert rows["rig-debug"]["purpose"] == "Debug a failure.", rows["rig-debug"]
+PY
+}

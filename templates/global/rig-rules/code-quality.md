@@ -1,5 +1,6 @@
 <!--
-  On-demand global rule file — installed at ~/.claude/rig-rules/code-quality.md.
+  On-demand global rule file — installed in the Rig rules directory
+  ($CLAUDE_CONFIG_DIR/rig-rules/code-quality.md, default ~/.claude/rig-rules/code-quality.md).
   Referenced from the always-on core under "## On-demand rules": read it when
   writing or reviewing code, or checking conduct defaults. Never `@`-imported
   (#798).

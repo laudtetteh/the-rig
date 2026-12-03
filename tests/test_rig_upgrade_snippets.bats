@@ -733,3 +733,68 @@ RIG_WRITTEN_PATHS=()")
   staged=$(git -C "$PROJECT" diff --cached --name-only)
   [ "$staged" = ".claude/commands/rig-ship.md" ]
 }
+
+# ── Provider roots (#852) ─────────────────────────────────────────────────────
+
+@test "rig-upgrade Phase 4: a relocated Claude root reports the layer it installs" {
+  local claude_root="$TEST_TMP/claude-config"
+  mkdir -p "$claude_root"
+  : > "$claude_root/.rig-global-manifest"
+  local script
+  script=$(_snippet_script "$RIG_UPGRADE" 'GLOBAL_PHASE=run layers=' "CLAUDE_CONFIG_DIR='$claude_root'
+CODEX_HOME=''
+SKIP_GLOBAL=false
+SKIP_PROJECT=false
+PROJECT_AGENTS='claude'")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GLOBAL_PHASE=run layers=Claude ($claude_root/CLAUDE.md + $claude_root/skills)"* ]] || false
+  [[ "$output" != *"no global Rig layer installed"* ]] || false
+}
+
+@test "rig-upgrade Phase 4: the default layout reports the historical paths" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  local script
+  script=$(_snippet_script "$RIG_UPGRADE" 'GLOBAL_PHASE=run layers=' "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''
+SKIP_GLOBAL=false
+SKIP_PROJECT=false
+PROJECT_AGENTS='claude'")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GLOBAL_PHASE=run layers=Claude ($HOME/.claude/CLAUDE.md + $HOME/.claude/skills)"* ]] || false
+}
+
+@test "rig-upgrade Phase 4: a legacy-only manifest is reported, not called none" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  local claude_root="$TEST_TMP/claude-config"
+  mkdir -p "$claude_root"
+  local script
+  script=$(_snippet_script "$RIG_UPGRADE" 'GLOBAL_PHASE=run layers=' "CLAUDE_CONFIG_DIR='$claude_root'
+CODEX_HOME=''
+SKIP_GLOBAL=false
+SKIP_PROJECT=false
+PROJECT_AGENTS='claude'")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GLOBAL_PHASE=run layers=Claude ($claude_root/CLAUDE.md + $claude_root/skills)"* ]] || false
+  [[ "$output" == *"only at ~/.claude/.rig-global-manifest"* ]] || false
+  [[ "$output" != *"no global Rig layer installed"* ]] || false
+}
+
+@test "rig-upgrade Phase 4: a relocated Codex root reports its own skills path" {
+  local codex_root="$TEST_TMP/codex-home"
+  mkdir -p "$codex_root"
+  : > "$codex_root/.rig-global-manifest"
+  local script
+  script=$(_snippet_script "$RIG_UPGRADE" 'GLOBAL_PHASE=run layers=' "CLAUDE_CONFIG_DIR=''
+CODEX_HOME='$codex_root'
+SKIP_GLOBAL=false
+SKIP_PROJECT=false
+PROJECT_AGENTS='codex'")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GLOBAL_PHASE=run layers=Codex ($codex_root/skills)"* ]] || false
+}

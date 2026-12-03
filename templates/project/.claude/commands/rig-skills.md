@@ -27,8 +27,9 @@ RIG_DIR="$(python3 "$REPO/bin/rig-path.py" "$REPO")"
 ```
 
 The script reads the project install manifest (`$RIG_DIR/memory/.rig-manifest`)
-and, when present, the global Claude and Codex manifests under `~/.claude/` and
-`~/.agents/`.
+and, when present, the global Claude and Codex manifests under the resolved
+provider roots (`CLAUDE_CONFIG_DIR`, default `~/.claude`; `CODEX_HOME`, default
+`~/.agents`).
 
 ## Step 2 — Compute the inventory
 
@@ -47,6 +48,16 @@ if len(paths) != 2:
     sys.exit(2)
 repo, rig = (pathlib.Path(p) for p in paths)
 home = pathlib.Path(os.path.expanduser("~"))
+
+# Provider configuration roots (#706/#852). CLAUDE_CONFIG_DIR and CODEX_HOME
+# relocate the global manifests and skill trees; unset keeps the historical
+# location. Resolve exactly as install.sh and bin/rig doctor do.
+def provider_root(variable, fallback):
+    value = os.environ.get(variable, "").strip().rstrip("/")
+    return pathlib.Path(os.path.expanduser(value)) if value else home / fallback
+
+claude_global_root = provider_root("CLAUDE_CONFIG_DIR", ".claude")
+codex_global_root = provider_root("CODEX_HOME", ".agents")
 
 OPT_IN_COMPONENTS = {
     "feature-docs": {"rig-doc-feature", "rig-doc-list", "rig-feature-context", "rig-refresh-feature-doc"},
@@ -128,8 +139,8 @@ if project_entries is None:
         print("Rig skill inventory unavailable: " + result["error"])
     sys.exit(2)
 
-global_claude = read_manifest(home / ".claude" / ".rig-global-manifest")
-global_codex = read_manifest(home / ".agents" / ".rig-global-manifest")
+global_claude = read_manifest(claude_global_root / ".rig-global-manifest")
+global_codex = read_manifest(codex_global_root / ".rig-global-manifest")
 
 skills = {}
 
@@ -168,7 +179,9 @@ for rel in (global_claude or set()):
         continue
 
 for rel in (global_codex or set()):
-    match = re.fullmatch(r"\.agents/skills/([a-z0-9-]+)/SKILL\.md", rel)
+    # A relocated CODEX_HOME records "skills/<name>/SKILL.md" from the root; the
+    # historical default records the root-relative ".agents/skills/..." form.
+    match = re.fullmatch(r"(?:\.agents/)?skills/([a-z0-9-]+)/SKILL\.md", rel)
     if match:
         register(match.group(1), "global", "codex")
         continue
@@ -184,10 +197,10 @@ def purpose_for(name, scope, providers):
     else:
         candidates = []
         if "claude" in providers:
-            candidates.append(home / ".claude" / "skills" / name / "SKILL.md")
-            candidates.append(home / ".claude" / "commands" / (name + ".md"))
+            candidates.append(claude_global_root / "skills" / name / "SKILL.md")
+            candidates.append(claude_global_root / "commands" / (name + ".md"))
         if "codex" in providers:
-            candidates.append(home / ".agents" / "skills" / name / "SKILL.md")
+            candidates.append(codex_global_root / "skills" / name / "SKILL.md")
     for path in candidates:
         text = read_file(path)
         if text is None:

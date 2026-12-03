@@ -1,7 +1,7 @@
 # Skill: rig-debug-basics
 
 > Triggered by: "why is this broken"
-> Installed at: `~/.claude/skills/rig-debug-basics.md`
+> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` (default `~/.claude/skills/rig-debug-basics/SKILL.md`)
 
 When asked why something is broken, follow this process exactly.
 Do not skip steps. Do not fix before understanding.

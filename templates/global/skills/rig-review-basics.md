@@ -1,7 +1,7 @@
 # Skill: rig-review-basics
 
 > Triggered by: "review this"
-> Installed at: `~/.claude/skills/rig-review-basics.md`
+> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` (default `~/.claude/skills/rig-review-basics/SKILL.md`)
 
 When asked to review code, follow this process.
 

@@ -1,7 +1,7 @@
 # Skill: rig-refactor-basics
 
 > Triggered by: "refactor this to…"
-> Installed at: `~/.claude/skills/rig-refactor-basics.md`
+> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` (default `~/.claude/skills/rig-refactor-basics/SKILL.md`)
 
 When asked to refactor code, follow this process.
 

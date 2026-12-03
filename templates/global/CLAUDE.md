@@ -1,18 +1,20 @@
 <!--
-  Global identity — installed at ~/.claude/CLAUDE.md and injected at the start
-  of every session in every project. Keep it small: identity, hard rules, command
+  Global identity — installed at `$CLAUDE_CONFIG_DIR/CLAUDE.md` (default
+  `~/.claude/CLAUDE.md`) and injected at the start of every session in every
+  project. Keep it small: identity, hard rules, command
   routing, context loading, and the working style that applies before a task is
   classified. Claude Code strips block-level HTML comments before injection, so
   maintainer notes and rationale live here: readable in the file, free at
   runtime (#799).
 
-  Everything longer lives in ~/.claude/rig-rules/ and is referenced by path with
-  an explicit trigger under "## On-demand rules" — never by `@` import, which
-  would inline the file and silently defeat the split (#798). Keep every rule
-  reachable from that index. Budget: at most 200 lines, enforced by The Rig
-  repository's test_brain_injection_budget.bats.
+  Everything longer lives in the Rig rules directory under the resolved Claude
+  config root (`$CLAUDE_CONFIG_DIR`, default `~/.claude`) and is referenced by
+  path with an explicit trigger under "## On-demand rules" — never by `@`
+  import, which would inline the file and silently defeat the split (#798).
+  Keep every rule reachable from that index. Budget: at most 200 lines,
+  enforced by The Rig repository's test_brain_injection_budget.bats.
 
-  Installed at: `~/.claude/CLAUDE.md`
+  Installed at: `$CLAUDE_CONFIG_DIR/CLAUDE.md` (default `~/.claude/CLAUDE.md`)
   Loaded automatically by Claude Code at the start of every session, in every project.
   Keep this file lean. Only things true everywhere belong here. Project-specific context lives in the repo's own `CLAUDE.md`.
   Replace every [PLACEHOLDER] with your own values before installing.
@@ -139,7 +141,7 @@ silence or an ambiguous reply is not.
 
 ## On-demand rules
 
-Load the matching file from `~/.claude/rig-rules/` when its trigger applies, then follow it. These are read by instruction, never `@`-imported.
+Load the matching file from the Rig rules directory when its trigger applies, then follow it. The Rig rules directory is `$CLAUDE_CONFIG_DIR/rig-rules/` when `CLAUDE_CONFIG_DIR` is set, otherwise the `rig-rules/` directory beside this file. These are read by instruction, never `@`-imported.
 
 | Read when | File |
 |---|---|

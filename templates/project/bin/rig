@@ -4035,6 +4035,59 @@ else:
         check("global_brain_rules", True,
               "%d on-demand rule files present and unchanged" % len(referenced_rules))
 
+# Where the brain says its rules live must match where this install put them
+# (#852). Comments are stripped first: only live text instructs an agent, and
+# the maintainer notes above the core mention the same directory.
+live_brain = re.sub(r"<!--.*?-->", "", read_global(global_core), flags=re.S)
+rule_dir_ref = re.compile(
+    r"((?:\$\{?CLAUDE_CONFIG_DIR\}?|~|\$HOME)?(?:/[A-Za-z0-9_.-]+)*)/rig-rules"
+    r"(?=[`'\"\s),.;:/|]|$)")
+
+def resolve_rule_dir(prefix):
+    """Resolve the directory prefix a brain sentence names, if it names one.
+
+    A relative prefix (the index's own ``rig-rules/x.md`` rows) returns None.
+    """
+    text = prefix.rstrip("/")
+    for token, base in (("${CLAUDE_CONFIG_DIR}", claude_home),
+                        ("$CLAUDE_CONFIG_DIR", claude_home),
+                        ("$HOME", home), ("~", home)):
+        if text == token:
+            return base / "rig-rules"
+        if text.startswith(token + "/"):
+            return base / text[len(token) + 1:] / "rig-rules"
+    if text.startswith("/"):
+        return pathlib.Path(text) / "rig-rules"
+    return None
+
+expected_rule_dir = claude_home / "rig-rules"
+rule_dirs = []
+for match in rule_dir_ref.finditer(live_brain):
+    resolved = resolve_rule_dir(match.group(1))
+    if resolved is not None and resolved not in rule_dirs:
+        rule_dirs.append(resolved)
+if not global_core.is_file():
+    check("global_brain_rules_path", True, "skipped: no global Claude brain installed", state=SKIPPED)
+elif not rule_dirs:
+    check("global_brain_rules_path", True,
+          "skipped: the global brain names no absolute rules directory to verify",
+          state=SKIPPED)
+elif expected_rule_dir not in rule_dirs:
+    # A brain that only names a different directory (the legacy one, typically)
+    # cannot be followed on this install: the provider reads the resolved root.
+    check("global_brain_rules_path", False,
+          "global brain names %s but CLAUDE_CONFIG_DIR resolves to %s"
+          % (", ".join(str(path) for path in rule_dirs), expected_rule_dir),
+          fix="re-run the global layer upgrade so CLAUDE.md adopts the resolved-root wording, "
+              "or edit the rules directory line in " + str(global_core))
+elif not expected_rule_dir.is_dir():
+    check("global_brain_rules_path", False,
+          "global brain names %s but that directory does not exist" % expected_rule_dir,
+          fix="re-run the global layer upgrade (it recreates the on-demand rule files in the resolved root)")
+else:
+    check("global_brain_rules_path", True,
+          "global brain resolves its on-demand rules from %s" % expected_rule_dir)
+
 # ── Provider configuration roots (#706) ──────────────────────────────────────
 # The global manifest is the inventory upgrade and doctor trust. It must live
 # in the same root the provider actually reads; a manifest under the historical

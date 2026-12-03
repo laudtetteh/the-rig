@@ -7078,15 +7078,15 @@ fi
 blank
 
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" claude; then
-  echo "  1. Fill in ~/.claude/CLAUDE.md:"
+  echo "  1. Fill in $CLAUDE_CONFIG_ROOT/CLAUDE.md:"
   echo "     - '## Stack defaults' — the languages and frameworks you use"
   echo "     - '## Personal context' — your name, role, and working style"
-  echo "  2. Optional: ~/.claude/rig-rules/ holds the longer on-demand rules"
+  echo "  2. Optional: $CLAUDE_CONFIG_ROOT/rig-rules/ holds the longer on-demand rules"
   blank
 fi
 
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" codex; then
-  echo "  Codex personal skills are installed under ~/.agents/skills/."
+  echo "  Codex personal skills are installed under $CODEX_GLOBAL_ROOT/skills/."
   blank
 fi
 
