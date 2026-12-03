@@ -18,13 +18,13 @@ SNAPSHOT="$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
 INPUT=$(cat)
 NATIVE_SESSION_ID=""
 if command -v python3 >/dev/null 2>&1; then
-  NATIVE_SESSION_ID=$(printf '%s' "$INPUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("session_id", ""))' 2>/dev/null || true)
+  NATIVE_SESSION_ID=$(printf '%s' "$INPUT" | python3 -c 'import json,sys; d=json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")); print(d.get("session_id", ""))' 2>/dev/null || true)
 fi
 
 CHECKPOINT="$RIG_DIR/memory/.compact-checkpoint-${PPID}.md"
 if [[ -n "$NATIVE_SESSION_ID" && -x "$REPO/bin/rig" ]]; then
   _resolved=$("$REPO/bin/rig" session resolve --agent "${RIG_AGENT:-claude}" --native-session-id "$NATIVE_SESSION_ID" --json 2>/dev/null) || exit 0
-  _anchor=$(printf '%s' "$_resolved" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])' 2>/dev/null) || exit 0
+  _anchor=$(printf '%s' "$_resolved" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))["anchor"])' 2>/dev/null) || exit 0
   CHECKPOINT="$RIG_DIR/memory/.compact-checkpoint-${_anchor}.md"
 elif [[ ! -f "$CHECKPOINT" ]]; then
   CHECKPOINT=$(ls -t "$RIG_DIR/memory"/.compact-checkpoint-*.md 2>/dev/null | head -1 || true)
@@ -65,8 +65,11 @@ fi
 if command -v python3 >/dev/null 2>&1; then
   printf '%s' "$CONTEXT" | python3 -c "
 import json, sys
-ctx = sys.stdin.read()
-print(json.dumps({'systemMessage': ctx}))
+# Bytes in, UTF-8 decoded explicitly: reading stdin as text uses the process
+# locale, so under LC_ALL=C with PYTHONUTF8=0 the checkpoint's non-ASCII text
+# became surrogates or raised here (#839).
+ctx = sys.stdin.buffer.read().decode('utf-8', 'replace')
+sys.stdout.buffer.write((json.dumps({'systemMessage': ctx}) + '\n').encode('utf-8'))
 " 2>/dev/null || true
 fi
 

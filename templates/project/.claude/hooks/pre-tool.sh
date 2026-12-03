@@ -101,7 +101,8 @@ for entry in sys.argv[2:]:
 for candidate in self_and_ancestors(sys.argv[1]):
     match = protected.get(identity_key(candidate))
     if match is not None:
-        print(match, end="")
+        # Bytes out: a protected path may be non-ASCII (#839).
+        sys.stdout.buffer.write(match.encode("utf-8"))
         break
 ' "$@"
 }
@@ -123,8 +124,14 @@ unset RIG_FAIL_MESSAGE
 RIG_EVENT=$(printf '%s' "$INPUT" | python3 -c '
 import contextlib, importlib.util, io, json, os, shlex, sys
 
+def emit(text):
+    # Bytes out. print() would encode with the process locale, so under
+    # LC_ALL=C with PYTHONUTF8=0 a non-ASCII path or command raised here and
+    # the event pass appeared to fail (#839).
+    sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+
 def refuse(message):
-    print("RIG_FAIL_MESSAGE=" + shlex.quote(message))
+    emit("RIG_FAIL_MESSAGE=" + shlex.quote(message))
     raise SystemExit(1)
 
 def resolve_rig_dir(root):
@@ -150,7 +157,12 @@ def resolve_rig_dir(root):
     return value[:-1] if value.endswith("\n") else value
 
 try:
-    data = json.loads(sys.stdin.read())
+    # Bytes in, decoded as UTF-8 explicitly and strictly. A text read used the
+    # process locale, so under LC_ALL=C with PYTHONUTF8=0 a valid non-ASCII
+    # payload was refused and invalid bytes could be replaced into a document
+    # that still parsed (#839). Strict decoding keeps the refusal: undecodable
+    # input raises UnicodeError and is refused exactly as before.
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 except (ValueError, UnicodeError):
     refuse("PreToolUse payload is malformed or has no trustworthy tool name.")
 
@@ -200,7 +212,12 @@ if name in write_tools:
         base = data.get("cwd") if isinstance(data.get("cwd"), str) else None
         path_arg = os.path.abspath(os.path.join(base or os.getcwd(), path_arg))
     try:
-        path_canonical = os.path.realpath(path_arg)
+        # Resolve the filesystem path as the UTF-8 bytes the payload names.
+        # A str path goes through the filesystem encoding, which is ASCII under
+        # LC_ALL=C with PYTHONUTF8=0, so a valid non-ASCII path raised here and
+        # the event was refused (#839). Bytes are locale-independent; decoding
+        # back is exact because the payload was valid UTF-8.
+        path_canonical = os.path.realpath(path_arg.encode("utf-8")).decode("utf-8")
     except (OSError, ValueError):
         refuse("write path could not be resolved.")
 
@@ -211,16 +228,16 @@ if name == "Bash":
     if isinstance(command, str):
         bash_command = command
 
-print("TOOL=" + shlex.quote(name))
-print("EVENT_CWD=" + shlex.quote(event_cwd))
-print("RIG_DIR=" + shlex.quote(rig_dir))
+emit("TOOL=" + shlex.quote(name))
+emit("EVENT_CWD=" + shlex.quote(event_cwd))
+emit("RIG_DIR=" + shlex.quote(rig_dir))
 if name in write_tools:
-    print("PATH_ARG=" + shlex.quote(path_arg))
-    print("PATH_CANONICAL=" + shlex.quote(path_canonical))
+    emit("PATH_ARG=" + shlex.quote(path_arg))
+    emit("PATH_CANONICAL=" + shlex.quote(path_canonical))
 if name == "Bash":
-    print("BASH_CMD_SET=" + ("1" if bash_command is not None else "0"))
+    emit("BASH_CMD_SET=" + ("1" if bash_command is not None else "0"))
     if bash_command is not None:
-        print("BASH_CMD=" + shlex.quote(bash_command))
+        emit("BASH_CMD=" + shlex.quote(bash_command))
 ' "$HOOK_ROOT" "$TOOL")
 RIG_EVENT_STATUS=$?
 eval "$RIG_EVENT"
@@ -259,7 +276,9 @@ common_git_dir_physical() {
 # directories do not exist yet. A nested, unrelated Git repository is ignored.
 same_project_root_for_path() {
   local path="$1" directory root common roots
-  directory=$(python3 -c 'import os,sys; p=os.path.realpath(sys.argv[1]); print(p if os.path.isdir(p) else os.path.dirname(p))' "$path") || return 1
+  # os.fsencode writes the bytes the argument arrived as, so a non-ASCII path
+  # cannot fail the locale-dependent text stdout under LC_ALL=C (#839).
+  directory=$(python3 -c 'import os,sys; p=os.path.realpath(sys.argv[1]); sys.stdout.buffer.write(os.fsencode(p if os.path.isdir(p) else os.path.dirname(p)))' "$path") || return 1
   while [[ ! -d "$directory" && "$directory" != / ]]; do
     directory=$(dirname "$directory")
   done
@@ -298,7 +317,7 @@ record_commit_fallback_pending() {
   local target_repo="$1" fallback_id pending previous_head
   fallback_id=$(printf '%s' "$INPUT" | python3 -c '
 import hashlib, json, sys
-data = json.load(sys.stdin)
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 value = data.get("tool_use_id")
 print(hashlib.sha256(value.encode()).hexdigest()[:16] if isinstance(value, str) and value else "legacy")
 ') || fail_closed "fallback event identity could not be read."
@@ -329,7 +348,7 @@ if [[ "$TOOL" == "Bash" ]]; then
   # the old hook allowed them when no Git commit was visible.
   VISIBLE_COMMIT=$(printf '%s' "$BASH_CMD" | python3 -c '
 import re, sys
-command = sys.stdin.read()
+command = sys.stdin.buffer.read().decode("utf-8")
 heredoc = re.compile(r"<<(-?)(?!<)\s*(?:\x27([A-Za-z_][A-Za-z_0-9]*)\x27|\"([A-Za-z_][A-Za-z_0-9]*)\"|([A-Za-z_][A-Za-z_0-9]*))")
 visible = []
 pending = []
@@ -383,7 +402,7 @@ else:
   # legacy fallback. Refuse visible commits with an unresolved target.
   COMMIT_TARGETS=$(printf '%s' "$INPUT" | python3 -c '
 import json, os, re, shlex, sys
-data = json.load(sys.stdin)
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 command = data.get("tool_input", data).get("command", "")
 cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
 operators = (";", "&&", "||", "|", "&", "(", ")")
@@ -536,7 +555,9 @@ def inspect(script, current, depth=0):
 
 try:
     for target, commit_type in inspect(command, os.path.abspath(cwd or sys.argv[1])):
-        print(target + "\t" + commit_type)
+        # A commit target can name a non-ASCII directory; write the bytes the
+        # filesystem uses so the process locale cannot fail this inspection.
+        sys.stdout.buffer.write(os.fsencode(target) + b"\t" + commit_type.encode("utf-8") + b"\n")
 except ValueError:
     raise SystemExit(1)
 ' "$PWD") || fail_closed "Bash commit target could not be inspected."
@@ -545,9 +566,9 @@ except ValueError:
   if [[ -z "$COMMIT_TARGETS" ]] && echo "$BASH_CMD" | grep -qE '\bgit\s+commit\b'; then
     COMMIT_TARGETS=$(printf '%s' "$INPUT" | python3 -c '
 import json, os, sys
-data = json.load(sys.stdin)
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-print(os.path.abspath(cwd or sys.argv[1]) + "\t")
+sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\n")
 ' "$PWD") || fail_closed "Bash commit cwd could not be inspected."
   fi
 
@@ -658,10 +679,10 @@ if [[ "$TOOL" == "Write" || "$TOOL" == "Edit" || "$TOOL" == "MultiEdit" || "$TOO
       REDIRECT_ORIGINAL="$PATH_ARG"
       PATH_ARG=$(printf '%s' "$PATH_CANONICAL" | python3 -c '
 import re, sys
-path = sys.stdin.read()
+path = sys.stdin.buffer.read().decode("utf-8")
 match = re.match(r"^(.*)/\.claude/worktrees/[^/]+(/.*|$)", path)
 if not match: raise SystemExit(1)
-print(match.group(1) + (match.group(2) or "/"), end="")
+sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8"))
 ') || fail_closed "worktree write destination could not be resolved."
     else
       SESSION_REPO=$(same_project_root_for_path "$EVENT_CWD") || SESSION_REPO=""
@@ -670,7 +691,7 @@ print(match.group(1) + (match.group(2) or "/"), end="")
     fi
   fi
   [[ "$PATH_ARG" == "$PATH_CANONICAL" ]] || \
-    PATH_CANONICAL=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PATH_ARG") || fail_closed "write path could not be resolved."
+    PATH_CANONICAL=$(python3 -c 'import os,sys; sys.stdout.buffer.write(os.fsencode(os.path.realpath(sys.argv[1])))' "$PATH_ARG") || fail_closed "write path could not be resolved."
   TARGET_REPO=$(same_project_root_for_path "$PATH_ARG") || TARGET_REPO="$REPO"
   # The installed project root already resolved RIG_DIR through the same
   # helper, so a write inside this project reuses it instead of re-resolving.
@@ -802,14 +823,15 @@ print(match.group(1) + (match.group(2) or "/"), end="")
   if [[ -n "$REDIRECT_ORIGINAL" ]]; then
     REDIRECTED_INPUT=$(printf '%s' "$INPUT" | python3 -c '
 import json,sys
-data=json.load(sys.stdin)
+data=json.loads(sys.stdin.buffer.read().decode("utf-8"))
 tool_input=data.get("tool_input",data)
 path_key="file_path" if "file_path" in tool_input else "notebook_path"
 tool_input[path_key]=sys.argv[1]
 if "tool_input" in data:
-    print(json.dumps({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":tool_input}}))
+    out={"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":tool_input}}
 else:
-    print(json.dumps({"updatedToolInput":tool_input}))
+    out={"updatedToolInput":tool_input}
+sys.stdout.buffer.write((json.dumps(out) + "\n").encode("utf-8"))
 ' "$PATH_ARG") || fail_closed "worktree write could not be redirected."
     printf '%s\n' "$REDIRECTED_INPUT"
     echo "Redirected write from worktree path to main repo: $PATH_ARG" >&2
