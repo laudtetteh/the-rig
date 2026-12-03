@@ -201,6 +201,249 @@ PY
   [ "$output" = "open-fence.md:3: code fence is never closed" ]
 }
 
+# ── Global manifest parsing guard (#872) ──────────────────────────────────────
+#
+# The global install manifest (.rig-global-manifest) is a text manifest of
+# SHA256 lines; the installed version lives in the .rig-global-manifest.json
+# sidecar written by write_manifest_metadata(). JSON-parsing the text manifest
+# is the bug fixed in #865/#872, so this guard fails closed on it.
+
+check_global_manifest_parses() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+json_call = re.compile(r"\bjson\.loads?\s*\(")
+fence = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+assignment = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+text_manifest = ".rig-global-manifest"
+sidecar_marker = ".rig-global-manifest.json"
+# Any `<var>.json` derivation proves the sidecar is consulted.
+sidecar_derivation = re.compile(r"[A-Za-z0-9_}]\.json\b")
+
+failures = []
+
+
+def blocks_of(lines):
+    out, current, start = [], None, None
+    for number, line in enumerate(lines, 1):
+        if current is None:
+            if fence.match(line):
+                current, start = [], number
+        elif fence.match(line):
+            out.append((start, current))
+            current = None
+        else:
+            current.append(line)
+    if current is not None:
+        out.append((start, current))
+    return out
+
+
+def resolve(expr, assignments, seen=()):
+    expr = expr.strip().strip("\"'")
+    match = re.fullmatch(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", expr)
+    if match and match.group(1) in assignments and match.group(1) not in seen:
+        return resolve(assignments[match.group(1)], assignments, seen + (match.group(1),))
+    return expr
+
+
+for path in sorted(root.glob("*.md")):
+    for start, block in blocks_of(path.read_text(encoding="utf-8").splitlines()):
+        body = "\n".join(block)
+        if text_manifest not in body or not json_call.search(body):
+            continue
+        assignments = {}
+        for line in block:
+            match = assignment.match(line)
+            if match:
+                assignments[match.group(1)] = match.group(2).strip()
+
+        # (1) A text-manifest path fed to a JSON parse — directly or through a
+        # variable — is a violation even when a sidecar is also present.
+        parsed = []
+        for match in re.finditer(r"json\.loads?\s*\(\s*open\s*\(\s*([^)]*)\)", body):
+            parsed.append(match.group(1))
+        for match in re.finditer(
+                r"with\s+open\s*\(\s*([^)]*)\)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)", body):
+            handle = match.group(2)
+            if re.search(r"json\.loads?\s*\(\s*" + re.escape(handle) + r"\b", body):
+                parsed.append(match.group(1))
+        for match in re.finditer(r"json\.loads?\s*\(\s*[\"']([^\"']*)[\"']", body):
+            parsed.append(match.group(1))
+        violation = None
+        for expr in parsed:
+            resolved = resolve(expr, assignments)
+            if text_manifest in resolved and sidecar_marker not in resolved \
+                    and not resolved.endswith(".json"):
+                violation = resolved
+                break
+        if violation:
+            failures.append(
+                f"{path.name}:{start}: JSON parse on text manifest ({violation})")
+            continue
+
+        # (2) A JSON parse that never derives a `.json` sidecar has no way to
+        # read the version metadata, so the block is still the pre-fix shape.
+        if not sidecar_derivation.search(body) and sidecar_marker not in body:
+            failures.append(
+                f"{path.name}:{start}: JSON parse without the .json sidecar")
+
+if failures:
+    print("\n".join(dict.fromkeys(failures)))
+    raise SystemExit(1)
+PY
+}
+
+@test "command files never JSON-parse the text global manifest" {
+  run check_global_manifest_parses "$COMMAND_DIR"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "global manifest parse guard fails on the pre-fix shape and passes after" {
+  local bad="$BATS_TEST_TMPDIR/text-manifest-seeds"
+  mkdir -p "$bad"
+
+  # The exact pre-fix shape (#872): text manifests handed to a JSON parse and
+  # no `.json` sidecar anywhere in the block.
+  printf '%s\n' '# Command: /rig-fixture' '## Step' '```bash' \
+    'python3 - "$CLAUDE_CONFIG_ROOT/.rig-global-manifest" "$CODEX_GLOBAL_ROOT/.rig-global-manifest" <<'"'"'PY'"'"'' \
+    'import json' 'import sys' 'for path in sys.argv[1:]:' \
+    '    with open(path) as handle:' \
+    '        entries = json.load(handle).get("entries", {})' \
+    '    print(path + ": ok")' 'PY' '```' > "$bad/pre-fix.md"
+
+  # A direct parse reintroduced beside a sidecar derivation: rule 1 must catch
+  # it even though the sidecar is mentioned.
+  printf '%s\n' '# Command: /rig-fixture2' '## Step' '```bash' \
+    'CLAUDE_MANIFEST="$HOME/.claude/.rig-global-manifest"' \
+    'printf "%s\\n" "$CLAUDE_MANIFEST.json"' \
+    'python3 - "$CLAUDE_MANIFEST" <<'"'"'PY'"'"'' \
+    'import json, sys' \
+    'print(json.load(open("$CLAUDE_MANIFEST")).get("entries", {}))' \
+    'PY' '```' > "$bad/direct.md"
+
+  run check_global_manifest_parses "$bad"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"pre-fix.md"* ]] || return 1
+  [[ "$output" == *"direct.md"* ]] || return 1
+
+  # The fix itself passes: rig-sweep and rig-upgrade read the sidecar.
+  run check_global_manifest_parses "$COMMAND_DIR"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# ── rig-sweep global-layer version (#872) ────────────────────────────────────
+
+# Extract the global-layer bash block from rig-sweep.md into $1.
+extract_sweep_global_block() {
+  python3 - "$COMMAND_DIR/rig-sweep.md" "$1" <<'PY'
+from pathlib import Path
+import sys
+
+blocks, current = [], None
+for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    if current is None and line.strip().startswith("```bash"):
+        current = []
+    elif current is not None and line.strip().startswith("```"):
+        blocks.append("\n".join(current))
+        current = None
+    elif current is not None:
+        current.append(line)
+for block in blocks:
+    if "not installed (no global manifest" in block:
+        Path(sys.argv[2]).write_text(block + "\n", encoding="utf-8")
+        break
+else:
+    raise SystemExit("global-layer block not found")
+PY
+}
+
+write_sidecar() {
+  local root="$1" version="$2"
+  mkdir -p "$root"
+  printf '# The Rig global manifest\n' > "$root/.rig-global-manifest"
+  cat > "$root/.rig-global-manifest.json" <<EOF
+{"schema_version": 1, "entries": {
+  "CLAUDE.md": {"installer_version": "$version", "base_revision": "$version"}
+}}
+EOF
+}
+
+@test "rig-sweep global layer: a default install reports the sidecar version" {
+  local home="$BATS_TEST_TMPDIR/home-default" block="$BATS_TEST_TMPDIR/sweep-default.sh"
+  mkdir -p "$home"
+  write_sidecar "$home/.claude" "1.16.0"
+  extract_sweep_global_block "$block"
+
+  run env HOME="$home" CLAUDE_CONFIG_DIR= CODEX_HOME= /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$home/.claude/.rig-global-manifest: 1.16.0"* ]] || return 1
+  [[ "$output" == *"$home/.agents/.rig-global-manifest: not installed"* ]] || return 1
+}
+
+@test "rig-sweep global layer: a relocated CLAUDE_CONFIG_DIR reports its layer and version" {
+  local home="$BATS_TEST_TMPDIR/home-relocated" root="$BATS_TEST_TMPDIR/claude-config"
+  local block="$BATS_TEST_TMPDIR/sweep-relocated.sh"
+  mkdir -p "$home"
+  write_sidecar "$root" "1.17.0"
+  extract_sweep_global_block "$block"
+
+  run env HOME="$home" CLAUDE_CONFIG_DIR="$root" CODEX_HOME= /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$root/.rig-global-manifest: 1.17.0"* ]] || return 1
+
+  # A relocated root with only the legacy layer still reports that layer.
+  rm -f "$root/.rig-global-manifest" "$root/.rig-global-manifest.json"
+  write_sidecar "$home/.claude" "1.18.0"
+  run env HOME="$home" CLAUDE_CONFIG_DIR="$root" CODEX_HOME= /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$home/.claude/.rig-global-manifest: 1.18.0"* ]] || return 1
+}
+
+@test "rig-sweep global layer: a genuinely absent layer says not installed" {
+  local home="$BATS_TEST_TMPDIR/home-absent" block="$BATS_TEST_TMPDIR/sweep-absent.sh"
+  mkdir -p "$home"
+  extract_sweep_global_block "$block"
+
+  run env HOME="$home" CLAUDE_CONFIG_DIR= CODEX_HOME= /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$home/.claude/.rig-global-manifest: not installed"* ]] || return 1
+  [[ "$output" == *"$home/.agents/.rig-global-manifest: not installed"* ]] || return 1
+  [[ "$output" != *": unknown"* ]] || return 1
+}
+
+@test "rig-sweep global layer: a corrupt sidecar says unknown, never not installed" {
+  local home="$BATS_TEST_TMPDIR/home-corrupt" block="$BATS_TEST_TMPDIR/sweep-corrupt.sh"
+  mkdir -p "$home/.claude"
+  printf '# The Rig global manifest\n' > "$home/.claude/.rig-global-manifest"
+  printf 'this is not json\n' > "$home/.claude/.rig-global-manifest.json"
+  extract_sweep_global_block "$block"
+
+  run env HOME="$home" CLAUDE_CONFIG_DIR= CODEX_HOME= /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$home/.claude/.rig-global-manifest: unknown (text or unreadable manifest"* ]] || return 1
+  [[ "$output" != *"$home/.claude/.rig-global-manifest: not installed"* ]] || return 1
+}
+
+@test "generated Codex and OpenCode rig-sweep carry the sidecar read" {
+  local codex="$BATS_TEST_TMPDIR/sweep-codex" opencode="$BATS_TEST_TMPDIR/sweep-opencode"
+  run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$codex" --base-branch main "$COMMAND_DIR/rig-sweep.md"
+  [ "$status" -eq 0 ]
+  grep -Fq 'CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"' \
+    "$codex/rig-sweep/references/command.md"
+
+  run env PYTHONPATH="$REPO_ROOT/installer" python3 \
+    "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$opencode" --base-branch main "$COMMAND_DIR/rig-sweep.md"
+  [ "$status" -eq 0 ]
+  grep -Fq 'CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"' "$opencode/rig-sweep.md"
+}
+
 # ── wrap / post-merge behavior spec ───────────────────────────────────────────
 
 @test "wrap.md: contains Wrap report step section" {

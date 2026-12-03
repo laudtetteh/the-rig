@@ -230,7 +230,7 @@ Report three classes:
 2. **Half-migrated** — `doctor --json` reports any check with `state: "fail"`, especially `manifest_mode_hash`, `manifest_provenance`, `stale_manifest_entries`, `claude_commands`, `codex_skill_parity`, `stealth_status`, and `install_targets`. Name the check, its `detail`, and its `fix` text. A `skipped` check is not a failure; say why it was skipped.
 3. **Session records in an error state** — any `errors[]` entry from the index, any scope whose `status` is not `indexed` or `no_session_directory`, any row with `ambiguous: true`, and any count the index reports as `legacy_count`. Summarize counts per project and name one representative record path.
 
-Also flag version skew between the project layer and the global layer. The global layer installs no `VERSION` file; its version comes from the manifest metadata. Newer installs write a JSON manifest; a legacy install writes the text manifest, which carries no version metadata at all — report that as unknown, not as "not installed". Check both provider manifests in the roots the providers actually read: `CLAUDE_CONFIG_DIR` (default `~/.claude`) and `CODEX_HOME` (default `~/.agents`).
+Also flag version skew between the project layer and the global layer. The global layer installs no `VERSION` file; its version comes from manifest metadata. Every install writes the text manifest (`.rig-global-manifest`), which records SHA256 lines and carries no version. Newer installs also write the `.rig-global-manifest.json` sidecar (by `write_manifest_metadata()`) beside it; that sidecar is the only place the installed version appears. Report the sidecar's version when it is readable, `unknown` when the manifest or sidecar exists but the sidecar is missing or corrupt, and `not installed` only when neither file exists. Never parse the text manifest as JSON. Check both provider manifests in the roots the providers actually read: `CLAUDE_CONFIG_DIR` (default `~/.claude`) and `CODEX_HOME` (default `~/.agents`).
 
 ```bash
 # Provider configuration roots (#706/#852): resolved exactly as the installer
@@ -242,28 +242,59 @@ CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
 CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
 CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
 
-python3 - "$CLAUDE_CONFIG_ROOT/.rig-global-manifest" "$CODEX_GLOBAL_ROOT/.rig-global-manifest" <<'PY'
+# The global layer installs no VERSION file. Each root's text manifest records
+# SHA256 lines only; the JSON sidecar written by write_manifest_metadata()
+# carries the version. Never parse the text manifest as JSON (#865/#872).
+CLAUDE_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"
+CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"
+# A relocated root may hold only the legacy manifest until the next upgrade
+# rewrites it. Report that layer's provenance instead of "not installed".
+if [ ! -f "$CLAUDE_MANIFEST" ] && [ ! -f "$CLAUDE_SIDECAR" ] \
+   && [ -n "${CLAUDE_CONFIG_DIR:-}" ] \
+   && { [ -f "$HOME/.claude/.rig-global-manifest" ] || [ -f "$HOME/.claude/.rig-global-manifest.json" ]; }; then
+  CLAUDE_MANIFEST="$HOME/.claude/.rig-global-manifest"
+  CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"
+fi
+CODEX_MANIFEST="$CODEX_GLOBAL_ROOT/.rig-global-manifest"
+CODEX_SIDECAR="$CODEX_MANIFEST.json"
+if [ ! -f "$CODEX_MANIFEST" ] && [ ! -f "$CODEX_SIDECAR" ] \
+   && [ -n "${CODEX_HOME:-}" ] \
+   && { [ -f "$HOME/.agents/.rig-global-manifest" ] || [ -f "$HOME/.agents/.rig-global-manifest.json" ]; }; then
+  CODEX_MANIFEST="$HOME/.agents/.rig-global-manifest"
+  CODEX_SIDECAR="$CODEX_MANIFEST.json"
+fi
+
+python3 - "$CLAUDE_MANIFEST" "$CLAUDE_SIDECAR" "$CODEX_MANIFEST" "$CODEX_SIDECAR" <<'PY'
 import json
 import os
 import sys
 
-for path in sys.argv[1:]:
-    if not os.path.isfile(path):
-        print(path + ": not installed (no global manifest at the resolved provider root)")
-        continue
+
+def layer_version(manifest, sidecar):
+    version = None
     try:
-        with open(path) as handle:
+        with open(sidecar) as handle:
             entries = json.load(handle).get("entries", {})
-    except (OSError, ValueError):
-        print(path + ": unknown (text or unreadable manifest; no version metadata)")
-        continue
-    versions = sorted({
-        entry.get("base_revision") or entry.get("installer_version")
-        for entry in entries.values()
-        if isinstance(entry, dict)
-        and (entry.get("base_revision") or entry.get("installer_version"))
-    })
-    print(path + ": " + (versions[-1] if versions else "unknown"))
+        if isinstance(entries, dict):
+            versions = sorted({
+                entry.get("base_revision") or entry.get("installer_version")
+                for entry in entries.values()
+                if isinstance(entry, dict)
+                and (entry.get("base_revision") or entry.get("installer_version"))
+            })
+            if versions:
+                version = versions[-1]
+    except (OSError, ValueError, AttributeError):
+        pass
+    if version:
+        return version
+    if os.path.exists(manifest) or os.path.exists(sidecar):
+        return "unknown (text or unreadable manifest; no version metadata)"
+    return "not installed (no global manifest at the resolved provider root)"
+
+
+for manifest, sidecar in ((sys.argv[1], sys.argv[2]), (sys.argv[3], sys.argv[4])):
+    print(manifest + ": " + layer_version(manifest, sidecar))
 PY
 ```
 
