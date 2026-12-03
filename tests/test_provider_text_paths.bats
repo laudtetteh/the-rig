@@ -200,6 +200,13 @@ cases = {
                "nested marker start"),
     "inline": (valid_text.replace(start, "example " + start),
                "marker must be on a line by itself"),
+    # A fence left open above a genuine block makes the block look like
+    # documentation. The generator must name the line where the fence opened
+    # rather than rewrite the protected reference and exit 0.
+    "unterminated fence": ("\n".join([
+        valid[0], valid[1], "", "```markdown",
+        start, "Protected: `.claude/commands/rig-ship.md`", "",
+    ]), ":4: code fence is never closed"),
 }
 
 for name, (text, expected) in cases.items():
@@ -294,6 +301,128 @@ assert body.splitlines() == [
     "After: `.agents/skills/rig-ship/references/command.md`",
 ], body
 print("valid block protected verbatim; surrounding lines rewritten")
+PY
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "OpenCode renderer refuses an unterminated fence above a marker block" {
+  local source="$BATS_TEST_TMPDIR/rig-open-fence.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Notes' '' '```markdown' \
+    '<!-- rig:claude-target-only:start -->' \
+    'Protected: `.claude/commands/rig-ship.md`' > "$source"
+  run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$BATS_TEST_TMPDIR/open-fence-out" \
+    --base-branch main "$source"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *":4: code fence is never closed"* ]] || return 1
+  [[ "$output" == *".claude/commands/rig-open-fence.md"* ]] || return 1
+  [ ! -e "$BATS_TEST_TMPDIR/open-fence-out" ]
+}
+
+@test "the three marker parsers agree on one corpus, including fence balance" {
+  run python3 - "$REPO_ROOT" <<'PY'
+import ast
+import importlib.util
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+canonical = load(root / "installer/marker_blocks.py", "marker_blocks_canonical")
+codex = load(root / "installer/generate-codex-skills.py", "codex_marker_generator")
+
+# `bin/rig` is Bash: its marker parser lives in a `python3 <<'PY'` heredoc, so
+# it cannot be imported. Rebuild only the marker names from that heredoc's AST
+# and exec them, which compares the shipped parser without running the doctor.
+script = (root / "templates/project/bin/rig").read_text(encoding="utf-8")
+heredocs = re.findall(r"<<'PY'\n(.*?)^PY$", script, re.S | re.M)
+blocks = [block for block in heredocs if "def marker_block_lines(" in block]
+assert len(blocks) == 1, f"expected one marker parser heredoc, found {len(blocks)}"
+wanted = {"MARKER_START", "MARKER_END", "MARKER_TOKEN", "MARKER_FENCE"}
+nodes = []
+for node in ast.parse(blocks[0]).body:
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        nodes.append(node)
+    elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in wanted
+            for target in node.targets):
+        nodes.append(node)
+    elif isinstance(node, ast.ClassDef) and node.name == "MarkerBlockError":
+        nodes.append(node)
+    elif isinstance(node, ast.FunctionDef) and node.name == "marker_block_lines":
+        nodes.append(node)
+installed = {"__name__": "rig_marker_parser"}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), "bin/rig", "exec"), installed)
+
+implementations = {
+    "installer/marker_blocks.py": canonical,
+    "installer/generate-codex-skills.py": codex,
+    "templates/project/bin/rig": installed,
+}
+
+
+def outcome(implementation, body, label):
+    if isinstance(implementation, dict):
+        function = implementation["marker_block_lines"]
+    else:
+        function = implementation.marker_block_lines
+    try:
+        return ("ok", sorted(function(body, label)))
+    except ValueError as exc:
+        return ("error", " ".join(str(exc).split()))
+
+
+start = "<!-- rig:claude-target-only:start -->"
+end = "<!-- rig:claude-target-only:end -->"
+corpus = {
+    "valid block": "\n".join([
+        "# Command: /rig-fixture", "## Notes", "",
+        "Before", start, "Protected: `.claude/commands/rig-ship.md`", end,
+        "After", ""]),
+    "fenced example": "\n".join([
+        "# Command: /rig-fixture", "## Notes", "", "```markdown", start, "```",
+        "", "After", ""]),
+    "tilde fence": "\n".join([
+        "# Command: /rig-fixture", "~~~", start, end, "~~~", ""]),
+    "long closing fence": "\n".join([
+        "# Command: /rig-fixture", "````", start, end, "`````", ""]),
+    "no markers no fences": "# Command: /rig-fixture\n## Notes\n\nPlain text.\n",
+    "balanced fence no markers": "# Command: /rig-fixture\n```sh\necho hi\n```\n",
+    "unterminated fence above block": "\n".join([
+        "# Command: /rig-fixture", "## Notes", "", "```markdown", start,
+        "Protected: `.claude/commands/rig-ship.md`", ""]),
+    "unterminated fence no markers": "# Command: /rig-fixture\n```markdown\ntext\n",
+    "unbalanced start": "\n".join(["# Command: /rig-fixture", start, "text", ""]),
+    "unbalanced end": "\n".join(["# Command: /rig-fixture", end, ""]),
+    "nested": "\n".join(["# Command: /rig-fixture", start, start, end, ""]),
+    "inline marker": "\n".join([
+        "# Command: /rig-fixture", "text " + start, end, ""]),
+}
+label = ".claude/commands/rig-fixture.md"
+for name, body in corpus.items():
+    results = {impl: outcome(implementation, body, label)
+               for impl, implementation in implementations.items()}
+    baseline = results["installer/marker_blocks.py"]
+    for impl, result in results.items():
+        assert result == baseline, (
+            f"{name}: {impl} disagrees with installer/marker_blocks.py\n"
+            f"  canonical: {baseline}\n  {impl}: {result}")
+
+status, detail = outcome(canonical, corpus["unterminated fence above block"], label)
+assert status == "error", status
+assert ":4: code fence is never closed" in detail, detail
+status, detail = outcome(canonical, corpus["balanced fence no markers"], label)
+assert status == "ok" and detail == [], (status, detail)
+print(f"three marker parsers agree on {len(corpus)} bodies")
 PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
