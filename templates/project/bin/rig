@@ -4199,6 +4199,41 @@ check("provider_config_roots", not root_problems,
       fix="re-run the global layer with --strategy upgrade and the override set; "
           "it reads the legacy manifest as the baseline and writes the resolved root")
 
+# ── Global agent selection (#833) ────────────────────────────────────────────
+# A switch (codex -> claude, or the reverse) preserves the previous provider's
+# global files and manifest instead of deleting them, so their absence from the
+# recorded selection is the only evidence they are now stale. Report it without
+# failing doctor: the preserved layer is safe and re-selectable.
+global_target_state = home / ".rig" / "install-targets.json"
+global_selected = None
+try:
+    _global_state_data = json.loads(read_global(global_target_state)) if global_target_state.is_file() else None
+    if isinstance(_global_state_data, dict) and isinstance(_global_state_data.get("agents"), list):
+        global_selected = set(_global_state_data["agents"])
+except ValueError:
+    global_selected = None
+stale_global_layers = []
+if global_selected is not None:
+    for provider, provider_root in (("claude", claude_home), ("codex", codex_global_home)):
+        provider_manifest = provider_root / ".rig-global-manifest"
+        if provider_manifest.is_file() and provider not in global_selected:
+            stale_global_layers.append(f"{provider}: {provider_manifest}")
+if global_selected is None:
+    check("global_layer_selection", True,
+          "no readable global target metadata; cannot compare installed global layers",
+          state=SKIPPED)
+elif stale_global_layers:
+    check("global_layer_selection", True,
+          "global files remain for a provider no longer in the recorded selection: "
+          + "; ".join(stale_global_layers),
+          fix="re-select it with --global-agent both (or the named provider) to resume updates, "
+              "or remove that provider's global root yourself",
+          state=ADVISORY)
+else:
+    check("global_layer_selection", True,
+          "installed global layers match the recorded selection: "
+          + (", ".join(sorted(global_selected)) or "none"))
+
 # Idempotence gate: doctor is a read-only diagnostic and deliberately never
 # re-invokes the installer against a live project tree (there is no safe way
 # to snapshot/roll back a real target from inside a read-only command).

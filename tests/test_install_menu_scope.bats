@@ -42,6 +42,20 @@ make_repo() {
   [ ! -e "$home/.claude" ]
 }
 
+@test "menu choice 5 with EOF after it takes the documented strategy default" {
+  local home="$BATS_TEST_TMPDIR/home" project="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$home"
+  make_repo "$project"
+  # Choice 5 opens the strategy prompt; EOF there must not exit 1 under
+  # `set -e`. The documented default is 2 (Skip), and the component prompt
+  # that follows must also survive EOF with its own default (All).
+  run bash -c 'printf "5\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Strategy: skip"* ]] || return 1
+  [ -f "$project/bin/rig" ]
+  [ ! -e "$home/.claude" ]
+}
+
 @test "global-only and project-only together are rejected before any writes" {
   local home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home"
@@ -117,4 +131,23 @@ PY
   if grep -q 'skills/rig-review-basics.md' "$manifest"; then return 1; fi
   grep -q 'skills/rig-review-basics/SKILL.md' "$manifest"
   [[ "$output" == *'Preserved customized renamed Rig artifact: skills/explain.md'* ]] || return 1
+}
+
+@test "the per-file overwrite prompt stops at EOF instead of re-prompting forever" {
+  # `read ... || true` turned EOF into an empty answer inside `while true`, so
+  # a closed stdin re-prompted indefinitely instead of exiting. The prompt is
+  # interactive-only ([[ -t 0 ]]), which is why this asserts the source shape
+  # rather than driving a pty.
+  python3 - "$REPO_ROOT/install.sh" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+marker = src.index('(o)verwrite  (s)kip  (d)iff')
+start = src.rindex('while true; do', 0, marker)
+end = src.index('\n    done', marker)
+block = src[start:end]
+assert 'if ! read -r -p' in block, 'per-file prompt does not distinguish EOF from an empty line'
+read_line = next(line for line in block.splitlines() if 'read -r -p' in line)
+assert '|| true' not in read_line, 'per-file prompt still swallows EOF and re-prompts: ' + read_line
+assert 'break' in block.split('case', 1)[0], 'EOF path does not break out of the prompt loop'
+PY
 }

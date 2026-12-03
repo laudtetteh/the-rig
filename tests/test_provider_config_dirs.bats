@@ -212,6 +212,77 @@ PY
   [ -f "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md" ]
 }
 
+@test "a failed backup refuses the overwrite and never reports success" {
+  # The provider root is outside HOME, so #706 backs it up under its parent.
+  # Make that parent unwritable: the backup cannot be written and the
+  # pre-existing helper must survive untouched (#855).
+  local protected="$TEST_ROOT/protected"
+  mkdir -p "$protected/claude/bin"
+  printf 'user-owned helper sentinel\n' > "$protected/claude/bin/rig-notify"
+  chmod 555 "$protected"
+
+  run_global claude merge CLAUDE_CONFIG_DIR="$protected/claude" --notifications
+  chmod 755 "$protected"
+
+  [ "$status" -ne 0 ]
+  grep -q 'user-owned helper sentinel' "$protected/claude/bin/rig-notify"
+  [[ "$output" == *"could not create its backup"* ]] || return 1
+  [[ "$output" == *"bin/rig-notify"* ]] || return 1
+  # A fatal refusal must not be preceded by a success claim (#855 review).
+  [[ "$output" != *"The Rig is installed"* ]] || return 1
+  [[ "$output" != *"upgrade is complete"* ]] || return 1
+  [ ! -e "$protected/.rig-backup" ]
+}
+
+@test "a refused backup is classified as backup-failed, not a path conflict" {
+  # A path-type conflict and an unwritable backup location need different
+  # remedies: the first says the destination is wrong, the second says the
+  # destination is fine and untouched. Reporting the latter as the former
+  # sends the user to delete a file that was correctly preserved (#855 review).
+  local protected="$TEST_ROOT/protected"
+  mkdir -p "$protected/claude/bin"
+  printf 'user-owned helper sentinel\n' > "$protected/claude/bin/rig-notify"
+  chmod 555 "$protected"
+
+  local status=0
+  env HOME="$TEST_HOME" CLAUDE_CONFIG_DIR="$protected/claude" \
+    bash "$INSTALLER" --global-only --global-agent claude \
+    --strategy agent-upgrade --notifications \
+    > "$TEST_ROOT/agent.json" 2> "$TEST_ROOT/agent.err" || status=$?
+  chmod 755 "$protected"
+
+  [ "$status" -eq 3 ]
+  grep -q 'user-owned helper sentinel' "$protected/claude/bin/rig-notify"
+  python3 - "$TEST_ROOT/agent.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["status"] == "refused", doc["status"]
+failed = [a for a in doc["artifacts"] if a["classification"] == "backup-failed"]
+assert failed, doc["artifacts"]
+paths = [a["path"] for a in failed]
+assert any(c["path"] in paths for c in doc["conflicts"]), doc["conflicts"]
+for conflict in doc["conflicts"]:
+    if conflict["path"] in paths:
+        assert "Remove or repair the conflicting path" not in conflict["repair_guidance"], conflict
+        assert "backup location" in conflict["repair_guidance"], conflict
+PY
+}
+
+@test "a writable destination still upgrades normally after the backup guard" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  mkdir -p "$TEST_HOME/.claude/bin"
+  printf 'user-owned helper sentinel\n' > "$TEST_HOME/.claude/bin/rig-notify"
+
+  run_global claude upgrade --notifications
+  [ "$status" -eq 0 ]
+
+  if grep -q 'user-owned helper sentinel' "$TEST_HOME/.claude/bin/rig-notify"; then
+    return 1
+  fi
+  grep -rl 'user-owned helper sentinel' "$TEST_HOME/.rig-backup" >/dev/null
+}
+
 @test "doctor passes relocated roots and fails a split manifest location" {
   run_global claude merge CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
   [ "$status" -eq 0 ]

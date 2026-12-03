@@ -86,7 +86,7 @@ confirm() {
     [[ "$default" =~ ^[Yy]$ ]]
     return
   fi
-  read -r -p "$(echo -e "${BOLD}?${RESET} ${msg} ${prompt} ")" answer
+  read -r -p "$(echo -e "${BOLD}?${RESET} ${msg} ${prompt} ")" answer || true
   answer="${answer:-$default}"
   [[ "$answer" =~ ^[Yy]$ ]]
 }
@@ -1429,6 +1429,12 @@ UPGRADE_SKIPPED_UNTRACKED_COUNT=0
 UPGRADE_SKIPPED_CUSTOMIZED_FILES=()
 UPGRADE_SKIPPED_CONFLICT_COUNT=0
 UPGRADE_SKIPPED_CONFLICT_FILES=()
+# A write whose required backup could not be written (issue #855). Counted
+# separately from a path-type conflict: the destination is fine, the backup
+# location is not, so telling the user to "repair the conflicting path" would
+# point them at deleting the very file that was correctly left alone.
+UPGRADE_BACKUP_FAILED_COUNT=0
+UPGRADE_BACKUP_FAILED_FILES=()
 # Paths whose customized content agent-upgrade merged this run. Their manifest
 # baseline is the incoming Rig template, never the merged result (#636).
 UPGRADE_CONVERGED_FILES=()
@@ -1505,6 +1511,10 @@ record_upgrade_result() {
     skipped-conflict)
       UPGRADE_SKIPPED_CONFLICT_COUNT=$((UPGRADE_SKIPPED_CONFLICT_COUNT + 1))
       UPGRADE_SKIPPED_CONFLICT_FILES[${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}]="$rel"
+      ;;
+    skipped-backup-failed)
+      UPGRADE_BACKUP_FAILED_COUNT=$((UPGRADE_BACKUP_FAILED_COUNT + 1))
+      UPGRADE_BACKUP_FAILED_FILES[${#UPGRADE_BACKUP_FAILED_FILES[@]}]="$rel"
       ;;
     removed) UPGRADE_REMOVED_COUNT=$((UPGRADE_REMOVED_COUNT + 1)) ;;
   esac
@@ -1701,7 +1711,10 @@ guard_destination_before_write() {
       # _copy_global_file_upgrade()'s own missing-destination branches
       # already do, so an interrupted run rolls back to "absent" rather
       # than leaving a half-written file with no recovery record.
-      ensure_upgrade_transaction "$base"
+      if ! ensure_upgrade_transaction "$base"; then
+        note_backup_failure "$destination" "${BACKUP_DIR:-$base/.rig-backup}" "upgrade transaction could not be opened"
+        return 1
+      fi
       record_created "$base" "$destination"
       mark_written_this_run "$destination"
       return 0
@@ -1710,8 +1723,14 @@ guard_destination_before_write() {
       if was_written_this_run "$destination"; then
         return 0
       fi
-      ensure_upgrade_transaction "$base"
-      backup_file "$destination" "$base"
+      # A backup that cannot be written stops this write (#855): performing it
+      # would destroy the only copy with no rollback path. backup_file() has
+      # already named the destination and the reason, and bumped the run-level
+      # failure count that drives the non-zero exit.
+      if ! backup_file "$destination" "$base"; then
+        record_upgrade_result skipped-backup-failed "$rel"
+        return 1
+      fi
       mark_written_this_run "$destination"
       return 0
       ;;
@@ -2048,7 +2067,7 @@ else
       echo "  4) Merge        — smart-merge .claude/settings.json; skip everything else"
       echo "  5) Upgrade      — update Rig-owned files; skip user-owned; diff on custom"
       blank
-      read -r -p "$(echo -e "${BOLD}?${RESET} Choose strategy [1/2/3/4/5] (default: 2): ")" strategy_input
+      read -r -p "$(echo -e "${BOLD}?${RESET} Choose strategy [1/2/3/4/5] (default: 2): ")" strategy_input || true
       strategy_input="${strategy_input:-2}"
       case "$strategy_input" in
         1) COLLISION_STRATEGY="interactive" ;;
@@ -2093,11 +2112,11 @@ choose_agent_target() {
   if [[ "$layer" == project ]]; then
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
     echo "  5) Claude + OpenCode  6) Codex + OpenCode  7) OpenCode  8) All" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice || true
     case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo claude,opencode;; 6) echo codex,opencode;; 7) echo opencode;; 8) echo all;; *) error "Invalid target choice"; return 2;; esac
   else
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice || true
     case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
   fi
 }
@@ -2125,6 +2144,34 @@ if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true && -f "$GLOBAL_TA
   fi
 fi
 [[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=${GLOBAL_AGENT} project=${PROJECT_AGENT}"
+
+# ── GLOBAL AGENT SWITCH (#833) ────────────────────────────────────────────────
+# The global selection is single-valued. Switching preserves the previous
+# provider's files instead of deleting them: removing a user's installed global
+# skills because a flag changed would be destructive and irreversible. The
+# price is silent staleness -- the preserved manifest, skills and helper stop
+# being updated by every later run. Surface that, with both remedies, whenever
+# the other provider's manifest is still on disk and that provider is not in
+# this run's selection. Documented in docs/how-it-works.md ("Switching global
+# agents").
+warn_orphaned_global_layers() {
+  local provider root manifest
+  [[ "$JSON_OUTPUT" != true ]] || return 0
+  [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]] || return 0
+  for provider in claude codex; do
+    has_agent "$GLOBAL_AGENT" "$provider" && continue
+    case "$provider" in
+      claude) root="$CLAUDE_CONFIG_ROOT" ;;
+      codex) root="$CODEX_GLOBAL_ROOT" ;;
+      *) continue ;;
+    esac
+    manifest="$root/.rig-global-manifest"
+    [[ -f "$manifest" ]] || continue
+    warn "Global layer for '$provider' remains installed at $root, but this run's global selection is '$GLOBAL_AGENT'."
+    warn "Those files will not be updated. Re-select it with --global-agent both (or --global-agent $provider), or remove the orphaned files at $root yourself."
+  done
+}
+warn_orphaned_global_layers
 
 {
   _preflight_target="${_FLAG_TARGET:-$(pwd)}"
@@ -2757,9 +2804,15 @@ init_backup_dir() {
       error "An interrupted upgrade transaction exists at $BACKUP_DIR; recovery is required."
       exit 1
     fi
-    mkdir -p "$BACKUP_DIR"
+    if ! mkdir -p "$BACKUP_DIR"; then
+      error "Could not create the upgrade backup directory: $BACKUP_DIR"
+      return 1
+    fi
     UPGRADE_JOURNAL="$BACKUP_DIR/.journal"
-    : > "$UPGRADE_JOURNAL"
+    if ! : > "$UPGRADE_JOURNAL"; then
+      error "Could not initialize the upgrade journal: $UPGRADE_JOURNAL"
+      return 1
+    fi
     UPGRADE_TRANSACTION_ACTIVE=true
     UPGRADE_TRANSACTION_BASE="$base"
     return
@@ -2769,7 +2822,32 @@ init_backup_dir() {
   else
     BACKUP_DIR="${base}/.rig-backup/${BACKUP_TS}"
   fi
-  mkdir -p "$BACKUP_DIR"
+  if ! mkdir -p "$BACKUP_DIR"; then
+    error "Could not create the backup directory: $BACKUP_DIR"
+    return 1
+  fi
+}
+
+# Issue #855: a backup is the rollback contract for the write it precedes. A
+# failed backup must stop that write instead of printing an error and
+# continuing. These call sites are frequently reached from an `if` condition
+# (guard_destination_before_write), where `set -e` is suspended by design, so
+# each caller checks the status explicitly; the run-level count also forces a
+# non-zero exit and a review-required result at the end.
+BACKUP_FAILURE_COUNT=0
+BACKUP_FAILED_PATHS=()
+
+note_backup_failure() {
+  local source="$1" backup_destination="$2" reason="${3:-unknown reason}"
+  local seen already=false
+  for seen in ${BACKUP_FAILED_PATHS[@]+"${BACKUP_FAILED_PATHS[@]}"}; do
+    [[ "$seen" == "$source" ]] && already=true
+  done
+  if [[ "$already" != true ]]; then
+    BACKUP_FAILED_PATHS[${#BACKUP_FAILED_PATHS[@]}]="$source"
+  fi
+  BACKUP_FAILURE_COUNT=$((BACKUP_FAILURE_COUNT + 1))
+  error "Refusing to overwrite ${source}: could not create its backup at ${backup_destination} (${reason})."
 }
 
 backup_file() {
@@ -2777,9 +2855,14 @@ backup_file() {
   local base="$2"
   # agent-plan: classification only, never write a backup.
   [[ "$AGENT_DRY_RUN" == true ]] && return 0
-  if [[ -z "$BACKUP_DIR" || "$UPGRADE_TRANSACTION_BASE" != "$base" ]]; then init_backup_dir "$base"; fi
+  if [[ -z "$BACKUP_DIR" || "$UPGRADE_TRANSACTION_BASE" != "$base" ]]; then
+    if ! init_backup_dir "$base"; then
+      note_backup_failure "$src" "${BACKUP_DIR:-$base/.rig-backup}" "backup directory could not be created"
+      return 1
+    fi
+  fi
   local rel="${src#"$base"/}"
-  local dest="${BACKUP_DIR}/${rel}"
+  local dest="${BACKUP_DIR}/${rel}" err
   # A single run can route the same destination through more than one
   # direct-writer mutation (e.g. CLAUDE.md: [Project Name] substitution,
   # then _subst_base_branch(), then the external/stealth @.rig/ rewrite).
@@ -2790,10 +2873,22 @@ backup_file() {
   # run's own intermediate, already-mutated content instead (issue #482
   # review, filed as #491).
   [[ -e "$dest" ]] && return 0
-  mkdir -p "$(dirname "$dest")"
-  journal_append backup "$rel"
-  cp "$src" "$dest"
+  if ! err="$(mkdir -p "$(dirname "$dest")" 2>&1)"; then
+    note_backup_failure "$src" "$dest" "${err:-mkdir failed}"
+    return 1
+  fi
+  if ! err="$(cp "$src" "$dest" 2>&1)"; then
+    rm -f "$dest"
+    note_backup_failure "$src" "$dest" "${err:-cp failed}"
+    return 1
+  fi
+  if ! journal_append backup "$rel"; then
+    rm -f "$dest"
+    note_backup_failure "$src" "$dest" "could not record the backup in the upgrade journal"
+    return 1
+  fi
 }
+
 
 # ── UNCONDITIONAL BACKUP-BEFORE-WRITE (issue #470) ────────────────────────────
 # Every collision-path write that could overwrite an existing file MUST go
@@ -2827,7 +2922,10 @@ _upgrade_write() {
     fi
   fi
   if [[ ( -e "$dest" || -L "$dest" ) && -n "$base" ]]; then
-    backup_file "$dest" "$base"
+    if ! backup_file "$dest" "$base"; then
+      record_upgrade_result skipped-backup-failed "${_rep_rel:-${dest#"$base"/}}"
+      return 1
+    fi
     [[ -n "$_rep_rel" && -n "$BACKUP_DIR" && -f "$BACKUP_DIR/$_rep_rel" ]] &&
       _rep_backup="$BACKUP_DIR/$_rep_rel"
   fi
@@ -3861,7 +3959,15 @@ PYEOF
     fi
     local choice
     while true; do
-      read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice
+      # Distinguish an empty line (valid: re-prompt) from EOF. Treating EOF as
+      # an empty answer would spin this loop forever on a closed stdin; keep
+      # the user's file and stop instead (#840 review).
+      if ! read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice; then
+        blank
+        info "No input — keeping your version: ${rel}"
+        record_upgrade_result skipped-customized "$rel"
+        break
+      fi
       case "${choice:-}" in
         o|O)
           _upgrade_write "$src" "$dest" "$base"
@@ -4343,7 +4449,7 @@ retire_rig_artifact() {
     _rm_hash="$(sha256_file "$old_path")"
     _rm_mode="$(manifest_artifact_mode "$old_path")"
   fi
-  backup_file "$old_path" "$base"
+  backup_file "$old_path" "$base" || return 1
   [[ -n "$_rm_hash" && -n "$BACKUP_DIR" && -f "$BACKUP_DIR/$old_rel" ]] &&
     _rm_backup="$BACKUP_DIR/$old_rel"
   if ! rm -f "$old_path"; then
@@ -4547,7 +4653,7 @@ retire_bytecode_path() {
   fi
   ensure_upgrade_transaction "$TARGET"
   snapshot_upgrade_metadata
-  backup_file "$path" "$TARGET"
+  backup_file "$path" "$TARGET" || return 1
   if ! rm -f "$path"; then
     error "Could not remove stale bytecode artifact: $rel"
     return 1
@@ -4820,7 +4926,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
     else
-      info "Skipped notification helper due to a conflicting destination."
+      info "Skipped notification helper due to a conflicting destination or a failed backup."
     fi
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
       _notif_channel=terminal_bell
@@ -4867,7 +4973,7 @@ except BaseException:
     raise
 PYEOF
     else
-      info "Skipped notification settings due to a conflicting destination."
+      info "Skipped notification settings due to a conflicting destination or a failed backup."
     fi
   fi
 
@@ -5167,7 +5273,7 @@ if [[ "$DO_PROJECT" == true ]]; then
     # omitted, regardless of --strategy.
     if [[ -t 0 && -z "$AGENT_MODE" ]]; then
       ask "Project name (used in CLAUDE.md)?"
-      read -r -p "    Name [${DEFAULT_PROJECT_NAME}]: " PROJECT_NAME_INPUT
+      read -r -p "    Name [${DEFAULT_PROJECT_NAME}]: " PROJECT_NAME_INPUT || true
       PROJECT_NAME="${PROJECT_NAME_INPUT:-$DEFAULT_PROJECT_NAME}"
     else
       PROJECT_NAME="$DEFAULT_PROJECT_NAME"
@@ -5226,7 +5332,7 @@ if [[ "$DO_PROJECT" == true ]]; then
     # early lookahead.
     if [[ -t 0 && -z "$AGENT_MODE" ]]; then
       ask "What is the base branch for this repo?"
-      read -r -p "    Branch [${_DEFAULT_BASE}]: " _BASE_INPUT
+      read -r -p "    Branch [${_DEFAULT_BASE}]: " _BASE_INPUT || true
       BASE_BRANCH="${_BASE_INPUT:-$_DEFAULT_BASE}"
     else
       BASE_BRANCH="$_DEFAULT_BASE"
@@ -5587,7 +5693,7 @@ PYEOF
     echo "  a) All (recommended)"
     echo "  b) Let me choose"
     blank
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [a/b] (default: a): ")" component_choice
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [a/b] (default: a): ")" component_choice || true
     component_choice="${component_choice:-a}"
   fi
 
@@ -6754,6 +6860,10 @@ fi
 
 # ── DONE ──────────────────────────────────────────────────────────────────────
 UPGRADE_REVIEW_REQUIRED=0
+# Issue #855: a write whose backup failed was refused, so the run is not a
+# success even under a non-upgrade strategy. This also makes agent mode report
+# status="refused" and exit 3 instead of claiming success.
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then UPGRADE_REVIEW_REQUIRED=1; fi
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   [[ "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
@@ -6828,6 +6938,7 @@ CLASSIFICATION = {
     "skipped-untracked": "user-owned-untracked",
     "skipped-customized": "customized",
     "skipped-conflict": "conflict",
+    "skipped-backup-failed": "backup-failed",
 }
 ACTION = {
     "updated": "update",
@@ -6840,6 +6951,7 @@ ACTION = {
     "skipped-untracked": "skip",
     "skipped-customized": "skip",
     "skipped-conflict": "skip",
+    "skipped-backup-failed": "skip",
 }
 REASON = {
     "updated": "template file updated to the incoming Rig version",
@@ -6855,6 +6967,7 @@ REASON = {
     "skipped-untracked": "user-owned file with no prior manifest baseline; preserved untouched",
     "skipped-customized": "local content differs from the recorded Rig baseline (customized)",
     "skipped-conflict": "destination path has an unsupported type/symlink/location conflict",
+    "skipped-backup-failed": "a required backup could not be written, so the file was left unchanged",
 }
 REPAIR_GUIDANCE = {
     "skipped-customized": (
@@ -6864,6 +6977,10 @@ REPAIR_GUIDANCE = {
     "skipped-conflict": (
         "Remove or repair the conflicting path explicitly (wrong type, "
         "symlink, or out-of-root location), then re-run the upgrade."
+    ),
+    "skipped-backup-failed": (
+        "Make the backup location writable (or free space) and re-run the "
+        "upgrade. The file itself was not modified and needs no repair."
     ),
 }
 
@@ -6930,6 +7047,12 @@ doc = {
         "skipped_conflict": skipped_conflict,
         "skipped_untracked": skipped_untracked,
         "stale": stale,
+        # Not passed as argv: derived from the records so the shell needs no
+        # extra counter argument and the value can never drift from the
+        # artifact list it summarizes.
+        "skipped_backup_failed": sum(
+            1 for entry in artifacts if entry["classification"] == "backup-failed"
+        ),
     },
     "artifacts": artifacts,
     "conflicts": conflicts,
@@ -6961,6 +7084,9 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   echo "Removed obsolete: $UPGRADE_REMOVED_COUNT"
   echo "Skipped customized: $UPGRADE_SKIPPED_CUSTOMIZED_COUNT"
   echo "Skipped conflicts: $UPGRADE_SKIPPED_CONFLICT_COUNT"
+  if [[ "$UPGRADE_BACKUP_FAILED_COUNT" -gt 0 ]]; then
+    echo "Refused (backup failed): $UPGRADE_BACKUP_FAILED_COUNT"
+  fi
   echo "Skipped untracked user-owned: $UPGRADE_SKIPPED_UNTRACKED_COUNT"
   echo "Stale/missing tracked artifacts: $UPGRADE_STALE_COUNT"
   echo "Future/bogus manifest base_revision: $UPGRADE_FUTURE_REVISION_COUNT"
@@ -6997,6 +7123,14 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     for _conflict_file in "${UPGRADE_SKIPPED_CONFLICT_FILES[@]}"; do
       echo "  - $_conflict_file"
     done
+  fi
+  if [[ "$UPGRADE_BACKUP_FAILED_COUNT" -gt 0 ]]; then
+    UPGRADE_REVIEW_REQUIRED=1
+    echo "Writes refused because a required backup could not be written (files left unchanged):"
+    for _backup_failed_file in ${UPGRADE_BACKUP_FAILED_FILES[@]+"${UPGRADE_BACKUP_FAILED_FILES[@]}"}; do
+      echo "  - $_backup_failed_file"
+    done
+    echo "  Make the backup location writable (or free space) and rerun; these files need no repair."
   fi
   if [[ "$UPGRADE_FUTURE_REVISION_COUNT" -gt 0 ]]; then
     UPGRADE_REVIEW_REQUIRED=1
@@ -7048,6 +7182,13 @@ fi
 
 bold "── Done ──"
 blank
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
+  echo "Writes refused because their backup could not be written:"
+  for _backup_failed_path in ${BACKUP_FAILED_PATHS[@]+"${BACKUP_FAILED_PATHS[@]}"}; do
+    echo "  - $_backup_failed_path"
+  done
+  blank
+fi
 if [[ "$COLLISION_STRATEGY" != upgrade ]]; then
   echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
   echo "Missing required prerequisites: none"
@@ -7058,7 +7199,12 @@ fi
 [[ -n "${PREVIOUS_GLOBAL_AGENT:-}" && "$PREVIOUS_GLOBAL_AGENT" != "$GLOBAL_AGENT" ]] && echo "Preserved prior global target files: $PREVIOUS_GLOBAL_AGENT."
 [[ -n "${PREVIOUS_PROJECT_AGENT:-}" && "$PREVIOUS_PROJECT_AGENT" != "$PROJECT_AGENT" ]] && echo "Preserved prior project target files: $PREVIOUS_PROJECT_AGENT."
 [[ "$COLLISION_STRATEGY" != upgrade ]] && echo "Postflight smoke results: manifest-derived checks passed."
-if [[ "$COLLISION_STRATEGY" == upgrade && "${UPGRADE_REVIEW_REQUIRED:-0}" -eq 1 ]]; then
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
+  # The fatal refusal is emitted after this block, so claiming a complete
+  # install or upgrade here would contradict the exit status (#855).
+  echo "The Rig run finished with refused writes; the files listed above were left unchanged."
+  echo "Fix the backup location and rerun. Later steps assume the full install:"
+elif [[ "$COLLISION_STRATEGY" == upgrade && "${UPGRADE_REVIEW_REQUIRED:-0}" -eq 1 ]]; then
   echo "The Rig upgrade finished but is not fully converged: the files listed above need review."
   echo "Your selected strategy was kept."
   # A global-only run has no project target, and guarded convergence covers
@@ -7138,4 +7284,8 @@ echo "Documentation: https://github.com/laudtetteh/the-rig"
 blank
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   echo "RIG_UPGRADE_REVIEW_REQUIRED=$UPGRADE_REVIEW_REQUIRED"
+fi
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
+  error "$BACKUP_FAILURE_COUNT write(s) were refused because a required backup could not be written; the protected files were left unchanged. Fix the backup location and rerun."
+  exit 1
 fi
