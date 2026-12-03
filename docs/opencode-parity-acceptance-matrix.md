@@ -57,6 +57,17 @@ The [official V1/V2 migration guide](https://opencode.ai/docs/migrate-v1/) and [
 
 For every capability that ships, record positive and negative fixture results over its applicable dimensions: Claude only, Codex only, OpenCode only, Claude+Codex, Claude+OpenCode, Codex+OpenCode, all, none; repository, external, stealth, linked worktree; exact runtime/API and default/background versus standalone modes; fresh, repeat, legacy, customized, missing, and user-owned artifact states; allowed/asked/denied, malformed, unknown-version, external, path-alias, symlink/FIFO/race, multi-target patch, shell-write, and command shell-block security states; new, resumed, forked, child, compacted, idle, explicitly ended, and retried session states wherever exposed. An unavailable dimension must be named as gated rather than silently omitted.
 
+## v1.33.0 release outcome
+
+The [v1.33.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.33.0) was published on 2026-12-03 at `8c20768`, tagged `v1.33.0`. It is a minor release: `/rig-sessions`, `/rig-sweep`, and `/rig-do`, the split global brain, provider-gated upgrade phases, Codex notification delivery from the global layer, and provider config root resolution, plus the fix wave from this work.
+
+Pilots, both from a throwaway HOME:
+
+- Fresh install: `--project-only` into a new git repo exited 0, wrote `.rig/VERSION` `1.33.0`, and `bin/rig doctor` reported 39 checks with two expected sandbox-only failures — `github_auth` (no credentials) and `template_placeholder_content` (a freshly scaffolded brain with unfilled placeholders) — plus the `projects_roots` advisory.
+- Upgrade: a project and a global layer installed with the `v1.32.1` installer, then upgraded with the `v1.33.0` installer. The global layer exited 0 with 9 files updated, 0 conflicts, `RIG_UPGRADE_REVIEW_REQUIRED=0`, and created the four `rig-rules/` files. The project exited 0 with 32 files updated, 0 conflicts, `RIG_UPGRADE_REVIEW_REQUIRED=0`, and moved `.rig/VERSION` from `1.32.1` to `1.33.0`. `bin/rig upgrade rollback --last --dry-run` was accepted with 0 refusals, and `global_layer_selection` passed.
+
+No row above moved from gated to delivered. The release changes provider mechanics (notification delivery, config roots, upgrade gating) rather than the OpenCode capability surface, and the gated list is unchanged.
+
 ## v1.32.0 release outcome
 
 The [v1.32.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.32.0) was published on 2026-12-01 at `c0f4f9a`, tagged `v1.32.0`.
