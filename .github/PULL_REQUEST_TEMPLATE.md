@@ -21,11 +21,6 @@
      left empty, the issue stays open after merge and has to be closed by hand.
      If no issue exists, write `# no-issue`. For partial work that must not
      close the issue, write `Refs #123` and note the remaining scope below. -->
-Closes #123` below.
-     A `[#123]` in the title is a naming convention, not a link: if this
-     section is left empty, the issue stays open after merge and has to be
-     closed by hand. Use `Refs #123` instead when this PR is one part of a
-     larger issue and must not close it. -->
 Closes #
 
 ## Test plan
