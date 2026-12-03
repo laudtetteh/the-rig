@@ -212,6 +212,40 @@ PY
   [ -f "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md" ]
 }
 
+@test "a failed backup refuses the overwrite and never reports success" {
+  # The provider root is outside HOME, so #706 backs it up under its parent.
+  # Make that parent unwritable: the backup cannot be written and the
+  # pre-existing helper must survive untouched (#855).
+  local protected="$TEST_ROOT/protected"
+  mkdir -p "$protected/claude/bin"
+  printf 'user-owned helper sentinel\n' > "$protected/claude/bin/rig-notify"
+  chmod 555 "$protected"
+
+  run_global claude merge CLAUDE_CONFIG_DIR="$protected/claude" --notifications
+  chmod 755 "$protected"
+
+  [ "$status" -ne 0 ]
+  grep -q 'user-owned helper sentinel' "$protected/claude/bin/rig-notify"
+  [[ "$output" == *"could not create its backup"* ]] || return 1
+  [[ "$output" == *"bin/rig-notify"* ]] || return 1
+  [ ! -e "$protected/.rig-backup" ]
+}
+
+@test "a writable destination still upgrades normally after the backup guard" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  mkdir -p "$TEST_HOME/.claude/bin"
+  printf 'user-owned helper sentinel\n' > "$TEST_HOME/.claude/bin/rig-notify"
+
+  run_global claude upgrade --notifications
+  [ "$status" -eq 0 ]
+
+  if grep -q 'user-owned helper sentinel' "$TEST_HOME/.claude/bin/rig-notify"; then
+    return 1
+  fi
+  grep -rl 'user-owned helper sentinel' "$TEST_HOME/.rig-backup" >/dev/null
+}
+
 @test "doctor passes relocated roots and fails a split manifest location" {
   run_global claude merge CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
   [ "$status" -eq 0 ]

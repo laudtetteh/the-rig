@@ -1701,7 +1701,10 @@ guard_destination_before_write() {
       # _copy_global_file_upgrade()'s own missing-destination branches
       # already do, so an interrupted run rolls back to "absent" rather
       # than leaving a half-written file with no recovery record.
-      ensure_upgrade_transaction "$base"
+      if ! ensure_upgrade_transaction "$base"; then
+        note_backup_failure "$destination" "${BACKUP_DIR:-$base/.rig-backup}" "upgrade transaction could not be opened"
+        return 1
+      fi
       record_created "$base" "$destination"
       mark_written_this_run "$destination"
       return 0
@@ -1710,8 +1713,14 @@ guard_destination_before_write() {
       if was_written_this_run "$destination"; then
         return 0
       fi
-      ensure_upgrade_transaction "$base"
-      backup_file "$destination" "$base"
+      # A backup that cannot be written stops this write (#855): performing it
+      # would destroy the only copy with no rollback path. backup_file() has
+      # already named the destination and the reason, and bumped the run-level
+      # failure count that drives the non-zero exit.
+      if ! backup_file "$destination" "$base"; then
+        record_upgrade_result skipped-conflict "$rel"
+        return 1
+      fi
       mark_written_this_run "$destination"
       return 0
       ;;
@@ -2757,9 +2766,15 @@ init_backup_dir() {
       error "An interrupted upgrade transaction exists at $BACKUP_DIR; recovery is required."
       exit 1
     fi
-    mkdir -p "$BACKUP_DIR"
+    if ! mkdir -p "$BACKUP_DIR"; then
+      error "Could not create the upgrade backup directory: $BACKUP_DIR"
+      return 1
+    fi
     UPGRADE_JOURNAL="$BACKUP_DIR/.journal"
-    : > "$UPGRADE_JOURNAL"
+    if ! : > "$UPGRADE_JOURNAL"; then
+      error "Could not initialize the upgrade journal: $UPGRADE_JOURNAL"
+      return 1
+    fi
     UPGRADE_TRANSACTION_ACTIVE=true
     UPGRADE_TRANSACTION_BASE="$base"
     return
@@ -2769,7 +2784,32 @@ init_backup_dir() {
   else
     BACKUP_DIR="${base}/.rig-backup/${BACKUP_TS}"
   fi
-  mkdir -p "$BACKUP_DIR"
+  if ! mkdir -p "$BACKUP_DIR"; then
+    error "Could not create the backup directory: $BACKUP_DIR"
+    return 1
+  fi
+}
+
+# Issue #855: a backup is the rollback contract for the write it precedes. A
+# failed backup must stop that write instead of printing an error and
+# continuing. These call sites are frequently reached from an `if` condition
+# (guard_destination_before_write), where `set -e` is suspended by design, so
+# each caller checks the status explicitly; the run-level count also forces a
+# non-zero exit and a review-required result at the end.
+BACKUP_FAILURE_COUNT=0
+BACKUP_FAILED_PATHS=()
+
+note_backup_failure() {
+  local source="$1" backup_destination="$2" reason="${3:-unknown reason}"
+  local seen already=false
+  for seen in ${BACKUP_FAILED_PATHS[@]+"${BACKUP_FAILED_PATHS[@]}"}; do
+    [[ "$seen" == "$source" ]] && already=true
+  done
+  if [[ "$already" != true ]]; then
+    BACKUP_FAILED_PATHS[${#BACKUP_FAILED_PATHS[@]}]="$source"
+  fi
+  BACKUP_FAILURE_COUNT=$((BACKUP_FAILURE_COUNT + 1))
+  error "Refusing to overwrite ${source}: could not create its backup at ${backup_destination} (${reason})."
 }
 
 backup_file() {
@@ -2777,9 +2817,14 @@ backup_file() {
   local base="$2"
   # agent-plan: classification only, never write a backup.
   [[ "$AGENT_DRY_RUN" == true ]] && return 0
-  if [[ -z "$BACKUP_DIR" || "$UPGRADE_TRANSACTION_BASE" != "$base" ]]; then init_backup_dir "$base"; fi
+  if [[ -z "$BACKUP_DIR" || "$UPGRADE_TRANSACTION_BASE" != "$base" ]]; then
+    if ! init_backup_dir "$base"; then
+      note_backup_failure "$src" "${BACKUP_DIR:-$base/.rig-backup}" "backup directory could not be created"
+      return 1
+    fi
+  fi
   local rel="${src#"$base"/}"
-  local dest="${BACKUP_DIR}/${rel}"
+  local dest="${BACKUP_DIR}/${rel}" err
   # A single run can route the same destination through more than one
   # direct-writer mutation (e.g. CLAUDE.md: [Project Name] substitution,
   # then _subst_base_branch(), then the external/stealth @.rig/ rewrite).
@@ -2790,10 +2835,22 @@ backup_file() {
   # run's own intermediate, already-mutated content instead (issue #482
   # review, filed as #491).
   [[ -e "$dest" ]] && return 0
-  mkdir -p "$(dirname "$dest")"
-  journal_append backup "$rel"
-  cp "$src" "$dest"
+  if ! err="$(mkdir -p "$(dirname "$dest")" 2>&1)"; then
+    note_backup_failure "$src" "$dest" "${err:-mkdir failed}"
+    return 1
+  fi
+  if ! err="$(cp "$src" "$dest" 2>&1)"; then
+    rm -f "$dest"
+    note_backup_failure "$src" "$dest" "${err:-cp failed}"
+    return 1
+  fi
+  if ! journal_append backup "$rel"; then
+    rm -f "$dest"
+    note_backup_failure "$src" "$dest" "could not record the backup in the upgrade journal"
+    return 1
+  fi
 }
+
 
 # ── UNCONDITIONAL BACKUP-BEFORE-WRITE (issue #470) ────────────────────────────
 # Every collision-path write that could overwrite an existing file MUST go
@@ -2827,7 +2884,10 @@ _upgrade_write() {
     fi
   fi
   if [[ ( -e "$dest" || -L "$dest" ) && -n "$base" ]]; then
-    backup_file "$dest" "$base"
+    if ! backup_file "$dest" "$base"; then
+      record_upgrade_result skipped-conflict "${_rep_rel:-${dest#"$base"/}}"
+      return 1
+    fi
     [[ -n "$_rep_rel" && -n "$BACKUP_DIR" && -f "$BACKUP_DIR/$_rep_rel" ]] &&
       _rep_backup="$BACKUP_DIR/$_rep_rel"
   fi
@@ -4343,7 +4403,7 @@ retire_rig_artifact() {
     _rm_hash="$(sha256_file "$old_path")"
     _rm_mode="$(manifest_artifact_mode "$old_path")"
   fi
-  backup_file "$old_path" "$base"
+  backup_file "$old_path" "$base" || return 1
   [[ -n "$_rm_hash" && -n "$BACKUP_DIR" && -f "$BACKUP_DIR/$old_rel" ]] &&
     _rm_backup="$BACKUP_DIR/$old_rel"
   if ! rm -f "$old_path"; then
@@ -4547,7 +4607,7 @@ retire_bytecode_path() {
   fi
   ensure_upgrade_transaction "$TARGET"
   snapshot_upgrade_metadata
-  backup_file "$path" "$TARGET"
+  backup_file "$path" "$TARGET" || return 1
   if ! rm -f "$path"; then
     error "Could not remove stale bytecode artifact: $rel"
     return 1
@@ -4820,7 +4880,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
     else
-      info "Skipped notification helper due to a conflicting destination."
+      info "Skipped notification helper (conflicting destination or failed backup)."
     fi
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
       _notif_channel=terminal_bell
@@ -4867,7 +4927,7 @@ except BaseException:
     raise
 PYEOF
     else
-      info "Skipped notification settings due to a conflicting destination."
+      info "Skipped notification settings (conflicting destination or failed backup)."
     fi
   fi
 
@@ -6754,6 +6814,10 @@ fi
 
 # ── DONE ──────────────────────────────────────────────────────────────────────
 UPGRADE_REVIEW_REQUIRED=0
+# Issue #855: a write whose backup failed was refused, so the run is not a
+# success even under a non-upgrade strategy. This also makes agent mode report
+# status="refused" and exit 3 instead of claiming success.
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then UPGRADE_REVIEW_REQUIRED=1; fi
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   [[ "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
@@ -7048,6 +7112,13 @@ fi
 
 bold "── Done ──"
 blank
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
+  echo "Writes refused because their backup could not be written:"
+  for _backup_failed_path in ${BACKUP_FAILED_PATHS[@]+"${BACKUP_FAILED_PATHS[@]}"}; do
+    echo "  - $_backup_failed_path"
+  done
+  blank
+fi
 if [[ "$COLLISION_STRATEGY" != upgrade ]]; then
   echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
   echo "Missing required prerequisites: none"
@@ -7138,4 +7209,8 @@ echo "Documentation: https://github.com/laudtetteh/the-rig"
 blank
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   echo "RIG_UPGRADE_REVIEW_REQUIRED=$UPGRADE_REVIEW_REQUIRED"
+fi
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
+  error "$BACKUP_FAILURE_COUNT write(s) were refused because a required backup could not be written; the protected files were left unchanged. Fix the backup location and rerun."
+  exit 1
 fi
