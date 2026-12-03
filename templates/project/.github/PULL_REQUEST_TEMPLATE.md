@@ -15,13 +15,12 @@
 - Runtime/config dependencies:
 
 ## Closes
-<!-- Required for issue-linked work. Write `Closes #123` below.
-     A `[#123]` in the title is a naming convention, not a closing trigger:
-     it cross-references the issue but does not close it. If this section is
-     left empty, the issue stays open after merge and has to be closed by hand.
-     If no issue exists, write `# no-issue`. For partial work that must not
-     close the issue, write `Refs #123` and note the remaining scope below. -->
-Closes #
+<!-- Required when an issue exists, using the configured tracker (`issue-tracking:` in CLAUDE.md):
+     github → `Closes #123`; any other tracker → its reference (e.g. `ENG-123`) and a close
+     through that tracker's own workflow, never a GitHub close keyword; `none` → omit this
+     section; no issue at all → `# no-issue`. A GitHub `[#123]` in the title cross-references
+     but never closes. For partial work, under github write `Refs #123` and note the remaining
+     scope below. -->
 
 ## Test plan
 <!-- How was this verified? What did you check? -->

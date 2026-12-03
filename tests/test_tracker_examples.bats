@@ -5,47 +5,119 @@
 #
 # #824 extends the guard to shipped rules files: a rules file that reads
 # issue-tracking may not present a GitHub-only reference format as universal.
+# #861 tightens the guard to per-sentence and per-fence context (a stray
+# "GitHub" elsewhere in the paragraph no longer exempts a real `[#12]`), and
+# covers the shipped PR template and ship fallbacks too.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   COMMANDS="$REPO_ROOT/templates/project/.claude/commands"
   PROCESS="$REPO_ROOT/templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
+  PROCESS_SHIP="$REPO_ROOT/templates/project/.rig/processes/SHIP_WORKFLOW.md"
   RULES="$REPO_ROOT/templates/project/.rig/rules"
+  PR_TEMPLATE="$REPO_ROOT/templates/project/.github/PULL_REQUEST_TEMPLATE.md"
   CHECKER="$BATS_TEST_TMPDIR/github-label-check.py"
-  # Fails any tracker-aware rules file whose GitHub-only reference sits in a
-  # block (paragraph or fenced example, split on blank lines) that never names
-  # GitHub. Shared by the shipped-tree test and the seeded-failure test below so
-  # the seeded case exercises the same logic that guards the real files.
+  # Fails any GitHub-only reference token whose own sentence (or, inside a
+  # fenced example, whose labelling sentence) never names GitHub. Shared by the
+  # shipped-tree test and the seeded-failure test below so the seeded case
+  # exercises the same logic that guards the real files.
   cat > "$CHECKER" <<'PY'
 import pathlib
 import re
 import sys
 
-root = pathlib.Path(sys.argv[1])
-if not root.is_dir():
-    raise SystemExit("not a directory: %s" % root)
-
-TOKENS = re.compile(r"\[#N\]|#N|Fixes #|Closes #")
+TOKENS = re.compile(
+    r"\[#(?:N|\d+)\]"                      # [#N] or a concrete [#12]
+    r"|#(?:N|\d+)\b"                       # #N or a concrete #12
+    r"|(?:Closes|Fixes|Resolves|Refs)\s+#(?:N|\d+)\b"
+)
 GITHUB = re.compile("github", re.I)
+LIST_ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s")
+ABBREV = re.compile(r"\b(?:e\.g|i\.e|etc|vs|cf|approx|no)\.$")
 
-checked = 0
-offenders = []
-for path in sorted(root.glob("*.md")):
-    text = path.read_text(encoding="utf-8")
-    if "issue-tracking" not in text:
-        continue
-    checked += 1
-    for block in re.split(r"\n\s*\n", text):
-        if not TOKENS.search(block) or GITHUB.search(block):
+
+def split_sentences(text):
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    merged = []
+    for part in parts:
+        if merged and ABBREV.search(merged[-1]):
+            merged[-1] = merged[-1] + " " + part
+        else:
+            merged.append(part)
+    return merged
+
+
+def units(text):
+    """Yield (context, chunk) pairs; context is what must name GitHub."""
+    out = []
+    buffer = []
+    last_paragraph = ""
+    in_fence = False
+    fence_label = ""
+
+    def close():
+        nonlocal buffer, last_paragraph
+        if buffer:
+            joined = " ".join(item.strip() for item in buffer)
+            last_paragraph = joined
+            for sentence in split_sentences(joined):
+                out.append((sentence, sentence))
+            buffer = []
+
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            close()
+            if in_fence:
+                in_fence = False
+                fence_label = ""
+            else:
+                in_fence = True
+                fence_label = last_paragraph
+                last_paragraph = ""
             continue
-        line = next(item for item in block.splitlines() if TOKENS.search(item))
-        offenders.append("%s: unlabelled GitHub-only reference: %s" % (path.name, line.strip()))
+        if in_fence:
+            out.append((fence_label, raw))
+            continue
+        if not stripped:
+            close()
+            continue
+        if stripped.startswith("#") or stripped.startswith("|") or LIST_ITEM.match(raw):
+            close()
+            out.append((stripped, stripped))
+            continue
+        buffer.append(raw)
+    close()
+    return out
 
-if checked == 0:
-    raise SystemExit("no rules file under %s reads issue-tracking" % root)
+
+def files_for(arg):
+    path = pathlib.Path(arg)
+    if path.is_dir():
+        return sorted(path.glob("*.md"))
+    if path.is_file():
+        return [path]
+    raise SystemExit("missing path: %s" % arg)
+
+
+paths = []
+for argument in sys.argv[1:]:
+    paths.extend(files_for(argument))
+if not paths:
+    raise SystemExit("no files to scan")
+
+offenders = []
+for path in paths:
+    for context, chunk in units(path.read_text(encoding="utf-8")):
+        if TOKENS.search(chunk) and not GITHUB.search(context):
+            offenders.append(
+                "%s: unlabelled GitHub-only reference: %s"
+                % (path.name, " ".join(chunk.split())[:160])
+            )
+
 if offenders:
     raise SystemExit("\n".join(offenders))
-print("ok: %d tracker-aware rules file(s)" % checked)
+print("ok: %d tracker-aware file(s)" % len(paths))
 PY
 }
 
@@ -125,7 +197,7 @@ PY
   [ "$status" -eq 0 ]
   [ "$output" = github ]
   grep -Fq 'bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"' "$COMMANDS/rig-status.md"
-  local process="$REPO_ROOT/templates/project/.rig/processes/SHIP_WORKFLOW.md"
+  local process="$PROCESS_SHIP"
   grep -Fq 'validate-ref CLAUDE.md "REF"' "$process"
   grep -Fq 'read the task' "$process"
   grep -Fq 'create a GitHub issue for this mode' "$process"
@@ -133,8 +205,8 @@ PY
   grep -Fq 'including the later housekeeping commit' "$process"
 }
 
-@test "shipped rules files label every GitHub-only reference they carry (#824)" {
-  run python3 "$CHECKER" "$RULES"
+@test "shipped rules, PR template, and ship fallbacks label every GitHub-only reference (#824, #861)" {
+  run python3 "$CHECKER" "$RULES" "$PR_TEMPLATE" "$COMMANDS/rig-ship.md" "$PROCESS_SHIP"
   [ "$status" -eq 0 ]
   case "$output" in
     *"ok:"*) ;;
@@ -142,7 +214,7 @@ PY
   esac
 }
 
-@test "the rules check rejects a seeded tracker-neutral [#N] and accepts a labelled one (#824)" {
+@test "the tracker check rejects an unlabelled [#N] even when GitHub appears elsewhere in the block (#861)" {
   local seeded="$BATS_TEST_TMPDIR/seeded-rules"
   mkdir -p "$seeded"
   cat > "$seeded/tracker-neutral.md" <<'MD'
@@ -150,10 +222,8 @@ PY
 
 This file reads `issue-tracking:` from `CLAUDE.md`.
 
-**Issue reference:** `[#N]` at the end of the subject line. Required when an
-issue exists.
-
-Always include `Closes #N` in the PR body.
+GitHub is the default tracker and `Closes #123` works there. Issue reference:
+`[#N]` at the end of the subject line, required when an issue exists.
 MD
   run python3 "$CHECKER" "$seeded"
   [ "$status" -ne 0 ]
@@ -180,19 +250,47 @@ MD
   [ "$status" -eq 0 ]
 }
 
+@test "the tracker check matches concrete refs in fences, not just placeholders (#861)" {
+  local seeded="$BATS_TEST_TMPDIR/concrete-refs"
+  mkdir -p "$seeded"
+  cat > "$seeded/pr-body.md" <<'MD'
+# Pull requests
+
+For a multi-issue PR, render the closing section as one line per issue:
+
+```markdown
+Closes #12
+Closes #13
+```
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"Closes #12"*) ;;
+    *) return 1 ;;
+  esac
+
+  cat > "$seeded/pr-body.md" <<'MD'
+# Pull requests
+
+For a multi-issue PR under `issue-tracking: github`, render the closing
+section as one line per issue:
+
+```markdown
+Closes #12
+Closes #13
+```
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -eq 0 ]
+}
+
 @test "git conventions rules name the configured tracker and gate GitHub-only operations (#824)" {
   local file="$RULES/git-conventions.md"
   grep -Fq 'bin/rig-tracker-config.py show CLAUDE.md' "$file"
   grep -Fq 'issue-tracking: none' "$file"
   grep -Fq '| `linear` | `ENG-184` |' "$file"
-  # The GitHub-only close keywords may appear only in a block that names GitHub.
-  python3 - "$file" <<'PY'
-import re
-import sys
-
-text = open(sys.argv[1], encoding="utf-8").read()
-for block in re.split(r"\n\s*\n", text):
-    if re.search(r"\[#N\]|Closes #N|Fixes #N", block) and "github" not in block.lower():
-        raise SystemExit("GitHub-only keyword presented without a GitHub label:\n%s" % block)
-PY
+  # An unset pattern must accept any nonempty bracketed reference, matching
+  # bin/rig-tracker-config.py's reference_valid.
+  grep -Fq 'otherwise accepts any nonempty bracketed reference' "$file"
 }

@@ -46,7 +46,8 @@ From the project root, run
 **Before writing any code, obtain the GitHub issue number.** If no issue exists
 and the agent is configured to draft one, use the approval gate below.
 
-The commit message must reference the issue number: `feat(scope): description [#N]`.
+The commit message must reference the issue number: `feat(scope): description [REF]`
+(under GitHub, `REF` is `#N`).
 If you create the issue after the commit, you cannot reference it honestly — the
 number belongs in the commit, not as a retroactive edit.
 
@@ -422,7 +423,8 @@ project template exists.** Fill in every section — do not leave placeholders, 
 sections, or collapse multiple sections into one. If a section doesn't apply, write
 "N/A" or delete it.
 
-If no template exists, use this fallback:
+If no template exists, use this fallback. The `## Closes` section follows the
+configured tracker; it is not always GitHub:
 
 ```
 ## Summary
@@ -431,15 +433,22 @@ If no template exists, use this fallback:
 -
 
 ## Closes
-Closes #N
+[tracker closing reference]
 
 ## Test plan
 
 ## Notes
 ```
 
-For multi-issue PRs, the `## Closes` section must list each issue on its own
-line with a closing keyword:
+Fill that section by tracker:
+
+- `github`: `Closes #N`, one line per intended issue.
+- Any other tracker: the configured reference (e.g. `ENG-123`) and close the
+  ticket through that tracker's own workflow — never a GitHub close keyword.
+- `none`: delete the `## Closes` section.
+
+For multi-issue PRs under `issue-tracking: github`, the `## Closes` section must
+list each issue on its own line with a closing keyword:
 
 ```markdown
 Closes #N
@@ -591,6 +600,6 @@ touched multiple systems (e.g. both install.sh and command files).
 - [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run the `rig-wrap` command to lock in the batch's state before starting the next group
 
 **Log the result:** a brief line in `$RIG_DIR/memory/PROGRESS.md` is sufficient —
-e.g. "Post-batch audit passed — batch: PRs #117, #122, #124, #126"
+e.g. "Post-batch audit passed — batch: GitHub PRs #117, #122, #124, #126"
 
 If anything fails the checklist, fix it before starting the next task group.
