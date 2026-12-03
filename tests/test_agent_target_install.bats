@@ -12,6 +12,64 @@ setup() {
 
 teardown() { rm -rf "$TEST_ROOT"; }
 
+@test "switching global agents warns about the previous provider's orphaned layer" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy merge
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_HOME/.agents/.rig-global-manifest" ]
+
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent claude --strategy merge
+  [ "$status" -eq 0 ]
+  # Switching preserves the previous provider's files (documented policy), so
+  # it must say they are now orphaned rather than silently freezing them.
+  [ -f "$TEST_HOME/.agents/.rig-global-manifest" ]
+  [[ "$output" == *"'codex'"* ]] || return 1
+  [[ "$output" == *"remains installed"* ]] || return 1
+  [[ "$output" == *"$TEST_HOME/.agents"* ]] || return 1
+  [[ "$output" == *"--global-agent both"* ]] || return 1
+  [[ "$output" == *"remove the orphaned files"* ]] || return 1
+}
+
+@test "re-selecting the previous global agent updates it instead of freezing it" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy merge
+  [ "$status" -eq 0 ]
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent claude --strategy merge
+  [ "$status" -eq 0 ]
+  rm -f "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md"
+
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md" ]
+  # The re-selected provider is managed again: Codex is never the orphan here
+  # (the untouched Claude layer legitimately is, and stays warned about).
+  [[ "$output" != *"'codex' remains installed"* ]] || return 1
+}
+
+@test "a no-selector global upgrade keeps targeting the recorded agent without warning" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy merge
+  [ "$status" -eq 0 ]
+
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_HOME/.agents/.rig-global-manifest" ]
+  [ ! -e "$TEST_HOME/.claude/.rig-global-manifest" ]
+  [[ "$output" != *"remains installed"* ]] || return 1
+}
+
+@test "doctor reports the orphaned global layer after a provider switch" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy merge
+  [ "$status" -eq 0 ]
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent claude --strategy merge
+  [ "$status" -eq 0 ]
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent claude --target "$TEST_PROJECT" --strategy merge --tracking repo
+  [ "$status" -eq 0 ]
+
+  run env HOME="$TEST_HOME" bash -c 'cd "$1" && bin/rig doctor --json' _ "$TEST_PROJECT"
+  # Other checks in a minimal fixture HOME may fail for unrelated reasons; the
+  # assertion here is the orphaned-layer entry itself.
+  printf '%s' "$output" | jq -e '.checks[] | select(.name == "global_layer_selection")
+    | .state == "advisory" and (.detail | contains("codex")) and (.detail | contains(".agents"))' >/dev/null
+}
+
 @test "legacy no-selector project install remains Claude" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]

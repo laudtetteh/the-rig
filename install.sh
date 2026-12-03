@@ -2135,6 +2135,34 @@ if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true && -f "$GLOBAL_TA
 fi
 [[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=${GLOBAL_AGENT} project=${PROJECT_AGENT}"
 
+# ── GLOBAL AGENT SWITCH (#833) ────────────────────────────────────────────────
+# The global selection is single-valued. Switching preserves the previous
+# provider's files instead of deleting them: removing a user's installed global
+# skills because a flag changed would be destructive and irreversible. The
+# price is silent staleness -- the preserved manifest, skills and helper stop
+# being updated by every later run. Surface that, with both remedies, whenever
+# the other provider's manifest is still on disk and that provider is not in
+# this run's selection. Documented in docs/how-it-works.md ("Switching global
+# agents").
+warn_orphaned_global_layers() {
+  local provider root manifest
+  [[ "$JSON_OUTPUT" != true ]] || return 0
+  [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]] || return 0
+  for provider in claude codex; do
+    has_agent "$GLOBAL_AGENT" "$provider" && continue
+    case "$provider" in
+      claude) root="$CLAUDE_CONFIG_ROOT" ;;
+      codex) root="$CODEX_GLOBAL_ROOT" ;;
+      *) continue ;;
+    esac
+    manifest="$root/.rig-global-manifest"
+    [[ -f "$manifest" ]] || continue
+    warn "Global layer for '$provider' remains installed at $root, but this run's global selection is '$GLOBAL_AGENT'."
+    warn "Those files will not be updated. Re-select it with --global-agent both (or --global-agent $provider), or remove the orphaned files at $root yourself."
+  done
+}
+warn_orphaned_global_layers
+
 {
   _preflight_target="${_FLAG_TARGET:-$(pwd)}"
   _repo_state="$_preflight_target/.rig/install-targets.json"

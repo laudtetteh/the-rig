@@ -104,6 +104,18 @@ the global Codex skills, notification helper, and manifest; with either set the
 installer does not write the legacy path. See
 [agent-install.md](agent-install.md#provider-configuration-roots).
 
+### Switching global agents
+
+The global agent selection is single-valued: `--global-agent claude`, `codex`,
+`both`, or `none`. Switching to a different selection **preserves** the previous
+provider's global files and manifest; it does not deactivate, move, or remove
+them. They simply stop being updated, so re-selecting that provider (or
+`both`) resumes managing the same files, and `bin/rig doctor` reports the
+preserved layer as an advisory `global_layer_selection` check. The installer
+also warns at switch time and names both remedies: re-select the provider, or
+remove its root (`~/.claude` or `CLAUDE_CONFIG_DIR`; `~/.agents` or
+`CODEX_HOME`) yourself.
+
 For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
 workflow commands, and four project-scoped adapters install for the pinned
