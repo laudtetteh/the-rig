@@ -299,8 +299,8 @@ touch "$RIG_DIR/memory/.rig-contribute-enabled"
 ## How to run locally
 
 ```bash
-# Full stack
-docker compose up
+# Full stack (optional — e.g. `docker compose up` only if the project ships a compose file)
+[command]
 
 # Backend only
 [command]

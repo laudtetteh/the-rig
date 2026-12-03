@@ -384,7 +384,7 @@ PUSH_TARGET=$(grep "^rig-gaps-push-target:" "$REPO/CLAUDE.md" | awk '{print $(2)
 
 If the field is absent or empty, fail gracefully:
 > "No `rig-gaps-push-target:` set in `CLAUDE.md`. Add a line like:
-> `rig-gaps-push-target: /Users/you/.rig/projects/the-rig/memory/RIG_GAPS.md`
+> `rig-gaps-push-target: /Users/you/.rig/projects/<project>/memory/RIG_GAPS.md`
 > Then retry."
 Stop.
 
