@@ -4761,7 +4761,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
   # outside HOME needs its parent as the base.
   CLAUDE_GUARD_BASE="$HOME"
   case "$CLAUDE_DIR" in
-    "$HOME"/*) ;;
+    "$HOME"|"$HOME"/*) ;;
     *) CLAUDE_GUARD_BASE="$CLAUDE_ROOT_PARENT" ;;
   esac
   SKILLS_DIR="$CLAUDE_DIR/skills"

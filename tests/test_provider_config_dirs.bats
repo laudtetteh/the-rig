@@ -96,6 +96,21 @@ assert commands[0] == "bash " + root + "/bin/rig-notify notification", commands
 PY
 }
 
+@test "a global root at HOME exactly keeps backups under HOME" {
+  mkdir -p "$TEST_HOME/bin"
+  printf 'hand-written notify marker\n' > "$TEST_HOME/bin/rig-notify"
+
+  run_global claude merge CLAUDE_CONFIG_DIR="$TEST_HOME" --notifications
+  [ "$status" -eq 0 ]
+
+  if grep -q 'hand-written notify marker' "$TEST_HOME/bin/rig-notify"; then
+    return 1
+  fi
+  grep -rl 'hand-written notify marker' "$TEST_HOME/.rig-backup" >/dev/null
+  # The guard base must not fall back to dirname($HOME) for the exact match.
+  [ ! -e "$TEST_ROOT/.rig-backup" ]
+}
+
 @test "relocated Claude upgrade reads the legacy manifest as its baseline" {
   run_global claude merge
   [ "$status" -eq 0 ]
