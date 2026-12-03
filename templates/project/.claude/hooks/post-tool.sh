@@ -13,11 +13,15 @@ if [[ -z "$TOOL" ]]; then
   TOOL=$(printf '%s' "$RESULT" | python3 -c '
 import json, sys
 try:
-    event = json.load(sys.stdin)
+    # Bytes in, UTF-8 decoded explicitly: text stdin used the process locale,
+    # so under LC_ALL=C with PYTHONUTF8=0 a non-ASCII payload decoded to
+    # surrogates or raised (#851).
+    event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     if event.get("hook_event_name") != "PostToolUse": raise ValueError()
     name = event.get("tool_name")
     if not isinstance(name, str) or not name: raise ValueError()
-    print(name)
+    # Bytes out: print() would encode the name with the caller locale.
+    sys.stdout.buffer.write((name + "\n").encode("utf-8"))
 except (ValueError, TypeError, AttributeError):
     raise SystemExit(1)
 ') || exit 0
@@ -37,11 +41,15 @@ if [[ "$TOOL" == "Bash" ]]; then
   FALLBACK_ID=$(printf '%s' "$RESULT" | python3 -c '
 import hashlib, json, sys
 try:
-    data = json.load(sys.stdin)
+    # Same explicit UTF-8 decode as the tool-name pass above (#851).
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     value = data.get("tool_use_id")
-    print(hashlib.sha256(value.encode()).hexdigest()[:16] if isinstance(value, str) and value else "legacy")
+    # A non-ASCII id hashes over its UTF-8 bytes instead of raising, so the
+    # pending marker keeps its identity under any locale (#851).
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16] if isinstance(value, str) and value else "legacy"
+    sys.stdout.buffer.write((digest + "\n").encode("utf-8"))
 except (ValueError, TypeError, AttributeError):
-    print("legacy")
+    sys.stdout.buffer.write(b"legacy\n")
 ') || exit 0
   FALLBACK_PENDING="$RIG_DIR/memory/.rig-commit-fallback-pending-$FALLBACK_ID"
   if [[ -f "$FALLBACK_PENDING" && "$(sed -n '1p' "$FALLBACK_PENDING")" == "$FALLBACK_ID" ]]; then
