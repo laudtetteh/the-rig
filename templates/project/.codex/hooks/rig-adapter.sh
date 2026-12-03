@@ -31,21 +31,55 @@ EXPECTED_ADAPTER=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]
 ACTUAL_ADAPTER=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")
 [[ "$ACTUAL_ADAPTER" == "$EXPECTED_ADAPTER" ]] || fail_closed "Codex adapter path does not match this project."
 
-EVENT=$(printf '%s' "$INPUT" | python3 -c '
-import json, os, sys
-try:
-    data = json.load(sys.stdin)
-    event = data.get("hook_event_name", data.get("hookEventName", ""))
-    print(event if isinstance(event, str) else "")
-except Exception:
-    pass
+# Classify the payload once. A strict UTF-8 decode decides whether it can be
+# normalised; a replacement decode only recovers the event name, so an
+# undecodable informational event can still reach its canonical hook. Bytes
+# that cannot be decoded must never be re-serialised into an allow (#862).
+EVENT_INFO=$(printf '%s' "$INPUT" | python3 -c '
+import json, sys
+
+raw = sys.stdin.buffer.read()
+
+def load(mode):
+    try:
+        value = json.loads(raw.decode("utf-8", mode))
+    except (ValueError, UnicodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+data = load("strict")
+valid = data is not None
+if data is None:
+    data = load("replace")
+event = ""
+if data is not None:
+    value = data.get("hook_event_name", data.get("hookEventName", ""))
+    if isinstance(value, str):
+        event = value
+sys.stdout.buffer.write((("valid" if valid else "invalid") + "\t" + event + "\n").encode("utf-8"))
 ')
+EVENT_VALID=${EVENT_INFO%%$'\t'*}
+EVENT=${EVENT_INFO#*$'\t'}
 [[ -n "$EVENT" ]] || fail_closed "hook payload is invalid or has no event name."
+
+SKIP_NORMALIZE=false
+if [[ "$EVENT_VALID" != valid ]]; then
+  case "$EVENT" in
+    # Decision events never decide from bytes that could not be decoded.
+    # PermissionRequest emits no decision, matching permission-request.sh;
+    # PreToolUse fails closed, matching pre-tool.sh.
+    PermissionRequest) exit 0 ;;
+    PreToolUse) fail_closed "PreToolUse payload is not valid UTF-8 JSON." ;;
+    # Informational events keep flowing so their context still reaches the
+    # model. The raw payload is passed through, never re-serialised.
+    *) SKIP_NORMALIZE=true ;;
+  esac
+fi
 
 normalize_payload() {
   printf '%s' "$INPUT" | python3 -c '
 import json, os, sys
-d = json.load(sys.stdin)
+d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 aliases = {
     "hookEventName": "hook_event_name", "toolName": "tool_name",
     "toolInput": "tool_input", "toolResponse": "tool_response",
@@ -77,18 +111,18 @@ translate_output() {
   printf '%s' "$output" | python3 -c '
 import json, sys
 event = sys.argv[1]
-raw = sys.stdin.read()
+raw = sys.stdin.buffer.read().decode("utf-8")
 try:
     data = json.loads(raw)
-except Exception:
-    print(raw, end="")
+except ValueError:
+    sys.stdout.buffer.write(raw.encode("utf-8"))
     raise SystemExit
 if event == "UserPromptSubmit" and isinstance(data.get("additionalContext"), str):
     context = data.pop("additionalContext")
     data["hookSpecificOutput"] = {
         "hookEventName": "UserPromptSubmit", "additionalContext": context
     }
-print(json.dumps(data))
+sys.stdout.buffer.write((json.dumps(data) + "\n").encode("utf-8"))
 ' "$event"
 }
 
@@ -159,7 +193,7 @@ validate_apply_patch() {
   local paths path protected found=0
   paths=$(printf '%s' "$INPUT" | python3 -c '
 import json, os, re, sys
-d = json.load(sys.stdin)
+d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 tool = d.get("tool_input", d.get("toolInput", {}))
 command = tool.get("command", "") if isinstance(tool, dict) else ""
 cwd = d.get("cwd", os.getcwd())
@@ -186,8 +220,23 @@ for value in re.findall(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$"
   PATCH_TARGETS="$paths"
 }
 
-PAYLOAD=$(normalize_payload) || fail_closed "hook payload could not be normalized."
-TOOL=$(printf '%s' "$PAYLOAD" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_name", ""))')
+if [[ "$SKIP_NORMALIZE" == true ]]; then
+  # Undecodable informational payload: pass the raw bytes through rather than
+  # re-serialising a lossy decode. The canonical hook decides what context, if
+  # any, it can still emit.
+  PAYLOAD="$INPUT"
+else
+  PAYLOAD=$(normalize_payload) || fail_closed "hook payload could not be normalized."
+fi
+TOOL=$(printf '%s' "$PAYLOAD" | python3 -c '
+import json, sys
+try:
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    name = data.get("tool_name", "")
+    print(name if isinstance(name, str) else "")
+except (ValueError, UnicodeError):
+    pass
+')
 HOOK_PAYLOAD="$PAYLOAD"
 
 # Preserve the event cwd for the canonical PreToolUse guard. In linked
@@ -196,7 +245,7 @@ HOOK_PAYLOAD="$PAYLOAD"
 if [[ "$EVENT" == "PreToolUse" ]]; then
   HOOK_PAYLOAD=$(printf '%s' "$PAYLOAD" | python3 -c '
 import json, sys
-data = json.load(sys.stdin)
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 tool_input = data.get("tool_input", {})
 if not isinstance(tool_input, dict):
     raise SystemExit(1)
@@ -254,7 +303,7 @@ if [[ "${PATCH_EVENT:-false}" == true ]]; then
   while IFS= read -r path; do
     target_payload=$(python3 -c '
 import json, sys
-data = json.load(sys.stdin)
+data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 tool_input = data.get("tool_input", {})
 target = {"file_path": sys.argv[1]}
 if isinstance(data.get("cwd"), str):

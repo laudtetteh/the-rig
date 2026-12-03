@@ -23,15 +23,20 @@ setup() {
   REPO="$BATS_TEST_TMPDIR/project"
   RIG_DIR="$REPO/.rig"
   HOOKS="$REPO/.claude/hooks"
-  mkdir -p "$HOOKS" "$REPO/bin" "$RIG_DIR/memory/sessions" "$RIG_DIR/rules"
+  CODEX_HOOKS="$REPO/.codex/hooks"
+  mkdir -p "$HOOKS" "$CODEX_HOOKS" "$REPO/bin" "$RIG_DIR/memory/sessions" "$RIG_DIR/rules"
   # Every shipped hook, so the locale scans below enumerate the real set
-  # instead of a hand-maintained list (#853).
+  # instead of a hand-maintained list (#853). The Codex adapter takes the same
+  # payload path, so it is enumerated with the canonical hooks (#862).
   cp "$BATS_TEST_DIRNAME/../templates/project/.claude/hooks/"*.sh "$HOOKS/"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.codex/hooks/rig-adapter.sh" "$CODEX_HOOKS/"
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$REPO/bin/rig-path.py"
   cp "$BATS_TEST_DIRNAME/../templates/project/.rig/rules/protected-paths.txt" \
     "$RIG_DIR/rules/protected-paths.txt"
   cp "$BATS_TEST_DIRNAME/../templates/project/.rig/contextual-tips.sh" \
     "$RIG_DIR/contextual-tips.sh"
+
+  printf 'abc123  .rig/rules/protected-paths.txt\n' > "$RIG_DIR/memory/.rig-manifest"
 
   git -C "$REPO" init -q
   git -C "$REPO" config user.email test@example.com
@@ -79,6 +84,33 @@ run_hook_bytes() {
   else
     run env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 \
       bash -c 'cd "$1" && bash ".claude/hooks/$2" < "$3"' _ "$REPO" "$hook" "$file"
+  fi
+}
+
+# Run the Codex adapter with a payload on stdin. It reaches the same canonical
+# hooks but re-serialises the event first, which is where #862 lived.
+run_adapter() {
+  local mode="$1" payload="$2"
+  if [ "$mode" = utf8 ]; then
+    run env LC_ALL=C PYTHONUTF8=1 PYTHONCOERCECLOCALE=0 \
+      bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' \
+      _ "$REPO" "$payload"
+  else
+    run env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 \
+      bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' \
+      _ "$REPO" "$payload"
+  fi
+}
+
+# Run the adapter with a byte-exact file on stdin, for invalid UTF-8.
+run_adapter_bytes() {
+  local mode="$1" file="$2"
+  if [ "$mode" = utf8 ]; then
+    run env LC_ALL=C PYTHONUTF8=1 PYTHONCOERCECLOCALE=0 \
+      bash -c 'cd "$1" && bash .codex/hooks/rig-adapter.sh < "$2"' _ "$REPO" "$file"
+  else
+    run env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 \
+      bash -c 'cd "$1" && bash .codex/hooks/rig-adapter.sh < "$2"' _ "$REPO" "$file"
   fi
 }
 
@@ -244,6 +276,93 @@ SNAPSHOT
   done
 }
 
+@test "codex adapter: an undecodable PermissionRequest emits no decision" {
+  local mode
+  # \xff writes the raw byte 0xFF: not valid UTF-8 anywhere.
+  printf '{"hook_event_name":"PermissionRequest","tool_name":"Read","tool_input":{"file_path":"\xff"}}' \
+    > "$BATS_TEST_TMPDIR/undecodable-perm.bin"
+  for mode in utf8 no_utf8; do
+    run_adapter_bytes "$mode" "$BATS_TEST_TMPDIR/undecodable-perm.bin"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ] || {
+      echo "adapter decided on undecodable PermissionRequest in $mode" >&2
+      return 1
+    }
+  done
+}
+
+@test "codex adapter: an undecodable PreToolUse fails closed" {
+  local mode
+  printf '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"\xff"},"cwd":"/tmp"}' \
+    > "$BATS_TEST_TMPDIR/undecodable-tool.bin"
+  for mode in utf8 no_utf8; do
+    run_adapter_bytes "$mode" "$BATS_TEST_TMPDIR/undecodable-tool.bin"
+    [ "$status" -eq 2 ]
+    case "$output" in
+      *"not valid UTF-8 JSON"*) ;;
+      *) echo "adapter did not fail closed in $mode: $output" >&2; return 1 ;;
+    esac
+  done
+}
+
+@test "codex adapter: a valid non-ASCII decision behaves the same in both locales" {
+  local mode
+  for mode in utf8 no_utf8; do
+    run_adapter "$mode" \
+      "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"/tmp/café.txt\"}}"
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" > "$BATS_TEST_TMPDIR/$mode.json"
+    json_string_at "$BATS_TEST_TMPDIR/$mode.json" hookSpecificOutput.decision.behavior \
+      > "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    grep -Fxq allow "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    if grep -Fq '\ud' "$BATS_TEST_TMPDIR/$mode.json"; then
+      echo "surrogate escape in $mode adapter output" >&2
+      return 1
+    fi
+
+    run_adapter "$mode" \
+      "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$REPO/café-notes.txt\",\"content\":\"x\"},\"cwd\":\"$REPO\"}"
+    [ "$status" -eq 0 ]
+    printf 'pretool=%s\n' "$status" >> "$BATS_TEST_TMPDIR/$mode.txt"
+  done
+  cmp "$BATS_TEST_TMPDIR/utf8.txt" "$BATS_TEST_TMPDIR/no_utf8.txt" || return 1
+  cmp "$BATS_TEST_TMPDIR/utf8.json" "$BATS_TEST_TMPDIR/no_utf8.json" || return 1
+}
+
+@test "codex adapter: a non-decision event still emits context in both locales" {
+  local mode
+  touch "$RIG_DIR/memory/.wrap-needed"
+  for mode in utf8 no_utf8; do
+    run_adapter "$mode" '{"hook_event_name":"UserPromptSubmit","prompt":"café"}'
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" > "$BATS_TEST_TMPDIR/$mode.json"
+    json_string_at "$BATS_TEST_TMPDIR/$mode.json" \
+      hookSpecificOutput.additionalContext > "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    grep -Fq 'The last session ended without running' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    if grep -Fq '\ud' "$BATS_TEST_TMPDIR/$mode.json"; then
+      echo "surrogate escape in $mode adapter output" >&2
+      return 1
+    fi
+  done
+  cmp "$BATS_TEST_TMPDIR/utf8.txt" "$BATS_TEST_TMPDIR/no_utf8.txt" || return 1
+}
+
+@test "codex adapter: an undecodable informational payload still emits context" {
+  local mode
+  touch "$RIG_DIR/memory/.wrap-needed"
+  printf '{"hook_event_name":"UserPromptSubmit","prompt":"\xff"}' \
+    > "$BATS_TEST_TMPDIR/undecodable-prompt.bin"
+  for mode in utf8 no_utf8; do
+    run_adapter_bytes "$mode" "$BATS_TEST_TMPDIR/undecodable-prompt.bin"
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" > "$BATS_TEST_TMPDIR/$mode.json"
+    json_string_at "$BATS_TEST_TMPDIR/$mode.json" \
+      hookSpecificOutput.additionalContext > "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    grep -Fq 'The last session ended without running' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+  done
+  cmp "$BATS_TEST_TMPDIR/utf8.txt" "$BATS_TEST_TMPDIR/no_utf8.txt" || return 1
+}
+
 @test "prompt-submit: a non-ASCII reminder payload is emitted intact" {
   local mode
   touch "$RIG_DIR/memory/.wrap-needed"
@@ -311,11 +430,14 @@ SNAPSHOT
   cmp "$BATS_TEST_TMPDIR/utf8.refusal" "$BATS_TEST_TMPDIR/no_utf8.refusal" || return 1
 }
 
-@test "no hook with an inline python body reads stdin with the process locale" {
+# Enumerate every shipped hook in both provider directories instead of a
+# hand-maintained list, so a hook added later cannot escape the check (#853).
+# The Codex adapter re-serialises the payload, so a locale-decoded read there
+# defeats the strict decode in the canonical decision hooks (#862).
+scan_hook_locales() {
   local hook seen=0
-  # Enumerate every shipped hook instead of a hand-maintained list, so a hook
-  # added later cannot escape the check (#853).
-  for hook in "$HOOKS"/*.sh; do
+  for hook in "$HOOKS"/*.sh "$CODEX_HOOKS"/*.sh; do
+    [ -f "$hook" ] || continue
     grep -Fq 'python3 -c' "$hook" || continue
     seen=$((seen + 1))
     if grep -Fq 'sys.stdin.read()' "$hook"; then
@@ -331,17 +453,35 @@ SNAPSHOT
       return 1
     }
   done
-  [ "$seen" -ge 9 ] || {
+  [ "$seen" -ge 10 ] || {
     echo "expected the full hook set, scanned only $seen" >&2
     return 1
   }
+}
+
+@test "no hook with an inline python body reads stdin with the process locale" {
+  run scan_hook_locales
+  [ "$status" -eq 0 ]
+}
+
+@test "the locale enumeration catches a seeded adapter regression" {
+  cat >> "$CODEX_HOOKS/rig-adapter.sh" <<'SH'
+SEEDED=$(python3 -c 'import json,sys; json.load(sys.stdin)')
+SH
+  run scan_hook_locales
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"json.load(sys.stdin)"*) ;;
+    *) echo "seeded adapter regression was not reported: $output" >&2; return 1 ;;
+  esac
 }
 
 @test "every inline python3 -c source is pure ASCII" {
   # Python decodes -c source with the filesystem encoding. On Linux that is
   # ASCII under LC_ALL=C with PYTHONUTF8=0, so one non-ASCII byte (even in a
   # comment) stops the interpreter and the hook silently emits nothing (#853).
-  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/hooks" <<'PY'
+  python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/hooks" \
+    "$BATS_TEST_DIRNAME/../templates/project/.codex/hooks" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -386,32 +526,33 @@ def read_argument(text, index):
     return "".join(parts), index
 
 failures = []
-for hook in sorted(Path(sys.argv[1]).glob("*.sh")):
-    text = hook.read_text(encoding="utf-8")
-    index = 0
-    found = 0
-    while True:
-        match = INLINE.search(text, index)
-        if match is None:
-            break
-        index = match.end()
-        try:
-            source, index = read_argument(text, index)
-        except ValueError as error:
-            failures.append(f"{hook.name}: {error}")
-            continue
-        found += 1
-        # A mis-parse would not compile; this keeps the scan honest.
-        try:
-            compile(source, f"<{hook.name} -c>", "exec")
-        except SyntaxError as error:
-            failures.append(f"{hook.name}: extracted -c source does not compile: {error}")
-            continue
-        if not source.isascii():
-            bad = sorted({char for char in source if not char.isascii()})
-            failures.append(f"{hook.name}: non-ASCII {bad!r} in inline -c source")
-    if "python3 -c" in text and not found:
-        failures.append(f"{hook.name}: no inline -c source was extracted")
+for root in sys.argv[1:]:
+    for hook in sorted(Path(root).glob("*.sh")):
+        text = hook.read_text(encoding="utf-8")
+        index = 0
+        found = 0
+        while True:
+            match = INLINE.search(text, index)
+            if match is None:
+                break
+            index = match.end()
+            try:
+                source, index = read_argument(text, index)
+            except ValueError as error:
+                failures.append(f"{hook.name}: {error}")
+                continue
+            found += 1
+            # A mis-parse would not compile; this keeps the scan honest.
+            try:
+                compile(source, f"<{hook.name} -c>", "exec")
+            except SyntaxError as error:
+                failures.append(f"{hook.name}: extracted -c source does not compile: {error}")
+                continue
+            if not source.isascii():
+                bad = sorted({char for char in source if not char.isascii()})
+                failures.append(f"{hook.name}: non-ASCII {bad!r} in inline -c source")
+        if "python3 -c" in text and not found:
+            failures.append(f"{hook.name}: no inline -c source was extracted")
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
