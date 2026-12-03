@@ -48,8 +48,10 @@ target = Path(sys.argv[1])
 roots = [target / name for name in sys.argv[2:]]
 reference = re.compile(r"\.claude/(?:commands|skills)(?:/[^\s`'\")]*)?(?![A-Za-z0-9_.-])")
 inventory_call = re.compile(r"re\.(?:compile|fullmatch|match|search|sub)\([^)]*$")
-claude_target_start = "rig:claude-target-only:start"
-claude_target_end = "rig:claude-target-only:end"
+marker_start = "<!-- rig:claude-target-only:start -->"
+marker_end = "<!-- rig:claude-target-only:end -->"
+marker_token = "rig:claude-target-only:"
+fence = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
 def allowed(line, start):
@@ -62,21 +64,63 @@ def allowed(line, start):
     return bool(inventory_call.search(before))
 
 
+def marked_lines(lines, label):
+    """Return protected line numbers, failing closed on any malformed marker.
+
+    Written independently of every transform parser so a shared bug cannot
+    excuse a bad artifact. Fenced examples are text, not structure.
+    """
+    protected, problems = set(), []
+    open_fence, depth = None, 0
+    for number, line in enumerate(lines, 1):
+        fence_match = fence.match(line)
+        if open_fence is not None:
+            if depth:
+                protected.add(number)
+            if (fence_match is not None
+                    and fence_match.group(1)[0] == open_fence[0]
+                    and len(fence_match.group(1)) >= len(open_fence)):
+                open_fence = None
+            continue
+        if fence_match is not None:
+            if depth:
+                protected.add(number)
+            open_fence = fence_match.group(1)
+            continue
+        stripped = line.strip()
+        if marker_token not in line:
+            if depth:
+                protected.add(number)
+            continue
+        protected.add(number)
+        if stripped == marker_start:
+            if depth:
+                problems.append(f"{label}:{number}: nested marker start")
+            depth += 1
+        elif stripped == marker_end:
+            if not depth:
+                problems.append(f"{label}:{number}: marker end without a start")
+            else:
+                depth -= 1
+        else:
+            problems.append(f"{label}:{number}: marker is not on its own line")
+    if depth:
+        problems.append(f"{label}: marker start is never closed")
+    return protected, problems
+
+
 failures = []
 for root in roots:
     for path in sorted(root.rglob("*.md")):
-        claude_target = False
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if claude_target_start in line:
-                claude_target = True
+        label = str(path.relative_to(target))
+        lines = path.read_text(encoding="utf-8").splitlines()
+        protected, problems = marked_lines(lines, label)
+        failures.extend(problems)
+        for number, line in enumerate(lines, 1):
             for match in reference.finditer(line):
-                if claude_target or allowed(line, match.start()):
+                if number in protected or allowed(line, match.start()):
                     continue
-                failures.append(
-                    "%s:%d: %s" % (path.relative_to(target), number, match.group(0))
-                )
-            if claude_target_end in line:
-                claude_target = False
+                failures.append(f"{label}:{number}: {match.group(0)}")
 if failures:
     print("\n".join(failures))
     raise SystemExit(1)
@@ -122,6 +166,150 @@ PY
     "$TEST_ROOT/opencode/.opencode/commands/rig-upgrade.md"
   /usr/bin/grep -Fq '.opencode/commands/rig-kickoff.md' \
     "$TEST_ROOT/opencode/.opencode/commands/rig-kickoff.md"
+}
+
+@test "Codex generator refuses malformed marker blocks instead of failing open" {
+  run python3 - "$REPO_ROOT" "$BATS_TEST_TMPDIR" <<'PY'
+import pathlib
+import subprocess
+import sys
+
+root, scratch = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+generator = root / "installer/generate-codex-skills.py"
+label = ".claude/commands/rig-fixture.md"
+start = "<!-- rig:claude-target-only:start -->"
+end = "<!-- rig:claude-target-only:end -->"
+
+valid = [
+    "# Command: /rig-fixture",
+    "## Notes",
+    "",
+    "Before: `.claude/commands/rig-ship.md`",
+    start,
+    "Protected: `.claude/commands/rig-ship.md`",
+    end,
+    "After: `.claude/commands/rig-ship.md`",
+    "",
+]
+valid_text = "\n".join(valid)
+cases = {
+    "unbalanced start": (valid_text.replace(end + "\n", ""), "marker start is never closed"),
+    "unbalanced end": ("\n".join(line for line in valid if line != start),
+                       "marker end without a matching start"),
+    "nested": (valid_text.replace("Protected:", start + "\nProtected:"),
+               "nested marker start"),
+    "inline": (valid_text.replace(start, "example " + start),
+               "marker must be on a line by itself"),
+}
+
+for name, (text, expected) in cases.items():
+    case_dir = scratch / name.replace(" ", "-")
+    case_dir.mkdir()
+    source = case_dir / "rig-fixture.md"
+    source.write_text(text, encoding="utf-8")
+    output = case_dir / "out"
+    proc = subprocess.run(
+        [sys.executable, str(generator), "--output", str(output),
+         "--base-branch", "main", str(source)],
+        capture_output=True, text=True)
+    assert proc.returncode != 0, f"{name}: generator accepted the block"
+    assert label in proc.stderr, f"{name}: error does not name {label}:\n{proc.stderr}"
+    assert expected in proc.stderr, f"{name}: missing {expected!r}:\n{proc.stderr}"
+    assert not (output / "rig-fixture/references/command.md").exists(), \
+        f"{name}: wrote a generated reference before failing"
+print("all marker failure modes rejected with a file and line")
+PY
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "a marker inside a fenced example does not toggle the Codex rewrite" {
+  run python3 - "$REPO_ROOT" "$BATS_TEST_TMPDIR" <<'PY'
+import pathlib
+import subprocess
+import sys
+
+root, scratch = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+source = scratch / "rig-fixture.md"
+source.write_text("\n".join([
+    "# Command: /rig-fixture",
+    "## Notes",
+    "",
+    "```markdown",
+    "<!-- rig:claude-target-only:start -->",
+    "```",
+    "",
+    "After the example: `.claude/commands/rig-ship.md`",
+    "",
+]), encoding="utf-8")
+output = scratch / "fenced-out"
+proc = subprocess.run(
+    [sys.executable, str(root / "installer/generate-codex-skills.py"),
+     "--output", str(output), "--base-branch", "main", str(source)],
+    capture_output=True, text=True)
+assert proc.returncode == 0, proc.stderr
+body = (output / "rig-fixture/references/command.md").read_text(encoding="utf-8")
+assert "After the example: `.agents/skills/rig-ship/references/command.md`" in body, body
+assert "<!-- rig:claude-target-only:start -->" in body, body
+print("fenced marker stayed verbatim and did not protect the following line")
+PY
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "a valid marker block is preserved verbatim and only its block is protected" {
+  run python3 - "$REPO_ROOT" "$BATS_TEST_TMPDIR" <<'PY'
+import pathlib
+import subprocess
+import sys
+
+root, scratch = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+start = "<!-- rig:claude-target-only:start -->"
+end = "<!-- rig:claude-target-only:end -->"
+source = scratch / "rig-fixture.md"
+source.write_text("\n".join([
+    "# Command: /rig-fixture",
+    "## Notes",
+    "",
+    "Before: `.claude/commands/rig-ship.md`",
+    start,
+    "Protected: `.claude/commands/rig-ship.md`",
+    end,
+    "After: `.claude/commands/rig-ship.md`",
+    "",
+]), encoding="utf-8")
+output = scratch / "valid-out"
+proc = subprocess.run(
+    [sys.executable, str(root / "installer/generate-codex-skills.py"),
+     "--output", str(output), "--base-branch", "main", str(source)],
+    capture_output=True, text=True)
+assert proc.returncode == 0, proc.stderr
+body = (output / "rig-fixture/references/command.md").read_text(encoding="utf-8")
+assert body.splitlines() == [
+    "# Command: $rig-fixture",
+    "## Notes",
+    "",
+    "Before: `.agents/skills/rig-ship/references/command.md`",
+    start,
+    "Protected: `.claude/commands/rig-ship.md`",
+    end,
+    "After: `.agents/skills/rig-ship/references/command.md`",
+], body
+print("valid block protected verbatim; surrounding lines rewritten")
+PY
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "OpenCode renderer refuses an unbalanced marker start" {
+  local source="$BATS_TEST_TMPDIR/rig-unbalanced.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Notes' \
+    '<!-- rig:claude-target-only:start -->' \
+    'Protected: `.claude/commands/rig-ship.md`' > "$source"
+  run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$BATS_TEST_TMPDIR/unbalanced-out" \
+    --base-branch main "$source"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"marker start is never closed"* ]] || return 1
+  [[ "$output" == *".claude/commands/rig-unbalanced.md"* ]] || return 1
+  [ ! -e "$BATS_TEST_TMPDIR/unbalanced-out" ]
 }
 
 @test "shared process, rule, memory, task, and brain text names commands without a prefix" {

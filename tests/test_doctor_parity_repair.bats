@@ -268,6 +268,24 @@ PY
   [ ! -e "$PROJECT/.agents/skills/rig-upgrade" ]
 }
 
+@test "parity repair: an invalid marker block fails parity and is refused, never regenerated" {
+  printf '\n<!-- rig:claude-target-only:start -->\n' >> "$PROJECT/.claude/commands/rig-wrap.md"
+  run bash -c 'cd "$1" && bin/rig doctor --json' _ "$PROJECT"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"Traceback"* ]] || return 1
+  [[ "$output" == *"invalid marker blocks"* ]] || return 1
+  [[ "$output" == *"marker start is never closed"* ]] || return 1
+  [ "$(parity_state)" = fail ]
+  local before
+  before="$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")"
+  fix --confirm --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"status":"refused"'* ]] || return 1
+  [[ "$output" == *'.claude/commands/rig-wrap.md'* ]] || return 1
+  [[ "$output" == *'invalid provider marker block'* ]] || return 1
+  [ "$(shasum < "$PROJECT/.agents/skills/rig-wrap/references/command.md")" = "$before" ]
+}
+
 @test "parity repair: doctor's optional command list covers every template command not installed by default" {
   python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands" "$INSTALLED/.claude/commands" "$BATS_TEST_DIRNAME/../templates/project/bin/rig" <<'PY'
 import pathlib, re, sys

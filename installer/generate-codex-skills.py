@@ -39,8 +39,80 @@ _DELETE_CONTEXT = re.compile(r"\bdelete\s+`?$", re.IGNORECASE)
 # A block that operates on Claude's own install (inventory, diagnostics, real
 # filesystem paths) names those paths as they are. It is gated on the Claude
 # target and is never an instruction to read a generated Codex artifact.
-_CLAUDE_TARGET_START = "rig:claude-target-only:start"
-_CLAUDE_TARGET_END = "rig:claude-target-only:end"
+#
+# The marker parser is mirrored from installer/marker_blocks.py rather than
+# imported: resolve-historical-base.py replays this file standalone at a
+# historical tag, where no sibling module exists. A per-line toggle fails open
+# (an unclosed start protects the rest of the file, a nested start is closed by
+# the first end, a marker shown in a fenced example toggles a real block), so
+# pairing is validated fence-aware before any line is rewritten.
+_MARKER_START = "<!-- rig:claude-target-only:start -->"
+_MARKER_END = "<!-- rig:claude-target-only:end -->"
+_MARKER_TOKEN = "rig:claude-target-only:"
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+class MarkerBlockError(ValueError):
+    """A marked block that is unbalanced, nested, or not on its own line."""
+
+
+def marker_block_lines(body: str, source: str = "input") -> set[int]:
+    """Return the 0-based line indexes inside a marked block.
+
+    Includes the two marker lines themselves. Markers inside a fenced code
+    block are documentation, not structure. Raises ValueError naming `source`
+    and every offending line instead of silently disabling rewrites.
+    """
+    lines = body.split("\n")
+    protected: set[int] = set()
+    problems: list[str] = []
+    fence = None
+    opened_at = None
+    for index, line in enumerate(lines):
+        number = index + 1
+        fence_match = _FENCE.match(line)
+        if fence is not None:
+            if opened_at is not None:
+                protected.add(index)
+            if (fence_match is not None
+                    and fence_match.group(1)[0] == fence[0]
+                    and len(fence_match.group(1)) >= len(fence)):
+                fence = None
+            continue
+        if fence_match is not None:
+            if opened_at is not None:
+                protected.add(index)
+            fence = fence_match.group(1)
+            continue
+        stripped = line.strip()
+        if _MARKER_TOKEN not in line:
+            if opened_at is not None:
+                protected.add(index)
+            continue
+        if stripped == _MARKER_START:
+            if opened_at is not None:
+                problems.append(
+                    f"{source}:{number}: nested marker start "
+                    f"(block opened at line {opened_at} is still open)")
+            else:
+                opened_at = number
+            protected.add(index)
+        elif stripped == _MARKER_END:
+            if opened_at is None:
+                problems.append(
+                    f"{source}:{number}: marker end without a matching start")
+            else:
+                opened_at = None
+            protected.add(index)
+        else:
+            problems.append(
+                f"{source}:{number}: marker must be on a line by itself")
+    if opened_at is not None:
+        problems.append(f"{source}:{opened_at}: marker start is never closed")
+    if problems:
+        raise MarkerBlockError(
+            "invalid provider marker block:\n  " + "\n  ".join(problems))
+    return protected
 
 
 def _rewrite_codex_reference(match: re.Match) -> str:
@@ -74,17 +146,13 @@ def _rewrite_codex_reference(match: re.Match) -> str:
     return _CODEX_COMMAND_ROOT + stem + _CODEX_COMMAND_SUFFIX + trailing
 
 
-def rewrite_command_paths(body: str) -> str:
+def rewrite_command_paths(body: str, source: str = "input") -> str:
     """Point copied canonical text at this install's Codex skill artifacts."""
+    protected = marker_block_lines(body, source)
     rendered = []
-    claude_target = False
-    for line in body.split("\n"):
-        if _CLAUDE_TARGET_START in line:
-            claude_target = True
-        if claude_target or _MULTI_PROVIDER_LINE.search(line):
+    for index, line in enumerate(body.split("\n")):
+        if index in protected or _MULTI_PROVIDER_LINE.search(line):
             rendered.append(line)
-            if _CLAUDE_TARGET_END in line:
-                claude_target = False
             continue
         rendered.append(_COMMAND_REFERENCE.sub(_rewrite_codex_reference, line))
     return "\n".join(rendered)
@@ -133,7 +201,7 @@ def generate(
 
         body = source.read_text()
         body = body.replace("[BASE_BRANCH]", base_branch)
-        body = rewrite_command_paths(body)
+        body = rewrite_command_paths(body, f".claude/commands/{name}.md")
         body = rewrite_invocations(body, all_commands)
         (references / "command.md").write_text(body)
 

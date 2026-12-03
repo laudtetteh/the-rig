@@ -74,6 +74,108 @@ _fail_with_list() {
   [ "${#failures[@]}" -eq 0 ] || _fail_with_list "H2 missing space after ##" "${failures[@]}"
 }
 
+# ── Provider marker blocks ────────────────────────────────────────────────────
+#
+# `rig:claude-target-only` blocks gate which `.claude/commands/...` references
+# the provider transforms leave alone. Pairing is checked here with a parser of
+# its own — two passes, fence spans then a marker stack — so a bug in the
+# transform's parser cannot hide an invalid block from this guardrail.
+
+check_marker_blocks() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+start = "<!-- rig:claude-target-only:start -->"
+end = "<!-- rig:claude-target-only:end -->"
+token = "rig:claude-target-only:"
+fence = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+failures = []
+for path in sorted(root.glob("*.md")):
+    lines = path.read_text(encoding="utf-8").splitlines()
+
+    # Pass 1: every line that belongs to a fenced block, including markers.
+    fenced = set()
+    open_fence = None
+    for number, line in enumerate(lines, 1):
+        match = fence.match(line)
+        if open_fence is not None:
+            fenced.add(number)
+            if (match is not None and match.group(1)[0] == open_fence[0]
+                    and len(match.group(1)) >= len(open_fence)):
+                open_fence = None
+        elif match is not None:
+            fenced.add(number)
+            open_fence = match.group(1)
+
+    # Pass 2: markers outside fences. A start while a block is open is a nest.
+    open_starts = []
+    for number, line in enumerate(lines, 1):
+        if number in fenced:
+            continue
+        stripped = line.strip()
+        if stripped == start:
+            if open_starts:
+                failures.append(
+                    f"{path.name}:{number}: nested block (start at line {open_starts[-1]})")
+            open_starts.append(number)
+        elif stripped == end:
+            if not open_starts:
+                failures.append(f"{path.name}:{number}: end without a start")
+            else:
+                open_starts.pop()
+        elif token in line:
+            failures.append(f"{path.name}:{number}: marker is not on its own line")
+    for number in open_starts:
+        failures.append(f"{path.name}:{number}: start is never closed")
+
+if failures:
+    print("\n".join(failures))
+    raise SystemExit(1)
+PY
+}
+
+@test "command files: provider marker blocks are balanced, unnested, and fence-aware" {
+  run check_marker_blocks "$COMMAND_DIR"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "provider marker guardrail detects each malformed seed independently" {
+  local bad="$BATS_TEST_TMPDIR/marker-seeds"
+  mkdir -p "$bad"
+  printf '%s\n' '<!-- rig:claude-target-only:start -->' \
+    'unclosed' > "$bad/unbalanced-start.md"
+  printf '%s\n' 'unclosed' \
+    '<!-- rig:claude-target-only:end -->' > "$bad/unbalanced-end.md"
+  printf '%s\n' '<!-- rig:claude-target-only:start -->' \
+    '<!-- rig:claude-target-only:start -->' \
+    '<!-- rig:claude-target-only:end -->' > "$bad/nested.md"
+  printf '%s\n' 'text <!-- rig:claude-target-only:start -->' \
+    '<!-- rig:claude-target-only:end -->' > "$bad/inline.md"
+  printf '%s\n' '```markdown' \
+    '<!-- rig:claude-target-only:start -->' \
+    '```' \
+    'a .claude/commands/rig-ship.md mention after a fenced example' > "$bad/fenced.md"
+
+  run check_marker_blocks "$bad"
+  [ "$status" -ne 0 ]
+  local expected
+  for expected in unbalanced-start unbalanced-end nested inline; do
+    [[ "$output" == *"$expected.md"* ]] || return 1
+  done
+  [ "${#lines[@]}" -ge 4 ]
+  [[ "$output" != *"fenced.md"* ]] || return 1
+
+  rm -rf "$bad"
+  mkdir -p "$bad"
+  cp "$COMMAND_DIR/rig-upgrade.md" "$bad/"
+  run check_marker_blocks "$bad"
+  [ "$status" -eq 0 ]
+}
+
 # ── wrap / post-merge behavior spec ───────────────────────────────────────────
 
 @test "wrap.md: contains Wrap report step section" {
