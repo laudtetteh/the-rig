@@ -102,4 +102,34 @@ EOF
     --target "$TEST_PROJECT" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.codex" ]
+  if printf '%s\n' "$output" | grep -Fq "Codex project layer is inactive"; then
+    return 1
+  fi
+}
+
+@test "untrusted Codex project install reports the inert layer and trust action" {
+  run_codex_install
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/.codex/config.toml" ]
+  printf '%s\n' "$output" | grep -Fq "Codex project layer is inactive"
+  printf '%s\n' "$output" | grep -Fq "$TEST_PROJECT/.codex/config.toml"
+  printf '%s\n' "$output" | grep -Fq 'Trust and continue'
+  printf '%s\n' "$output" | grep -Fq 'codex exec --trust'
+}
+
+@test "trusted Codex project install stays silent about trust" {
+  mkdir -p "$TEST_HOME/.codex"
+  printf '[projects."%s"]\ntrust_level = "trusted"\n' \
+    "$(cd "$TEST_PROJECT" && pwd -P)" > "$TEST_HOME/.codex/config.toml"
+
+  run_codex_install
+
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/.codex/config.toml" ]
+  if printf '%s\n' "$output" | grep -Fq "Codex project layer is inactive"; then
+    return 1
+  fi
+  if printf '%s\n' "$output" | grep -Fq 'codex exec --trust'; then
+    return 1
+  fi
 }

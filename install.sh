@@ -1008,6 +1008,11 @@ JSON_OUTPUT=false
 # flag and no-ops when true, so agent-plan can run the real classification
 # logic used by --strategy upgrade with zero writes to the target.
 AGENT_DRY_RUN=false
+# Set after a successful Codex project merge when the project is untrusted, so
+# the install summary can say the merge is inert until the user grants trust
+# (issue #818). Empty means Codex is not a selected target or the layer loads.
+_CODEX_TRUST_DETAIL=""
+_CODEX_TRUST_ACTION=""
 
 for arg in "$@"; do
   case "$arg" in
@@ -5982,6 +5987,20 @@ PYEOF
         fi
         finish_direct_writer_report
         success "Codex project instructions: CLAUDE.md fallback ${_codex_merge_result}"
+        # The merge is inert until Codex trusts the project: project .codex/
+        # layers are gated on [projects."<path>"] trust_level in the user
+        # config. Report that in the install summary instead of reporting a
+        # merge Codex silently ignores (issue #818). Reuses the same trust
+        # lookup as the instruction-chain preflight above. This never blocks
+        # the install -- trust is the user's decision.
+        _codex_trust_root="$(cd "$TARGET" && pwd)"
+        _codex_trust_report="$(python3 "$SCRIPT_DIR/installer/merge-codex-config.py" \
+          --trust-report "$_codex_trust_root" 2>/dev/null || true)"
+        if [[ "${_codex_trust_report%%$'\t'*}" == untrusted ]]; then
+          _codex_trust_rest="${_codex_trust_report#*$'\t'}"
+          _CODEX_TRUST_DETAIL="${_codex_trust_rest%%$'\t'*}"
+          _CODEX_TRUST_ACTION="${_codex_trust_rest#*$'\t'}"
+        fi
       fi
     else
       info "Skipped Codex project config due to a conflicting destination."
@@ -7105,6 +7124,12 @@ if [[ "$DO_PROJECT" == true ]]; then
 fi
 
 if has_agent "$GLOBAL_AGENT" codex || has_agent "$PROJECT_AGENT" codex; then
+  if [[ -n "${_CODEX_TRUST_DETAIL:-}" ]]; then
+    echo "  Codex project layer is inactive: $_CODEX_TRUST_DETAIL"
+    echo "  To grant trust: $_CODEX_TRUST_ACTION."
+    echo "  Trust is your decision; The Rig does not record it for you."
+    blank
+  fi
   echo "  Codex: launch 'codex' and verify native project guidance."
   echo "  Codex hooks: open /hooks, review The Rig project hooks, and trust their current definitions."
 fi

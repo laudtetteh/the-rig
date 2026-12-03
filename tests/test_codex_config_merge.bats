@@ -116,3 +116,29 @@ EOF
     index=$((index + 1))
   done
 }
+
+@test "trust report reuses the layered decision and names the trust action" {
+  project="$TEST_ROOT/project"
+  codex_home="$TEST_ROOT/home/.codex"
+  mkdir -p "$project" "$codex_home"
+  canonical="$(cd "$project" && pwd -P)"
+
+  run env CODEX_HOME="$codex_home" python3 "$MERGER" --trust-report "$project"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "untrusted" ]
+  printf '%s' "$output" | cut -f2 | grep -Fq "$project/.codex/config.toml"
+  printf '%s' "$output" | cut -f3 | grep -Fq 'codex exec --trust'
+
+  printf '[projects."%s"]\ntrust_level = "trusted"\n' "$canonical" > "$codex_home/config.toml"
+  run env CODEX_HOME="$codex_home" python3 "$MERGER" --trust-report "$project"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "trusted" ]
+  [ -z "$(printf '%s' "$output" | cut -f3)" ]
+
+  printf '[projects."%s"]\ntrust_level = "untrusted"\n' "$canonical" > "$codex_home/config.toml"
+  run env CODEX_HOME="$codex_home" python3 "$MERGER" --trust-report "$project"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | cut -f1)" = "untrusted" ]
+  printf '%s' "$output" | cut -f3 | grep -Fq 'set trust_level = "trusted"'
+  printf '%s' "$output" | cut -f3 | grep -Fq 'does not override an explicitly untrusted project'
+}
