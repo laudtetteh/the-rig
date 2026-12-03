@@ -251,6 +251,8 @@ syntax.) Marker rules are enforced at generation, not trusted per line:
 - Blocks must be balanced and cannot nest.
 - A marker inside a fenced code block is an example, not structure; it does not
   open or close a block.
+- Every fence must close: a fence still open at end of file would otherwise
+  turn every later marker into example text, so it is an error too.
 
 Any violation fails generation (and `bin/rig doctor` reports the invalid
 block), naming the source file and line, instead of silently disabling the

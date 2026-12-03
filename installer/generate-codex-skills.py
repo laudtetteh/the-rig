@@ -67,6 +67,7 @@ def marker_block_lines(body: str, source: str = "input") -> set[int]:
     protected: set[int] = set()
     problems: list[str] = []
     fence = None
+    fence_at = None
     opened_at = None
     for index, line in enumerate(lines):
         number = index + 1
@@ -78,11 +79,13 @@ def marker_block_lines(body: str, source: str = "input") -> set[int]:
                     and fence_match.group(1)[0] == fence[0]
                     and len(fence_match.group(1)) >= len(fence)):
                 fence = None
+                fence_at = None
             continue
         if fence_match is not None:
             if opened_at is not None:
                 protected.add(index)
             fence = fence_match.group(1)
+            fence_at = number
             continue
         stripped = line.strip()
         if _MARKER_TOKEN not in line:
@@ -109,6 +112,9 @@ def marker_block_lines(body: str, source: str = "input") -> set[int]:
                 f"{source}:{number}: marker must be on a line by itself")
     if opened_at is not None:
         problems.append(f"{source}:{opened_at}: marker start is never closed")
+    if fence_at is not None:
+        problems.append(f"{source}:{fence_at}: code fence is never closed "
+                        "(markers after it cannot be trusted as structure)")
     if problems:
         raise MarkerBlockError(
             "invalid provider marker block:\n  " + "\n  ".join(problems))

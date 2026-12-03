@@ -98,8 +98,11 @@ for path in sorted(root.glob("*.md")):
     lines = path.read_text(encoding="utf-8").splitlines()
 
     # Pass 1: every line that belongs to a fenced block, including markers.
+    # A fence still open at EOF means every marker after it was read as
+    # example text, so the caller must fail closed here too.
     fenced = set()
     open_fence = None
+    open_fence_at = None
     for number, line in enumerate(lines, 1):
         match = fence.match(line)
         if open_fence is not None:
@@ -107,9 +110,15 @@ for path in sorted(root.glob("*.md")):
             if (match is not None and match.group(1)[0] == open_fence[0]
                     and len(match.group(1)) >= len(open_fence)):
                 open_fence = None
+                open_fence_at = None
         elif match is not None:
             fenced.add(number)
             open_fence = match.group(1)
+            open_fence_at = number
+
+    if open_fence is not None:
+        failures.append(
+            f"{path.name}:{open_fence_at}: code fence is never closed")
 
     # Pass 2: markers outside fences. A start while a block is open is a nest.
     open_starts = []
@@ -159,14 +168,20 @@ PY
     '<!-- rig:claude-target-only:start -->' \
     '```' \
     'a .claude/commands/rig-ship.md mention after a fenced example' > "$bad/fenced.md"
+  # An unterminated fence above a genuine block: the block must not be read as
+  # documentation, so the guardrail names the line where the fence opened.
+  printf '%s\n' '```markdown' \
+    '<!-- rig:claude-target-only:start -->' \
+    'Protected: `.claude/commands/rig-ship.md`' > "$bad/unterminated-fence.md"
 
   run check_marker_blocks "$bad"
   [ "$status" -ne 0 ]
   local expected
-  for expected in unbalanced-start unbalanced-end nested inline; do
+  for expected in unbalanced-start unbalanced-end nested inline unterminated-fence; do
     [[ "$output" == *"$expected.md"* ]] || return 1
   done
-  [ "${#lines[@]}" -ge 4 ]
+  [[ "$output" == *"unterminated-fence.md:1: code fence is never closed"* ]] || return 1
+  [ "${#lines[@]}" -ge 5 ]
   [[ "$output" != *"fenced.md"* ]] || return 1
 
   rm -rf "$bad"
@@ -174,6 +189,16 @@ PY
   cp "$COMMAND_DIR/rig-upgrade.md" "$bad/"
   run check_marker_blocks "$bad"
   [ "$status" -eq 0 ]
+}
+
+@test "provider marker guardrail checks fence balance even without markers" {
+  local bad="$BATS_TEST_TMPDIR/fence-only"
+  mkdir -p "$bad"
+  printf '%s\n' '# Command: /rig-fixture' '## Notes' '```markdown' \
+    'an example that never closes' > "$bad/open-fence.md"
+  run check_marker_blocks "$bad"
+  [ "$status" -ne 0 ]
+  [ "$output" = "open-fence.md:3: code fence is never closed" ]
 }
 
 # ── wrap / post-merge behavior spec ───────────────────────────────────────────
