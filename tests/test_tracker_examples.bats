@@ -2,11 +2,51 @@
 # Tracker-aware ticket examples (#615): session-naming guidance in /rig-wrap,
 # /rig-session-name and /rig-post-merge reads issue-tracking at run time, so a
 # Linear (or other tracker) project needs no edit to Rig-owned commands.
+#
+# #824 extends the guard to shipped rules files: a rules file that reads
+# issue-tracking may not present a GitHub-only reference format as universal.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   COMMANDS="$REPO_ROOT/templates/project/.claude/commands"
   PROCESS="$REPO_ROOT/templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
+  RULES="$REPO_ROOT/templates/project/.rig/rules"
+  CHECKER="$BATS_TEST_TMPDIR/github-label-check.py"
+  # Fails any tracker-aware rules file whose GitHub-only reference sits in a
+  # block (paragraph or fenced example, split on blank lines) that never names
+  # GitHub. Shared by the shipped-tree test and the seeded-failure test below so
+  # the seeded case exercises the same logic that guards the real files.
+  cat > "$CHECKER" <<'PY'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+if not root.is_dir():
+    raise SystemExit("not a directory: %s" % root)
+
+TOKENS = re.compile(r"\[#N\]|#N|Fixes #|Closes #")
+GITHUB = re.compile("github", re.I)
+
+checked = 0
+offenders = []
+for path in sorted(root.glob("*.md")):
+    text = path.read_text(encoding="utf-8")
+    if "issue-tracking" not in text:
+        continue
+    checked += 1
+    for block in re.split(r"\n\s*\n", text):
+        if not TOKENS.search(block) or GITHUB.search(block):
+            continue
+        line = next(item for item in block.splitlines() if TOKENS.search(item))
+        offenders.append("%s: unlabelled GitHub-only reference: %s" % (path.name, line.strip()))
+
+if checked == 0:
+    raise SystemExit("no rules file under %s reads issue-tracking" % root)
+if offenders:
+    raise SystemExit("\n".join(offenders))
+print("ok: %d tracker-aware rules file(s)" % checked)
+PY
 }
 
 @test "naming guidance uses a tracker-neutral REF instead of GitHub-only #N" {
@@ -91,4 +131,68 @@ PY
   grep -Fq 'create a GitHub issue for this mode' "$process"
   grep -Fq 'type(scope): short description [REF]' "$process"
   grep -Fq 'including the later housekeeping commit' "$process"
+}
+
+@test "shipped rules files label every GitHub-only reference they carry (#824)" {
+  run python3 "$CHECKER" "$RULES"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"ok:"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "the rules check rejects a seeded tracker-neutral [#N] and accepts a labelled one (#824)" {
+  local seeded="$BATS_TEST_TMPDIR/seeded-rules"
+  mkdir -p "$seeded"
+  cat > "$seeded/tracker-neutral.md" <<'MD'
+# Conventions
+
+This file reads `issue-tracking:` from `CLAUDE.md`.
+
+**Issue reference:** `[#N]` at the end of the subject line. Required when an
+issue exists.
+
+Always include `Closes #N` in the PR body.
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"unlabelled GitHub-only reference"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"[#N]"*) ;;
+    *) return 1 ;;
+  esac
+
+  cat > "$seeded/tracker-neutral.md" <<'MD'
+# Conventions
+
+This file reads `issue-tracking:` from `CLAUDE.md`.
+
+**Issue reference (GitHub only):** `[#N]` at the end of the subject line.
+
+Always include `Closes #N` in the PR body **when `issue-tracking: github`**;
+GitHub is the only tracker that reads that keyword.
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -eq 0 ]
+}
+
+@test "git conventions rules name the configured tracker and gate GitHub-only operations (#824)" {
+  local file="$RULES/git-conventions.md"
+  grep -Fq 'bin/rig-tracker-config.py show CLAUDE.md' "$file"
+  grep -Fq 'issue-tracking: none' "$file"
+  grep -Fq '| `linear` | `ENG-184` |' "$file"
+  # The GitHub-only close keywords may appear only in a block that names GitHub.
+  python3 - "$file" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+for block in re.split(r"\n\s*\n", text):
+    if re.search(r"\[#N\]|Closes #N|Fixes #N", block) and "github" not in block.lower():
+        raise SystemExit("GitHub-only keyword presented without a GitHub label:\n%s" % block)
+PY
 }
