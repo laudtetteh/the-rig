@@ -73,6 +73,14 @@ and unrelated Codex settings are preserved. Codex's native `AGENTS.override.md`
 and `AGENTS.md` files take precedence over configured fallback names; the installer
 does not replace, rename, or remove either file.
 
+Codex loads a project's `.codex/` layer only when that project is trusted, so the
+merge is written but inert until then. The installer never refuses over this: it
+reports the path and the trust action in its summary. Grant trust by opening
+`codex` in the project and choosing "Trust and continue", or by running
+`codex exec --trust` there. An explicitly untrusted project needs its
+`trust_level` updated in `$CODEX_HOME/config.toml` instead, because `--trust`
+does not override an explicit untrusted decision.
+
 For an OpenCode project target, the installer checks for the pinned V2.4.2 CLI,
 keeps the transitional project brain in `CLAUDE.md`, and generates Rig commands
 and skills at exact `.opencode/commands/rig-*.md` and

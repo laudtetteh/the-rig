@@ -706,6 +706,46 @@ def trust_detail(settings):
     return "; " + "; ".join(parts)
 
 
+def trust_report(project_root):
+    """Whether Codex loads this project's `.codex` layer, and how to grant trust.
+
+    Reuses the same lookup as chain_report(): an untrusted project's config
+    merge is written but never read, so the install summary has to say so
+    instead of reporting a successful merge that Codex silently ignores.
+    Trust is the user's decision; this only reports it.
+    """
+    project_root = pathlib.Path(project_root)
+    settings = layered_settings(project_root)
+    decision = settings["project_decision"]
+    blocked, blocked_key = docs_blocked(settings["entries"], settings["start"],
+                                        settings["repo_root"])
+    config = project_root / ".codex" / "config.toml"
+    user_config = settings["user_config"]
+    if decision["trusted"] and not blocked:
+        return {"trusted": True,
+                "detail": f"Codex loads {config}: {decision['key']} is trusted in {user_config}",
+                "action": ""}
+    if blocked:
+        detail = (f"Codex ignores {config}: {blocked_key} is marked untrusted in "
+                  f"{user_config}, so project instructions are skipped")
+        action = (f'set trust_level = "trusted" (or remove the entry) for {blocked_key} '
+                  f"in {user_config}; `codex exec --trust` does not override an explicitly "
+                  "untrusted project")
+        return {"trusted": False, "detail": detail, "action": action}
+    if decision["level"] == "untrusted":
+        detail = (f"Codex ignores {config}: {decision['key']} is explicitly untrusted in "
+                  f"{user_config}")
+        action = (f'set trust_level = "trusted" (or remove the entry) for {decision["key"]} '
+                  f"in {user_config}; `codex exec --trust` does not override an explicitly "
+                  "untrusted project")
+        return {"trusted": False, "detail": detail, "action": action}
+    detail = (f"Codex ignores {config} because trust_level is not recorded for "
+              f"{decision['key']} in {user_config}")
+    action = (f'open codex in {project_root} and choose "Trust and continue", or run '
+              '"codex exec --trust" there')
+    return {"trusted": False, "detail": detail, "action": action}
+
+
 def chain_report(project_root, start=None, project_text=None):
     """Resolve and measure the chain; returns a state/detail/fix report dict."""
     project_root = pathlib.Path(project_root)
@@ -791,7 +831,19 @@ def main():
     parser.add_argument("path", nargs="?", type=pathlib.Path)
     parser.add_argument("--chain-report", metavar="PROJECT_ROOT", type=pathlib.Path,
                         help="report the Codex instruction chain without writing anything")
+    parser.add_argument("--trust-report", metavar="PROJECT_ROOT", type=pathlib.Path,
+                        help="report whether Codex loads this project's config layer "
+                             "and how to grant trust, without writing anything")
     args = parser.parse_args()
+    if args.trust_report is not None:
+        try:
+            report = trust_report(args.trust_report)
+        except (OSError, UnicodeError, ValueError) as exc:
+            report = {"trusted": None,
+                      "detail": f"cannot evaluate project trust: {exc}", "action": ""}
+        state = {True: "trusted", False: "untrusted", None: "unknown"}[report["trusted"]]
+        print("\t".join((state, report["detail"], report["action"])))
+        return 0
     if args.chain_report is not None:
         project_root = args.chain_report
         project_config = project_root / ".codex" / "config.toml"
