@@ -270,20 +270,37 @@ import os
 import sys
 
 
+def version_key(value):
+    # Dotted components compared numerically: 1.10.0 outranks 1.9.0.
+    parts = []
+    for token in str(value).split("."):
+        digits = "".join(ch for ch in token if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return (parts, str(value))
+
+
 def layer_version(manifest, sidecar):
     version = None
     try:
         with open(sidecar) as handle:
-            entries = json.load(handle).get("entries", {})
-        if isinstance(entries, dict):
-            versions = sorted({
-                entry.get("base_revision") or entry.get("installer_version")
-                for entry in entries.values()
-                if isinstance(entry, dict)
-                and (entry.get("base_revision") or entry.get("installer_version"))
-            })
-            if versions:
-                version = versions[-1]
+            data = json.load(handle)
+        if isinstance(data, dict):
+            # last_run_version is the installer that last converged the layer;
+            # it survives a no-op upgrade that rewrites no artifact entry (#871).
+            last_run = data.get("last_run_version")
+            if isinstance(last_run, str) and last_run.strip():
+                version = last_run.strip()
+            else:
+                entries = data.get("entries", {})
+                if isinstance(entries, dict):
+                    candidates = [
+                        entry.get("base_revision") or entry.get("installer_version")
+                        for entry in entries.values()
+                        if isinstance(entry, dict)
+                        and (entry.get("base_revision") or entry.get("installer_version"))
+                    ]
+                    if candidates:
+                        version = max(candidates, key=version_key)
     except (OSError, ValueError, AttributeError):
         pass
     if version:

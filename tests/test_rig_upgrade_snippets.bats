@@ -889,3 +889,104 @@ CODEX_HOME=''")
   [ "$status" -eq 0 ]
   [[ "$output" == *"LAYER_VERSION=unknown"* ]] || false
 }
+
+# ── #871: converged upgrade version reporting ────────────────────────────────
+
+# Install the Claude global layer at the current installer version, then
+# rewrite every artifact's version fields to $1 so the next upgrade would
+# rewrite nothing (the artifacts already match the templates byte for byte).
+_seed_global_version() {
+  local old_version="$1"
+  run env HOME="$HOME" bash "$REPO_ROOT/install.sh" --global-only \
+    --global-agent claude --strategy merge
+  [ "$status" -eq 0 ]
+  python3 - "$HOME/.claude/.rig-global-manifest.json" "$old_version" <<'PY'
+import json, sys
+path, old = sys.argv[1:]
+with open(path) as fh:
+    data = json.load(fh)
+for entry in data["entries"].values():
+    for field in ("installer_version", "base_revision"):
+        if entry.get(field):
+            entry[field] = old
+# Simulate a sidecar written before the run-level stamp existed: only the
+# upgrade under test can record it.
+data.pop("last_run_version", None)
+with open(path, "w") as fh:
+    json.dump(data, fh, indent=2, sort_keys=True)
+PY
+}
+
+# Run a global upgrade over the seeded layer and assert it changed no artifact.
+_run_converged_global_upgrade() {
+  run env HOME="$HOME" bash "$REPO_ROOT/install.sh" --global-only \
+    --global-agent claude --strategy upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Up to date"* ]] || false
+  [[ "$output" == *"Updated: 0"* ]] || false
+}
+
+@test "rig-upgrade --version: a no-op upgrade reports the installer version it ran at (#871)" {
+  local installer_version
+  installer_version="$(cat "$REPO_ROOT/VERSION")"
+  _seed_global_version "0.0.1"
+  _run_converged_global_upgrade
+
+  # The run-level stamp carries the version even though no artifact entry was
+  # rewritten; per-artifact baselines deliberately stay at 0.0.1.
+  python3 - "$HOME/.claude/.rig-global-manifest.json" "$installer_version" <<'PY'
+import json, sys
+path, expected = sys.argv[1:]
+with open(path) as fh:
+    data = json.load(fh)
+assert data["last_run_version"] == expected, data.get("last_run_version")
+assert {e.get("base_revision") for e in data["entries"].values()} == {"0.0.1"}
+PY
+
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=$installer_version"* ]] || false
+}
+
+@test "rig-upgrade --version: 1.10.0 outranks 1.9.0 in the per-entry fallback (#871)" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  cat > "$HOME/.claude/.rig-global-manifest.json" <<'EOF'
+{"schema_version": 1, "entries": {
+  "CLAUDE.md": {"installer_version": "1.9.0", "base_revision": "1.9.0"},
+  "skills/rig-debug-basics/SKILL.md": {"installer_version": "1.10.0", "base_revision": "1.10.0"}
+}}
+EOF
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.10.0"* ]] || false
+}
+
+@test "rig-upgrade --version: the sync check clears after a no-op global upgrade (#871)" {
+  # The project layer always rewrites .rig/VERSION; install it at the same
+  # installer version the global layer will be upgraded with.
+  run env HOME="$HOME" bash "$REPO_ROOT/install.sh" --project-only \
+    --project-agent claude --target "$PROJECT" --tracking repo \
+    --strategy merge --base-branch main
+  [ "$status" -eq 0 ]
+  [ -f "$PROJECT/.rig/VERSION" ]
+
+  _seed_global_version "0.0.1"
+  _run_converged_global_upgrade
+
+  local script project_version
+  project_version="$(cat "$PROJECT/.rig/VERSION")"
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  # The --version check warns only when these two differ; a converged global
+  # layer must report the same version the project layer installed.
+  [[ "$output" == *"LAYER_VERSION=$project_version"* ]] || false
+}

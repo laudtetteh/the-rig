@@ -875,6 +875,48 @@ write_manifest_entry() {
   write_manifest_metadata "$hash" "$rel" "$manifest_file" "$artifact_path"
 }
 
+# Record which installer version last completed a run over one installed
+# layer (issue #871). Kept separate from every entry's base_revision on
+# purpose: base_revision is the per-artifact template baseline a future
+# three-way merge and rollback rely on, so a converged run that rewrites
+# nothing must not claim those artifacts now derive from the new revision.
+# /rig-upgrade --version prefers this run-level field for the layer version,
+# which lets a no-op upgrade report the version it actually ran at without
+# changing per-artifact baseline semantics.
+stamp_manifest_last_run() {
+  local manifest_file="${1:-${MANIFEST_FILE:-}}"
+  local metadata_file="${manifest_file}.json"
+  # A layer with no metadata sidecar is a legacy install; creating one here
+  # would turn "no version metadata" into a fabricated layer version.
+  [[ -n "$manifest_file" && -f "$metadata_file" ]] || return 0
+  # agent-plan: classification only, never write the sidecar.
+  [[ "${AGENT_DRY_RUN:-false}" == true ]] && return 0
+  python3 - "$metadata_file" "$INSTALLER_VERSION" <<'PYEOF'
+import json, os, sys, tempfile
+
+path, version = sys.argv[1:]
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+if not isinstance(data, dict) or data.get("schema_version") != 1:
+    sys.exit(0)
+data["last_run_version"] = version
+
+directory = os.path.dirname(path) or "."
+fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYEOF
+}
+
 # ── Locate the script's own directory (works with symlinks) ───────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GLOBAL_TEMPLATES="$SCRIPT_DIR/templates/global"
@@ -5123,6 +5165,16 @@ PYEOF
     fi
 
     retire_rig_artifacts codex-global || exit 1
+  fi
+
+  # #871: a converged run rewrites nothing, so no per-artifact entry refreshes
+  # its version. Stamp the run-level version for each layer that actually ran
+  # so --version reports the installer that last converged the layer.
+  if has_agent "$GLOBAL_AGENT" claude; then
+    stamp_manifest_last_run "$GLOBAL_MANIFEST_FILE"
+  fi
+  if has_agent "$GLOBAL_AGENT" codex; then
+    stamp_manifest_last_run "$CODEX_GLOBAL_MANIFEST_FILE"
   fi
 
   # Restore manifest pointer
