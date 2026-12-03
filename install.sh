@@ -4908,7 +4908,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
     else
-      info "Skipped notification helper (conflicting destination or failed backup)."
+      info "Skipped notification helper due to a conflicting destination or a failed backup."
     fi
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
       _notif_channel=terminal_bell
@@ -4955,7 +4955,7 @@ except BaseException:
     raise
 PYEOF
     else
-      info "Skipped notification settings (conflicting destination or failed backup)."
+      info "Skipped notification settings due to a conflicting destination or a failed backup."
     fi
   fi
 
