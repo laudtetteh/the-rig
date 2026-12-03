@@ -4756,6 +4756,14 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
 
   CLAUDE_DIR="$CLAUDE_CONFIG_ROOT"
   CLAUDE_ROOT_PARENT="$(dirname "$CLAUDE_CONFIG_ROOT")"
+  # Guard/backup base stays $HOME for any root under it (the default and most
+  # overrides), preserving the historical ~/.rig-backup location. Only a root
+  # outside HOME needs its parent as the base.
+  CLAUDE_GUARD_BASE="$HOME"
+  case "$CLAUDE_DIR" in
+    "$HOME"/*) ;;
+    *) CLAUDE_GUARD_BASE="$CLAUDE_ROOT_PARENT" ;;
+  esac
   SKILLS_DIR="$CLAUDE_DIR/skills"
   COMMANDS_DIR="$CLAUDE_DIR/commands"
   DEST_CLAUDE="$CLAUDE_DIR/CLAUDE.md"
@@ -4802,14 +4810,14 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
     # (issue #451/#470/#471): under merge/skip/overwrite/interactive,
     # upgrade_prepare_mutation() silently no-ops and returns success without
     # ever checking for a symlinked or conflicting destination (issue #477).
-    if guard_destination_before_write "$CLAUDE_DIR" "$CLAUDE_DIR/bin/rig-notify" "bin/rig-notify"; then
+    if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/bin/rig-notify" "bin/rig-notify"; then
       mkdir -p "$CLAUDE_DIR/bin"
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
     else
       info "Skipped notification helper due to a conflicting destination."
     fi
-    if guard_destination_before_write "$CLAUDE_DIR" "$CLAUDE_DIR/settings.json" "settings.json"; then
+    if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
       _notif_channel=terminal_bell
       [[ -n "${KITTY_WINDOW_ID:-}" ]] && _notif_channel=kitty
       [[ -n "${GHOSTTY_RESOURCES_DIR:-}" ]] && _notif_channel=ghostty
