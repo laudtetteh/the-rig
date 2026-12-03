@@ -2,6 +2,8 @@
 
 import re
 
+from marker_blocks import marker_block_lines
+
 OPEN_CODE_BOUNDARY = """**OpenCode project delivery boundary (V2.4.2).** The Rig installs a
 project-scoped pre-write guard that denies protected-path mutations for `write`
 and `edit` calls and denies `shell` calls whose raw command text references a
@@ -53,8 +55,9 @@ _OPENCODE_COMMAND_ROOT = ".opencode/commands/"
 # A block that operates on Claude's own install (inventory, diagnostics, real
 # filesystem paths) names those paths as they are. It is gated on the Claude
 # target and is never an instruction to read a generated OpenCode artifact.
-_CLAUDE_TARGET_START = "rig:claude-target-only:start"
-_CLAUDE_TARGET_END = "rig:claude-target-only:end"
+# marker_blocks validates the pairing and fence context before any line is
+# rewritten, so a malformed block fails generation instead of protecting the
+# rest of the file.
 
 
 def _rewrite_reference(match: re.Match) -> str:
@@ -82,17 +85,13 @@ def _rewrite_reference(match: re.Match) -> str:
     return _OPENCODE_COMMAND_ROOT + stem + ".md" + trailing
 
 
-def rewrite_command_paths(body: str) -> str:
+def rewrite_command_paths(body: str, source: str = "input") -> str:
     """Point copied canonical text at this install's OpenCode commands."""
+    protected = marker_block_lines(body, source)
     rendered = []
-    claude_target = False
-    for line in body.split("\n"):
-        if _CLAUDE_TARGET_START in line:
-            claude_target = True
-        if claude_target or _MULTI_PROVIDER_LINE.search(line):
+    for index, line in enumerate(body.split("\n")):
+        if index in protected or _MULTI_PROVIDER_LINE.search(line):
             rendered.append(line)
-            if _CLAUDE_TARGET_END in line:
-                claude_target = False
             continue
         rendered.append(_COMMAND_REFERENCE.sub(_rewrite_reference, line))
     return "\n".join(rendered)

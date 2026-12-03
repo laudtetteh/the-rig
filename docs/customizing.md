@@ -231,6 +231,35 @@ Generated artifacts also point at their own provider's paths: a canonical
 "the `rig-run` command") so each adapter can state its own form.
 Structure follows the existing commands: what it does, usage, steps, notes.
 
+A section that must keep naming Claude's own paths — an inventory or diagnostic
+of the Claude install, not an instruction to read a generated artifact — is
+wrapped in a marked block:
+
+```markdown
+<!-- rig:claude-target-only:start -->
+This text keeps `.claude/commands/rig-ship.md` exactly as written.
+<!-- rig:claude-target-only:end -->
+```
+
+The Codex, OpenCode, and `bin/rig doctor` parity transforms leave the block's
+`.claude/commands/...` references exactly as written and rewrite them everywhere
+else. (Rig command invocations like `/rig-ship` are still rewritten to each
+provider's own form inside the block; it gates artifact paths, not invocation
+syntax.) Marker rules are enforced at generation, not trusted per line:
+
+- `start` and `end` must each appear on a line by themselves, in that order.
+- Blocks must be balanced and cannot nest.
+- A marker inside a fenced code block is an example, not structure; it does not
+  open or close a block.
+
+Any violation fails generation (and `bin/rig doctor` reports the invalid
+block), naming the source file and line, instead of silently disabling the
+rewrite for the rest of the file. Generated artifacts keep the marker comments:
+they are inert HTML comments and stay as a line-for-line mirror of the
+canonical source so `codex_skill_parity` can compare the two byte for byte.
+`tests/test_provider_text_paths.bats` re-checks pairing with its own parser, so
+a bug in the transform cannot hide an invalid block.
+
 Example — `/review-pr`:
 
 ```markdown

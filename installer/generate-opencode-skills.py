@@ -42,7 +42,7 @@ def generate(output: Path, sources: list[Path], base_branch: str) -> None:
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"command source must be a regular file: {source}")
         body = source.read_text(encoding="utf-8").replace("[BASE_BRANCH]", base_branch)
-        body = rewrite_command_paths(body)
+        body = rewrite_command_paths(body, f".claude/commands/{name}.md")
         if not body.strip():
             raise ValueError(f"empty Rig command source: {source}")
         if SHELL_BLOCK.search(body):
