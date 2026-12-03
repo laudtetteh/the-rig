@@ -90,6 +90,25 @@ PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
 
+# Discovery belongs to the CLI. A router that reads records is a divergence.
+# `find ` is here because a shell-out to `find "$HOME/.rig/projects"` bypasses
+# the CLI just as surely as reading a `.jsonl` file does. Bare `ls ` is
+# deliberately absent: it matches prose such as "fails `record_changed`".
+RIG_SESSIONS_FORBIDDEN_TOKENS=(
+  '.jsonl' 'memory/sessions' 'sessions/' 'os.listdir' 'glob('
+  'os.walk' 'subprocess' 'python3' 'pathlib' 'find ' 'ls -' 'ls "'
+)
+
+rig_sessions_discovery_violation() {
+  local command="$1" forbidden
+  for forbidden in "${RIG_SESSIONS_FORBIDDEN_TOKENS[@]}"; do
+    if grep -Fq -- "$forbidden" "$command"; then
+      printf 'rig-sessions.md reimplements discovery: %s\n' "$forbidden"
+      return 1
+    fi
+  done
+}
+
 @test "rig-sessions routes to bin/rig session instead of reading record files itself" {
   local command="$COMMAND_DIR/rig-sessions.md"
   [ -f "$command" ]
@@ -98,15 +117,48 @@ PY
   grep -Fq -- '--json' "$command"
   grep -Fq 'confirmation_token' "$command"
   grep -Fq 'no_write' "$command"
-  # Discovery belongs to the CLI. A router that reads records is a divergence.
-  local forbidden
-  for forbidden in '.jsonl' 'memory/sessions' 'sessions/' 'os.listdir' 'glob(' \
-                   'os.walk' 'subprocess' 'python3' 'pathlib' 'ls -' 'ls "'; do
-    if grep -Fq -- "$forbidden" "$command"; then
-      printf 'rig-sessions.md reimplements discovery: %s\n' "$forbidden"
+  run rig_sessions_discovery_violation "$command"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "rig-sessions discovery guard rejects a router that shells out to find" {
+  local seeded="$BATS_TEST_TMPDIR/rig-sessions-find.md"
+  cp "$COMMAND_DIR/rig-sessions.md" "$seeded"
+  printf '\nfind "$HOME/.rig/projects" -name '\''session-*.json'\''\n' >> "$seeded"
+  run rig_sessions_discovery_violation "$seeded"
+  if [ "$status" -eq 0 ]; then
+    printf 'seeded find router passed the discovery guard\n'
+    return 1
+  fi
+  case "$output" in
+    *'reimplements discovery: find '*) ;;
+    *)
+      printf 'find token did not fire: %s\n' "$output"
+      return 1
+      ;;
+  esac
+}
+
+@test "rig-sessions discovery guard rejects every forbidden token but keeps ls out" {
+  local token seeded
+  for token in "${RIG_SESSIONS_FORBIDDEN_TOKENS[@]}"; do
+    if [ "$token" = 'ls ' ]; then
+      printf 'bare "ls " matches prose and must stay out of the token list\n'
+      return 1
+    fi
+    seeded="$BATS_TEST_TMPDIR/forbidden-token.md"
+    printf '%s\n' "$token" > "$seeded"
+    run rig_sessions_discovery_violation "$seeded"
+    if [ "$status" -eq 0 ]; then
+      printf 'discovery guard accepted forbidden token: %s\n' "$token"
       return 1
     fi
   done
+  # The prose that made bare `ls ` unusable still passes the narrowed list.
+  seeded="$BATS_TEST_TMPDIR/prose.md"
+  printf 'or the selected anchors fails `record_changed`\n' > "$seeded"
+  run rig_sessions_discovery_violation "$seeded"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
 
 @test "rig-sessions scopes index queries to the current project unless --all is explicit" {

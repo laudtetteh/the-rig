@@ -54,7 +54,8 @@ them.
 ## Confirm
 
 Every write route is two calls: the preview above, then **the same preview
-invocation with `--confirm <token>` appended**. Nothing else changes — keep
+invocation with `--confirm <token>` appended** — except legacy restore, which
+appends `--restore <token>` instead. Nothing else changes — keep
 `--older-than`, every `--anchor`, `--acknowledge-active`, `--file`, `--agent`, and
 `--native-session-id`. The token is bound to the records and to those flags: changing
 `--older-than`, `--acknowledge-active`, or the selected anchors fails `record_changed`,
@@ -71,9 +72,9 @@ and omitting a required identifier is refused as invalid input.
 `--reason` is required at repair confirm and must be 120 characters or fewer with
 neither the anchor nor the native ID in it. `--agent` takes `claude` or `codex`;
 `opencode` is advertised in the CLI usage but rejected, so never pass it. Confirm
-only when the preview carries `no_write: true` and an empty `refusal_reasons`;
-otherwise report those reasons and stop. `--recover <archive_id>` is only for an
-interrupted operation the CLI reports; it is not a general retry.
+only when the preview carries `no_write: true` and an empty or absent
+`refusal_reasons`; otherwise report those reasons and stop. `--recover <archive_id>`
+is only for an interrupted operation the CLI reports; it is not a general retry.
 
 Show the preview's `confirmation_token` and the records it covers, then wait for the
 user to approve that exact token before appending `--confirm`. Never auto-confirm from
