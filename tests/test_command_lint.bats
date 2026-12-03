@@ -292,8 +292,13 @@ PY
 
 @test "rig-upgrade.md: --version separates installed layers from installer checkout" {
   grep -Fq 'GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"' "$COMMAND_DIR/rig-upgrade.md"
-  run grep -F '.rig-global-manifest.json' "$COMMAND_DIR/rig-upgrade.md"
-  [ "$status" -ne 0 ]
+  # The version metadata lives in the .rig-global-manifest.json sidecar written
+  # by write_manifest_metadata(); the text manifest is a hash list with no
+  # version header. Reading the sidecar is deliberate and required (#865) —
+  # this test previously asserted the opposite and locked in the bug.
+  grep -Fq 'GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'with open(sidecar) as fh:' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'print("not installed")' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'GLOBAL_LAYER_VERSION' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'INSTALLER_CHECKOUT="${RIG_INSTALLER_SRC:-}"' "$COMMAND_DIR/rig-upgrade.md"
   grep -Fq 'INSTALLER_BRANCH=$(git -C "$INSTALLER_CHECKOUT" rev-parse --abbrev-ref HEAD' "$COMMAND_DIR/rig-upgrade.md"
