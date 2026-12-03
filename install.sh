@@ -86,7 +86,7 @@ confirm() {
     [[ "$default" =~ ^[Yy]$ ]]
     return
   fi
-  read -r -p "$(echo -e "${BOLD}?${RESET} ${msg} ${prompt} ")" answer
+  read -r -p "$(echo -e "${BOLD}?${RESET} ${msg} ${prompt} ")" answer || true
   answer="${answer:-$default}"
   [[ "$answer" =~ ^[Yy]$ ]]
 }
@@ -2048,7 +2048,7 @@ else
       echo "  4) Merge        — smart-merge .claude/settings.json; skip everything else"
       echo "  5) Upgrade      — update Rig-owned files; skip user-owned; diff on custom"
       blank
-      read -r -p "$(echo -e "${BOLD}?${RESET} Choose strategy [1/2/3/4/5] (default: 2): ")" strategy_input
+      read -r -p "$(echo -e "${BOLD}?${RESET} Choose strategy [1/2/3/4/5] (default: 2): ")" strategy_input || true
       strategy_input="${strategy_input:-2}"
       case "$strategy_input" in
         1) COLLISION_STRATEGY="interactive" ;;
@@ -2093,11 +2093,11 @@ choose_agent_target() {
   if [[ "$layer" == project ]]; then
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
     echo "  5) Claude + OpenCode  6) Codex + OpenCode  7) OpenCode  8) All" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice || true
     case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo claude,opencode;; 6) echo codex,opencode;; 7) echo opencode;; 8) echo all;; *) error "Invalid target choice"; return 2;; esac
   else
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice || true
     case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
   fi
 }
@@ -3861,7 +3861,7 @@ PYEOF
     fi
     local choice
     while true; do
-      read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice
+      read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice || true
       case "${choice:-}" in
         o|O)
           _upgrade_write "$src" "$dest" "$base"
@@ -5167,7 +5167,7 @@ if [[ "$DO_PROJECT" == true ]]; then
     # omitted, regardless of --strategy.
     if [[ -t 0 && -z "$AGENT_MODE" ]]; then
       ask "Project name (used in CLAUDE.md)?"
-      read -r -p "    Name [${DEFAULT_PROJECT_NAME}]: " PROJECT_NAME_INPUT
+      read -r -p "    Name [${DEFAULT_PROJECT_NAME}]: " PROJECT_NAME_INPUT || true
       PROJECT_NAME="${PROJECT_NAME_INPUT:-$DEFAULT_PROJECT_NAME}"
     else
       PROJECT_NAME="$DEFAULT_PROJECT_NAME"
@@ -5226,7 +5226,7 @@ if [[ "$DO_PROJECT" == true ]]; then
     # early lookahead.
     if [[ -t 0 && -z "$AGENT_MODE" ]]; then
       ask "What is the base branch for this repo?"
-      read -r -p "    Branch [${_DEFAULT_BASE}]: " _BASE_INPUT
+      read -r -p "    Branch [${_DEFAULT_BASE}]: " _BASE_INPUT || true
       BASE_BRANCH="${_BASE_INPUT:-$_DEFAULT_BASE}"
     else
       BASE_BRANCH="$_DEFAULT_BASE"
@@ -5587,7 +5587,7 @@ PYEOF
     echo "  a) All (recommended)"
     echo "  b) Let me choose"
     blank
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [a/b] (default: a): ")" component_choice
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [a/b] (default: a): ")" component_choice || true
     component_choice="${component_choice:-a}"
   fi
 

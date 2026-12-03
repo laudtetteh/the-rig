@@ -42,6 +42,20 @@ make_repo() {
   [ ! -e "$home/.claude" ]
 }
 
+@test "menu choice 5 with EOF after it takes the documented strategy default" {
+  local home="$BATS_TEST_TMPDIR/home" project="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$home"
+  make_repo "$project"
+  # Choice 5 opens the strategy prompt; EOF there must not exit 1 under
+  # `set -e`. The documented default is 2 (Skip), and the component prompt
+  # that follows must also survive EOF with its own default (All).
+  run bash -c 'printf "5\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Strategy: skip"* ]] || return 1
+  [ -f "$project/bin/rig" ]
+  [ ! -e "$home/.claude" ]
+}
+
 @test "global-only and project-only together are rejected before any writes" {
   local home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home"
