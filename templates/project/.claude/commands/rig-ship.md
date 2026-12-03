@@ -58,10 +58,10 @@ configuration error.
 
 Read the task file's `**GitHub issue**:` field.
 
-- If it contains a real issue number (e.g. `#12`): state it and proceed.
-- If it contains multiple issue numbers (e.g. `#12, #13`): state every issue and
+- If it contains a real GitHub issue number (e.g. `#12`): state it and proceed.
+- If it contains multiple GitHub issue numbers (e.g. `#12, #13`): state every issue and
   treat this as a multi-issue PR candidate. Verify the PR body later closes each
-  intended issue on its own `Closes #N` line.
+  intended issue on its own GitHub `Closes #N` line.
 - If it is `N/A (issue-tracking: none)`: proceed — the project setting was already applied.
 - If it is empty or a placeholder: **stop.**
   Say: "No GitHub issue linked. Per SHIP_WORKFLOW Step 0, the issue must exist
@@ -89,7 +89,9 @@ existing nonempty reference. Run
 `python3 bin/rig-tracker-config.py validate-ref CLAUDE.md "REF"` for each
 reference, replacing `REF` with its actual value. Ask the user
 to supply a missing reference and record it before continuing. The agent
-does not create tickets through a non-GitHub tracker.
+does not create tickets through a non-GitHub tracker, and closes the ticket
+through that tracker's own workflow after merge — never with a GitHub close
+keyword such as `Closes #N`.
 
 Do not proceed to Step 3 until the configured tracker's reference is confirmed
 (or `issue-tracking: none` is set).
@@ -523,17 +525,19 @@ regardless of autonomy level.
 
 ## Step 6 — Show the commit message and wait for go-ahead
 
-Compose the commit message in conventional format:
+Compose the commit message in conventional format (`REF` is the configured
+tracker reference; under `issue-tracking: github` it is `#N`):
 
 ```
-type(scope): short description [#N]
+type(scope): short description [REF]
 
 Body: explain WHY, not what. The diff shows what.
 ```
 
-For a multi-issue task, the subject may carry the primary issue, but the body
-must list all linked issues. Example: `Refs #12, #13`; use PR closing keywords
-only in the PR body unless this commit itself is the tracked closure mechanism.
+For a multi-issue task, the subject may carry the primary issue, but the PR
+body must list all linked issues. Under github, use `Refs #12, #13` in the body;
+use PR closing keywords only in the PR body unless this commit itself is the
+tracked closure mechanism.
 
 Display it. Then ask:
 > "Commit with this message? [yes / edit]"
@@ -671,7 +675,7 @@ gh api repos/{owner}/{repo}/pulls/[N] --method PATCH --input /tmp/ship-pr-payloa
 gh pr view [N] --json title,body
 ```
 5. Check labels: `gh pr view [N] --json labels` — add any missing labels for new work areas
-6. Verify the `Closes #[issue]` line covers all linked issues for the full scope of work
+6. Under github, verify the `Closes #[issue]` line covers all linked issues for the full scope of work
 
 If user chooses **[k]**: skip to Notes. Done.
 
@@ -697,7 +701,8 @@ Fill in every section of the template — do not leave placeholders, skip sectio
 or collapse multiple sections into one. If a section does not apply, write "N/A"
 or delete it. Never silently ignore the template.
 
-If no template exists, use this fallback:
+If no template exists, use this fallback. The `## Closes` section follows the
+`tracker` value from Step 2; it is not always GitHub:
 ```
 ## Summary
 
@@ -713,15 +718,22 @@ If no template exists, use this fallback:
 - Runtime/config dependencies:
 
 ## Closes
-Closes #N
+[tracker closing reference]
 
 ## Test plan
 
 ## Notes
 ```
 
-For a multi-issue PR, render the `## Closes` section as one closing line per
-issue:
+Fill that section by tracker:
+
+- `github`: `Closes #N`, one line per intended issue.
+- Any other tracker: the configured reference (e.g. `ENG-123`) and close the
+  ticket through that tracker's own workflow — never a GitHub close keyword.
+- `none`: delete the `## Closes` section.
+
+For a multi-issue PR under `issue-tracking: github`, render the `## Closes`
+section as one closing line per issue:
 
 ```markdown
 Closes #12
