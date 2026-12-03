@@ -24,6 +24,10 @@
 # For approved patterns: outputs JSON decision with behavior: allow.
 # For all other patterns: exits 0 with no output (normal permission handling).
 #
+# This is a decision hook. Undecodable or malformed input fails closed: it emits
+# no decision and exits 0, so normal permission handling still asks the user.
+# It never allows from a payload it could not decode.
+#
 # Input JSON: {"tool_name": "...", "tool_input": {...}, ...}
 # Output JSON: {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
 #               "decision": {"behavior": "allow"}}}
@@ -47,8 +51,14 @@ DECISION=$(printf '%s' "$INPUT" | RIG_DIR="$RIG_DIR" python3 -c "
 import json, sys, re, os, shlex
 
 try:
-    data = json.load(sys.stdin)
-except Exception:
+    # Bytes in, decoded UTF-8 explicitly and strictly. Text stdin used the
+    # process locale; under LC_ALL=C with PYTHONUTF8=0 valid non-ASCII bytes
+    # became surrogates, and invalid bytes were silently replaced (#851).
+    data = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError('event is not an object')
+except (ValueError, UnicodeError):
+    # Fail closed: no decision, no output, normal permission handling prompts.
     sys.exit(0)
 
 tool_name = data.get('tool_name', '')
@@ -64,14 +74,15 @@ def allow():
             }
         }
     }
-    print(json.dumps(out))
+    # Bytes out: stdout must never depend on the caller's locale (#851).
+    sys.stdout.buffer.write((json.dumps(out) + '\n').encode('utf-8'))
     sys.exit(0)
 
-# Read — always safe
+# Read is always safe.
 if tool_name == 'Read':
     allow()
 
-# Bash — validate the complete command. Shell syntax outside this deliberately
+# Bash: validate the complete command. Shell syntax outside this deliberately
 # narrow grammar falls through to normal permission handling.
 if tool_name == 'Bash':
     cmd = tool_input.get('command', '').strip()
@@ -148,7 +159,7 @@ if tool_name == 'Bash':
     if valid and seen_command:
         allow()
 
-# Edit/Write — auto-approve Markdown notes in Rig's own memory, tasks, and docs.
+# Edit/Write: auto-approve Markdown notes in Rig's own memory, tasks, and docs.
 # Paths are resolved first so '..' segments and symlinks cannot reach other
 # files. Only .md files qualify: nothing a hook sources or executes is ever
 # covered by this rule.
@@ -176,7 +187,7 @@ if tool_name in ('Edit', 'Write') and rig_dir:
     if not os.path.exists(strict_sentinel) and rig_note_path(tool_input.get('file_path')):
         allow()
 
-# Not an approved pattern — fall through to normal permission handling
+# Not an approved pattern: fall through to normal permission handling
 sys.exit(0)
 " 2>/dev/null || true)
 

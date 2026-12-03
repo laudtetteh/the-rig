@@ -64,24 +64,52 @@ SESSION_FILE="${RIG_SESSION_FILE:-$RIG_DIR/memory/sessions/session-${SESSION_PID
 NATIVE_SESSION_ID=""
 INPUT=$(cat)
 if command -v python3 >/dev/null 2>&1; then
-  NATIVE_SESSION_ID=$(printf '%s' "$INPUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("session_id", ""))' 2>/dev/null || true)
+  # Bytes in, UTF-8 decoded explicitly: a text read uses the process locale, so
+  # under LC_ALL=C with PYTHONUTF8=0 a non-ASCII payload decoded to surrogates
+  # or raised, and the session identity was lost (#851).
+  NATIVE_SESSION_ID=$(printf '%s' "$INPUT" | python3 -c '
+import json, sys
+try:
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    sys.stdout.buffer.write((str(data.get("session_id", "")) + "\n").encode("utf-8"))
+except (ValueError, TypeError, AttributeError):
+    pass
+' 2>/dev/null || true)
 fi
 if [[ -n "$NATIVE_SESSION_ID" && -x "$REPO/bin/rig" ]]; then
   _resolved=$("$REPO/bin/rig" session resolve --agent "${RIG_AGENT:-claude}" --native-session-id "$NATIVE_SESSION_ID" --json 2>/dev/null) || exit 0
-  SESSION_FILE=$(printf '%s' "$_resolved" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])' 2>/dev/null) || exit 0
+  SESSION_FILE=$(printf '%s' "$_resolved" | python3 -c '
+import json, sys
+try:
+    # Same explicit UTF-8 decode as the payload above (#851).
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    sys.stdout.buffer.write((str(data["session_file"]) + "\n").encode("utf-8"))
+except (ValueError, KeyError, TypeError):
+    raise SystemExit(1)
+' 2>/dev/null) || exit 0
 fi
 if [[ -f "$SESSION_FILE" ]]; then
   # Single python3 call for both fields — halves subprocess cost and avoids
   # a race where the file changes between two sequential reads.
   _session_data=$(SESSION_F="$SESSION_FILE" python3 -c "
 import json, os, sys
+
+def emit(text):
+    # Bytes out: the anchor or tentative name may be non-ASCII, and text
+    # stdout is ASCII-encoded under LC_ALL=C with PYTHONUTF8=0 (#851).
+    sys.stdout.buffer.write((text + '\n').encode('utf-8'))
+
 try:
-    d = json.load(open(os.environ['SESSION_F']))
-    sys.stdout.write((d.get('anchor') or 'none') + '\n')
-    names=d.get('names', {})
-    sys.stdout.write((names.get('tentative') or d.get('tentative_name') or 'none') + '\n')
+    # Explicit UTF-8: the default text mode uses the process locale and raised
+    # on a non-ASCII session record, hiding the session identity (#851).
+    with open(os.environ['SESSION_F'], encoding='utf-8', errors='replace') as handle:
+        d = json.load(handle)
+    emit(d.get('anchor') or 'none')
+    names = d.get('names', {})
+    emit(names.get('tentative') or d.get('tentative_name') or 'none')
 except Exception:
-    sys.stdout.write('none\nnone\n')
+    emit('none')
+    emit('none')
 " 2>/dev/null || printf 'none\nnone\n')
   SESSION_ANCHOR=$(printf '%s' "$_session_data" | head -1)
   TENTATIVE_NAME=$(printf '%s' "$_session_data" | tail -n +2 | head -1)
@@ -137,9 +165,14 @@ mv "$CHECKPOINT_TMP" "$CHECKPOINT" || exit 0
 
 if command -v python3 >/dev/null 2>&1 && [[ -f "$CHECKPOINT" ]]; then
   CHECKPOINT_F="$CHECKPOINT" python3 -c "
-import json, os
-ctx = open(os.environ['CHECKPOINT_F']).read()
-print(json.dumps({'systemMessage': ctx}))
+import json, os, sys
+# Bytes in, UTF-8 decoded explicitly: reading the checkpoint as text used the
+# process locale, so under LC_ALL=C with PYTHONUTF8=0 the read raised and the
+# whole checkpoint disappeared (#851). Bytes out as well: print() encodes with
+# the same wrong locale.
+with open(os.environ['CHECKPOINT_F'], 'rb') as handle:
+    ctx = handle.read().decode('utf-8', 'replace')
+sys.stdout.buffer.write((json.dumps({'systemMessage': ctx}) + '\n').encode('utf-8'))
 " 2>/dev/null || true
 fi
 

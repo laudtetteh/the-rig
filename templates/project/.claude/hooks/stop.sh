@@ -42,10 +42,19 @@ NATIVE_SESSION_ID=""
 if command -v python3 >/dev/null 2>&1; then
   _identity_input=$(printf '%s' "$INPUT" | python3 -c "
 import json, sys
+
+def emit(text):
+    # Bytes out: SessionEnd payloads carry non-ASCII session ids, and text
+    # stdout is ASCII-encoded under LC_ALL=C with PYTHONUTF8=0 (#851).
+    sys.stdout.buffer.write((text + '\n').encode('utf-8'))
+
 try:
-    d=json.load(sys.stdin)
-    print(d.get('source', ''))
-    print(d.get('session_id', ''))
+    # Bytes in, UTF-8 decoded explicitly: a text read used the process locale,
+    # so under LC_ALL=C with PYTHONUTF8=0 a non-ASCII payload decoded to
+    # surrogates, and writing it back raised and dropped the identity (#851).
+    d = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
+    emit(str(d.get('source', '')))
+    emit(str(d.get('session_id', '')))
 except Exception:
     pass
 " 2>/dev/null || true)
@@ -63,8 +72,23 @@ SESSION_PID="${RIG_SESSION_PID:-$PPID}"
 SESSION_FILE="${RIG_SESSION_FILE:-$RIG_DIR/memory/sessions/session-${SESSION_PID}.json}"
 if [[ -n "$NATIVE_SESSION_ID" && -x "$REPO/bin/rig" ]]; then
   _resolved=$("$REPO/bin/rig" session resolve --agent "${RIG_AGENT:-claude}" --native-session-id "$NATIVE_SESSION_ID" --json 2>/dev/null) || exit 0
-  SESSION_FILE=$(printf '%s' "$_resolved" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])' 2>/dev/null) || exit 0
-  RIG_SESSION_ANCHOR=$(printf '%s' "$_resolved" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])' 2>/dev/null) || exit 0
+  SESSION_FILE=$(printf '%s' "$_resolved" | python3 -c '
+import json, sys
+try:
+    # Same explicit UTF-8 decode and byte-safe output as the identity pass (#851).
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    sys.stdout.buffer.write((str(data["session_file"]) + "\n").encode("utf-8"))
+except (ValueError, KeyError, TypeError):
+    raise SystemExit(1)
+' 2>/dev/null) || exit 0
+  RIG_SESSION_ANCHOR=$(printf '%s' "$_resolved" | python3 -c '
+import json, sys
+try:
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    sys.stdout.buffer.write((str(data["anchor"]) + "\n").encode("utf-8"))
+except (ValueError, KeyError, TypeError):
+    raise SystemExit(1)
+' 2>/dev/null) || exit 0
 fi
 
 # ── Dispatch ──────────────────────────────────────────────────────────────────
@@ -239,7 +263,11 @@ import datetime, fcntl, json, os, tempfile
 try:
     p = os.environ['SESSION_F']
     lock=open(p+'.lock','a+'); fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
-    with open(p) as f:
+    # Explicit UTF-8: the default text mode uses the process locale and raised
+    # on a non-ASCII session record, silently skipping the lifecycle update
+    # under LC_ALL=C with PYTHONUTF8=0 (#851). surrogateescape keeps any
+    # undecodable byte intact instead of rewriting the record lossily.
+    with open(p, encoding='utf-8', errors='surrogateescape') as f:
         d = json.load(f)
     if d.get('schema_version') == 1:
         now=datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec='seconds')
@@ -247,7 +275,7 @@ try:
         d['lifecycle'].update({'state':'ended_no_wrap' if d.get('flags',{}).get('wrap_needed') else 'inactive','last_event':'session_end','last_event_at':now,'end_reason':os.environ['END_SOURCE']})
     else: d['status'] = 'ended-no-wrap'
     fd,tmp=tempfile.mkstemp(prefix='.session-',suffix='.tmp',dir=os.path.dirname(p))
-    with os.fdopen(fd,'w') as f: json.dump(d,f,indent=2); f.write('\n'); f.flush(); os.fsync(f.fileno())
+    with os.fdopen(fd,'w',encoding='utf-8') as f: json.dump(d,f,indent=2); f.write('\n'); f.flush(); os.fsync(f.fileno())
     os.replace(tmp,p)
 except Exception:
     pass

@@ -146,7 +146,16 @@ except Exception:
   NATIVE_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[1])' 2>/dev/null || true)
   ROOT_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[2])' 2>/dev/null || true)
   PARENT_NATIVE_SESSION_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[3])' 2>/dev/null || true)
-  NATIVE_TITLE=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[4])' 2>/dev/null || true)
+  # Bytes out for the title: it is user text and may be non-ASCII, so text
+  # stdout would raise and drop it under LC_ALL=C with PYTHONUTF8=0 (#851).
+  NATIVE_TITLE=$(printf '%s' "$_identity_input" | python3 -c '
+import json, sys
+try:
+    value = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[4]
+    sys.stdout.buffer.write((str(value) + "\n").encode("utf-8"))
+except (ValueError, IndexError, TypeError):
+    pass
+' 2>/dev/null || true)
   AGENT_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[5])' 2>/dev/null || true)
 fi
 
