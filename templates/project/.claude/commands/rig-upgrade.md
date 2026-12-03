@@ -97,26 +97,55 @@ CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
 CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
 
 # Global installed layer version from manifest metadata. The global layer does
-# not install a VERSION file; the resolved root's .rig-global-manifest is the
-# installed-artifact provenance source.
+# not install a VERSION file. The resolved root's .rig-global-manifest is the
+# installed-artifact provenance source, and its JSON sidecar
+# (.rig-global-manifest.json, written by write_manifest_metadata()) carries the
+# version. The text manifest itself records only SHA256 lines and its header
+# carries no version, so it must never be parsed as JSON (#865).
 GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"
+GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"
 # A relocated root may still hold only the legacy manifest until the next
 # upgrade rewrites it. Report that layer's provenance instead of "not installed".
 GLOBAL_MANIFEST_LEGACY=false
-if [[ ! -f "$GLOBAL_MANIFEST" && -n "${CLAUDE_CONFIG_DIR:-}" && -f "$HOME/.claude/.rig-global-manifest" ]]; then
+if [[ ! -f "$GLOBAL_MANIFEST" && ! -f "$GLOBAL_MANIFEST_JSON" \
+      && -n "${CLAUDE_CONFIG_DIR:-}" \
+      && ( -f "$HOME/.claude/.rig-global-manifest" || -f "$HOME/.claude/.rig-global-manifest.json" ) ]]; then
   GLOBAL_MANIFEST="$HOME/.claude/.rig-global-manifest"
+  GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"
   GLOBAL_MANIFEST_LEGACY=true
 fi
-GLOBAL_LAYER_VERSION=$(python3 - "$GLOBAL_MANIFEST" <<'PY' 2>/dev/null || echo "not installed"
-import json, sys
-with open(sys.argv[1]) as fh:
-    entries = json.load(fh).get("entries", {})
-versions = sorted({entry.get("base_revision") or entry.get("installer_version") for entry in entries.values() if isinstance(entry, dict) and (entry.get("base_revision") or entry.get("installer_version"))})
-print(versions[-1] if versions else "unknown")
+# Read the sidecar for the version. A present layer whose sidecar is missing or
+# corrupt reports "unknown"; only a genuinely absent layer says "not installed".
+GLOBAL_LAYER_VERSION=$(python3 - "$GLOBAL_MANIFEST" "$GLOBAL_MANIFEST_JSON" <<'PY' 2>/dev/null || echo "unknown"
+import json, os, sys
+manifest, sidecar = sys.argv[1], sys.argv[2]
+version = None
+try:
+    with open(sidecar) as fh:
+        entries = json.load(fh).get("entries", {})
+    if isinstance(entries, dict):
+        versions = sorted({
+            entry.get("base_revision") or entry.get("installer_version")
+            for entry in entries.values()
+            if isinstance(entry, dict)
+            and (entry.get("base_revision") or entry.get("installer_version"))
+        })
+        if versions:
+            version = versions[-1]
+except (OSError, ValueError, AttributeError):
+    pass
+if version:
+    print(version)
+elif os.path.exists(manifest) or os.path.exists(sidecar):
+    print("unknown")
+else:
+    print("not installed")
 PY
 )
-GLOBAL_LAYER_TS=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$GLOBAL_MANIFEST" 2>/dev/null \
-  || stat -c "%y" "$GLOBAL_MANIFEST" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
+GLOBAL_LAYER_TS_SOURCE="$GLOBAL_MANIFEST"
+[[ -f "$GLOBAL_LAYER_TS_SOURCE" ]] || GLOBAL_LAYER_TS_SOURCE="$GLOBAL_MANIFEST_JSON"
+GLOBAL_LAYER_TS=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$GLOBAL_LAYER_TS_SOURCE" 2>/dev/null \
+  || stat -c "%y" "$GLOBAL_LAYER_TS_SOURCE" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
   || echo "unknown")
 
 # Configured installer checkout version. This supplies future upgrades; it

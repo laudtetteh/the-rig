@@ -798,3 +798,94 @@ PROJECT_AGENTS='codex'")
   [ "$status" -eq 0 ]
   [[ "$output" == *"GLOBAL_PHASE=run layers=Codex ($codex_root/skills)"* ]] || false
 }
+
+# ── --version global layer metadata (#865) ────────────────────────────────────
+
+# Execute the --version block with an isolated HOME and a stub gh so no network
+# call happens, then print the resolved layer variables.
+_version_snippet() {
+  local preamble="$1" script
+  script=$(_snippet_script "$RIG_UPGRADE" 'GLOBAL_MANIFEST_LEGACY=false' "cd '$PROJECT'
+mkdir -p '$TEST_TMP/bin'
+printf '#!/bin/sh\nexit 1\n' > '$TEST_TMP/bin/gh'
+chmod +x '$TEST_TMP/bin/gh'
+PATH='$TEST_TMP/bin:$PATH'
+export PATH
+$preamble")
+  cat >> "$script" <<'EOF'
+printf 'LAYER_VERSION=%s\n' "$GLOBAL_LAYER_VERSION"
+printf 'MANIFEST=%s\n' "$GLOBAL_MANIFEST"
+printf 'LEGACY=%s\n' "$GLOBAL_MANIFEST_LEGACY"
+EOF
+  echo "$script"
+}
+
+@test "rig-upgrade --version: a default global install reports its layer and version" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  cat > "$HOME/.claude/.rig-global-manifest.json" <<'EOF'
+{"schema_version": 1, "entries": {
+  "CLAUDE.md": {"installer_version": "1.16.0", "base_revision": "1.16.0"}
+}}
+EOF
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.16.0"* ]] || false
+  [[ "$output" == *"MANIFEST=$HOME/.claude/.rig-global-manifest"* ]] || false
+  [[ "$output" == *"LEGACY=false"* ]] || false
+}
+
+@test "rig-upgrade --version: a relocated install reports the resolved layer" {
+  local claude_root="$TEST_TMP/claude-config"
+  mkdir -p "$claude_root"
+  : > "$claude_root/.rig-global-manifest"
+  cat > "$claude_root/.rig-global-manifest.json" <<'EOF'
+{"schema_version": 1, "entries": {
+  "CLAUDE.md": {"installer_version": "1.17.0", "base_revision": "1.17.0"}
+}}
+EOF
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR='$claude_root'
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.17.0"* ]] || false
+  [[ "$output" == *"MANIFEST=$claude_root/.rig-global-manifest"* ]] || false
+  [[ "$output" == *"LEGACY=false"* ]] || false
+}
+
+@test "rig-upgrade --version: a genuinely absent layer says not installed" {
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=not installed"* ]] || false
+}
+
+@test "rig-upgrade --version: a corrupt sidecar says unknown, not not-installed" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  printf 'this is not json\n' > "$HOME/.claude/.rig-global-manifest.json"
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=unknown"* ]] || false
+  [[ "$output" != *"LAYER_VERSION=not installed"* ]] || false
+}
+
+@test "rig-upgrade --version: a layer with no version sidecar says unknown" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=unknown"* ]] || false
+}
