@@ -8,6 +8,9 @@
 # #861 tightens the guard to per-sentence and per-fence context (a stray
 # "GitHub" elsewhere in the paragraph no longer exempts a real `[#12]`), and
 # covers the shipped PR template and ship fallbacks too.
+# #870 closes the fenced-example gap #861 left: a fence is labelled by the last
+# sentence of the preceding block, and a heading clears that label, so neither a
+# sibling sentence nor an earlier section can exempt a GitHub-only example.
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
@@ -51,17 +54,22 @@ def units(text):
     """Yield (context, chunk) pairs; context is what must name GitHub."""
     out = []
     buffer = []
-    last_paragraph = ""
+    # #870: a fence is labelled by the last *sentence* of the preceding block,
+    # not by the joined paragraph, and a heading clears the label so a previous
+    # section cannot vouch for the next fence.
+    last_sentence = ""
     in_fence = False
     fence_label = ""
 
     def close():
-        nonlocal buffer, last_paragraph
+        nonlocal buffer, last_sentence
         if buffer:
             joined = " ".join(item.strip() for item in buffer)
-            last_paragraph = joined
-            for sentence in split_sentences(joined):
+            sentences = split_sentences(joined)
+            for sentence in sentences:
                 out.append((sentence, sentence))
+            if sentences:
+                last_sentence = sentences[-1]
             buffer = []
 
     for raw in text.splitlines():
@@ -73,8 +81,8 @@ def units(text):
                 fence_label = ""
             else:
                 in_fence = True
-                fence_label = last_paragraph
-                last_paragraph = ""
+                fence_label = last_sentence
+                last_sentence = ""
             continue
         if in_fence:
             out.append((fence_label, raw))
@@ -84,6 +92,8 @@ def units(text):
             continue
         if stripped.startswith("#") or stripped.startswith("|") or LIST_ITEM.match(raw):
             close()
+            if stripped.startswith("#"):
+                last_sentence = ""
             out.append((stripped, stripped))
             continue
         buffer.append(raw)
@@ -279,6 +289,61 @@ section as one line per issue:
 ```markdown
 Closes #12
 Closes #13
+```
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -eq 0 ]
+}
+
+@test "a fenced example is labelled by the preceding sentence, not the paragraph or section (#870)" {
+  local seeded="$BATS_TEST_TMPDIR/fence-label"
+  mkdir -p "$seeded"
+
+  # Same paragraph: the last sentence ("Linear tickets close in Linear.") is the
+  # label, so the earlier GitHub sentence must not exempt the fence.
+  cat > "$seeded/tracker-neutral.md" <<'MD'
+GitHub bodies use `Closes #12`. Linear tickets close in Linear.
+
+```markdown
+Closes #12
+```
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"Closes #12"*) ;;
+    *) return 1 ;;
+  esac
+
+  # A heading clears the label, so the GitHub sentence in the previous section
+  # cannot vouch for a fence in the Linear section.
+  cat > "$seeded/tracker-neutral.md" <<'MD'
+GitHub bodies use `Closes #12`.
+
+## Linear
+
+```markdown
+Closes #12
+```
+MD
+  run python3 "$CHECKER" "$seeded"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"Closes #12"*) ;;
+    *) return 1 ;;
+  esac
+
+  # The intended case still passes: the immediately preceding sentence is the
+  # label and it names GitHub.
+  cat > "$seeded/tracker-neutral.md" <<'MD'
+## Reference formats
+
+Configure the reference format from `CLAUDE.md`.
+
+GitHub projects append a concrete reference such as `[#12]` to the subject.
+
+```markdown
+type(scope): short description [#12]
 ```
 MD
   run python3 "$CHECKER" "$seeded"
