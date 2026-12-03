@@ -1,5 +1,6 @@
 <!--
-  On-demand global rule file — installed at ~/.claude/rig-rules/global-skills.md.
+  On-demand global rule file — installed in the Rig rules directory
+  ($CLAUDE_CONFIG_DIR/rig-rules/global-skills.md, default ~/.claude/rig-rules/global-skills.md).
   Referenced from the always-on core under "## On-demand rules": read it when
   choosing or invoking a bundled skill. Never `@`-imported (#798).
 
@@ -11,12 +12,13 @@
 # Global skills
 
 These skill files are loaded when the trigger phrase appears in conversation.
-Install them at `~/.claude/skills/`.
+Install them in the resolved Claude global skills directory
+(`$CLAUDE_CONFIG_DIR/skills/`, default `~/.claude/skills/`).
 
 | Skill | Trigger phrase | File |
 |---|---|---|
-| Refactor | "refactor this to…" | `~/.claude/skills/rig-refactor-basics/SKILL.md` |
-| Write tests | "write tests for…" | `~/.claude/skills/rig-write-tests-basics/SKILL.md` |
-| Code review | "review this" | `~/.claude/skills/rig-review-basics/SKILL.md` |
-| Debug | "why is this broken" | `~/.claude/skills/rig-debug-basics/SKILL.md` |
-| Explain | "explain this to me" | `~/.claude/skills/rig-explain-basics/SKILL.md` |
+| Refactor | "refactor this to…" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` |
+| Write tests | "write tests for…" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` |
+| Code review | "review this" | `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` |
+| Debug | "why is this broken" | `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` |
+| Explain | "explain this to me" | `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` |

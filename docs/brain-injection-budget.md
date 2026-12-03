@@ -50,7 +50,9 @@ file loads together with the importing file, which would leave them always-on.
 
 ## What moved, and where
 
-Each file is installed to `~/.claude/rig-rules/` and indexed by the core's
+Each file is installed to the Rig rules directory under the resolved Claude
+config root (`$CLAUDE_CONFIG_DIR/rig-rules/`, default `~/.claude/rig-rules/`) and
+indexed by the core's
 `## On-demand rules` table. The intro line above it gives the installed base
 path; the table is the only index, and every shipped file must appear in it.
 

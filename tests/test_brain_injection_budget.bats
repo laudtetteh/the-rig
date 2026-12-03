@@ -92,8 +92,10 @@ for orphan in sorted(shipped - indexed):
 if not indexed:
     problems.append("the always-on core indexes no on-demand rule files")
 
-if "Load the matching file from `~/.claude/rig-rules/`" not in core:
-    problems.append("the core does not tell the agent to load the file by path")
+if "the Rig rules directory" not in core:
+    problems.append("the core does not name the Rig rules directory")
+if "$CLAUDE_CONFIG_DIR/rig-rules/" not in core:
+    problems.append("the core does not resolve the Rig rules directory from CLAUDE_CONFIG_DIR")
 
 # The failure mode this guards: an import inlines the file with the importing
 # brain, so an "@-imported" on-demand rule is still always-on (#798). An import
@@ -273,17 +275,40 @@ REWORDED = {
         "# Full stack (optional — e.g. `docker compose up` only if the project ships a compose file)",
 }
 
+# #852 repointed the global skills table and its lead-in at the resolved
+# Claude config root. The units are exact pairs so the pre-split directive
+# cannot disappear: the replacement must be present, the old text must not be.
+REWORDED_GLOBAL = {
+    "Installed at: `~/.claude/CLAUDE.md` Loaded automatically by Claude Code at the start of every session, in every project.":
+        "Installed at: `$CLAUDE_CONFIG_DIR/CLAUDE.md` (default `~/.claude/CLAUDE.md`) "
+        "Loaded automatically by Claude Code at the start of every session, in every project.",
+    "Install them at `~/.claude/skills/`.":
+        "Install them in the resolved Claude global skills directory "
+        "(`$CLAUDE_CONFIG_DIR/skills/`, default `~/.claude/skills/`).",
+    "| Code review | \"review this\" | `~/.claude/skills/rig-review-basics/SKILL.md` |":
+        "| Code review | \"review this\" | `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` |",
+    "| Debug | \"why is this broken\" | `~/.claude/skills/rig-debug-basics/SKILL.md` |":
+        "| Debug | \"why is this broken\" | `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` |",
+    "| Explain | \"explain this to me\" | `~/.claude/skills/rig-explain-basics/SKILL.md` |":
+        "| Explain | \"explain this to me\" | `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` |",
+    "| Refactor | \"refactor this to…\" | `~/.claude/skills/rig-refactor-basics/SKILL.md` |":
+        "| Refactor | \"refactor this to…\" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` |",
+    "| Write tests | \"write tests for…\" | `~/.claude/skills/rig-write-tests-basics/SKILL.md` |":
+        "| Write tests | \"write tests for…\" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` |",
+}
+
 problems = []
-for old, new in REWORDED.items():
-    if new not in raw["project"]:
-        problems.append("reworded directive is missing from the brain: %s" % new[:160])
-    if old in live["project"]:
-        problems.append("reworded directive is still live: %s" % old[:160])
+for tag, pairs in (("project", REWORDED), ("global", REWORDED_GLOBAL)):
+    for old, new in pairs.items():
+        if new not in raw[tag]:
+            problems.append("%s reworded directive is missing from the brain: %s" % (tag, new[:160]))
+        if old in live[tag]:
+            problems.append("%s reworded directive is still live: %s" % (tag, old[:160]))
 for tag in ("global", "project"):
     if not pre[tag]:
         problems.append("empty pre-change fixture for %s" % tag)
         continue
-    reworded = set(REWORDED) if tag == "project" else set()
+    reworded = set(REWORDED) if tag == "project" else set(REWORDED_GLOBAL)
     removed = (pre[tag] - live[tag]) - reworded
     reviewed_moved = moved[tag] - reworded
     if removed != reviewed_moved:

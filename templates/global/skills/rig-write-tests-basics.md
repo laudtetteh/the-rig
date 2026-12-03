@@ -1,7 +1,7 @@
 # Skill: rig-write-tests-basics
 
 > Triggered by: "write tests for…"
-> Installed at: `~/.claude/skills/rig-write-tests-basics.md`
+> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` (default `~/.claude/skills/rig-write-tests-basics/SKILL.md`)
 
 When asked to write tests, follow this process.
 

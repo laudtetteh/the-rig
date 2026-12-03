@@ -240,3 +240,72 @@ assert item["state"] == "fail", item
 assert ".rig-global-manifest" in item["detail"] and "CLAUDE_CONFIG_DIR" in item["detail"], item
 PY
 }
+
+# ── Shipped content names the resolved root (#852) ────────────────────────────
+
+@test "relocated install's brain resolves its rules directory and doctor passes" {
+  run_global claude merge CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
+  [ "$status" -eq 0 ]
+  grep -Fq '$CLAUDE_CONFIG_DIR/rig-rules/' "$CLAUDE_DIR/CLAUDE.md"
+  grep -Fq '$CLAUDE_CONFIG_DIR/rig-rules/workflow.md' "$CLAUDE_DIR/rig-rules/workflow.md"
+
+  run_project
+  [ "$status" -eq 0 ]
+  CLAUDE_CONFIG_DIR="$CLAUDE_DIR" doctor_json > "$TEST_ROOT/relocated-brain.json"
+  python3 - "$TEST_ROOT/relocated-brain.json" "$CLAUDE_DIR/rig-rules" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.load(open(sys.argv[1]))["checks"]}
+item = checks["global_brain_rules_path"]
+assert item["state"] == "pass", item
+assert sys.argv[2] in item["detail"], item
+PY
+}
+
+@test "default layout's brain resolves its rules directory and doctor passes" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  grep -Fq '$CLAUDE_CONFIG_DIR/rig-rules/' "$TEST_HOME/.claude/CLAUDE.md"
+
+  run_project
+  [ "$status" -eq 0 ]
+  CLAUDE_CONFIG_DIR= doctor_json > "$TEST_ROOT/default-brain.json"
+  python3 - "$TEST_ROOT/default-brain.json" "$TEST_HOME/.claude/rig-rules" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.load(open(sys.argv[1]))["checks"]}
+item = checks["global_brain_rules_path"]
+assert item["state"] == "pass", item
+assert sys.argv[2] in item["detail"], item
+PY
+}
+
+@test "doctor fails when a relocated brain still points at the legacy rules directory" {
+  run_global claude merge CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
+  [ "$status" -eq 0 ]
+  run_project
+  [ "$status" -eq 0 ]
+
+  # Rewrite the brain to the pre-#852 wording: the rules exist, but only in the
+  # legacy root, which the provider never reads while the override is set.
+  python3 - "$CLAUDE_DIR/CLAUDE.md" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = ("`$CLAUDE_CONFIG_DIR/rig-rules/` when `CLAUDE_CONFIG_DIR` is set, "
+       "otherwise the `rig-rules/` directory beside this file")
+assert old in text, text
+path.write_text(text.replace(old, "`~/.claude/rig-rules/`"))
+PY
+  mkdir -p "$TEST_HOME/.claude/rig-rules"
+  cp "$CLAUDE_DIR/rig-rules/workflow.md" "$TEST_HOME/.claude/rig-rules/workflow.md"
+
+  CLAUDE_CONFIG_DIR="$CLAUDE_DIR" doctor_json > "$TEST_ROOT/stale-brain.json"
+  python3 - "$TEST_ROOT/stale-brain.json" "$TEST_HOME/.claude/rig-rules" "$CLAUDE_DIR/rig-rules" <<'PY'
+import json, sys
+checks = {item["name"]: item for item in json.load(open(sys.argv[1]))["checks"]}
+item = checks["global_brain_rules_path"]
+assert item["state"] == "fail", item
+assert sys.argv[2] in item["detail"], item
+assert sys.argv[3] in item["detail"], item
+assert "fix" in item, item
+PY
+}

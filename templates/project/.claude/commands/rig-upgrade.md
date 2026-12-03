@@ -85,10 +85,28 @@ else
   PROJECT_TS="n/a"
 fi
 
+# Provider configuration roots (#706/#852). Resolve exactly as install.sh does:
+# CLAUDE_CONFIG_DIR relocates the Claude global layer, CODEX_HOME the Codex one;
+# unset keeps the historical location. Every global path below uses these, so a
+# relocated install is measured where the provider actually reads.
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_DIR:-}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
+CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
+
 # Global installed layer version from manifest metadata. The global layer does
-# not install a VERSION file; ~/.claude/.rig-global-manifest is the
+# not install a VERSION file; the resolved root's .rig-global-manifest is the
 # installed-artifact provenance source.
-GLOBAL_MANIFEST="$HOME/.claude/.rig-global-manifest"
+GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"
+# A relocated root may still hold only the legacy manifest until the next
+# upgrade rewrites it. Report that layer's provenance instead of "not installed".
+GLOBAL_MANIFEST_LEGACY=false
+if [[ ! -f "$GLOBAL_MANIFEST" && -n "${CLAUDE_CONFIG_DIR:-}" && -f "$HOME/.claude/.rig-global-manifest" ]]; then
+  GLOBAL_MANIFEST="$HOME/.claude/.rig-global-manifest"
+  GLOBAL_MANIFEST_LEGACY=true
+fi
 GLOBAL_LAYER_VERSION=$(python3 - "$GLOBAL_MANIFEST" <<'PY' 2>/dev/null || echo "not installed"
 import json, sys
 with open(sys.argv[1]) as fh:
@@ -172,6 +190,10 @@ if [[ -n "$REPO" && ",$PROJECT_AGENTS," == *",codex,"* ]]; then
     CODEX_INFRA_STATUS="missing: ${missing_codex[*]}"
   fi
 fi
+
+if [[ "${GLOBAL_MANIFEST_LEGACY:-false}" == true ]]; then
+  echo "⚠️ Global manifest is only at $GLOBAL_MANIFEST; the next upgrade writes it to $CLAUDE_CONFIG_ROOT/.rig-global-manifest."
+fi
 ```
 
 Output:
@@ -234,9 +256,9 @@ Read the scope flag before Phase 0. The effective default depends on the layers
 this install can actually use, resolved at the start of Phase 0 (0f) and again
 in Phase 4:
 
-- the project targets Claude or Codex **and** a global manifest exists
-  (`~/.claude/.rig-global-manifest` for Claude, `~/.agents/.rig-global-manifest`
-  for Codex) → the default is `both`;
+- the project targets Claude or Codex **and** a global manifest exists under
+  the resolved provider root (`CLAUDE_CONFIG_DIR`, default `~/.claude`, for
+  Claude; `CODEX_HOME`, default `~/.agents`, for Codex) → the default is `both`;
 - otherwise (an OpenCode-only project, no global layer installed, a
   project-only install, or `--global-agent none`) → the default is project
   scope, and a global upgrade must be requested explicitly with
@@ -472,13 +494,38 @@ case ",$PROJECT_AGENTS," in *",codex,"*)    CODEX_PROJECT=true ;; esac
 case ",$PROJECT_AGENTS," in *",opencode,"*) OPENCODE_PROJECT=true ;; esac
 
 # A global layer is proven by its manifest, not by the target selection:
-# install.sh writes ~/.claude/.rig-global-manifest for the Claude global layer
-# and ~/.agents/.rig-global-manifest for the Codex one. OpenCode has no global
-# layer, and a project-only or "--global-agent none" install has neither.
+# install.sh writes the manifest under the resolved provider root
+# (CLAUDE_CONFIG_DIR, default ~/.claude; CODEX_HOME, default ~/.agents).
+# OpenCode has no global layer, and a project-only or "--global-agent none"
+# install has neither. Resolve the roots exactly as install.sh does (#706): a
+# check that only looks at ~/.claude reports "none" for a working relocated
+# install (#852).
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_DIR:-}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
+CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
+
 CLAUDE_GLOBAL=false
 CODEX_GLOBAL=false
-if [[ -f "$HOME/.claude/.rig-global-manifest" ]]; then CLAUDE_GLOBAL=true; fi
-if [[ -f "$HOME/.agents/.rig-global-manifest" ]]; then CODEX_GLOBAL=true; fi
+CLAUDE_GLOBAL_LEGACY=false
+CODEX_GLOBAL_LEGACY=false
+if [[ -f "$CLAUDE_CONFIG_ROOT/.rig-global-manifest" ]]; then
+  CLAUDE_GLOBAL=true
+elif [[ -n "${CLAUDE_CONFIG_DIR:-}" && -f "$HOME/.claude/.rig-global-manifest" ]]; then
+  # The provider reads only $CLAUDE_CONFIG_ROOT, so a manifest solely at the
+  # legacy root is a split install. Report the layer rather than "none"; the
+  # refresh writes it to the resolved root.
+  CLAUDE_GLOBAL=true
+  CLAUDE_GLOBAL_LEGACY=true
+fi
+if [[ -f "$CODEX_GLOBAL_ROOT/.rig-global-manifest" ]]; then
+  CODEX_GLOBAL=true
+elif [[ -n "${CODEX_HOME:-}" && -f "$HOME/.agents/.rig-global-manifest" ]]; then
+  CODEX_GLOBAL=true
+  CODEX_GLOBAL_LEGACY=true
+fi
 HAVE_GLOBAL=false
 if [[ "$CLAUDE_GLOBAL" == true || "$CODEX_GLOBAL" == true ]]; then
   HAVE_GLOBAL=true
@@ -489,10 +536,16 @@ fi
 # install does not have.
 GLOBAL_LAYERS=""
 if [[ "$CLAUDE_GLOBAL" == true ]]; then
-  GLOBAL_LAYERS="Claude (~/.claude/CLAUDE.md + ~/.claude/skills)"
+  GLOBAL_LAYERS="Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)"
 fi
 if [[ "$CODEX_GLOBAL" == true ]]; then
-  GLOBAL_LAYERS="${GLOBAL_LAYERS:+$GLOBAL_LAYERS; }Codex (~/.agents/skills)"
+  GLOBAL_LAYERS="${GLOBAL_LAYERS:+$GLOBAL_LAYERS; }Codex ($CODEX_GLOBAL_ROOT/skills)"
+fi
+if [[ "$CLAUDE_GLOBAL_LEGACY" == true ]]; then
+  echo "⚠️ Claude global manifest is only at ~/.claude/.rig-global-manifest; CLAUDE_CONFIG_DIR resolves to $CLAUDE_CONFIG_ROOT. The upgrade writes the layer to the resolved root."
+fi
+if [[ "$CODEX_GLOBAL_LEGACY" == true ]]; then
+  echo "⚠️ Codex global manifest is only at ~/.agents/.rig-global-manifest; CODEX_HOME resolves to $CODEX_GLOBAL_ROOT. The upgrade writes the layer to the resolved root."
 fi
 PROJECT_LAYERS=""
 if [[ "$CLAUDE_PROJECT" == true ]]; then PROJECT_LAYERS="Claude"; fi
@@ -1491,10 +1544,31 @@ Append the gate name from each `FAIL` line to `DOCTOR_FAILURES`.
 # rig-upgrade Phase 4 gate: which global layers exist, and can this project use them?
 GLOBAL_UPDATED=()
 GLOBAL_SKIPPED=()
+# Resolve the provider roots exactly as install.sh does (#706): the manifest
+# follows CLAUDE_CONFIG_DIR / CODEX_HOME, so a legacy-only probe reports "none"
+# for a relocated install (#852).
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_DIR:-}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
+CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
 CLAUDE_GLOBAL=false
 CODEX_GLOBAL=false
-if [[ -f "$HOME/.claude/.rig-global-manifest" ]]; then CLAUDE_GLOBAL=true; fi
-if [[ -f "$HOME/.agents/.rig-global-manifest" ]]; then CODEX_GLOBAL=true; fi
+CLAUDE_GLOBAL_LEGACY=false
+CODEX_GLOBAL_LEGACY=false
+if [[ -f "$CLAUDE_CONFIG_ROOT/.rig-global-manifest" ]]; then
+  CLAUDE_GLOBAL=true
+elif [[ -n "${CLAUDE_CONFIG_DIR:-}" && -f "$HOME/.claude/.rig-global-manifest" ]]; then
+  CLAUDE_GLOBAL=true
+  CLAUDE_GLOBAL_LEGACY=true
+fi
+if [[ -f "$CODEX_GLOBAL_ROOT/.rig-global-manifest" ]]; then
+  CODEX_GLOBAL=true
+elif [[ -n "${CODEX_HOME:-}" && -f "$HOME/.agents/.rig-global-manifest" ]]; then
+  CODEX_GLOBAL=true
+  CODEX_GLOBAL_LEGACY=true
+fi
 HAVE_GLOBAL=false
 if [[ "$CLAUDE_GLOBAL" == true || "$CODEX_GLOBAL" == true ]]; then
   HAVE_GLOBAL=true
@@ -1532,10 +1606,16 @@ elif [[ "$GLOBAL_EXPLICIT" != true && "$PROJECT_HAS_GLOBAL_AGENT" != true ]]; th
 else
   GLOBAL_LAYERS=""
   if [[ "$CLAUDE_GLOBAL" == true ]]; then
-    GLOBAL_LAYERS="Claude (~/.claude/CLAUDE.md + ~/.claude/skills)"
+    GLOBAL_LAYERS="Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)"
   fi
   if [[ "$CODEX_GLOBAL" == true ]]; then
-    GLOBAL_LAYERS="${GLOBAL_LAYERS:+$GLOBAL_LAYERS; }Codex (~/.agents/skills)"
+    GLOBAL_LAYERS="${GLOBAL_LAYERS:+$GLOBAL_LAYERS; }Codex ($CODEX_GLOBAL_ROOT/skills)"
+  fi
+  if [[ "$CLAUDE_GLOBAL_LEGACY" == true ]]; then
+    echo "⚠️ Claude global manifest is only at ~/.claude/.rig-global-manifest; CLAUDE_CONFIG_DIR resolves to $CLAUDE_CONFIG_ROOT. Refresh writes the layer to the resolved root."
+  fi
+  if [[ "$CODEX_GLOBAL_LEGACY" == true ]]; then
+    echo "⚠️ Codex global manifest is only at ~/.agents/.rig-global-manifest; CODEX_HOME resolves to $CODEX_GLOBAL_ROOT. Refresh writes the layer to the resolved root."
   fi
   echo "GLOBAL_PHASE=run layers=$GLOBAL_LAYERS"
 fi
@@ -1568,10 +1648,10 @@ If **yes**: proceed.
 ### 4a — Refresh the global layer through the installer
 
 Only when `HAVE_GLOBAL=true`. This is the single refresh path for the installed
-global skill trees in every provider: `~/.claude/skills/<stem>/SKILL.md` and
-`~/.agents/skills/`. The Codex tree is generated from the installer's global
-skills source by `installer/generate-codex-skills.py`, and `install.sh` is the
-only writer that also records the manifest entries the next upgrade and
+global skill trees in every provider: `$CLAUDE_CONFIG_ROOT/skills/<stem>/SKILL.md`
+and `$CODEX_GLOBAL_ROOT/skills/`. The Codex tree is generated from the installer's
+global skills source by `installer/generate-codex-skills.py`, and `install.sh` is
+the only writer that also records the manifest entries the next upgrade and
 `bin/rig doctor` depend on. Never hand-edit, hand-copy, or hand-generate either
 tree.
 
@@ -1618,10 +1698,13 @@ Only when `CLAUDE_GLOBAL=true`; Codex has no equivalent global instruction file
 in the Rig's global layer.
 
 ```bash
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_DIR:-}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
 if [[ "${CLAUDE_GLOBAL:-false}" != true ]]; then
   echo "Global CLAUDE.md: not installed (no Claude global layer; skipping)"
 else
-  diff -u ~/.claude/CLAUDE.md "$INSTALLER_SRC/templates/global/CLAUDE.md" || true
+  diff -u "$CLAUDE_CONFIG_ROOT/CLAUDE.md" "$INSTALLER_SRC/templates/global/CLAUDE.md" || true
 fi
 ```
 
@@ -1635,7 +1718,7 @@ For each changed section, present:
 > "Section `## [Section Name]` changed in the template. Apply this update?"
 > [show the template version of the section]
 
-If the user says yes: replace only that section in `~/.claude/CLAUDE.md` and record it:
+If the user says yes: replace only that section in `$CLAUDE_CONFIG_ROOT/CLAUDE.md` and record it:
 ```bash
 GLOBAL_UPDATED+=("CLAUDE.md: ## $section_name")
 ```

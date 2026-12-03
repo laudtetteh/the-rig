@@ -291,7 +291,7 @@ PY
 }
 
 @test "rig-upgrade.md: --version separates installed layers from installer checkout" {
-  grep -Fq 'GLOBAL_MANIFEST="$HOME/.claude/.rig-global-manifest"' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"' "$COMMAND_DIR/rig-upgrade.md"
   run grep -F '.rig-global-manifest.json' "$COMMAND_DIR/rig-upgrade.md"
   [ "$status" -ne 0 ]
   grep -Fq 'GLOBAL_LAYER_VERSION' "$COMMAND_DIR/rig-upgrade.md"

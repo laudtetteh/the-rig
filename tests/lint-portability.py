@@ -43,7 +43,8 @@ OPTIONAL_CONTRIBUTOR_ENTRYPOINTS = {
 # templates/global/skills/<name>.md, so neither may name a file that is not
 # there (issue #822).
 CLAUDE_SKILL_REFERENCE = re.compile(
-    r"~/\.claude/skills/(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)"
+    r"(?:~/\.claude|\$\{?CLAUDE_CONFIG_DIR\}?)/skills/"
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)"
     r"(?:/SKILL\.md|\.md)?(?![A-Za-z0-9._/-])")
 
 ALLOW = {("README.md", "pilot_name"):

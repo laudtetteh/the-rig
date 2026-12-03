@@ -1,5 +1,6 @@
 <!--
-  On-demand global rule file — installed at ~/.claude/rig-rules/workflow.md.
+  On-demand global rule file — installed in the Rig rules directory
+  ($CLAUDE_CONFIG_DIR/rig-rules/workflow.md, default ~/.claude/rig-rules/workflow.md).
   Referenced from the always-on core under "## On-demand rules": read it when
   starting a session, planning a multi-step task, or ending a session. Never
   `@`-imported (#798).

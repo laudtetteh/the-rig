@@ -230,14 +230,27 @@ Report three classes:
 2. **Half-migrated** — `doctor --json` reports any check with `state: "fail"`, especially `manifest_mode_hash`, `manifest_provenance`, `stale_manifest_entries`, `claude_commands`, `codex_skill_parity`, `stealth_status`, and `install_targets`. Name the check, its `detail`, and its `fix` text. A `skipped` check is not a failure; say why it was skipped.
 3. **Session records in an error state** — any `errors[]` entry from the index, any scope whose `status` is not `indexed` or `no_session_directory`, any row with `ambiguous: true`, and any count the index reports as `legacy_count`. Summarize counts per project and name one representative record path.
 
-Also flag version skew between the project layer and the global layer. The global layer installs no `VERSION` file; its version comes from the manifest metadata. Newer installs write a JSON manifest; a legacy install writes the text manifest, which carries no version metadata at all — report that as unknown, not as "not installed". Check both provider manifests:
+Also flag version skew between the project layer and the global layer. The global layer installs no `VERSION` file; its version comes from the manifest metadata. Newer installs write a JSON manifest; a legacy install writes the text manifest, which carries no version metadata at all — report that as unknown, not as "not installed". Check both provider manifests in the roots the providers actually read: `CLAUDE_CONFIG_DIR` (default `~/.claude`) and `CODEX_HOME` (default `~/.agents`).
 
 ```bash
-python3 - "$HOME/.claude/.rig-global-manifest" "$HOME/.agents/.rig-global-manifest" <<'PY'
+# Provider configuration roots (#706/#852): resolved exactly as the installer
+# resolves them.
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_DIR:-}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
+CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
+
+python3 - "$CLAUDE_CONFIG_ROOT/.rig-global-manifest" "$CODEX_GLOBAL_ROOT/.rig-global-manifest" <<'PY'
 import json
+import os
 import sys
 
 for path in sys.argv[1:]:
+    if not os.path.isfile(path):
+        print(path + ": not installed (no global manifest at the resolved provider root)")
+        continue
     try:
         with open(path) as handle:
             entries = json.load(handle).get("entries", {})

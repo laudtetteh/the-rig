@@ -1,7 +1,7 @@
 # Skill: rig-explain-basics
 
 > Triggered by: "explain this to me"
-> Installed at: `~/.claude/skills/rig-explain-basics.md`
+> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` (default `~/.claude/skills/rig-explain-basics/SKILL.md`)
 
 When asked to explain something, calibrate to the audience and stay scoped.
 
