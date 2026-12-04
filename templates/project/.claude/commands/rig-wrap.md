@@ -17,10 +17,11 @@ between sessions:
 7. **Self-improvement check** — scans for Rig workflow gaps and logs them to `$RIG_DIR/memory/RIG_GAPS.md`
 8. **Trims `$RIG_DIR/memory/ERRORS.md`** if it has grown beyond 30 entries (see Trim step below)
 9. Reports installed active tasks, or that this install omitted task lifecycle
-10. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
-11. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
-12. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
-13. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
+10. **Reviews session-owned agent artifacts** — reports registered scratch files, scratch directories, worktrees, and branches with their provenance; quarantines only provably session-owned scratch into a recoverable trash directory, and only after confirmation (see Agent artifact cleanup step below)
+11. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
+12. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
+13. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
+14. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
 
 `/rig-wrap` is scoped to the current project only. Do not update another project's
 Rig memory, task files, or session records during this workflow. If the
@@ -45,11 +46,17 @@ Checkpoint report and saved-handoff result.
 ```
 /rig-wrap
 /rig-wrap --checkpoint
+/rig-wrap --clean-artifacts
 ```
 
-`--checkpoint` is the only accepted option. It must be explicit: an ordinary
-request to wrap follows the final wrap path. In checkpoint mode, follow the
-Checkpoint route below and stop at its exit; do not continue into final wrap.
+`--checkpoint` and `--clean-artifacts` are the only accepted options. `--checkpoint`
+must be explicit: an ordinary request to wrap follows the final wrap path. In
+checkpoint mode, follow the Checkpoint route below and stop at its exit; do not
+continue into final wrap.
+
+`--clean-artifacts` is the confirmation for the agent-artifact quarantine pass. It
+never removes worktrees or branches, and it changes nothing until the same run has
+printed the exact eligible paths. Without it, the artifact step reports only.
 The generated Codex `$rig-wrap --checkpoint` skill follows the same route.
 
 ## Checkpoint route — preserve the exact active session
@@ -128,10 +135,10 @@ later to perform all finalization gates.
    Report the saved snapshot and the
    still-active anchor. **Stop here.** Do not run PR freshness, final naming,
    obligation clear, session completion, orphan scan, flag or compact-checkpoint
-   cleanup, transcript pruning, permission scan, or the ordinary "What's next?"
-   prompt. Leave wrap and post-merge reminders, record bytes, names, and
-   continuation lineage untouched. A later ordinary `/rig-wrap` still performs
-   every finalization gate.
+   cleanup, agent artifact registration or cleanup, transcript pruning, or the
+   permission scan. Also skip the ordinary "What's next?" prompt. Leave wrap and
+   post-merge reminders, record bytes, names, and continuation lineage untouched.
+   A later ordinary `/rig-wrap` still performs every finalization gate.
 
 If any checkpoint step fails after lock acquisition, release only the exact
 token this invocation received. Never infer a replacement owner from another
@@ -217,6 +224,11 @@ Gather all findings silently — no output yet:
    its session file, `anchor`, and `tentative_name`. Stop on ambiguous identity.
 9. **Skipped post-merge status** — if `/rig-post-merge` was requested in the same turn but
    no merge is applicable, record the skip reason and next action.
+10. **Agent artifacts** — register any scratch artifacts this session created (see the
+    registration route in the Agent artifact cleanup step), then run that step's block
+    in report mode. Record its candidate, retained, and already-moved counts for the
+    report. Never register or clean an artifact you cannot attribute to this exact
+    session.
 
 ### Report
 
@@ -238,6 +250,7 @@ Print a single structured report before executing anything:
 **ERRORS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **DECISIONS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **Feature docs:** [⚠ overlap detected — run /rig-refresh-feature-doc X | no overlaps]
+**Agent artifacts:** [N candidate ([K] scratch ready to quarantine, [L] worktree/branch needing a separate command) | nothing registered | session identity unresolved — nothing moved]
 **Active tasks:** [task-slug | none]
 **Post-merge:** [skipped — reason and next action | not requested]
 
@@ -284,9 +297,628 @@ After printing the report, **execute all automatic actions without further promp
 - Write CONTEXT_SNAPSHOT.md (project state only — no Session name field)
 - Write final session name to session file and move to `sessions/done/` — only if user confirms the suggested name
 
-The session name and optional PR description update are the only actions requiring
-explicit user input. Ask about the PR description after releasing the workflow
-lock; execute memory housekeeping immediately after the report.
+The session name, the optional PR description update, and any agent-artifact
+quarantine are the only actions requiring explicit user input. Ask about the PR
+description after releasing the workflow lock; execute memory housekeeping
+immediately after the report. Report the artifact list in that report and run the
+clean pass only after the user confirms the exact paths.
+
+---
+
+## Agent artifact cleanup — session-owned only
+
+Session work leaves artifacts behind: scratch files and directories, worktrees,
+and local branches. This step reviews them without treating any path as
+disposable because of its name, location, or age. It is opt-in twice: the default
+run reports only, and nothing is quarantined until the exact listed paths are
+confirmed.
+
+Ownership is a registration record, never an inference. `$RIG_DIR/memory/agent-artifacts.jsonl`
+holds one JSON object per line: `kind` (`scratch-file`, `scratch-dir`, `worktree`,
+or `branch`), the absolute `path` (a branch name for `branch`), the `session`
+anchor that registered it, an optional `task`, a `created` timestamp, and a
+fingerprint (`sha256` and `size` for files, `files` for directories). The step
+never scans a directory to discover artifacts and never trusts a row it did not
+write.
+
+### Registration route — run before the report
+
+At wrap time you know which scratch artifacts this session created. Register each
+one first; registration is the only ownership evidence this step accepts. Run the
+block below once per artifact with `WRAP_ARTIFACT_REGISTER` set, then run it again
+with no registration variable to get the report:
+
+```bash
+mkdir -p "$RIG_DIR/tmp"
+export WRAP_ARTIFACT_REGISTER="$RIG_DIR/tmp/example-scratch-dir"
+export WRAP_ARTIFACT_KIND=scratch-dir   # or scratch-file, worktree, branch
+export WRAP_ARTIFACT_TASK="task-slug"   # optional
+# run the cleanup block below once with these values set
+unset WRAP_ARTIFACT_REGISTER WRAP_ARTIFACT_KIND WRAP_ARTIFACT_TASK
+# then run the same block again to print the report
+```
+
+Registration is refused for symlinks, for paths outside the agent scratch roots
+(`$RIG_DIR/tmp`, the OS temp root, or `/tmp`), and for a path outside `$RIG_DIR/tmp`
+whose name does not contain at least the first eight characters of this session's
+anchor. A record binds to the exact session anchor, so a later session reports it
+as stale provenance instead of acting on it.
+
+### Eligible only with complete evidence
+
+| Kind | Eligible only when |
+|---|---|
+| `scratch-file` | Registered by this exact session, a regular file, not a symlink, inside a scratch root, and its `sha256` and `size` still match the registration |
+| `scratch-dir` | Registered by this exact session, a real directory with no symlink inside, inside a scratch root, and its `files` count still matches the registration |
+| `worktree` | Registered by this exact session, still a registered worktree on the branch recorded at registration, clean, fully merged into the base branch, and with no open PR |
+| `branch` | Registered by this exact session, a valid local branch that is not the base branch, not checked out, fully merged, and with no open PR |
+
+Anything else is retained and named with its reason: a missing or changed path,
+content changed since registration, dirty worktree, unmerged commits, an open PR,
+an unknown PR state (for example `gh` unavailable), a symlink, a path outside the
+scratch roots, a stale session anchor, or an unknown registration kind.
+
+### Report, then confirm
+
+Default mode is report. Every row prints as `candidate`, `retained`, or
+`already-moved` with its path, provenance timestamp, and reason, and the summary
+states that nothing was moved. After the Wrap report, ask once for the listed
+scratch candidates, then rerun the block with `WRAP_ARTIFACT_MODE=clean` (or
+`/rig-wrap --clean-artifacts`) to quarantine them under
+`$RIG_DIR/memory/artifacts-trash/<UTC timestamp>/`. Each move prints the exact
+`mv` command that restores it.
+
+Worktrees and branches are never removed by this step. A clean, merged, PR-free
+worktree or branch prints the exact `git worktree remove` / `git branch -d`
+command and waits for a separate explicit approval, because removing them affects
+the shared repository rather than a session scratch path.
+
+Retained rows stay in the ledger and keep their original anchor. If the user
+declines a quarantine, do not re-register the artifact under this or a later
+anchor to make it eligible; the printed command is the manual route.
+
+### Deliberately not cleaned
+
+- Task cards under `$RIG_DIR/tasks/` — task lifecycle owns them; wrap reports
+  active tasks but never archives a card as an "artifact".
+- Background shells and processes started by the agent harness — wrap cannot
+  prove it owns them, and stopping one can destroy running work.
+- Provider transcripts, caches, and rollout data — no project-scoped ownership
+  binding exists (see Transcript pruning).
+- Unregistered paths, other sessions' rows, shared worktrees, user-created
+  branches, anything dirty, unmerged, or tied to an open or unknown PR, and
+  anything reached through a symlink or outside the scratch roots.
+
+Run the clean pass after the workflow lock below is held, so the ledger rewrite is
+serialized with the other memory housekeeping.
+
+### Block
+
+```bash
+# artifact-cleanup:start
+if [ -z "${REPO:-}" ] || [ -z "${RIG_DIR:-}" ]; then
+  echo "Agent artifact cleanup skipped: REPO and RIG_DIR must be resolved first."
+  exit 0
+fi
+AGENT_ARTIFACT_LEDGER="$RIG_DIR/memory/agent-artifacts.jsonl"
+python3 - "$REPO" "$RIG_DIR" "$AGENT_ARTIFACT_LEDGER" <<'PY'
+"""Report, register, and (only on confirmation) quarantine agent artifacts.
+
+Ownership is never inferred from a path name, age, or a directory sweep. A row
+must be registered for this exact session anchor, resolve without symlinks,
+stay inside an agent scratch root, and still match the fingerprint recorded at
+registration. Anything else is reported and left alone.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+repo = os.path.normpath(sys.argv[1])
+rig_dir = os.path.normpath(sys.argv[2])
+ledger_path = sys.argv[3]
+memory_dir = os.path.join(rig_dir, "memory")
+trash_root = os.path.join(memory_dir, "artifacts-trash")
+mode = (os.environ.get("WRAP_ARTIFACT_MODE") or "report").strip()
+register_path = (os.environ.get("WRAP_ARTIFACT_REGISTER") or "").strip()
+kind_hint = (os.environ.get("WRAP_ARTIFACT_KIND") or "").strip()
+task_hint = (os.environ.get("WRAP_ARTIFACT_TASK") or "").strip()
+timeout = 60
+
+
+def say(line=""):
+    print(line, flush=True)
+
+
+def real(path):
+    return os.path.realpath(path)
+
+
+def inside(path, root):
+    path, root = real(path), real(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def scratch_roots():
+    roots = [real(os.path.join(rig_dir, "tmp"))]
+    for candidate in (os.environ.get("TMPDIR") or "", "/tmp"):
+        if candidate and os.path.isabs(candidate):
+            roots.append(real(candidate))
+    return [root for root in roots if root and root != os.sep]
+
+
+def final_component_is_real(path):
+    """True when the last path component is not a symlink.
+
+    Ancestor symlinks are allowed only because inside() re-checks the resolved
+    path against the scratch roots; a link that escapes is caught there.
+    """
+    if os.path.islink(path):
+        return False
+    parent = os.path.realpath(os.path.dirname(path))
+    return os.path.join(parent, os.path.basename(path)) == os.path.realpath(path)
+
+
+def contains_anchor(path, anchor):
+    return bool(anchor) and anchor[:8] in os.path.basename(path)
+
+
+def file_fingerprint(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest(), os.path.getsize(path)
+
+
+def dir_file_count(path):
+    count = 0
+    for current, dirnames, filenames in os.walk(path):
+        for name in dirnames + filenames:
+            if os.path.islink(os.path.join(current, name)):
+                return -1
+        count += len(filenames)
+    return count
+
+
+def git(path, *args, timeout_value=None):
+    try:
+        return subprocess.run(
+            ["git", "-C", path] + list(args),
+            capture_output=True, text=True,
+            timeout=timeout_value or timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def current_session():
+    rig = os.path.join(repo, "bin", "rig")
+    if not (os.path.isfile(rig) and os.access(rig, os.X_OK)):
+        return None, "session CLI is unavailable"
+    try:
+        proc = subprocess.run(
+            [rig, "session", "current", "--json"],
+            cwd=repo, capture_output=True, text=True, timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, "session CLI could not run"
+    if proc.returncode != 0:
+        return None, "session CLI exited %d" % proc.returncode
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return None, "session CLI output was not JSON"
+    if not isinstance(data, dict):
+        return None, "session CLI output was not an object"
+    anchor = data.get("anchor") or ""
+    if not (data.get("ok") is True and data.get("confidence") == "exact"
+            and data.get("state") == "active" and anchor):
+        return None, "session identity is not exact and active"
+    return anchor, ""
+
+
+def base_ref():
+    for candidate in ("origin/main", "origin/master", "main", "master"):
+        proc = git(repo, "rev-parse", "--verify", "--quiet", candidate)
+        if proc is not None and proc.returncode == 0 and proc.stdout.strip():
+            return candidate
+    return ""
+
+
+def open_prs(branch):
+    if not branch:
+        return None, "no branch recorded"
+    gh = shutil.which("gh")
+    if not gh:
+        return None, "gh is unavailable"
+    try:
+        proc = subprocess.run(
+            [gh, "pr", "list", "--head", branch, "--state", "open",
+             "--json", "number", "--limit", "20"],
+            cwd=repo, capture_output=True, text=True, timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, "gh query could not run"
+    if proc.returncode != 0:
+        return None, "gh query failed"
+    try:
+        rows = json.loads(proc.stdout or "[]")
+    except ValueError:
+        return None, "gh output was not JSON"
+    if not isinstance(rows, list):
+        return None, "gh output was not a list"
+    return [row.get("number") for row in rows if isinstance(row, dict)], ""
+
+
+def checked_out_branches():
+    proc = git(repo, "worktree", "list", "--porcelain")
+    branches = set()
+    if proc is None or proc.returncode != 0:
+        return branches
+    for line in proc.stdout.splitlines():
+        if line.startswith("branch refs/heads/"):
+            branches.add(line[len("branch refs/heads/"):])
+    return branches
+
+
+def branch_merged(branch):
+    ref = base_ref()
+    if not ref:
+        return None
+    proc = git(repo, "merge-base", "--is-ancestor", "refs/heads/" + branch, ref)
+    if proc is None or proc.returncode not in (0, 1):
+        return None
+    return proc.returncode == 0
+
+
+def classify(row, anchor, current_toplevel):
+    """Return (bucket, detail, extra) for one ledger row.
+
+    bucket: candidate | retained | already-moved
+    extra: dict with restore details or a suggested command
+    """
+    kind = row.get("kind") or ""
+    path = row.get("path") or ""
+
+    if row.get("moved_to"):
+        return "already-moved", "moved earlier to %s" % row.get("moved_to"), {}
+
+    if not isinstance(path, str) or not path:
+        return "retained", "registration has no path", {}
+    if row.get("session") != anchor:
+        other = str(row.get("session") or "unrecorded")[:8]
+        return "retained", "stale session provenance (%s)" % other, {}
+
+    if kind == "worktree":
+        return classify_worktree(row, path, current_toplevel)
+    if kind == "branch":
+        return classify_branch(row, path)
+    if kind in ("scratch-file", "scratch-dir"):
+        return classify_scratch(row, path, anchor)
+    return "retained", "unknown registration kind %r" % kind, {}
+
+
+def classify_worktree(row, path, current_toplevel):
+    if not os.path.isdir(path):
+        return "retained", "worktree path no longer exists", {}
+    if inside(path, repo) and real(path) == real(repo):
+        return "retained", "path is the current repository root", {}
+    if real(path) == real(current_toplevel):
+        return "retained", "path is the worktree this session is running in", {}
+    top = git(path, "rev-parse", "--show-toplevel")
+    if top is None or top.returncode != 0 or real(top.stdout.strip()) != real(path):
+        return "retained", "path is no longer a registered worktree", {}
+    branch = (row.get("branch") or "").strip()
+    head = git(path, "rev-parse", "--abbrev-ref", "HEAD")
+    actual = head.stdout.strip() if head is not None and head.returncode == 0 else ""
+    if not branch:
+        return "retained", "registration has no branch", {}
+    if actual != branch:
+        return "retained", "worktree branch changed since registration (%s)" % (actual or "detached"), {}
+    status = git(path, "status", "--porcelain")
+    if status is None or status.returncode != 0:
+        return "retained", "git status could not be read", {}
+    dirty = [line for line in status.stdout.splitlines() if line.strip()]
+    if dirty:
+        return "retained", "dirty worktree (%d changed path%s)" % (
+            len(dirty), "" if len(dirty) == 1 else "s"), {}
+    merged = branch_merged(branch)
+    if merged is None:
+        return "retained", "base branch could not be resolved", {}
+    if not merged:
+        return "retained", "branch has commits not merged into the base branch", {}
+    numbers, why = open_prs(branch)
+    if numbers is None:
+        return "retained", "open PR state unknown: %s" % why, {}
+    if numbers:
+        return "retained", "open PR %s" % ", ".join("#%s" % number for number in numbers), {}
+    return "candidate", "clean, merged, no open PR", {
+        "suggested": 'git -C "%s" worktree remove "%s" && git -C "%s" branch -d "%s"'
+                     % (repo, path, repo, branch)
+    }
+
+
+def classify_branch(row, name):
+    protected = {"main", "master"}
+    ref = base_ref()
+    if ref:
+        protected.add(ref.split("/")[-1])
+    if name in protected:
+        return "retained", "branch is the base branch", {}
+    checked_out = checked_out_branches()
+    proc = git(repo, "check-ref-format", "--branch", name)
+    if proc is None or proc.returncode != 0:
+        return "retained", "recorded name is not a valid branch", {}
+    if name in checked_out:
+        return "retained", "branch is checked out in a worktree", {}
+    exists = git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + name)
+    if exists is None or exists.returncode != 0:
+        return "retained", "branch no longer exists", {}
+    merged = branch_merged(name)
+    if merged is None:
+        return "retained", "base branch could not be resolved", {}
+    if not merged:
+        return "retained", "branch has commits not merged into the base branch", {}
+    numbers, why = open_prs(name)
+    if numbers is None:
+        return "retained", "open PR state unknown: %s" % why, {}
+    if numbers:
+        return "retained", "open PR %s" % ", ".join("#%s" % number for number in numbers), {}
+    return "candidate", "merged, no open PR", {
+        "suggested": 'git -C "%s" branch -d "%s"' % (repo, name)
+    }
+
+
+def classify_scratch(row, path, anchor):
+    if not os.path.isabs(path):
+        return "retained", "registered path is not absolute", {}
+    if not os.path.lexists(path):
+        return "retained", "registered path no longer exists", {}
+    if not final_component_is_real(path):
+        return "retained", "registered path is a symlink", {}
+    resolved = real(path)
+    roots = scratch_roots()
+    if not any(inside(resolved, root) for root in roots):
+        return "retained", "path resolves outside agent scratch roots", {}
+    rig_tmp = os.path.join(rig_dir, "tmp")
+    if not inside(resolved, rig_tmp) and not contains_anchor(resolved, anchor):
+        return "retained", "outside the Rig scratch root without this session anchor in its name", {}
+    if os.path.isdir(resolved) and (inside(repo, resolved) or inside(rig_dir, resolved)):
+        return "retained", "directory would contain this repository or Rig state", {}
+    if row.get("kind") == "scratch-file":
+        if not os.path.isfile(resolved):
+            return "retained", "registered path is not a regular file", {}
+        digest, size = file_fingerprint(resolved)
+        if row.get("sha256") != digest or row.get("size") != size:
+            return "retained", "content changed since registration", {}
+    else:
+        if not os.path.isdir(resolved):
+            return "retained", "registered path is not a directory", {}
+        count = dir_file_count(resolved)
+        if count < 0:
+            return "retained", "directory contains a symlink", {}
+        if row.get("files") != count:
+            return "retained", "directory changed since registration", {}
+    return "candidate", "registered by this session and unchanged", {}
+
+
+def stamp():
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+
+
+def quarantine(path, run_stamp):
+    destination_dir = os.path.join(trash_root, run_stamp)
+    os.makedirs(destination_dir, exist_ok=True)
+    base = os.path.basename(path.rstrip(os.sep)) or "artifact"
+    destination = os.path.join(destination_dir, base)
+    counter = 1
+    while os.path.lexists(destination):
+        counter += 1
+        destination = os.path.join(destination_dir, "%s-%d" % (base, counter))
+    shutil.move(path, destination)
+    return destination
+
+
+def load_ledger():
+    entries, bad = [], 0
+    if not os.path.exists(ledger_path):
+        return entries, bad
+    with open(ledger_path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                row = json.loads(text)
+            except ValueError:
+                bad += 1
+                entries.append(("raw", line.rstrip("\n")))
+                continue
+            if isinstance(row, dict):
+                entries.append(("row", row))
+            else:
+                bad += 1
+                entries.append(("raw", line.rstrip("\n")))
+    return entries, bad
+
+
+def write_ledger(entries):
+    os.makedirs(memory_dir, exist_ok=True)
+    temporary = ledger_path + ".tmp-%d" % os.getpid()
+    with open(temporary, "w", encoding="utf-8") as handle:
+        for kind, value in entries:
+            handle.write(value if kind == "raw" else json.dumps(value, sort_keys=True))
+            handle.write("\n")
+    os.replace(temporary, ledger_path)
+
+
+def build_row(path, kind, anchor, task):
+    resolved = real(path)
+    row = {
+        "kind": kind,
+        "path": os.path.normpath(os.path.abspath(path)),
+        "session": anchor,
+        "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    if task:
+        row["task"] = task
+    if kind == "worktree":
+        branch = git(path, "rev-parse", "--abbrev-ref", "HEAD")
+        row["branch"] = branch.stdout.strip() if branch is not None and branch.returncode == 0 else ""
+    if kind == "scratch-file":
+        row["sha256"], row["size"] = file_fingerprint(resolved)
+    if kind == "scratch-dir":
+        row["files"] = dir_file_count(resolved)
+    return row
+
+
+def register(anchor):
+    kind = kind_hint or ("scratch-dir" if os.path.isdir(register_path) else "scratch-file")
+    if kind not in ("scratch-file", "scratch-dir", "worktree", "branch"):
+        say("Agent artifact registration refused: unknown kind %r." % kind)
+        return 2
+    if kind == "branch":
+        name = register_path.strip()
+        check = git(repo, "check-ref-format", "--branch", name)
+        exists = git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + name)
+        if not name or check is None or check.returncode != 0:
+            say("Agent artifact registration refused: branch name is not valid.")
+            return 2
+        if exists is None or exists.returncode != 0:
+            say("Agent artifact registration refused: branch does not exist.")
+            return 2
+        row = {"kind": "branch", "path": name, "session": anchor,
+               "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    else:
+        path = os.path.normpath(os.path.abspath(register_path)) if os.path.isabs(register_path) else ""
+        if not path:
+            say("Agent artifact registration refused: WRAP_ARTIFACT_REGISTER must be absolute.")
+            return 2
+    if kind == "worktree":
+        if not os.path.isdir(path):
+            say("Agent artifact registration refused: worktree path is not a directory.")
+            return 2
+        top = git(path, "rev-parse", "--show-toplevel")
+        if top is None or top.returncode != 0 or real(top.stdout.strip()) != real(path):
+            say("Agent artifact registration refused: path is not the root of a worktree.")
+            return 2
+        row = build_row(path, "worktree", anchor, task_hint)
+    elif kind in ("scratch-file", "scratch-dir"):
+        if not os.path.lexists(path):
+            say("Agent artifact registration refused: path does not exist.")
+            return 2
+        if not final_component_is_real(path):
+            say("Agent artifact registration refused: path is a symlink.")
+            return 2
+        if not any(inside(path, root) for root in scratch_roots()):
+            say("Agent artifact registration refused: path is outside the agent scratch roots (%s)."
+                % ", ".join(scratch_roots()))
+            return 2
+        if not inside(path, os.path.join(rig_dir, "tmp")) and not contains_anchor(path, anchor):
+            say("Agent artifact registration refused: a path outside the Rig scratch root must "
+                "contain this session anchor in its name.")
+            return 2
+        if kind == "scratch-dir" and dir_file_count(path) < 0:
+            say("Agent artifact registration refused: directory contains a symlink.")
+            return 2
+        row = build_row(path, kind, anchor, task_hint)
+    entries, _bad = load_ledger()
+    entries = [
+        (entry_kind, value) for entry_kind, value in entries
+        if not (entry_kind == "row" and value.get("kind") == row["kind"]
+                and value.get("path") == row["path"] and value.get("session") == anchor)
+    ]
+    entries.append(("row", row))
+    write_ledger(entries)
+    say("Registered %s %s for session %s." % (kind, row["path"], anchor[:8]))
+    return 0
+
+
+def main():
+    if mode not in ("report", "clean"):
+        say("Agent artifact cleanup: unknown mode %r; refusing to act." % mode)
+        return 2
+    anchor, why = current_session()
+    if register_path:
+        if not anchor:
+            say("Agent artifact registration skipped: %s." % why)
+            return 2
+        return register(anchor)
+
+    entries, bad = load_ledger()
+    rows = [value for kind, value in entries if kind == "row"]
+    if not rows:
+        say("Agent artifact cleanup: no registered artifacts (%d malformed line%s ignored)."
+            % (bad, "" if bad == 1 else "s"))
+        return 0
+
+    if not anchor:
+        say("Agent artifact cleanup: session identity unresolved (%s); nothing moved." % why)
+        for row in rows:
+            say("- retained %s %s -- session identity unresolved"
+                % (row.get("kind") or "unknown", row.get("path") or "?"))
+        return 0
+
+    top = git(repo, "rev-parse", "--show-toplevel")
+    current_toplevel = top.stdout.strip() if top is not None and top.returncode == 0 else ""
+
+    counters = {"candidate": 0, "retained": 0, "moved": 0, "already-moved": 0}
+    moved_any = False
+    run_stamp = stamp()
+    say("Agent artifact cleanup (%s mode, session %s):" % (mode, anchor[:8]))
+    for row in rows:
+        bucket, detail, extra = classify(row, anchor, current_toplevel)
+        path = row.get("path") or "?"
+        if bucket == "candidate" and mode == "clean" and row.get("kind") in ("scratch-file", "scratch-dir"):
+            destination = quarantine(path, run_stamp)
+            row["moved_to"] = destination
+            row["moved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            moved_any = True
+            counters["moved"] += 1
+            say("- moved %s %s -> %s (restore: mv '%s' '%s')"
+                % (row.get("kind"), path, destination, destination, path))
+            continue
+        counters[bucket] = counters.get(bucket, 0) + 1
+        provenance = "registered %s" % (row.get("created") or "unknown")
+        if row.get("task"):
+            provenance += ", task %s" % row["task"]
+        if bucket == "candidate":
+            suffix = ""
+            if extra.get("suggested"):
+                suffix = " [confirm first: %s]" % extra["suggested"]
+            say("- candidate %s %s -- %s (%s)%s"
+                % (row.get("kind"), path, detail, provenance, suffix))
+        elif bucket == "already-moved":
+            say("- already-moved %s %s -- %s (%s)"
+                % (row.get("kind"), path, detail, provenance))
+        else:
+            say("- retained %s %s -- %s (%s)"
+                % (row.get("kind"), path, detail, provenance))
+
+    if moved_any:
+        write_ledger(entries)
+
+    if mode == "report":
+        say("Summary: %d candidate, %d retained, %d already moved. Nothing moved; "
+            "confirm before any session-owned scratch artifact is quarantined in a later clean pass."
+            % (counters["candidate"], counters["retained"], counters["already-moved"]))
+    else:
+        say("Summary: %d moved to %s, %d candidate retained for review, %d retained, "
+            "%d already moved." % (counters["moved"], trash_root, counters["candidate"],
+                                   counters["retained"], counters["already-moved"]))
+        say("Worktrees and branches are never removed by this step; review each candidate "
+            "and run its suggested command yourself.")
+    return 0
+
+
+sys.exit(main())
+PY
+# artifact-cleanup:end
+```
 
 ---
 
@@ -867,7 +1499,7 @@ skip the naming step silently but still run the orphan scan.
 
 ---
 
-## Flag cleanup (step 12)
+## Flag cleanup (step 13)
 
 After suggesting a session name and before asking "What's next?", run checkpoint cleanup:
 
