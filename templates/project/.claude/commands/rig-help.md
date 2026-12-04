@@ -103,6 +103,7 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 | `/rig-propose` | _(opt-in: `--contribute`)_ Propose a change to Rig governance files (hooks, processes, rules, CLAUDE.md). Writes a diff for human review — never applies it directly. | — |
 | `/rig-gaps` | _(opt-in: `--contribute`)_ Log and submit workflow friction observed during a task. | `--push` (append to local Rig repo), `--submit` (create GitHub issue) |
 | `/rig-skills` | List the Rig-provided skills installed in this project — purpose, source scope (project/global), opt-in status, and per-provider availability — read from the install manifest, not filenames. | — |
+| `/rig-learn` | Sweep this session (or one named `ERRORS.md`/`RIG_GAPS.md` entry) for corrections, repeated preferences, decisions, and repeated choices; propose one atomic change per finding to the narrowest skill, rule, or command, with the evidence quoted and approval per change; validate before reporting success, restore a failed target, and record provenance. | `--skill <name>` (one skill), `--rules` (rule files only), `--project` (no global targets), `--since <turn>`, `--dry-run` |
 | `/rig-help` | This command. | — |
 
 ---

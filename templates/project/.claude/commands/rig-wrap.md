@@ -1335,6 +1335,11 @@ that is **not already in** `$RIG_DIR/memory/RIG_GAPS.md`:
 
 If there is nothing to log, skip silently — do not mention this step.
 
+If this session produced a durable correction, a repeated preference, or a
+repeated parameter choice, offer `/rig-learn` instead of codifying it here. That
+command owns the sweep, per-change approval, validation, and provenance; this
+step stays limited to logging friction and gaps.
+
 > **Why this matters:** The Rig improves by collecting friction signals from real use.
 > Logging gaps during `/rig-wrap` ensures they don't get lost. If contributor commands
 > were installed with `--contribute`, use `/rig-gaps` to compile and submit them; otherwise
