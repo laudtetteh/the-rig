@@ -15,6 +15,12 @@ setup() {
   STUB="$TEST_ROOT/stubbin"
   ANCHOR="aaaaaaaa-1111-2222-3333-444444444444"
   OTHER_ANCHOR="bbbbbbbb-9999-8888-7777-666666666666"
+  # A path outside every scratch root. On Linux mktemp -d lands under /tmp,
+  # which the block accepts as an agent scratch root, so outside fixtures must
+  # live somewhere else to mean "outside".
+  if ! ESCAPE_ROOT="$(mktemp -d /var/tmp/rig885.XXXXXX 2>/dev/null)"; then
+    ESCAPE_ROOT="$(mktemp -d "$HOME/rig885.XXXXXX")"
+  fi
 
   mkdir -p "$REPO/bin" "$RIG/memory" "$RIG/tmp" "$TMP_ROOT" "$STUB"
 
@@ -58,7 +64,7 @@ SH
   chmod +x "$REPO/bin/rig"
 }
 
-teardown() { rm -rf "$TEST_ROOT"; }
+teardown() { rm -rf "$TEST_ROOT" "$ESCAPE_ROOT"; }
 
 run_env() {
   run env REPO="$REPO" RIG_DIR="$RIG" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$ANCHOR" \
@@ -200,33 +206,33 @@ expect_output() {
 }
 
 @test "registration refuses a path escape through a symlinked ancestor" {
-  mkdir -p "$TEST_ROOT/outside-dir"
-  printf 'outside\n' > "$TEST_ROOT/outside-dir/file.txt"
-  ln -s "$TEST_ROOT/outside-dir" "$RIG/tmp/escape"
+  mkdir -p "$ESCAPE_ROOT/outside-dir"
+  printf 'outside\n' > "$ESCAPE_ROOT/outside-dir/file.txt"
+  ln -s "$ESCAPE_ROOT/outside-dir" "$RIG/tmp/escape"
 
   register "$RIG/tmp/escape/file.txt" scratch-file
 
   [ "$status" -ne 0 ]
   expect_output "outside the agent scratch roots"
   [ ! -e "$RIG/memory/agent-artifacts.jsonl" ]
-  [ -f "$TEST_ROOT/outside-dir/file.txt" ]
+  [ -f "$ESCAPE_ROOT/outside-dir/file.txt" ]
 }
 
 @test "registration refuses a directory that contains a symlink" {
   mkdir -p "$RIG/tmp/mixed"
-  printf 'x\n' > "$TEST_ROOT/target.txt"
-  ln -s "$TEST_ROOT/target.txt" "$RIG/tmp/mixed/link.txt"
+  printf 'x\n' > "$ESCAPE_ROOT/target.txt"
+  ln -s "$ESCAPE_ROOT/target.txt" "$RIG/tmp/mixed/link.txt"
 
   register "$RIG/tmp/mixed" scratch-dir
 
   [ "$status" -ne 0 ]
   expect_output "directory contains a symlink"
-  [ -f "$TEST_ROOT/target.txt" ]
+  [ -f "$ESCAPE_ROOT/target.txt" ]
 }
 
 @test "registration outside the scratch roots or without the anchor is refused" {
-  printf 'user file\n' > "$TEST_ROOT/user-notes.txt"
-  register "$TEST_ROOT/user-notes.txt" scratch-file
+  printf 'user file\n' > "$ESCAPE_ROOT/user-notes.txt"
+  register "$ESCAPE_ROOT/user-notes.txt" scratch-file
   [ "$status" -ne 0 ]
   expect_output "outside the agent scratch roots"
 
@@ -507,6 +513,47 @@ SH
   esac
 }
 
+@test "a repo-tracking install without ignore entries refuses to write a ledger" {
+  mkdir -p "$REPO/.rig/memory" "$REPO/.rig/tmp"
+  printf '# upgraded install: older user-owned file\n' > "$REPO/.rig/memory/.gitignore"
+  printf 'scratch\n' > "$REPO/.rig/tmp/note.txt"
+
+  run env REPO="$REPO" RIG_DIR="$REPO/.rig" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$ANCHOR" \
+    PATH="$STUB:$PATH" WRAP_ARTIFACT_REGISTER="$REPO/.rig/tmp/note.txt" \
+    WRAP_ARTIFACT_KIND=scratch-file bash "$BLOCK"
+
+  [ "$status" -ne 0 ]
+  expect_output "would stage Rig runtime state"
+  expect_output "agent-artifacts.jsonl"
+  expect_output "artifacts-trash/"
+  expect_output "/tmp/"
+  [ ! -e "$REPO/.rig/memory/agent-artifacts.jsonl" ]
+
+  printf '%s\n' 'agent-artifacts.jsonl' 'artifacts-trash/' >> "$REPO/.rig/memory/.gitignore"
+  printf '/tmp/\n' > "$REPO/.rig/.gitignore"
+
+  run env REPO="$REPO" RIG_DIR="$REPO/.rig" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$ANCHOR" \
+    PATH="$STUB:$PATH" WRAP_ARTIFACT_REGISTER="$REPO/.rig/tmp/note.txt" \
+    WRAP_ARTIFACT_KIND=scratch-file bash "$BLOCK"
+
+  [ "$status" -eq 0 ]
+  expect_output "Registered scratch-file"
+  [ -f "$REPO/.rig/memory/agent-artifacts.jsonl" ]
+}
+
+@test "a scratch directory cannot swallow a registered worktree" {
+  mkdir -p "$RIG/tmp/sandbox"
+  git -C "$REPO" worktree add -q -b task/sandbox "$RIG/tmp/sandbox/wt"
+  register "$RIG/tmp/sandbox/wt" worktree
+  [ "$status" -eq 0 ]
+
+  register "$RIG/tmp/sandbox" scratch-dir
+
+  [ "$status" -ne 0 ]
+  expect_output "overlaps an existing registration"
+  [ -d "$RIG/tmp/sandbox/wt" ]
+}
+
 @test "the artifact block quarantines through move and never deletes" {
   block="$(cat "$BLOCK")"
   case "$block" in
@@ -536,6 +583,7 @@ PY
   grep -Fq 'WRAP_ARTIFACT_DECLINE=all' "$WRAP"
   grep -Fq 'per-file `path` + `sha256` + `size` manifest' "$WRAP"
   grep -Fq 'WRAP_ARTIFACT_LOCK_TOKEN' "$WRAP"
+  grep -Fq 'git check-ignore' "$WRAP"
   grep -Fq '**Agent artifacts:**' "$WRAP"
   grep -Fq '/rig-wrap --clean-artifacts' "$WRAP"
 }

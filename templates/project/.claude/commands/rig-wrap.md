@@ -350,6 +350,13 @@ Every ledger write takes the Rig memory workflow lock and releases it on exit. W
 the wrap workflow lock is already held, pass it as `WRAP_ARTIFACT_LOCK_TOKEN` so the
 pass reuses that lock instead of failing busy; never run a write pass unlocked.
 
+In a repo-tracking install the block also verifies that git ignores the ledger,
+the trash directory, and `$RIG_DIR/tmp` before any registration, decline, or clean
+pass (`git check-ignore`). An upgraded install keeps its user-owned `.gitignore`,
+so those entries may be missing; the block then refuses and prints the exact lines
+to add instead of writing state that would be staged. Report-only passes write
+nothing and are not refused.
+
 ### Eligible only with complete evidence
 
 | Kind | Eligible only when |
@@ -861,6 +868,62 @@ def release_workflow_lock(token):
     return proc is not None and proc.returncode == 0
 
 
+def ignore_requirements():
+    memory_ignore = os.path.join(memory_dir, ".gitignore")
+    rig_ignore = os.path.join(rig_dir, ".gitignore")
+    return [
+        (ledger_path, False, memory_ignore, "agent-artifacts.jsonl"),
+        (trash_root, True, memory_ignore, "artifacts-trash/"),
+        (os.path.join(rig_dir, "tmp"), True, rig_ignore, "/tmp/"),
+    ]
+
+
+def verify_ignored():
+    """Refuse repo-tracking writes that would stage Rig runtime state.
+
+    Upgraded installs keep their user-owned .gitignore, so the template entries
+    may be missing. Detect that before writing a ledger or moving anything.
+    """
+    missing = []
+    for path, is_dir, gitignore, line in ignore_requirements():
+        if not inside(path, repo):
+            continue
+        # Directory-only ignore patterns (trailing slash) match a real directory,
+        # so create the empty runtime directories before asking git about them.
+        if is_dir and not os.path.isdir(path):
+            try:
+                os.makedirs(path, exist_ok=True)
+            except OSError:
+                pass
+        proc = git(repo, "check-ignore", "-q", "--", path)
+        if proc is None or proc.returncode != 0:
+            missing.append((gitignore, line))
+    if not missing:
+        return None
+    lines = ["Agent artifact cleanup refused: this repo-tracking install would stage "
+             "Rig runtime state.", "Add the missing ignore entries, then rerun:"]
+    for gitignore, line in missing:
+        lines.append("  %s: %s" % (gitignore, line))
+    return "\n".join(lines)
+
+
+def registration_overlap(entries, path):
+    """First registered artifact that contains or is contained by `path`."""
+    for entry_kind, other in entries:
+        if entry_kind != "row":
+            continue
+        if other.get("kind") not in ("scratch-file", "scratch-dir", "worktree"):
+            continue
+        other_path = other.get("path") or ""
+        if not isinstance(other_path, str) or not other_path:
+            continue
+        if real(other_path) == real(path):
+            continue
+        if inside(real(path), real(other_path)) or inside(real(other_path), real(path)):
+            return other_path
+    return None
+
+
 def register(anchor):
     entries, _bad = load_ledger()
     kind = kind_hint or ("scratch-dir" if os.path.isdir(register_path) else "scratch-file")
@@ -893,6 +956,11 @@ def register(anchor):
         if top is None or top.returncode != 0 or real(top.stdout.strip()) != real(path):
             say("Agent artifact registration refused: path is not the root of a worktree.")
             return 2
+        overlap = registration_overlap(entries, path)
+        if overlap:
+            say("Agent artifact registration refused: path overlaps an existing registration (%s)."
+                % overlap)
+            return 2
         row = build_row(path, "worktree", anchor, task_hint)
     elif kind in ("scratch-file", "scratch-dir"):
         if not os.path.lexists(path):
@@ -919,20 +987,11 @@ def register(anchor):
         if kind == "scratch-dir" and dir_manifest(path) is None:
             say("Agent artifact registration refused: directory contains a symlink.")
             return 2
-        for entry_kind, other in entries:
-            if entry_kind != "row":
-                continue
-            if other.get("kind") not in ("scratch-file", "scratch-dir"):
-                continue
-            other_path = other.get("path") or ""
-            if not isinstance(other_path, str) or not other_path:
-                continue
-            if real(other_path) == real(path):
-                continue
-            if inside(real(path), real(other_path)) or inside(real(other_path), real(path)):
-                say("Agent artifact registration refused: path overlaps an existing registration (%s)."
-                    % other_path)
-                return 2
+        overlap = registration_overlap(entries, path)
+        if overlap:
+            say("Agent artifact registration refused: path overlaps an existing registration (%s)."
+                % overlap)
+            return 2
         row = build_row(path, kind, anchor, task_hint)
         previous = None
         for entry_kind, other in entries:
@@ -1005,6 +1064,11 @@ def main():
     needs_write = bool(register_path) or bool(decline_target) or mode == "clean"
     if needs_write and not anchor:
         needs_write = False
+    if needs_write:
+        ignored = verify_ignored()
+        if ignored:
+            say(ignored)
+            return 3
     lock_token = (os.environ.get("WRAP_ARTIFACT_LOCK_TOKEN") or "").strip()
     own_lock = False
     if needs_write and not lock_token:
