@@ -225,6 +225,68 @@ PY
   [ -f "$tarball/CHANGELOG.md" ]
 }
 
+@test "self-install cleanup still prompts and removes when the run is interactive" {
+  # Companion to the non-interactive keep default: an operator who answered
+  # the intent menu is genuinely interactive, so the cleanup confirm must still
+  # be reachable and still remove on "y" (issue #880 review, F2). The run uses
+  # --target/--project-name/--base-branch/--tracking to skip unrelated input
+  # prompts; the intent menu answer is what makes it interactive.
+  local tarball="$TEST_ROOT/tarball-interactive"
+  mkdir -p "$tarball"
+  cp -R "$REPO_ROOT/install.sh" "$REPO_ROOT/VERSION" "$REPO_ROOT/installer" \
+        "$REPO_ROOT/templates" "$REPO_ROOT/docs" "$REPO_ROOT/CHANGELOG.md" \
+        "$REPO_ROOT/README.md" "$REPO_ROOT/LICENSE" "$tarball/"
+
+  run rig_timeout 300 python3 - "$tarball" "$TEST_HOME" <<'PY'
+import os, pty, select, subprocess, sys, time
+tarball, home = sys.argv[1:]
+
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home)
+process = subprocess.Popen(
+    ["bash", os.path.join(tarball, "install.sh"), "--project-only",
+     "--target", tarball, "--project-name", "tarball",
+     "--base-branch", "main", "--tracking", "repo"],
+    stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    env=env, cwd=tarball, close_fds=True,
+)
+os.close(slave)
+# notification=n, intent=2 (New project), agent default, matrix confirm=y,
+# then the self-install cleanup confirm=y.
+os.write(master, b"n\n2\n\ny\ny\n")
+out = bytearray()
+deadline = time.monotonic() + 210
+fd = process.stdout.fileno()
+while True:
+    if process.poll() is not None:
+        break
+    if time.monotonic() > deadline:
+        process.kill()
+        process.wait()
+        os.close(master)
+        raise SystemExit("interactive self-install pty run blocked waiting for input")
+    ready, _, _ = select.select([fd], [], [], 0.1)
+    if ready:
+        chunk = os.read(fd, 65536)
+        if chunk:
+            out.extend(chunk)
+while True:
+    chunk = os.read(fd, 65536)
+    if not chunk:
+        break
+    out.extend(chunk)
+os.close(master)
+text = out.decode(errors="replace")
+if process.returncode != 0:
+    raise SystemExit(f"interactive self-install pty run exited {process.returncode}: {text}")
+if "Remove these Rig source files from your project directory?" not in text:
+    raise SystemExit(f"cleanup prompt was not reachable interactively: {text}")
+PY
+  [ "$status" -eq 0 ]
+  [ ! -f "$tarball/install.sh" ]
+  [ ! -d "$tarball/templates" ]
+}
+
 @test "a no-flag pty run still asks the notification question" {
   # Prove the interactive surface survived the fix: with no flags the
   # installer must block on the notification confirmation. The driver stops as

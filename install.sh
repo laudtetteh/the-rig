@@ -105,8 +105,9 @@ trap rig_on_exit EXIT
 #     (for file overwrites, the same one a non-tty CI run already took). Two
 #     destructive questions deliberately default to "keep" instead: removing a
 #     stale in-repo .rig/ (unless --tracking stealth|external or --rig-dir
-#     explicitly requested the migration) and removing the installer's own
-#     source tree after a self-install (issue #880 review, F1/F2).
+#     explicitly requested the migration), and removing the installer's own
+#     source tree on a tty with explicit flags (piped/CI stdin keeps its
+#     historical remove default).
 #   * per-file interactive-strategy prompt → only reachable for
 #     --strategy interactive or an intent-menu Custom run
 # The only prompt still reachable with an explicit flag is the intent menu when
@@ -7070,14 +7071,20 @@ if [[ "$DO_PROJECT" == true && -n "${TARGET_ABS:-}" && -z "$AGENT_MODE" ]]; then
       echo "  Your project files (CLAUDE.md, .rig/, .claude/, .husky/, PROJECT_BRIEF.md, etc.)"
       echo "  are NOT affected."
       blank
-      # Issue #880 review (F2): deleting the installer's own source tree is a
-      # one-way, user-visible action, so the non-interactive default is "keep".
-      # An interactive operator still gets the [Y/n] confirmation (the tarball
-      # flow is exactly where a confirm belongs); flags alone must not infer it.
+      # Issue #880 review (F2): three cases, and piped/CI keeps its historical
+      # contract:
+      #   * interactive (tty and no deciding flags, or the intent menu ran):
+      #     ask [Y/n], exactly as before
+      #   * tty with explicit flags: keep — deleting the installer's own source
+      #     tree is one-way, so flags alone must not infer it
+      #   * piped/CI stdin: confirm() historically returned its "y" default, so
+      #     remove (the CI contract this test suite asserts)
       _remove_rig_sources=false
       if installer_interactive; then
         confirm "Remove these Rig source files from your project directory?" "y" \
           && _remove_rig_sources=true || true
+      elif [[ ! -t 0 ]]; then
+        _remove_rig_sources=true
       fi
       if [[ "$_remove_rig_sources" == true ]]; then
         for rig_file in templates docs CHANGELOG.md install.sh LICENSE README.md; do

@@ -142,7 +142,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 | Stale in-repo `.rig/` cleanup | Remove it? | Same flags | Default **keep**, unless `--tracking stealth`/`external` or `--rig-dir` explicitly requested the migration (then default remove, matching piped stdin) |
 | Husky init | Run `npx husky install`? | Same flags | Default no; no external command runs |
 | Component selection | Which components? | No (intent-menu Custom path only, and skipped when `--target` is given) | Unchanged |
-| Self-install source cleanup | Remove `install.sh`/`templates/`/`docs/`? | Same flags, when the installer runs from inside the target | Default **keep** and prints the manual command; interactive runs still get the `[Y/n]` confirm |
+| Self-install source cleanup | Remove `install.sh`/`templates/`/`docs/`? | Yes, when the installer runs from inside the target | Piped/CI stdin keeps the historical default (remove). A tty with explicit flags defaults to **keep** and prints the manual command. Interactive runs still get the `[Y/n]` confirm |
 | Non-git target (no `--target`) | Continue anyway? | Only without `--target` | Default no, and explains why the run stopped |
 
 `--notifications` still forces notifications on, and
