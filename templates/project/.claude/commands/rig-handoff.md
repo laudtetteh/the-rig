@@ -24,6 +24,35 @@ If `.post-merge-pending` exists, explain what merge remains to process and ask w
 
 ## Step 5 — Show one handoff prompt in chat
 
+### Required section — session preferences and working style
+
+Before the handoff prompt, display a section titled **Session preferences and working style**. Derive it from this conversation only. Include only what the user stated or corrected — never infer a preference from the agent's behaviour, the agent's own suggestions, or the shape of the work.
+
+Collect three kinds of item:
+
+- **Repeated instructions** — an instruction the user gave more than once. Quote it and state how many times it appeared.
+- **Corrections** — a point where the user corrected the agent or changed its approach. Quote the correction.
+- **Stated preferences and working style** — a durable preference the user stated about verbosity, ordering, risk tolerance, tooling, or naming. Keep it distinct from a one-off constraint that applies only to this task.
+
+For every item, print exactly one classification:
+
+- `codified (<file or rule path>)` — the preference already lives in that file or rule; name it.
+- `propose codification (offer /rig-learn with target <path>)` — no file holds it yet. Offer `/rig-learn` with the narrowest target path; do not run it and do not write the target.
+- `session-scoped (not durable)` — the instruction or constraint applies only to this task or session. Do not present it as a preference.
+
+If the session produced no repeated instruction, correction, or stated preference, print `none observed`. The section is required either way.
+
+Example shape (illustrative; do not copy these items):
+
+```
+### Session preferences and working style
+- Repeated instruction (2×): "run the focused test file, not the full suite" — codified (`$RIG_DIR/rules/verification.md`)
+- Correction: "fail closed instead of adding a fallback" — propose codification (offer /rig-learn with target `$RIG_DIR/rules/coding-standards.md`)
+- "Use the hotfix branch for this release" — session-scoped (not durable)
+```
+
+This section is display-only, exactly like the handoff prompt: it never edits `PROJECT_CONVENTIONS.md`, a skill, a rule, or any other file. Offering `/rig-learn` is an offer, not a write; saving an item requires the user's separate approval through that command.
+
 The handoff prompt is display-only: write a short prompt in chat that points the next agent to the repository's resolved `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` and active task cards. Include only the scope the user actually stated and any exact pending approval. Do not restate the full snapshot, create a new issue, or write a prompt file by default.
 
 If the user explicitly asks to save the prompt, overwrite only `$RIG_DIR/memory/NEXT_SESSION_PROMPT.md` after showing the exact content. Never create dated copies or save the prompt elsewhere.
