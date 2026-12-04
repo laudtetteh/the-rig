@@ -752,14 +752,23 @@ for e in d.get("future_revision") or []:
 # manifest metadata for those paths is left untouched pending explicit
 # operator review, per the "never silently overwrite or silently fix" policy
 # in TASK_444.
+#
+# managed=false (#906) audits a manifest for a provider this run no longer
+# selects: its findings go to UPGRADE_PRESERVED_STALE_FILES and never drive
+# --repair-stale or UPGRADE_REVIEW_REQUIRED. The caller reports that layer as
+# preserved instead of letting it look clean.
 report_stale_manifest_entries() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
-  local metadata_file="$1" artifact_root="$2" label="$3" rig_root="${4:-}"
+  local metadata_file="$1" artifact_root="$2" label="$3" rig_root="${4:-}" managed="${5:-true}"
   [[ -f "$metadata_file" ]] || return 0
   local stale_count=0 category stale_rel
   while IFS=$'\t' read -r category stale_rel; do
     [[ -n "$stale_rel" ]] || continue
     stale_count=$((stale_count + 1))
+    if [[ "$managed" != true ]]; then
+      UPGRADE_PRESERVED_STALE_FILES[${#UPGRADE_PRESERVED_STALE_FILES[@]}]="$label:$category:$stale_rel"
+      continue
+    fi
     UPGRADE_STALE_FILES[${#UPGRADE_STALE_FILES[@]}]="$label:$category:$stale_rel"
     if [[ "$category" == missing ]]; then
       if [[ "$REPAIR_STALE" == true ]]; then
@@ -824,9 +833,43 @@ for rel in sorted(data.get("entries", {})):
         print(f"wrong-type\t{rel}")
 PYEOF
   )
-  if [[ "$stale_count" -gt 0 ]]; then
+  if [[ "$managed" == true && "$stale_count" -gt 0 ]]; then
     UPGRADE_STALE_COUNT=$((UPGRADE_STALE_COUNT + stale_count))
   fi
+  return 0
+}
+
+# Audit every global manifest this run can see (#906): the selected Claude
+# and/or Codex manifest, plus any manifest belonging to an unselected provider
+# as a preserved layer. A Codex-only upgrade must not certify a Codex manifest
+# through the (possibly deleted) Claude one.
+audit_global_stale_manifests() {
+  [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true ]] || return 0
+  local before
+
+  if [[ -f "${GLOBAL_MANIFEST_FILE}.json" ]]; then
+    before="$UPGRADE_STALE_COUNT"
+    if has_agent "$GLOBAL_AGENT" claude; then
+      report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" global "" true
+      UPGRADE_STALE_CLAUDE_COUNT=$((UPGRADE_STALE_COUNT - before))
+      UPGRADE_AUDITED_GLOBAL_CLAUDE=true
+    else
+      report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" preserved-claude "" false
+    fi
+  fi
+
+  if [[ -f "${CODEX_GLOBAL_MANIFEST_FILE}.json" ]]; then
+    before="$UPGRADE_STALE_COUNT"
+    if has_agent "$GLOBAL_AGENT" codex; then
+      report_stale_manifest_entries "${CODEX_GLOBAL_MANIFEST_FILE}.json" "$CODEX_GLOBAL_BASE" codex-global "" true
+      UPGRADE_STALE_CODEX_COUNT=$((UPGRADE_STALE_COUNT - before))
+      UPGRADE_AUDITED_GLOBAL_CODEX=true
+    else
+      report_stale_manifest_entries "${CODEX_GLOBAL_MANIFEST_FILE}.json" "$CODEX_GLOBAL_BASE" preserved-codex "" false
+    fi
+  fi
+
+  UPGRADE_PRESERVED_STALE_COUNT=${#UPGRADE_PRESERVED_STALE_FILES[@]}
   return 0
 }
 
@@ -1672,6 +1715,16 @@ UPGRADE_STALE_COUNT=0
 # every missing-entry finding it could.
 UPGRADE_STALE_UNREPAIRED_COUNT=0
 UPGRADE_STALE_FILES=()
+# Per-provider global audit (issue #906). The selected provider's count rolls
+# into UPGRADE_STALE_COUNT exactly as before; a manifest belonging to an
+# unselected provider is reported separately as a preserved layer and never
+# drives REPAIR_STALE or UPGRADE_REVIEW_REQUIRED.
+UPGRADE_STALE_CLAUDE_COUNT=0
+UPGRADE_STALE_CODEX_COUNT=0
+UPGRADE_AUDITED_GLOBAL_CLAUDE=false
+UPGRADE_AUDITED_GLOBAL_CODEX=false
+UPGRADE_PRESERVED_STALE_FILES=()
+UPGRADE_PRESERVED_STALE_COUNT=0
 # Manifest entries whose base_revision claims an installer VERSION newer
 # than the one currently running (issue #463) — see
 # report_future_manifest_revisions()/validate_manifest_provenance() below.
@@ -5448,14 +5501,12 @@ if [[ "$DO_GLOBAL" == true ]]; then
   fi
 fi
 if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true ]]; then
-  # Global manifest entries are recorded relative to $CLAUDE_DIR ($HOME/.claude
-  # — see the copy_file call installing CLAUDE.md with base="$CLAUDE_DIR",
-  # rel="CLAUDE.md"), not $HOME directly. Passing $HOME here resolved every
-  # entry one directory too shallow, so every global artifact was reported as
-  # a false-positive "missing" stale entry. This went unnoticed before lane
-  # 444-E started counting unrepaired stale entries toward
-  # UPGRADE_REVIEW_REQUIRED; now it must resolve correctly.
-  report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" global
+  # Audit every manifest this run manages (#906). Claude entries resolve under
+  # $CLAUDE_DIR (the copy_file call installing CLAUDE.md uses that base, not
+  # $HOME); Codex entries resolve under $CODEX_GLOBAL_BASE ($HOME by default).
+  # A manifest for a provider no longer selected is reported as a preserved
+  # layer instead of being silently skipped.
+  audit_global_stale_manifests
   # report_future_manifest_revisions() for this layer already ran earlier,
   # before any global-layer write — see the call right after MANIFEST_FILE
   # is pointed at GLOBAL_MANIFEST_FILE, above. Running it here too would
@@ -7460,11 +7511,23 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   fi
   echo "Skipped untracked user-owned: $UPGRADE_SKIPPED_UNTRACKED_COUNT"
   echo "Stale/missing tracked artifacts: $UPGRADE_STALE_COUNT"
+  if [[ "$UPGRADE_AUDITED_GLOBAL_CODEX" == true ]]; then
+    if [[ "$UPGRADE_AUDITED_GLOBAL_CLAUDE" == true ]]; then
+      echo "  claude global: $UPGRADE_STALE_CLAUDE_COUNT"
+    fi
+    echo "  codex global: $UPGRADE_STALE_CODEX_COUNT"
+  fi
   echo "Future/bogus manifest base_revision: $UPGRADE_FUTURE_REVISION_COUNT"
   if [[ "$UPGRADE_STALE_COUNT" -gt 0 ]]; then
     echo "Stale artifacts requiring explicit repair or migration:"
     for _stale_file in "${UPGRADE_STALE_FILES[@]}"; do
       echo "  - $_stale_file"
+    done
+  fi
+  if [[ "$UPGRADE_PRESERVED_STALE_COUNT" -gt 0 ]]; then
+    echo "Preserved layer for unselected provider (not repaired): $UPGRADE_PRESERVED_STALE_COUNT stale manifest entries"
+    for _preserved_file in "${UPGRADE_PRESERVED_STALE_FILES[@]}"; do
+      echo "  - $_preserved_file"
     done
   fi
   _SKIP_DEGRADED=""
