@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
-# A customized executable that an upgrade skips must stay customized on every
-# later upgrade. The post-copy chmod pass used to refresh its manifest hash to
-# the customized content, so the next upgrade treated it as unmodified Rig
-# content and silently replaced it.
+# A customized executable whose file-level merge stays incomplete must keep its
+# customization on every later upgrade. The post-copy chmod pass used to refresh
+# its manifest hash to the customized content, so the next upgrade treated it as
+# unmodified Rig content and silently replaced it. Since #920 a compatible
+# customization converges instead of being skipped; what must never change is
+# that the merged result is not adopted as the Rig baseline (#636).
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 
@@ -53,25 +55,26 @@ assert_customizations_survive_repeat_upgrades() {
   install_rig "$tracking" upgrade
   [ "$status" -eq 0 ]
   for rel in "$@"; do
-    [[ "$output" == *"skipping customized file: $rel"* ]] || { echo "first upgrade did not skip $rel" >&3; return 1; }
+    [[ "$output" == *"Converged: $rel"* ]] || { echo "first upgrade did not converge $rel" >&3; return 1; }
+    grep -Fq "# user customization of $rel" "$TEST_PROJECT/$rel" || { echo "first upgrade lost $rel" >&3; return 1; }
     [ "$(manifest_hash_of "$memory" "$rel")" != "$(file_hash "$TEST_PROJECT/$rel")" ] || \
-      { echo "first upgrade adopted the customized flat hash of $rel" >&3; return 1; }
+      { echo "first upgrade adopted the merged flat hash of $rel" >&3; return 1; }
     [ "$(json_manifest_field "$memory" "$rel" sha256)" != "$(file_hash "$TEST_PROJECT/$rel")" ] || \
-      { echo "first upgrade adopted the customized JSON hash of $rel" >&3; return 1; }
+      { echo "first upgrade adopted the merged JSON hash of $rel" >&3; return 1; }
   done
 
   install_rig "$tracking" upgrade
   [ "$status" -eq 0 ]
   for rel in "$@"; do
     grep -Fq "# user customization of $rel" "$TEST_PROJECT/$rel" || { echo "second upgrade replaced $rel" >&3; return 1; }
-    [[ "$output" == *"skipping customized file: $rel"* ]] || { echo "second upgrade did not report $rel" >&3; return 1; }
+    [[ "$output" == *"Converged: $rel"* ]] || { echo "second upgrade did not converge $rel" >&3; return 1; }
     if [[ "$rel" != *.md ]]; then
       [ -x "$TEST_PROJECT/$rel" ] || { echo "$rel lost its executable bit" >&3; return 1; }
     fi
   done
 }
 
-@test "in-repo upgrade never adopts a skipped customized hook, Husky hook or dispatcher" {
+@test "in-repo upgrade keeps a converged customized hook, Husky hook or dispatcher without adopting its hash" {
   install_rig repo merge
   [ "$status" -eq 0 ]
   git -C "$TEST_PROJECT" add -A
@@ -80,21 +83,21 @@ assert_customizations_survive_repeat_upgrades() {
     .claude/hooks/pre-tool.sh .husky/commit-msg bin/rig .claude/commands/rig-ship.md
 }
 
-@test "stealth upgrade never adopts a skipped customized hook or dispatcher" {
+@test "stealth upgrade keeps a converged customized hook or dispatcher without adopting its hash" {
   install_rig stealth merge
   [ "$status" -eq 0 ]
   assert_customizations_survive_repeat_upgrades stealth "$EXTERNAL_RIG/memory" \
     .claude/hooks/pre-tool.sh bin/rig .claude/commands/rig-ship.md
 }
 
-@test "a skipped customized hook keeps the mode its user left" {
+@test "a converged customized hook keeps the mode its user left" {
   install_rig repo merge
   [ "$status" -eq 0 ]
   printf '\n# disabled locally\n' >> "$TEST_PROJECT/.claude/hooks/stop.sh"
   chmod -x "$TEST_PROJECT/.claude/hooks/stop.sh"
   install_rig repo upgrade
   [ "$status" -eq 0 ]
-  [[ "$output" == *"skipping customized file: .claude/hooks/stop.sh"* ]] || return 1
+  [[ "$output" == *"Converged: .claude/hooks/stop.sh"* ]] || return 1
   [ ! -x "$TEST_PROJECT/.claude/hooks/stop.sh" ]
 }
 

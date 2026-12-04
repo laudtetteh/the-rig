@@ -551,7 +551,7 @@ PY
   [ -f "$TEST_PROJECT/.claude/commands/rig-status.md" ]
 }
 
-@test "agent-upgrade on a target with a customized file applies safe updates but exits 3 refused and leaves it untouched" {
+@test "agent-upgrade applies safe updates and a partial merge, then exits 3 refused" {
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
   stabilize_substitution_baseline
@@ -611,11 +611,14 @@ PYEOF
 
   [ "$(json_field "d['status']")" = "refused" ]
   [ "$(json_field "d['summary']['updated']")" != "0" ]
-  [ "$(json_field "d['summary']['skipped_customized']")" != "0" ]
+  # Issue #920: the overlap is resolved partially -- applied, counted
+  # separately, and still review-required -- instead of skipping the file whole.
+  [ "$(json_field "d['summary']['converged_partial']")" != "0" ]
+  [ "$(json_field "'.claude/hooks/pre-tool.sh' in [c['path'] for c in d['conflicts']]")" = "True" ]
 
   # Safe/convergeable action was actually applied...
   [ -f "$TEST_PROJECT/.claude/commands/rig-status.md" ]
-  # ...but the customized file was never silently overwritten.
+  # ...and the user's side of the conflicting block was kept.
   grep -q "locally customized by the user" "$TEST_PROJECT/.claude/hooks/pre-tool.sh"
 }
 

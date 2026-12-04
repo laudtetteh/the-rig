@@ -115,6 +115,21 @@ assert_codex_retrofit_reports_divergence() {
   install_rig repo merge --project-agent claude
   [ "$status" -eq 0 ]
   printf '\n<!-- local ship tweak -->\n' >> "$TEST_PROJECT/.claude/commands/rig-ship.md"
+  # Force the no-partial-merge path so the impact list still has a real skip to
+  # describe (#920 converges every compatible customization): a baseline hash
+  # that reproduces no released template leaves no provable base.
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest" <<'PY'
+import sys
+
+path = sys.argv[1]
+lines = []
+for line in open(path):
+    if line.rstrip("\n").endswith("  .claude/commands/rig-ship.md"):
+        lines.append("%s  .claude/commands/rig-ship.md\n" % ("0" * 64))
+    else:
+        lines.append(line)
+open(path, "w").writelines(lines)
+PY
   install_rig repo upgrade --project-agent claude
   [ "$status" -eq 0 ]
   [[ "$output" == *"- .claude/commands/rig-ship.md — Claude /rig-ship keeps your customized older copy"* ]] || return 1
