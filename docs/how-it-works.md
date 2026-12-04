@@ -116,6 +116,16 @@ also warns at switch time and names both remedies: re-select the provider, or
 remove its root (`~/.claude` or `CLAUDE_CONFIG_DIR`; `~/.agents` or
 `CODEX_HOME`) yourself.
 
+`--global-agent none` is a recorded deselection, not an absence of a decision.
+It writes an empty `agents` list to `~/.rig/install-targets.json`, keeps every
+global file on disk, and emits the same orphan warning naming the preserved
+root and both remedies (`--global-agent both` or the provider, or remove the
+files yourself). A later `--strategy upgrade` with no selector reads `none`
+back instead of silently resuming the previous provider, and `bin/rig doctor`
+reports the preserved layer as an advisory `global_layer_selection` check.
+When nothing is installed, `none` stays quiet: it records the empty selection
+and doctor reports that the installed layers match it.
+
 For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
 workflow commands, and four project-scoped adapters install for the pinned

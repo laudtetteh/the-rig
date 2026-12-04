@@ -875,6 +875,52 @@ write_manifest_entry() {
   write_manifest_metadata "$hash" "$rel" "$manifest_file" "$artifact_path"
 }
 
+# Record which installer version last completed a run over one installed
+# layer (issue #871). Kept separate from every entry's base_revision on
+# purpose: base_revision is the per-artifact template baseline a future
+# three-way merge and rollback rely on, so a converged run that rewrites
+# nothing must not claim those artifacts now derive from the new revision.
+# /rig-upgrade --version prefers this run-level field for the layer version,
+# which lets a no-op upgrade report the version it actually ran at without
+# changing per-artifact baseline semantics.
+stamp_manifest_last_run() {
+  local manifest_file="${1:-${MANIFEST_FILE:-}}"
+  local metadata_file="${manifest_file}.json"
+  # A layer with no metadata sidecar is a legacy install; creating one here
+  # would turn "no version metadata" into a fabricated layer version.
+  [[ -n "$manifest_file" && -f "$metadata_file" ]] || return 0
+  # F2: a missing/empty VERSION file yields "unknown" (or nothing). Never
+  # record that as a run stamp: --version would then prefer it over the
+  # per-entry aggregate that still carries real versions.
+  [[ -n "${INSTALLER_VERSION:-}" && "$INSTALLER_VERSION" != unknown ]] || return 0
+  # agent-plan: classification only, never write the sidecar.
+  [[ "${AGENT_DRY_RUN:-false}" == true ]] && return 0
+  python3 - "$metadata_file" "$INSTALLER_VERSION" <<'PYEOF'
+import json, os, sys, tempfile
+
+path, version = sys.argv[1:]
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+if not isinstance(data, dict) or data.get("schema_version") != 1:
+    sys.exit(0)
+data["last_run_version"] = version
+
+directory = os.path.dirname(path) or "."
+fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYEOF
+}
+
 # ── Locate the script's own directory (works with symlinks) ───────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GLOBAL_TEMPLATES="$SCRIPT_DIR/templates/global"
@@ -2157,7 +2203,10 @@ fi
 warn_orphaned_global_layers() {
   local provider root manifest
   [[ "$JSON_OUTPUT" != true ]] || return 0
-  [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]] || return 0
+  # 'none' is a deliberate deselection, not a reason to stay silent: an
+  # installed layer that stops being updated is exactly the orphan this
+  # warning exists to surface (#833, #873).
+  [[ "$DO_GLOBAL" == true ]] || return 0
   for provider in claude codex; do
     has_agent "$GLOBAL_AGENT" "$provider" && continue
     case "$provider" in
@@ -2270,8 +2319,32 @@ fi
 _all_enabled_none=true
 [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]] && _all_enabled_none=false
 [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]] && _all_enabled_none=false
+
+# #873: --global-agent none is an explicit "stop managing the global layer",
+# not an absent decision. Record it in the target metadata so doctor can
+# report the preserved layer as an orphan, and so a later no-selector run
+# reads 'none' instead of silently resuming the old provider. Nothing on disk
+# is deleted. This must run before the all-none fast path below, which used to
+# exit without writing the metadata or reaching the orphan warning at all.
+if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" == none && "$AGENT_DRY_RUN" != true ]]; then
+  # write_agent_state() is atomic (temp file + rename in the same directory).
+  # The destination guard is not defined yet this early; that matters here
+  # because the all-none fast path below exits before postflight, so this is
+  # the only write this run makes. A non-file at GLOBAL_TARGET_STATE (for
+  # example a directory) makes the rename land inside it instead of replacing
+  # it, so fail visibly rather than record the deselection nowhere (#873).
+  if [[ -e "$GLOBAL_TARGET_STATE" && ! -f "$GLOBAL_TARGET_STATE" ]]; then
+    error "Cannot record the global deselection: $GLOBAL_TARGET_STATE is not a regular file."
+    exit 1
+  fi
+  if [[ "$_GLOBAL_STATE_FUTURE" != true ]]; then
+    write_agent_state "$GLOBAL_TARGET_STATE" global none \
+      || { error "Could not record the global deselection in $GLOBAL_TARGET_STATE."; exit 1; }
+  fi
+fi
+
 if [[ "$_all_enabled_none" == true ]]; then
-  success "All enabled layers selected none; no files or metadata were written."
+  success "All enabled layers selected none; no destination files were written."
   exit 0
 fi
 
@@ -5125,6 +5198,10 @@ PYEOF
     retire_rig_artifacts codex-global || exit 1
   fi
 
+  # #871: the run-level version stamp is recorded at the end of the run, after
+  # refusal aggregation — see the DONE section. Stamping here would advance it
+  # even for an agent-mode run that later refuses (exit 3).
+
   # Restore manifest pointer
   MANIFEST_FILE="$_SAVED_MANIFEST_FILE"
 
@@ -6873,6 +6950,29 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   # above, which is what drives agent-plan/agent-upgrade's "refused" exit 3
   # below for this condition too.
   [[ "$UPGRADE_FUTURE_REVISION_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
+fi
+
+# ── RUN-LEVEL VERSION STAMP (#871) ────────────────────────────────────────────
+# A converged run rewrites nothing, so no per-artifact entry refreshes its
+# version. Stamp the installer version that actually completed the run for
+# each global layer that ran, so --version reports it instead of the stale
+# per-entry maximum. This must happen after the aggregation above: a refused
+# agent-mode run (exit 3) may have written only some safe paths, so it must
+# not claim the layer is at the running version. A failed backup also refuses
+# its write (#855) and must not stamp. A classic upgrade that skipped a
+# customized file still converged everything it was allowed to, so it does
+# stamp.
+_global_stamp_allowed=true
+if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then _global_stamp_allowed=false; fi
+if [[ -n "$AGENT_MODE" && "$UPGRADE_REVIEW_REQUIRED" -eq 1 ]]; then _global_stamp_allowed=false; fi
+if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
+      "$GLOBAL_AGENT" != none && "$AGENT_DRY_RUN" != true ]]; then
+  if has_agent "$GLOBAL_AGENT" claude; then
+    stamp_manifest_last_run "$GLOBAL_MANIFEST_FILE"
+  fi
+  if has_agent "$GLOBAL_AGENT" codex; then
+    stamp_manifest_last_run "$CODEX_GLOBAL_MANIFEST_FILE"
+  fi
 fi
 
 if [[ -n "$AGENT_MODE" ]]; then

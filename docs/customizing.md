@@ -699,6 +699,18 @@ provenance," not an error. A value present but outside its known vocabulary
 (for example an unrecognized `owner`) is what the `manifest_provenance` doctor
 gate below actually flags.
 
+The sidecar also carries a top-level `last_run_version`: the installer version
+that last completed a run over that layer (issue #871). It is deliberately not
+a per-artifact field, because `base_revision` is the template baseline a future
+three-way merge and rollback rely on — an upgrade that changed nothing must not
+claim its artifacts now derive from the new revision. `/rig-upgrade --version`
+prefers `last_run_version` for the installed layer's reported version, falling
+back to the numerically newest per-entry version (so `1.10.0` outranks `1.9.0`)
+when the sidecar predates the field. That is what lets a no-op upgrade clear the
+project/global version-sync warning. A run that refuses (agent mode exits `3`) or
+whose backup failed does not advance the stamp, and an unknown or empty
+installer `VERSION` is never recorded or preferred.
+
 A `base_revision` that is a parseable version strictly newer than the
 installer version currently running (issue #463) is a separate case: it is
 reported as its own `future_revision` finding, distinct from `malformed`.

@@ -116,22 +116,40 @@ if [[ ! -f "$GLOBAL_MANIFEST" && ! -f "$GLOBAL_MANIFEST_JSON" \
 fi
 # Read the sidecar for the version. A present layer whose sidecar is missing or
 # corrupt reports "unknown"; only a genuinely absent layer says "not installed".
+# Prefer last_run_version (the installer that last converged the layer) so a
+# no-op upgrade reports its own version even though no artifact was rewritten.
+# Older sidecars without that field fall back to the numerically newest
+# per-entry version -- never lexicographic, which would rank 1.9.0 above 1.10.0.
 GLOBAL_LAYER_VERSION=$(python3 - "$GLOBAL_MANIFEST" "$GLOBAL_MANIFEST_JSON" <<'PY' 2>/dev/null || echo "unknown"
 import json, os, sys
 manifest, sidecar = sys.argv[1], sys.argv[2]
+
+def version_key(value):
+    parts = []
+    for token in str(value).split("."):
+        digits = "".join(ch for ch in token if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return (parts, str(value))
+
 version = None
 try:
     with open(sidecar) as fh:
-        entries = json.load(fh).get("entries", {})
-    if isinstance(entries, dict):
-        versions = sorted({
-            entry.get("base_revision") or entry.get("installer_version")
-            for entry in entries.values()
-            if isinstance(entry, dict)
-            and (entry.get("base_revision") or entry.get("installer_version"))
-        })
-        if versions:
-            version = versions[-1]
+        data = json.load(fh)
+    if isinstance(data, dict):
+        last_run = data.get("last_run_version")
+        if isinstance(last_run, str) and last_run.strip() and last_run.strip() != "unknown":
+            version = last_run.strip()
+        else:
+            entries = data.get("entries", {})
+            if isinstance(entries, dict):
+                candidates = [
+                    entry.get("base_revision") or entry.get("installer_version")
+                    for entry in entries.values()
+                    if isinstance(entry, dict)
+                    and (entry.get("base_revision") or entry.get("installer_version"))
+                ]
+                if candidates:
+                    version = max(candidates, key=version_key)
 except (OSError, ValueError, AttributeError):
     pass
 if version:

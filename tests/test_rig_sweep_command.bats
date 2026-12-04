@@ -327,6 +327,59 @@ PY
   [[ "$output" == *"$home/.claude/.rig-global-manifest: unknown (text or unreadable manifest"* ]] || false
 }
 
+@test "rig-sweep: the global-layer version compares numerically and prefers the run stamp (#871)" {
+  local block="$BATS_TEST_TMPDIR/global-layer-version.sh"
+  python3 - "$COMMAND" "$block" <<'PY'
+import pathlib, sys
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+blocks, current = [], None
+for line in lines:
+    if current is None and line.strip().startswith("```bash"):
+        current = []
+    elif current is not None and line.strip().startswith("```"):
+        blocks.append("\n".join(current))
+        current = None
+    elif current is not None:
+        current.append(line)
+for block in blocks:
+    if "not installed (no global manifest" in block:
+        pathlib.Path(sys.argv[2]).write_text(block + "\n")
+        break
+else:
+    raise SystemExit("global-layer block not found")
+PY
+  [ -f "$block" ]
+
+  local home="$BATS_TEST_TMPDIR/home" root="$BATS_TEST_TMPDIR/layer-root"
+  mkdir -p "$home" "$root"
+  : > "$root/.rig-global-manifest"
+  cat > "$root/.rig-global-manifest.json" <<'EOF'
+{"schema_version": 1, "entries": {
+  "CLAUDE.md": {"base_revision": "1.9.0", "installer_version": "1.9.0"},
+  "skills/rig-debug-basics/SKILL.md": {"base_revision": "1.10.0", "installer_version": "1.10.0"}
+}}
+EOF
+  # Lexicographic ordering would report 1.9.0 here.
+  run env HOME="$home" CLAUDE_CONFIG_DIR="$root" /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$root/.rig-global-manifest: 1.10.0"* ]] || false
+
+  # The run-level stamp outranks the per-entry fallback entirely, so a no-op
+  # upgrade reports the installer version it ran at.
+  python3 - "$root/.rig-global-manifest.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as fh:
+    data = json.load(fh)
+data["last_run_version"] = "1.11.0"
+with open(path, "w") as fh:
+    json.dump(data, fh, indent=2, sort_keys=True)
+PY
+  run env HOME="$home" CLAUDE_CONFIG_DIR="$root" /bin/bash "$block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$root/.rig-global-manifest: 1.11.0"* ]] || false
+}
+
 @test "rig-sweep: Codex and OpenCode generators accept the canonical file" {
   local codex="$BATS_TEST_TMPDIR/codex" opencode="$BATS_TEST_TMPDIR/opencode"
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
