@@ -4,11 +4,13 @@
 # Runs before Claude Code compacts the context (PreCompact event).
 # Writes a minimal checkpoint to $RIG_DIR/memory/.compact-checkpoint-{PPID}.md
 # capturing current branch, last commit, active task, session anchor, and
-# tentative name. The checkpoint is read back by post-compact.sh (same session)
-# and by session-start.sh when source=compact (new session after compaction).
+# tentative name. The checkpoint is read back by session-start.sh when
+# source=compact, which is the delivery path that reaches the model (#901).
 #
-# Also outputs a systemMessage so the checkpoint content is injected into
-# the compaction context before Claude compacts.
+# PreCompact also prints the checkpoint on plain stdout. Claude Code discards a
+# PreCompact hook's systemMessage/continue fields and uses plain stdout as
+# instructions for the compaction summary (hooks reference for 2.1.333,
+# "PreCompact output"), so stdout is text, capped at 10,000 characters.
 #
 # Falls through silently (exit 0, no output) on any error or missing files.
 
@@ -161,18 +163,30 @@ ${CONTEXT_HEADER}
 CPEOF
 mv "$CHECKPOINT_TMP" "$CHECKPOINT" || exit 0
 
-# ── Output checkpoint as systemMessage ────────────────────────────────────────
+# ── Emit the checkpoint as PreCompact summary instructions ────────────────────
+# Plain stdout, never JSON: PreCompact discards systemMessage/continue, and its
+# stdout is the compaction summary's instruction channel (#901). The payload is
+# capped at 10,000 characters, the same budget the SessionStart injection gets,
+# with an explicit truncation note instead of a silent cut (#797).
 
 if command -v python3 >/dev/null 2>&1 && [[ -f "$CHECKPOINT" ]]; then
   CHECKPOINT_F="$CHECKPOINT" python3 -c "
-import json, os, sys
-# Bytes in, UTF-8 decoded explicitly: reading the checkpoint as text used the
-# process locale, so under LC_ALL=C with PYTHONUTF8=0 the read raised and the
-# whole checkpoint disappeared (#851). Bytes out as well: print() encodes with
-# the same wrong locale.
+import os, sys
+CAP = 10000
+PREFIX = 'Preserve this handoff context in the compaction summary:\n\n'
+NOTE = '\n\n[Checkpoint truncated to fit the 10000-character PreCompact summary budget. Run /rig-wrap to refresh it.]'
+# Bytes in and UTF-8 decoded explicitly, for the same reason as the other
+# hooks: under LC_ALL=C with PYTHONUTF8=0 a text read raised and the whole
+# checkpoint disappeared (#851).
 with open(os.environ['CHECKPOINT_F'], 'rb') as handle:
-    ctx = handle.read().decode('utf-8', 'replace')
-sys.stdout.buffer.write((json.dumps({'systemMessage': ctx}) + '\n').encode('utf-8'))
+    text = handle.read().decode('utf-8', 'replace')
+if len(PREFIX) + len(text) > CAP:
+    keep = max(0, CAP - len(PREFIX) - len(NOTE))
+    text = PREFIX + text[:keep] + NOTE
+else:
+    text = PREFIX + text
+# Bytes out: non-ASCII checkpoint text must survive a non-UTF-8 locale.
+sys.stdout.buffer.write(text[:CAP].encode('utf-8'))
 " 2>/dev/null || true
 fi
 

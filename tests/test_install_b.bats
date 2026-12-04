@@ -203,7 +203,7 @@ _seed_untracked_user_owned_file() {
   rm -rf "$tmpdir"
 }
 
-@test "post-compact: outputs systemMessage JSON when checkpoint exists" {
+@test "post-compact: emits nothing because PostCompact discards hook output" {
   local tmpdir
   tmpdir=$(mktemp -d)
   mkdir -p "$tmpdir/bin"
@@ -213,22 +213,20 @@ _seed_untracked_user_owned_file() {
   printf '## Compact checkpoint\n\n**Branch:** test-branch\n' \
     > "$tmpdir/.rig/memory/.compact-checkpoint-12345.md"
 
-  local output
+  local output before
+  before=$(cksum < "$tmpdir/.rig/memory/.compact-checkpoint-12345.md")
   # cd into tmpdir so git rev-parse --show-toplevel returns tmpdir, not Rig repo root
   output=$((cd "$tmpdir" && RIG_DIR="$tmpdir/.rig" \
     bash "$REPO_ROOT/templates/project/.claude/hooks/post-compact.sh") 2>/dev/null)
 
-  echo "$output" | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-assert 'systemMessage' in d
-assert 'test-branch' in d['systemMessage']
-" 2>/dev/null
-  [ "$?" -eq 0 ]
+  # Claude Code discards a PostCompact hook's output (#901), so silence is the
+  # contract; the checkpoint must be left untouched for SessionStart(compact).
+  [ -z "$output" ]
+  [ "$(cksum < "$tmpdir/.rig/memory/.compact-checkpoint-12345.md")" = "$before" ]
   rm -rf "$tmpdir"
 }
 
-@test "post-compact: exits silently when neither checkpoint nor snapshot exists" {
+@test "post-compact: exits 0 without output when no checkpoint exists" {
   local tmpdir
   tmpdir=$(mktemp -d)
   mkdir -p "$tmpdir/bin"
@@ -236,11 +234,12 @@ assert 'test-branch' in d['systemMessage']
   git -C "$tmpdir" init -q
   mkdir -p "$tmpdir/.rig/memory"
 
-  local output
-  # cd into tmpdir so git rev-parse --show-toplevel returns tmpdir, not Rig repo root
-  output=$((cd "$tmpdir" && RIG_DIR="$tmpdir/.rig" \
-    bash "$REPO_ROOT/templates/project/.claude/hooks/post-compact.sh") 2>/dev/null)
-
+  # PostCompact must never block. With nothing to report it exits 0 and stays
+  # silent; the old contract (re-inject the snapshot) is now session-start's.
+  run env RIG_DIR="$tmpdir/.rig" bash -c \
+    'cd "$1" && exec bash "$2"' _ "$tmpdir" \
+    "$REPO_ROOT/templates/project/.claude/hooks/post-compact.sh"
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
   rm -rf "$tmpdir"
 }
@@ -274,11 +273,13 @@ assert 'test-branch' in d['systemMessage']
   rm -rf "$tmpdir"
 }
 
-@test "post-compact: reads own PPID-scoped checkpoint when multiple checkpoints exist" {
+@test "session-start compact reads this session's checkpoint, not a stale one" {
   local tmpdir
   tmpdir=$(mktemp -d)
-  mkdir -p "$tmpdir/bin"
+  mkdir -p "$tmpdir/bin" "$tmpdir/.claude/hooks"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$tmpdir/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/.claude/hooks/pre-compact.sh" "$tmpdir/.claude/hooks/"
+  cp "$REPO_ROOT/templates/project/.claude/hooks/session-start.sh" "$tmpdir/.claude/hooks/"
   git -C "$tmpdir" init -q
   git -C "$tmpdir" config user.email "test@test.com"
   git -C "$tmpdir" config user.name "Test"
@@ -289,18 +290,19 @@ assert 'test-branch' in d['systemMessage']
   printf '## Compact checkpoint\n\n**Branch:** feat/wrong-session\n' \
     > "$tmpdir/.rig/memory/.compact-checkpoint-99.md"
 
-  # Run pre-compact then post-compact in the same subshell (shared PPID)
-  # — post-compact must return the checkpoint written by pre-compact (this session),
-  # not the stale one from PID 99
+  # Run pre-compact then the SessionStart that follows compaction in the same
+  # subshell (shared PID). PostCompact cannot deliver the checkpoint (#901), so
+  # session-start must return this session's checkpoint, not the stale one.
   local output
-  output=$((cd "$tmpdir" && RIG_DIR="$tmpdir/.rig" \
-    bash "$REPO_ROOT/templates/project/.claude/hooks/pre-compact.sh" >/dev/null && \
-    bash "$REPO_ROOT/templates/project/.claude/hooks/post-compact.sh") 2>/dev/null)
+  output=$((cd "$tmpdir" && RIG_DIR="$tmpdir/.rig" RIG_SESSION_PID=$$ \
+    bash .claude/hooks/pre-compact.sh >/dev/null && \
+    printf '%s' '{"source":"compact"}' | \
+    RIG_DIR="$tmpdir/.rig" RIG_SESSION_PID=$$ bash .claude/hooks/session-start.sh) 2>/dev/null)
 
   echo "$output" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
-ctx = d['systemMessage']
+ctx = d['hookSpecificOutput']['additionalContext']
 assert 'wrong-session' not in ctx, 'Got stale checkpoint from wrong session: ' + ctx
 assert 'Branch:' in ctx, 'Expected branch info in checkpoint: ' + ctx
 " 2>/dev/null

@@ -206,11 +206,13 @@ Agent is oriented. Hooks are live. Ready to work.
      │
      │  Before context compaction:
      │  └─ pre-compact.sh (PreCompact)
-     │       Writes .compact-checkpoint.md; outputs compactionSummary JSON
+     │       Writes .compact-checkpoint.md; prints it as compaction-summary
+     │       instructions (PreCompact discards systemMessage)
      │
      │  After context compaction:
      │  └─ post-compact.sh (PostCompact)
-     │       Injects checkpoint as additionalContext; restores working context
+     │       No output: PostCompact discards hook output. session-start.sh
+     │       delivers the checkpoint on the following SessionStart (source=compact)
      │
      │  When a subagent spawns, if installed with --subagents:
      │  └─ subagent-start.sh (SubagentStart)
@@ -640,14 +642,16 @@ Before context compaction
      └─► pre-compact.sh (PreCompact)
            Resolves RIG_DIR
            Writes .compact-checkpoint.md: branch, last commit, active task, progress markers
-           Outputs compactionSummary JSON field for Claude to receive immediately after compact
+           Prints the checkpoint on stdout as compaction-summary instructions
+           (PreCompact discards systemMessage; output is capped at 10,000 characters)
            (prevents disorientation when the context window is replaced)
 
 After context compaction
      │
      └─► post-compact.sh (PostCompact)
-           Reads .compact-checkpoint.md
-           Injects its content as additionalContext
+           No output: PostCompact discards hook output, so nothing it prints reaches the model
+           Delivery happens in session-start.sh on the following SessionStart (source=compact),
+           which injects the checkpoint as additionalContext with a stale-state advisory
            (restores working context that would otherwise require manual re-orientation)
 
 When a subagent spawns

@@ -1816,8 +1816,11 @@ ADVISORY = "advisory"
 # characters with a path plus a 2,000-character preview, and never asks the
 # model to read the file (#797). Keep these values in sync with the hook's
 # pair; tests/test_session_start_clear.bats asserts the two copies agree.
+# Codex's adapter sets its own, lower additionalContextLimit; doctor reads that
+# configured number instead of assuming the Claude cap (#896).
 CONTEXT_SNAPSHOT_WARN_CHARS = 8000
 CONTEXT_SNAPSHOT_CAP_CHARS = 10000
+CONTEXT_SNAPSHOT_WARN_PERCENT = 80
 
 def check(name, ok, detail, fix=None, state=None):
     if state not in (SKIPPED, ADVISORY):
@@ -2185,9 +2188,97 @@ check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_di
       f"resolved {rig}" if rig.is_dir() else f"missing {rig}",
       fix=f"inspect {rig} (expected a readable directory containing memory/)")
 
+# Target metadata is read before the snapshot and provider checks so a
+# deliberately absent provider does not produce a false failure for its
+# settings or commands.
+target_state = rig / "install-targets.json"
+target_metadata_invalid = False
+if not target_state.exists() and not target_state.is_symlink():
+    target_agents = []
+    check("install_targets", True, "legacy install: no target metadata; infer providers from present files and manifest", state=SKIPPED)
+else:
+    try:
+        target_data = json.loads(read(target_state))
+        if not isinstance(target_data, dict):
+            raise ValueError("expected a JSON object")
+        version = target_data.get("schema_version")
+        if type(version) is not int or version != 1:
+            raise ValueError("unsupported schema_version (expected 1)")
+        target_agents = target_data.get("agents")
+        if (not isinstance(target_agents, list) or
+            any(agent not in ("claude", "codex", "opencode") for agent in target_agents) or
+            len(target_agents) != len(set(target_agents))):
+            raise ValueError("agents must be a unique list of claude, codex, and/or opencode")
+        check("install_targets", True, "valid project target metadata")
+    except (TypeError, ValueError) as exc:
+        target_agents = []
+        target_metadata_invalid = True
+        check("install_targets", False, f"{target_state}: {exc}",
+              fix=f"inspect {target_state} (restore valid install-target metadata from a backup or rerun the installer)")
+
+
+def codex_adapter_context_limit():
+    """(character budget, source note) the project Codex adapter advertises.
+
+    `additionalContextLimit` is the adapter's per-handler ceiling for injected
+    context (#896). Codex documents the field as an approximate token threshold;
+    the Rig compares characters to the configured number. That is conservative
+    for Latin prose (roughly 3-4 characters per token) and close to exact for
+    CJK (about one token per character), so the comparison can fail a snapshot
+    Codex would not trim while still catching the common case.
+    """
+    hooks_path = root / ".codex" / "hooks.json"
+    default = (5000, f"{hooks_path} missing; adapter default additionalContextLimit 5000")
+    try:
+        data = json.loads(read(hooks_path))
+    except (OSError, ValueError):
+        return default
+    groups = data.get("hooks") if isinstance(data, dict) else None
+    handlers = groups.get("SessionStart") if isinstance(groups, dict) else None
+    if not isinstance(handlers, list):
+        return default
+    limits = []
+    for group in handlers:
+        entries = group.get("hooks") if isinstance(group, dict) else None
+        if not isinstance(entries, list):
+            continue
+        for handler in entries:
+            value = handler.get("additionalContextLimit") if isinstance(handler, dict) else None
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                limits.append(value)
+    if not limits:
+        return default
+    return min(limits), f"{hooks_path} additionalContextLimit"
+
+
+def snapshot_cap_for_providers(agents):
+    """Lowest selected provider cap that applies to an injected snapshot.
+
+    Returns (cap, label, source_note, others) or None when no selected provider
+    imposes a character budget. Legacy installs predate provider metadata, so
+    they keep the Claude behavior.
+    """
+    selected = [agent for agent in ("claude", "codex") if agent in agents]
+    if not selected:
+        selected = ["claude"]
+    candidates = []
+    if "claude" in selected:
+        candidates.append(("Claude Code", CONTEXT_SNAPSHOT_CAP_CHARS,
+                           "SessionStart additionalContext cap"))
+    if "codex" in selected:
+        limit, note = codex_adapter_context_limit()
+        candidates.append(("Codex", limit, note))
+    if not candidates:
+        return None
+    label, cap, note = min(candidates, key=lambda item: item[1])
+    others = [f"{name} caps at {value}" for name, value, _ in candidates if name != label]
+    return cap, label, note, others
+
+
 # The session-start hook injects CONTEXT_SNAPSHOT.md as additionalContext.
 # Claude Code silently degrades any payload above the cap to a 2,000-character
 # preview, so an oversized snapshot breaks orientation with no error anywhere.
+# Codex's adapter applies its own configured limit, which can be lower (#896).
 PROJECT_INSTALL_MARKERS = ("CLAUDE.md", "PROJECT_BRIEF.md", ".claude", ".codex", ".agents", ".rigpath")
 snapshot = rig / "memory" / "CONTEXT_SNAPSHOT.md"
 is_project_install = marker.is_dir() and any((root / name).exists() for name in PROJECT_INSTALL_MARKERS)
@@ -2210,25 +2301,47 @@ else:
               fix=f"restore read access to {snapshot} (for example chmod u+r) or run /rig-wrap to rewrite it")
     else:
         snapshot_size = len(snapshot_text)
-        # Floor, so an advisory 9,999 or 10,000 cannot render as a
-        # failure-looking "100%"; the state and detail say what matters.
-        snapshot_pct = snapshot_size * 100 // CONTEXT_SNAPSHOT_CAP_CHARS
-        snapshot_detail = (f"{snapshot_size} characters "
-                           f"({snapshot_pct}% of the {CONTEXT_SNAPSHOT_CAP_CHARS}-character injection cap)")
-        snapshot_fix = (f"Run /rig-wrap and trim {snapshot} below {CONTEXT_SNAPSHOT_WARN_CHARS} characters "
-                        "(keep current decisions and open work, drop resolved history)")
-        if snapshot_size > CONTEXT_SNAPSHOT_CAP_CHARS:
-            check("context_snapshot_size", False,
-                  snapshot_detail + "; above the cap Claude Code injects a 2,000-character preview instead "
-                  "of the snapshot and never tells the model to read the file",
-                  fix=snapshot_fix)
-        elif snapshot_size >= CONTEXT_SNAPSHOT_WARN_CHARS:
+        caps = snapshot_cap_for_providers(target_agents)
+        if caps is None:
             check("context_snapshot_size", True,
-                  snapshot_detail + f"; at or above the {CONTEXT_SNAPSHOT_WARN_CHARS}-character warn threshold. "
-                  + snapshot_fix,
-                  state=ADVISORY)
+                  f"{snapshot_size} characters; no selected provider configures an injection cap")
         else:
-            check("context_snapshot_size", True, snapshot_detail)
+            cap, cap_label, cap_source, other_caps = caps
+            warn = (CONTEXT_SNAPSHOT_WARN_CHARS if cap_label == "Claude Code"
+                    else cap * CONTEXT_SNAPSHOT_WARN_PERCENT // 100)
+            # Floor, so an advisory 9,999 or 10,000 cannot render as a
+            # failure-looking "100%"; the state and detail say what matters.
+            snapshot_pct = snapshot_size * 100 // cap
+            if cap_label == "Claude Code":
+                cap_text = f"the {cap}-character injection cap for Claude Code: {cap_source}"
+            else:
+                # Codex documents additionalContextLimit as an approximate token
+                # threshold. The Rig compares characters to the configured
+                # number: conservative for Latin text, close to exact for CJK.
+                cap_text = (f"the {cap}-unit additionalContextLimit configured for Codex "
+                            f"(approximate tokens): {cap_source}")
+            snapshot_detail = f"{snapshot_size} characters ({snapshot_pct}% of {cap_text}"
+            if other_caps:
+                snapshot_detail += "; " + "; ".join(other_caps)
+            snapshot_detail += ")"
+            snapshot_fix = (f"Run /rig-wrap and trim {snapshot} below {warn} characters "
+                            "(keep current decisions and open work, drop resolved history)")
+            if snapshot_size > cap:
+                over_note = ("above the cap Claude Code injects a 2,000-character preview instead "
+                             "of the snapshot and never tells the model to read the file"
+                             if cap_label == "Claude Code" else
+                             "above the cap the Codex adapter saves the context to disk and shows "
+                             "a shorter preview instead of the snapshot")
+                check("context_snapshot_size", False,
+                      snapshot_detail + f"; {over_note}",
+                      fix=snapshot_fix)
+            elif snapshot_size >= warn:
+                check("context_snapshot_size", True,
+                      snapshot_detail + f"; at or above the {warn}-character warn threshold. "
+                      + snapshot_fix,
+                      state=ADVISORY)
+            else:
+                check("context_snapshot_size", True, snapshot_detail)
 
 target_state = rig / "install-targets.json"
 try:
@@ -2290,30 +2403,7 @@ else:
 
 # Target metadata is read before provider checks so a deliberately absent
 # provider does not produce a false failure for its settings or commands.
-target_state = rig / "install-targets.json"
-target_metadata_invalid = False
-if not target_state.exists() and not target_state.is_symlink():
-    target_agents = []
-    check("install_targets", True, "legacy install: no target metadata; infer providers from present files and manifest", state=SKIPPED)
-else:
-    try:
-        target_data = json.loads(read(target_state))
-        if not isinstance(target_data, dict):
-            raise ValueError("expected a JSON object")
-        version = target_data.get("schema_version")
-        if type(version) is not int or version != 1:
-            raise ValueError("unsupported schema_version (expected 1)")
-        target_agents = target_data.get("agents")
-        if (not isinstance(target_agents, list) or
-            any(agent not in ("claude", "codex", "opencode") for agent in target_agents) or
-            len(target_agents) != len(set(target_agents))):
-            raise ValueError("agents must be a unique list of claude, codex, and/or opencode")
-        check("install_targets", True, "valid project target metadata")
-    except (TypeError, ValueError) as exc:
-        target_agents = []
-        target_metadata_invalid = True
-        check("install_targets", False, f"{target_state}: {exc}",
-              fix=f"inspect {target_state} (restore valid install-target metadata from a backup or rerun the installer)")
+# (Parsed once, above the snapshot check, which needs the selected provider.)
 
 # The pinned OpenCode standalone fixture loads root AGENTS.md ahead of the
 # same-directory CLAUDE.md. The installer does not own a user's AGENTS.md, so
@@ -2859,53 +2949,9 @@ else:
               "Codex mirroring not enabled")
     check("codex_skill_parity", True, reason, state=SKIPPED)
 
-# Codex target metadata makes project-instruction visibility a required health
-# check. AGENTS.override.md and AGENTS.md take precedence; CLAUDE.md is effective
-# only when the project config names it as a fallback.
-if target_metadata_invalid:
-    check("codex_project_instructions", True, "requires valid install-target metadata", state=SKIPPED)
-elif "codex" in target_agents:
-    agents_file = next((name for name in ("AGENTS.override.md", "AGENTS.md")
-                        if (root / name).is_file()), None)
-    fallback_ok = False
-    config_error = None
-    config_path = root / ".codex" / "config.toml"
-    if tomllib is not None and os.environ.get("_RIG_TEST_NO_TOMLLIB") != "1":
-        try:
-            if not regular_content_file(config_path):
-                raise ValueError("not a regular file")
-            handle = open_regular_content(config_path, binary=True)
-            if handle is None:
-                raise ValueError("not a regular file")
-            with handle:
-                fallback_names = tomllib.load(handle).get("project_doc_fallback_filenames", [])
-            fallback_ok = isinstance(fallback_names, list) and "CLAUDE.md" in fallback_names and (root / "CLAUDE.md").is_file()
-        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
-            config_error = str(exc)
-    else:
-        config_text = read(config_path)
-        table_match = re.search(r'(?m)^[ \t]*\[', config_text)
-        matches = list(re.finditer(r'(?ms)^[ \t]*project_doc_fallback_filenames[ \t]*=[ \t]*\[(.*?)\]', config_text))
-        match = matches[0] if len(matches) == 1 else None
-        top_level = match is not None and (table_match is None or match.start() < table_match.start())
-        if top_level:
-            fallback_names = re.findall(r'["\']([^"\']+)["\']', match.group(1))
-            fallback_ok = "CLAUDE.md" in fallback_names and (root / "CLAUDE.md").is_file()
-        else:
-            config_error = "top-level project_doc_fallback_filenames missing, nested, or malformed"
-    effective = bool(agents_file) or fallback_ok
-    if agents_file:
-        detail = f"{agents_file} takes precedence"
-    elif fallback_ok:
-        detail = "CLAUDE.md loaded through project_doc_fallback_filenames"
-    else:
-        detail = "no effective AGENTS file or CLAUDE.md fallback"
-        if config_error:
-            detail += ": " + config_error
-    check("codex_project_instructions", effective, detail,
-          fix="inspect .codex/config.toml (top-level project_doc_fallback_filenames should list CLAUDE.md) or add AGENTS.md")
-else:
-    check("codex_project_instructions", True, "Codex project target not enabled", state=SKIPPED)
+# Project-instruction visibility (codex_project_instructions) is checked after
+# the Codex trust helpers below, because a gated project config means Codex
+# loads no brain even when CLAUDE.md and the fallback entry exist (#905).
 
 # Codex concatenates one instruction file per directory from the project root
 # down to the working directory and truncates that chain at
@@ -3393,6 +3439,26 @@ def codex_instruction_chain(start, fallbacks, markers):
     return chain, base
 
 
+def codex_project_layer(settings, config_path):
+    """The trust decision Codex applies to one `.codex/config.toml` layer."""
+    for layer in settings["layers"]:
+        if codex_same_file(layer["config"], config_path):
+            return layer
+    directory = pathlib.Path(settings["root"])
+    repo_root = settings["repo_root"]
+    decision = codex_layer_decision(
+        settings["entries"], directory, codex_trust_keys(settings["root"]),
+        codex_trust_keys(repo_root) if repo_root is not None else [])
+    return {"dir": directory, "config": config_path, "trusted": decision["trusted"],
+            "level": decision["level"], "key": decision["key"]}
+
+
+def codex_trust_entry_hint(settings, key):
+    """The exact user-config entry that would make Codex load the project layer."""
+    return (f'add [projects."{key}"] trust_level = "trusted" '
+            f'to {settings["user_config"]}')
+
+
 chain_start = pathlib.Path.cwd().resolve()
 try:
     chain_start.relative_to(pathlib.Path(root).resolve())
@@ -3401,87 +3467,228 @@ except ValueError:
 try:
     chain_settings = codex_chain_settings(root, chain_start)
 except (OSError, ValueError, UnicodeError) as exc:
+    if target_metadata_invalid:
+        check("codex_project_instructions", True, "requires valid install-target metadata", state=SKIPPED)
+    elif "codex" not in target_agents:
+        check("codex_project_instructions", True, "Codex project target not enabled", state=SKIPPED)
+    else:
+        check("codex_project_instructions", True, f"Codex config is unreadable: {exc}", state=SKIPPED)
     check("codex_instruction_chain", True, f"Codex config is unreadable: {exc}", state=SKIPPED)
 else:
     chain_values = chain_settings["values"]
     chain_sources = chain_settings["sources"]
     chain_home = chain_settings["home"]
-    chain_limit = chain_values.get("project_doc_max_bytes", CODEX_DEFAULT_MAX_BYTES)
-    chain_markers = chain_values.get("project_root_markers", CODEX_DEFAULT_ROOT_MARKERS)
-    chain_fallbacks = chain_values.get("project_doc_fallback_filenames") or []
+
+    # A `.codex/config.toml` layer only exists for Codex when the user config
+    # records trust_level = "trusted" for its directory, the project root, or
+    # the git checkout root. An untrusted layer loses its fallback list and
+    # Codex skips project instructions entirely, so a project with a CLAUDE.md
+    # brain or an AGENTS.md looks healthy while Codex loads nothing (#905).
+    project_config = root / ".codex" / "config.toml"
+    project_layer = codex_project_layer(chain_settings, project_config)
     chain_blocked, chain_blocked_key = codex_docs_blocked(
         chain_settings["entries"], chain_start, chain_settings["repo_root"])
+
+    # ── codex_project_instructions ────────────────────────────────────────────
+    # AGENTS.override.md and AGENTS.md take precedence over CLAUDE.md, but an
+    # explicitly untrusted project blocks them too (probed with Codex, #905).
+    # CLAUDE.md is effective only when an effective project_doc_fallback_filenames
+    # entry names it; a fallback from a gated project layer does not count.
+    agents_file = next((name for name in (CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME)
+                        if (root / name).is_file()), None)
+    project_fallbacks = []
+    config_error = None
+    if tomllib is not None and os.environ.get("_RIG_TEST_NO_TOMLLIB") != "1":
+        try:
+            if not regular_content_file(project_config):
+                raise ValueError("not a regular file")
+            handle = open_regular_content(project_config, binary=True)
+            if handle is None:
+                raise ValueError("not a regular file")
+            with handle:
+                parsed_fallbacks = tomllib.load(handle).get("project_doc_fallback_filenames", [])
+            if isinstance(parsed_fallbacks, list):
+                project_fallbacks = parsed_fallbacks
+        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+            config_error = str(exc)
+    else:
+        config_text = read(project_config)
+        table_match = re.search(r'(?m)^[ \t]*\[', config_text)
+        matches = list(re.finditer(r'(?ms)^[ \t]*project_doc_fallback_filenames[ \t]*=[ \t]*\[(.*?)\]', config_text))
+        match = matches[0] if len(matches) == 1 else None
+        top_level = match is not None and (table_match is None or match.start() < table_match.start())
+        if top_level:
+            project_fallbacks = re.findall(r'["\']([^"\']+)["\']', match.group(1))
+        else:
+            config_error = "top-level project_doc_fallback_filenames missing, nested, or malformed"
+    effective_fallbacks = chain_values.get("project_doc_fallback_filenames") or []
+    effective_fallback = (isinstance(effective_fallbacks, list)
+                          and "CLAUDE.md" in effective_fallbacks
+                          and (root / "CLAUDE.md").is_file())
+    fallback_source = chain_sources.get("project_doc_fallback_filenames")
+
+    if target_metadata_invalid:
+        check("codex_project_instructions", True, "requires valid install-target metadata", state=SKIPPED)
+    elif "codex" not in target_agents:
+        check("codex_project_instructions", True, "Codex project target not enabled", state=SKIPPED)
+    elif agents_file:
+        agents_key = chain_blocked_key if chain_blocked else project_layer["key"]
+        agents_level = "untrusted" if chain_blocked else project_layer["level"]
+        if agents_level == "untrusted":
+            detail = (f"{agents_file} exists but Codex loads no project instructions: "
+                      f"gated by project trust (trust_level=untrusted for {agents_key} "
+                      f"in {chain_settings['user_config']})")
+            check("codex_project_instructions", False, detail,
+                  fix=codex_trust_entry_hint(chain_settings, agents_key), state=ADVISORY)
+        else:
+            check("codex_project_instructions", True, f"{agents_file} takes precedence")
+    elif effective_fallback:
+        if fallback_source is not None and codex_same_file(fallback_source, chain_home / "config.toml"):
+            detail = ("CLAUDE.md loaded through the user-level project_doc_fallback_filenames "
+                      "(Codex does not gate user config)")
+        else:
+            detail = "CLAUDE.md loaded through project_doc_fallback_filenames"
+            if project_layer["trusted"]:
+                detail += (f" (trust_level={CODEX_TRUSTED} for {project_layer['key']} "
+                           f"in {chain_settings['user_config']})")
+        check("codex_project_instructions", True, detail)
+    elif ("CLAUDE.md" in project_fallbacks and (root / "CLAUDE.md").is_file()
+          and not project_layer["trusted"]):
+        trust_detail = (f"trust_level={project_layer['level'] or 'not recorded'} for "
+                        f"{project_layer['key']} in {chain_settings['user_config']}")
+        detail = (f"CLAUDE.md exists and {project_config} names it, but the project config is "
+                  f"gated by project trust: Codex loads no project brain ({trust_detail})")
+        check("codex_project_instructions", False, detail,
+              fix=codex_trust_entry_hint(chain_settings, project_layer["key"]),
+              state=ADVISORY if project_layer["level"] == "untrusted" else None)
+    else:
+        detail = "no effective AGENTS file or CLAUDE.md fallback"
+        if config_error:
+            detail += ": " + config_error
+        check("codex_project_instructions", False, detail,
+              fix="inspect .codex/config.toml (top-level project_doc_fallback_filenames should list CLAUDE.md) or add AGENTS.md")
+
+    # Report the chain Codex actually loads. When the project's .codex layer is
+    # gated by absent trust, also measure the chain it would load if trusted,
+    # so the detail explains a hidden brain instead of claiming no files exist
+    # (#905).
+    chain_gated = [layer for layer in chain_settings["layers"]
+                   if not layer["trusted"]
+                   and codex_same_file(layer["config"], project_config)]
+    chain_trust_hint = None
+    if chain_gated:
+        chain_trust_hint = codex_trust_entry_hint(chain_settings, chain_gated[0]["key"])
+    elif chain_blocked:
+        chain_trust_hint = codex_trust_entry_hint(chain_settings, chain_blocked_key)
     chain_error = None
-    if not isinstance(chain_limit, int) or isinstance(chain_limit, bool) or chain_limit < 0:
-        chain_error = "project_doc_max_bytes must be a non-negative integer"
-    elif not isinstance(chain_markers, list) or not all(isinstance(m, str) and m for m in chain_markers):
-        chain_error = "project_root_markers must be a list of non-empty strings"
-    elif not isinstance(chain_fallbacks, list):
-        chain_error = "project_doc_fallback_filenames must be a list"
+    simulated_values = None
+    if chain_gated:
+        simulated_values = dict(chain_values)
+        try:
+            for layer in chain_gated:
+                layer_text = layer["config"].read_text(encoding="utf-8")
+                layer_values = codex_config_values(layer_text, "project config")
+                for key in CODEX_PROJECT_LAYER_KEYS:
+                    if key in layer_values:
+                        simulated_values[key] = layer_values[key]
+        except (OSError, UnicodeError) as exc:
+            chain_error = f"project config: {exc}"
+        except ValueError as exc:
+            chain_error = str(exc)
+
+    def chain_measurement(values):
+        """(state, detail, fix) for one set of effective Codex settings."""
+        limit = values.get("project_doc_max_bytes", CODEX_DEFAULT_MAX_BYTES)
+        markers = values.get("project_root_markers", CODEX_DEFAULT_ROOT_MARKERS)
+        fallbacks = values.get("project_doc_fallback_filenames") or []
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+            return "skipped", "Codex config is unusable: project_doc_max_bytes must be a non-negative integer", None
+        if not isinstance(markers, list) or not all(isinstance(m, str) and m for m in markers):
+            return "skipped", "Codex config is unusable: project_root_markers must be a list of non-empty strings", None
+        if not isinstance(fallbacks, list):
+            return "skipped", "Codex config is unusable: project_doc_fallback_filenames must be a list", None
+        chain, base = codex_instruction_chain(chain_start, fallbacks, markers)
+        if not chain:
+            if (root / "CLAUDE.md").is_file() and "CLAUDE.md" not in fallbacks:
+                return ("skipped",
+                        "CLAUDE.md exists but project_doc_fallback_filenames does not name it, "
+                        "so Codex loads no project instructions", None)
+            if not chain_sources:
+                return "skipped", "Codex is not configured and no project instruction files exist", None
+            return "skipped", "no project instruction files in the Codex chain", None
+        total = sum(size for _, size in chain)
+        percent = 0 if limit == 0 else total * 100 // limit
+        consumed = 0
+        dropped = None
+        for path, size in chain:
+            if consumed + size > limit:
+                dropped = (path, max(0, limit - consumed))
+                break
+            consumed += size
+
+        def chain_name(path):
+            try:
+                return str(path.relative_to(base))
+            except ValueError:
+                return str(path)
+
+        limit_source = chain_sources.get("project_doc_max_bytes")
+        if limit_source is None:
+            origin = f"Codex default; {chain_home / 'config.toml'} does not set it"
+        else:
+            origin = f"from {limit_source}"
+        detail = (f"project chain {len(chain)} file(s), {total} bytes "
+                  f"({percent}% of the {limit}-byte project_doc_max_bytes limit {origin}): "
+                  + ", ".join(f"{chain_name(path)} {size} B" for path, size in chain))
+        if dropped is None:
+            detail += "; nothing is truncated"
+        else:
+            detail += (f"; first truncation hits {chain_name(dropped[0])} "
+                       f"(keeps {dropped[1]} bytes) and later files are dropped silently")
+        global_file = next((chain_home / name for name in (CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME)
+                            if (chain_home / name).is_file()), None)
+        if global_file is not None:
+            detail += (f"; global {global_file} ({global_file.stat().st_size} bytes) is "
+                       "included in full and is not counted against this limit")
+        limit_path = limit_source or (chain_home / "config.toml")
+        fix = (f"raise project_doc_max_bytes in {limit_path} or split "
+               "instructions into nested AGENTS.md files so the files nearest the working "
+               "directory stay small")
+        if total > limit:
+            return "fail", detail + "; Codex cuts the chain mid-file at startup with no warning", fix
+        if total * 100 >= limit * CODEX_ADVISORY_PERCENT:
+            return ("advisory",
+                    detail + f"; at or above the {CODEX_ADVISORY_PERCENT}% advisory threshold", fix)
+        return "pass", detail, None
+
     if chain_error:
         check("codex_instruction_chain", True, f"Codex config is unusable: {chain_error}", state=SKIPPED)
     elif chain_blocked:
         check("codex_instruction_chain", True,
-              f"Codex does not load project instructions for {chain_start}: "
+              f"gated by project trust: Codex does not load project instructions for {chain_start}: "
               f"{chain_blocked_key} is marked untrusted in {chain_settings['user_config']}",
               state=SKIPPED)
     else:
-        chain, chain_base = codex_instruction_chain(chain_start, chain_fallbacks, chain_markers)
-        if not chain:
-            reason = ("Codex is not configured and no project instruction files exist"
-                      if not chain_sources else "no project instruction files in the Codex chain")
-            check("codex_instruction_chain", True, reason, state=SKIPPED)
+        chain_state, chain_detail, chain_fix = chain_measurement(chain_values)
+        chain_detail += codex_trust_detail(chain_settings)
+        if chain_gated and simulated_values is not None:
+            trusted_state, trusted_detail, _ = chain_measurement(simulated_values)
+            trust_detail = (f"trust_level={chain_gated[0]['level'] or 'not recorded'} for "
+                            f"{chain_gated[0]['key']} in {chain_settings['user_config']}")
+            chain_detail += (f"; gated by project trust: Codex loads no project config from "
+                             f"{project_config} ({trust_detail})")
+            chain_detail += f"; if trusted: {trusted_detail}"
+            if chain_state in ("pass", "skipped"):
+                chain_state = ADVISORY
+            chain_fix = chain_trust_hint
+        if chain_state == "fail":
+            check("codex_instruction_chain", False, chain_detail, fix=chain_fix)
+        elif chain_state == "advisory":
+            check("codex_instruction_chain", True, chain_detail, fix=chain_fix, state=ADVISORY)
+        elif chain_state == "pass":
+            check("codex_instruction_chain", True, chain_detail, fix=chain_fix)
         else:
-            chain_total = sum(size for _, size in chain)
-            chain_percent = 0 if chain_limit == 0 else chain_total * 100 // chain_limit
-            chain_consumed = 0
-            chain_dropped = None
-            for path, size in chain:
-                if chain_consumed + size > chain_limit:
-                    chain_dropped = (path, max(0, chain_limit - chain_consumed))
-                    break
-                chain_consumed += size
-
-            def chain_name(path):
-                try:
-                    return str(path.relative_to(chain_base))
-                except ValueError:
-                    return str(path)
-
-            chain_limit_source = chain_sources.get("project_doc_max_bytes")
-            if chain_limit_source is None:
-                chain_origin = f"Codex default; {chain_home / 'config.toml'} does not set it"
-            else:
-                chain_origin = f"from {chain_limit_source}"
-            chain_detail = (f"project chain {len(chain)} file(s), {chain_total} bytes "
-                            f"({chain_percent}% of the {chain_limit}-byte project_doc_max_bytes limit "
-                            f"{chain_origin}): "
-                            + ", ".join(f"{chain_name(path)} {size} B" for path, size in chain))
-            if chain_dropped is None:
-                chain_detail += "; nothing is truncated"
-            else:
-                chain_detail += (f"; first truncation hits {chain_name(chain_dropped[0])} "
-                                 f"(keeps {chain_dropped[1]} bytes) and later files are dropped silently")
-            global_file = next((chain_home / name for name in (CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME)
-                                if (chain_home / name).is_file()), None)
-            if global_file is not None:
-                chain_detail += (f"; global {global_file} ({global_file.stat().st_size} bytes) is "
-                                 "included in full and is not counted against this limit")
-            chain_detail += codex_trust_detail(chain_settings)
-            chain_limit_path = chain_limit_source or (chain_home / "config.toml")
-            chain_fix = (f"raise project_doc_max_bytes in {chain_limit_path} or split "
-                         "instructions into nested AGENTS.md files so the files nearest the working "
-                         "directory stay small")
-            if chain_total > chain_limit:
-                check("codex_instruction_chain", False,
-                      chain_detail + "; Codex cuts the chain mid-file at startup with no warning",
-                      fix=chain_fix)
-            elif chain_total * 100 >= chain_limit * CODEX_ADVISORY_PERCENT:
-                check("codex_instruction_chain", True,
-                      chain_detail + f"; at or above the {CODEX_ADVISORY_PERCENT}% advisory threshold",
-                      fix=chain_fix, state=ADVISORY)
-            else:
-                check("codex_instruction_chain", True, chain_detail)
+            check("codex_instruction_chain", True, chain_detail, state=SKIPPED)
 
 codex_runtime_id = os.environ.get("CODEX_THREAD_ID", "")
 if target_metadata_invalid:

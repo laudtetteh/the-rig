@@ -42,6 +42,23 @@ write_snapshot_chars() {
     > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
 }
 
+# Record Codex project trust the way the CLI does: the canonical project path
+# under [projects."<path>"] in the user config (~/.codex/config.toml, or
+# $CODEX_HOME/config.toml when set).
+trust_codex_project() {
+  local target="${1:-$CASE_DIR}" config="${CODEX_HOME:-$HOME/.codex}/config.toml" canonical
+  mkdir -p "$(dirname "$config")"
+  canonical="$(cd "$target" && pwd -P)"
+  printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$canonical" >> "$config"
+}
+
+untrust_codex_project() {
+  local target="${1:-$CASE_DIR}" config="${CODEX_HOME:-$HOME/.codex}/config.toml" canonical
+  mkdir -p "$(dirname "$config")"
+  canonical="$(cd "$target" && pwd -P)"
+  printf '\n[projects."%s"]\ntrust_level = "untrusted"\n' "$canonical" >> "$config"
+}
+
 # The suite may shadow `codex` with a stub, so resolve a real CLI explicitly.
 real_codex() {
   local dir candidate
@@ -218,6 +235,7 @@ PY
   mkdir -p "$CASE_DIR/.codex"
   printf '{"hooks":{}}\n' > "$CASE_DIR/.codex/hooks.json"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  trust_codex_project
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert all(c[n]["state"]=="skipped" for n in ("claude_commands","codex_skill_parity","tracker_command_guidance")); assert c["settings_json"]["state"]==c["codex_project_instructions"]["state"]=="pass"'
@@ -284,6 +302,7 @@ PY
   make_generated_skill rig-ship
   mkdir -p "$CASE_DIR/.codex"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  trust_codex_project
   mkdir -p "$CASE_DIR/.agents/skills/extra"
   printf 'extra\n' > "$CASE_DIR/.agents/skills/extra/SKILL.md"
   run "$CASE_DIR/bin/rig" doctor --json
@@ -652,7 +671,7 @@ PY
   [ "$before_reference" = "$(cksum "$CASE_DIR/.agents/skills/rig-ship/references/command.md")" ]
 }
 
-@test "Codex target requires an effective project instruction source" {
+@test "Codex target requires trust before a fallback-delivered brain counts" {
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   mkdir -p "$CASE_DIR/.codex"
   printf 'project_doc_fallback_filenames = ["OTHER.md"]\n' > "$CASE_DIR/.codex/config.toml"
@@ -660,10 +679,69 @@ PY
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert not c["ok"] and "no effective" in c["detail"]'
 
+  # The fallback names CLAUDE.md and the file exists, but the project has no
+  # trust entry, so Codex loads no project config and therefore no brain (#905).
   printf 'project_doc_fallback_filenames = ["OTHER.md", "CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
   run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "codex_project_instructions")
+assert item["state"] == "fail", item
+assert "gated by project trust" in item["detail"], item
+assert "trust_level=not recorded" in item["detail"], item
+assert "[projects." in item["fix"] and "trust_level = \"trusted\"" in item["fix"], item
+'
+
+  trust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
-  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert c["ok"] and "CLAUDE.md" in c["detail"]'
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert c["ok"] and "CLAUDE.md" in c["detail"] and "trust_level=trusted" in c["detail"]'
+}
+
+@test "an explicitly untrusted Codex project gates an AGENTS.md brain" {
+  # Codex probes confirm explicit distrust blocks AGENTS.md as well as the
+  # project config, so this must not pass while the chain says nothing loads.
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  printf 'native guidance\n' > "$CASE_DIR/AGENTS.md"
+  untrust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+checks = {c["name"]: c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+instructions = checks["codex_project_instructions"]
+assert instructions["state"] == "advisory", instructions
+assert "gated by project trust" in instructions["detail"], instructions
+assert "trust_level=untrusted" in instructions["detail"], instructions
+assert "[projects." in instructions["fix"], instructions
+chain = checks["codex_instruction_chain"]
+assert chain["state"] != "pass", chain
+assert "gated by project trust" in chain["detail"], chain
+'
+  # The same project with trust recorded passes through the AGENTS.md path.
+  rm -f "$HOME/.codex/config.toml"
+  trust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; c=next(x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"] if x["name"]=="codex_project_instructions"); assert c["state"]=="pass" and c["detail"]=="AGENTS.md takes precedence", c'
+}
+
+@test "an explicitly untrusted Codex project is advisory and never pass" {
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.codex"
+  printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  untrust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "codex_project_instructions")
+assert item["state"] == "advisory", item
+assert "gated by project trust" in item["detail"], item
+assert "trust_level=untrusted" in item["detail"], item
+assert "[projects." in item["fix"], item
+'
 }
 
 @test "Codex runtime doctor skips Codex runtime gates when project target is Claude-only" {
@@ -699,6 +777,7 @@ PY
   mkdir -p "$CASE_DIR/.codex/hooks" "$CASE_DIR/.agents/skills/task" "$CASE_DIR/.agents/skills/rig-ship"
   printf '{"hooks":{}}\n' > "$CASE_DIR/.codex/hooks.json"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  trust_codex_project
   printf '#!/usr/bin/env bash\n' > "$CASE_DIR/.codex/hooks/rig-adapter.sh"
   chmod +x "$CASE_DIR/.codex/hooks/rig-adapter.sh"
   make_generated_skill rig-task
@@ -1114,7 +1193,8 @@ assert d["ok"] is False'
 @test "doctor: context_snapshot_size passes under the 8,000-character threshold" {
   write_snapshot_chars 7999
   run "$CASE_DIR/bin/rig" doctor --json
-  DOCTOR_JSON="$output" doctor_snapshot_assert pass '7999 characters (79% of the 10000-character injection cap)'
+  DOCTOR_JSON="$output" doctor_snapshot_assert pass \
+    '7999 characters (79% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
 }
 
 @test "doctor: context_snapshot_size is advisory between the threshold and the cap" {
@@ -1122,7 +1202,8 @@ assert d["ok"] is False'
   write_snapshot_chars 9000
   run "$CASE_DIR/bin/rig" doctor --json
   doctor_json="$output"
-  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert advisory '9000 characters (90% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert advisory \
+    '9000 characters (90% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory 'warn threshold'
   [ "$status" -eq 0 ]
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory '/rig-wrap'
@@ -1134,7 +1215,8 @@ assert d["ok"] is False'
   write_snapshot_chars 10001
   run "$CASE_DIR/bin/rig" doctor --json
   doctor_json="$output"
-  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail '10001 characters (100% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail \
+    '10001 characters (100% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail '2,000-character preview instead of the snapshot'
   [ "$status" -eq 0 ]
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail 'above the cap'
@@ -1144,6 +1226,67 @@ assert d["ok"] is False'
     *CONTEXT_SNAPSHOT.md*) ;;
     *) printf 'fix hint missing the snapshot path: %s\n' "$output" >&2; return 1 ;;
   esac
+}
+
+@test "doctor: a Codex-select project is measured against the adapter's limit" {
+  # Codex's hooks.json declares additionalContextLimit 5000, an approximate
+  # token threshold. A snapshot that Claude Code would accept must not be
+  # reported healthy while the Codex adapter would trim it (#896).
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.codex"
+  printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x","additionalContextLimit":5000}]}]}}' \
+    > "$CASE_DIR/.codex/hooks.json"
+  write_snapshot_chars 6000
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert fail \
+    '6000 characters (120% of the 5000-unit additionalContextLimit configured for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert fail 'approximate tokens'
+  [ "$status" -eq 0 ]
+
+  write_snapshot_chars 4500
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert advisory \
+    '4500 characters (90% of the 5000-unit additionalContextLimit configured for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert advisory '4000-character warn threshold'
+  [ "$status" -eq 0 ]
+}
+
+@test "the Codex fallback limit matches the shipped adapter" {
+  # A project with no hooks.json falls back to 5000. That number must be the
+  # shipped adapter's own additionalContextLimit, not a second copy that can
+  # drift (#896).
+  ADAPTER="$BATS_TEST_DIRNAME/../templates/project/.codex/hooks.json" python3 - <<'PY'
+import json, os
+with open(os.environ["ADAPTER"], encoding="utf-8") as handle:
+    data = json.load(handle)
+limits = set()
+for groups in (data.get("hooks") or {}).values():
+    for group in groups:
+        for handler in group.get("hooks", []):
+            value = handler.get("additionalContextLimit")
+            if isinstance(value, int) and not isinstance(value, bool):
+                limits.add(value)
+assert limits == {5000}, limits
+PY
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  write_snapshot_chars 4500
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert advisory \
+    '5000-unit additionalContextLimit configured for Codex (approximate tokens)'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert advisory 'hooks.json missing; adapter default additionalContextLimit 5000'
+  [ "$status" -eq 0 ]
+}
+
+@test "doctor: a lower configured Codex limit wins over the Claude cap" {
+  printf '{"schema_version":1,"agents":["claude","codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.codex"
+  printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x","additionalContextLimit":5000}]}]}}' \
+    > "$CASE_DIR/.codex/hooks.json"
+  write_snapshot_chars 6000
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert fail 'for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert fail 'Claude Code caps at 10000'
+  [ "$status" -eq 0 ]
 }
 
 @test "doctor: an unreadable context snapshot fails instead of passing at zero" {

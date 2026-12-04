@@ -7,8 +7,10 @@
 #
 # Source values and behaviour:
 #   startup / resume  — inject CONTEXT_SNAPSHOT.md + housekeeping flag warnings
-#   compact           — inject .compact-checkpoint.md (PreCompact output);
-#                       falls back to CONTEXT_SNAPSHOT.md if checkpoint absent
+#   compact           — inject .compact-checkpoint.md written by pre-compact.sh;
+#                       falls back to CONTEXT_SNAPSHOT.md if checkpoint absent.
+#                       This is the path that delivers a compact checkpoint to
+#                       the model: PostCompact discards hook output (#901).
 #   clear             — inject minimal orientation (project name + run /rig-status)
 #
 # Session identity: creates $RIG_DIR/memory/sessions/session-{PPID}.json and
@@ -345,6 +347,28 @@ flag_warnings() {
   printf '%s' "$w"
 }
 
+# Print an advisory when the checkpoint's recorded branch or HEAD no longer
+# match the live repository, or nothing. PostCompact cannot deliver content to
+# the model (#901), so this stale-context warning lives where the checkpoint is
+# actually injected: the SessionStart that follows compaction.
+checkpoint_staleness_note() {
+  local file="$1" stored_branch stored_head live_branch live_head reasons=""
+  [[ -f "$file" ]] || return 0
+  stored_branch=$(sed -n 's/^\*\*Branch:\*\* //p' "$file" 2>/dev/null | head -1)
+  stored_head=$(sed -n 's/^\*\*HEAD SHA:\*\* //p' "$file" 2>/dev/null | head -1)
+  live_branch=$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  live_head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)
+  if [[ -n "$stored_branch" && -n "$live_branch" && "$stored_branch" != "$live_branch" ]]; then
+    reasons="branch changed from ${stored_branch} to ${live_branch}"
+  fi
+  if [[ -n "$stored_head" && -n "$live_head" && "$stored_head" != "$live_head" ]]; then
+    [[ -n "$reasons" ]] && reasons+="; "
+    reasons+="HEAD changed from ${stored_head} to ${live_head}"
+  fi
+  [[ -z "$reasons" ]] && return 0
+  printf '⚠️ Advisory: compact checkpoint is stale (%s). Treat it as historical context and verify live repository state before continuing.' "$reasons"
+}
+
 # Print the user-visible session-state notice for a resume or fork, or
 # nothing. The notice is user-facing, so it goes in systemMessage; a line in
 # additionalContext would spend the model's context and stay invisible (#881).
@@ -589,6 +613,8 @@ print(json.dumps({
     fi
     WARNINGS=$(flag_warnings)
     if [[ "$CONTEXT_IS_CHECKPOINT" == 1 ]]; then
+      CHECKPOINT_STALE=$(checkpoint_staleness_note "$COMPACT_CHECKPOINT")
+      [[ -n "$CHECKPOINT_STALE" ]] && WARNINGS="${CHECKPOINT_STALE}${WARNINGS:+$'\n\n'}${WARNINGS}"
       FULL_CTX=$(fit_checkpoint "$CONTEXT" "$WARNINGS" "$CHECKPOINT_TRUNCATION_NOTE")
     else
       FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "" "$SNAPSHOT_WARNING")
