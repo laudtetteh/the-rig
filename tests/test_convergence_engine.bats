@@ -10,9 +10,14 @@
 # outright. This lane adds a real merge attempt before that refusal: JSON
 # (installer/merge-json.py), TOML (installer/merge-toml.py), frontmatter+
 # Markdown (installer/merge-frontmatter-markdown.py), and a plain-text
-# fallback (installer/merge-text3way.py) that always reports a specific,
-# actionable conflict rather than guessing. Only agent-plan/agent-upgrade are
-# affected -- interactive/skip/overwrite/merge/plain upgrade are unchanged.
+# fallback (installer/merge-text3way.py) that reports a specific, actionable
+# conflict rather than guessing.
+#
+# Issue #920 changed one premise here: the merge is no longer agent-only and
+# no longer all-or-nothing. Plain --strategy upgrade runs the same partial
+# merge, and a file whose hunks collide is applied with each colliding block
+# resolved per --conflicts (default ours) instead of being skipped whole.
+# Every other strategy (interactive/skip/overwrite/merge) is unchanged.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
@@ -418,7 +423,7 @@ PYEOF
   [ "$(json_field "any('git fetch --tags' in item.get('current', '') for c in d['conflicts'] for item in c.get('details', []))")" = "True" ]
 }
 
-@test "existing --strategy upgrade behavior is unchanged by the convergence engine" {
+@test "plain --strategy upgrade converges a compatible customization and emits no JSON" {
   run_installer --strategy upgrade --project-agent codex
   [ "$status" -eq 0 ]
   stabilize_substitution_baseline
@@ -434,9 +439,11 @@ json.dump(data, open(p, 'w'), indent=2)
   run_installer --strategy upgrade --project-agent codex
   [ "$status" -eq 0 ]
 
-  # Plain upgrade never invokes the convergence engine -- it still just
-  # skips-with-review, still prints the legacy marker, still emits no JSON.
-  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=1"* ]] || return 1
-  [[ "$output" != *'"schema_version"'* ]] || return 1
+  # Issue #920: convergence is part of the upgrade path, not an agent-mode
+  # extra. A compatible customization converges here too -- and plain upgrade
+  # still never emits the agent JSON contract.
   grep -q "locally customized description" "$TEST_PROJECT/.codex/hooks.json"
+  [[ "$output" == *"Converged: .codex/hooks.json"* ]] || return 1
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+  [[ "$output" != *'"schema_version"'* ]] || return 1
 }
