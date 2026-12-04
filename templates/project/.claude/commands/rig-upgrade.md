@@ -156,13 +156,20 @@ else:
 PY
 }
 
-# _rig_global_ts MANIFEST SIDECAR -- print the layer's last-modified stamp.
+# _rig_global_ts MANIFEST SIDECAR -- print the layer's last-modified stamp as
+# exactly one line. The BSD form must be gated on its exit status, not on
+# whether it printed: GNU stat reads "%Sm" as an operand, prints filesystem
+# info for the real path, and still exits non-zero, so a plain `||` fallback
+# would append a second stamp line (#904).
 _rig_global_ts() {
-  local source="$1"
+  local source="$1" ts=""
   [[ -f "$source" ]] || source="$2"
-  stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$source" 2>/dev/null \
-    || stat -c "%y" "$source" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
-    || echo "unknown"
+  if ts=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$source" 2>/dev/null); then
+    :
+  else
+    ts=$(stat -c "%y" "$source" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16) || ts=""
+  fi
+  printf '%s\n' "${ts:-unknown}"
 }
 
 # Claude global layer.

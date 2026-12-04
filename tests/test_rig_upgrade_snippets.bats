@@ -900,7 +900,9 @@ CODEX_HOME=''")
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"LAYER_VERSION=unknown"* ]] || false
-  ! printf '%s\n' "$output" | grep -qx 'LAYER_VERSION=not installed'
+  if printf '%s\n' "$output" | grep -qx 'LAYER_VERSION=not installed'; then
+    return 1
+  fi
 }
 
 @test "rig-upgrade --version: a layer with no version sidecar says unknown" {
