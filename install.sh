@@ -4318,6 +4318,48 @@ converged_manifest_baseline() {
   printf '%s\n' "$baseline"
 }
 
+# Per-file overwrite/skip/diff prompt for a customized Rig-owned file that no
+# partial merge could resolve (issue #880's interactive contract, unchanged by
+# #920). Records its own upgrade result.
+prompt_customized_file_choice() {
+  local src="$1" dest="$2" base="$3" rel="$4" new_hash="$5" manifest_file="$6" choice
+  while true; do
+    # Distinguish an empty line (valid: re-prompt) from EOF. Treating EOF as
+    # an empty answer would spin this loop forever on a closed stdin; keep
+    # the user's file and stop instead (#840 review).
+    if ! read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice; then
+      blank
+      info "No input — keeping your version: ${rel}"
+      record_upgrade_result skipped-customized "$rel"
+      return
+    fi
+    case "${choice:-}" in
+      o|O)
+        _upgrade_write "$src" "$dest" "$base"
+        success "Updated (overwritten): ${rel}"
+        record_upgrade_result updated "$rel"
+        write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
+        return
+        ;;
+      s|S)
+        info "Skipped (kept your version): ${rel}"
+        record_upgrade_result skipped-customized "$rel"
+        return
+        ;;
+      d|D)
+        blank
+        echo "  ── diff: your version (a) → new Rig version (b) ──"
+        diff -u "$dest" "$src" | head -100 || true
+        echo "  ── end diff ──"
+        blank
+        ;;
+      *)
+        echo "  Please enter o, s, or d."
+        ;;
+    esac
+  done
+}
+
 # ── UPGRADE STRATEGY HANDLER ──────────────────────────────────────────────────
 # Separated for readability. Called by copy_file() when COLLISION_STRATEGY=upgrade.
 #
@@ -4539,6 +4581,20 @@ PYEOF
     # non-conflicting hunks and records the resolution of each conflicting
     # block (ours / markers / ask) with a bounded report. Only a result that
     # genuinely cannot be produced falls through to the old skip/prompt path.
+    #
+    # `--strategy interactive` is the one exception: it is an explicit
+    # request to be asked about every customized file (#880), so converging
+    # silently behind that promise would break the contract. It always
+    # reaches the per-file prompt.
+    if [[ "$COLLISION_STRATEGY" == interactive ]]; then
+      blank
+      warn "Customized file detected: ${rel}"
+      echo "  Your version differs from what The Rig originally installed."
+      echo "  The new Rig version also modifies this file."
+      blank
+      prompt_customized_file_choice "$src" "$dest" "$base" "$rel" "$new_hash" "$manifest_file"
+      return
+    fi
     local _merge_raw _merge_rc _conflict_count _report_path
     _merge_rc=0
     if _merge_raw="$(attempt_convergence_merge "$src" "$dest" "$rel" "$manifest_hash")"; then
@@ -4626,42 +4682,9 @@ except Exception:
       record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
       return
     fi
-    local choice
-    while true; do
-      # Distinguish an empty line (valid: re-prompt) from EOF. Treating EOF as
-      # an empty answer would spin this loop forever on a closed stdin; keep
-      # the user's file and stop instead (#840 review).
-      if ! read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice; then
-        blank
-        info "No input — keeping your version: ${rel}"
-        record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
-        break
-      fi
-      case "${choice:-}" in
-        o|O)
-          _upgrade_write "$src" "$dest" "$base"
-          success "Updated (overwritten): ${rel}"
-          record_upgrade_result updated "$rel"
-          write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
-          break
-          ;;
-        s|S)
-          info "Skipped (kept your version): ${rel}"
-          record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
-          break
-          ;;
-        d|D)
-          blank
-          echo "  ── diff: your version (a) → new Rig version (b) ──"
-          diff -u "$dest" "$src" | head -100 || true
-          echo "  ── end diff ──"
-          blank
-          ;;
-        *)
-          echo "  Please enter o, s, or d."
-          ;;
-      esac
-    done
+    # An interactive upgrade that reached a non-convergeable file asks per
+    # file, exactly as before #920.
+    prompt_customized_file_choice "$src" "$dest" "$base" "$rel" "$new_hash" "$manifest_file"
   fi
 }
 
