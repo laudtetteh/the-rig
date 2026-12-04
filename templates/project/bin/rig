@@ -1772,7 +1772,7 @@ rig = pathlib.Path(os.environ["RIG_DIR"])
 checks = []
 
 # Every check carries an explicit state so an unexecuted check is never shown
-# as PASS (issue #603):
+# as PASS:
 #   pass     -- the check ran and found nothing wrong
 #   fail     -- the check ran and found a problem (the only state that fails doctor)
 #   skipped  -- the check did not run; detail says why
@@ -1993,7 +1993,7 @@ def run(command, timeout=10):
 
 RUN_ERROR = None
 
-# ── Install context: source repository vs installed project (issue #808) ─────
+# ── Install context: source repository vs installed project ──────────────────
 # The Rig's own checkout is not, and cannot be, a project install: it ships
 # templates/ and install.sh, tracks public artifacts a stealth install excludes,
 # and keeps a hand-maintained local mirror of commands and skills. Doctor
@@ -3741,7 +3741,7 @@ else:
     check("connector_declarations", True, "no connector declaration file present", state=SKIPPED)
 
 # CLAUDE.md/PROJECT_BRIEF.md placeholder gate: a historical installer bug
-# (v1.10.0, fixed v1.10.1 / commit 28b8756, issue #140) could silently reset
+# (v1.10.0, fixed v1.10.1 / commit 28b8756) could silently reset
 # these user-owned files to the raw template when no manifest entry existed
 # yet. A git-tracked project shows this in `git status`; a stealth/external
 # install (CLAUDE.md/PROJECT_BRIEF.md are git-excluded there) has no such
@@ -3767,7 +3767,7 @@ if _placeholder_hits:
 else:
     check("template_placeholder_content", True, "no unfilled core-content placeholders detected")
 
-# ── Postflight/release gates (#444 lane 444-H) ─────────────────────────────────
+# ── Postflight/release gates ───────────────────────────────────────────────────
 # These gates make "the upgrade succeeded" a verifiable claim: manifest
 # provenance, stealth-status, mode/hash drift, and stale-state detection.
 #
@@ -3796,7 +3796,7 @@ manifest_metadata = rig / "memory" / ".rig-manifest.json"
 # present. Malformed base_revision/generator/provider values are reported as
 # failures; entries that simply predate provenance tracking (legacy/unknown)
 # are surfaced in the detail text but do not fail the check on their own.
-# Since issue #463, the installed project's own .rig/VERSION is passed as
+# The installed project's own .rig/VERSION is passed as
 # --running-version so the validator can additionally flag an entry whose
 # base_revision claims an installer VERSION newer than what is actually
 # installed here — an impossible/bogus state, reported as a distinct
@@ -4005,7 +4005,7 @@ if manifest_metadata.is_file():
             # actually-installed Rig project this is suspicious — dozens of
             # Rig-owned files always exist. Silently passing here would be
             # the same "no evidence recorded, so assume safe" anti-pattern
-            # already fixed elsewhere (issue #470/#471) — surface it as a
+            # already fixed elsewhere — surface it as a
             # failure instead of folding it into a vacuous pass alongside
             # the genuine "no manifest file at all yet" case below.
             check("manifest_mode_hash", False,
@@ -4248,8 +4248,8 @@ if idempotence_test.is_file() and (root / "install.sh").is_file():
           "run: bats tests/test_install_idempotence.bats",
           state=SKIPPED)
 
-# ── Post-upgrade validation against known historical bug patterns (issue #473) ──
-# Diffs the most recent #472 pre-flight snapshot against current state for a
+# ── Post-upgrade validation against known historical bug patterns ───────────────
+# Diffs the most recent pre-flight snapshot against current state for a
 # small, deliberately narrow set of patterns that are genuinely expressible as
 # a before/after file diff. Embedded here rather than a separate file under
 # installer/, because bin/rig is a self-contained script copied into every
@@ -4270,9 +4270,9 @@ def _latest_preflight_snapshot():
 
 snapshot_dir = _latest_preflight_snapshot()
 if snapshot_dir is None:
-    check("upgrade_pattern_blanked_file", True, "no pre-flight snapshot found (issue #472) -- nothing to compare yet",
+    check("upgrade_pattern_blanked_file", True, "no pre-flight snapshot found -- nothing to compare yet",
           state=SKIPPED)
-    check("upgrade_pattern_symlink_replaced", True, "no pre-flight snapshot found (issue #472) -- nothing to compare yet",
+    check("upgrade_pattern_symlink_replaced", True, "no pre-flight snapshot found -- nothing to compare yet",
           state=SKIPPED)
 else:
     # Lesson #14: a file that had already been personalized (its
@@ -5337,10 +5337,10 @@ launch_codex() {
   exec codex "$@"
 }
 
-# ── Completed-upgrade rollback (issue #563) ───────────────────────────────────
+# ── Completed-upgrade rollback ────────────────────────────────────────────────
 # Distinct from `install.sh --recover`, which restores an *interrupted*
 # transaction from .rig-backup/.in-progress. This undoes one *completed*
-# upgrade using the durable report that run wrote (issue #562), restoring only
+# upgrade using the durable report that run wrote, restoring only
 # the paths that report records as changed -- never the whole preflight
 # snapshot, which would also revert unrelated work done since.
 upgrade_rollback() {
