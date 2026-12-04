@@ -652,7 +652,8 @@ sys.exit(1)
   [ "$status" -eq 0 ]
   [[ "$output" == *"── Upgrade summary ──"* ]] || return 1
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
-  [[ "$output" == *"Selected agents: global=claude project=claude"* ]] || return 1
+  [[ "$output" == *"Selected agents: global=claude project=disabled"* ]] || return 1
+  [[ "$output" != *"project=claude"* ]] || return 1
   [[ "$output" == *"Missing prerequisites: none"* ]] || return 1
   [[ "$output" == *"Degraded/skipped capabilities:"* ]] || return 1
   [[ "$output" == *"Exact next steps:"* ]] || return 1
