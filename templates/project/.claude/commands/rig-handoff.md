@@ -6,6 +6,16 @@ Review unfinished work, prepare a concise session close-out, and show a handoff 
 
 Run the close-out sequence only with the user's existing permission for each write. The command itself does not authorize tracker writes, post-merge housekeeping, or session finalization.
 
+## Usage
+
+```
+/rig-handoff [--preferences]
+```
+
+| Flag | Effect |
+|---|---|
+| `--preferences` | Show the session preferences and working style section in Step 5. Without it, the section and its heading are omitted entirely. |
+
 ## Step 1 — Decide whether this is a stopping point
 
 Use the current conversation and `/rig-next` to list unfinished work, open approvals, unresolved decision-ledger entries, and the next action. Say whether the session is at a logical stopping point. If it is not, identify what must finish first and stop before finalizing the session.
@@ -24,9 +34,11 @@ If `.post-merge-pending` exists, explain what merge remains to process and ask w
 
 ## Step 5 — Show one handoff prompt in chat
 
-### Required section — session preferences and working style
+### Opt-in section — session preferences and working style
 
-Before the handoff prompt, display a section titled **Session preferences and working style**. Derive it from this conversation only. Include only what the user stated or corrected — never infer a preference from the agent's behaviour, the agent's own suggestions, or the shape of the work.
+Show this section only when the user invoked the command with `--preferences`. Without the flag, omit the section and its heading entirely: do not print `none observed`, a placeholder, or an empty heading.
+
+With `--preferences`, display a section titled **Session preferences and working style** before the handoff prompt. Derive it from this conversation only. Include only what the user stated or corrected — never infer a preference from the agent's behaviour, the agent's own suggestions, or the shape of the work.
 
 Collect three kinds of item:
 
@@ -40,7 +52,7 @@ For every item, print exactly one classification:
 - `propose codification (offer /rig-learn with target <path>)` — no file holds it yet. Offer `/rig-learn` with the narrowest target path; do not run it and do not write the target.
 - `session-scoped (not durable)` — the instruction or constraint applies only to this task or session. Do not present it as a preference.
 
-If the session produced no repeated instruction, correction, or stated preference, print `none observed`. The section is required either way.
+If the session produced no repeated instruction, correction, or stated preference, print `none observed` inside the section. The section appears only with `--preferences`.
 
 Example shape (illustrative; do not copy these items):
 

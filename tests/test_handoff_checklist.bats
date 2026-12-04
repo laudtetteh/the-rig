@@ -139,9 +139,18 @@ snapshot_pointer_phrase() {
 
 # ── Session preferences in the handoff (#917) ────────────────────────────────
 
-@test "handoff preferences: section is required, evidence-only, and display-only" {
+@test "handoff preferences: --preferences is documented as opt-in" {
   local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
-  grep -Fq '### Required section — session preferences and working style' "$command"
+  grep -Fq '/rig-handoff [--preferences]' "$command"
+  grep -Fq '| `--preferences` | Show the session preferences and working style section in Step 5.' "$command"
+  grep -Fq 'Without it, the section and its heading are omitted entirely.' "$command"
+  grep -Fq '### Opt-in section — session preferences and working style' "$command"
+  grep -Fq 'Show this section only when the user invoked the command with `--preferences`.' "$command"
+  grep -Fq 'Without the flag, omit the section and its heading entirely: do not print `none observed`, a placeholder, or an empty heading.' "$command"
+}
+
+@test "handoff preferences: flag output keeps evidence and display-only rules" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
   grep -Fq '**Repeated instructions**' "$command"
   grep -Fq '**Corrections**' "$command"
   grep -Fq '**Stated preferences and working style**' "$command"
@@ -149,7 +158,8 @@ snapshot_pointer_phrase() {
   grep -Fq '`codified (<file or rule path>)`' "$command"
   grep -Fq '`propose codification (offer /rig-learn with target <path>)`' "$command"
   grep -Fq '`session-scoped (not durable)`' "$command"
-  grep -Fq 'print `none observed`' "$command"
+  grep -Fq 'print `none observed` inside the section' "$command"
+  grep -Fq 'The section appears only with `--preferences`.' "$command"
   grep -Fq 'it never edits `PROJECT_CONVENTIONS.md`, a skill, a rule, or any other file' "$command"
   # The section offers /rig-learn but never instructs a direct write.
   run grep -nE 'append to `\$RIG_DIR/memory/PROJECT_CONVENTIONS.md`|write the preference to' "$command"
@@ -182,7 +192,7 @@ if steps != [1, 2, 3, 4, 5]:
 PY
 }
 
-@test "handoff preferences: Codex and OpenCode copies carry the required section" {
+@test "handoff preferences: Codex and OpenCode copies carry the opt-in flag semantics" {
   local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
   local gen_codex="$TEST_ROOT/gen-codex"
   local gen_oc_cmd="$TEST_ROOT/gen-oc-command"
@@ -201,11 +211,15 @@ PY
     "$gen_oc_cmd/rig-handoff.md" \
     "$gen_oc_skill/rig-handoff/SKILL.md"; do
     [ -f "$rendered" ]
+    grep -Fq 'Without the flag, omit the section and its heading entirely' "$rendered"
     grep -Fq 'Session preferences and working style' "$rendered"
     grep -Fq 'none observed' "$rendered"
     grep -Fq '`session-scoped (not durable)`' "$rendered"
     grep -Fq 'propose codification' "$rendered"
   done
+  grep -Fq '$rig-handoff [--preferences]' "$gen_codex/rig-handoff/references/command.md"
+  grep -Fq '/rig-handoff [--preferences]' "$gen_oc_cmd/rig-handoff.md"
+  grep -Fq '/rig-handoff [--preferences]' "$gen_oc_skill/rig-handoff/SKILL.md"
   grep -Fq '$rig-learn' "$gen_codex/rig-handoff/references/command.md"
 }
 
