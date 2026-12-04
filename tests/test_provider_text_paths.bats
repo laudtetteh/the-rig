@@ -587,47 +587,83 @@ PY
   fi
 }
 
-@test "shared provider-neutral text names OpenCode when it groups providers" {
-  python3 - "$REPO_ROOT/templates/project" <<'PY'
+@test "shared and command provider text names OpenCode when it groups providers" {
+  run install_provider codex
+  [ "$status" -eq 0 ]
+  run install_provider opencode
+  [ "$status" -eq 0 ]
+  python3 - "$REPO_ROOT" "$TEST_ROOT" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-root = Path(sys.argv[1])
+repo, scratch = Path(sys.argv[1]), Path(sys.argv[2])
+templates = repo / "templates/project"
 grouping = re.compile(r"both providers?|either provider|both surfaces", re.IGNORECASE)
-shared = [root / "CLAUDE.md", root / "PROJECT_BRIEF.md",
-          root / "docs/features/README.md"]
-for directory in ("processes", "rules"):
-    shared.extend(sorted((root / ".rig" / directory).glob("*.md")))
 
-failures = []
-for path in shared:
-    lines = path.read_text(encoding="utf-8").splitlines()
+# Markdown provider prose only. Shell comments are out of scope for this
+# guard: `templates/project/.rig/contextual-tips.sh` still words its provider
+# check for Claude and Codex, and its OpenCode availability gap is #897.
+shared = [templates / "CLAUDE.md", templates / "PROJECT_BRIEF.md",
+          templates / "docs/features/README.md"]
+for directory in ("processes", "rules"):
+    shared.extend(sorted((templates / ".rig" / directory).glob("*.md")))
+# Canonical command sources and the global skills/commands that generate Codex
+# personal skills. Three audited phrases lived in `.claude/commands/`, so a
+# guard that skips them cannot enforce its own claim.
+shared.extend(sorted((templates / ".claude/commands").glob("*.md")))
+shared.extend(sorted((templates / ".codex/skills").rglob("*.md")))
+shared.extend(sorted((repo / "templates/global/commands").glob("*.md")))
+shared.extend(sorted((repo / "templates/global/skills").glob("*.md")))
+# Generated copies, built by the real generators above.
+for provider in ("codex", "opencode"):
+    target = scratch / provider
+    shared.extend(sorted((target / ".agents/skills").rglob("*.md")))
+    shared.extend(sorted((target / ".opencode/commands").glob("*.md")))
+    shared.extend(sorted((target / ".opencode/skills").rglob("SKILL.md")))
+
+# The scan must actually cover each delivered surface.
+for required in (templates / ".claude/commands/rig-upgrade.md",
+                 scratch / "opencode/.opencode/commands/rig-upgrade.md"):
+    if required not in shared:
+        raise SystemExit(f"guard scan omits {required}")
+if not any(path.name == "SKILL.md" for path in shared
+           if ".opencode/skills" in str(path)):
+    raise SystemExit("guard scan omits generated OpenCode skills")
+
+
+def scan(lines, label="seed"):
+    found = []
     for index, line in enumerate(lines):
         for match in grouping.finditer(line):
             # OpenCode is named on the same line or immediately beside it.
             neighbours = lines[max(0, index - 1): index + 2]
             if any("OpenCode" in neighbour for neighbour in neighbours):
                 continue
-            failures.append(
-                f"{path.relative_to(root)}:{index + 1}: {match.group(0)}")
-
-# Seed both sides: a bare grouping fails, the same sentence with OpenCode passes.
-def seed_scan(seed_lines):
-    found = []
-    for index, line in enumerate(seed_lines):
-        for match in grouping.finditer(line):
-            neighbours = seed_lines[max(0, index - 1): index + 2]
-            if not any("OpenCode" in neighbour for neighbour in neighbours):
-                found.append(f"seed:{index + 1}: {match.group(0)}")
+            found.append(f"{label}:{index + 1}: {match.group(0)}")
     return found
 
-if seed_scan(["Claude and Codex share these files; both providers read the same rules."]) \
+
+# Seed both sides: a bare grouping fails, the same sentence with OpenCode passes.
+if scan(["Claude and Codex share these files; both providers read the same rules."]) \
         != ["seed:1: both providers"]:
     raise SystemExit("guard seed did not isolate the unlabelled line")
-if seed_scan(["Claude Code, Codex, and OpenCode: both providers read the same rules."]) != []:
+if scan(["Claude Code, Codex, and OpenCode: both providers read the same rules."]) != []:
     raise SystemExit("guard seed rejected a sentence that names OpenCode")
+# Seed the command-shaped path too, so re-adding the phrase to a command fails.
+seed_command = scratch / "seed/.claude/commands/rig-fixture.md"
+seed_command.parent.mkdir(parents=True, exist_ok=True)
+seed_command.write_text("Both providers carry the same examples.\n", encoding="utf-8")
+if not scan(seed_command.read_text(encoding="utf-8").splitlines()):
+    raise SystemExit("guard seed missed a command-shaped violation")
 
+failures = []
+for path in shared:
+    try:
+        label = str(path.relative_to(repo))
+    except ValueError:
+        label = str(path)
+    failures.extend(scan(path.read_text(encoding="utf-8").splitlines(), label))
 if failures:
     print("\n".join(failures))
     raise SystemExit(1)
