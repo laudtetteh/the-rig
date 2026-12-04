@@ -190,6 +190,8 @@ Codex global manifest at `~/.agents/.rig-global-manifest`.
 
 **Decided:** Use the `PreCompact` and `PostCompact` hook events (shipped in Claude Code) to write and re-inject a compact checkpoint automatically. `pre-compact.sh` writes `.compact-checkpoint-${PPID}.md` before compaction; `post-compact.sh` re-injects it as `additionalContext` after.
 
+**Update (#901):** That delivery assumption was wrong for the pinned 2.1.333 runtime. Both events discard `systemMessage`, `PostCompact` has no model-facing output at all, and only `PreCompact`'s plain stdout reaches the compaction summary. Current behaviour: `pre-compact.sh` writes the checkpoint and prints it on stdout as summary instructions; `session-start.sh` (`source=compact`) injects it as `additionalContext`; `post-compact.sh` is a deliberate no-op.
+
 **Original decision (superseded):** This entry originally recorded that no pre-compaction hook existed and `/wrap` was the sole compaction safeguard. That was accurate at the time of writing (early 2026). Claude Code subsequently added `PreCompact` and `PostCompact` hook events, making automatic checkpoint handling possible.
 
 **Rejected:** Timestamp-scoped checkpoints (`date +%Y%m%d-%H%M%S`) — less reliable if two compactions land within the same millisecond; leaks files on crash. Canonical shared `.compact-checkpoint.md` — second write clobbers first in concurrent sessions (the original gap this feature was designed to fill).

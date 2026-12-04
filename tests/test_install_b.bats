@@ -226,7 +226,7 @@ _seed_untracked_user_owned_file() {
   rm -rf "$tmpdir"
 }
 
-@test "post-compact: exits silently when neither checkpoint nor snapshot exists" {
+@test "post-compact: exits 0 without output when no checkpoint exists" {
   local tmpdir
   tmpdir=$(mktemp -d)
   mkdir -p "$tmpdir/bin"
@@ -234,11 +234,12 @@ _seed_untracked_user_owned_file() {
   git -C "$tmpdir" init -q
   mkdir -p "$tmpdir/.rig/memory"
 
-  local output
-  # cd into tmpdir so git rev-parse --show-toplevel returns tmpdir, not Rig repo root
-  output=$((cd "$tmpdir" && RIG_DIR="$tmpdir/.rig" \
-    bash "$REPO_ROOT/templates/project/.claude/hooks/post-compact.sh") 2>/dev/null)
-
+  # PostCompact must never block. With nothing to report it exits 0 and stays
+  # silent; the old contract (re-inject the snapshot) is now session-start's.
+  run env RIG_DIR="$tmpdir/.rig" bash -c \
+    'cd "$1" && exec bash "$2"' _ "$tmpdir" \
+    "$REPO_ROOT/templates/project/.claude/hooks/post-compact.sh"
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
   rm -rf "$tmpdir"
 }

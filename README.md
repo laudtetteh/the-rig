@@ -535,8 +535,8 @@ Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 | `commit-msg` | Guarded Git commit | Consumes one-use approval and checks the prepared subject and target branch |
 | `post-commit` | Guarded Git commit | Auto-stubs the target worktree's `PROGRESS.md` using the final commit SHA |
 | `post-tool.sh` | `PostToolUse` (every tool call) | Logs tool completion, warns about branch naming, and backs up visible guarded commit logging when `post-commit` is absent or does not log; final-SHA checks prevent duplicate stubs |
-| `pre-compact.sh` | `PreCompact` | Writes compact checkpoint + `compactionSummary` before context compaction |
-| `post-compact.sh` | `PostCompact` | Injects checkpoint content as `additionalContext` after compaction |
+| `pre-compact.sh` | `PreCompact` | Writes the compact checkpoint and prints it as compaction-summary instructions (plain stdout, 10,000-character cap) |
+| `post-compact.sh` | `PostCompact` | No output: `PostCompact` discards hook output; `session-start.sh` delivers the checkpoint on the following `SessionStart` (`source=compact`) |
 | `subagent-start.sh` | `SubagentStart` | Optional with `--subagents`; injects project name, branch, active task, and key conventions into spawned subagents |
 | `stop.sh` | `Stop`, `SessionEnd` | Appends a session-end housekeeping marker to `PROGRESS.md` and handles session-end checkpoint/flag cases; snapshot timestamps change only when the snapshot writer updates project state |
 
