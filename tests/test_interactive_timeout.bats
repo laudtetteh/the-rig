@@ -71,7 +71,9 @@ SH
   # that pipe, so an unreaped watchdog would make every passing call cost its
   # full bound.
   local start="$SECONDS"
-  run env RIG_TEST_NO_PERL=1 bash -c 'source "$1/tests/timeout.bash"; rig_timeout 20 true' _ "$REPO_ROOT"
+  # The command must outlive the watchdog's fork: `true` finishes first and
+  # would pass even against the unreaped-watchdog bug.
+  run env RIG_TEST_NO_PERL=1 bash -c 'source "$1/tests/timeout.bash"; rig_timeout 20 bash -c "sleep 1"' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
   [ $((SECONDS - start)) -le 5 ] || { echo "# success path waited for the watchdog"; return 1; }
 }
