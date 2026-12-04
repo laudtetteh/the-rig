@@ -807,11 +807,12 @@ means "something needs a human" rather than "crashed" or "bad flag."
 
 Both modes run the same artifact discovery/classification as `--strategy
 upgrade` — there is one classification code path in `install.sh`, shared by all
-three strategies. After classification, agent mode has an additional guarded
-convergence step for customized Rig-owned files. It preserves local edits, adds
-incoming Rig changes when the merge tool can do so defensively, dedupes where
-the structured merge supports it, and leaves true conflicts untouched with
-specific repair guidance.
+three strategies. Convergence is a property of the upgrade path itself, not of
+agent mode: `--strategy upgrade` runs exactly the same guarded merge for a
+customized Rig-owned file. Agent mode is an *output contract* (one JSON
+document, exit `3` when anything needs review), never a different merge
+strategy. Convergence is also **partial** in every mode — see "Conflict modes
+and partial convergence" below.
 
 ### `agent-plan` — read-only preflight
 
@@ -844,14 +845,70 @@ install.sh --project-only --target "$(pwd)" --tracking repo --strategy agent-upg
 - Attempts guarded convergence for customized Rig-owned files before reporting
   them as manual-review conflicts.
 - Never prompts, even if stdin happens to be a TTY.
-- Never silently overwrites a customized file and never silently accepts a stale
-  customized file as converged. A customized file is updated only when the
-  convergence helper can preserve local edits and apply incoming changes
-  defensively; otherwise it is left untouched and reported.
+- Never silently overwrites a customized file. A customized file is updated
+  only when the merge preserves local edits; every non-conflicting incoming
+  hunk is applied, and a conflicting hunk is resolved per the conflict mode
+  (default `ours`, see below). A partial result is applied and reported, never
+  silently accepted as a clean convergence.
 - Prints the same JSON schema as `agent-plan` (with `"mode":"apply"`) and
   uses the same exit codes (`0` success, `3` refused).
 - Writes a durable upgrade report and adds `report_path` and `rollback_id` to
   the JSON (see below).
+- Adds `conflict_reports` and `conflict_report_dir` when convergence wrote
+  per-artifact conflict reports (see "Conflict reports" below).
+
+### Conflict modes and partial convergence
+
+A file is no longer all-or-nothing. When a trusted base exists and the
+line-level merge reports conflicts, the installer still writes the merged
+file: **every non-conflicting upstream hunk is applied**, and each conflicting
+hunk is resolved by `--conflicts`:
+
+| Mode | Non-interactive | Behaviour on a conflicting hunk |
+|---|---|---|
+| `ours` (default) | yes | keep your side of that block |
+| `markers` | yes | write diff3 markers (`<<<<<<< yours` / `||||||| base` / `=======` / `>>>>>>> incoming`) so you can resolve in place |
+| `ask` | no | prompt once per conflicting block with base/yours/incoming: keep mine, take upstream, or markers. With stdin not a tty it falls back to `ours` and says so |
+
+`--conflicts` is accepted by `install.sh` for `--strategy upgrade`,
+`agent-plan`, and `agent-upgrade`. The default is `ours` in every mode;
+`ask` is opt-in and never prompts without a terminal. Agent mode is an output
+contract, not a merge strategy: it runs the same partial merge, reports it as
+`classification: "converged-partial"`, and exits `3` because review is still
+required.
+
+Structured helpers (JSON, TOML, frontmatter key blocks) stay whole-file — a
+half-merged object or YAML block is a syntax edit the merge tool cannot verify.
+They still report every conflicting key by name (`conflict_keys`) and write a
+conflict report, so a structured conflict is never a silent skip either.
+
+A file is skipped as `customized` only when no partial merge is possible at
+all: no provable historical base, an unavailable merge helper, or a genuine
+structured key conflict.
+
+### Conflict reports
+
+Each run that has anything to report writes one bounded JSON file per artifact
+under `$RIG_DIR/upgrade-conflicts/<timestamp>_<pid>/`:
+
+- repo/local tracking: `.rig/upgrade-conflicts/`
+- stealth/external tracking: `$RIG_DIR/upgrade-conflicts/`
+
+Each file records the path, the outcome kind (`text-partial`, `rename-carried-partial`,
+or `refused`), the effective mode and any fallback, the true conflict count, and
+up to 50 conflicts with base/yours/incoming snippets (400 characters each,
+`"truncated": true` beyond that) plus the merged-output line ranges. A rerun
+writes a new directory; earlier reports are never overwritten. The directory is
+gitignored in repo-tracked projects and named in the upgrade summary.
+
+### Rename carry-forward
+
+When a renamed Rig-owned artifact is retired and the user's copy at the old path
+is customized, the installer merges old base → user's old file → the newly
+installed template at the new path, with the same conflict modes and the same
+partial rule. The old file is preserved untouched. The customization therefore
+lands on the live path instead of being left only on the retired one; the old
+path is reported as `carried-forward` rather than as a manual-review skip.
 
 ### Trusted merge bases
 
@@ -876,9 +933,9 @@ Two consequences worth knowing:
 
 When a base is proven, Markdown prose bodies and unstructured files merge
 line-level, so edits to different parts of the same file combine cleanly.
-Overlapping edits to the same region remain a true conflict and are reported
-hunk by hunk. Without a proven base the installer falls back to whole-file
-comparison and refuses on any difference.
+Overlapping edits to the same region are resolved per `--conflicts` (see
+"Conflict modes and partial convergence") and reported as a partial merge,
+hunk by hunk; they no longer discard the rest of the file's upstream changes.
 
 ### Durable upgrade reports
 
@@ -1038,12 +1095,12 @@ leaving `CLAUDE.md` completely untouched and reporting it in `conflicts`
 with concrete repair guidance. The overall run still exits `3` because at
 least one file was left for manual review.
 
-### Structure-aware/three-way convergence (`converged` classification)
+### Structure-aware/three-way convergence (`converged` / `converged-partial`)
 
-Customized files with known structured formats can use a guarded merge step. The installer adds a real merge step for customized files with a known,
-structured format, reachable only from `agent-plan`/`agent-upgrade` (every
-interactive, skip, overwrite, merge, and plain non-interactive `--strategy
-upgrade` run is byte-for-byte unaffected). When a customized file would
+Customized files with known structured formats can use a guarded merge step.
+The installer runs a real merge step for every customized file under
+`--strategy upgrade`, `agent-plan`, and `agent-upgrade` (it is part of the
+upgrade path itself, not an agent-mode extra). When a customized file would
 otherwise fall into the `skipped-customized` bucket, the file's extension and
 path first route it to one of four narrowly-scoped merge helpers under
 `installer/`:
@@ -1075,18 +1132,30 @@ forcing a refusal:
 {"path":"relative/path","classification":"converged","action":"merge","reason":"local customization preserved while incorporating conflict-free incoming Rig changes via structure-aware or three-way merge"}
 ```
 
-An unresolved merge conflict still produces the existing `skipped-customized`
-classification and `status: "refused"`/exit `3` behavior described above, but
-each `conflicts[]` entry gains a `details` array naming the exact keys or
-line ranges that conflicted (compact JSON, one entry per conflicting
-key/line), instead of only a generic path-level reason:
+When some hunks overlap, the merge is still written: the non-conflicting
+upstream hunks are applied and each overlapping hunk is resolved by
+`--conflicts` (`ours` keeps your side, `markers` writes diff3 markers, `ask`
+prompts per block on a terminal). That outcome is `converged-partial`:
+
+```json
+{"path":"relative/path","classification":"converged-partial","action":"merge","reason":"partial merge applied: every non-conflicting incoming Rig change landed, and each conflicting block was resolved per --conflicts"}
+```
+
+It appears in `conflicts[]` (with per-hunk `details`) and keeps exit `3`,
+because the resolved blocks still need review. `conflict_reports` maps the path
+to its bounded report file.
+
+A file stays `skipped-customized` only when no partial merge is possible — no
+provable base, an unavailable helper, or a structured key conflict. Structured
+helpers refuse whole-file on purpose and name every conflicting key through
+`conflict_keys` and `details`, so even that case is never a silent skip:
 
 ```json
 {"path":"relative/path","reason":"local content differs from the recorded Rig baseline (customized)","repair_guidance":"Resolve manually and re-run, or restore the file from .rig-backup/ and accept the incoming template on the next upgrade.","details":["settings.timeout","hooks.pre-commit"]}
 ```
 
-The `summary` object gains a matching `converged` count alongside the fields
-already documented above.
+The `summary` object gains `converged` and `converged_partial` counts alongside
+the fields already documented above.
 
 ### Stale-manifest categories for every tracking layout
 
