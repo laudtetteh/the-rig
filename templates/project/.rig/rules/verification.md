@@ -5,6 +5,18 @@
 
 ---
 
+## A test must assert the status of the command it runs
+
+`run cmd` in bats always returns 0. Re-deriving the status from `$?` after `run` (for example `run cmd; local rc=$?`) hides the same thing, because `$?` is the status of `run`. If a test wraps a checker, a generator, or any command in `run` and then asserts only on `$output`, the check inside the command can fail while the test passes — and the guard it represents is decoration.
+
+- Assert `[ "$status" -eq 0 ]` (or the expected non-zero code) after every `run` whose success is part of the property.
+- When the assertion block is a heredoc (`run python3 - <<'PY' … PY`), the status check goes immediately after the heredoc. Without it, `run` returns 0 and the test cannot fail.
+- Prove the test can fail: break the code under test, or restore the pre-fix version, and watch it fail. A guard that has never been seen to fail is not evidence.
+
+This applies to tests you add and tests you edit. A test that passes against both the fixed and the unfixed tree is the failure mode this rule exists to stop.
+
+---
+
 ## When in-container verification is required
 
 Run an in-container smoke test before committing whenever a PR touches **any** of:
