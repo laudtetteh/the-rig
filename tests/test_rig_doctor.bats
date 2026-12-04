@@ -1114,7 +1114,8 @@ assert d["ok"] is False'
 @test "doctor: context_snapshot_size passes under the 8,000-character threshold" {
   write_snapshot_chars 7999
   run "$CASE_DIR/bin/rig" doctor --json
-  DOCTOR_JSON="$output" doctor_snapshot_assert pass '7999 characters (79% of the 10000-character injection cap)'
+  DOCTOR_JSON="$output" doctor_snapshot_assert pass \
+    '7999 characters (79% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
 }
 
 @test "doctor: context_snapshot_size is advisory between the threshold and the cap" {
@@ -1122,7 +1123,8 @@ assert d["ok"] is False'
   write_snapshot_chars 9000
   run "$CASE_DIR/bin/rig" doctor --json
   doctor_json="$output"
-  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert advisory '9000 characters (90% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert advisory \
+    '9000 characters (90% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory 'warn threshold'
   [ "$status" -eq 0 ]
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory '/rig-wrap'
@@ -1134,7 +1136,8 @@ assert d["ok"] is False'
   write_snapshot_chars 10001
   run "$CASE_DIR/bin/rig" doctor --json
   doctor_json="$output"
-  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail '10001 characters (100% of the 10000-character injection cap)'
+  DOCTOR_JSON="$doctor_json" doctor_snapshot_assert fail \
+    '10001 characters (100% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail '2,000-character preview instead of the snapshot'
   [ "$status" -eq 0 ]
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert fail 'above the cap'
@@ -1144,6 +1147,41 @@ assert d["ok"] is False'
     *CONTEXT_SNAPSHOT.md*) ;;
     *) printf 'fix hint missing the snapshot path: %s\n' "$output" >&2; return 1 ;;
   esac
+}
+
+@test "doctor: a Codex-select project is measured against the adapter's limit" {
+  # Codex's hooks.json declares additionalContextLimit 5000. A snapshot that
+  # Claude Code would accept must not be reported healthy while the Codex
+  # adapter would trim it (#896).
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.codex"
+  printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x","additionalContextLimit":5000}]}]}}' \
+    > "$CASE_DIR/.codex/hooks.json"
+  write_snapshot_chars 6000
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert fail \
+    '6000 characters (120% of the 5000-character injection cap for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert fail 'additionalContextLimit'
+  [ "$status" -eq 0 ]
+
+  write_snapshot_chars 4500
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert advisory \
+    '4500 characters (90% of the 5000-character injection cap for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert advisory '4000-character warn threshold'
+  [ "$status" -eq 0 ]
+}
+
+@test "doctor: a lower configured Codex limit wins over the Claude cap" {
+  printf '{"schema_version":1,"agents":["claude","codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.codex"
+  printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x","additionalContextLimit":5000}]}]}}' \
+    > "$CASE_DIR/.codex/hooks.json"
+  write_snapshot_chars 6000
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert fail 'for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert fail 'Claude Code caps at 10000'
+  [ "$status" -eq 0 ]
 }
 
 @test "doctor: an unreadable context snapshot fails instead of passing at zero" {

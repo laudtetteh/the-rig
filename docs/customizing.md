@@ -450,24 +450,41 @@ to avoid collisions: `TASK_[engineer-initials]-[feature].md`.
 
 ## Context snapshot size and the injection cap
 
-Claude Code puts a hard limit on how much context a `SessionStart` hook may
-inject: when `additionalContext` exceeds **10,000 characters**, Claude Code
-replaces the whole payload with a file path plus a **2,000-character preview**
-and never tells the model to read the file. The Rig injects
-`CONTEXT_SNAPSHOT.md` through that field, so an oversized snapshot silently
-degrades every new session to a preview — no error, and no warning from Claude
-Code itself.
+Each provider puts its own limit on how much context a session-start hook may
+inject, and the numbers are not the same:
+
+| Provider | Configured limit | Where it comes from |
+|---|---|---|
+| Claude Code | **10,000 characters** | Claude Code's hard `additionalContext` cap |
+| Codex | **5,000** (`additionalContextLimit`) | The Rig's Codex adapter in `.codex/hooks.json` |
+
+Claude Code replaces the whole payload with a file path plus a
+**2,000-character preview** when `additionalContext` exceeds 10,000 characters,
+and never tells the model to read the file. The Codex adapter declares its own
+ceiling with `additionalContextLimit`; the shipped adapter sets 5,000. Codex
+documents that field as an approximate **token** threshold for saving oversized
+context to disk and showing a shorter preview, but The Rig measures snapshots
+in characters against the configured number. That is the conservative
+direction: a character budget is at least as strict as the same token budget,
+so doctor never reports a Codex-select project healthy for a snapshot the
+adapter would trim.
+
+The Rig injects `CONTEXT_SNAPSHOT.md` through that field, so an oversized
+snapshot silently degrades every new session to a preview — no error, and no
+warning from the provider itself. The adapter's value is the single source of
+truth for Codex; doctor reads it from the project's `.codex/hooks.json` rather
+than duplicating a constant.
 
 The practical ceiling is lower than the cap. The same payload also carries
 housekeeping reminders and tips, and the size warning adds a few hundred
-characters, so keep `CONTEXT_SNAPSHOT.md` **under 8,000 characters**. At or
-above 8,000 characters the session-start hook prepends a visible warning —
+characters, so keep `CONTEXT_SNAPSHOT.md` **under 80% of the applicable cap**:
+8,000 characters for Claude Code, 4,000 for the shipped Codex adapter. At or
+above that threshold the session-start hook prepends a visible warning —
 naming the real size, the cap, and the snapshot path. If that warning would
 push the payload over the cap, the hook truncates the snapshot deterministically
-so the injected payload stays at or under 10,000 characters and still carries
-the warning. A deliberate truncation is better than Claude Code's silent
-2,000-character preview. Below the 8,000-character threshold the hook stays
-silent.
+so the injected payload stays at or under the cap and still carries the
+warning. A deliberate truncation is better than the provider's silent preview.
+Below the threshold the hook stays silent.
 
 The guarantee covers every source the hook injects: startup and resume
 snapshots, the compact fallback, and compact checkpoints. A checkpoint keeps its
@@ -479,15 +496,18 @@ emoji content makes the two diverge. The hook counts through Python with an
 explicit UTF-8 decode, so it is independent of the shell's locale, and the
 doctor reads with an explicit UTF-8 encoding and uses the same definition.
 
-`bin/rig doctor` reports the same thresholds as `context_snapshot_size`:
-`pass` under 8,000 characters, `advisory` at or above 8,000, and `fail` above
-10,000, with the exact size, its percentage of the cap, and a fix hint. It
-skips when there is no snapshot or the checkout is not a project install.
+`bin/rig doctor` reports the same thresholds as `context_snapshot_size`,
+measured against the lowest configured cap among the project's selected
+providers: `pass` under the warn threshold, `advisory` at or above it, and
+`fail` above the cap, with the exact size, its percentage of the cap, the
+provider and number it was measured against, and a fix hint. It skips when
+there is no snapshot or the checkout is not a project install.
 
 To shrink a snapshot, run `/rig-wrap`: keep current decisions, open work, and
-active task handoffs; drop resolved history and stale session notes. The two
+active task handoffs; drop resolved history and stale session notes. The Claude
 thresholds are declared in the hook (shell) and in `bin/rig` (embedded Python);
-a test asserts the copies never drift.
+a test asserts the copies never drift. The Codex cap is read from the adapter's
+`additionalContextLimit` at check time.
 
 ---
 
@@ -893,7 +913,7 @@ runs these current postflight checks:
 | `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install. Reported only where `installer/audit-stealth.py` is present (The Rig's own source checkout) | The project isn't a stealth/external install. Reports `advisory` only in the detected source repository, and only for the public source artifacts that repository tracks on purpose |
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists. Reports `advisory` only in the detected source repository, where Rig files are a local git-excluded dogfood install and no git-tracked artifact has drifted |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
-| `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the 8,000-character warn threshold; advisory between 8,000 and 10,000, and a failure above Claude Code's 10,000-character `additionalContext` cap, with the exact size and a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
+| `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the warn threshold for the project's selected provider: 8,000 characters for Claude Code, 4,000 for the shipped Codex adapter. Advisory at or above the threshold, and a failure above the provider's configured cap (Claude Code 10,000 characters; the Codex adapter's `additionalContextLimit`, 5,000 in the shipped adapter), with the exact size, the provider and number it was measured against, and a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
 | `brain_volume` | Reports the global and project brains' raw line count and injected byte count (HTML comments stripped). Advisory when the always-on global brain exceeds the 200-raw-line target from Anthropic's memory guidance; the #798 split landed at 182 raw lines, a reference point rather than a rule. Never fails for size; an unreadable brain file, or one that is not a regular file, fails | Neither a global nor a project brain file exists |
 | `global_brain_rules` | Every `rig-rules/*.md` referenced by the global `CLAUDE.md` (under `CLAUDE_CONFIG_DIR`, default `~/.claude`) is present. A missing file fails; a customized or untracked file is advisory because this table tells you to edit these files. An installed brain that references no rule files while `rig-rules/` exists is reported as a stale, pre-split core | No global Claude brain is installed, or no rule files are installed and the brain references none |
 | `global_brain_rules_path` | The rules directory named by the global brain's live text resolves to the same place `CLAUDE_CONFIG_DIR` resolves to (default `~/.claude/rig-rules`), and that directory exists. A brain still pointing at the legacy `~/.claude/rig-rules` on a relocated install fails, because the provider never reads it | No global Claude brain is installed, or the brain names no absolute rules directory (a pre-split core) |

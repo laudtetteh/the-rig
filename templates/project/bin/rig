@@ -1816,8 +1816,11 @@ ADVISORY = "advisory"
 # characters with a path plus a 2,000-character preview, and never asks the
 # model to read the file (#797). Keep these values in sync with the hook's
 # pair; tests/test_session_start_clear.bats asserts the two copies agree.
+# Codex's adapter sets its own, lower additionalContextLimit; doctor reads that
+# configured number instead of assuming the Claude cap (#896).
 CONTEXT_SNAPSHOT_WARN_CHARS = 8000
 CONTEXT_SNAPSHOT_CAP_CHARS = 10000
+CONTEXT_SNAPSHOT_WARN_PERCENT = 80
 
 def check(name, ok, detail, fix=None, state=None):
     if state not in (SKIPPED, ADVISORY):
@@ -2185,9 +2188,97 @@ check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_di
       f"resolved {rig}" if rig.is_dir() else f"missing {rig}",
       fix=f"inspect {rig} (expected a readable directory containing memory/)")
 
+# Target metadata is read before the snapshot and provider checks so a
+# deliberately absent provider does not produce a false failure for its
+# settings or commands.
+target_state = rig / "install-targets.json"
+target_metadata_invalid = False
+if not target_state.exists() and not target_state.is_symlink():
+    target_agents = []
+    check("install_targets", True, "legacy install: no target metadata; infer providers from present files and manifest", state=SKIPPED)
+else:
+    try:
+        target_data = json.loads(read(target_state))
+        if not isinstance(target_data, dict):
+            raise ValueError("expected a JSON object")
+        version = target_data.get("schema_version")
+        if type(version) is not int or version != 1:
+            raise ValueError("unsupported schema_version (expected 1)")
+        target_agents = target_data.get("agents")
+        if (not isinstance(target_agents, list) or
+            any(agent not in ("claude", "codex", "opencode") for agent in target_agents) or
+            len(target_agents) != len(set(target_agents))):
+            raise ValueError("agents must be a unique list of claude, codex, and/or opencode")
+        check("install_targets", True, "valid project target metadata")
+    except (TypeError, ValueError) as exc:
+        target_agents = []
+        target_metadata_invalid = True
+        check("install_targets", False, f"{target_state}: {exc}",
+              fix=f"inspect {target_state} (restore valid install-target metadata from a backup or rerun the installer)")
+
+
+def codex_adapter_context_limit():
+    """(character budget, source note) the project Codex adapter advertises.
+
+    `additionalContextLimit` is the adapter's per-handler ceiling for injected
+    context (#896). Codex documents the field as an approximate token threshold;
+    the Rig measures snapshots in characters against the configured number,
+    which is the conservative direction, so doctor never reports a Codex-select
+    project healthy for a snapshot the adapter would trim. The project's own
+    hooks.json is the single source of truth, not a duplicated constant.
+    """
+    hooks_path = root / ".codex" / "hooks.json"
+    default = (5000, f"{hooks_path} missing; adapter default additionalContextLimit 5000")
+    try:
+        data = json.loads(read(hooks_path))
+    except (OSError, ValueError):
+        return default
+    groups = data.get("hooks") if isinstance(data, dict) else None
+    handlers = groups.get("SessionStart") if isinstance(groups, dict) else None
+    if not isinstance(handlers, list):
+        return default
+    limits = []
+    for group in handlers:
+        entries = group.get("hooks") if isinstance(group, dict) else None
+        if not isinstance(entries, list):
+            continue
+        for handler in entries:
+            value = handler.get("additionalContextLimit") if isinstance(handler, dict) else None
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                limits.append(value)
+    if not limits:
+        return default
+    return min(limits), f"{hooks_path} additionalContextLimit"
+
+
+def snapshot_cap_for_providers(agents):
+    """Lowest selected provider cap that applies to an injected snapshot.
+
+    Returns (cap, label, source_note, others) or None when no selected provider
+    imposes a character budget. Legacy installs predate provider metadata, so
+    they keep the Claude behavior.
+    """
+    selected = [agent for agent in ("claude", "codex") if agent in agents]
+    if not selected:
+        selected = ["claude"]
+    candidates = []
+    if "claude" in selected:
+        candidates.append(("Claude Code", CONTEXT_SNAPSHOT_CAP_CHARS,
+                           "SessionStart additionalContext cap"))
+    if "codex" in selected:
+        limit, note = codex_adapter_context_limit()
+        candidates.append(("Codex", limit, note))
+    if not candidates:
+        return None
+    label, cap, note = min(candidates, key=lambda item: item[1])
+    others = [f"{name} caps at {value}" for name, value, _ in candidates if name != label]
+    return cap, label, note, others
+
+
 # The session-start hook injects CONTEXT_SNAPSHOT.md as additionalContext.
 # Claude Code silently degrades any payload above the cap to a 2,000-character
 # preview, so an oversized snapshot breaks orientation with no error anywhere.
+# Codex's adapter applies its own configured limit, which can be lower (#896).
 PROJECT_INSTALL_MARKERS = ("CLAUDE.md", "PROJECT_BRIEF.md", ".claude", ".codex", ".agents", ".rigpath")
 snapshot = rig / "memory" / "CONTEXT_SNAPSHOT.md"
 is_project_install = marker.is_dir() and any((root / name).exists() for name in PROJECT_INSTALL_MARKERS)
@@ -2210,25 +2301,40 @@ else:
               fix=f"restore read access to {snapshot} (for example chmod u+r) or run /rig-wrap to rewrite it")
     else:
         snapshot_size = len(snapshot_text)
-        # Floor, so an advisory 9,999 or 10,000 cannot render as a
-        # failure-looking "100%"; the state and detail say what matters.
-        snapshot_pct = snapshot_size * 100 // CONTEXT_SNAPSHOT_CAP_CHARS
-        snapshot_detail = (f"{snapshot_size} characters "
-                           f"({snapshot_pct}% of the {CONTEXT_SNAPSHOT_CAP_CHARS}-character injection cap)")
-        snapshot_fix = (f"Run /rig-wrap and trim {snapshot} below {CONTEXT_SNAPSHOT_WARN_CHARS} characters "
-                        "(keep current decisions and open work, drop resolved history)")
-        if snapshot_size > CONTEXT_SNAPSHOT_CAP_CHARS:
-            check("context_snapshot_size", False,
-                  snapshot_detail + "; above the cap Claude Code injects a 2,000-character preview instead "
-                  "of the snapshot and never tells the model to read the file",
-                  fix=snapshot_fix)
-        elif snapshot_size >= CONTEXT_SNAPSHOT_WARN_CHARS:
+        caps = snapshot_cap_for_providers(target_agents)
+        if caps is None:
             check("context_snapshot_size", True,
-                  snapshot_detail + f"; at or above the {CONTEXT_SNAPSHOT_WARN_CHARS}-character warn threshold. "
-                  + snapshot_fix,
-                  state=ADVISORY)
+                  f"{snapshot_size} characters; no selected provider configures an injection cap")
         else:
-            check("context_snapshot_size", True, snapshot_detail)
+            cap, cap_label, cap_source, other_caps = caps
+            warn = (CONTEXT_SNAPSHOT_WARN_CHARS if cap_label == "Claude Code"
+                    else cap * CONTEXT_SNAPSHOT_WARN_PERCENT // 100)
+            # Floor, so an advisory 9,999 or 10,000 cannot render as a
+            # failure-looking "100%"; the state and detail say what matters.
+            snapshot_pct = snapshot_size * 100 // cap
+            snapshot_detail = (f"{snapshot_size} characters ({snapshot_pct}% of the "
+                               f"{cap}-character injection cap for {cap_label}: {cap_source}")
+            if other_caps:
+                snapshot_detail += "; " + "; ".join(other_caps)
+            snapshot_detail += ")"
+            snapshot_fix = (f"Run /rig-wrap and trim {snapshot} below {warn} characters "
+                            "(keep current decisions and open work, drop resolved history)")
+            if snapshot_size > cap:
+                over_note = ("above the cap Claude Code injects a 2,000-character preview instead "
+                             "of the snapshot and never tells the model to read the file"
+                             if cap_label == "Claude Code" else
+                             "above the cap the Codex adapter saves the context to disk and shows "
+                             "a shorter preview instead of the snapshot")
+                check("context_snapshot_size", False,
+                      snapshot_detail + f"; {over_note}",
+                      fix=snapshot_fix)
+            elif snapshot_size >= warn:
+                check("context_snapshot_size", True,
+                      snapshot_detail + f"; at or above the {warn}-character warn threshold. "
+                      + snapshot_fix,
+                      state=ADVISORY)
+            else:
+                check("context_snapshot_size", True, snapshot_detail)
 
 target_state = rig / "install-targets.json"
 try:
@@ -2290,30 +2396,7 @@ else:
 
 # Target metadata is read before provider checks so a deliberately absent
 # provider does not produce a false failure for its settings or commands.
-target_state = rig / "install-targets.json"
-target_metadata_invalid = False
-if not target_state.exists() and not target_state.is_symlink():
-    target_agents = []
-    check("install_targets", True, "legacy install: no target metadata; infer providers from present files and manifest", state=SKIPPED)
-else:
-    try:
-        target_data = json.loads(read(target_state))
-        if not isinstance(target_data, dict):
-            raise ValueError("expected a JSON object")
-        version = target_data.get("schema_version")
-        if type(version) is not int or version != 1:
-            raise ValueError("unsupported schema_version (expected 1)")
-        target_agents = target_data.get("agents")
-        if (not isinstance(target_agents, list) or
-            any(agent not in ("claude", "codex", "opencode") for agent in target_agents) or
-            len(target_agents) != len(set(target_agents))):
-            raise ValueError("agents must be a unique list of claude, codex, and/or opencode")
-        check("install_targets", True, "valid project target metadata")
-    except (TypeError, ValueError) as exc:
-        target_agents = []
-        target_metadata_invalid = True
-        check("install_targets", False, f"{target_state}: {exc}",
-              fix=f"inspect {target_state} (restore valid install-target metadata from a backup or rerun the installer)")
+# (Parsed once, above the snapshot check, which needs the selected provider.)
 
 # The pinned OpenCode standalone fixture loads root AGENTS.md ahead of the
 # same-directory CLAUDE.md. The installer does not own a user's AGENTS.md, so
