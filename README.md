@@ -470,6 +470,7 @@ for a full snapshot — hooks are a safety net, not a replacement.
 /rig-next         → read-only view of this session's open work, repo next actions, and one recommendation
 /rig-audit        → accuracy and completeness review; use --full for the full Rig surface
 /rig-sweep        → post-work omission audit: verify this session's claims, then tracker, task files, repo, worktrees, related projects, and unfiled work; read-only until an approved filing step
+/rig-learn        → sweep this session for corrections and repeated preferences; one atomic, evidence-backed change per finding to the narrowest skill, rule, or command, with an enforcement tier, contradiction/near-duplicate check, per-change approval, validation, and provenance; protected targets are draft-only patches
 /rig-handoff      → ticket unfinished work, run the full audit, and show a handoff prompt in chat
 ```
 
