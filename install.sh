@@ -2327,11 +2327,19 @@ _all_enabled_none=true
 # is deleted. This must run before the all-none fast path below, which used to
 # exit without writing the metadata or reaching the orphan warning at all.
 if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" == none && "$AGENT_DRY_RUN" != true ]]; then
-  # write_agent_state() is atomic (temp file + rename in the same directory);
-  # the destination guard is not defined yet this early, and this file is
-  # installer-owned metadata that the normal postflight overwrites anyway.
+  # write_agent_state() is atomic (temp file + rename in the same directory).
+  # The destination guard is not defined yet this early; that matters here
+  # because the all-none fast path below exits before postflight, so this is
+  # the only write this run makes. A non-file at GLOBAL_TARGET_STATE (for
+  # example a directory) makes the rename land inside it instead of replacing
+  # it, so fail visibly rather than record the deselection nowhere (#873).
+  if [[ -e "$GLOBAL_TARGET_STATE" && ! -f "$GLOBAL_TARGET_STATE" ]]; then
+    error "Cannot record the global deselection: $GLOBAL_TARGET_STATE is not a regular file."
+    exit 1
+  fi
   if [[ "$_GLOBAL_STATE_FUTURE" != true ]]; then
-    write_agent_state "$GLOBAL_TARGET_STATE" global none
+    write_agent_state "$GLOBAL_TARGET_STATE" global none \
+      || { error "Could not record the global deselection in $GLOBAL_TARGET_STATE."; exit 1; }
   fi
 fi
 
