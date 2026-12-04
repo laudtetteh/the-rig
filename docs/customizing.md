@@ -463,11 +463,13 @@ Claude Code replaces the whole payload with a file path plus a
 and never tells the model to read the file. The Codex adapter declares its own
 ceiling with `additionalContextLimit`; the shipped adapter sets 5,000. Codex
 documents that field as an approximate **token** threshold for saving oversized
-context to disk and showing a shorter preview, but The Rig measures snapshots
-in characters against the configured number. That is the conservative
-direction: a character budget is at least as strict as the same token budget,
-so doctor never reports a Codex-select project healthy for a snapshot the
-adapter would trim.
+context to disk and showing a shorter preview, while The Rig compares
+characters to the configured number. The units are not equivalent: Latin prose
+runs roughly 3–4 characters per token, so the comparison is conservative there
+and can **fail a snapshot Codex would not trim**; CJK text is closer to one
+token per character, so the comparison is near-exact for it. Doctor reports the
+configured number and its unit, never a character count disguised as a Codex
+limit.
 
 The Rig injects `CONTEXT_SNAPSHOT.md` through that field, so an oversized
 snapshot silently degrades every new session to a preview — no error, and no
@@ -477,14 +479,19 @@ than duplicating a constant.
 
 The practical ceiling is lower than the cap. The same payload also carries
 housekeeping reminders and tips, and the size warning adds a few hundred
-characters, so keep `CONTEXT_SNAPSHOT.md` **under 80% of the applicable cap**:
-8,000 characters for Claude Code, 4,000 for the shipped Codex adapter. At or
-above that threshold the session-start hook prepends a visible warning —
-naming the real size, the cap, and the snapshot path. If that warning would
-push the payload over the cap, the hook truncates the snapshot deterministically
-so the injected payload stays at or under the cap and still carries the
-warning. A deliberate truncation is better than the provider's silent preview.
-Below the threshold the hook stays silent.
+characters, so keep `CONTEXT_SNAPSHOT.md` **under 80% of the applicable
+budget**: 8,000 characters for Claude Code's cap, and — for doctor's Codex
+check only — 4,000 against the shipped adapter's configured limit.
+
+The session-start hook itself is provider-neutral in its counting and enforces
+Claude Code's character budget: at or above 8,000 characters it prepends a
+visible warning naming the real size, the cap, and the snapshot path, and if
+that warning would push the payload over 10,000 characters it truncates the
+snapshot deterministically so the payload stays at or under the cap and still
+carries the warning. It does **not** apply Codex's 4,000 threshold; the Codex
+adapter applies its own configured limit after the hook emits the payload, and
+doctor reports that lower budget separately. A deliberate truncation is better
+than the provider's silent preview. Below the threshold the hook stays silent.
 
 The guarantee covers every source the hook injects: startup and resume
 snapshots, the compact fallback, and compact checkpoints. A checkpoint keeps its
@@ -505,12 +512,14 @@ emoji content makes the two diverge. The hook counts through Python with an
 explicit UTF-8 decode, so it is independent of the shell's locale, and the
 doctor reads with an explicit UTF-8 encoding and uses the same definition.
 
-`bin/rig doctor` reports the same thresholds as `context_snapshot_size`,
-measured against the lowest configured cap among the project's selected
-providers: `pass` under the warn threshold, `advisory` at or above it, and
-`fail` above the cap, with the exact size, its percentage of the cap, the
-provider and number it was measured against, and a fix hint. It skips when
-there is no snapshot or the checkout is not a project install.
+`bin/rig doctor` reports `context_snapshot_size` against the lowest configured
+cap among the project's selected providers: `pass` under the warn threshold,
+`advisory` at or above it, and `fail` above the cap, with the exact size, its
+percentage, the provider and the number and unit it was measured against, and a
+fix hint. For Codex that number is the adapter's `additionalContextLimit`, an
+approximate token threshold measured in characters as described above; a
+character budget above 4,000 is advisory even when Codex might not trim it. It
+skips when there is no snapshot or the checkout is not a project install.
 
 To shrink a snapshot, run `/rig-wrap`: keep current decisions, open work, and
 active task handoffs; drop resolved history and stale session notes. The Claude
@@ -906,7 +915,7 @@ runs these current postflight checks:
 | `content_file_types` | Files read for doctor checks are regular files; named pipes, symlinks, devices, and directories are refused before opening | Never; a non-regular content input fails |
 | `claude_commands` | Installed Claude command files match the manifest or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists. Reports `advisory` (with "expected in the source repository") only in the detected source repository, where the git-excluded command mirror is maintained by hand and is present |
 | `codex_skill_parity` | Manifest-recorded Codex skill inventory is present; wrappers and references for available Claude commands match after the generator's substitutions; copied Claude skill trees match by content | Codex mirroring is not enabled, or Claude command source is absent. Reports `advisory` only in the detected source repository, when the finding comes from its hand-maintained mirror rather than an empty or copied-only one |
-| `codex_project_instructions` | Codex has an effective `AGENTS*` file or configured `CLAUDE.md` fallback when Codex is an installed target | Codex is not an installed project target, or present target metadata is invalid |
+| `codex_project_instructions` | Codex has an effective project brain when Codex is an installed target: an `AGENTS.override.md`/`AGENTS.md` that is not blocked by explicit project distrust, or a `CLAUDE.md` named by an effective `project_doc_fallback_filenames` entry from user config or a trusted project layer. A fallback or `AGENTS.md` gated by explicit `untrusted` is advisory and names the config entry; absent trust that gates a configured fallback fails and names the entry to add | Codex is not an installed project target, or present target metadata is invalid |
 | `codex_instruction_chain` | Measures the project instruction chain Codex concatenates from the project root to the working directory (`AGENTS.override.md`, then `AGENTS.md`, then `project_doc_fallback_filenames`, at most one file per directory) against `project_doc_max_bytes` after layering every `.codex/config.toml` Codex applies from the project root down to the working directory (default 32 KiB), and names the file Codex would truncate first. The global `$CODEX_HOME/AGENTS.md` is reported but is not counted against the limit; that accounting is pinned live against codex-cli 0.172.0 by the "global Codex AGENTS.md is injected outside project_doc_max_bytes" test in `tests/test_rig_doctor.bats`, which skips when that runtime is absent. Each layer is enabled through Codex's trust lookup: the layer directory's own `[projects.*]` keys first, then the project root's, then the git checkout root's (the main checkout for a linked worktree), with the deeper layer's setting winning. A trusted project root therefore enables a nested layer with no trust entry of its own, an explicit `untrusted` nested entry disables only that layer, and an explicit `untrusted` working directory or checkout root makes Codex skip project instructions entirely. The detail states which layers loaded or were ignored. An explicit `project_root_markers = []` means the working directory is the root. Advisory at 80% or more, failure above the limit | Codex is not configured, no instruction file exists, or the Codex config is unreadable |
 | `codex_project_target_runtime` | A live Codex runtime has the project target infrastructure it needs | Codex runtime is not detected, or present target metadata is invalid |
 | `codex_session_runtime` | A live Codex thread is bound to an active Rig session record | Codex runtime is not detected, or present target metadata is invalid |
@@ -922,7 +931,7 @@ runs these current postflight checks:
 | `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install. Reported only where `installer/audit-stealth.py` is present (The Rig's own source checkout) | The project isn't a stealth/external install. Reports `advisory` only in the detected source repository, and only for the public source artifacts that repository tracks on purpose |
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists. Reports `advisory` only in the detected source repository, where Rig files are a local git-excluded dogfood install and no git-tracked artifact has drifted |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
-| `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the warn threshold for the project's selected provider: 8,000 characters for Claude Code, 4,000 for the shipped Codex adapter. Advisory at or above the threshold, and a failure above the provider's configured cap (Claude Code 10,000 characters; the Codex adapter's `additionalContextLimit`, 5,000 in the shipped adapter), with the exact size, the provider and number it was measured against, and a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
+| `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the warn threshold for the project's selected provider. Doctor warns at 8,000 characters for Claude Code and at 4,000 (80% of the configured number) for the shipped Codex adapter, and fails above the provider's configured cap: Claude Code's 10,000-character `additionalContext` cap, or the Codex adapter's `additionalContextLimit` (5,000 shipped), an approximate token threshold compared in characters. The doctor-side Codex threshold is not a hook warning: the session-start hook warns at 8,000 characters and truncates at 10,000 regardless of provider. The detail carries the exact size, the provider, and the number and unit it was measured against, plus a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
 | `brain_volume` | Reports the global and project brains' raw line count and injected byte count (HTML comments stripped). Advisory when the always-on global brain exceeds the 200-raw-line target from Anthropic's memory guidance; the #798 split landed at 182 raw lines, a reference point rather than a rule. Never fails for size; an unreadable brain file, or one that is not a regular file, fails | Neither a global nor a project brain file exists |
 | `global_brain_rules` | Every `rig-rules/*.md` referenced by the global `CLAUDE.md` (under `CLAUDE_CONFIG_DIR`, default `~/.claude`) is present. A missing file fails; a customized or untracked file is advisory because this table tells you to edit these files. An installed brain that references no rule files while `rig-rules/` exists is reported as a stale, pre-split core | No global Claude brain is installed, or no rule files are installed and the brain references none |
 | `global_brain_rules_path` | The rules directory named by the global brain's live text resolves to the same place `CLAUDE_CONFIG_DIR` resolves to (default `~/.claude/rig-rules`), and that directory exists. A brain still pointing at the legacy `~/.claude/rig-rules` on a relocated install fails, because the provider never reads it | No global Claude brain is installed, or the brain names no absolute rules directory (a pre-split core) |

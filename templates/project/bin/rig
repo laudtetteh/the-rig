@@ -2222,10 +2222,10 @@ def codex_adapter_context_limit():
 
     `additionalContextLimit` is the adapter's per-handler ceiling for injected
     context (#896). Codex documents the field as an approximate token threshold;
-    the Rig measures snapshots in characters against the configured number,
-    which is the conservative direction, so doctor never reports a Codex-select
-    project healthy for a snapshot the adapter would trim. The project's own
-    hooks.json is the single source of truth, not a duplicated constant.
+    the Rig compares characters to the configured number. That is conservative
+    for Latin prose (roughly 3-4 characters per token) and close to exact for
+    CJK (about one token per character), so the comparison can fail a snapshot
+    Codex would not trim while still catching the common case.
     """
     hooks_path = root / ".codex" / "hooks.json"
     default = (5000, f"{hooks_path} missing; adapter default additionalContextLimit 5000")
@@ -2312,8 +2312,15 @@ else:
             # Floor, so an advisory 9,999 or 10,000 cannot render as a
             # failure-looking "100%"; the state and detail say what matters.
             snapshot_pct = snapshot_size * 100 // cap
-            snapshot_detail = (f"{snapshot_size} characters ({snapshot_pct}% of the "
-                               f"{cap}-character injection cap for {cap_label}: {cap_source}")
+            if cap_label == "Claude Code":
+                cap_text = f"the {cap}-character injection cap for Claude Code: {cap_source}"
+            else:
+                # Codex documents additionalContextLimit as an approximate token
+                # threshold. The Rig compares characters to the configured
+                # number: conservative for Latin text, close to exact for CJK.
+                cap_text = (f"the {cap}-unit additionalContextLimit configured for Codex "
+                            f"(approximate tokens): {cap_source}")
+            snapshot_detail = f"{snapshot_size} characters ({snapshot_pct}% of {cap_text}"
             if other_caps:
                 snapshot_detail += "; " + "; ".join(other_caps)
             snapshot_detail += ")"
@@ -3474,23 +3481,17 @@ else:
 
     # A `.codex/config.toml` layer only exists for Codex when the user config
     # records trust_level = "trusted" for its directory, the project root, or
-    # the git checkout root. An untrusted layer loses its fallback list, so a
-    # project with a CLAUDE.md brain looks healthy while Codex loads nothing
-    # (#905). Measure the chain Codex would build if trusted and name the gate.
+    # the git checkout root. An untrusted layer loses its fallback list and
+    # Codex skips project instructions entirely, so a project with a CLAUDE.md
+    # brain or an AGENTS.md looks healthy while Codex loads nothing (#905).
     project_config = root / ".codex" / "config.toml"
-    chain_gated = [layer for layer in chain_settings["layers"]
-                   if not layer["trusted"]
-                   and (layer["config"].is_file() or layer["config"].is_symlink())]
+    project_layer = codex_project_layer(chain_settings, project_config)
     chain_blocked, chain_blocked_key = codex_docs_blocked(
         chain_settings["entries"], chain_start, chain_settings["repo_root"])
-    chain_trust_hint = None
-    if chain_gated:
-        chain_trust_hint = codex_trust_entry_hint(chain_settings, chain_gated[0]["key"])
-    elif chain_blocked:
-        chain_trust_hint = codex_trust_entry_hint(chain_settings, chain_blocked_key)
 
     # ── codex_project_instructions ────────────────────────────────────────────
-    # AGENTS.override.md and AGENTS.md take precedence and are never trust-gated.
+    # AGENTS.override.md and AGENTS.md take precedence over CLAUDE.md, but an
+    # explicitly untrusted project blocks them too (probed with Codex, #905).
     # CLAUDE.md is effective only when an effective project_doc_fallback_filenames
     # entry names it; a fallback from a gated project layer does not count.
     agents_file = next((name for name in (CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME)
@@ -3525,14 +3526,22 @@ else:
                           and "CLAUDE.md" in effective_fallbacks
                           and (root / "CLAUDE.md").is_file())
     fallback_source = chain_sources.get("project_doc_fallback_filenames")
-    project_layer = codex_project_layer(chain_settings, project_config)
 
     if target_metadata_invalid:
         check("codex_project_instructions", True, "requires valid install-target metadata", state=SKIPPED)
     elif "codex" not in target_agents:
         check("codex_project_instructions", True, "Codex project target not enabled", state=SKIPPED)
     elif agents_file:
-        check("codex_project_instructions", True, f"{agents_file} takes precedence")
+        agents_key = chain_blocked_key if chain_blocked else project_layer["key"]
+        agents_level = "untrusted" if chain_blocked else project_layer["level"]
+        if agents_level == "untrusted":
+            detail = (f"{agents_file} exists but Codex loads no project instructions: "
+                      f"gated by project trust (trust_level=untrusted for {agents_key} "
+                      f"in {chain_settings['user_config']})")
+            check("codex_project_instructions", False, detail,
+                  fix=codex_trust_entry_hint(chain_settings, agents_key), state=ADVISORY)
+        else:
+            check("codex_project_instructions", True, f"{agents_file} takes precedence")
     elif effective_fallback:
         if fallback_source is not None and codex_same_file(fallback_source, chain_home / "config.toml"):
             detail = ("CLAUDE.md loaded through the user-level project_doc_fallback_filenames "
@@ -3563,17 +3572,16 @@ else:
     # gated by absent trust, also measure the chain it would load if trusted,
     # so the detail explains a hidden brain instead of claiming no files exist
     # (#905).
-    project_layer_config = root / ".codex" / "config.toml"
     chain_gated = [layer for layer in chain_settings["layers"]
                    if not layer["trusted"]
-                   and codex_same_file(layer["config"], project_layer_config)]
-    chain_blocked, chain_blocked_key = codex_docs_blocked(
-        chain_settings["entries"], chain_start, chain_settings["repo_root"])
+                   and codex_same_file(layer["config"], project_config)]
     chain_trust_hint = None
     if chain_gated:
         chain_trust_hint = codex_trust_entry_hint(chain_settings, chain_gated[0]["key"])
-    simulated_values = None
+    elif chain_blocked:
+        chain_trust_hint = codex_trust_entry_hint(chain_settings, chain_blocked_key)
     chain_error = None
+    simulated_values = None
     if chain_gated:
         simulated_values = dict(chain_values)
         try:
@@ -3668,7 +3676,7 @@ else:
             trust_detail = (f"trust_level={chain_gated[0]['level'] or 'not recorded'} for "
                             f"{chain_gated[0]['key']} in {chain_settings['user_config']}")
             chain_detail += (f"; gated by project trust: Codex loads no project config from "
-                             f"{project_layer_config} ({trust_detail})")
+                             f"{project_config} ({trust_detail})")
             chain_detail += f"; if trusted: {trusted_detail}"
             if chain_state in ("pass", "skipped"):
                 chain_state = ADVISORY

@@ -699,6 +699,34 @@ assert "[projects." in item["fix"] and "trust_level = \"trusted\"" in item["fix"
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert c["ok"] and "CLAUDE.md" in c["detail"] and "trust_level=trusted" in c["detail"]'
 }
 
+@test "an explicitly untrusted Codex project gates an AGENTS.md brain" {
+  # Codex probes confirm explicit distrust blocks AGENTS.md as well as the
+  # project config, so this must not pass while the chain says nothing loads.
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  printf 'native guidance\n' > "$CASE_DIR/AGENTS.md"
+  untrust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+checks = {c["name"]: c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+instructions = checks["codex_project_instructions"]
+assert instructions["state"] == "advisory", instructions
+assert "gated by project trust" in instructions["detail"], instructions
+assert "trust_level=untrusted" in instructions["detail"], instructions
+assert "[projects." in instructions["fix"], instructions
+chain = checks["codex_instruction_chain"]
+assert chain["state"] != "pass", chain
+assert "gated by project trust" in chain["detail"], chain
+'
+  # The same project with trust recorded passes through the AGENTS.md path.
+  rm -f "$HOME/.codex/config.toml"
+  trust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; c=next(x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"] if x["name"]=="codex_project_instructions"); assert c["state"]=="pass" and c["detail"]=="AGENTS.md takes precedence", c'
+}
+
 @test "an explicitly untrusted Codex project is advisory and never pass" {
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   mkdir -p "$CASE_DIR/.codex"
@@ -1201,9 +1229,9 @@ assert d["ok"] is False'
 }
 
 @test "doctor: a Codex-select project is measured against the adapter's limit" {
-  # Codex's hooks.json declares additionalContextLimit 5000. A snapshot that
-  # Claude Code would accept must not be reported healthy while the Codex
-  # adapter would trim it (#896).
+  # Codex's hooks.json declares additionalContextLimit 5000, an approximate
+  # token threshold. A snapshot that Claude Code would accept must not be
+  # reported healthy while the Codex adapter would trim it (#896).
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   mkdir -p "$CASE_DIR/.codex"
   printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x","additionalContextLimit":5000}]}]}}' \
@@ -1211,15 +1239,41 @@ assert d["ok"] is False'
   write_snapshot_chars 6000
   run "$CASE_DIR/bin/rig" doctor --json
   DOCTOR_JSON="$output" doctor_snapshot_assert fail \
-    '6000 characters (120% of the 5000-character injection cap for Codex'
-  DOCTOR_JSON="$output" run doctor_snapshot_assert fail 'additionalContextLimit'
+    '6000 characters (120% of the 5000-unit additionalContextLimit configured for Codex'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert fail 'approximate tokens'
   [ "$status" -eq 0 ]
 
   write_snapshot_chars 4500
   run "$CASE_DIR/bin/rig" doctor --json
   DOCTOR_JSON="$output" doctor_snapshot_assert advisory \
-    '4500 characters (90% of the 5000-character injection cap for Codex'
+    '4500 characters (90% of the 5000-unit additionalContextLimit configured for Codex'
   DOCTOR_JSON="$output" run doctor_snapshot_assert advisory '4000-character warn threshold'
+  [ "$status" -eq 0 ]
+}
+
+@test "the Codex fallback limit matches the shipped adapter" {
+  # A project with no hooks.json falls back to 5000. That number must be the
+  # shipped adapter's own additionalContextLimit, not a second copy that can
+  # drift (#896).
+  ADAPTER="$BATS_TEST_DIRNAME/../templates/project/.codex/hooks.json" python3 - <<'PY'
+import json, os
+with open(os.environ["ADAPTER"], encoding="utf-8") as handle:
+    data = json.load(handle)
+limits = set()
+for groups in (data.get("hooks") or {}).values():
+    for group in groups:
+        for handler in group.get("hooks", []):
+            value = handler.get("additionalContextLimit")
+            if isinstance(value, int) and not isinstance(value, bool):
+                limits.add(value)
+assert limits == {5000}, limits
+PY
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  write_snapshot_chars 4500
+  run "$CASE_DIR/bin/rig" doctor --json
+  DOCTOR_JSON="$output" doctor_snapshot_assert advisory \
+    '5000-unit additionalContextLimit configured for Codex (approximate tokens)'
+  DOCTOR_JSON="$output" run doctor_snapshot_assert advisory 'hooks.json missing; adapter default additionalContextLimit 5000'
   [ "$status" -eq 0 ]
 }
 
