@@ -137,6 +137,92 @@ snapshot_pointer_phrase() {
   done
 }
 
+# ── Session preferences in the handoff (#917) ────────────────────────────────
+
+@test "handoff preferences: --preferences is documented as opt-in" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
+  grep -Fq '/rig-handoff [--preferences]' "$command"
+  grep -Fq '| `--preferences` | Show the session preferences and working style section in Step 5.' "$command"
+  grep -Fq 'Without it, the section and its heading are omitted entirely.' "$command"
+  grep -Fq '### Opt-in section — session preferences and working style' "$command"
+  grep -Fq 'Show this section only when the user invoked the command with `--preferences`.' "$command"
+  grep -Fq 'Without the flag, omit the section and its heading entirely: do not print `none observed`, a placeholder, or an empty heading.' "$command"
+}
+
+@test "handoff preferences: flag output keeps evidence and display-only rules" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
+  grep -Fq '**Repeated instructions**' "$command"
+  grep -Fq '**Corrections**' "$command"
+  grep -Fq '**Stated preferences and working style**' "$command"
+  grep -Fq 'never infer a preference from the agent' "$command"
+  grep -Fq '`codified (<file or rule path>)`' "$command"
+  grep -Fq '`propose codification (offer /rig-learn with target <path>)`' "$command"
+  grep -Fq '`session-scoped (not durable)`' "$command"
+  grep -Fq 'print `none observed` inside the section' "$command"
+  grep -Fq 'The section appears only with `--preferences`.' "$command"
+  grep -Fq 'it never edits `PROJECT_CONVENTIONS.md`, a skill, a rule, or any other file' "$command"
+  # The section offers /rig-learn but never instructs a direct write.
+  run grep -nE 'append to `\$RIG_DIR/memory/PROJECT_CONVENTIONS.md`|write the preference to' "$command"
+  [ "$status" -ne 0 ]
+}
+
+@test "handoff preferences: seeds classify codified, uncodified, and session-scoped" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
+  run grep -F 'Repeated instruction (2×): "run the focused test file, not the full suite" — codified (`$RIG_DIR/rules/verification.md`)' "$command"
+  [ "$status" -eq 0 ]
+  run grep -F 'Correction: "fail closed instead of adding a fallback" — propose codification (offer /rig-learn with target `$RIG_DIR/rules/coding-standards.md`)' "$command"
+  [ "$status" -eq 0 ]
+  run grep -F '"Use the hotfix branch for this release" — session-scoped (not durable)' "$command"
+  [ "$status" -eq 0 ]
+  # A one-off must never be labelled a preference in the seed.
+  run grep -F '"Use the hotfix branch for this release" — codified' "$command"
+  [ "$status" -ne 0 ]
+}
+
+@test "handoff preferences: the five close-out steps keep their order" {
+  python3 - "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md" <<'PY'
+import pathlib
+import re
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+steps = [int(n) for n in re.findall(r"(?m)^## Step (\d+) —", text)]
+if steps != [1, 2, 3, 4, 5]:
+    raise SystemExit(f"expected handoff steps [1, 2, 3, 4, 5], got {steps}")
+PY
+}
+
+@test "handoff preferences: Codex and OpenCode copies carry the opt-in flag semantics" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
+  local gen_codex="$TEST_ROOT/gen-codex"
+  local gen_oc_cmd="$TEST_ROOT/gen-oc-command"
+  local gen_oc_skill="$TEST_ROOT/gen-oc-skill"
+  python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$gen_codex" --base-branch main \
+    --skills-source "$REPO_ROOT/templates/project/.claude/skills" "$command"
+  python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$gen_oc_cmd" --base-branch main "$command"
+  python3 "$REPO_ROOT/installer/generate-opencode-skills.py" \
+    --output "$gen_oc_skill" --base-branch main "$command"
+
+  local rendered
+  for rendered in \
+    "$gen_codex/rig-handoff/references/command.md" \
+    "$gen_oc_cmd/rig-handoff.md" \
+    "$gen_oc_skill/rig-handoff/SKILL.md"; do
+    [ -f "$rendered" ]
+    grep -Fq 'Without the flag, omit the section and its heading entirely' "$rendered"
+    grep -Fq 'Session preferences and working style' "$rendered"
+    grep -Fq 'none observed' "$rendered"
+    grep -Fq '`session-scoped (not durable)`' "$rendered"
+    grep -Fq 'propose codification' "$rendered"
+  done
+  grep -Fq '$rig-handoff [--preferences]' "$gen_codex/rig-handoff/references/command.md"
+  grep -Fq '/rig-handoff [--preferences]' "$gen_oc_cmd/rig-handoff.md"
+  grep -Fq '/rig-handoff [--preferences]' "$gen_oc_skill/rig-handoff/SKILL.md"
+  grep -Fq '$rig-learn' "$gen_codex/rig-handoff/references/command.md"
+}
+
 @test "handoff guidance: no shipped template tells agents to write a dated handoff file" {
   run grep -rEn -i \
     'next-session-prompt-[0-9]|handoff-prompt-[0-9]|(handoff|next-session)[^`]*\$\(date|(handoff|next-session)[^`]*YYYY-MM-DD' \
