@@ -2480,10 +2480,22 @@ warn_orphaned_global_layers
 # would exit before the global layer ever ran. Resolve the same guard base the
 # installer writes global transactions under ($HOME by default) and recover
 # before selection or preflight can gate it.
+#
+# Two bases are legitimate for global transactions: the guard base ($HOME) for
+# state/migration writes, and the Claude config root for the ordinary global
+# copy path (which passes $CLAUDE_DIR to _upgrade_write). Recover both, with
+# the guard base first, so neither historical layout is left interrupted.
 if [[ "$DO_GLOBAL" == true && "$COLLISION_STRATEGY" == upgrade && "$AGENT_DRY_RUN" != true ]] &&
    { [[ "$RECOVER_ONLY" == true ]] || [[ "$GLOBAL_AGENT" != none ]]; }; then
   _global_recovery_base="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
+  _global_recovered=false
   recover_upgrade_transaction "$_global_recovery_base" || exit 2
+  [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && _global_recovered=true
+  if [[ "$CLAUDE_CONFIG_ROOT" != "$_global_recovery_base" ]]; then
+    recover_upgrade_transaction "$CLAUDE_CONFIG_ROOT" || exit 2
+    [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && _global_recovered=true
+  fi
+  UPGRADE_RECOVERY_PERFORMED="$_global_recovered"
   if [[ "$RECOVER_ONLY" == true ]]; then
     DO_GLOBAL=false
     if [[ "$DO_PROJECT" != true ]]; then
