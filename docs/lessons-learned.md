@@ -387,3 +387,14 @@ Resolving eight concurrent branches against shared files — the changelog, the 
 An early probe asked the session lookup about a root session, saw no parent field, and that became "the plugin API exposes no parentage — a permanent runtime limit" in the matrix, the runbook, and two reports. A later probe asked the same question of a fork and of an API-created child: both expose parentage, as do the session list rows and the creation and fork payloads.
 
 **Fix:** derived sessions now bind with a parent link, and the stale claims were removed. Lesson: probe a negative per variant, not once on the most convenient instance. "The runtime does not expose X" needs the same sample discipline as a positive claim.
+
+---
+
+## 28. Three guards passed against the code they were written to reject
+
+**Date**: 2026-12-03
+**Area**: tests, verification discipline
+
+Three separate tests written the same afternoon could not fail. One wrapped a generator check in `run python3 - <<'PY'` and never asserted `$status`, so it passed with the old prose restored. One asserted a watchdog returned promptly using `true` as the command, which finished before the bug could appear. One tested the #826 disclaimer by deleting it but not by adding a yield claim, so the guard caught removal only.
+
+**Fix:** each test was seeded against the unfixed tree and made to fail before it was trusted, and the missing status assertion was added. Lesson: the seed is part of the test. "It passes" means nothing until the same test has been observed failing; a test written after the fix is the easiest place to accidentally encode the fix's own assumptions.
