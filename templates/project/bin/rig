@@ -159,7 +159,7 @@ version() {
 }
 command_help() {
   case "$1" in
-    doctor) printf 'Usage: rig doctor [--json]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only. The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
+    doctor) printf 'Usage: rig doctor [--json | --health]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only. --json prints the machine-readable report; --health prints\nonly failing and advisory checks with their fix hints (the /rig-status --health\nview). The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
     connector) printf 'Usage: rig connector preflight --skill ID [--evidence FILE|-] [--refresh] [--json]\n';;
     worktree) printf 'Usage: rig worktree bootstrap\n';;
     upgrade) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
@@ -1751,8 +1751,20 @@ doctor() {
   if [[ "${1:-}" == fix ]]; then shift; doctor_fix "$@"; return; fi
   local arg
   for arg in "$@"; do
-    [[ "$arg" == --json ]] || { usage_error "unknown doctor option: $arg" "$@"; return; }
+    case "$arg" in
+      --json|--health) ;;
+      *) usage_error "unknown doctor option: $arg" "$@"; return ;;
+    esac
   done
+  local has_json=0 has_health=0
+  for arg in "$@"; do
+    [[ "$arg" == --json ]] && has_json=1
+    [[ "$arg" == --health ]] && has_health=1
+  done
+  if [[ "$has_json" -eq 1 && "$has_health" -eq 1 ]]; then
+    usage_error "doctor options --json and --health are mutually exclusive" "$@"
+    return
+  fi
   local _doctor_root _doctor_common _doctor_primary _doctor_paths
   _doctor_root="$(rig_root)"
   _doctor_common="$(rig_common_dir "$_doctor_root" || true)"
@@ -2883,7 +2895,9 @@ else:
 # project_doc_max_bytes. Measured against codex-cli 0.172.0 with
 # `codex debug prompt-input` (#800):
 #   * the limit covers only the project chain; the global $CODEX_HOME/AGENTS.md
-#     is always included in full and never consumes the budget;
+#     is always included in full and never consumes the budget (re-pinned live
+#     against codex-cli 0.172.0 by tests/test_rig_doctor.bats, "the global
+#     Codex AGENTS.md is injected outside project_doc_max_bytes");
 #   * only file bytes count, the "\n\n" join between files is free; a file that
 #     starts before the limit is cut at the remaining bytes and every later
 #     file is dropped silently, with no marker in the prompt;
@@ -4064,6 +4078,88 @@ def read_global(path):
         return ""
 
 global_core = claude_home / "CLAUDE.md"
+
+# Brain volume (#882): the brains' own size is the cost the #798/#799 split
+# exists to reduce, and nothing reported it. Raw lines are what a human opens;
+# injected bytes are what the provider loads after HTML comments are stripped.
+# The 200-raw-line target is Anthropic's CLAUDE.md memory guidance; the split
+# landed at 182, which is a reference point, not a rule. Advisory only: a large
+# legacy brain must never fail an install.
+BRAIN_RAW_LINE_TARGET = 200
+BRAIN_SPLIT_REFERENCE_RAW_LINES = 182
+
+def brain_metrics(path):
+    """Dict of raw_lines and injected_bytes for one brain, or (None, error)."""
+    text, error = read_with_error(path)
+    if error is not None:
+        return None, error
+    injected = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    return {"raw_lines": len(text.splitlines()),
+            "injected_bytes": len(injected.encode("utf-8"))}, None
+
+def brain_display(path):
+    try:
+        return "~/" + str(path.relative_to(home))
+    except ValueError:
+        pass
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+def brain_count(value, singular):
+    return f"{value} {singular}" if value == 1 else f"{value} {singular}s"
+
+def brain_regular_file(path):
+    """lstat-based type check; global brains live outside the content anchor."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+brain_paths = [("global", global_core)] if (global_core.exists() or global_core.is_symlink()) else []
+project_brain = root / "CLAUDE.md"
+if project_brain.exists() or project_brain.is_symlink():
+    brain_paths.append(("project", project_brain))
+if not brain_paths:
+    check("brain_volume", True, "skipped: no global or project brain file found", state=SKIPPED)
+else:
+    brain_measurements, brain_unreadable = [], []
+    for brain_label, brain_path in brain_paths:
+        if not brain_regular_file(brain_path):
+            # Same convention as context_snapshot_size: a symlink or other
+            # non-regular input is refused by name, never surfaced as ELOOP.
+            brain_unreadable.append(
+                f"refused: {brain_display(brain_path)} is not a regular file")
+            continue
+        brain_values, brain_error = brain_metrics(brain_path)
+        if brain_error is not None:
+            brain_unreadable.append(
+                f"could not read {brain_display(brain_path)}: {brain_error}")
+        else:
+            brain_measurements.append((brain_label, brain_path, brain_values))
+    if brain_unreadable:
+        check("brain_volume", False,
+              "; ".join(brain_unreadable),
+              fix="replace each listed path with a regular file (or restore it from the "
+                  "installer template), then rerun doctor")
+    else:
+        brain_detail = "; ".join(
+            f"{brain_label} {brain_display(brain_path)} {brain_count(brain_values['raw_lines'], 'raw line')} / "
+            f"{brain_count(brain_values['injected_bytes'], 'injected byte')} (HTML comments stripped)"
+            for brain_label, brain_path, brain_values in brain_measurements)
+        brain_detail += (f"; ceiling {BRAIN_RAW_LINE_TARGET} raw lines for the always-on global brain "
+                         f"(Anthropic memory guidance; the #798 split landed at "
+                         f"{BRAIN_SPLIT_REFERENCE_RAW_LINES}, a reference point, not a rule)")
+        global_brain = next((values for label, _, values in brain_measurements if label == "global"), None)
+        if global_brain is not None and global_brain["raw_lines"] > BRAIN_RAW_LINE_TARGET:
+            check("brain_volume", True, brain_detail, state=ADVISORY,
+                  fix=f"move on-demand sections from {brain_display(global_core)} into "
+                      f"{claude_home / 'rig-rules'}/*.md (the #798 pattern) and keep the core "
+                      f"under {BRAIN_RAW_LINE_TARGET} raw lines")
+        else:
+            check("brain_volume", True, brain_detail)
+
 global_rules_dir = claude_home / "rig-rules"
 global_hashes = global_manifest_hashes(claude_home / ".rig-global-manifest")
 referenced_rules = sorted(set(re.findall(r"rig-rules/([A-Za-z0-9_.-]+\.md)", read_global(global_core))))
@@ -4338,6 +4434,24 @@ result = {"ok": summary["fail"] == 0, "command": "doctor", "root": str(root), "r
           "summary": summary, "checks": checks}
 if "--json" in sys.argv[1:]:
     print(json.dumps(result, separators=(",", ":")))
+elif "--health" in sys.argv[1:]:
+    # The /rig-status --health view. Derived from the same checks list as
+    # --json, so the two cannot disagree about what is failing or advisory.
+    failing = [item for item in checks if item["state"] == "fail"]
+    advisories = [item for item in checks if item["state"] == ADVISORY]
+    verdict = "healthy" if not failing else f"{len(failing)} failing"
+    if advisories:
+        verdict += f", {len(advisories)} advisory"
+    print("Rig health: " + verdict)
+    for label, items in (("FAIL", failing), (ADVISORY.upper(), advisories)):
+        for item in items:
+            print(f"{label}  {item['name']}: {item['detail']}")
+            if "fix" in item:
+                print(f"      fix: {item['fix']}")
+    if not failing and not advisories:
+        print("No failing or advisory checks.")
+    print(f"Checks: {summary['pass']} pass, {summary['fail']} fail, "
+          f"{summary[SKIPPED]} skipped, {summary[ADVISORY]} advisory")
 else:
     labels = {"pass": "PASS", "fail": "FAIL", SKIPPED: "SKIP", ADVISORY: "ADVISORY"}
     print(f"Context: {context_detail}")

@@ -214,6 +214,21 @@ grep -c "^## " "$RIG_DIR/memory/PROGRESS.md"
 # Then run /rig-wrap; it archives entries beyond 20 automatically
 ```
 
+### The brain is larger than the 200-line target
+`bin/rig doctor` reports `brain_volume`: raw lines and injected bytes for the
+global and project brains. The global brain is advisory above 200 raw lines
+(Anthropic's `CLAUDE.md` memory guidance; the #798 split landed at 182, a
+reference point rather than a rule). Fix: move on-demand sections into
+`$CLAUDE_CONFIG_DIR/rig-rules/*.md` using the #798 pattern, and keep the
+always-on core small. Doctor never fails an install for brain size.
+
+Claude Code can also show what it actually loaded: `/context all` (verified in
+Claude Code 2.1.333; no published minimum) lists the memory files, and
+`/doctor prompt-audit` (Claude Code 2.1.283+) audits `CLAUDE.md`, `AGENTS.md`,
+rules, skills, and commands. Both are version-gated, Claude-only surfaces. The
+Rig installs no hook for them, and they do not replace `bin/rig doctor` — doctor
+still checks install state, manifests, provider config, parity, and truncation.
+
 ---
 
 ## 5. /rig-wrap suggests the wrong session name

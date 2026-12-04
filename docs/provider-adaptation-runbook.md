@@ -549,7 +549,34 @@ the OpenCode adaptation. Ask them in this order.
 
 ---
 
-## 13. File map
+## 13. Provider-native context inspection (Claude Code only)
+
+Before building a Rig check for "what is in my context", check whether the
+provider already answers it. Claude Code exposes three surfaces; all are
+version-gated, Claude-only, and none is a substitute for a Rig doctor check:
+
+| Surface | What it answers | Version gate | Rig adoption |
+|---|---|---|---|
+| `/context all` | Lists the memory files the session loaded | No published minimum; verified in 2.1.333 (measured 2026-12-03), so do not advertise it below that version | Referenced only; never parsed as a dependency |
+| `/doctor prompt-audit` | Audits `CLAUDE.md`, `AGENTS.md`, rules, skills, and commands for prompt health | Claude Code 2.1.283+; runs through the bundled `/claude-api` skill and is unavailable when bundled skills are disabled | Referenced behind the version check; the Rig never invokes it |
+| `InstructionsLoaded` hook event | Reports `CLAUDE.md` and `.claude/rules/*.md` loads with `load_reason` and `file_path`; no decision control, and it does not fire for an `AGENTS.md` read directly | No published minimum; treat it as unverified | Documented as a future hook surface only |
+
+Rules for adapter work:
+
+- **Do not install a hook for these by default.** The Rig already pays a hook
+  cost on every tool call, and `InstructionsLoaded` enforces nothing. A context
+  audit hook is a cost with no measured benefit.
+- **Do not replace a Rig doctor check with a provider built-in.** They answer
+  different questions: Rig doctor checks install state, manifests, provider
+  config, parity, and truncation; the provider audits prompt quality and the
+  memory files the current session loaded. Removing a doctor check because
+  Claude Code has a command also breaks every non-Claude or older target.
+- **Gate the hint, not the install.** A version check around one sentence is
+  enough: no new dependency, and no failure when the command is absent.
+
+---
+
+## 14. File map
 
 | Path | What it is |
 |---|---|
