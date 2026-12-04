@@ -340,6 +340,9 @@ post-merge housekeeping, and Rig gaps triage. Examples:
 ### NEW_TASK_WORKFLOW
 ```
 Step 0: Configured tracker reference first (GitHub by default; skip for `none`) — /rig-task enforces this at intake
+        Then multi-issue intake (0a) and ticket revalidation against the current tree (0b):
+        reproduce a defect or confirm a docs/feature ask is still unbuilt, check what merged
+        since the ticket was written, and record confirmed / narrowed / already fixed / stale
 Step 1: Confirm working directory (main repo root, never a worktree path)
 Step 2: Orient (read SNAPSHOT → PROGRESS if needed → ERRORS → task file)
 Step 3: Confirm understanding — restate goal, files, risks. Wait for approval.

@@ -101,15 +101,21 @@ For each task in the confirmed queue:
 
    A task card is written against the tree of its day. Before executing, run
    Step 0b of `$RIG_DIR/processes/NEW_TASK_WORKFLOW.md`: confirm every cited
-   `file:line` still says what the card claims, the defect still reproduces, no
-   merge since the card was written changed the behaviour it depends on, and the
-   acceptance criteria still describe the right outcome. Record the result as
-   `## Revalidation (<date>, <sha>)` in the task file.
+   `file:line` still says what the card claims, that what it asks for is still
+   missing (reproduce it for a defect; for a docs or feature card, confirm the
+   cited section and that the change is not already there), that no merge since
+   the card was written changed the behaviour it depends on, and that the
+   acceptance criteria still describe the right outcome.
 
-   If it no longer reproduces, stop and report it as already fixed rather than
-   writing a diff for a defect that is gone. If it narrowed, update the card and
-   ticket before executing. If the stated cause is wrong, say so and re-diagnose
-   first.
+   Record the result as `## Revalidation (<ISO date>, <base commit SHA>)` in the
+   task file, then act on it:
+   - **Confirmed** — execute.
+   - **Narrowed** — draft the reduced ticket, show it, apply after approval, and
+     execute the narrower scope.
+   - **Already fixed** — do not write a diff. Record that in the card and propose
+     the ticket close for approval.
+   - **Stale / wrong diagnosis** — draft the corrected problem and acceptance,
+     show it, apply after approval, and re-diagnose before executing.
 
    **If `## Operating mode` is absent:** do not silently default. Surface the
    three-setting wizard inline before doing anything else:

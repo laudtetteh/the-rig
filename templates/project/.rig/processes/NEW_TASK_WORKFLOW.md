@@ -49,31 +49,6 @@ Apply these rules:
 This check applies whether the task was opened via the `rig-task` command, picked from the backlog,
 or resumed from `$RIG_DIR/tasks/active/`.
 
-### Step 0b — Revalidate the ticket against this tree
-
-**Required before planning or writing code.** A ticket is a snapshot of the tree on the day it was written. Every merge changes the surface it describes, so a ticket that was precise last week can be stale, already fixed, or narrowed by someone else's change.
-
-Read the ticket body again and check it against the working tree, not against memory:
-
-1. **Every `file:line` it cites still exists and still says what the ticket claims.** Where a line moved, find the construct, not the number.
-2. **The defect still exists.** Run the smallest command that demonstrates it. If it does not reproduce, the ticket is already fixed — do not implement it.
-3. **No merge since the ticket was written changed the behaviour it depends on.** Check `git log --oneline --since=<ticket date> -- <the cited files>` and read anything relevant.
-4. **The acceptance criteria still describe the right behaviour.** A criterion written against a removed surface is worse than no criterion: it invites code that satisfies the letter and breaks the intent.
-5. **The stated cause is the actual cause.** If the ticket names a cause, verify it rather than fixing the named line. A wrong diagnosis produces a fix that does not hold.
-
-Record the outcome, then act on it:
-
-| Outcome | Action |
-|---|---|
-| **Confirmed** | Proceed. Note the tree SHA and date in the task card. |
-| **Narrowed** | Update the ticket body to what remains, then proceed with the narrower scope. |
-| **Already fixed** | Do not code. Comment with the evidence and close, or ask the owner if the ticket carried extra scope. |
-| **Stale / wrong diagnosis** | Rewrite the ticket's problem and acceptance from the evidence before implementing. Never implement a diagnosis you could not reproduce. |
-
-Write the result into the task card as `## Revalidation (<date>, <sha>)` with one line per finding, and repeat the conclusion in the PR body. This is not ceremony: it is the difference between a fix and a plausible-looking diff.
-
-If revalidation invalidates the ticket's premise, say so before starting — the cheapest outcome of this step is a ticket that should not be worked on at all.
-
 The ticket reference belongs in:
 - The task file's tracker field, for GitHub projects `**GitHub issue**: [ref]`
 - Every commit message on this branch (format per tracker):
@@ -92,6 +67,36 @@ will touch nearby files.
 
 Use `$RIG_DIR/processes/SPRINT_WORKFLOW.md` for the batch ledger format and keep the
 ledger current as commits and PRs land.
+
+### 0b — Revalidate the ticket against this tree
+
+**Required before planning or writing code.** A ticket is a snapshot of the tree on the day it was written. Every merge changes the surface it describes, so a ticket that was precise last week can be stale, already fixed, or narrowed by someone else's change.
+
+Read the ticket body again and check it against the working tree, not against memory:
+
+1. **Every `file:line` it cites still exists and still says what the ticket claims.** Where a line moved, find the construct, not the number.
+2. **The thing the ticket asks for is still missing.** The check depends on the ticket's kind:
+   - **Defect ticket:** reproduce it with the smallest command that shows the wrong behaviour.
+   - **Docs, wording, or feature ticket:** there is no reproducer. Confirm the cited section still exists and still says what the ticket quotes, and that the behaviour or content it asks for is not already there.
+3. **No merge since the ticket was written changed the behaviour it depends on.** Check `git log --oneline --since=<the ticket's ISO date> -- <the files it cites>`. When it cites no files, use the paths its acceptance criteria name.
+4. **The acceptance criteria still describe the right behaviour.** A criterion written against a removed surface is worse than no criterion: it invites code that satisfies the letter and breaks the intent.
+5. **The stated cause is the actual cause.** If the ticket names a cause, verify it rather than fixing the named line. A wrong diagnosis produces a fix that does not hold.
+
+Record the outcome in the task card as `## Revalidation (<ISO date>, <base commit SHA>)` — the commit you checked against, not your branch, which does not exist yet at intake. Then act on it:
+
+| Outcome | Action |
+|---|---|
+| **Confirmed** | Proceed. |
+| **Narrowed** | Draft the reduced ticket body, show it, and apply it after approval. Proceed with the narrower scope. |
+| **Already fixed** | Do not code. Comment with the evidence and propose the close for approval; close only when the owner or the task's approval gate says so. |
+| **Stale / wrong diagnosis** | Draft the corrected problem and acceptance from the evidence, show it, and apply it after approval. Never implement a diagnosis you could not reproduce. |
+
+Tracker writes follow the same approval rule as issue creation: a draft shown and approved for that specific write. When tracking is user-owned and approval is not available, record the revalidation evidence in the task card and proceed on the narrower scope — do not edit the issue.
+
+Repeat the conclusion in the PR body, except for the already-fixed outcome, which has no PR. This is not ceremony: it is the difference between a fix and a plausible-looking diff.
+
+If revalidation invalidates the ticket's premise, say so before starting — the cheapest outcome of this step is a ticket that should not be worked on at all.
+
 
 ---
 
