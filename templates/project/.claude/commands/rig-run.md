@@ -96,8 +96,20 @@ Do not block execution on this — it's a soft reminder only.
 
 For each task in the confirmed queue:
 
-1. **Load the task file.** Read `## Goal`, `## Approach`, `## Acceptance criteria`,
+1. **Load the task file and revalidate the ticket.** Read `## Goal`, `## Approach`, `## Acceptance criteria`,
    and `## Operating mode`.
+
+   A task card is written against the tree of its day. Before executing, run
+   Step 0b of `$RIG_DIR/processes/NEW_TASK_WORKFLOW.md`: confirm every cited
+   `file:line` still says what the card claims, the defect still reproduces, no
+   merge since the card was written changed the behaviour it depends on, and the
+   acceptance criteria still describe the right outcome. Record the result as
+   `## Revalidation (<date>, <sha>)` in the task file.
+
+   If it no longer reproduces, stop and report it as already fixed rather than
+   writing a diff for a defect that is gone. If it narrowed, update the card and
+   ticket before executing. If the stated cause is wrong, say so and re-diagnose
+   first.
 
    **If `## Operating mode` is absent:** do not silently default. Surface the
    three-setting wizard inline before doing anything else:
