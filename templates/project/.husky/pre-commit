@@ -19,6 +19,38 @@
 # is already locked by the in-progress commit. Use `git update-index --add`
 # to stage individual files if a hook needs to modify the index.
 
+# ── gitleaks resolver ────────────────────────────────────────────────────────
+#
+# This is the single source of truth for locating gitleaks. The installer's
+# preflight (installer/render-preflight.py) executes this hook with
+# RIG_GITLEAKS_RESOLVE_ONLY=1 and reports the same answer, so a preflight
+# "missing" can never disagree with what this hook would use at commit time.
+#
+# Order: PATH first, then the documented Homebrew install locations.
+# RIG_GITLEAKS_PATH_ONLY=1 restricts the lookup to PATH (tests/containers).
+# RIG_GITLEAKS_FALLBACK_DIRS overrides the fallback directory list.
+
+rig_gitleaks_path() {
+  if command -v gitleaks >/dev/null 2>&1; then
+    command -v gitleaks
+    return 0
+  fi
+  if [ "${RIG_GITLEAKS_PATH_ONLY:-0}" != "1" ]; then
+    for _rig_gitleaks_dir in ${RIG_GITLEAKS_FALLBACK_DIRS:-/usr/local/bin /opt/homebrew/bin}; do
+      if [ -x "$_rig_gitleaks_dir/gitleaks" ]; then
+        printf '%s\n' "$_rig_gitleaks_dir/gitleaks"
+        return 0
+      fi
+    done
+  fi
+  return 0
+}
+
+if [ "${RIG_GITLEAKS_RESOLVE_ONLY:-0}" = "1" ]; then
+  rig_gitleaks_path
+  exit 0
+fi
+
 # ── 1. Secret scanning ────────────────────────────────────────────────────────
 #
 # CLAUDE.md `secret-scanner:` selects the scanner. `none` turns scanning off.
@@ -50,15 +82,7 @@ if [ -n "$HOOK_ROOT" ] && [ -f "$HOOK_ROOT/CLAUDE.md" ]; then
   fi
 fi
 
-GITLEAKS_BIN=""
-
-if command -v gitleaks >/dev/null 2>&1; then
-  GITLEAKS_BIN="gitleaks"
-elif [ "${RIG_GITLEAKS_PATH_ONLY:-0}" != "1" ] && [ -x "/usr/local/bin/gitleaks" ]; then
-  GITLEAKS_BIN="/usr/local/bin/gitleaks"
-elif [ "${RIG_GITLEAKS_PATH_ONLY:-0}" != "1" ] && [ -x "/opt/homebrew/bin/gitleaks" ]; then
-  GITLEAKS_BIN="/opt/homebrew/bin/gitleaks"
-fi
+GITLEAKS_BIN="$(rig_gitleaks_path)"
 
 if [ "$SECRET_SCANNER" = none ]; then
   echo "Secret scanning disabled (CLAUDE.md secret-scanner: none)."

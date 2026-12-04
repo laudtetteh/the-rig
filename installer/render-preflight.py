@@ -11,6 +11,28 @@ p.add_argument("--project-destination", required=True); p.add_argument("--state-
 a = p.parse_args()
 forced_missing = set(os.environ.get("_RIG_TEST_MISSING_COMMANDS", "").split(","))
 def available(name): return name not in forced_missing and bool(shutil.which(name))
+
+# The commit hook owns the gitleaks resolver (PATH first, then the documented
+# fallback install locations). Preflight executes the hook in resolve-only mode
+# so both people asking "is gitleaks available?" always get the same answer
+# (issue #909).
+_HOOK_TEMPLATE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "templates", "project", ".husky", "pre-commit"))
+def resolve_gitleaks():
+    if "gitleaks" in forced_missing:
+        return None
+    if os.path.isfile(_HOOK_TEMPLATE):
+        env = dict(os.environ, RIG_GITLEAKS_RESOLVE_ONLY="1")
+        try:
+            found = subprocess.run(["/bin/sh", _HOOK_TEMPLATE], env=env, text=True, capture_output=True, timeout=5)
+            if found.returncode == 0:
+                paths = found.stdout.strip().splitlines()
+                return paths[0] if paths else None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Degraded fallback: if the hook template cannot be executed, never claim a
+    # fallback path preflight cannot verify.
+    return shutil.which("gitleaks")
+
 def opencode_version():
     if not available("opencode"):
         return None
@@ -57,7 +79,8 @@ if a.project_enabled and agents(a.project_agent):
     if project_destination_detail: project_destination_dep["detail"] = project_destination_detail
     deps.append(project_destination_dep)
     deps.append({"id":"git","classification":"project","scope":"project","agents":agents(a.project_agent),"status":"ok" if available("git") else "missing","required_for":["project-rig-core"],"remediation":"Install git"})
-    deps.append({"id":"gitleaks","classification":"optional","scope":"project","agents":[],"status":"ok" if shutil.which("gitleaks") else "missing","required_for":["secret-scanning"],"remediation":"Install gitleaks to enable commit secret scanning"})
+    gitleaks_path = resolve_gitleaks()
+    deps.append({"id":"gitleaks","classification":"optional","scope":"project","agents":[],"status":"ok" if gitleaks_path else "missing","detail":gitleaks_path or "not found on PATH or in fallback locations","required_for":["secret-scanning"],"remediation":"Install gitleaks to enable commit secret scanning"})
     deps.append({"id":"sha256","classification":"optional","scope":"project","agents":[],"status":"ok" if (shutil.which("sha256sum") or shutil.which("shasum")) else "missing","required_for":["customization-detection"],"remediation":"Install sha256sum or shasum for upgrade customization detection"})
     if a.project_husky:
         deps.append({"id":"npx","classification":"project","scope":"project","agents":agents(a.project_agent),"status":"ok" if available("npx") else "missing","required_for":["husky-initialization"],"remediation":"Install Node.js/npm to provide npx, or decline Husky initialization"})
