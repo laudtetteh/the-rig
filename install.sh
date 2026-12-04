@@ -217,6 +217,7 @@ git_exclude_contains() {
 #              .opencode/plugins/rig-lifecycle.ts and .opencode/rig-lifecycle/
 #              (the version-pinned prompt/context + compaction observer),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
+#              .rig/.gitignore (the repo-tracking ignore manifest for runtime state),
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only), and the
 #              global-layer rig-rules/*.md on-demand rule files (#798)
@@ -240,6 +241,7 @@ is_rig_owned() {
     .codex/hooks.json|\
     .codex/hooks/*|\
     .rig/processes/*|\
+    .rig/.gitignore|\
     .rig/rules/protected-paths.txt|\
     .husky/*|\
     .git/hooks/*|\
