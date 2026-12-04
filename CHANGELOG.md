@@ -14,6 +14,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `bin/rig doctor` reports `brain_volume`: raw lines and injected bytes (HTML comments stripped) for the global and project brains. The always-on global brain is advisory above the 200-raw-line Anthropic target; the #798 split's 182 raw lines is stated as a reference point, not a rule, and the check never fails an install for size. `bin/rig doctor --health` renders the same failing and advisory checks with their fix hints, and `/rig-status --health` now prints that renderer instead of maintaining a hand-written checklist, so the two cannot disagree (#882).
 - The Codex global-instruction accounting claim is now pinned by a live probe against codex-cli 0.172.0 in `tests/test_rig_doctor.bats`: a 50 KB `$CODEX_HOME/AGENTS.md` is injected in full while a 20-byte `project_doc_max_bytes` project file still gets its whole budget. The test skips on any other Codex version instead of leaving the statement unproven (#882).
 
+### Changed
+
+- The provider adaptation runbook and troubleshooting guide document Claude Code's provider-native context surfaces with their version gates: `/context all` (no published minimum; present in 2.1.333 measured 2026-12-03), `/doctor prompt-audit` (2.1.283+, bundled `/claude-api` skill required), and the `InstructionsLoaded` hook event (no published minimum; treat as unverified, and it does not fire for a directly read `AGENTS.md`). The Rig installs no hook for any of them and does not replace a doctor check with a provider built-in: the built-ins audit prompt quality, while doctor checks install state, manifests, provider config, parity, and truncation (#883).
+
 ## [1.33.0] — 2026-12-03
 
 ### Added
