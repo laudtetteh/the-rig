@@ -1,6 +1,6 @@
 # Agent install guide
 
-> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the pinned V2.4.2 runtime. OpenCode does not receive a lifecycle or protected-path adapter.
+> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the pinned V2.4.2 runtime. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no Rig global layer, wrap obligation, or subagent control policy.
 
 How to install The Rig non-interactively — exact flag combinations for every scenario.
 
@@ -13,7 +13,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 
 | Flag | Values | What it does |
 |---|---|---|
-| `--global-only` | — | Install only the global layer (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) |
+| `--global-only` | — | Install only the global layer: the Claude Code instruction layer by default, plus any Codex personal skills selected with `--global-agent` (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) |
 | `--project-only` | — | Install only the project layer (target repo) |
 | `--global-agent` | `claude` \| `codex` \| `both` \| `none` | Select global integrations independently |
 | `--project-agent` | `claude` \| `codex` \| `opencode` \| `both` \| `all` \| comma-separated providers \| `none` | Select project integrations independently; `both` stays Claude+Codex, `all` selects all three |
@@ -160,7 +160,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 Use `--project-agent claude,opencode` or `codex,opencode` for mixed projects;
 `both` remains Claude+Codex. Run `bin/rig doctor --json` from the installed
 project after installation. OpenCode commands and skills are project files;
-there is no OpenCode global install; the project tier installs a native session-binding adapter that records runtime-reported fork/child parentage, while wrap obligations and lifecycle support remain gated.
+there is no Rig-managed OpenCode global install; the project tier installs a native session-binding adapter that records runtime-reported fork/child parentage, while wrap obligations and lifecycle support remain gated.
 
 ---
 
@@ -176,12 +176,14 @@ $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
 `~/.claude/CLAUDE.md`), the on-demand rules under `CLAUDE_CONFIG_DIR/rig-rules/`,
 `CLAUDE_CONFIG_DIR/skills/`, and the global bootstrap command at
-`CLAUDE_CONFIG_DIR/commands/rig-upgrade.md`. Codex personal skills are generated
+`CLAUDE_CONFIG_DIR/commands/rig-upgrade.md`. That instruction file and its
+`rig-rules/` are Claude Code only. Codex personal skills are generated
 under `$CODEX_HOME/skills/` when `CODEX_HOME` is set, and under `~/.agents/skills/`
-otherwise, including the matching `$rig-upgrade` bootstrap skill;
-selecting both agents installs both delivery surfaces while project workflows
-remain shared across all projects on the machine. Run this once per machine,
-not per project.
+otherwise, including the matching `$rig-upgrade` bootstrap skill; Codex's global
+tier is skills-only and gets no instruction file or `rig-rules/`. OpenCode has no
+Rig global layer (its runtime still loads its own global config root). Selecting
+both agents installs both delivery surfaces while project workflows remain shared
+across all projects on the machine. Run this once per machine, not per project.
 
 #### Provider configuration roots
 
@@ -405,7 +407,7 @@ rather than silently trusting a future or bogus revision claim.
 
 ## Agent-guided install selection
 
-The downstream `/rig-install` and `$rig-install` command adapters were retired.
+The downstream `/rig-install`, `$rig-install`, and OpenCode `rig-install` command adapters were retired.
 Use this document directly when an agent needs guided install selection: collect
 the target project path, tracking mode, agent target, and strategy, then emit the
 exact `install.sh` command for review before running it.
@@ -436,8 +438,8 @@ cd /path/to/project && bin/rig doctor --json
 ```
 
 Skip the Git hook checks when the install used `--skip-git-hooks` or declined
-Git hooks. Claude `/rig-status --health` or Codex `$rig-status --health` gives the same check as a
-readable report.
+Git hooks. `/rig-status --health` in Claude Code or OpenCode, or
+`$rig-status --health` in Codex, gives the same check as a readable report.
 
 For stealth/external installs, also confirm:
 ```bash

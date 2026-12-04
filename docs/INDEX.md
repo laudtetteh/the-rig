@@ -1,5 +1,13 @@
 # Docs index
 
+This index lists **repository docs** only: tracked, shipped documentation such as
+`README.md`, `docs/**`, and `docs/features/**`. Maintainer audits and plans under
+`$RIG_DIR/docs/**` are **Rig docs** and never ship; session-continuity files under
+`$RIG_DIR/memory/**` are **Rig memory**, not documentation; comments and help text
+inside `templates/**` and `install.sh` are **shipped template prose** and are
+reviewed as product text. See the [glossary](glossary.md) for the classes and the
+rule to name them.
+
 Documents a reader of this repository needs live here: architecture, configuration,
 decisions, incident lessons, provider contracts, and the evidence behind them. Every
 tracked file needs a row below, and the row is its required reference: add it with the

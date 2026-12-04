@@ -46,7 +46,7 @@ Follows `$RIG_DIR/processes/POST_MERGE_WORKFLOW.md`:
 /rig-post-merge
 ```
 
-Run this immediately after you merge (or are told a PR merged). Claude will ask
+Run this immediately after you merge (or are told a PR merged). The agent asks
 which PR merged if it's not clear from context.
 
 ### PR label setting

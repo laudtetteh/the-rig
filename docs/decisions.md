@@ -2,7 +2,9 @@
 
 ## Superseding coexistence decision (2026-08-01)
 
-The Rig is a Claude Code + Codex system. Shared processes, rules, memory, and public contracts are provider-neutral; provider hooks, command/skill syntax, and native lifecycle semantics remain explicitly provider-specific. Canonical Claude command sources may generate Codex adapters, which must preserve behavior without being treated as private provider internals.
+The Rig is a Claude Code, Codex, and project-level OpenCode system. Shared processes, rules, memory, and public contracts are provider-neutral; provider hooks, command/skill syntax, and native lifecycle semantics remain explicitly provider-specific. The global instruction layer is Claude Code only today: Codex receives generated personal skills and OpenCode receives no Rig global layer. Canonical Claude command sources may generate Codex and OpenCode adapters, which must preserve behavior without being treated as private provider internals.
+
+**Updated (2026-12-04, #900):** this decision was written for two providers. The third provider (OpenCode, project tier only) and the Claude-only boundary of the Rig global layer are now named above; the reasoning is unchanged.
 
 Why The Rig is built the way it is. Each entry covers what was decided, what was rejected, and the tradeoff accepted.
 
@@ -10,7 +12,7 @@ Why The Rig is built the way it is. Each entry covers what was decided, what was
 
 ## 1. Two-layer architecture (global + project) rather than one big CLAUDE.md
 
-**Decided:** Split into a global layer (`~/.claude/`) and a project layer (repo root).
+**Decided:** Split into a global layer (`~/.claude/`, Claude Code only) and a project layer (repo root). Codex's global tier is generated personal skills with no instruction file or `rig-rules/`; OpenCode has no Rig global layer in the project tier.
 
 **Rejected:** A single monolithic CLAUDE.md in every project, or a single global file for everything.
 

@@ -193,7 +193,7 @@ Wait for the answer before continuing.
 **If the repo is clean:** note it and proceed directly.
 
 Run this:
-- Before closing Claude Code for the day
+- Before ending the session for the day
 - When the conversation is getting long and you want a clean handoff point
 - Before switching to a different task or project
 - Any time you want to ensure a future session can pick up exactly where you left off
@@ -1821,7 +1821,8 @@ The `transcript-retention-days:` field in `$REPO/CLAUDE.md` enables age-based pr
 only when a provider offers a provably project-owned transcript location. Claude's
 slash-to-hyphen project directory mapping can collide for distinct repository paths;
 Codex stores sessions under a shared directory without a documented project-specific
-path. Skip both providers until a safe ownership check is available. Never read
+path. Skip Claude, Codex, and OpenCode until a safe ownership check is available;
+OpenCode's project tier exposes no project-owned transcript path to prune either. Never read
 provider-private rollout contents to infer ownership. A retention setting in one
 project must never delete another project's transcripts.
 

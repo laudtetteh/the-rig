@@ -31,7 +31,7 @@ Follows `$RIG_DIR/processes/DEBUG_WORKFLOW.md`:
 > fi
 > ```
 
-Claude will ask:
+The agent asks:
 - What are you seeing?
 - What did you expect to happen?
 - Can you reproduce it consistently?

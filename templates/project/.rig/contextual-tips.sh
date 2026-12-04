@@ -5,9 +5,11 @@
 # Catalog rows are: priority|id|evidence function|suppression function|copy.
 # Evidence and suppression names are static; project content is never evaluated.
 
-# A command counts as installed when either provider has it: the Claude
+# A command counts as installed when Claude Code or Codex has it: the Claude
 # command file, a generated Codex skill, or a hand-maintained Codex skill
-# (sprint). A Codex-only install has no .claude/commands directory.
+# (sprint). A Codex-only install has no .claude/commands directory. OpenCode
+# commands are not counted here yet (#897), so an OpenCode-only install shows
+# no command tip from this check.
 tip_command_available() {
   [[ -f "$REPO/.claude/commands/$1.md" ||
     -f "$REPO/.agents/skills/$1/SKILL.md" ||

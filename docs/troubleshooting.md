@@ -8,12 +8,12 @@ Common problems and how to fix them.
 
 ## 0. First: run the status adapter
 
-Before digging into a specific problem, run Claude `/rig-status --health` or Codex
-`$rig-status --health`. It checks hook files, memory files, provider wiring, and pending flags in one
+Before digging into a specific problem, run `/rig-status --health` in Claude Code
+or OpenCode, or `$rig-status --health` in Codex. It checks hook files, memory files, provider wiring, and pending flags in one
 pass — and prints a ✓/✗ report with fix hints for anything broken.
 
 ```
-/rig-status --health   # Claude Code
+/rig-status --health   # Claude Code and OpenCode
 $rig-status --health   # Codex
 ```
 
@@ -53,7 +53,7 @@ require approval and never auto-stub PROGRESS.md.
 
 **Causes and fixes:**
 
-### Hooks not executable
+### Hooks not executable (Claude Code and Codex)
 After a re-clone or a manual copy, hook scripts can lose their executable bit.
 The Claude Code adapter ships up to nine hook scripts in `.claude/hooks/`:
 `pre-tool.sh`, `post-tool.sh`, `permission-request.sh`, `prompt-submit.sh`,
@@ -76,7 +76,7 @@ Re-running the project installer also sets the executable bit on
 skipped customized file's mode alone). In stealth tracking, `.git/hooks/` files
 get the bit when the installer writes them.
 
-### Wrong tool names in hook matchers
+### Wrong tool names in Claude Code hook matchers
 Claude Code tool names are **PascalCase** (`Write`, `Edit`, `Bash`). If
 `.claude/settings.json` uses `snake_case` (`write_file`, `edit_file`), the hooks
 silently never fire for those tools.
@@ -91,13 +91,29 @@ Check `.claude/settings.json` — every hook entry should look like:
 
 The `"matcher": ".*"` catches all tools. Don't replace it with individual tool names.
 
-### settings.json not wired
+### Claude `settings.json` not wired
 If `.claude/settings.json` is missing the hook entries entirely, re-run the installer:
 
 ```bash
 ~/tools/the-rig/install.sh --project-only
 # Choose: 3) Upgrade (or 4) Repair if hooks are the only issue)
 ```
+
+### Codex hooks are not firing
+
+Codex runs hooks only when the project is trusted and the adapter is
+registered. `.codex/hooks.json` must list `.codex/hooks/rig-adapter.sh` for the
+events you expect, and that script must be executable. `bin/rig doctor --json`
+reports both conditions. An installed Codex CLI, or a present
+`.codex/config.toml`, does not prove a session loaded them. Codex loads a
+project's `.codex/` layer only when the project is trusted: open `codex` in the
+project and choose "Trust and continue", or run `codex exec --trust` there. An
+explicit `trust_level = "untrusted"` in `$CODEX_HOME/config.toml` overrides
+`--trust`, so correct that value instead.
+
+OpenCode has no hook lifecycle in the project tier. The `rig-guard`,
+`rig-session`, `rig-lifecycle`, and `rig-observer` plugins are separate adapters,
+and a missing one is a delivery problem, not a hook-wiring one.
 
 ---
 
@@ -149,7 +165,8 @@ Explicit `--no-verify`, `core.hooksPath` overrides, and `HUSKY=0` in visible age
 commands are blocked by PreToolUse, though dynamically assembled commands can
 still bypass static detection.
 
-### Running git commit outside Claude Code
+### Running git commit from a plain terminal (no agent)
+
 Ordinary terminal commits without `RIG_COMMIT_POLICY=guarded` retain format and
 ticket checks but do not require the one-use approval. Agent commit commands
 must set the marker and create fresh approval in the current worktree's
@@ -174,12 +191,14 @@ configuration only. It does not prove that a current session can see or call a
 tool. Use the session-native connector preflight when a workflow depends on MCP
 or app tools.
 
-### Claude and Codex behave differently for the same workflow
+### Claude Code, Codex, and OpenCode behave differently for the same workflow
 
-Treat `.rig/processes/` as canonical. Claude `/name` commands and Codex `$name`
-skills are delivery adapters. Re-run the installer with `--strategy upgrade` to
+Treat `.rig/processes/` as canonical. Claude `/name` commands, Codex `$name`
+skills, and OpenCode `/name` commands are delivery adapters. Re-run the installer with `--strategy upgrade` to
 regenerate Codex skills from the canonical command sources; do not patch a
-generated `.agents/skills/` file independently.
+generated `.agents/skills/` file independently. OpenCode commands and skills are
+regenerated the same way, and its project tier does not carry the wrap,
+subagent-control, or global-layer behaviour described for the other two.
 
 ---
 
@@ -526,7 +545,7 @@ tested modes are listed in the [runtime contract](opencode-runtime-contract.md).
 
 Check the session log first (see the project-qualified path in section 6). If the log shows the hook
 firing but the wrong behaviour happening, read the relevant hook script directly —
-they're in `.claude/hooks/` and are plain bash.
+they're in `.claude/hooks/` and `.codex/hooks/` and are plain bash.
 
 If something looks like a Rig bug or a missing feature, log it in
 `$RIG_DIR/memory/RIG_GAPS.md` (`.rig/` for repo or local tracking, the `.rigpath`
