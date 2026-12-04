@@ -218,6 +218,20 @@ commit-cleanup: yes
 | `no` | Footers are kept: `commit-msg` skips footer removal and `post-commit` skips the late-footer check. Commit approval, base-branch and message checks still run. Do not delete the hooks; that disables those checks too. |
 
 ```
+# pr-labels: on
+```
+
+| Value | Behaviour |
+|---|---|
+| `on` | Label conventions are expected, but a missing `type:` or `area:` label warns and is skipped instead of blocking the ship, post-merge, or metadata review. |
+| `off` | Label proposals and every `--label` flag are suppressed in the ship and post-merge flows; `bin/rig pr review-metadata` reports no label findings or label edits. |
+| *(absent)* | Today's stricter behavior: a missing expected label is a finding and must be resolved before the PR is opened or merged. |
+
+`pr-labels` is read with `python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off`.
+It never removes the per-write approval rule: applying or creating a label
+still needs approval for that exact action.
+
+```
 # transcript-retention-days: 14
 ```
 

@@ -181,7 +181,8 @@ EOF
     sprint) printf 'Usage: rig sprint <audit|plan|status> [options] --json\n';;
     pr) cat <<'EOF'
 Usage: rig pr review-metadata --pr FILE [--closing FILE] [--files FILE] [--issue N]... [--not-closing N]...
-                              [--require-label LABEL]... [--issue-tracking MODE] [--payload-out FILE] [--json]
+                              [--require-label LABEL]... [--issue-tracking MODE] [--pr-labels on|off]
+                              [--payload-out FILE] [--json]
 
 Read-only final merge-boundary review. Compares the PR title, body, labels and
 closing links with its final commits. With --files, explicit paths and commit
@@ -193,6 +194,9 @@ Inputs are fetched by the caller:
 Never contacts GitHub or edits the PR. Proposed title/body edits are written to
 --payload-out for a REST PATCH that runs only after explicit approval; body
 lines such as "Refs #N" mark issues intentionally left open.
+--pr-labels off omits every label finding and proposal; on turns a missing
+expected label into a warning and skips it; omitted keeps the label convention
+required, as before.
 
 Exit codes: 0 clean, 3 findings that need an approved edit or decision, 64 bad usage or input.
 EOF
@@ -862,7 +866,8 @@ def with_closing_lines(body, numbers):
     return (base + "\n\n" if base else "") + "## Closes\n\n" + "\n".join(lines) + "\n"
 
 
-def review(pr, closing, closing_checked, scope, not_closing, required_labels, changed_files=None):
+def review(pr, closing, closing_checked, scope, not_closing, required_labels, changed_files=None,
+           pr_labels=None):
     """Compare PR metadata with the final commits; return findings and a proposal."""
     findings = []
     work = [c for c in pr["commits"] if not is_housekeeping(c["subject"])]
@@ -910,15 +915,20 @@ def review(pr, closing, closing_checked, scope, not_closing, required_labels, ch
             proposal["title"] = strip_block(pr["title"]) + " [" + " ".join(f"#{n}" for n in sorted(title_scope)) + "]"
 
     wanted = ([f"type: {title_type}"] if title_type else []) + list(required_labels)
-    for label in wanted:
-        if label not in pr["labels"] and label not in proposal["add_labels"]:
-            findings.append(finding("missing_label", f"label '{label}' is not applied"))
-            proposal["add_labels"].append(label)
-    if title_type:
-        for label in pr["labels"]:
-            if label.startswith("type: ") and label != f"type: {title_type}" and label not in required_labels:
-                findings.append(finding("stale_label", f"label '{label}' does not match the title type '{title_type}'"))
-                proposal["remove_labels"].append(label)
+    warnings = []
+    if pr_labels != "off":
+        for label in wanted:
+            if label not in pr["labels"] and label not in proposal["add_labels"]:
+                if pr_labels == "on":
+                    warnings.append(f"label '{label}' is not applied; skipped")
+                else:
+                    findings.append(finding("missing_label", f"label '{label}' is not applied"))
+                    proposal["add_labels"].append(label)
+        if title_type:
+            for label in pr["labels"]:
+                if label.startswith("type: ") and label != f"type: {title_type}" and label not in required_labels:
+                    findings.append(finding("stale_label", f"label '{label}' does not match the title type '{title_type}'"))
+                    proposal["remove_labels"].append(label)
 
     if not pr["body"].strip():
         findings.append(finding("empty_body", "PR body is empty; draft one from the final commits"))
@@ -952,7 +962,7 @@ def review(pr, closing, closing_checked, scope, not_closing, required_labels, ch
             findings.append(finding("unexpected_closing_link",
                                     f"PR closes #{number}, which is marked as left open; move it out of the closing section"))
 
-    return findings, proposal
+    return findings, proposal, warnings
 
 
 def edit_commands(pr, proposal, payload_path):
@@ -983,6 +993,10 @@ def render_text(result):
     findings = result["findings"]
     lines.append("Result: CLEAN" if not findings else f"Result: {len(findings)} finding(s). No edit has been made.")
     lines.extend(f"  - [{item['code']}] {item['detail']}" for item in findings)
+    warnings = result.get("warnings") or []
+    if warnings:
+        lines.append("Warnings (skipped because pr-labels is on):")
+        lines.extend(f"  - {warning}" for warning in warnings)
     lines.append("Final commits (confirm the body still describes what landed):")
     if result["final_commits"]:
         lines.extend(f"  - {subject}" for subject in result["final_commits"])
@@ -1018,6 +1032,7 @@ def build_parser():
     parser.add_argument("--not-closing", action="append", type=int, default=[])
     parser.add_argument("--require-label", action="append", default=[])
     parser.add_argument("--issue-tracking", default="github")
+    parser.add_argument("--pr-labels", choices=("on", "off"))
     parser.add_argument("--payload-out")
     parser.add_argument("--json", action="store_true")
     return parser
@@ -1042,8 +1057,8 @@ def main():
     except InputError as exc:
         fail(str(exc))
 
-    findings, proposal = review(pr, closing, closing_checked, args.issue, args.not_closing,
-                                args.require_label, changed_files)
+    findings, proposal, warnings = review(pr, closing, closing_checked, args.issue, args.not_closing,
+                                           args.require_label, changed_files, args.pr_labels)
     payload = {key: proposal[key] for key in ("title", "body") if proposal[key] is not None}
     payload_written = None
     if payload and args.payload_out:
@@ -1072,6 +1087,8 @@ def main():
         "merge_hint": f"gh pr merge {pr['number']} --match-head-commit {head} "
                       "(add the project's --merge, --squash or --rebase flag)",
     }
+    if warnings:
+        result["warnings"] = warnings
     print(json.dumps(result, indent=2) if args.json else render_text(result))
     return FINDINGS_EXIT if blocking else 0
 

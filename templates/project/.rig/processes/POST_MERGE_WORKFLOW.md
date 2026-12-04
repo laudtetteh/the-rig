@@ -12,6 +12,29 @@
 
 ---
 
+## PR label setting
+
+Housekeeping only touches labels when `housekeeping: pr-required` opens its PR.
+Read the optional setting once from the project root:
+
+<!-- pr-labels-read:start -->
+```bash
+PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {
+  status=$?
+  [ "$status" -eq 3 ] || exit 1
+  PR_LABELS=
+}
+```
+<!-- pr-labels-read:end -->
+
+- **`off`:** open the housekeeping PR with no `--label` flag.
+- **`on`:** if `type: chore` is missing, warn, skip it, and continue.
+- **Empty (absent):** current behavior; the PR carries `type: chore`.
+
+This read only affects the `pr-required` branch of Step 6.
+
+---
+
 ## Step 1 — Verify merged commits without switching the working tree
 
 First, snapshot current state:
@@ -280,6 +303,10 @@ wait for the user's approval to apply that label to this PR immediately
 before creation. The housekeeping commit approval does not cover the label.
 If declined, leave the pushed branch ready and wait for a separately approved
 label action before opening the PR.
+
+When `PR_LABELS` is `off`, omit the `--label` flag entirely: no label is
+proposed or written. When it is `on`, apply `type: chore` only if it exists;
+if it is missing, warn, skip it, and open the PR without it.
 
 ```bash
 gh pr create --title "chore: post-merge housekeeping for PR #N" \

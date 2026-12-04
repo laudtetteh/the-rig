@@ -20,6 +20,7 @@ issue-tracking: github     # github | none | any tracker name
 issue-creator: user        # user (default) | agent — GitHub only: agent drafts and files after approval
 secret-scanner: gitleaks   # gitleaks | none
 commit-cleanup: yes        # yes | no (filter known tool footers; warn on late additions)
+# pr-labels: on            # on | off; absent keeps type:/area: labels required
 rig-gaps-push-target:      # optional: absolute path to RIG_GAPS.md in the local Rig repo
 ```
 
@@ -30,6 +31,14 @@ an extended regular expression matched against the full reference, and
 `issue-ref-example:` to the example shown in instructions. Without a pattern,
 any nonempty bracketed reference is accepted. `linear`, `trello`, and `gus`
 retain their existing preset patterns and examples, which can be overridden.
+
+**`pr-labels:`** controls `type:`/`area:` label handling in `/rig-ship`,
+`/rig-post-merge`, and `bin/rig pr review-metadata`. `off` suppresses label
+proposals and every `--label` flag, including issue and PR creation; `on`
+warns and skips an expected label that does not exist instead of blocking;
+leaving the key absent keeps today's stricter behavior, where a missing
+expected label is a finding. A label write still needs approval for that exact
+action.
 
 **`issue-creator: agent`** asks the agent to prepare a GitHub issue when none exists. It is not standing permission to file one: the agent shows the exact target repository, title, body, and labels, then waits for approval of that individual issue creation. The same rule applies to tracker comments, labels, edits, and other tracker writes. Existing installations may retain a user-owned `CLAUDE.md` description that says "auto-creates"; update that description when upgrading. The setting value stays `agent`, but approval is now required for each write.
 
