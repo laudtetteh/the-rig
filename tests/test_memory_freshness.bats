@@ -53,7 +53,27 @@ EOF
   grep -Fq '**PR number:** 987' "$RIG_DIR/memory/.compact-checkpoint-987987.md"
 }
 
-@test "post-compact frames a matching checkpoint as historical advisory context" {
+@test "pre-compact caps the summary payload at 10,000 characters" {
+  # PreCompact stdout is the compaction-summary channel and Claude Code cuts it
+  # at 10,000 characters; the hook truncates deterministically with a note and
+  # keeps the checkpoint's leading header (#901, #797).
+  python3 -c 'import sys; sys.stdout.write("x" * 12000)' \
+    > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run env RIG_SESSION_PID=777 bash -c 'cd "$1" && exec "$2/pre-compact.sh"' _ "$CASE_DIR" "$HOOK_DIR"
+  [ "$status" -eq 0 ]
+  OUTPUT="$output" python3 -c '
+import os
+text = os.environ["OUTPUT"]
+assert len(text) <= 10000, len(text)
+assert text.startswith("Preserve this handoff context in the compaction summary"), text[:80]
+assert "**Branch:** feat/original" in text
+assert "Advisory: this compact checkpoint is historical handoff context" in text
+assert "PreCompact summary budget" in text
+assert not any(0xD800 <= ord(char) <= 0xDFFF for char in text)
+'
+}
+
+@test "session-start compact frames a matching checkpoint as historical advisory context" {
   head_sha=$(git -C "$CASE_DIR" rev-parse HEAD)
   cat > "$RIG_DIR/memory/.compact-checkpoint-$$.md" <<EOF
 ## Compact checkpoint
@@ -62,13 +82,13 @@ EOF
 **HEAD SHA:** $head_sha
 EOF
   before=$(cksum < "$RIG_DIR/memory/.compact-checkpoint-$$.md")
-  run bash -c 'cd "$1" && exec "$2/post-compact.sh"' _ "$CASE_DIR" "$HOOK_DIR"
+  run env RIG_SESSION_PID=$$ bash -c 'cd "$1" && printf "%s" "{\"source\":\"compact\"}" | bash "$2/session-start.sh"' _ "$CASE_DIR" "$HOOK_DIR"
   [ "$status" -eq 0 ]
-  OUTPUT="$output" python3 -c 'import json,os; text=json.loads(os.environ["OUTPUT"])["systemMessage"]; assert "checkpoint is stale" not in text; assert text.startswith("Advisory: this compact checkpoint is historical handoff context")'
+  OUTPUT="$output" python3 -c 'import json,os; ctx=json.loads(os.environ["OUTPUT"])["hookSpecificOutput"]["additionalContext"]; assert "checkpoint is stale" not in ctx; assert "**Branch:** feat/original" in ctx'
   [ "$(cksum < "$RIG_DIR/memory/.compact-checkpoint-$$.md")" = "$before" ]
 }
 
-@test "post-compact marks changed branch and HEAD as advisory-stale" {
+@test "session-start compact marks changed branch and HEAD as advisory-stale" {
   old_head=$(git -C "$CASE_DIR" rev-parse HEAD)
   cat > "$RIG_DIR/memory/.compact-checkpoint-$$.md" <<EOF
 ## Compact checkpoint
@@ -79,9 +99,9 @@ EOF
   before=$(cksum < "$RIG_DIR/memory/.compact-checkpoint-$$.md")
   git -C "$CASE_DIR" checkout -q -b feat/new-state
   git -C "$CASE_DIR" commit --allow-empty -q -m 'advance state'
-  run bash -c 'cd "$1" && exec "$2/post-compact.sh"' _ "$CASE_DIR" "$HOOK_DIR"
+  run env RIG_SESSION_PID=$$ bash -c 'cd "$1" && printf "%s" "{\"source\":\"compact\"}" | bash "$2/session-start.sh"' _ "$CASE_DIR" "$HOOK_DIR"
   [ "$status" -eq 0 ]
-  OUTPUT="$output" python3 -c 'import json,os; text=json.loads(os.environ["OUTPUT"])["systemMessage"]; assert "checkpoint is stale" in text; assert "branch changed" in text; assert "HEAD changed" in text; assert "historical context" in text'
+  OUTPUT="$output" python3 -c 'import json,os; ctx=json.loads(os.environ["OUTPUT"])["hookSpecificOutput"]["additionalContext"]; assert "checkpoint is stale" in ctx; assert "branch changed" in ctx; assert "HEAD changed" in ctx; assert "historical context" in ctx'
   [ "$(cksum < "$RIG_DIR/memory/.compact-checkpoint-$$.md")" = "$before" ]
 }
 

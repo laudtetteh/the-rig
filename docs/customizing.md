@@ -491,6 +491,15 @@ snapshots, the compact fallback, and compact checkpoints. A checkpoint keeps its
 leading metadata header and is truncated only in the body, with a short note
 naming the cap and pointing at `/rig-wrap`.
 
+Compaction delivery uses two channels because the provider honours different
+ones. `PreCompact` discards `systemMessage`/`continue` but uses plain stdout as
+instructions for the compaction summary, so the hook prints the checkpoint
+there under the same 10,000-character budget. `PostCompact` has no output
+channel at all, so it prints nothing; the checkpoint reaches the model through
+the `SessionStart` that follows compaction (`source=compact`), which injects it
+as `additionalContext` with the same header, cap, truncation note, and a stale
+branch/HEAD advisory. The checkpoint file is the handoff between the two.
+
 Sizes are counted in characters (Unicode code points), not bytes — accented and
 emoji content makes the two diverge. The hook counts through Python with an
 explicit UTF-8 decode, so it is independent of the shell's locale, and the

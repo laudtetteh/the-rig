@@ -147,7 +147,7 @@ PY
   cmp "$BATS_TEST_TMPDIR/utf8.txt" "$BATS_TEST_TMPDIR/no_utf8.txt" || return 1
 }
 
-@test "post-compact: a non-ASCII checkpoint is re-injected intact" {
+@test "post-compact emits nothing and session-start compact delivers the checkpoint" {
   local mode head branch
   head=$(git -C "$REPO" rev-parse HEAD)
   branch=$(git -C "$REPO" rev-parse --abbrev-ref HEAD)
@@ -160,12 +160,23 @@ PY
 Résumé — café ☕
 EOF
   for mode in utf8 no_utf8; do
+    # PostCompact discards hook output, so the hook must not pretend to inject.
     run_hook "$mode" post-compact.sh '{"session_id":"unknown-session"}'
     [ "$status" -eq 0 ]
+    [ -z "$output" ] || {
+      echo "post-compact emitted output in $mode (PostCompact discards it)" >&2
+      return 1
+    }
+    # The checkpoint reaches the model through the SessionStart that follows
+    # compaction (source=compact), which honours additionalContext (#901).
+    run_hook "$mode" session-start.sh '{"source":"compact"}'
+    [ "$status" -eq 0 ]
     printf '%s' "$output" > "$BATS_TEST_TMPDIR/output.json"
-    json_string_at "$BATS_TEST_TMPDIR/output.json" systemMessage \
+    json_string_at "$BATS_TEST_TMPDIR/output.json" \
+      hookSpecificOutput.additionalContext \
       > "$BATS_TEST_TMPDIR/$mode.txt" || return 1
     grep -Fq 'Résumé — café ☕' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    grep -Fq '**Branch:**' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
     if grep -Fq '\ud' "$BATS_TEST_TMPDIR/output.json"; then
       echo "surrogate escape in $mode output" >&2
       return 1
@@ -187,12 +198,14 @@ SNAPSHOT
       echo "pre-compact emitted nothing in $mode (the checkpoint vanished)" >&2
       return 1
     }
-    printf '%s' "$output" > "$BATS_TEST_TMPDIR/$mode.json"
-    json_string_at "$BATS_TEST_TMPDIR/$mode.json" systemMessage \
-      > "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    # Plain stdout, not JSON: PreCompact discards systemMessage and uses stdout
+    # as compaction-summary instructions (#901).
+    printf '%s' "$output" > "$BATS_TEST_TMPDIR/$mode.txt"
+    grep -Fq 'Preserve this handoff context in the compaction summary' \
+      "$BATS_TEST_TMPDIR/$mode.txt" || return 1
     grep -Fq 'Compact checkpoint' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
     grep -Fq 'Résumé café ☕' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
-    if grep -Fq '\ud' "$BATS_TEST_TMPDIR/$mode.json"; then
+    if grep -Fq '\ud' "$BATS_TEST_TMPDIR/$mode.txt"; then
       echo "surrogate escape in $mode output" >&2
       return 1
     fi
@@ -453,7 +466,10 @@ scan_hook_locales() {
       return 1
     }
   done
-  [ "$seen" -ge 10 ] || {
+  # post-compact.sh is a deliberate no-op (#901): PostCompact discards hook
+  # output, so the checkpoint is delivered by session-start.sh instead. That
+  # leaves nine hooks with inline Python parsers in the shipped set.
+  [ "$seen" -ge 9 ] || {
     echo "expected the full hook set, scanned only $seen" >&2
     return 1
   }

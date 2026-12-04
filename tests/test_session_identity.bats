@@ -365,14 +365,15 @@ with open('$TEST_SESSION_FILE', 'w') as f:
   grep -q "\*\*Session anchor:\*\* none" "$CKPT"
 }
 
-@test "pre-compact: emits systemMessage JSON with Session anchor field" {
+@test "pre-compact: emits plain-text summary instructions with Session anchor" {
   run_hook_exec "pre-compact.sh" '{}'
-  hook_output | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-assert 'systemMessage' in d, 'missing systemMessage'
-assert 'Session anchor' in d['systemMessage'], f'Session anchor not in systemMessage: {d[\"systemMessage\"]}'
-"
+  # PreCompact discards systemMessage; plain stdout is the summary channel (#901).
+  hook_output | grep -Fq 'Preserve this handoff context in the compaction summary'
+  hook_output | grep -Fq 'Session anchor'
+  if hook_output | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
+    echo "pre-compact emitted JSON, which PreCompact reads as summary instructions" >&2
+    return 1
+  fi
 }
 
 @test "session-start: prunes compact checkpoints older than 1 day on startup" {
