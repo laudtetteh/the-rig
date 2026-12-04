@@ -1,6 +1,6 @@
 # UPGRADE_WORKFLOW.md — Upgrading The Rig
 
-> Upgrade both provider surfaces: Claude-native files under `.claude`/`~/.claude`, Codex configuration/hooks, and generated `.agents/skills`. Shared `.rig` contracts are authoritative; provider-specific files retain their labeled adapter role.
+> Upgrade both provider surfaces: Claude-native files under the project `.claude/` and the Claude global root (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), Codex configuration/hooks, and generated `.agents/skills`. Shared `.rig` contracts are authoritative; provider-specific files retain their labeled adapter role. A global layer is upgraded when the project targets Claude or Codex and that layer's resolved manifest exists.
 
 > Use this when upgrading The Rig in this project.
 > Read before running the installer — each failure mode below is real and
@@ -16,8 +16,11 @@ want to install before surveying changes. Set `RIG_INSTALLER_SRC` to that
 checkout when it is not the current repository.
 
 The installer (`install.sh`) handles the project layer automatically through
-its Upgrade strategy. The global `CLAUDE.md` still requires a manual diff and
-surgical edit so personal sections remain intact.
+its Upgrade strategy. The global layer is provider-specific: Claude's
+`CLAUDE.md` and `rig-rules/` still require a manual diff when the resolved
+Claude global layer exists, while Codex's generated skills are refreshed
+through the installer. A project that targets only OpenCode has no global
+layer at all.
 
 ---
 
@@ -94,6 +97,23 @@ fi
 BASE_BRANCH=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]' || true)
 BASE_BRANCH="${BASE_BRANCH:-main}"
 
+# Survey only the provider surfaces this project selected. install.sh records
+# the selection in install-targets.json; a pre-metadata install has none and is
+# Claude-only by history. OpenCode has project files but no global layer.
+PROJECT_AGENTS="claude"
+if [[ -f "$RIG_DIR/install-targets.json" ]]; then
+  PROJECT_AGENTS=$(python3 - "$RIG_DIR/install-targets.json" <<'PY' 2>/dev/null || echo none
+import json, sys
+with open(sys.argv[1]) as fh:
+    print(",".join(json.load(fh).get("agents", [])) or "none")
+PY
+)
+fi
+CLAUDE_SELECTED=false
+CODEX_SELECTED=false
+case ",$PROJECT_AGENTS," in *",claude,"*) CLAUDE_SELECTED=true ;; esac
+case ",$PROJECT_AGENTS," in *",codex,"*) CODEX_SELECTED=true ;; esac
+
 for src in \
   ".claude/hooks/pre-tool.sh" \
   ".claude/hooks/post-tool.sh" \
@@ -112,6 +132,10 @@ for src in \
   ".rig/processes/SHIP_WORKFLOW.md" \
   ".rig/processes/NEW_TASK_WORKFLOW.md" \
   ".rig/processes/POST_MERGE_WORKFLOW.md"; do
+  case "$src" in
+    .claude/*) [[ "$CLAUDE_SELECTED" == true ]] || continue ;;
+    .codex/*)  [[ "$CODEX_SELECTED" == true ]] || continue ;;
+  esac
   tpl="$TEMPLATES/$src"
   case "$src" in
     .rig/*)   installed="$RIG_DIR/${src#.rig/}" ;;
@@ -132,33 +156,240 @@ done
 
 ---
 
-## Step 3 — Upgrade the global layer (`~/.claude/CLAUDE.md`)
+## Step 3 — Upgrade the global layer (provider-gated)
 
-**Do NOT use `--strategy overwrite` for the global layer.** It replaces your
-customized `~/.claude/CLAUDE.md` with the template's `[PLACEHOLDER]` values.
+The global layer is not one directory, and it does not exist for every
+installation. Upgrade the layers that exist for the providers this project can
+use, exactly as the `rig-upgrade` command's Phase 4 does. The gate derives the
+refresh target from the global manifests that are installed, not from the
+recorded selection alone: a layer removed by hand is not reinstalled by an
+upgrade, and a project that targets Claude or Codex refreshes whichever of
+those global layers exists. A project that targets only OpenCode skips the
+phase, because OpenCode has no global layer.
 
-Instead, diff and apply changes surgically:
+| Provider | Eligible when | Global artifacts | Resolved root |
+|---|---|---|---|
+| Claude | the project targets `claude` or `codex`, and the resolved layer manifest exists | `CLAUDE.md`, `rig-rules/*.md`, `skills/<stem>/SKILL.md`, `commands/rig-upgrade.md`, `.rig-global-manifest` | `$CLAUDE_CONFIG_DIR`, default `~/.claude` |
+| Codex | the project targets `claude` or `codex`, and the resolved layer manifest exists | generated `skills/<stem>/SKILL.md`, `bin/rig-notify`, `.rig-global-manifest`; on a both-provider install the Codex manifest also inventories the shared `rig-rules/*.md` files stored under the Claude root | `$CODEX_HOME`, default `~/.agents` |
+| OpenCode | never — OpenCode is project-only | none | n/a |
+
+The default roots are named in the overview and in that table. Every command
+below uses the resolved variable, so a relocated `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME` is measured where the provider actually reads. A layer exists when
+its resolved `.rig-global-manifest` does; installed-target metadata alone is not
+proof. When a relocation leaves a legacy-only manifest at the historical
+default, the gate follows Phase 4: it warns and refreshes the layer at the
+resolved root.
+
+Run 3a first, then 3b and 3c in the same shell — 3b and 3c read the gate
+variables 3a sets.
+
+### 3a — Resolve the provider gate
 
 ```bash
-diff ~/.claude/CLAUDE.md "$INSTALLER_SRC/templates/global/CLAUDE.md"
+# upgrade-workflow 3a: resolve the provider gate
+REPO=$(git rev-parse --show-toplevel) || exit 1
+RIG_DIR="$REPO/.rig"
+if [[ -f "$REPO/.rigpath" ]]; then
+  IFS= read -r RIG_DIR < "$REPO/.rigpath" || true
+  RIG_DIR="${RIG_DIR%$'\r'}"
+fi
+# Phase 0f parity: a pre-metadata install predates provider selection and is
+# Claude by history. Malformed or empty metadata falls back to "none" and
+# cannot select a global layer, instead of aborting under set -e.
+PROJECT_AGENTS="claude"
+if [[ -f "$RIG_DIR/install-targets.json" ]]; then
+  PROJECT_AGENTS=$(python3 - "$RIG_DIR/install-targets.json" <<'PY' 2>/dev/null || echo none
+import json, sys
+with open(sys.argv[1]) as fh:
+    print(",".join(json.load(fh).get("agents", [])) or "none")
+PY
+)
+  if [[ -z "$PROJECT_AGENTS" ]]; then
+    PROJECT_AGENTS="none"
+  fi
+fi
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_DIR:-}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT%/}"
+CLAUDE_CONFIG_ROOT="${CLAUDE_CONFIG_ROOT:-$HOME/.claude}"
+CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
+CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
+CLAUDE_GLOBAL=false
+CODEX_GLOBAL=false
+CLAUDE_GLOBAL_LEGACY=false
+CODEX_GLOBAL_LEGACY=false
+if [[ -f "$CLAUDE_CONFIG_ROOT/.rig-global-manifest" ]]; then
+  CLAUDE_GLOBAL=true
+elif [[ -n "${CLAUDE_CONFIG_DIR:-}" && -f "$HOME/.claude/.rig-global-manifest" ]]; then
+  CLAUDE_GLOBAL=true
+  CLAUDE_GLOBAL_LEGACY=true
+fi
+if [[ -f "$CODEX_GLOBAL_ROOT/.rig-global-manifest" ]]; then
+  CODEX_GLOBAL=true
+elif [[ -n "${CODEX_HOME:-}" && -f "$HOME/.agents/.rig-global-manifest" ]]; then
+  CODEX_GLOBAL=true
+  CODEX_GLOBAL_LEGACY=true
+fi
+HAVE_GLOBAL=false
+if [[ "$CLAUDE_GLOBAL" == true || "$CODEX_GLOBAL" == true ]]; then
+  HAVE_GLOBAL=true
+fi
+# Phase 4 parity: a project can use a global layer when it targets Claude or
+# Codex. The refresh target then comes from the manifests that exist, not from
+# the recorded selection (#830).
+PROJECT_HAS_GLOBAL_AGENT=false
+case ",$PROJECT_AGENTS," in
+  *",claude,"*|*",codex,"*) PROJECT_HAS_GLOBAL_AGENT=true ;;
+esac
+GLOBAL_PHASE=skip
+GLOBAL_SELECTION=none
+GLOBAL_LAYERS=""
+if [[ "$HAVE_GLOBAL" != true ]]; then
+  if [[ ",$PROJECT_AGENTS," == *",opencode,"* ]]; then
+    echo "GLOBAL_PHASE=skip: no global layer for OpenCode (project-only install)"
+  else
+    echo "GLOBAL_PHASE=skip: no global layer for this project's providers (${PROJECT_AGENTS:-none})"
+  fi
+elif [[ "$PROJECT_HAS_GLOBAL_AGENT" != true ]]; then
+  if [[ ",$PROJECT_AGENTS," == *",opencode,"* ]]; then
+    echo "GLOBAL_PHASE=skip: no global layer for OpenCode (project-only install)"
+  else
+    echo "GLOBAL_PHASE=skip: project providers (${PROJECT_AGENTS:-none}) have no global layer"
+  fi
+else
+  GLOBAL_PHASE=run
+  if [[ "$CLAUDE_GLOBAL" == true ]]; then
+    GLOBAL_SELECTION=claude
+    GLOBAL_LAYERS="Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)"
+  fi
+  if [[ "$CODEX_GLOBAL" == true ]]; then
+    if [[ "$GLOBAL_SELECTION" == "claude" ]]; then
+      GLOBAL_SELECTION=both
+      GLOBAL_LAYERS="$GLOBAL_LAYERS; Codex ($CODEX_GLOBAL_ROOT/skills)"
+    else
+      GLOBAL_SELECTION=codex
+      GLOBAL_LAYERS="Codex ($CODEX_GLOBAL_ROOT/skills)"
+    fi
+  fi
+  if [[ "$CLAUDE_GLOBAL_LEGACY" == true ]]; then
+    echo "⚠️ Claude global manifest is only at the historical default; CLAUDE_CONFIG_DIR resolves to $CLAUDE_CONFIG_ROOT. Refresh writes the layer to the resolved root."
+  fi
+  if [[ "$CODEX_GLOBAL_LEGACY" == true ]]; then
+    echo "⚠️ Codex global manifest is only at the historical default; CODEX_HOME resolves to $CODEX_GLOBAL_ROOT. Refresh writes the layer to the resolved root."
+  fi
+  echo "GLOBAL_PHASE=run selection=$GLOBAL_SELECTION layers=$GLOBAL_LAYERS"
+fi
 ```
 
-Apply only the changed sections. Preserve:
+- `GLOBAL_PHASE=skip` with "no global layer for OpenCode": say "This project
+  targets only project-only providers; OpenCode has no global layer, so there
+  is nothing to upgrade globally." Jump to Step 4. Never pass `opencode` to
+  `--global-agent`.
+- `GLOBAL_PHASE=skip` with "no global layer": say "No global Rig layer is
+  installed for this project's providers; nothing to upgrade globally." Jump
+  to Step 4. Do not run 3b or 3c and do not ask. An explicit `--scope=global`
+  in the `rig-upgrade` command can still ask for a layer, but it cannot invent
+  one.
+- `GLOBAL_PHASE=run`: continue. `$GLOBAL_LAYERS` names exactly the layers that
+  exist; use it in every prompt instead of a literal default root.
+
+### 3b — Refresh the resolved global layers through the installer
+
+This is the single refresh path for the installed global skill trees:
+`$CLAUDE_CONFIG_ROOT/skills/<stem>/SKILL.md` for Claude and
+`$CODEX_GLOBAL_ROOT/skills/<stem>/SKILL.md` for Codex. The Codex tree is
+generated from the installer's global skills source by
+`installer/generate-codex-skills.py`, and `install.sh` is the only writer that
+also records the manifest entries the next upgrade and `bin/rig doctor` depend
+on. Never hand-edit, hand-copy, or hand-generate either tree. The installer also
+preserves a customized skill and the user-owned `CLAUDE.md`; 3c handles the
+remaining Claude instruction-file diff.
+
+**Do NOT use `--strategy overwrite` for the global layer.** It replaces a
+customized `CLAUDE.md` with the template's `[PLACEHOLDER]` values.
+
+```bash
+if [[ -z "${GLOBAL_PHASE:-}" ]]; then
+  echo "Run the Step 3a gate first in this shell; GLOBAL_PHASE is unset." >&2
+  exit 1
+fi
+REPO=$(git rev-parse --show-toplevel) || exit 1
+INSTALLER_SRC="${RIG_INSTALLER_SRC:-}"
+if [[ -z "$INSTALLER_SRC" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+  INSTALLER_SRC="$REPO"
+fi
+if [[ "$GLOBAL_PHASE" != "run" ]]; then
+  echo "Global refresh: no global layer for this project's providers (skipping)"
+elif [[ -z "$INSTALLER_SRC" || ! -f "$INSTALLER_SRC/install.sh" ]]; then
+  echo "Set RIG_INSTALLER_SRC to the checkout containing install.sh and templates/project/." >&2
+  exit 1
+else
+  if bash "$INSTALLER_SRC/install.sh" --global-only \
+      --global-agent "$GLOBAL_SELECTION" --strategy agent-upgrade; then
+    GLOBAL_REFRESH_STATUS=0
+  else
+    GLOBAL_REFRESH_STATUS=$?
+  fi
+  case "$GLOBAL_REFRESH_STATUS" in
+    0) echo "Global layer refreshed: $GLOBAL_LAYERS" ;;
+    3) echo "Global layer refreshed; customized files need review (see the installer's conflicts[] above)" ;;
+    *) echo "⚠️ Global refresh failed (exit $GLOBAL_REFRESH_STATUS); the installed global files were left as they were." ;;
+  esac
+fi
+```
+
+Exit `3` is the installer's normal "refused" result for a customized skill: the
+safe actions were applied and the remaining files are reported in `conflicts[]`.
+It is not a failed refresh.
+
+### 3c — Diff the Claude global instruction files
+
+Only when the resolved Claude global layer exists and the project targets
+Claude or Codex. Codex has no equivalent global instruction file in the Rig's
+global layer: its generated skills and manifest were refreshed in 3b, and the
+shared `rig-rules/*.md` inventory entries the Codex manifest records on a
+both-provider install point at the Claude root. Never edit those entries by
+hand.
+
+```bash
+if [[ -z "${GLOBAL_PHASE:-}" ]]; then
+  echo "Run the Step 3a gate first in this shell; GLOBAL_PHASE is unset." >&2
+  exit 1
+fi
+REPO=$(git rev-parse --show-toplevel) || exit 1
+INSTALLER_SRC="${RIG_INSTALLER_SRC:-}"
+if [[ -z "$INSTALLER_SRC" && -f "$REPO/install.sh" && -d "$REPO/templates/project" ]]; then
+  INSTALLER_SRC="$REPO"
+fi
+if [[ "$GLOBAL_PHASE" != "run" || "${CLAUDE_GLOBAL:-false}" != true ]]; then
+  echo "Global CLAUDE.md: not installed (no Claude global layer; skipping)"
+  if [[ "$GLOBAL_PHASE" == "run" && "${CODEX_GLOBAL:-false}" == true ]]; then
+    test ! -d "$CODEX_GLOBAL_ROOT/skills" || find "$CODEX_GLOBAL_ROOT/skills" -name SKILL.md | sort
+    echo "manifest: $CODEX_GLOBAL_ROOT/.rig-global-manifest"
+  fi
+elif [[ -z "$INSTALLER_SRC" || ! -f "$INSTALLER_SRC/install.sh" ]]; then
+  echo "Set RIG_INSTALLER_SRC to the checkout containing install.sh and templates/project/." >&2
+  exit 1
+else
+  diff -u "$CLAUDE_CONFIG_ROOT/CLAUDE.md" "$INSTALLER_SRC/templates/global/CLAUDE.md" || true
+  for f in "$INSTALLER_SRC"/templates/global/rig-rules/*.md; do
+    name=$(basename "$f")
+    cmp -s "$CLAUDE_CONFIG_ROOT/rig-rules/$name" "$f" || echo "CHANGED: rig-rules/$name"
+  done
+fi
+```
+
+Apply only the changed sections of `$CLAUDE_CONFIG_ROOT/CLAUDE.md` and
+`$CLAUDE_CONFIG_ROOT/rig-rules/*.md`. Preserve:
+
 - Existing native import directives and personal customizations
-- Any personal customizations you've added
+- Any personal hard rules or stack defaults you have added
+- Any project-specific global customizations
 
-For Claude skills (`~/.claude/skills/`), diff each changed one before overwriting:
-
-```bash
-for f in "$INSTALLER_SRC"/templates/global/skills/*.md; do
-  name=$(basename "$f")
-  diff ~/.claude/skills/"$name" "$f" >/dev/null 2>&1 || echo "CHANGED: $name"
-done
-```
-
-Codex personal skills live under `~/.agents/skills/` and are generated from the
-canonical global skill sources. Upgrade them through the installer so Claude and
-Codex do not acquire independently maintained workflow text.
+Do not overwrite either destination wholesale from shipped template prose;
+replace only the section that changed. If only the Codex global layer exists,
+3b refreshed its skills and this step skips without touching a Claude path.
 
 ---
 
@@ -272,15 +503,40 @@ fi
 
 ## Step 6 — Verify
 
+Run the checks for the providers the project selected. OpenCode has project
+files but no global layer, so it has no global check here.
+
 ```bash
+REPO=$(git rev-parse --show-toplevel) || exit 1
+RIG_DIR="$REPO/.rig"
+if [[ -f "$REPO/.rigpath" ]]; then
+  IFS= read -r RIG_DIR < "$REPO/.rigpath" || true
+  RIG_DIR="${RIG_DIR%$'\r'}"
+fi
 cat "$RIG_DIR/VERSION"                   # confirm new version
-cat .claude/settings.json | python3 -c \
-  "import json,sys; s=json.load(sys.stdin); \
-   [print(k, len(v), 'entries') for k,v in s.get('hooks',{}).items()]"
-                                         # confirm exactly 1 entry per hook event
-ls .claude/commands/                     # confirm all commands present
-test ! -d .agents/skills || find .agents/skills -name SKILL.md | sort
-test ! -d .codex || bin/rig doctor --json # validate selected Codex wiring
+PROJECT_AGENTS="claude"
+if [[ -f "$RIG_DIR/install-targets.json" ]]; then
+  PROJECT_AGENTS=$(python3 - "$RIG_DIR/install-targets.json" <<'PY' 2>/dev/null || echo none
+import json, sys
+with open(sys.argv[1]) as fh:
+    print(",".join(json.load(fh).get("agents", [])))
+PY
+)
+fi
+case ",$PROJECT_AGENTS," in *",claude,"*)
+  cat .claude/settings.json | python3 -c \
+    "import json,sys; s=json.load(sys.stdin); \
+     [print(k, len(v), 'entries') for k,v in s.get('hooks',{}).items()]"
+                                           # confirm exactly 1 entry per hook event
+  ls .claude/commands/                     # confirm all commands present
+;; esac
+case ",$PROJECT_AGENTS," in *",codex,"*)
+  test ! -d .agents/skills || find .agents/skills -name SKILL.md | sort
+  test ! -d .codex || bin/rig doctor --json # validate selected Codex wiring
+;; esac
+case ",$PROJECT_AGENTS," in *",opencode,"*)
+  test ! -d .opencode || bin/rig doctor --json # validate selected OpenCode wiring
+;; esac
 git diff --stat                          # review all changes before committing
 ```
 

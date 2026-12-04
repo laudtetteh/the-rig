@@ -70,6 +70,250 @@ PY
   grep -Fq 'Use the agent upgrade path when you want semantic convergence' "$REPO_ROOT/README.md"
 }
 
+@test "UPGRADE_WORKFLOW global gate matches rig-upgrade Phase 4 and names resolved paths" {
+  # UPGRADE_WORKFLOW.md is shipped template prose and the fallback authority
+  # when the rig-upgrade command is unavailable. It must apply the same gate as
+  # Phase 4 (#908, #830): the refresh target comes from the global manifests
+  # that exist, not from the recorded selection alone. Both gate blocks are
+  # executed against the same seeded tree so they cannot diverge again.
+  python3 - "$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md" \
+    "$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md" <<'PY'
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+workflow = pathlib.Path(sys.argv[1])
+command = pathlib.Path(sys.argv[2])
+text = workflow.read_text()
+
+
+def fences(path):
+    blocks, current = [], None
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        stripped = line.strip()
+        if current is None and stripped.startswith("```bash"):
+            current = []
+        elif current is not None and stripped.startswith("```"):
+            blocks.append(current)
+            current = None
+        elif current is not None:
+            current.append((number, line))
+    if current is not None:
+        raise SystemExit(f"unterminated ```bash fence in {path}")
+    return blocks
+
+
+workflow_blocks = fences(workflow)
+command_blocks = fences(command)
+
+for number, line in enumerate(text.splitlines(), 1):
+    if line.lstrip().startswith("#") and ("~/.claude" in line or "$HOME/.claude" in line):
+        raise SystemExit(
+            f"line {number}: the global step heading still names one Claude root: {line.strip()}"
+        )
+
+
+def literals_ok(line):
+    stripped = line.lstrip()
+    if stripped.startswith("CLAUDE_CONFIG_ROOT="):
+        return True
+    # Phase 4's legacy probe is conditional on a relocation override; it is a
+    # manifest existence test, not a command that operates on ~/.claude.
+    if stripped.startswith(("if [[", "elif [[")) and "$HOME/.claude/.rig-global-manifest" in line:
+        return True
+    return False
+
+
+violations = []
+for block in workflow_blocks:
+    for number, line in block:
+        if "~/.claude" not in line and "$HOME/.claude" not in line:
+            continue
+        if literals_ok(line):
+            continue
+        violations.append(f"line {number}: {line.strip()}")
+if violations:
+    raise SystemExit(
+        "unconditional Claude global path in an UPGRADE_WORKFLOW command:\n"
+        + "\n".join(violations)
+    )
+
+required = [
+    "$CLAUDE_CONFIG_ROOT/CLAUDE.md",
+    "$CLAUDE_CONFIG_ROOT/rig-rules/",
+    "$CODEX_GLOBAL_ROOT/skills/",
+    "$CODEX_GLOBAL_ROOT/.rig-global-manifest",
+    "$HOME/.claude/.rig-global-manifest",
+    "CLAUDE_GLOBAL_LEGACY",
+    "install-targets.json",
+    '--global-agent "$GLOBAL_SELECTION"',
+    "no global layer for OpenCode",
+]
+for phrase in required:
+    if phrase not in text:
+        raise SystemExit(f"UPGRADE_WORKFLOW omits provider-gate evidence: {phrase}")
+
+
+def block_with(blocks, marker, label):
+    for block in blocks:
+        body = "\n".join(line for _, line in block)
+        if marker in body:
+            return body
+    raise SystemExit(f"{label} block not found")
+
+
+workflow_gate = block_with(
+    workflow_blocks, "GLOBAL_PHASE=run selection=", "UPGRADE_WORKFLOW Step 3a gate"
+)
+phase4_gate = block_with(
+    command_blocks,
+    "rig-upgrade Phase 4 gate: which global layers exist",
+    "rig-upgrade Phase 4 gate",
+)
+
+
+def base_env(home):
+    return {
+        **os.environ,
+        "HOME": str(home),
+        "CLAUDE_CONFIG_DIR": "",
+        "CODEX_HOME": "",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
+def seed(home, project, agents, manifests):
+    (project / ".rig").mkdir(parents=True, exist_ok=True)
+    if agents is not None:
+        payload = agents if isinstance(agents, str) else json.dumps({"agents": agents})
+        (project / ".rig/install-targets.json").write_text(payload)
+    for provider in manifests:
+        root = home / (".claude" if provider == "claude" else ".agents")
+        root.mkdir(parents=True, exist_ok=True)
+        (root / ".rig-global-manifest").write_text("")
+
+
+def run_gates(agents, manifests, project_agents=None, env_extra=None):
+    """Run the workflow gate and Phase 4 against one identical seeded tree."""
+    with tempfile.TemporaryDirectory() as tmp:
+        home = pathlib.Path(tmp, "home")
+        project = pathlib.Path(tmp, "project")
+        home.mkdir()
+        project.mkdir()
+        seed(home, project, agents, manifests)
+        subprocess.run(
+            ["git", "init", "-q", str(project)],
+            check=True,
+            env=base_env(home),
+        )
+        env = base_env(home)
+        if env_extra:
+            env.update(env_extra)
+        workflow_result = subprocess.run(
+            ["bash", "-c", "set -euo pipefail\n" + workflow_gate],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        preamble = "set -euo pipefail\n"
+        preamble += f"RIG_DIR={str(project / '.rig')!r}\n"
+        preamble += "SKIP_GLOBAL=false\nSKIP_PROJECT=false\n"
+        if project_agents is not None:
+            preamble += f"PROJECT_AGENTS={project_agents!r}\n"
+        phase4_result = subprocess.run(
+            ["bash", "-c", preamble + phase4_gate],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        for label, result in (("workflow", workflow_result), ("Phase 4", phase4_result)):
+            if result.returncode != 0:
+                raise SystemExit(
+                    f"{label} gate failed for agents={agents} manifests={manifests}: "
+                    + result.stderr.strip()
+                )
+        return workflow_result.stdout, phase4_result.stdout
+
+
+def outcome(output):
+    layers = ""
+    match = re.search(r"GLOBAL_PHASE=run(?: selection=\S+)? layers=(.*)$", output, re.M)
+    if match:
+        layers = match.group(1).strip()
+    return ("run" if "GLOBAL_PHASE=run" in output else "skip", layers)
+
+
+parity_cases = [
+    (["claude"], ["claude"], None),
+    (["codex"], ["codex"], None),
+    # #830's accepted model: the manifest decides the refresh target.
+    (["codex"], ["claude"], None),
+    (["claude"], ["codex"], None),
+    (["claude", "codex"], ["claude"], None),
+    (["claude", "codex"], ["claude", "codex"], None),
+    (["opencode"], ["claude", "codex"], None),
+    (["opencode"], [], None),
+    # Pre-metadata is Claude by history (Phase 0f), never a Codex guess.
+    (None, ["claude"], "claude"),
+    (None, ["codex"], "claude"),
+    (None, [], "claude"),
+    # Malformed metadata falls back without aborting.
+    ("not-json", ["claude"], None),
+]
+for agents, manifests, phase4_agents in parity_cases:
+    workflow_out, phase4_out = run_gates(
+        agents, manifests, project_agents=phase4_agents
+    )
+    workflow_outcome = outcome(workflow_out)
+    phase4_outcome = outcome(phase4_out)
+    if workflow_outcome != phase4_outcome:
+        raise SystemExit(
+            f"gate drift for agents={agents} manifests={manifests}: "
+            f"workflow={workflow_outcome} phase4={phase4_outcome}"
+        )
+
+codex_only, _ = run_gates(["codex"], ["claude"])
+if "GLOBAL_PHASE=run selection=claude" not in codex_only:
+    raise SystemExit("Codex-only project did not refresh the installed Claude layer: " + codex_only)
+
+pre_meta_codex, _ = run_gates(None, ["codex"])
+if "GLOBAL_PHASE=run selection=codex" not in pre_meta_codex:
+    raise SystemExit("pre-metadata Codex layer was not refreshed: " + pre_meta_codex)
+
+opencode, _ = run_gates(["opencode"], ["claude", "codex"])
+if "no global layer for OpenCode" not in opencode:
+    raise SystemExit("OpenCode-only run did not name the missing global layer: " + opencode)
+
+malformed, _ = run_gates("not-json", ["claude"])
+if "Traceback" in malformed or "GLOBAL_PHASE=run" in malformed:
+    raise SystemExit("malformed metadata produced a run or a traceback: " + malformed)
+
+# A legacy-only manifest at the historical default follows Phase 4: warn and
+# refresh the layer at the resolved root.
+relocated = str(pathlib.Path(tempfile.gettempdir(), "rig-908-relocated"))
+legacy_env = {"CLAUDE_CONFIG_DIR": relocated}
+legacy_workflow, legacy_phase4 = run_gates(
+    ["claude"], ["claude"], env_extra=legacy_env
+)
+if outcome(legacy_workflow) != outcome(legacy_phase4):
+    raise SystemExit(
+        f"legacy gate drift: workflow={outcome(legacy_workflow)} "
+        f"phase4={outcome(legacy_phase4)}"
+    )
+if "GLOBAL_PHASE=run selection=claude" not in legacy_workflow:
+    raise SystemExit("legacy relocated manifest was skipped: " + legacy_workflow)
+if "historical default" not in legacy_workflow:
+    raise SystemExit("legacy relocated manifest did not warn: " + legacy_workflow)
+if relocated not in legacy_workflow:
+    raise SystemExit("legacy refresh did not use the resolved root: " + legacy_workflow)
+PY
+}
 @test "post-merge descriptions require exact SHA verification and conditional base update" {
   python3 - "$REPO_ROOT" <<'PY'
 import pathlib
