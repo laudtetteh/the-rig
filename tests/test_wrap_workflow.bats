@@ -31,6 +31,23 @@ setup() {
 
   cat > "$REPO/bin/rig" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = "memory" ] && [ "${2:-}" = "workflow-lock" ]; then
+  case "${3:-}" in
+    acquire)
+      if [ "${FAKE_LOCK_BUSY:-}" = "1" ]; then
+        echo "workflow_busy" >&2
+        exit 1
+      fi
+      if [ -n "${FAKE_LOCK_LOG:-}" ]; then printf 'acquire\n' >> "$FAKE_LOCK_LOG"; fi
+      printf '{"ok":true,"token":"11111111-2222-3333-4444-555555555555"}\n'
+      exit 0 ;;
+    release)
+      if [ -n "${FAKE_LOCK_LOG:-}" ]; then printf 'release\n' >> "$FAKE_LOCK_LOG"; fi
+      printf '{"ok":true,"released":true}\n'
+      exit 0 ;;
+  esac
+  exit 1
+fi
 if [ "${FAKE_SESSION_STATE:-active}" = "active" ]; then
   printf '{"ok":true,"confidence":"exact","state":"active","anchor":"%s","session_file":"/tmp/rig-test-session.json"}\n' "${FAKE_ANCHOR}"
   exit 0
@@ -43,17 +60,21 @@ SH
 
 teardown() { rm -rf "$TEST_ROOT"; }
 
+run_env() {
+  run env REPO="$REPO" RIG_DIR="$RIG" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$ANCHOR" \
+    PATH="$STUB:$PATH" FAKE_LOCK_LOG="${FAKE_LOCK_LOG:-}" \
+    FAKE_LOCK_BUSY="${FAKE_LOCK_BUSY:-}" WRAP_ARTIFACT_LOCK_TOKEN="${WRAP_ARTIFACT_LOCK_TOKEN:-}" \
+    bash "$BLOCK"
+}
+
 run_block() {
   local mode="${1:-report}"
-  run env REPO="$REPO" RIG_DIR="$RIG" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$ANCHOR" \
-    PATH="$STUB:$PATH" WRAP_ARTIFACT_MODE="$mode" bash "$BLOCK"
+  WRAP_ARTIFACT_MODE="$mode" run_env
 }
 
 register() {
   local path="$1" kind="${2:-scratch-file}"
-  run env REPO="$REPO" RIG_DIR="$RIG" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$ANCHOR" \
-    PATH="$STUB:$PATH" WRAP_ARTIFACT_REGISTER="$path" WRAP_ARTIFACT_KIND="$kind" \
-    bash "$BLOCK"
+  WRAP_ARTIFACT_REGISTER="$path" WRAP_ARTIFACT_KIND="$kind" run_env
 }
 
 gh_stub() {
@@ -331,6 +352,161 @@ SH
   [ -d "$TEST_ROOT/wt-unknown" ]
 }
 
+@test "a worktree holding only ignored files is retained" {
+  git -C "$REPO" worktree add -q -b task/ignored "$TEST_ROOT/wt-ignored"
+  git -C "$REPO" merge -q --ff-only task/ignored
+  printf '.env\n' >> "$REPO/.git/info/exclude"
+  printf 'SECRET=1\n' > "$TEST_ROOT/wt-ignored/.env"
+  register "$TEST_ROOT/wt-ignored" worktree
+  [ "$status" -eq 0 ]
+
+  gh_stub '[]'
+  run_block clean
+
+  [ "$status" -eq 0 ]
+  expect_output "ignored files present"
+  [ -f "$TEST_ROOT/wt-ignored/.env" ]
+  [ -d "$TEST_ROOT/wt-ignored" ]
+}
+
+@test "a declined candidate cannot be made eligible by a later session" {
+  printf 'scratch\n' > "$RIG/tmp/declined.txt"
+  register "$RIG/tmp/declined.txt" scratch-file
+  [ "$status" -eq 0 ]
+
+  WRAP_ARTIFACT_DECLINE=all run_env
+  [ "$status" -eq 0 ]
+  expect_output "Declined 1 candidate"
+
+  run env REPO="$REPO" RIG_DIR="$RIG" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$OTHER_ANCHOR" \
+    PATH="$STUB:$PATH" WRAP_ARTIFACT_REGISTER="$RIG/tmp/declined.txt" \
+    WRAP_ARTIFACT_KIND=scratch-file bash "$BLOCK"
+  [ "$status" -eq 0 ]
+
+  run env REPO="$REPO" RIG_DIR="$RIG" TMPDIR="$TMP_ROOT" FAKE_ANCHOR="$OTHER_ANCHOR" \
+    PATH="$STUB:$PATH" WRAP_ARTIFACT_MODE=clean bash "$BLOCK"
+  [ "$status" -eq 0 ]
+  expect_output "declined by the user"
+  [ -f "$RIG/tmp/declined.txt" ]
+  [ ! -d "$RIG/memory/artifacts-trash" ]
+}
+
+@test "edited content inside a registered directory is retained" {
+  mkdir -p "$RIG/tmp/dir"
+  printf 'one\n' > "$RIG/tmp/dir/one.txt"
+  printf 'two\n' > "$RIG/tmp/dir/two.txt"
+  register "$RIG/tmp/dir" scratch-dir
+  [ "$status" -eq 0 ]
+  printf 'ONE\n' > "$RIG/tmp/dir/one.txt"
+
+  run_block clean
+
+  [ "$status" -eq 0 ]
+  expect_output "directory contents changed since registration"
+  [ ! -d "$RIG/memory/artifacts-trash" ]
+}
+
+@test "a foreign file inside a registered directory is retained" {
+  mkdir -p "$RIG/tmp/dir"
+  printf 'mine\n' > "$RIG/tmp/dir/mine.txt"
+  register "$RIG/tmp/dir" scratch-dir
+  [ "$status" -eq 0 ]
+  printf 'theirs\n' > "$RIG/tmp/dir/theirs.txt"
+
+  run_block clean
+
+  [ "$status" -eq 0 ]
+  expect_output "directory contents changed since registration"
+  [ -f "$RIG/tmp/dir/theirs.txt" ]
+  [ -f "$RIG/tmp/dir/mine.txt" ]
+}
+
+@test "registration refuses the scratch root and overlapping registrations" {
+  mkdir -p "$RIG/tmp/parent/child"
+  printf 'x\n' > "$RIG/tmp/parent/child/file.txt"
+  register "$RIG/tmp/parent/child/file.txt" scratch-file
+  [ "$status" -eq 0 ]
+
+  register "$RIG/tmp/parent" scratch-dir
+  [ "$status" -ne 0 ]
+  expect_output "overlaps an existing registration"
+
+  register "$RIG/tmp" scratch-dir
+  [ "$status" -ne 0 ]
+  expect_output "scratch root itself"
+}
+
+@test "ledger writes take the workflow lock and reuse a supplied token" {
+  log="$TEST_ROOT/lock.log"
+  printf 'one\n' > "$RIG/tmp/one.txt"
+  FAKE_LOCK_LOG="$log" register "$RIG/tmp/one.txt" scratch-file
+  [ "$status" -eq 0 ]
+  grep -qx acquire "$log"
+  grep -qx release "$log"
+
+  : > "$log"
+  printf 'two\n' > "$RIG/tmp/two.txt"
+  WRAP_ARTIFACT_LOCK_TOKEN="11111111-2222-3333-4444-555555555555" \
+    FAKE_LOCK_LOG="$log" register "$RIG/tmp/two.txt" scratch-file
+  [ "$status" -eq 0 ]
+  [ ! -s "$log" ]
+}
+
+@test "registration fails closed when the workflow lock is busy" {
+  printf 'one\n' > "$RIG/tmp/one.txt"
+
+  FAKE_LOCK_BUSY=1 register "$RIG/tmp/one.txt" scratch-file
+
+  [ "$status" -ne 0 ]
+  expect_output "could not acquire the Rig workflow lock"
+  [ ! -e "$RIG/memory/agent-artifacts.jsonl" ]
+}
+
+@test "a failing quarantine is reported and leaves the artifact in place" {
+  printf 'first\n' > "$RIG/tmp/first.txt"
+  register "$RIG/tmp/first.txt" scratch-file
+  [ "$status" -eq 0 ]
+
+  mkdir -p "$TEST_ROOT/readonly-trash"
+  chmod 500 "$TEST_ROOT/readonly-trash"
+  ln -s "$TEST_ROOT/readonly-trash" "$RIG/memory/artifacts-trash"
+
+  run_block clean
+
+  [ "$status" -eq 0 ]
+  expect_output "quarantine failed"
+  [ -f "$RIG/tmp/first.txt" ]
+  case "$(cat "$RIG/memory/agent-artifacts.jsonl")" in
+    *'"moved_to"'*) return 1 ;;
+  esac
+}
+
+@test "repo-tracking installs do not stage artifact runtime state" {
+  mkdir -p "$REPO/.rig/memory" "$REPO/.rig/tmp"
+  cp "$REPO_ROOT/templates/project/.rig/memory/.gitignore" "$REPO/.rig/memory/.gitignore"
+  cp "$REPO_ROOT/templates/project/.rig/.gitignore" "$REPO/.rig/.gitignore"
+  printf '{"kind":"scratch-file","path":"/tmp/x","session":"a"}\n' \
+    > "$REPO/.rig/memory/agent-artifacts.jsonl"
+  mkdir -p "$REPO/.rig/memory/artifacts-trash/20260101T000000Z"
+  printf 'moved\n' > "$REPO/.rig/memory/artifacts-trash/20260101T000000Z/note.txt"
+  printf 'scratch\n' > "$REPO/.rig/tmp/note.txt"
+
+  git -C "$REPO" check-ignore -q .rig/memory/agent-artifacts.jsonl
+  git -C "$REPO" check-ignore -q .rig/memory/artifacts-trash/20260101T000000Z/note.txt
+  git -C "$REPO" check-ignore -q .rig/tmp/note.txt
+
+  git -C "$REPO" add -A
+  staged="$(git -C "$REPO" diff --cached --name-only)"
+
+  case "$staged" in
+    *agent-artifacts.jsonl*|*artifacts-trash*|*.rig/tmp*) return 1 ;;
+  esac
+  case "$staged" in
+    *".rig/.gitignore"*|*".rig/memory/.gitignore"*) ;;
+    *) return 1 ;;
+  esac
+}
+
 @test "the artifact block quarantines through move and never deletes" {
   block="$(cat "$BLOCK")"
   case "$block" in
@@ -339,6 +515,15 @@ SH
   case "$block" in *"shutil.move"*) ;; *) return 1 ;; esac
   case "$block" in *"artifacts-trash"*) ;; *) return 1 ;; esac
   case "$block" in *"WRAP_ARTIFACT_MODE"*) ;; *) return 1 ;; esac
+  case "$block" in *"--ignored"*) ;; *) return 1 ;; esac
+
+  python3 - "$BLOCK" <<'PY'
+import sys
+source = open(sys.argv[1]).read()
+segment = source[source.index('if bucket == "candidate" and mode == "clean"'):]
+assert 'write_ledger(entries)' in segment
+assert segment.index('write_ledger(entries)') < segment.index('"- moved')
+PY
 }
 
 @test "wrap documents the report-first artifact surface and its exclusions" {
@@ -347,6 +532,10 @@ SH
   grep -Fq 'never removed by this step' "$WRAP"
   grep -Fq 'Task cards under `$RIG_DIR/tasks/`' "$WRAP"
   grep -Fq 'Background shells and processes' "$WRAP"
+  grep -Fq 'ignored files' "$WRAP"
+  grep -Fq 'WRAP_ARTIFACT_DECLINE=all' "$WRAP"
+  grep -Fq 'per-file `path` + `sha256` + `size` manifest' "$WRAP"
+  grep -Fq 'WRAP_ARTIFACT_LOCK_TOKEN' "$WRAP"
   grep -Fq '**Agent artifacts:**' "$WRAP"
   grep -Fq '/rig-wrap --clean-artifacts' "$WRAP"
 }
