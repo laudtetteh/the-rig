@@ -11,9 +11,10 @@ Pure diagnostic — no writes, no side effects.
   from `bin/rig doctor --json`.
 - **`/rig-status --health`:** doctor's failing and advisory checks rendered with
   their own `fix:` hints, from `bin/rig doctor --health`, plus one hook-wiring
-  line for each provider selected in `$RIG_DIR/install-targets.json`. Doctor only
-  sees the runtime it runs under, so a Codex or OpenCode target's hooks are
-  verified by the provider preflight in step 3, not inferred from Claude.
+  line for each provider selected in `$RIG_DIR/install-targets.json`. Doctor's
+  Codex hook checks only run inside a Codex session, so a Codex or OpenCode
+  target's hooks are verified by the provider preflight in step 3, not inferred
+  from Claude.
 
 This command replaces the former `/rig-status`, which shadowed Claude Code's
 built-in `/status` panel (version, model, account, API connectivity). In Claude
@@ -148,7 +149,8 @@ Stop here in default mode.
 
 `--health` has no opinion of its own about doctor's checks. It renders doctor's
 failing and advisory checks, plus one provider hook-wiring line per selected
-provider for the providers doctor cannot see from the current runtime. That
+provider: Codex hook wiring (doctor only checks it inside a Codex session) and
+OpenCode adapters (doctor reports them only when failing or advisory). That
 preflight does not restate doctor's checks, memory inventory, or permission
 count, so it cannot reach a different verdict about them; if doctor and this
 report ever disagree, this command is wrong.
@@ -176,9 +178,16 @@ Then print the renderer's output verbatim under `**Doctor checks:**`. Keep every
 not add checks, reorder them, recompute counts, or write your own repair steps:
 if a line seems missing, rerun the renderer instead of reconstructing it.
 
-Finish with one summary line. Two counts feed it: the doctor renderer's own
-failing count and `PROVIDER_FAILS` from the step 3 preflight. Never count a
-provider advisory as failing. Branch on the combined failing count, never on
+Doctor's first line is its own verdict, `Rig health: ...`. When `PROVIDER_FAILS`
+is greater than 0 and that verdict says healthy, replace only that line with
+`Rig health: doctor checks healthy, [PROVIDER_FAILS] provider hook check(s)
+failing` so the report never announces healthy and failing together. Keep
+doctor's `Checks:` line and every check line as printed; when doctor itself
+reports failing checks, leave its verdict line unchanged.
+
+Finish with one summary line. Three counts feed it: doctor's failing count,
+`PROVIDER_FAILS` and `PROVIDER_ADVISORIES` from the step 3 preflight. Never count
+a provider advisory as failing. Branch on the combined failing count, never on
 whether an advisory line exists: an advisory-only run is healthy.
 
 - `Rig health: healthy` (including `healthy, 1 advisory`) and `PROVIDER_FAILS`
@@ -188,7 +197,7 @@ whether an advisory line exists: an advisory-only run is healthy.
 - doctor failing count + `PROVIDER_FAILS` greater than 0 →
   `**Overall: ✗ [N] failing, [M] advisory** — see the FAIL and ADVISORY lines above`.
 
-Never print ✗ when the combined failing count is 0.
+Never print ✗ when the failing count is 0.
 
 Do not list the issues again; the user has already read them.
 
@@ -211,16 +220,19 @@ ISSUE_TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; prin
 
 ### 3. Provider hook wiring (selected providers)
 
-Doctor validates Claude settings from any runtime, but its Codex hook checks
-only run inside a Codex session (`CODEX_THREAD_ID`). A Codex- or OpenCode-driven
-project therefore needs its own hook-wiring check. Run this block once and place
-its output under the identity lines, above `**Doctor checks:**`:
+Doctor's `settings_json` check parses Claude settings as JSON from any runtime but
+does not verify hook registration, and its Codex hook checks only run inside a
+Codex session (`CODEX_THREAD_ID`). The preflight below covers Codex hook wiring,
+summarizes OpenCode adapters, and deliberately leaves a Claude-only report
+untouched for compatibility. Run this block once and place its output under the
+identity lines, above `**Doctor checks:**`:
 
 ```bash
 # provider-health:start
-# One line per provider selected in $RIG_DIR/install-targets.json. Prints nothing
-# for a Claude-only target: doctor's settings_json check already covers Claude,
-# and staying silent keeps that report byte-identical to the doctor-only render.
+# One line per provider selected in $RIG_DIR/install-targets.json. A Claude-only
+# target intentionally prints nothing: its report stays doctor-only for
+# compatibility. Doctor's settings_json only validates JSON, so this skip is
+# *not* Claude hook validation — do not describe it that way.
 REPO="${REPO:-$(git rev-parse --show-toplevel)}"
 if [ -z "${RIG_DIR:-}" ]; then
   if [ -e "$REPO/.rigpath" ] || [ -L "$REPO/.rigpath" ]; then
@@ -250,16 +262,23 @@ OPENCODE_WIRING = [".opencode/plugins/rig-guard.ts",
                    ".opencode/rig-lifecycle/core.mjs"]
 ORDER = ["claude", "codex", "opencode"]
 REINSTALL = {"claude": "install.sh --project-only --project-agent claude --strategy merge",
-             "codex": "install.sh --project-only --project-agent codex --strategy merge",
-             "opencode": "install.sh --project-only --project-agent opencode --strategy merge"}
+             "codex": "install.sh --project-only --project-agent codex --strategy merge"}
 UPGRADE = "/rig-upgrade --scope=project --mode=agent"
 
 output = []
 failing = 0
+advisory = 0
 
 
 def pass_line(provider, detail):
     output.append(f"**Hooks ({provider}):** \u2713 {detail}")
+
+
+def advisory_line(provider, detail, fix):
+    global advisory
+    advisory += 1
+    output.append(f"ADVISORY  hooks({provider}): {detail}")
+    output.append(f"      fix: {fix}")
 
 
 def fail_line(provider, detail, fix):
@@ -368,12 +387,52 @@ def check_codex():
                            f"for all {len(CODEX_EVENTS)} expected events; adapter executable")
 
 
+def rig_recorded_paths():
+    """Paths recorded as Rig-owned in provenance, as doctor computes them (#902)."""
+    manifest = os.path.join(rig, "memory", ".rig-manifest")
+    paths = set()
+    try:
+        with open(manifest) as handle:
+            for line in handle:
+                fields = line.split(None, 1)
+                if len(fields) == 2:
+                    paths.add(fields[1].strip())
+    except OSError:
+        return set()
+    provenance = os.path.join(rig, "memory", ".rig-manifest.json")
+    try:
+        with open(provenance) as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return set()
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, dict):
+        return set()
+    return {rel for rel, entry in entries.items()
+            if isinstance(rel, str) and rel in paths and isinstance(entry, dict)
+            and entry.get("owner") == "rig"}
+
+
 def check_opencode():
     missing = [rel for rel in OPENCODE_WIRING
                if not os.path.isfile(os.path.join(root, rel))]
-    if missing:
+    recorded_paths = rig_recorded_paths()
+    recorded = [rel for rel in OPENCODE_WIRING if rel in recorded_paths]
+    if recorded and missing:
         fail_line("OpenCode", "adapter wiring missing: " + ", ".join(missing),
-                  REINSTALL["opencode"] + " (or " + UPGRADE + ")")
+                  "preview a project-only Rig installer upgrade")
+    elif not recorded:
+        # Doctor treats an install from before the OpenCode adapters as an
+        # advisory gap, not a failure; match that severity here.
+        advisory_line("OpenCode",
+                      "adapter wiring is not recorded as Rig-owned manifest "
+                      "provenance; preview a project-only Rig installer upgrade to add it",
+                      "preview a project-only Rig installer upgrade")
+    elif len(recorded) != len(OPENCODE_WIRING):
+        advisory_line("OpenCode",
+                      "adapter wiring present but only partly recorded as "
+                      "Rig-owned manifest provenance",
+                      "preview a project-only Rig installer upgrade")
     else:
         pass_line("OpenCode", "plugin adapters present: .opencode/plugins/rig-guard.ts "
                               "and .opencode/plugins/rig-lifecycle.ts (+ core modules)")
@@ -405,17 +464,21 @@ The block exits 1 when a provider check fails and still prints every line, like
 
 Rules for this section:
 
-- Count the `FAIL  hooks(` lines as `PROVIDER_FAILS`. Report them verbatim and
+- Count the `FAIL  hooks(` lines as `PROVIDER_FAILS` and the
+  `ADVISORY  hooks(` lines as `PROVIDER_ADVISORIES`. Report them verbatim and
   keep each `fix:` line — it is the repair path for that provider. Added to
-  doctor's failing count, `PROVIDER_FAILS` is the N in the overall line, so N
-  always equals the FAIL lines printed in the report.
+  doctor's counts, they are the N and M in the overall line, so N and M always
+  equal the FAIL and ADVISORY lines printed in the report.
+- OpenCode severity matches doctor: an adapter set with no manifest provenance is
+  an advisory gap, and it fails only when a recorded Rig-owned adapter is
+  missing.
 - Print one line per selected provider. A mixed project reports Claude and Codex
   (and OpenCode when selected) separately; never summarize them as "all required
   hooks".
 - A provider the block did not print is not installed for this project. Do not
   check it, and do not describe another provider's green line as covering it.
-- A Claude-only target prints nothing here. The report is then exactly the
-  doctor render, unchanged.
+- A Claude-only target prints nothing here: its report stays doctor-only for
+  compatibility, not because doctor validated Claude hook registration.
 
 ### 4. Optional provider hint (Claude Code only)
 

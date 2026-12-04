@@ -78,6 +78,23 @@ seed_opencode() {
   printf '// lifecycle core\n' > "$CASE/.opencode/rig-lifecycle/core.mjs"
 }
 
+record_opencode() {
+  python3 - "$CASE/.rig/memory" <<'PY'
+import json
+import os
+import sys
+
+rels = [".opencode/plugins/rig-guard.ts", ".opencode/rig-guard/core.mjs",
+        ".opencode/plugins/rig-lifecycle.ts", ".opencode/rig-lifecycle/core.mjs"]
+memory = sys.argv[1]
+with open(os.path.join(memory, ".rig-manifest"), "a") as handle:
+    for rel in rels:
+        handle.write("hash  " + rel + "\n")
+with open(os.path.join(memory, ".rig-manifest.json"), "w") as handle:
+    json.dump({"entries": {rel: {"owner": "rig"} for rel in rels}}, handle)
+PY
+}
+
 # ── Claude-only ───────────────────────────────────────────────────────────────
 
 @test "provider block: Claude-only target prints nothing so the report stays byte-identical" {
@@ -186,6 +203,7 @@ seed_opencode() {
 @test "provider block: OpenCode-only target checks plugin adapter wiring" {
   seed_targets '"opencode"'
   seed_opencode
+  record_opencode
   run_health
   [ "$status" -eq 0 ]
   [[ "$output" == *"**Hooks (OpenCode):**"* ]] || return 1
@@ -194,14 +212,25 @@ seed_opencode() {
   [[ "$output" != *"Claude"* ]] || return 1
 }
 
-@test "provider block: missing OpenCode lifecycle adapter fails and names the file" {
+@test "provider block: OpenCode adapters without manifest provenance are advisory, not failing" {
   seed_targets '"opencode"'
   seed_opencode
+  run_health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ADVISORY  hooks(OpenCode): adapter wiring is not recorded as Rig-owned manifest provenance"* ]] || return 1
+  [[ "$output" == *"fix: preview a project-only Rig installer upgrade"* ]] || return 1
+  [[ "$output" != *"FAIL  hooks(OpenCode)"* ]] || return 1
+}
+
+@test "provider block: a recorded but missing OpenCode adapter fails and names the file" {
+  seed_targets '"opencode"'
+  seed_opencode
+  record_opencode
   rm "$CASE/.opencode/plugins/rig-lifecycle.ts"
   run_health
   [ "$status" -eq 1 ]
   [[ "$output" == *"FAIL  hooks(OpenCode): adapter wiring missing: .opencode/plugins/rig-lifecycle.ts"* ]] || return 1
-  [[ "$output" == *"fix: install.sh --project-only --project-agent opencode --strategy merge"* ]] || return 1
+  [[ "$output" == *"fix: preview a project-only Rig installer upgrade"* ]] || return 1
 }
 
 # ── Selection edge cases ──────────────────────────────────────────────────────
@@ -236,7 +265,11 @@ seed_opencode() {
   grep -Fq '### 3. Provider hook wiring (selected providers)' "$COMMAND"
   grep -Fq 'install-targets.json' "$COMMAND"
   grep -Fq 'PROVIDER_FAILS' "$COMMAND"
-  grep -Fq 'A Claude-only target prints nothing here.' "$COMMAND"
+  grep -Fq 'A Claude-only target prints nothing here:' "$COMMAND"
+  grep -Fq 'not because doctor validated Claude hook registration' "$COMMAND"
+  grep -Fq 'Never print ✗ when the failing count is 0.' "$COMMAND"
+  grep -Fq 'PROVIDER_ADVISORIES' "$COMMAND"
+  grep -Fq 'Rig health: doctor checks healthy, [PROVIDER_FAILS] provider hook check(s)' "$COMMAND"
   grep -Fq 'never summarize them as "all required' "$COMMAND"
   run grep -Fq 'all required hooks' "$COMMAND"
   [ "$status" -ne 0 ]
@@ -271,4 +304,39 @@ PY
     --output "$generated/opencode" --base-branch main "$COMMAND"
   [ "$status" -eq 0 ]
   grep -Fq '# provider-health:start' "$generated/opencode/rig-status.md"
+}
+
+@test "provider block: event lists match the shipped Claude and Codex hook manifests" {
+  run python3 - "$COMMAND" \
+    "$REPO_ROOT/templates/project/.codex/hooks.json" \
+    "$REPO_ROOT/templates/project/.claude/settings.json" \
+    "$BATS_TEST_FILENAME" <<'PY'
+import ast
+import json
+import pathlib
+import re
+import sys
+
+command, codex_hooks, claude_settings, tests = sys.argv[1:5]
+text = pathlib.Path(command).read_text()
+
+
+def declared(name, body):
+    match = re.search(name + r" = \[(.*?)\]", body, re.S)
+    assert match, name
+    return ast.literal_eval("[" + match.group(1) + "]")
+
+
+claude = declared("CLAUDE_EVENTS", text)
+codex = declared("CODEX_EVENTS", text)
+assert set(claude) == set(json.loads(pathlib.Path(claude_settings).read_text())["hooks"])
+assert set(codex) == set(json.loads(pathlib.Path(codex_hooks).read_text())["hooks"])
+
+# The test fixtures must not drift from the shipped manifests either.
+fixtures = re.findall(r"events = \[(.*?)\]", pathlib.Path(tests).read_text(), re.S)
+assert len(fixtures) == 2, len(fixtures)
+assert set(ast.literal_eval("[" + fixtures[0] + "]")) == set(claude)
+assert set(ast.literal_eval("[" + fixtures[1] + "]")) == set(codex)
+PY
+  [ "$status" -eq 0 ]
 }
