@@ -7,3 +7,6 @@
 # evidence, not project history. The report path is still printed; it is just
 # not stageable, so a repo-tracked upgrade never dirties the tree (#903).
 /upgrade-reports/
+# Per-run conflict reports from partial convergence (#920). Same rule: local
+# review evidence, printed in the summary, never committed.
+/upgrade-conflicts/
