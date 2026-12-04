@@ -66,13 +66,6 @@ _CONFLICT_END = re.compile(r"^>{7}(?: |$)")
 _SNIPPET_LIMIT = 200
 
 
-def _snippet(lines):
-    text = "".join(lines)
-    if len(text) > _SNIPPET_LIMIT:
-        text = text[:_SNIPPET_LIMIT] + "…"
-    return text
-
-
 def _snippet_text(text):
     if len(text) > _SNIPPET_LIMIT:
         text = text[:_SNIPPET_LIMIT] + "..."
@@ -136,28 +129,6 @@ def _split_merge_output(merged_text):
     if pending:
         segments.append(("text", "".join(pending)))
     return segments
-
-
-def _parse_conflict_hunks(merged_text, label):
-    """Turn git's conflict markers into structured conflict records.
-
-    Reporting which hunks actually collided is the whole point of refusing
-    with detail rather than a generic "customized, skipped".
-    """
-    segments = _split_merge_output(merged_text)
-    if segments is None:
-        return []
-    hunks = []
-    for kind, value in segments:
-        if kind != "conflict":
-            continue
-        hunks.append({
-            "path": "%s hunk %d" % (label, len(hunks) + 1),
-            "current": _snippet_text(value["ours"]),
-            "incoming": _snippet_text(value["theirs"]),
-            "base": _snippet_text(value["base"]),
-        })
-    return hunks
 
 
 def _prompt_conflict(index, conflict, stream):

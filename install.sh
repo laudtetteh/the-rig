@@ -1766,6 +1766,10 @@ UPGRADE_CARRIED_FORWARD_COUNT=0
 UPGRADE_CONFLICT_DIR=""
 UPGRADE_CONFLICT_REPORTS=()   # "rel|report_path"
 UPGRADE_CONFLICT_ENTRIES=()  # "rel|conflict_count|report_path"
+# Absolute paths whose mode a convergence write deliberately preserved. The
+# post-copy chmod pass must not re-enable a hook the user disabled with
+# `chmod -x` (#920).
+UPGRADE_PRESERVED_MODE_PATHS=()
 UPGRADE_REMOVED_COUNT=0
 UPGRADE_STALE_COUNT=0
 # Subset of UPGRADE_STALE_COUNT that --repair-stale did not (and, for
@@ -1938,6 +1942,8 @@ upgrade_set_executable_bits() {
   while IFS= read -r -d '' path; do
     # A skipped customized file keeps the mode the user left, too.
     upgrade_skipped_path "${rel}$(basename "$path")" "$path" && continue
+    # A converged file's mode was preserved on purpose (#920).
+    mode_preserved_this_run "$path" && continue
     chmod +x "$path"
     refresh_executable_manifest_entry "$path" "${rel}$(basename "$path")"
   done < <(find -P "$directory" -maxdepth 1 -type f -name "$pattern" -print0)
@@ -4180,6 +4186,32 @@ PYEOF
   fi
 }
 
+# True when a convergence write this run kept PATH's existing mode, so the
+# post-copy executable-bit pass must leave it alone.
+mode_preserved_this_run() {
+  local path="$1" candidate
+  for candidate in ${UPGRADE_PRESERVED_MODE_PATHS[@]+"${UPGRADE_PRESERVED_MODE_PATHS[@]}"}; do
+    [[ "$candidate" == "$path" ]] && return 0
+  done
+  return 1
+}
+
+# Write a merged result without changing the file's existing mode. `cp`
+# adopts the source file's mode, so a user who disabled a hook with
+# `chmod -x` would have it silently re-enabled by a convergence that applied
+# an unrelated upstream hunk. The merged content is ours; the mode is theirs.
+_merged_write_preserving_mode() {
+  local merged="$1" dest="$2" base="$3" mode=""
+  if [[ -f "$dest" && ! -L "$dest" ]]; then
+    mode="$(manifest_artifact_mode "$dest")"
+  fi
+  if [[ -n "$mode" ]]; then
+    chmod "$mode" "$merged" 2>/dev/null || true
+  fi
+  UPGRADE_PRESERVED_MODE_PATHS[${#UPGRADE_PRESERVED_MODE_PATHS[@]}]="$dest"
+  _upgrade_write "$merged" "$dest" "$base"
+}
+
 # Attempt a convergence merge for one customized file. The caller invokes
 # this via command substitution ($(...)), which runs it in a subshell -- so,
 # unlike most helpers in this script, it cannot hand data back through a
@@ -4582,19 +4614,9 @@ PYEOF
     # block (ours / markers / ask) with a bounded report. Only a result that
     # genuinely cannot be produced falls through to the old skip/prompt path.
     #
-    # `--strategy interactive` is the one exception: it is an explicit
-    # request to be asked about every customized file (#880), so converging
-    # silently behind that promise would break the contract. It always
-    # reaches the per-file prompt.
-    if [[ "$COLLISION_STRATEGY" == interactive ]]; then
-      blank
-      warn "Customized file detected: ${rel}"
-      echo "  Your version differs from what The Rig originally installed."
-      echo "  The new Rig version also modifies this file."
-      blank
-      prompt_customized_file_choice "$src" "$dest" "$base" "$rel" "$new_hash" "$manifest_file"
-      return
-    fi
+    # `--strategy interactive` never reaches this function: copy_file() owns
+    # that strategy's per-file prompt (issue #880), so it cannot be silently
+    # converged behind the operator's back.
     local _merge_raw _merge_rc _conflict_count _report_path
     _merge_rc=0
     if _merge_raw="$(attempt_convergence_merge "$src" "$dest" "$rel" "$manifest_hash")"; then
@@ -4611,7 +4633,7 @@ except Exception:
 
     if [[ "$_merge_rc" -eq 0 ]]; then
       if [[ "$AGENT_DRY_RUN" != true ]]; then
-        _upgrade_write "$MERGE_OUTPUT" "$dest" "$base"
+        _merged_write_preserving_mode "$MERGE_OUTPUT" "$dest" "$base"
         # Baseline = what Rig itself would install here, so the merged
         # customization stays detectable as customized (#636).
         write_manifest_entry \
