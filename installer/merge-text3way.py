@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plain-text three-way merge fallback (issue #444, lane 444-C).
+"""Plain-text three-way merge fallback (issue #444 lane 444-C, issue #920).
 
 The catch-all for any customized artifact with no known structure (shell
 scripts, plain docs, anything not handled by merge-json.py, merge-toml.py, or
@@ -19,18 +19,34 @@ customization or the incoming Rig improvement. Now that
 installer/resolve-historical-base.py proves a base by hash (issue #560), the
 ambiguity is gone and standard diff3 semantics apply.
 
+Issue #920 makes the merge *partial*: when `git merge-file` reports
+conflicting hunks, every non-conflicting upstream hunk is still applied and
+each conflicting hunk is resolved according to --conflicts:
+
+  ours     (default)  keep the user's side of that hunk
+  markers             write diff3 markers so the user can resolve in place
+  ask                 prompt once per hunk (tty only); without a tty it
+                      falls back to ours and reports that it did
+
+The output file is written for a partial merge too. Exit code 0 means merged
+(clean or partial) and 1 means refused with nothing written. Only a result
+that genuinely cannot be produced refuses: no base, git unavailable, or git
+itself failing.
+
 Without a trusted base the old conservative behaviour is unchanged: any
 difference between current and incoming is a conflict. The conflict report is
-specific either way -- git's conflicting hunks when a base was available, or
-every differing line range between current and incoming (via difflib) when it
-was not.
+specific either way -- git's conflicting hunks (with base/ours/theirs and the
+output line range) when a base was available, or every differing line range
+between current and incoming (via difflib) when it was not, with
+"no_base": true saying why.
 
 Usage:
     merge-text3way.py --current <path> --incoming <path> --output <path> \
-        [--base <path>]
+        [--base <path>] [--conflicts ours|markers|ask]
 
 Prints one JSON report line to stdout (same shape as merge-json.py) and
-exits 0 (merged), 1 (conflicts, nothing written), or 2 (I/O failure).
+exits 0 (merged, possibly partial), 1 (conflicts, nothing written), or 2
+(I/O failure).
 """
 import argparse
 import difflib
@@ -40,7 +56,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _convergence_common import merge_text_3way  # noqa: E402
+from _convergence_common import (  # noqa: E402
+    CONFLICT_MODES,
+    DEFAULT_CONFLICT_MODE,
+    merge_text_3way,
+)
 
 _SNIPPET_LIMIT = 200
 
@@ -58,7 +78,7 @@ def read_lines(path):
 def snippet(lines):
     text = "".join(lines)
     if len(text) > _SNIPPET_LIMIT:
-        text = text[:_SNIPPET_LIMIT] + "…"
+        text = text[:_SNIPPET_LIMIT] + "..."
     return text
 
 
@@ -78,12 +98,26 @@ def line_conflicts(current_lines, incoming_lines):
     return conflicts
 
 
+def write_output(path, lines):
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".rig-merge-text.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.writelines(lines)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base")
     parser.add_argument("--current", required=True)
     parser.add_argument("--incoming", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--conflicts", default=DEFAULT_CONFLICT_MODE,
+                        choices=list(CONFLICT_MODES))
     args = parser.parse_args()
 
     try:
@@ -100,37 +134,67 @@ def main():
 
     if current_lines == incoming_lines:
         merged_lines = current_lines
+        partial = False
+        conflicts = []
+        meta = {"mode": args.conflicts, "fallback": ""}
     elif base_lines is not None and current_lines == base_lines:
         merged_lines = incoming_lines
+        partial = False
+        conflicts = []
+        meta = {"mode": args.conflicts, "fallback": ""}
     elif base_lines is not None and incoming_lines == base_lines:
         merged_lines = current_lines
+        partial = False
+        conflicts = []
+        meta = {"mode": args.conflicts, "fallback": ""}
     elif base_lines is not None:
-        merged_text, hunks = merge_text_3way(
-            "".join(base_lines), "".join(current_lines), "".join(incoming_lines)
+        merged_text, conflicts, meta = merge_text_3way(
+            "".join(base_lines),
+            "".join(current_lines),
+            "".join(incoming_lines),
+            conflicts_mode=args.conflicts,
         )
         if merged_text is None:
-            # Real overlapping edits, or git unavailable. Fall back to the
-            # difflib report when git gave us no hunks to show.
-            conflicts = hunks or line_conflicts(current_lines, incoming_lines)
-            print(json.dumps({"ok": False, "conflicts": conflicts}))
+            # git unavailable, git itself broke, or an unparseable marker
+            # stream. Fall back to the difflib report so the refusal still
+            # names every differing region.
+            report = {
+                "ok": False,
+                "partial": False,
+                "conflicts": line_conflicts(current_lines, incoming_lines),
+                "mode": meta.get("mode", args.conflicts),
+                "fallback": meta.get("fallback", ""),
+                "reason": "line-level merge unavailable; nothing written",
+            }
+            print(json.dumps(report))
             return 1
         merged_lines = [merged_text]
+        partial = bool(meta.get("partial"))
     else:
-        conflicts = line_conflicts(current_lines, incoming_lines)
-        print(json.dumps({"ok": False, "conflicts": conflicts}))
+        report = {
+            "ok": False,
+            "partial": False,
+            "conflicts": line_conflicts(current_lines, incoming_lines),
+            "no_base": True,
+            "mode": args.conflicts,
+            "fallback": "",
+            "reason": (
+                "no trusted historical base; whole-file comparison only, so "
+                "every difference is a conflict"
+            ),
+        }
+        print(json.dumps(report))
         return 1
 
-    directory = os.path.dirname(os.path.abspath(args.output)) or "."
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".rig-merge-text.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            handle.writelines(merged_lines)
-        os.replace(tmp, args.output)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
-    print(json.dumps({"ok": True, "conflicts": []}))
+    write_output(args.output, merged_lines)
+    report = {
+        "ok": True,
+        "partial": partial,
+        "conflicts": conflicts,
+        "mode": meta.get("mode", args.conflicts),
+        "fallback": meta.get("fallback", ""),
+    }
+    print(json.dumps(report))
     return 0
 
 

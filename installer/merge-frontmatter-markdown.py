@@ -25,18 +25,24 @@ issue #444 lane 444-B never supplied a base, which made "both sides edited
 this document anywhere" an automatic conflict; on the real downstream install
 that motivated issue #561 that rule alone left 13 of 13 customized command
 files refusing even with a perfect base. Overlapping edits to the same region
-are still a genuine conflict and are still refused, with the specific hunks
-reported.
+are resolved per --conflicts (ours by default, markers, or interactive ask)
+and reported as a partial merge (issue #920), so the non-overlapping upstream
+prose changes are no longer discarded because one block collided.
+
+The frontmatter block itself is never partially rewritten: a conflicting key
+is reported by name and the file is refused whole. That is deliberate -- a
+half-merged YAML block would be a syntax edit this tool cannot verify.
 
 Without a trusted base the old behaviour is unchanged: differing bodies are
 reported as a conflict rather than guessed, never semantically merged.
 
 Usage:
     merge-frontmatter-markdown.py --current <path> --incoming <path> \
-        --output <path> [--base <path>]
+        --output <path> [--base <path>] [--conflicts ours|markers|ask]
 
 Prints one JSON report line to stdout (same shape as merge-json.py) and
-exits 0 (merged), 1 (conflicts, nothing written), or 2 (I/O failure).
+exits 0 (merged, possibly partial), 1 (conflicts, nothing written), or 2
+(I/O failure).
 """
 import argparse
 import json
@@ -46,7 +52,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _convergence_common import merge_dict, merge_text_3way  # noqa: E402
+from _convergence_common import (  # noqa: E402
+    CONFLICT_MODES,
+    DEFAULT_CONFLICT_MODE,
+    merge_dict,
+    merge_text_3way,
+)
 
 _KV_RE = re.compile(r'^([A-Za-z0-9_.\-]+):[ \t]?(.*)$')
 
@@ -129,6 +140,8 @@ def main():
     parser.add_argument("--current", required=True)
     parser.add_argument("--incoming", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--conflicts", default=DEFAULT_CONFLICT_MODE,
+                        choices=list(CONFLICT_MODES))
     args = parser.parse_args()
 
     try:
@@ -162,24 +175,55 @@ def main():
     # merge_dict compares the body as one atomic value, so any concurrent edit
     # to the document lands here as a single "body" conflict. With a trusted
     # base that is far too coarse: edits to different sections of the same file
-    # merge cleanly line-level. Retry just the body, and keep the conflict only
-    # if the regions genuinely overlap.
+    # merge cleanly line-level. Retry just the body, and resolve overlapping
+    # hunks per --conflicts instead of refusing the whole file (issue #920).
     # Guard on the base FILE existing, not just on the flag being set: load()
     # returns an empty body for a missing path, which would be a fabricated
     # base rather than a trusted one.
+    partial = False
+    meta = {"mode": args.conflicts, "fallback": ""}
     body_conflicts = [c for c in conflicts if c["path"] == "body"]
     if body_conflicts and args.base and os.path.exists(args.base):
-        merged_body, hunks = merge_text_3way(
-            base_body, cur_body, inc_body, label="body"
+        merged_body, hunks, meta = merge_text_3way(
+            base_body, cur_body, inc_body, label="body",
+            conflicts_mode=args.conflicts,
         )
         if merged_body is not None:
             conflicts = [c for c in conflicts if c["path"] != "body"]
             merged["body"] = merged_body
+            if hunks:
+                # A partial body merge is success with conflicts, not a skip.
+                # The frontmatter keys (if any) merged cleanly above; the body
+                # is the only partial part, so the file can be written.
+                conflicts = conflicts + hunks
+                partial = True
         elif hunks:
             conflicts = [c for c in conflicts if c["path"] != "body"] + hunks
 
-    if conflicts:
-        print(json.dumps({"ok": False, "conflicts": conflicts}))
+    if conflicts and not partial:
+        print(json.dumps({
+            "ok": False,
+            "partial": False,
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": meta.get("mode", args.conflicts),
+            "fallback": meta.get("fallback", ""),
+            "reason": "structure-aware merge cannot partially edit frontmatter keys",
+        }))
+        return 1
+    if partial and any(entry["path"].startswith("frontmatter") for entry in conflicts):
+        # Defensive: a partial body merge must never be written alongside an
+        # unresolved frontmatter conflict -- that would be the syntax edit
+        # this helper refuses to make.
+        print(json.dumps({
+            "ok": False,
+            "partial": False,
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": meta.get("mode", args.conflicts),
+            "fallback": meta.get("fallback", ""),
+            "reason": "frontmatter conflict outranks a partial body merge",
+        }))
         return 1
 
     # render()'s dict-mode reconstruction always drops any comment or blank
@@ -209,7 +253,14 @@ def main():
         if os.path.exists(tmp):
             os.unlink(tmp)
 
-    print(json.dumps({"ok": True, "conflicts": []}))
+    report = {
+        "ok": True,
+        "partial": partial,
+        "conflicts": conflicts if partial else [],
+        "mode": meta.get("mode", args.conflicts),
+        "fallback": meta.get("fallback", ""),
+    }
+    print(json.dumps(report))
     return 0
 
 

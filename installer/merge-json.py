@@ -52,6 +52,11 @@ def main():
     parser.add_argument("--current", required=True)
     parser.add_argument("--incoming", required=True)
     parser.add_argument("--output", required=True)
+    # Accepted for interface parity with merge-text3way.py and
+    # merge-frontmatter-markdown.py. A structured object is never partially
+    # rewritten, so the mode cannot apply: the whole file is refused with
+    # per-key conflicts instead.
+    parser.add_argument("--conflicts", default="ours")
     args = parser.parse_args()
 
     try:
@@ -74,7 +79,18 @@ def main():
     merged = merge_dict(base if isinstance(base, dict) else {}, current, incoming, "", conflicts)
 
     if conflicts:
-        print(json.dumps({"ok": False, "conflicts": conflicts}))
+        # Issue #920: a structured file is never partially rewritten -- a
+        # half-merged object is exactly the syntax edit this helper cannot
+        # verify. It must still report every conflicting key by name, so the
+        # caller can present a review surface instead of a silent skip.
+        print(json.dumps({
+            "ok": False,
+            "partial": False,
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": "whole-file",
+            "reason": "key conflict; structured merge refuses partial object edits",
+        }))
         return 1
 
     directory = os.path.dirname(os.path.abspath(args.output)) or "."
