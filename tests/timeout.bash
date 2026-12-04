@@ -51,21 +51,29 @@ rig_timeout() {
   # `set -m` gives the command its own process group so TERM and the KILL
   # escalation reach its children too; a child that ignores TERM (or an
   # orphaned grandchild holding the output pipe) would otherwise outlive the
-  # guard. The watchdog is reaped on the success path so no `sleep` lingers.
+  # guard.
+  #
+  # The watchdog body is detached from stdout/stderr and is itself killed as a
+  # process group on the success path. Without both, the watchdog's `sleep N`
+  # keeps the caller's pipe open and every successful guarded call blocks for
+  # its full timeout — bats `run` waits on that pipe, so the "fast fail" guard
+  # would slow every passing test to the bound.
+  local _job_control_was_on=false
+  case "$-" in *m*) _job_control_was_on=true ;; esac
   set -m
   "$@" <&0 &
   local child=$!
-  set +m
   (
     sleep "$seconds"
     kill -TERM -- -"$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null || exit 0
     sleep 2
     kill -KILL -- -"$child" 2>/dev/null || kill -KILL "$child" 2>/dev/null
-  ) &
+  ) >/dev/null 2>&1 &
   local watchdog=$!
+  [[ "$_job_control_was_on" == true ]] || set +m
   wait "$child"
   local status=$?
-  kill "$watchdog" 2>/dev/null
+  kill -TERM -- -"$watchdog" 2>/dev/null || kill "$watchdog" 2>/dev/null
   wait "$watchdog" 2>/dev/null
   return "$status"
 }

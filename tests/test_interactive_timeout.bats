@@ -63,5 +63,15 @@ SH
 @test "a non-numeric timeout is rejected instead of swallowing the command" {
   run rig_timeout sleep 10
   [ "$status" -eq 2 ]
-  [[ "$output" == *"positive integer"* ]]
+  [[ "$output" == *"positive integer"* ]] || return 1
+}
+
+@test "a successful guarded command returns at once, not at its timeout" {
+  # The watchdog must not hold the caller's pipe open: bats `run` waits on
+  # that pipe, so an unreaped watchdog would make every passing call cost its
+  # full bound.
+  local start="$SECONDS"
+  run env RIG_TEST_NO_PERL=1 bash -c 'source "$1/tests/timeout.bash"; rig_timeout 20 true' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ $((SECONDS - start)) -le 5 ] || { echo "# success path waited for the watchdog"; return 1; }
 }
