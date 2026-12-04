@@ -4240,6 +4240,75 @@ _copy_global_file_upgrade() {
     "$manifest_file" none "$rig_owned_default"
 }
 
+# ── GLOBAL BRAIN SPLIT MIGRATION (#835) ──────────────────────────────────────
+# The #819 split shipped a smaller always-on core plus on-demand rig-rules/
+# files. Fresh installs got it; upgraded installs did not, because the global
+# CLAUDE.md is structurally user-owned and the upgrade preserves it.
+#
+# This is a deterministic, content-based migration — never a silent overwrite
+# of a customized brain:
+#   * installed file hashes to a known shipped pre-split template
+#     -> replace it with the current core (normal backup/journal path);
+#   * anything else -> keep it and write the current core beside it as
+#     CLAUDE.md.rig-new, then print the exact diff/merge command.
+# The hashes below are the complete set of distinct upstream global-brain
+# templates shipped between v1.16.0 and v1.32.1, the last pre-split release.
+GLOBAL_BRAIN_PRE_SPLIT_HASHES=(
+  f427b05b86f837b91fe8d963b89c4a10c247acad221c7084c10c7c6ef2aa618b
+  64548c2c0d30ee7b6ecb870da5494e01d3780a08e0a05d9c07cf16f4d75b2cba
+  c3e47f7723575299a6204ce5deb5174b3441138a08b0cc398bd73aaf8b6e2f02
+  2d578878dca84094348afa7a911e3934a4ae477d26b201925d6bd7562c52d463
+)
+
+global_brain_matches_known_pre_split() {
+  local file="$1" hash known
+  hash="$(sha256_file "$file")"
+  [[ -n "$hash" ]] || return 1
+  for known in "${GLOBAL_BRAIN_PRE_SPLIT_HASHES[@]}"; do
+    [[ "$hash" == "$known" ]] && return 0
+  done
+  return 1
+}
+
+migrate_pre_split_global_brain() {
+  local src="$1" dest="$2" rel="$3" manifest_file="$4"
+  [[ "$COLLISION_STRATEGY" == upgrade ]] || return 1
+  [[ "$rel" == "CLAUDE.md" && "$manifest_file" == "$GLOBAL_MANIFEST_FILE" ]] || return 1
+  [[ -f "$dest" && ! -L "$dest" ]] || return 1
+
+  local new_hash dest_hash sidecar
+  new_hash="$(sha256_file "$src")"
+  dest_hash="$(sha256_file "$dest")"
+  [[ -n "$new_hash" && -n "$dest_hash" ]] || return 1
+  [[ "$dest_hash" != "$new_hash" ]] || return 1
+
+  if global_brain_matches_known_pre_split "$dest"; then
+    if [[ "$AGENT_DRY_RUN" != true ]]; then
+      # Use the guard base ($HOME) so an interrupted migration is recoverable
+      # by --recover, which resolves the same base (#893).
+      if ! _upgrade_write "$src" "$dest" "$CLAUDE_GUARD_BASE"; then
+        return 0
+      fi
+      write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
+    fi
+    success "Migrated: ${rel} (adopted the on-demand rule split)"
+    record_upgrade_result updated "$rel"
+    return 0
+  fi
+
+  sidecar="${dest}.rig-new"
+  if [[ "$AGENT_DRY_RUN" != true ]] && ! cmp -s "$src" "$sidecar"; then
+    cp "$src" "$sidecar"
+  fi
+  warn "Global brain is customized; keeping it: ${rel}"
+  info "New split core written beside it: ${rel}.rig-new"
+  info "Review and merge with: diff -u \"$dest\" \"$sidecar\""
+  info "Then replace ${rel} with the merged result; your local edits stay in the same file."
+  record_upgrade_result preserved-user "$rel"
+  return 0
+}
+
+
 # ── RETIRED RIG ARTIFACTS (issues #714, #612) ───────────────────────────────
 # Upgrade removes an installed Rig artifact that the current release no
 # longer ships, but only when the manifest proves it unchanged; anything else
@@ -5175,7 +5244,12 @@ PYEOF
     # rig_owned_default=false: CLAUDE.md is user-owned (see is_rig_owned()'s
     # own classification comment), unlike the skills files below — a missing
     # manifest entry must default to skip-and-warn, not silent overwrite.
-    _copy_global_file_upgrade "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE" false
+    # The one deterministic exception is the #819 brain split: an exact old
+    # shipped template migrates to the new core, while a customized brain is
+    # preserved and gets CLAUDE.md.rig-new beside it (#835).
+    if ! migrate_pre_split_global_brain "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE"; then
+      _copy_global_file_upgrade "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE" false
+    fi
   else
     copy_file "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md"
   fi

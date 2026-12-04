@@ -297,6 +297,12 @@ The upgrade strategy auto-updates Rig-owned files (hooks, commands, processes) w
 unchanged, detects customizations and prompts, and always skips user-owned files
 (`CLAUDE.md`, `rules/`, `memory/`, `.github/`).
 
+The global `CLAUDE.md` has one deterministic exception: when it still matches a
+known shipped pre-split template exactly, the upgrade replaces it with the current
+core and the on-demand `rig-rules/` files. A customized brain is never overwritten;
+the new core is written beside it as `CLAUDE.md.rig-new`, and the installer prints
+the exact `diff -u` command to merge it yourself.
+
 ---
 
 ### 7 — New machine setup

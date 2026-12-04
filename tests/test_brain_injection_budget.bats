@@ -517,21 +517,21 @@ PYEOF
     grep -q "  .claude/rig-rules/$rule.md\$" "$fake_home/.agents/.rig-global-manifest"
   done
 
-  # The pre-split user-owned brain is preserved, not rewritten.
-  grep -q '^# CLAUDE.md — Global Identity$' "$fake_home/.claude/CLAUDE.md"
+  # The exact pre-split v1.32.1 brain is a known shipped template, so the
+  # #835 migration replaces it with the split core. No sidecar, because it was
+  # not customized.
   run grep -q '## On-demand rules' "$fake_home/.claude/CLAUDE.md"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 0 ]
+  [ ! -e "$fake_home/.claude/CLAUDE.md.rig-new" ]
 
-  # The dominant partial-upgrade state must be visible, not skipped: an old
-  # core that references none of the newly installed rule files (#798 review, D3).
+  # The pre-split advisory must clear after the deterministic migration.
   run env HOME="$fake_home" bash -c 'cd "$1" && ./bin/rig doctor --json' _ "$project"
   [ "$status" -le 1 ]
   printf '%s' "$output" | python3 -c '
 import json, sys
 report = json.load(sys.stdin)
 item = next(c for c in report["checks"] if c["name"] == "global_brain_rules")
-assert item["state"] == "advisory", item
-assert "predates the on-demand rule split" in item["detail"], item
-assert "4 rule files" in item["detail"], item
+assert item["state"] == "pass", item
+assert "4 on-demand rule files" in item["detail"], item
 '
 }
