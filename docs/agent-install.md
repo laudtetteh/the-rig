@@ -1,6 +1,6 @@
 # Agent install guide
 
-> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the pinned V2.4.2 runtime. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no global layer, wrap obligation, or subagent control policy.
+> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the pinned V2.4.2 runtime. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no Rig global layer, wrap obligation, or subagent control policy.
 
 How to install The Rig non-interactively — exact flag combinations for every scenario.
 
@@ -13,7 +13,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 
 | Flag | Values | What it does |
 |---|---|---|
-| `--global-only` | — | Install only the Claude Code global layer (`CLAUDE_CONFIG_DIR`, default `~/.claude/`); `--global-agent` may select Codex personal skills instead or as well |
+| `--global-only` | — | Install only the global layer: the Claude Code instruction layer by default, plus any Codex personal skills selected with `--global-agent` (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) |
 | `--project-only` | — | Install only the project layer (target repo) |
 | `--global-agent` | `claude` \| `codex` \| `both` \| `none` | Select global integrations independently |
 | `--project-agent` | `claude` \| `codex` \| `opencode` \| `both` \| `all` \| comma-separated providers \| `none` | Select project integrations independently; `both` stays Claude+Codex, `all` selects all three |
@@ -160,7 +160,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 Use `--project-agent claude,opencode` or `codex,opencode` for mixed projects;
 `both` remains Claude+Codex. Run `bin/rig doctor --json` from the installed
 project after installation. OpenCode commands and skills are project files;
-there is no OpenCode global install; the project tier installs a native session-binding adapter that records runtime-reported fork/child parentage, while wrap obligations and lifecycle support remain gated.
+there is no Rig-managed OpenCode global install; the project tier installs a native session-binding adapter that records runtime-reported fork/child parentage, while wrap obligations and lifecycle support remain gated.
 
 ---
 
@@ -181,9 +181,9 @@ The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
 under `$CODEX_HOME/skills/` when `CODEX_HOME` is set, and under `~/.agents/skills/`
 otherwise, including the matching `$rig-upgrade` bootstrap skill; Codex's global
 tier is skills-only and gets no instruction file or `rig-rules/`. OpenCode has no
-global layer. Selecting both agents installs both delivery surfaces while project
-workflows remain shared across all projects on the machine. Run this once per
-machine, not per project.
+Rig global layer (its runtime still loads its own global config root). Selecting
+both agents installs both delivery surfaces while project workflows remain shared
+across all projects on the machine. Run this once per machine, not per project.
 
 #### Provider configuration roots
 

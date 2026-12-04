@@ -5,7 +5,7 @@
 #
 # Usage:
 #   ./install.sh                  # Interactive mode — prompts for everything
-#   ./install.sh --global-only    # Install the Claude global layer only (CLAUDE_CONFIG_DIR, default ~/.claude/)
+#   ./install.sh --global-only    # Install the global layer: Claude Code instruction layer by default, plus any selected Codex skills (CLAUDE_CONFIG_DIR, default ~/.claude/)
 #   ./install.sh --project-only   # Scaffold project layer only
 #   ./install.sh --help           # Show usage
 #   ./install.sh --version        # Print version and exit
@@ -1301,13 +1301,13 @@ for arg in "$@"; do
       echo "Interactive (no flags): prompts 'What are you doing?' and guides from there."
       blank
       echo "Layer flags (override the intent menu):"
-      echo "  --global-only         Install the Claude global layer only (CLAUDE_CONFIG_DIR, default ~/.claude/)"
+      echo "  --global-only         Install only the global layer: the Claude Code instruction layer by default (CLAUDE_CONFIG_DIR, default ~/.claude/), plus Codex personal skills selected with --global-agent"
       echo "  --project-only        Scaffold project layer only"
       echo "                        --global-only and --project-only are mutually exclusive;"
       echo "                        omit both to install both layers."
       echo "  --global-agent <name> Global agent target: claude | codex | both | none"
       echo "                        Codex's global layer is generated personal skills only;"
-      echo "                        OpenCode has no global layer."
+      echo "                        OpenCode has no Rig global layer."
       echo "  --project-agent <name> Project agent target: claude | codex | opencode | both | all | comma-separated providers | none"
       echo "                        OpenCode is project-only; global and lifecycle support are unavailable."
       echo "  --preflight           Validate targets and prerequisites without writing"

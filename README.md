@@ -54,7 +54,7 @@ tested with the versions above.
   overhead tracks the snapshot you keep, not the size of memory.
 - **Setup effort.** Two small edits in the global brain's `CLAUDE.md` (`## Stack defaults`
   and `## Personal context`; Claude Code only — Codex installs generated personal
-  skills with no equivalent instruction file, and OpenCode has no global layer), a
+  skills with no equivalent instruction file, and OpenCode has no Rig global layer), a
   `## Project settings` block per project, and a task intake per task. The command
   set below is the daily surface; everything else runs inside those workflows.
 - **Files and review.** An install writes the files listed under
@@ -129,7 +129,7 @@ The Rig has two layers that load at session start when the provider supplies the
 
 | Component | Location | What it does |
 |---|---|---|
-| Global identity | `templates/global/CLAUDE.md` | Claude Code only. Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex gets generated personal skills and no global instruction file; OpenCode gets no global layer |
+| Global identity | `templates/global/CLAUDE.md` | Claude Code only. Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex gets generated personal skills and no global instruction file; OpenCode gets no Rig global layer |
 | On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed to `~/.claude/rig-rules/` and read by explicit instruction only when a task needs them |
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
 | Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
@@ -167,10 +167,13 @@ cd ~/tools/the-rig
 $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"   # ## Personal context
 ```
 
-This installs the Claude global layer (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default
-`~/.claude/CLAUDE.md`, personal skills, and `commands/rig-upgrade.md`) once. The
-instruction file and `rig-rules/` are Claude Code only; Codex receives generated
-personal skills and no global instruction file, and OpenCode has no global layer.
+This installs the selected global layer once: the Claude instruction layer by
+default (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default `~/.claude/CLAUDE.md`, personal
+skills, and `commands/rig-upgrade.md`), and Codex personal skills when
+`--global-agent codex` or `both` is selected. The Claude instruction file and
+`rig-rules/` are Claude Code only; Codex receives generated personal skills and no
+global instruction file, and OpenCode has no Rig global layer (it still discovers
+its own global config root).
 For Codex targets, the matching global personal skill is generated under the
 resolved Codex root (`$CODEX_HOME/skills/rig-upgrade/` when set, default
 `~/.agents/skills/rig-upgrade/`). Every project on your machine shares it.
@@ -189,7 +192,7 @@ git init
 # Default: stealth mode — .rig data outside the repo; local adapters git-excluded
 # Choose option 1 at the tracking prompt to store .rig/ in the repo instead.
 
-# Then open Claude Code and run /rig-kickoff, or open Codex and run $rig-kickoff
+# Then open Claude Code or OpenCode and run /rig-kickoff, or open Codex and run $rig-kickoff
 # The kickoff adapter reads PROJECT_BRIEF.md, confirms the project shape,
 # and scaffolds CLAUDE.md + a task backlog, then links tracker items.
 ```
@@ -204,8 +207,8 @@ cd ~/code/my-project
 bin/rig doctor --json
 ```
 
-Then, inside Claude Code or Codex, run `/rig-status --health` or
-`$rig-status --health` for the provider-neutral check — hooks, memory files,
+Then, inside Claude Code or OpenCode, run `/rig-status --health`, or inside Codex
+`$rig-status --health`, for the provider-neutral check — hooks, memory files,
 provider wiring, and pending flags in one pass. `docs/troubleshooting.md` covers
 what to do when a check fails.
 
@@ -326,7 +329,7 @@ always asks per file. The scope flag also applies when you choose **First instal
 or **Upgrade** in the menu. Global Claude skills, when selected, live at
 `$CLAUDE_CONFIG_DIR/skills/<name>/SKILL.md` (`~/.claude/skills/<name>/SKILL.md` by
 default); Codex personal skills live under `$CODEX_HOME/skills/`, and OpenCode has
-no global layer.
+no Rig global layer.
 
 Use the agent upgrade path when you want semantic convergence of customized
 Rig-owned files. Plain `--strategy upgrade` is the conservative installer
@@ -402,7 +405,8 @@ files). The hooks also need their executable bits set. Step 5 restores all of th
 > `docs/customizing.md` → "Keeping .rig/ invisible to teammates" for the full
 > external directory setup.
 
-Run Claude `/rig-status --health` or Codex `$rig-status --health` any time to verify
+Run `/rig-status --health` in Claude Code or OpenCode, or `$rig-status --health`
+in Codex, any time to verify
 hooks, memory files, provider wiring, and pending flags in one pass. See
 `docs/troubleshooting.md` for common issues after a re-clone.
 
@@ -410,14 +414,16 @@ hooks, memory files, provider wiring, and pending flags in one pass. See
 
 ## How it works at session start
 
-When you open Claude Code, Codex, or OpenCode in a project using The Rig, the
-selected provider's hooks and adapters establish the same shared lifecycle:
+When you open Claude Code, Codex, or OpenCode in a project using The Rig, Claude
+Code and Codex establish the shared lifecycle through their hooks; OpenCode's
+adapters observe the session without injecting context:
 
 1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter observes the prompt but injects no context)
 2. Claude Code loads machine/user instructions such as `~/.claude/CLAUDE.md` and
    `~/.claude/rules/`; Codex loads `~/.codex/AGENTS.override.md` or
    `~/.codex/AGENTS.md` plus supported user config and generated personal skills;
-   OpenCode loads no global layer in this tier
+   OpenCode installs no Rig global layer in this tier (the runtime still loads its
+   own global config root)
 3. Project instructions load after global instructions: Claude reads project
    `CLAUDE.md` / `.claude/CLAUDE.md`; Codex reads project `AGENTS.override.md`,
    `AGENTS.md`, then configured fallback names such as `CLAUDE.md`; OpenCode
@@ -445,7 +451,8 @@ the `tips/` directory to reset all tips.
 
 **At session end**, provider hook adapters bind lifecycle work to the exact native
 session record. `stop.sh` maintains the checkpoint and wrap obligation for the
-exact root session. Use Claude `/rig-wrap --checkpoint` or Codex `$rig-wrap --checkpoint`
+exact root session. Use `/rig-wrap --checkpoint` in Claude Code or OpenCode, or
+`$rig-wrap --checkpoint` in Codex,
 to save an active-session handoff. Run plain `/rig-wrap` or `$rig-wrap` before closing
 for a full snapshot — hooks are a safety net, not a replacement.
 
