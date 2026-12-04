@@ -495,7 +495,7 @@ below that version.
 - End the line with:
   > These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
 
-Do not invoke either provider command or install a hook for it from this command.
+Do not invoke either command, and install no hook for it, from this command.
 
 ---
 

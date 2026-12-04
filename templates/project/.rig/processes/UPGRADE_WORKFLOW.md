@@ -1,6 +1,6 @@
 # UPGRADE_WORKFLOW.md — Upgrading The Rig
 
-> Upgrade both provider surfaces: Claude-native files under the project `.claude/` and the Claude global root (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), Codex configuration/hooks, and generated `.agents/skills`. Shared `.rig` contracts are authoritative; provider-specific files retain their labeled adapter role. A global layer is upgraded when the project targets Claude or Codex and that layer's resolved manifest exists.
+> Upgrade every selected provider surface: Claude-native files under the project `.claude/` and the Claude global root (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), Codex configuration/hooks and generated `.agents/skills`, and OpenCode project delivery under `.opencode/` (OpenCode has no global layer). Shared `.rig` contracts are authoritative; provider-specific files retain their labeled adapter role. A global layer is upgraded when the project targets Claude or Codex and that layer's resolved manifest exists.
 
 > Use this when upgrading The Rig in this project.
 > Read before running the installer — each failure mode below is real and
@@ -471,7 +471,8 @@ The installer will:
 - Auto-update Rig-owned files that haven't been locally modified (manifest hash matches)
 - Prompt on locally modified Rig-owned files (in non-interactive mode, defaults to skip)
 - Smart-merge `.claude/settings.json` without duplicating hooks
-- Regenerate selected Codex skills and update Rig-owned `.codex` hook artifacts
+- Regenerate selected Codex skills and OpenCode commands/skills, and update
+  Rig-owned `.codex` hook and `.opencode` plugin artifacts
 - Skip user-owned files (CLAUDE.md, rules, memory, tasks, .github)
 
 ---

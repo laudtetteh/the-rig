@@ -1,12 +1,12 @@
 <!--
   Project brain — the Claude-native compatibility source for a project that may
-  run Claude Code and Codex.
+  run Claude Code, Codex, or OpenCode.
 
-  This is the Claude-native compatibility source for a project that may run Claude Code and Codex. Shared `.rig` rules apply to either provider; Codex uses its configured context/skill adapter and does not imply Claude-only execution.
-  Claude Code loads this file natively. Codex loads it through The Rig's configured project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md` takes precedence.
+  This is the Claude-native compatibility source for a project that may run Claude Code, Codex, or OpenCode. Shared `.rig` rules apply to every provider — Claude Code, Codex, and OpenCode; Codex uses its configured context/skill adapter and OpenCode loads this file by default, and neither implies Claude-only execution.
+  Claude Code loads this file natively. Codex loads it through The Rig's configured project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md` takes precedence. OpenCode loads it by default when no `AGENTS.md` takes precedence.
   Fill in every [PLACEHOLDER]. Delete sections that don't apply.
   Keep it lean — only things specific to this project belong here.
-  Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported global instructions and generated personal skills.
+  Claude Code's global rules live in `~/.claude/CLAUDE.md` (that layer is Claude Code only); Codex uses its supported global instructions and generated personal skills, and OpenCode has no global layer.
 
   Everything in a block-level HTML comment like this one is stripped before
   injection (#799). Directives, tables, and fenced settings blocks stay live.

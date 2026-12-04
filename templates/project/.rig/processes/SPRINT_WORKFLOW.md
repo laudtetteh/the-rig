@@ -83,8 +83,9 @@ pre-ship evidence line up. The DSA must list:
 - **Generated artifacts:** Codex skill mirrors, copied templates, manifest
   metadata, helper scripts, and other derived files.
 - **Upgrade/install path:** fresh install, existing install, tracking mode,
-  Claude-only, Codex-only, and combined agent targets when relevant.
-- **Cross-agent parity:** Claude command, Codex skill, `bin/rig`, hooks, and
+  Claude-only, Codex-only, OpenCode-only, and combined agent targets when relevant.
+- **Cross-agent parity:** Claude command, Codex skill, OpenCode command/skill,
+  `bin/rig`, hooks, and
   canonical process surfaces that must preserve the same contract.
 - **Persistent state:** session records, snapshot/progress files, manifests,
   task/sprint state, and external `$RIG_DIR` writes.

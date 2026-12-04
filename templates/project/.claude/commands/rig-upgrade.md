@@ -332,7 +332,8 @@ verbatim, because it holds one line per provider that actually has a layer.
 - **Neither** — `Global installed layer:         not installed (manifest: unknown)`.
 
 A provider with no layer is omitted when the other provider has one; do not add a
-"not installed" line for it, and never collapse both providers into one verdict.
+"not installed" line for it, and never collapse the two global layers (Claude and
+Codex) into one verdict. OpenCode has no global layer to report.
 A layer whose sidecar is missing or corrupt reports `unknown` for that provider
 only, leaving the other provider's line untouched. Relocated roots
 (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and the legacy `~/.claude` / `~/.agents`

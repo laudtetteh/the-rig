@@ -477,3 +477,159 @@ if failures:
     raise SystemExit(1)
 PY
 }
+
+# Provider-neutral guard (#900). The audit found canonical command prose that
+# assumed Claude at the reader's desk: "Claude will ask", "closing Claude Code".
+# Generated copies inherit it verbatim, so a Codex or OpenCode reader is told to
+# close an application they are not running. These two tests hold the boundary:
+# generated artifacts may not carry Claude-only behavioural wording outside a
+# `rig:claude-target-only` block, and shared process/rule/brain text may not say
+# "both providers" (or similar) without naming OpenCode where it applies. The
+# bare word "Claude" is deliberately not linted; `(Claude only)` labels, Claude
+# hooks, `additionalContext`, and the global brain must keep naming Claude.
+claude_speech() {
+  python3 - "$@" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+# A line that describes what Claude does is Claude-only wording. It is allowed
+# only in a block that operates on Claude's own install, which the generators
+# preserve verbatim between the marker lines.
+speech = re.compile(r"\bClaude (?:will|can|should|must|reads|asks)\b|closing Claude Code")
+marker_start = "<!-- rig:claude-target-only:start -->"
+marker_end = "<!-- rig:claude-target-only:end -->"
+fence = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def protected(lines):
+    """Return line numbers inside a fence-aware marked block (1-based)."""
+    inside, open_fence, out = False, None, set()
+    for number, line in enumerate(lines, 1):
+        fence_match = fence.match(line)
+        if open_fence is not None:
+            out.add(number)
+            if (fence_match is not None
+                    and fence_match.group(1)[0] == open_fence[0]
+                    and len(fence_match.group(1)) >= len(open_fence)):
+                open_fence = None
+            continue
+        if fence_match is not None:
+            if inside:
+                out.add(number)
+            open_fence = fence_match.group(1)
+            continue
+        stripped = line.strip()
+        if stripped == marker_start:
+            inside = True
+            out.add(number)
+        elif stripped == marker_end:
+            out.add(number)
+            inside = False
+        elif inside:
+            out.add(number)
+    return out
+
+
+def scan(label, lines):
+    guarded = protected(lines)
+    found = []
+    for number, line in enumerate(lines, 1):
+        if number in guarded:
+            continue
+        for match in speech.finditer(line):
+            found.append(f"{label}:{number}: {match.group(0)}")
+    return found
+
+
+def check(roots):
+    failures = []
+    for root in roots:
+        root = Path(root)
+        for path in sorted(root.rglob("*.md")):
+            failures.extend(scan(str(path.relative_to(root)),
+                                 path.read_text(encoding="utf-8").splitlines()))
+    return failures
+
+
+# Seed both sides of the rule: an unmarked line is caught, a marked line is not.
+seed = [
+    "# Command: /rig-fixture",
+    "Claude will ask which PR merged.",
+    marker_start,
+    "Claude will ask which PR merged.",
+    "Before closing Claude Code for the day",
+    marker_end,
+]
+seed_failures = scan("seed.md", seed)
+if seed_failures != ["seed.md:2: Claude will"]:
+    raise SystemExit("guard seed did not isolate the unmarked line: "
+                     + repr(seed_failures))
+
+failures = check(sys.argv[1:])
+if failures:
+    print("\n".join(failures))
+    raise SystemExit(1)
+print("generated provider text carries no unmarked Claude-only behaviour")
+PY
+}
+
+@test "generated Codex and OpenCode artifacts drop Claude-only behavioural wording" {
+  run install_provider codex
+  [ "$status" -eq 0 ]
+  run install_provider opencode
+  [ "$status" -eq 0 ]
+  run claude_speech "$TEST_ROOT/codex/.agents/skills" \
+    "$TEST_ROOT/opencode/.opencode/commands"
+  if [ "$status" -ne 0 ]; then
+    printf '%s\n' "$output"
+    return 1
+  fi
+}
+
+@test "shared provider-neutral text names OpenCode when it groups providers" {
+  python3 - "$REPO_ROOT/templates/project" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+grouping = re.compile(r"both providers?|either provider|both surfaces", re.IGNORECASE)
+shared = [root / "CLAUDE.md", root / "PROJECT_BRIEF.md",
+          root / "docs/features/README.md"]
+for directory in ("processes", "rules"):
+    shared.extend(sorted((root / ".rig" / directory).glob("*.md")))
+
+failures = []
+for path in shared:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        for match in grouping.finditer(line):
+            # OpenCode is named on the same line or immediately beside it.
+            neighbours = lines[max(0, index - 1): index + 2]
+            if any("OpenCode" in neighbour for neighbour in neighbours):
+                continue
+            failures.append(
+                f"{path.relative_to(root)}:{index + 1}: {match.group(0)}")
+
+# Seed both sides: a bare grouping fails, the same sentence with OpenCode passes.
+def seed_scan(seed_lines):
+    found = []
+    for index, line in enumerate(seed_lines):
+        for match in grouping.finditer(line):
+            neighbours = seed_lines[max(0, index - 1): index + 2]
+            if not any("OpenCode" in neighbour for neighbour in neighbours):
+                found.append(f"seed:{index + 1}: {match.group(0)}")
+    return found
+
+if seed_scan(["Claude and Codex share these files; both providers read the same rules."]) \
+        != ["seed:1: both providers"]:
+    raise SystemExit("guard seed did not isolate the unlabelled line")
+if seed_scan(["Claude Code, Codex, and OpenCode: both providers read the same rules."]) != []:
+    raise SystemExit("guard seed rejected a sentence that names OpenCode")
+
+if failures:
+    print("\n".join(failures))
+    raise SystemExit(1)
+PY
+}
