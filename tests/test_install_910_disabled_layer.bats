@@ -25,6 +25,8 @@ teardown() { rm -rf "$TEST_ROOT"; }
     --project-name Test --tracking repo --strategy merge
   [ "$status" -eq 0 ]
   [[ "$output" == *"Target matrix: global=disabled project=codex"* ]] || return 1
+  [[ "$output" == *"Agent targets: global=disabled project=codex"* ]] || return 1
+  [[ "$output" != *"global=claude"* ]] || return 1
 
   run env HOME="$TEST_HOME" bash "$INSTALLER" \
     --preflight --json --project-only --project-agent codex \
@@ -40,6 +42,8 @@ teardown() { rm -rf "$TEST_ROOT"; }
     --global-only --global-agent claude --strategy merge
   [ "$status" -eq 0 ]
   [[ "$output" == *"Target matrix: global=claude project=disabled"* ]] || return 1
+  [[ "$output" == *"Agent targets: global=claude project=disabled"* ]] || return 1
+  [[ "$output" != *"project=claude"* ]] || return 1
 
   run env HOME="$TEST_HOME" bash "$INSTALLER" \
     --preflight --json --global-only --global-agent claude
@@ -47,6 +51,27 @@ teardown() { rm -rf "$TEST_ROOT"; }
   printf '%s' "$output" | jq -e \
     '.layers.project.enabled == false and .layers.project.agents == [] and .layers.global.agents == ["claude"]' \
     >/dev/null
+}
+
+@test "a project-only upgrade never names a global provider in any text line (#910)" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" \
+    --project-only --project-agent codex --target "$TEST_PROJECT" \
+    --project-name Test --tracking repo --strategy upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Agent targets: global=disabled project=codex"* ]] || return 1
+  [[ "$output" == *"Selected agents: global=disabled project=codex"* ]] || return 1
+  [[ "$output" == *"Target matrix: global=disabled project=codex"* ]] || return 1
+  [[ "$output" != *"global=claude"* ]] || return 1
+}
+
+@test "a global-only upgrade never names a project provider in any text line (#910)" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" \
+    --global-only --global-agent claude --strategy upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Agent targets: global=claude project=disabled"* ]] || return 1
+  [[ "$output" == *"Selected agents: global=claude project=disabled"* ]] || return 1
+  [[ "$output" == *"Target matrix: global=claude project=disabled"* ]] || return 1
+  [[ "$output" != *"project=claude"* ]] || return 1
 }
 
 @test "a both-layers run keeps both providers (#910)" {

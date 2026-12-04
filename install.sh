@@ -2441,7 +2441,7 @@ if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true && -f "$GLOBAL_TA
   elif [[ -z "$_FLAG_GLOBAL_AGENT" && "$_INTERACTIVE_AGENT_CHOICE" != true ]]; then GLOBAL_AGENT="$_saved_global"
   fi
 fi
-[[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=${GLOBAL_AGENT} project=${PROJECT_AGENT}"
+[[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
 
 # ── GLOBAL AGENT SWITCH (#833) ────────────────────────────────────────────────
 # The global selection is single-valued. Switching preserves the previous
@@ -7646,7 +7646,7 @@ print("Selected agents: global=%s project=%s" % (sys.argv[1], sys.argv[2]))
 print("Missing prerequisites: " + (", ".join(missing) or "none"))
 degraded=list(d["degraded_features"]) + ([sys.argv[3]] if sys.argv[3] else [])
 print("Degraded/skipped capabilities: " + (", ".join(degraded) or "none"))
-print("Exact next steps: " + ("; ".join(d["next_steps"]) or "none"))' "$GLOBAL_AGENT" "$PROJECT_AGENT" "${_SKIP_DEGRADED:-}" <<< "$_preflight_json"
+print("Exact next steps: " + ("; ".join(d["next_steps"]) or "none"))' "$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT")" "$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")" "${_SKIP_DEGRADED:-}" <<< "$_preflight_json"
   [[ "$DO_GLOBAL" == true ]] && echo "Global smoke tests (expected signal: passed): ${_global_smoke:-none}"
   [[ "$DO_PROJECT" == true ]] && echo "Project smoke tests (expected signal: passed): ${_project_smoke:-none}"
   blank
