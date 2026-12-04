@@ -3,8 +3,10 @@
 setup() {
   export REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   export CASE_DIR="$BATS_TEST_TMPDIR/case"
-  mkdir -p "$CASE_DIR/docs"
+  mkdir -p "$CASE_DIR/docs" "$CASE_DIR/installer"
+  printf 'laudtetteh/the-rig\n' > "$CASE_DIR/installer/upstream-repo.txt"
   git -C "$CASE_DIR" init -q
+  git -C "$CASE_DIR" add installer/upstream-repo.txt
   export LINT="$BATS_TEST_DIRNAME/lint-portability.py"
 }
 
@@ -119,4 +121,125 @@ setup() {
   [[ "$output" == *unknown_global_skill:refactor* ]] || return 1
   [[ "$output" == *unknown_global_skill:write-tests* ]] || return 1
   [ "$(printf '%s\n' "$output" | grep -c unknown_global_skill)" -eq 2 ] || return 1
+}
+
+@test "portability lint rejects a personal home path on every platform" {
+  cat > "$CASE_DIR/docs/homes.md" <<'EOF'
+Unix with a trailing slash: /Users/actual-person/projects
+Unix without a trailing slash: /Users/actual-person
+Linux home: /home/alice/work
+Root home: /root/.config
+Windows path: C:\Users\Tess\AppData
+Windows account only: C:\Users\Tess
+EOF
+  git -C "$CASE_DIR" add docs/homes.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c personal_home)" -eq 6 ] || return 1
+}
+
+@test "portability lint permits documented home placeholders and OS-owned accounts" {
+  cat > "$CASE_DIR/docs/homes.md" <<'EOF'
+Documented placeholders: /Users/you/rig, /Users/user/x, /Users/name/y, /Users/dev/z, /Users/.rig/projects
+OS-owned accounts: /Users/Shared/Relocated Items, /Users/runner/work
+Linux placeholder: /home/user
+Windows placeholder: C:\Users\you\AppData
+Shell-variable roots are test scaffolding: "$TEST_ROOT/home/.codex" and ${TMPDIR}/Users/example/x
+EOF
+  git -C "$CASE_DIR" add docs/homes.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ] || return 1
+}
+
+@test "portability lint allows reviewed GitHub slugs and rejects an unreviewed one" {
+  mkdir -p "$CASE_DIR/templates/project/.claude/commands"
+  printf 'See [gitleaks](https://github.com/gitleaks/gitleaks) and clone git@github.com:owner/project.git.\n' \
+    > "$CASE_DIR/templates/project/.claude/commands/example.md"
+  printf 'A backticked path is not a repository: `tests/test_example.bats`.\n' \
+    >> "$CASE_DIR/templates/project/.claude/commands/example.md"
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'Issues are filed in https://github.com/stranger/private-repo.\n' \
+    >> "$CASE_DIR/templates/project/.claude/commands/example.md"
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *unknown_github_slug:stranger/private-repo* ]] || return 1
+}
+
+@test "portability lint allows placeholder and provider mailboxes but rejects a personal address" {
+  cat > "$CASE_DIR/docs/mail.md" <<'EOF'
+Placeholders: jane@example.org, fixture@example.test, you@example.invalid, test@test.com
+Provider mailboxes: noreply@anthropic.com, git@github.com, bot@users.noreply.github.com
+EOF
+  git -C "$CASE_DIR" add docs/mail.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'Write to maintainer@realmail.dev for access.\n' >> "$CASE_DIR/docs/mail.md"
+  git -C "$CASE_DIR" add docs/mail.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *unknown_email:maintainer@realmail.dev* ]] || return 1
+}
+
+@test "portability lint rejects a commit author name in a tracked file outside LICENSE" {
+  git -C "$CASE_DIR" add docs
+  git -C "$CASE_DIR" -c user.name="Ada Maintainer" -c user.email="ada@users.noreply.github.com" \
+    -c commit.gpgsign=false commit -qm "seed identity"
+  printf 'Reviewed by Ada Maintainer.\n' > "$CASE_DIR/docs/notes.md"
+  git -C "$CASE_DIR" add docs/notes.md
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *committed_identity:Ada\ Maintainer* ]] || return 1
+
+  rm -f "$CASE_DIR/docs/notes.md"
+  printf 'Copyright (c) 2026 Ada Maintainer\n' > "$CASE_DIR/LICENSE"
+  git -C "$CASE_DIR" add -A
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ] || return 1
+}
+
+@test "portability lint enforces the single-source upstream repository slug" {
+  mkdir -p "$CASE_DIR/templates/project/.claude/commands"
+  printf 'File gaps in `laudtetteh/the-rig` and read https://github.com/laudtetteh/the-rig.\n' \
+    > "$CASE_DIR/templates/project/.claude/commands/example.md"
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'acme/fork\n' > "$CASE_DIR/installer/upstream-repo.txt"
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *upstream_slug_mismatch:laudtetteh/the-rig* ]] || return 1
+
+  printf 'File gaps in `acme/fork` with --repo acme/fork.\n' \
+    > "$CASE_DIR/templates/project/.claude/commands/example.md"
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'acme/fork\nalt/fork\n' > "$CASE_DIR/installer/upstream-repo.txt"
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *upstream_repo_invalid* ]] || return 1
+}
+
+@test "template dev-reference rules apply to non-markdown template files" {
+  mkdir -p "$CASE_DIR/templates/project/bin"
+  cat > "$CASE_DIR/templates/project/bin/example.sh" <<'EOF'
+# Gauntlet history lives in issue #452.
+# Run `bats tests/` before shipping.
+# Use /rig-gaps to report this.
+# Status: CI pending on the maintainer machine.
+# Clone the source to ~/tools/rig-next.
+EOF
+  git -C "$CASE_DIR" add templates
+  run python3 "$LINT" --root "$CASE_DIR"
+  [ "$status" -eq 1 ] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c rig_dev_reference)" -eq 3 ] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c full_bats_suite)" -eq 1 ] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c unconditional_contribute_command)" -eq 1 ] || return 1
 }
