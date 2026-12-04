@@ -32,3 +32,4 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging a release |
 | [`rig-gaps-triage-2026-11-07.md`](rig-gaps-triage-2026-11-07.md) | Preliminary cross-project Rig gap inventory and source references |
 | [`rig-gaps-impact-review-2026-11-07.md`](rig-gaps-impact-review-2026-11-07.md) | Validated implementation candidates, impact assessment, and sequencing |
+| [`research/persona-framing-review-yield.md`](research/persona-framing-review-yield.md) | Measured null: lens and expert-credential framing did not improve review yield (#826), plus the corpus, harness, and cost estimate for a re-run |
