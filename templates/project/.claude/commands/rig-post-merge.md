@@ -49,6 +49,30 @@ Follows `$RIG_DIR/processes/POST_MERGE_WORKFLOW.md`:
 Run this immediately after you merge (or are told a PR merged). Claude will ask
 which PR merged if it's not clear from context.
 
+### PR label setting
+
+Post-merge only touches labels when `housekeeping: pr-required` opens its
+housekeeping PR. Read the optional setting once:
+
+<!-- pr-labels-read:start -->
+```bash
+PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {
+  status=$?
+  [ "$status" -eq 3 ] || exit 1
+  PR_LABELS=
+}
+```
+<!-- pr-labels-read:end -->
+
+- **`off`:** open the housekeeping PR with no `--label` flag. No label is
+  proposed or written.
+- **`on`:** if `type: chore` does not exist, warn, skip that label, and continue.
+  Do not create it.
+- **Empty (absent):** current behavior; the housekeeping PR carries `type: chore`.
+
+A label write always needs approval for that exact action; the housekeeping
+commit approval does not cover it.
+
 > **RIG_DIR resolution:** After the Git state check, before reading or writing
 > any `$RIG_DIR/` path, use the inventory helper's resolved `rig_dir`. It handles
 > in-repo, external, and relative `.rigpath` values without changing spaces.

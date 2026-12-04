@@ -25,6 +25,31 @@ valid empty active task list.
 
 ---
 
+## PR label setting
+
+Read the optional label setting once from the project root:
+
+<!-- pr-labels-read:start -->
+```bash
+PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {
+  status=$?
+  [ "$status" -eq 3 ] || exit 1
+  PR_LABELS=
+}
+```
+<!-- pr-labels-read:end -->
+
+- **`off`:** no label is proposed or written anywhere in this workflow. Omit
+  every `--label` flag from issue and pull-request creation.
+- **`on`:** verify existing labels; if an expected label is missing, warn, skip
+  it, and continue. Never create a missing label.
+- **Empty (absent):** current behavior. Missing `type:`/`area:` labels block
+  until the user approves creating them.
+
+A label write always needs approval for that exact action.
+
+---
+
 ## Step 0 — Confirm the configured tracker reference
 
 From the project root, run
@@ -63,13 +88,17 @@ Strip the YAML frontmatter (everything between the `---` delimiters at the top)
 and use the template body as your issue body. **Never use a freeform issue body
 when a project issue template exists.**
 
-**First, verify the labels you need exist:**
+**First, verify the labels you need exist** (skip this when `PR_LABELS` is
+`off`; then create the issue without `--label`):
 
 ```bash
 gh label list --repo <owner>/<repo>
 ```
 
-If `type: feat`, `type: fix`, `type: chore`, etc. are missing, draft the
+When `PR_LABELS` is `off`, do not propose, create, or apply labels. When it is
+`on`, an expected label that does not exist is a warning: skip it and continue
+without creating it. Only when `PR_LABELS` is empty does a missing
+`type: feat`, `type: fix`, `type: chore`, etc. block progress: draft the
 needed label and target repository. **Exact tracker write approval:** show
 the complete label name, color, description, and target, then wait for the
 user's approval of each individual creation immediately before the command.
@@ -96,6 +125,9 @@ cat > /tmp/issue-body.md << 'EOF'
 EOF
 gh issue create --repo <owner>/<repo> --title "..." --body-file /tmp/issue-body.md --label "type: feat"
 ```
+
+When `PR_LABELS` is `off`, omit the `--label` flag from that command. The issue
+is still created with the approved title and body.
 
 Note the issue number. It goes in every commit on this branch.
 
@@ -472,7 +504,11 @@ Then create the PR. The `--label` flags change external label assignments.
 complete label list, and obtain the user's approval to apply those labels to
 this PR immediately before the create command. A plan, commit, or earlier
 label discussion does not count. If declined, keep the branch ready and
-resolve required labels before opening the PR:
+resolve required labels before opening the PR.
+
+When `PR_LABELS` is `off`, omit every `--label` flag from the command below:
+no label is proposed, assigned, or written. When it is `on`, include only the
+labels that already exist.
 
 ```bash
 cat > /tmp/pr-body.md << 'EOF'
@@ -482,7 +518,8 @@ gh pr create --title "..." --body-file /tmp/pr-body.md --base [BASE_BRANCH] \
   --label "type: [type]" --label "area: [area]"
 ```
 
-**Apply labels at creation time.** Never retroactively. Required labels:
+**Apply labels at creation time.** Never retroactively. When `PR_LABELS` is
+not `off`, required labels are:
 - One `type:` label matching the commit type
 - One or more `area:` labels for the layers touched
 
@@ -524,7 +561,9 @@ from `python3 bin/rig-tracker-config.py show CLAUDE.md`. Stop on a config error.
 Fetch the final changed-file list with `gh pr diff N --name-only` into a
 separate temporary file. Run
 `bin/rig pr review-metadata --pr FILE --files FILE --issue-tracking TRACKING --payload-out FILE`
-with the normalized tracker value and changed-file list. Only for GitHub
+with the normalized tracker value and changed-file list. Read
+`python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off` and pass
+`--pr-labels on|off` when the setting is present. Only for GitHub
 tracking, fetch the PR's closing issue references with `gh api graphql`; if
 that fetch fails, report that the reviewer will use closing keywords from the
 body. Include `--closing FILE` when available,

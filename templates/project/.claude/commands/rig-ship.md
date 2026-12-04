@@ -100,7 +100,29 @@ Do not proceed to Step 3 until the configured tracker's reference is confirmed
 
 ## Step 3 — Verify labels
 
-Run:
+Read the optional label setting before touching any label:
+
+<!-- pr-labels-read:start -->
+```bash
+PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {
+  status=$?
+  [ "$status" -eq 3 ] || exit 1
+  PR_LABELS=
+}
+```
+<!-- pr-labels-read:end -->
+
+`PR_LABELS` is empty when the setting is absent. Apply the state:
+
+- **`off`:** skip this step entirely. Do not list, propose, or create labels, and
+  omit every `--label` flag from Step 9's PR create command. Proceed to Step 3.5.
+- **`on`:** verify labels as below, but a required label that does not exist is a
+  warning, not a blocker. Say which label is missing, skip it, and continue. Do
+  not create a missing label under `on`.
+- **Empty (absent):** current behavior — every required `type:`/`area:` label
+  must exist; resolve a missing label before continuing.
+
+Run this only when `PR_LABELS` is not `off`:
 ```bash
 gh label list --repo $(gh repo view --json nameWithOwner -q .nameWithOwner)
 ```
@@ -109,12 +131,13 @@ Display the available labels. Determine which `type:` label matches this
 commit type (`feat`, `fix`, `chore`, `refactor`, `docs`, `devops`, etc.) and
 which `area:` labels apply.
 
-If a required label does not exist, draft its exact name, color, description,
-and target repository. **Exact tracker write approval:** show that proposal and
-wait for the user's approval of this label creation immediately before running
-it. Repeat for each missing label; approval of the ship plan or another label
-does not count. If declined, leave the label absent and resolve the label
-requirement with the user before continuing:
+When `PR_LABELS` is empty, a required label that does not exist is a blocker:
+draft its exact name, color, description, and target repository. **Exact
+tracker write approval:** show that proposal and wait for the user's approval of
+this label creation immediately before running it. Repeat for each missing
+label; approval of the ship plan or another label does not count. If declined,
+leave the label absent and resolve the label requirement with the user before
+continuing:
 ```bash
 gh label create "type: feat" --color "#0e8a16" --description "New functionality" --repo "[owner/repo]"
 ```
@@ -759,6 +782,10 @@ this PR immediately before the create command. The earlier Step 3 label
 discussion is not this approval. If approval is declined, keep the branch
 ready and resolve the required labels before opening the PR:
 
+If `PR_LABELS` is `off`, omit both `--label` lines from the command below: no
+label is proposed, assigned, or written. If it is `on`, list only the labels
+that already exist and were confirmed in Step 3.
+
 ```bash
 cat > /tmp/ship-pr-body.md << 'EOF'
 [filled-in template or fallback]
@@ -782,7 +809,7 @@ prompt, and do not edit the PR as part of it.
 Fetch the PR metadata and run the reviewer. Replace `[N]` with the PR number.
 Add `--issue NUMBER` for every issue in the task's scope, `--not-closing NUMBER`
 for every issue that is only partially delivered, and `--require-label "LABEL"`
-for every `area:` label chosen in Step 3:
+for every `area:` label chosen in Step 3 (none when `pr-labels` is `off`):
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
@@ -790,9 +817,17 @@ PR_NUMBER=[N]
 TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
 TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
 REVIEW_DIR=$(mktemp -d)
+PR_LABELS=$(python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" pr-labels --choices on,off) || {
+  status=$?
+  [ "$status" -eq 3 ] || exit 1
+  PR_LABELS=
+}
 gh pr view "$PR_NUMBER" --json number,state,isDraft,headRefOid,title,body,labels,commits > "$REVIEW_DIR/pr.json"
 gh pr diff "$PR_NUMBER" --name-only > "$REVIEW_DIR/files.txt" || exit 1
 REVIEW_ARGS=(--pr "$REVIEW_DIR/pr.json" --files "$REVIEW_DIR/files.txt" --issue-tracking "$TRACKING" --payload-out "$REVIEW_DIR/payload.json")
+if [ -n "$PR_LABELS" ]; then
+  REVIEW_ARGS+=(--pr-labels "$PR_LABELS")
+fi
 if [[ "$TRACKING" == github ]] && gh api graphql \
   -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:50){nodes{number}}}}}' \
   -F o='{owner}' -F r='{repo}' -F n="$PR_NUMBER" > "$REVIEW_DIR/closing.json"; then

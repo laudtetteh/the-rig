@@ -269,7 +269,16 @@ inference:
    ```bash
    gh pr view <N> --json number,state,isDraft,headRefOid,title,body,labels,commits > /tmp/pr-<N>.json
    gh pr diff <N> --name-only > /tmp/pr-<N>-files.txt
-   "$REPO/bin/rig" pr review-metadata --pr /tmp/pr-<N>.json --files /tmp/pr-<N>-files.txt
+   PR_LABELS=$(python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" pr-labels --choices on,off) || {
+     status=$?
+     [ "$status" -eq 3 ] || exit 1
+     PR_LABELS=
+   }
+   REVIEW_ARGS=(--pr /tmp/pr-<N>.json --files /tmp/pr-<N>-files.txt)
+   if [ -n "$PR_LABELS" ]; then
+     REVIEW_ARGS+=(--pr-labels "$PR_LABELS")
+   fi
+   "$REPO/bin/rig" pr review-metadata "${REVIEW_ARGS[@]}"
    ```
 
    Exit `3` means an approved edit or a decision is pending. Do not merge past it.

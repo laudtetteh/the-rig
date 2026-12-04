@@ -484,9 +484,11 @@ new setting is absent:
 2. `pr-host: github | none` defaults to `github`. With `none`, the ship workflow
    stops after push and gives manual PR instructions. GitHub CLI remains the
    supported automated PR host.
-3. `pr-labels: on | off` defaults to `on`. With `off`, ship, post-merge, and
-   metadata review omit `type:` and `area:` label actions. With `on`, a missing
-   label produces a warning and is skipped instead of failing the PR edit.
+3. `pr-labels: on | off` is unset by default, which keeps today's stricter
+   behavior: missing `type:`/`area:` labels are findings. With `off`, ship,
+   post-merge, and metadata review omit `type:` and `area:` label actions. With
+   `on`, a missing label produces a warning and is skipped instead of failing
+   the PR edit.
 4. Global installation honors `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. The
    settings hook command uses the resolved absolute Claude configuration path.
    When the configuration directory changes, the upgrade falls back to reading
