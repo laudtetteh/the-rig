@@ -137,7 +137,7 @@ try:
         data = json.load(fh)
     if isinstance(data, dict):
         last_run = data.get("last_run_version")
-        if isinstance(last_run, str) and last_run.strip():
+        if isinstance(last_run, str) and last_run.strip() and last_run.strip() != "unknown":
             version = last_run.strip()
         else:
             entries = data.get("entries", {})

@@ -70,6 +70,46 @@ teardown() { rm -rf "$TEST_ROOT"; }
     | .state == "advisory" and (.detail | contains("codex")) and (.detail | contains(".agents"))' >/dev/null
 }
 
+@test "global-agent none warns about the preserved layer and doctor reports it (#873)" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy merge
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_HOME/.agents/.rig-global-manifest" ]
+
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent none --strategy upgrade
+  [ "$status" -eq 0 ]
+  # The layer is preserved, not deleted, and the run says so with both remedies.
+  [ -f "$TEST_HOME/.agents/.rig-global-manifest" ]
+  [[ "$output" == *"'codex' remains installed"* ]] || return 1
+  [[ "$output" == *"$TEST_HOME/.agents"* ]] || return 1
+  [[ "$output" == *"--global-agent both"* ]] || return 1
+  [[ "$output" == *"remove the orphaned files"* ]] || return 1
+  /usr/bin/grep -q '"agents":\[\]' "$TEST_HOME/.rig/install-targets.json"
+
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent claude --target "$TEST_PROJECT" --strategy merge --tracking repo
+  [ "$status" -eq 0 ]
+  run env HOME="$TEST_HOME" bash -c 'cd "$1" && bin/rig doctor --json' _ "$TEST_PROJECT"
+  printf '%s' "$output" | jq -e '.checks[] | select(.name == "global_layer_selection")
+    | .state == "advisory" and (.detail | contains("codex")) and (.detail | contains(".agents"))' >/dev/null
+  run env HOME="$TEST_HOME" bash -c 'cd "$1" && bin/rig doctor' _ "$TEST_PROJECT"
+  [[ "$output" == *"global_layer_selection"* ]] || return 1
+  [[ "$output" == *"no longer in the recorded selection"* ]] || return 1
+}
+
+@test "global-agent none with nothing installed stays quiet and reports no stale layer (#873)" {
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent none --strategy merge
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_HOME/.claude" ]
+  [ ! -e "$TEST_HOME/.agents" ]
+  [[ "$output" != *"remains installed"* ]] || return 1
+  /usr/bin/grep -q '"agents":\[\]' "$TEST_HOME/.rig/install-targets.json"
+
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent claude --target "$TEST_PROJECT" --strategy merge --tracking repo
+  [ "$status" -eq 0 ]
+  run env HOME="$TEST_HOME" bash -c 'cd "$1" && bin/rig doctor --json' _ "$TEST_PROJECT"
+  printf '%s' "$output" | jq -e '.checks[] | select(.name == "global_layer_selection")
+    | .state == "pass" and (.detail | contains("match the recorded selection"))' >/dev/null
+}
+
 @test "legacy no-selector project install remains Claude" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]
@@ -245,11 +285,18 @@ PY
   [ ! -e "$TEST_PROJECT/.rig" ]
 }
 
-@test "global-only and both-layer none make no destination or metadata writes" {
+@test "global-only and both-layer none record the deselection without destination writes" {
+  # #873: 'none' is recorded so the preserved layer is visible to doctor; the
+  # files on disk are never deleted and no destination tree is created.
   run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent none --strategy merge
-  [ "$status" -eq 0 ]; [ ! -e "$TEST_HOME/.claude" ]; [ ! -e "$TEST_HOME/.rig" ]
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_HOME/.claude" ]; [ ! -e "$TEST_HOME/.agents" ]
+  /usr/bin/grep -q '"agents":\[\]' "$TEST_HOME/.rig/install-targets.json"
+
   run env HOME="$TEST_HOME" bash "$INSTALLER" --global-agent none --project-agent none --target "$TEST_PROJECT" --strategy merge
-  [ "$status" -eq 0 ]; [ ! -e "$TEST_HOME/.claude" ]; [ ! -e "$TEST_HOME/.rig" ]; [ ! -e "$TEST_PROJECT/.rig" ]
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_HOME/.claude" ]; [ ! -e "$TEST_HOME/.agents" ]; [ ! -e "$TEST_PROJECT/.rig" ]
+  /usr/bin/grep -q '"agents":\[\]' "$TEST_HOME/.rig/install-targets.json"
 }
 
 @test "normal install runs required preflight before writes" {

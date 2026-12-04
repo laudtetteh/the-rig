@@ -990,3 +990,52 @@ CODEX_HOME=''")
   # layer must report the same version the project layer installed.
   [[ "$output" == *"LAYER_VERSION=$project_version"* ]] || false
 }
+
+@test "rig-upgrade --version: a refused agent-upgrade does not advance the run stamp (#871)" {
+  _seed_global_version "0.0.1"
+  # A known previous stamp makes an accidental re-stamp visible: the running
+  # installer version would replace this sentinel.
+  python3 - "$HOME/.claude/.rig-global-manifest.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as fh:
+    data = json.load(fh)
+data["last_run_version"] = "0.0.9"
+with open(path, "w") as fh:
+    json.dump(data, fh, indent=2, sort_keys=True)
+PY
+  # Customize a Rig-owned skill so agent-upgrade refuses (status "refused",
+  # exit 3) after classifying the layer; nothing converged for that file.
+  printf '\nlocal customization for the refusal case\n' \
+    >> "$HOME/.claude/skills/rig-debug-basics/SKILL.md"
+
+  run env HOME="$HOME" bash "$REPO_ROOT/install.sh" --global-only \
+    --global-agent claude --strategy agent-upgrade
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"status":"refused"'* ]] || false
+
+  python3 - "$HOME/.claude/.rig-global-manifest.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as fh:
+    data = json.load(fh)
+assert data["last_run_version"] == "0.0.9", data["last_run_version"]
+PY
+}
+
+@test "rig-upgrade --version: an unknown run stamp falls back to the per-entry version (#871)" {
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/.rig-global-manifest"
+  cat > "$HOME/.claude/.rig-global-manifest.json" <<'EOF'
+{"schema_version": 1, "last_run_version": "unknown", "entries": {
+  "CLAUDE.md": {"installer_version": "1.9.0", "base_revision": "1.9.0"},
+  "skills/rig-debug-basics/SKILL.md": {"installer_version": "1.10.0", "base_revision": "1.10.0"}
+}}
+EOF
+  local script
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.10.0"* ]] || false
+  [[ "$output" != *"LAYER_VERSION=unknown"* ]] || false
+}
