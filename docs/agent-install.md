@@ -136,7 +136,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 | Tracking menu | repo/local/external/stealth | Same flags | An existing in-repo `.rig/` is auto-detected as repo/local on any strategy; otherwise the menu default (stealth) with its default external path. Non-tty piped answers still work |
 | Breaking-changes gate | Continue upgrade? | Same flags | Default continue, and says so |
 | Interactive-strategy overwrite | Overwrite this file? | `--strategy interactive` only | Still interactive: that strategy is a request to be asked per file |
-| Upgrade customized file | `(o)verwrite / (s)kip / (d)iff` | `--strategy interactive`, or a no-flag interactive run | Still interactive. Under flags (including plain `--strategy upgrade`) the file is skipped and reported for manual review |
+| Upgrade customized file | `(o)verwrite / (s)kip / (d)iff` | No explicit flag — only a no-flag interactive global upgrade  | Still interactive. Under flags (including plain `--strategy upgrade`) the file is skipped and reported for manual review |
 | User-owned file under `overwrite` | Overwrite it? | Same flags | Default **no** — never lose a user file; a backup is still taken when answered yes |
 | sha256 unavailable | Overwrite with the new version? | Same flags | Default yes (with backup), matching piped stdin |
 | Stale in-repo `.rig/` cleanup | Remove it? | Same flags | Default **keep**, unless `--tracking stealth`/`external` or `--rig-dir` explicitly requested the migration (then default remove, matching piped stdin) |
