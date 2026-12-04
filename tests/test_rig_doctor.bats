@@ -1295,6 +1295,7 @@ assert "Never print ✗ when the failing count is 0." in doc, "missing the zero-
 assert "otherwise → `**Overall: ✗" not in doc, "advisory-only output can still map to ✗"
 assert "**Overall: ✓ healthy" in doc
 PY
+  [ "$status" -eq 0 ]
 }
 
 @test "doctor rejects --json and --health together" {
