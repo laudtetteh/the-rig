@@ -16,7 +16,9 @@
 # all PROGRESS entries and session-end markers to a specific session, enabling
 # multi-session isolation and post-compaction name recovery.
 #
-# Output: JSON with hookSpecificOutput.additionalContext
+# Output: JSON with hookSpecificOutput.additionalContext and, on a resumed or
+# forked session that carries the provider's resume metadata, a user-visible
+# top-level systemMessage naming that session state.
 # Falls through silently (exit 0, no output) on any error or missing files.
 
 REPO=$(git rev-parse --show-toplevel 2>/dev/null)
@@ -125,6 +127,7 @@ ROOT_SESSION_ID=""
 PARENT_NATIVE_SESSION_ID=""
 NATIVE_TITLE=""
 AGENT_ID=""
+HAS_RESUME_METADATA=""
 if command -v python3 >/dev/null 2>&1; then
   _identity_input=$(printf '%s' "$INPUT" | python3 -c "
 import json, sys
@@ -133,11 +136,18 @@ try:
     # process locale must not decide how it is read (#813).
     d=json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
     def text(value): return value if isinstance(value, str) else ''
+    # Claude Code v2.1.251+ adds these fields only on resume/fork. Their
+    # presence is the version gate: a provider that omits every one of them
+    # must produce exactly today's output (#881).
+    resume_fields = ('seconds_since_last_response', 'context_tokens',
+                     'prompt_cache_likely_expired', 'estimated_cache_write_usd')
     print(json.dumps([
         text(d.get('source')), text(d.get('session_id')),
         text(d.get('root_session_id', d.get('rootSessionId'))),
-        text(d.get('forked_from_id', d.get('forkedFromId'))),
-        text(d.get('session_title')), text(d.get('agent_id'))
+        text(d.get('forked_from_id', d.get('forkedFromId'))
+             or d.get('parent_session_id') or d.get('parentSessionId')),
+        text(d.get('session_title')), text(d.get('agent_id')),
+        1 if any(field in d for field in resume_fields) else 0
     ]))
 except Exception:
     pass
@@ -157,6 +167,7 @@ except (ValueError, IndexError, TypeError):
     pass
 ' 2>/dev/null || true)
   AGENT_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[5])' 2>/dev/null || true)
+  HAS_RESUME_METADATA=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[6])' 2>/dev/null || true)
 fi
 
 SNAPSHOT="$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
@@ -334,10 +345,34 @@ flag_warnings() {
   printf '%s' "$w"
 }
 
+# Print the user-visible session-state notice for a resume or fork, or
+# nothing. The notice is user-facing, so it goes in systemMessage; a line in
+# additionalContext would spend the model's context and stay invisible (#881).
+# Resume metadata is the version gate: when every resume-only field is absent,
+# the provider predates them and the hook returns today's output unchanged.
+session_state_message() {
+  local source="$1" native="$2" parent="$3" metadata="$4"
+  [[ "$metadata" == 1 ]] || return 0
+  case "$source" in
+    resume)
+      [[ -n "$native" ]] || return 0
+      printf 'Rig: resumed session %s.' "$native"
+      ;;
+    fork)
+      if [[ -n "$native" && -n "$parent" ]]; then
+        printf 'Rig: forked session %s from parent %s.' "$native" "$parent"
+      elif [[ -n "$native" ]]; then
+        printf 'Rig: forked session %s.' "$native"
+      fi
+      ;;
+  esac
+}
+
 emit_context() {
-  local ctx="$1"
+  local ctx="$1" msg="${2:-}"
   if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "$ctx" | python3 -c "
+    printf '%s' "$ctx" | RIG_SYSTEM_MESSAGE="$msg" \
+      RIG_SYSTEM_MESSAGE_CAP="$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" python3 -c "
 import json, os, sys
 # Decode the payload as UTF-8 explicitly. Reading stdin as text uses the
 # process locale, so under LC_ALL=C with PYTHONUTF8=0 every byte of a
@@ -353,6 +388,12 @@ out = {
 title = os.environ.get('RIG_PUBLIC_SESSION_TITLE', '')
 if title:
     out['hookSpecificOutput']['sessionTitle'] = title
+# The systemMessage key is added only when present, so a fresh session and a
+# provider without the resume fields both serialise byte-for-byte as before.
+msg = os.environ.get('RIG_SYSTEM_MESSAGE', '')
+cap = int(os.environ.get('RIG_SYSTEM_MESSAGE_CAP') or 0)
+if msg:
+    out['systemMessage'] = msg[:cap] if cap > 0 else msg
 # Write bytes, not locale-encoded text: json.dumps escapes non-ASCII, so the
 # payload is ASCII either way, but stdout must never depend on the caller.
 sys.stdout.buffer.write((json.dumps(out) + '\n').encode('utf-8'))
@@ -438,11 +479,15 @@ case "$SOURCE" in
     TIPS=$(collect_tips 2>/dev/null || true)
 
     FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING")
+    # Computed only after the snapshot early exit above: a resume/fork notice
+    # must not resurrect a path that deliberately skips the snapshot.
+    STATE_MESSAGE=$(session_state_message "$SOURCE" "$NATIVE_SESSION_ID" \
+      "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA")
     if [[ -z "$AGENT_ID" && "${RIG_AGENT:-claude}" == "claude" && -f "$SESSION_FILE" ]]; then
       RIG_PUBLIC_SESSION_TITLE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); n=d.get("names",{}); print(n.get("display_title") or n.get("final") or n.get("tentative") or "")' 2>/dev/null || true)
       export RIG_PUBLIC_SESSION_TITLE
     fi
-    emit_context "$FULL_CTX"
+    emit_context "$FULL_CTX" "$STATE_MESSAGE"
     ;;
 
   compact)

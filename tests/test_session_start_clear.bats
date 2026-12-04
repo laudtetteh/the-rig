@@ -304,6 +304,103 @@ assert context(os.environ["NO_UTF8"]).count("é") == 4000
 PY
 }
 
+run_source() {
+  local payload="$1"
+  (cd "$REPO" && LC_ALL=C RIG_SESSION_PID="$$" RIG_AGENT=claude \
+    bash .claude/hooks/session-start.sh > "$OUTPUT" 2>/dev/null <<<"$payload")
+}
+
+@test "resume: systemMessage names the resumed session, never additionalContext" {
+  run write_snapshot_chars 120
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"resume","session_id":"prior-session-42","seconds_since_last_response":90,"context_tokens":1200,"prompt_cache_likely_expired":false,"estimated_cache_write_usd":0.12}'
+  [ "$status" -eq 0 ]
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["PAYLOAD"]))
+msg = d.get("systemMessage", "")
+ctx = d["hookSpecificOutput"]["additionalContext"]
+assert "resumed" in msg, msg
+assert "prior-session-42" in msg, msg
+assert "prior-session-42" not in ctx, ctx
+PY
+}
+
+@test "fork: systemMessage names the parent session, never additionalContext" {
+  run write_snapshot_chars 120
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"fork","session_id":"fork-session-7","forked_from_id":"parent-session-99","context_tokens":50}'
+  [ "$status" -eq 0 ]
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["PAYLOAD"]))
+msg = d.get("systemMessage", "")
+ctx = d["hookSpecificOutput"]["additionalContext"]
+assert "forked session fork-session-7" in msg, msg
+assert "parent-session-99" in msg, msg
+assert "parent-session-99" not in ctx, ctx
+PY
+}
+
+@test "startup: resume metadata on a fresh session changes no output bytes" {
+  run write_snapshot_chars 120
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"startup","session_id":"fresh-session-1"}'
+  [ "$status" -eq 0 ]
+  run cp "$OUTPUT" "$TEST_ROOT/fresh-without-metadata.json"
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"startup","session_id":"fresh-session-1","seconds_since_last_response":5,"context_tokens":42}'
+  [ "$status" -eq 0 ]
+  run cmp -s "$TEST_ROOT/fresh-without-metadata.json" "$OUTPUT"
+  [ "$status" -eq 0 ]
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["PAYLOAD"]))
+assert "systemMessage" not in d, d
+PY
+}
+
+@test "resume without the provider's resume fields keeps today's output" {
+  run write_snapshot_chars 120
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"resume","session_id":"prior-session-42"}'
+  [ "$status" -eq 0 ]
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["PAYLOAD"]))
+assert "systemMessage" not in d, d
+assert "prior-session-42" not in d["hookSpecificOutput"]["additionalContext"]
+PY
+}
+
+@test "resume notice does not resurrect the missing-snapshot early exit" {
+  run rm -f "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"resume","session_id":"prior-session-42","seconds_since_last_response":90,"context_tokens":1200}'
+  [ "$status" -eq 0 ]
+  [ ! -s "$OUTPUT" ]
+}
+
+@test "resume: a 9,900-character snapshot still lands exactly on the cap with a notice" {
+  run write_snapshot_chars 9900
+  [ "$status" -eq 0 ]
+  run run_source '{"source":"resume","session_id":"prior-session-42","context_tokens":1200}'
+  [ "$status" -eq 0 ]
+  PAYLOAD="$OUTPUT" python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["PAYLOAD"]))
+ctx = d["hookSpecificOutput"]["additionalContext"]
+msg = d.get("systemMessage", "")
+assert len(ctx) == 10000, len(ctx)
+assert ctx.startswith("⚠️ CONTEXT SNAPSHOT NEAR CAP: 9900 chars (injection cap 10000)"), ctx[:80]
+assert "CONTEXT_SNAPSHOT.md" in ctx
+assert 9000 < ctx.count("x") < 9900, ctx.count("x")
+assert msg and len(msg) <= 10000, msg
+assert "prior-session-42" in msg, msg
+assert "prior-session-42" not in ctx, ctx
+PY
+}
+
 @test "session-start never reads stdin with the process locale" {
   local hook
   hook="$BATS_TEST_DIRNAME/../templates/project/.claude/hooks/session-start.sh"
