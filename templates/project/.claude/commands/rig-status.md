@@ -153,7 +153,6 @@ disagree, this command is wrong.
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
-RIG_VERSION=$(cat "$RIG_DIR/VERSION" 2>/dev/null || echo "unknown")
 "$REPO/bin/rig" doctor --health
 ```
 
@@ -187,10 +186,21 @@ Never print ✗ when the failing count is 0.
 
 Do not list the issues again; the user has already read them.
 
-Add the identity line once, before the checks:
+Add the identity lines once, before the checks. Resolve them from `CLAUDE.md`
+and `$RIG_DIR/VERSION`; the tracker value must be the normalized one from
+`rig-tracker-config.py`, not a raw grep of the setting:
+
+```bash
+RIG_VERSION=$(cat "$RIG_DIR/VERSION" 2>/dev/null || echo "unknown")
+BASE_BRANCH=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
+TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
+ISSUE_TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
+```
 
 ```
 **Rig version:** [RIG_VERSION]
+**Base branch:** [BASE_BRANCH or "not set in CLAUDE.md"]
+**Issue tracking:** [ISSUE_TRACKING (normalized; `github` when absent)]
 ```
 
 ### 3. Optional provider hint (Claude Code only)
