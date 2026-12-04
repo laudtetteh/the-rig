@@ -351,9 +351,10 @@ Review <part> at commit <REVIEWED_SHA> against <BASE>.
 
 4. Record which reviewer got which part, and tell the user the loop is open. A
    dispatched review is not a completed review. The brief changes what is asked,
-   not who is asking: do not add persona or credential framing ("act as a senior
-   reviewer"). A headless measurement of review framings (#826) found no defect
-   improvement from either framing, so it is not shipped as a quality claim.
+   not who is asking: do not add persona or credential framing ("senior
+   reviewer", "10 years of experience"). A headless measurement of review
+   framings (#826) found no defect improvement from either framing, so it is
+   not shipped as a quality claim.
 
 ### `--collect <file>`
 

@@ -16,11 +16,12 @@ WATCH="$COMMAND_DIR/rig-watch.md"
 REDTEAM="$COMMAND_DIR/rig-redteam.md"
 REVIEW="$COMMAND_DIR/rig-review.md"
 
-# Extract the poller block from /rig-watch. The command owns the source; a
-# project that wants a script copies this block. Extraction keeps the test
-# honest about what ships instead of testing a duplicate copy.
-write_poller() {
-  python3 - "$WATCH" "$1" <<'PY'
+# Extract the poller block from a command file or a generated provider
+# artifact. The command owns the source; a project that wants a script copies
+# this block. Extraction keeps the test honest about what ships instead of
+# testing a duplicate copy.
+extract_poller() {
+  python3 - "$1" "$2" <<'PY'
 import pathlib
 import sys
 
@@ -81,6 +82,7 @@ case "$current" in
   cancel) printf '[{"bucket":"cancel"}]\n' ;;
   pending) printf '[{"bucket":"pending"}]\n' ;;
   empty) printf '[]\n' ;;
+  stale) printf '[{"bucket":"stale"}]\n' ;;
   bad) printf 'not json\n' ;;
   *) printf '[{"bucket":"pass"},{"bucket":"pass"}]\n' ;;
 esac
@@ -93,7 +95,7 @@ setup() {
   SHIM_DIR="$TEST_ROOT/shim"
   POLLER="$TEST_ROOT/poller.sh"
   mkdir -p "$SHIM_DIR"
-  write_poller "$POLLER"
+  extract_poller "$WATCH" "$POLLER"
   write_shim "$SHIM_DIR"
 }
 
@@ -128,6 +130,11 @@ run_poller() {
   [ "$(head -1 "$REVIEW")" = "# Command: /rig-review" ]
   grep -q '^## ' "$WATCH"
   grep -q '^## ' "$REDTEAM"
+}
+
+@test "review loop: README ship/debug map lists watch and redteam" {
+  grep -Fq '/rig-watch' "$REPO_ROOT/README.md"
+  grep -Fq '/rig-redteam' "$REPO_ROOT/README.md"
 }
 
 @test "review loop: /rig-help lists all three commands" {
@@ -311,6 +318,16 @@ PY
     "delta-review-needed"
 }
 
+@test "rig-watch: a PR that leaves the queue is reconciled, not silently skipped" {
+  check_phrases "$WATCH" \
+    "Dropping is a reconciliation, not a silent skip." \
+    "\`merged\` for a merged PR, \`abandoned\` for a closed" \
+    "gh pr view <N> --json state,headRefOid" \
+    "**\`MERGED\`**" \
+    "set the row to \`abandoned\` with the close reason" \
+    "checks on a merged PR are not a merge"
+}
+
 @test "rig-watch: merge gate requires green checks, two independent reviews, and the reviewed commit" {
   check_phrases "$WATCH" \
     "Merge only when all six conditions hold." \
@@ -401,6 +418,38 @@ PY
   echo "$output" | tail -1 | grep -Fq '{"summary":"#1 pass (pass=2)","exit":0}'
 }
 
+@test "rig-watch poller: rejects a non-numeric interval or timeout" {
+  POLLER_ARGS=(--pr 1 --interval abc --timeout 5)
+  run_poller SHIM_SEQ=pass
+  [ "$status" -eq 64 ]
+  echo "$output" | grep -Fq -- '--interval must be'
+  POLLER_ARGS=(--pr 1 --interval -5 --timeout 5)
+  run_poller SHIM_SEQ=pass
+  [ "$status" -eq 64 ]
+  POLLER_ARGS=(--pr 1 --interval 0 --timeout abc)
+  run_poller SHIM_SEQ=pass
+  [ "$status" -eq 64 ]
+  echo "$output" | grep -Fq -- '--timeout must be'
+  POLLER_ARGS=(--pr 1 --interval 0 --timeout -5)
+  run_poller SHIM_SEQ=pass
+  [ "$status" -eq 64 ]
+}
+
+@test "rig-watch poller: a non-numeric PR is a usage error, not broken JSON" {
+  POLLER_ARGS=(--pr abc --json --interval 0 --timeout 5)
+  run_poller SHIM_SEQ=pass
+  [ "$status" -eq 64 ]
+  echo "$output" | grep -Fq 'wants a PR number'
+}
+
+@test "rig-watch poller: an unknown check bucket is pending, never green" {
+  POLLER_ARGS=(--pr 6 --interval 1 --timeout 1)
+  run_poller SHIM_SEQ=stale
+  [ "$status" -eq 2 ]
+  echo "$output" | grep -Fq '#6 pending - stale=1'
+  echo "$output" | grep -Fq 'timeout after 1s'
+}
+
 @test "rig-watch poller: refuses missing or unknown arguments" {
   POLLER_ARGS=()
   run_poller SHIM_SEQ=pass
@@ -443,7 +492,26 @@ PY
   grep -Fq 'The reviewer did not write the change' "$out/opencode-skills/rig-review/SKILL.md"
 }
 
-@test "review loop: no persona framing is shipped as a quality claim (#826)" {
+@test "rig-watch poller: the generated Codex artifact runs against a mocked gh" {
+  # The Codex generator rewrites `/rig-<name>` tokens inside fenced examples
+  # too. Running the generated poller is the only check that catches a rewrite
+  # that turns a path literal into `$rig-watch` and dies under `set -u`.
+  local out="$BATS_TEST_TMPDIR/codex-poller"
+  run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$out" --base-branch main "$WATCH"
+  [ "$status" -eq 0 ]
+  local generated="$out/rig-watch/references/command.md"
+  [ -f "$generated" ]
+  extract_poller "$generated" "$TEST_ROOT/codex-poller.sh"
+
+  run env PATH="$SHIM_DIR:$PATH" SHIM_DIR="$SHIM_DIR" SHIM_SEQ=pending,pass \
+    bash "$TEST_ROOT/codex-poller.sh" --pr 123 --interval 0 --timeout 5
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -Fq '#123 pending - pending=1'
+  echo "$output" | grep -Fq '#123 pass - pass=2'
+}
+
+@test "review loop: no persona or yield claim is shipped as a quality claim (#826)" {
   check_phrases "$REDTEAM" \
     "### Why a distinct brief, not a persona" \
     "A headless measurement of review framings (#826" \
@@ -451,6 +519,42 @@ PY
   check_phrases "$REVIEW" \
     "do not add persona or credential framing" \
     "found no defect improvement from either framing"
-  run grep -nE 'you are a (senior|expert|staff|principal)' "$REDTEAM" "$REVIEW" "$WATCH"
-  [ "$status" -eq 1 ]
+
+  local guard="$TEST_ROOT/persona-guard.py"
+  cat > "$guard" <<'PY'
+import pathlib
+import re
+import sys
+
+# A shipped claim, not a disclaimer: the disclaimer lines say "do not ...".
+persona = re.compile(r"\bact as a\b", re.IGNORECASE)
+yield_claim = re.compile(
+    r"\b(?:improves?|raises?|boosts?|increases?)\b"
+    r"[^.\n]{0,60}\b(?:yield|defects?|bugs?)\b",
+    re.IGNORECASE,
+)
+
+bad = []
+for name in sys.argv[1:]:
+    for number, line in enumerate(pathlib.Path(name).read_text().splitlines(), 1):
+        if persona.search(line) or yield_claim.search(line):
+            bad.append("%s:%d: %s" % (name, number, line.strip()))
+if bad:
+    raise SystemExit("persona or yield claim:\n" + "\n".join(bad))
+PY
+  run python3 "$guard" "$REDTEAM" "$REVIEW" "$WATCH"
+  [ "$status" -eq 0 ]
+
+  # Seeded mutations must fail: a yield claim, and a persona instruction.
+  cp "$REDTEAM" "$TEST_ROOT/redteam-seed.md"
+  echo "This framing improves review yield." >> "$TEST_ROOT/redteam-seed.md"
+  run python3 "$guard" "$TEST_ROOT/redteam-seed.md"
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -Fq 'improves review yield'
+
+  cp "$REVIEW" "$TEST_ROOT/review-seed.md"
+  echo "Act as a senior security engineer before reviewing." >> "$TEST_ROOT/review-seed.md"
+  run python3 "$guard" "$TEST_ROOT/review-seed.md"
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -Fq 'Act as a senior security engineer'
 }

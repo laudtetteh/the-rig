@@ -34,7 +34,7 @@ Two layers, only one of which is guaranteed:
 - **Portable core — the poller.** A provider-neutral shell loop over
   `gh pr checks`. Its full source is in **Poller source** below. It has no
   model, no harness API, and no dependency on any agent runtime. A project can
-  paste it into `bin/rig-watch` if it wants a script.
+  save it as a local `rig-watch` script in `bin` if it wants one.
 - **Optional — the tick.** A harness may re-run the poller on a schedule
   (OpenCode automation, Claude Code scheduled task, cron, a terminal). Nothing
   in `/rig-watch`, `/rig-review`, or `/rig-redteam` requires one. If the current
@@ -86,6 +86,12 @@ gh pr view <N> --json number,state,isDraft,headRefOid,headRefName,url,title,clos
 
 Drop closed or merged PRs from the queue with a one-line note. A merged PR is
 `/rig-post-merge` work, not watch work.
+
+Dropping is a reconciliation, not a silent skip. Before a PR leaves the queue,
+update its obligation row: `merged` for a merged PR, `abandoned` for a closed
+PR with no merge (record the close reason). A queue that drops a PR while its
+task-card row still says `pending-checks` is a stuck obligation, and a stuck
+obligation is the defect this command exists to prevent.
 
 ## Step 2 — Record the obligation before polling
 
@@ -156,20 +162,28 @@ settled.
 
 ### Exit 0 — every check green
 
-Read the head SHA now:
+Re-read the PR's state and head SHA now; a PR can merge or close between the
+poller's last check and this read, and checks on a merged PR are not a merge
+decision:
 
 ```bash
-gh pr view <N> --json headRefOid --jq '.headRefOid'
+gh pr view <N> --json state,headRefOid --jq '{state: .state, head: .headRefOid}'
 ```
 
-Compare it with the `Reviewed commit` in the obligation table.
-
-- **Equal, two independent reviews present** → status `ready-to-merge`; go to
-  Step 6.
-- **Equal, fewer than two independent reviews** → status `green-unreviewed`;
-  dispatch `/rig-review` or `/rig-redteam` now (Step 5). Green is not reviewed.
-- **Different** → status `delta-review-needed`; the green run belongs to a
-  commit nobody reviewed. Go to Step 5 before doing anything else.
+- **`MERGED`** — set the row to `merged`, record the merge commit from
+  `gh pr view <N> --json mergeCommit --jq '.mergeCommit.oid'`, and hand off to
+  `/rig-post-merge`. Do not evaluate the merge gate for a merged PR and do not
+  leave the row `pending-checks`.
+- **`CLOSED`** — set the row to `abandoned` with the close reason and stop.
+- **`OPEN`** — compare the head SHA with the `Reviewed commit` in the
+  obligation table:
+  - **Equal, two independent reviews present** → status `ready-to-merge`; go to
+    Step 6.
+  - **Equal, fewer than two independent reviews** → status `green-unreviewed`;
+    dispatch `/rig-review` or `/rig-redteam` now (Step 5). Green is not
+    reviewed.
+  - **Different** → status `delta-review-needed`; the green run belongs to a
+    commit nobody reviewed. Go to Step 5 before doing anything else.
 
 ### Exit 1 — a check failed, or the checks could not be read
 
@@ -197,6 +211,10 @@ For each failing check:
 Any fix means a new commit: restart the loop (Step 3) and reset `Reviewed commit`
 to empty. A fix that ships without a fresh review is the failure mode this
 command exists to prevent.
+
+Before leaving this step, set the row to `checks-failed` with the failing check
+names, so a session that ends here leaves the next one a readable state rather
+than a stale `pending-checks`.
 
 ### Exit 2 — timeout
 
@@ -310,7 +328,7 @@ session state.
 
 ```bash
 #!/usr/bin/env bash
-# Portable review-loop poller for /rig-watch.
+# Portable review-loop poller for the rig-watch command.
 # Exit: 0 all green, 1 failed check or unreadable gh response, 2 timeout, 64 usage.
 set -u
 
@@ -339,7 +357,23 @@ done
 
 [ "${#PRS[@]}" -gt 0 ] || { echo "rig-watch: at least one --pr is required" >&2; exit 64; }
 
-STATE_DIR="${TMPDIR:-/tmp}/rig-watch.$$"
+for PR in "${PRS[@]}"; do
+  case "$PR" in
+    ''|*[!0-9]*) echo "rig-watch: --pr wants a PR number, got: $PR" >&2; exit 64 ;;
+  esac
+done
+case "$INTERVAL" in
+  ''|*[!0-9]*) echo "rig-watch: --interval must be a whole number of seconds" >&2; exit 64 ;;
+esac
+case "$TIMEOUT" in
+  ''|*[!0-9]*) echo "rig-watch: --timeout must be a whole number of seconds" >&2; exit 64 ;;
+esac
+
+# Keep the executable name out of a slash-delimited path literal: the Codex
+# generator rewrites `/rig-<name>` tokens inside fenced examples too, which
+# turns this assignment into `...$rig-watch.$$` and breaks under `set -u`.
+WATCH_NAME=rig-watch
+STATE_DIR="${TMPDIR:-/tmp}/${WATCH_NAME}.$$"
 mkdir -p "$STATE_DIR" || exit 69
 trap 'rm -rf "$STATE_DIR"' EXIT HUP INT TERM
 
@@ -363,17 +397,24 @@ if not isinstance(checks, list):
     print("error|gh returned a non-list payload")
     raise SystemExit(0)
 buckets = [str(item.get("bucket") or "") for item in checks]
+known = ("pass", "fail", "pending", "skipping", "cancel")
 if any(bucket in ("fail", "cancel") for bucket in buckets):
     state = "fail"
-elif not buckets or any(bucket in ("pending", "") for bucket in buckets):
-    state = "pending"
-else:
+elif buckets and all(bucket in ("pass", "skipping") for bucket in buckets):
     state = "pass"
+else:
+    # Empty, pending, or an unrecognised bucket: never report green.
+    state = "pending"
 counts = " ".join(
     "%s=%d" % (name, buckets.count(name))
-    for name in ("pass", "fail", "pending", "skipping", "cancel")
+    for name in known
     if buckets.count(name)
 )
+extra = sorted(bucket for bucket in set(buckets) if bucket not in known)
+if extra:
+    counts = (counts + " " if counts else "") + " ".join(
+        "%s=%d" % (name, buckets.count(name)) for name in extra
+    )
 print("%s|%s" % (state, counts or "no checks reported"))
 '
 }

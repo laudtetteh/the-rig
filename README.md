@@ -453,7 +453,9 @@ for a full snapshot — hooks are a safety net, not a replacement.
 
 **Ship and debug**
 ```
-/rig-review   →  review current diff for bugs, regressions, risk, and missing tests
+/rig-review   →  review current diff for bugs, regressions, risk, and missing tests; reproduces findings, pins the reviewed commit, never runs the full local suite
+/rig-watch    →  hold a PR review obligation open: portable gh poller, restart on push, re-review a moved head, merge only a reviewed commit with two independent reviews
+/rig-redteam  →  adversarial audit: claims with reproducers, blind corroboration, only confirmed defects filed
 /rig-review-comments → assess PR review comments at the pinned head SHA: blockers, nits, pushbacks, each with evidence
 /rig-connector-preflight → verify connector readiness before MCP/app-dependent work
 /rig-ship         →  pre-commit cleanup + checklist + commit + PR; review metadata and verify merge when authorized
