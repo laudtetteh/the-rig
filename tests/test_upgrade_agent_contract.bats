@@ -682,7 +682,7 @@ PYEOF
   [ "$(json_field "d['status']")" = "success" ]
 }
 
-@test "existing --strategy upgrade behavior is unchanged by the agent contract" {
+@test "existing --strategy upgrade converges a compatible customization without the agent JSON" {
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
   stabilize_substitution_baseline
@@ -693,10 +693,11 @@ PYEOF
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
 
-  # Plain upgrade still exits 0 even when review is required (only the new
-  # agent-* strategies gained exit code 3) and still prints the legacy
-  # RIG_UPGRADE_REVIEW_REQUIRED marker instead of JSON.
-  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=1"* ]] || return 1
+  # Issue #920: plain upgrade runs the same partial convergence, so a
+  # compatible customization no longer needs review. It still exits 0 and
+  # still prints the legacy marker instead of the agent JSON contract.
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+  [[ "$output" == *"Converged: .claude/hooks/pre-tool.sh"* ]] || return 1
   [[ "$output" != *'"schema_version"'* ]] || return 1
   [ -f "$TEST_PROJECT/.claude/commands/rig-status.md" ]
   grep -q "locally customized by the user" "$TEST_PROJECT/.claude/hooks/pre-tool.sh"

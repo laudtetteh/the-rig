@@ -106,6 +106,25 @@ Charlie.
 
 Base line two.
 EOF
+    # A substituted workflow file: the post-copy [BASE_BRANCH] pass rewrites
+    # it, so a rebaselined merged result would silently overwrite the user's
+    # kept block on the next upgrade (issue #920 review B1).
+    cat > "$SOURCE/templates/project/.claude/commands/rig-ship.md" <<'EOF'
+---
+description: Fixture ship command
+---
+
+# Ship
+
+Base branch: [BASE_BRANCH]
+
+Upstream line one.
+
+Alpha.
+Bravo.
+Charlie.
+EOF
+    _inject_dispatcher_marker v1.29
   else
     cat > "$ignore" <<'EOF'
 # fixture ignore v1.33
@@ -134,6 +153,22 @@ Charlie.
 
 Base line two.
 EOF
+    cat > "$SOURCE/templates/project/.claude/commands/rig-ship.md" <<'EOF'
+---
+description: Fixture ship command
+---
+
+# Ship
+
+Base branch: [BASE_BRANCH]
+
+Upstream line one (v1.33).
+
+Alpha.
+Bravo.
+Charlie.
+EOF
+    _inject_dispatcher_marker v1.33
     # One new JSON key upstream, so a user value on the same key is a genuine
     # per-key conflict rather than a missing-key guess.
     python3 - "$SOURCE/templates/project/.codex/hooks.json" <<'PY'
@@ -153,6 +188,21 @@ PY
   git -C "$SOURCE" add -A
   git -C "$SOURCE" commit -qm "release $tag"
   git -C "$SOURCE" tag "$tag"
+}
+
+# Tag the copied dispatcher so a scenario can customize exactly the line
+# upstream later changed. Replaces any previous marker, so each release gets
+# exactly one.
+_inject_dispatcher_marker() {
+  python3 - "$SOURCE/templates/project/bin/rig" "$1" <<'PY'
+import sys
+
+path, version = sys.argv[1:3]
+lines = [line for line in open(path) if not line.startswith("# fixture dispatcher ")]
+assert lines and lines[0].startswith("#!"), lines[:1]
+lines.insert(1, "# fixture dispatcher %s\n" % version)
+open(path, "w").writelines(lines)
+PY
 }
 
 setup() {
@@ -176,6 +226,47 @@ _run_source() {
 
 install_129() {
   _run_source v1.29.0 merge "${1:-claude}"
+  [ "$status" -eq 0 ] || return 1
+  _normalize_129_ignore
+}
+
+# The synthetic v1.29.0 tag ships today's install.sh, so its install step runs
+# the #903/#920 ignore reconciler, which a real 1.29.0 install did not have.
+# Put the ignore file and its manifest baseline back to the template bytes so
+# the upgrade exercises what a 1.29 install actually left on disk -- and so
+# the historical-base resolver can still prove the v1.29 template as its base.
+_normalize_129_ignore() {
+  python3 - "$TEST_PROJECT" "$SOURCE/templates/project/$IGNORE_REL" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+project, template = sys.argv[1:3]
+rel = ".rig/.gitignore"
+target = os.path.join(project, rel)
+with open(template, "rb") as handle:
+    data = handle.read()
+with open(target, "wb") as handle:
+    handle.write(data)
+digest = hashlib.sha256(data).hexdigest()
+flat = os.path.join(project, ".rig/memory/.rig-manifest")
+lines = []
+for line in open(flat):
+    fields = line.rstrip("\n").split(None, 1)
+    if len(fields) == 2 and fields[1] == rel:
+        line = "%s  %s\n" % (digest, rel)
+    lines.append(line)
+with open(flat, "w") as handle:
+    handle.writelines(lines)
+metadata = flat + ".json"
+with open(metadata) as handle:
+    doc = json.load(handle)
+doc["entries"][rel]["sha256"] = digest
+with open(metadata, "w") as handle:
+    json.dump(doc, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PY
 }
 
 upgrade_133() {
@@ -240,11 +331,15 @@ PY
   # Conflict block kept the user's side...
   grep -q '^/upgrade-reports-local/$' "$TEST_PROJECT/$IGNORE_REL"
   # ...and the separate upstream hunk was still applied. This is the exact
-  # behaviour #920 exists for: before the fix, both lines were absent.
+  # behaviour #920 exists for: before the fix, the upstream change was absent.
   grep -q '^# fixture ignore v1.33$' "$TEST_PROJECT/$IGNORE_REL"
-  # Upstream's conflicting append was not silently forced in beside it.
-  run grep -qx '/upgrade-reports/' "$TEST_PROJECT/$IGNORE_REL"
-  [ "$status" -ne 0 ]
+  # The conflicting block dropped upstream's managed ignore lines with it, so
+  # the #903/#920 reconciler adds both afterwards: reports and conflict
+  # reports stay unstageable even when the merge kept the user's side.
+  grep -qx '/upgrade-reports/' "$TEST_PROJECT/$IGNORE_REL"
+  grep -qx '/upgrade-conflicts/' "$TEST_PROJECT/$IGNORE_REL"
+  [[ "$output" == *"Added /upgrade-reports/ to .rig/.gitignore"* ]] || return 1
+  [[ "$output" == *"Added /upgrade-conflicts/ to .rig/.gitignore"* ]] || return 1
 
   local reports
   reports="$(conflict_reports)"
@@ -263,6 +358,7 @@ block = entry["conflicts"][0]
 assert block["resolution"] == "ours", block
 assert block["lines"], block
 assert "upgrade-reports-local" in block["current"], block
+assert "upgrade-conflicts" in block["incoming"], block
 PY
 }
 
@@ -359,6 +455,88 @@ PY
   grep -q '^# fixture ignore v1.33$' "$target"
   assert_partial_summary
   [[ "$output" == *"Resolve the markers in place"* ]] || return 1
+}
+
+@test "a partially converged substituted workflow keeps the user's block on the next upgrade" {
+  local workflow=".claude/commands/rig-ship.md"
+  install_129
+  [ "$status" -eq 0 ]
+  python3 - "$TEST_PROJECT/$workflow" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+needle = "Upstream line one.\n"
+assert needle in text, text
+open(path, "w").write(text.replace(needle, "Line B local.\n", 1))
+PY
+
+  upgrade_133
+  [ "$status" -eq 0 ]
+  grep -q '^Line B local.$' "$TEST_PROJECT/$workflow"
+  [[ "$output" == *"Converged with conflicts (review required): 1"* ]] || return 1
+
+  # Second upgrade, same template: the kept block must survive. A manifest
+  # rebaselined to the merged result would take the "unmodified" path here and
+  # silently replace it with upstream's line.
+  upgrade_133
+  [ "$status" -eq 0 ]
+  grep -q '^Line B local.$' "$TEST_PROJECT/$workflow"
+  [[ "$output" != *"Updated: $workflow"* ]] || return 1
+  [[ "$output" == *"Converged: $workflow"* ]] || return 1
+}
+
+@test "a partially converged dispatcher keeps the user's block on the next upgrade" {
+  install_129
+  [ "$status" -eq 0 ]
+  python3 - "$TEST_PROJECT/bin/rig" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+needle = "# fixture dispatcher v1.29\n"
+assert needle in text, text
+open(path, "w").write(text.replace(needle, "# fixture dispatcher USER KEEP\n", 1))
+PY
+
+  upgrade_133
+  [ "$status" -eq 0 ]
+  grep -q '^# fixture dispatcher USER KEEP$' "$TEST_PROJECT/bin/rig"
+  [[ "$output" == *"Converged with conflicts (review required): 1"* ]] || return 1
+  [ -x "$TEST_PROJECT/bin/rig" ]
+
+  upgrade_133
+  [ "$status" -eq 0 ]
+  grep -q '^# fixture dispatcher USER KEEP$' "$TEST_PROJECT/bin/rig"
+  [[ "$output" != *"Updated: bin/rig"* ]] || return 1
+  [[ "$output" == *"Converged: bin/rig"* ]] || return 1
+  [ -x "$TEST_PROJECT/bin/rig" ]
+}
+
+@test "agent-upgrade carries a rename forward as one JSON document with one row per path" {
+  install_129 both
+  [ "$status" -eq 0 ]
+  printf '\nUSER-CARRY-MARKER: my local task note\n' >> "$TEST_PROJECT/$RENAME_OLD"
+
+  _run_source v1.33.0 agent-upgrade both
+  [ "$status" -eq 0 ]
+
+  # Agent mode is a one-document contract: narrative lines on stdout would
+  # break json.loads(). Issue #920 review B4.
+  python3 -c '
+import json
+import sys
+
+doc = json.loads(sys.argv[1])
+rows = [a for a in doc["artifacts"] if a["path"] == ".claude/commands/rig-task.md"]
+assert len(rows) == 1, rows
+assert rows[0]["classification"] == "converged", rows[0]
+assert doc["summary"]["converged"] == 1, doc["summary"]
+assert not [a for a in doc["artifacts"] if a["path"] == ".claude/commands/rig-task.md"
+            and a["classification"] == "unmodified-since-install"], doc["artifacts"]
+' "$output"
+
+  grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_NEW"
 }
 
 @test "--conflicts=ask prompts per conflict on a pty and defaults to ours without one" {

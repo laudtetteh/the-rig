@@ -1832,6 +1832,24 @@ skipped_customized_impact() {
   esac
 }
 
+# A converged Claude command keeps the user's merged copy while its generated
+# Codex skill is rebuilt from current Rig source. Echoes the divergence
+# sentence, or nothing when this path is not a command or Codex is not
+# selected (#920).
+merged_command_parity_impact() {
+  local rel="$1" name
+  case "$rel" in
+    .claude/commands/*.md)
+      name="${rel##*/}"
+      name="${name%.md}"
+      if has_agent "${PROJECT_AGENT:-claude}" codex && \
+         ! upgrade_skipped_path ".agents/skills/${name}/SKILL.md" ""; then
+        printf 'Claude /%s keeps your merged copy, but the Codex $%s skill was generated from current Rig source' "$name" "$name"
+      fi
+      ;;
+  esac
+}
+
 record_upgrade_result() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
   local result="$1" rel="${2:-}" detail="${3:-}"
@@ -1870,6 +1888,116 @@ record_upgrade_result() {
       UPGRADE_CARRIED_FORWARD_COUNT=$((UPGRADE_CARRIED_FORWARD_COUNT + 1))
       ;;
   esac
+}
+
+# Drop every earlier record for REL and roll back the counters it contributed.
+# A rename carry-forward writes the new path AFTER the copy loop already
+# classified it, and the agent contract allows exactly one classification per
+# path: the later, more specific outcome wins (#920 review). Without this the
+# artifact list carries both "unmodified-since-install" and "converged-partial"
+# rows for one file and the summary counts both.
+drop_upgrade_result() {
+  local rel="$1" index=0 record result
+  local -a survivors=()
+  local -a kept_converged=()
+  local -a kept_partial=()
+  local -a kept_skipped=()
+  local -a kept_conflict=()
+  local -a kept_backup=()
+  while [[ "$index" -lt "${#UPGRADE_ARTIFACT_RECORDS[@]}" ]]; do
+    record="${UPGRADE_ARTIFACT_RECORDS[$index]}"
+    index=$((index + 1))
+    if [[ "${record%%$'\x1e'*}" != "$rel" ]]; then
+      survivors[${#survivors[@]}]="$record"
+      continue
+    fi
+    result="${record#*$'\x1e'}"
+    result="${result%%$'\x1e'*}"
+    case "$result" in
+      updated) UPGRADE_UPDATED_COUNT=$((UPGRADE_UPDATED_COUNT - 1)) ;;
+      merged) UPGRADE_MERGED_COUNT=$((UPGRADE_MERGED_COUNT - 1)) ;;
+      converged) UPGRADE_CONVERGED_COUNT=$((UPGRADE_CONVERGED_COUNT - 1)) ;;
+      converged-partial)
+        UPGRADE_CONVERGED_PARTIAL_COUNT=$((UPGRADE_CONVERGED_PARTIAL_COUNT - 1)) ;;
+      skipped-customized)
+        UPGRADE_SKIPPED_CUSTOMIZED_COUNT=$((UPGRADE_SKIPPED_CUSTOMIZED_COUNT - 1)) ;;
+      skipped-untracked)
+        UPGRADE_SKIPPED_UNTRACKED_COUNT=$((UPGRADE_SKIPPED_UNTRACKED_COUNT - 1)) ;;
+      skipped-conflict)
+        UPGRADE_SKIPPED_CONFLICT_COUNT=$((UPGRADE_SKIPPED_CONFLICT_COUNT - 1)) ;;
+      skipped-backup-failed)
+        UPGRADE_BACKUP_FAILED_COUNT=$((UPGRADE_BACKUP_FAILED_COUNT - 1)) ;;
+      removed) UPGRADE_REMOVED_COUNT=$((UPGRADE_REMOVED_COUNT - 1)) ;;
+    esac
+  done
+  UPGRADE_ARTIFACT_RECORDS=()
+  index=0
+  while [[ "$index" -lt "${#survivors[@]}" ]]; do
+    UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${survivors[$index]}"
+    index=$((index + 1))
+  done
+  # Rebuild the per-outcome name lists without REL.
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_CONVERGED_FILES[@]}" ]]; do
+    [[ "${UPGRADE_CONVERGED_FILES[$index]}" == "$rel" ]] || \
+      kept_converged[${#kept_converged[@]}]="${UPGRADE_CONVERGED_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_CONVERGED_PARTIAL_FILES[@]}" ]]; do
+    [[ "${UPGRADE_CONVERGED_PARTIAL_FILES[$index]}" == "$rel" ]] || \
+      kept_partial[${#kept_partial[@]}]="${UPGRADE_CONVERGED_PARTIAL_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_SKIPPED_CUSTOMIZED_FILES[@]}" ]]; do
+    [[ "${UPGRADE_SKIPPED_CUSTOMIZED_FILES[$index]}" == "$rel" ]] || \
+      kept_skipped[${#kept_skipped[@]}]="${UPGRADE_SKIPPED_CUSTOMIZED_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}" ]]; do
+    [[ "${UPGRADE_SKIPPED_CONFLICT_FILES[$index]}" == "$rel" ]] || \
+      kept_conflict[${#kept_conflict[@]}]="${UPGRADE_SKIPPED_CONFLICT_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_BACKUP_FAILED_FILES[@]}" ]]; do
+    [[ "${UPGRADE_BACKUP_FAILED_FILES[$index]}" == "$rel" ]] || \
+      kept_backup[${#kept_backup[@]}]="${UPGRADE_BACKUP_FAILED_FILES[$index]}"
+    index=$((index + 1))
+  done
+  UPGRADE_CONVERGED_FILES=()
+  UPGRADE_CONVERGED_PARTIAL_FILES=()
+  UPGRADE_SKIPPED_CUSTOMIZED_FILES=()
+  UPGRADE_SKIPPED_CONFLICT_FILES=()
+  UPGRADE_BACKUP_FAILED_FILES=()
+  index=0
+  while [[ "$index" -lt "${#kept_converged[@]}" ]]; do
+    UPGRADE_CONVERGED_FILES[${#UPGRADE_CONVERGED_FILES[@]}]="${kept_converged[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_partial[@]}" ]]; do
+    UPGRADE_CONVERGED_PARTIAL_FILES[${#UPGRADE_CONVERGED_PARTIAL_FILES[@]}]="${kept_partial[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_skipped[@]}" ]]; do
+    UPGRADE_SKIPPED_CUSTOMIZED_FILES[${#UPGRADE_SKIPPED_CUSTOMIZED_FILES[@]}]="${kept_skipped[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_conflict[@]}" ]]; do
+    UPGRADE_SKIPPED_CONFLICT_FILES[${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}]="${kept_conflict[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_backup[@]}" ]]; do
+    UPGRADE_BACKUP_FAILED_FILES[${#UPGRADE_BACKUP_FAILED_FILES[@]}]="${kept_backup[$index]}"
+    index=$((index + 1))
+  done
+  return 0
 }
 
 # Classify an upgrade destination without following its leaf or parent
@@ -1970,7 +2098,9 @@ upgrade_skipped_path() {
 # make the next upgrade treat it as unmodified Rig content and replace it.
 upgrade_converged_path() {
   local rel="$1" converged
-  for converged in ${UPGRADE_CONVERGED_FILES[@]+"${UPGRADE_CONVERGED_FILES[@]}"}; do
+  for converged in \
+      ${UPGRADE_CONVERGED_FILES[@]+"${UPGRADE_CONVERGED_FILES[@]}"} \
+      ${UPGRADE_CONVERGED_PARTIAL_FILES[@]+"${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"}; do
     [[ "$converged" == "$rel" ]] && return 0
   done
   return 1
@@ -2872,21 +3002,25 @@ upgrade_report_dir() {
   fi
 }
 
-# Issue #903: a customized .rig/.gitignore used to be skipped as user-owned,
-# leaving $RIG_DIR/upgrade-reports/ stageable. Preserve every user line and
-# idempotently add the one managed line; do not rebaseline the manifest, so the
-# file stays customized and is never overwritten on a later run.
-ensure_upgrade_reports_ignored() {
-  local ignore_file="$1" rel="$2"
+# Issue #903/#920: a customized .rig/.gitignore used to be skipped as
+# user-owned, leaving $RIG_DIR/upgrade-reports/ and $RIG_DIR/upgrade-conflicts/
+# stageable. Preserve every user line and idempotently add each managed line.
+# Never rebaseline: a user-customized ignore must stay reviewable and must
+# never be overwritten (#903), and a managed line the installer adds is not
+# the user's content.
+ensure_upgrade_artifacts_ignored() {
+  local ignore_file="$1" rel="$2" entry
   [[ "$RIG_TRACKING" == repo ]] || return 0
   [[ "$AGENT_DRY_RUN" != true ]] || return 0
   [[ -f "$ignore_file" && ! -L "$ignore_file" ]] || return 0
-  grep -qxF '/upgrade-reports/' "$ignore_file" && return 0
-  if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
-    printf '\n' >> "$ignore_file"
-  fi
-  printf '%s\n' '/upgrade-reports/' >> "$ignore_file"
-  success "Added /upgrade-reports/ to ${rel}"
+  for entry in '/upgrade-reports/' '/upgrade-conflicts/'; do
+    grep -qxF "$entry" "$ignore_file" && continue
+    if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
+      printf '\n' >> "$ignore_file"
+    fi
+    printf '%s\n' "$entry" >> "$ignore_file"
+    success "Added ${entry} to ${rel}"
+  done
   return 0
 }
 
@@ -5164,11 +5298,15 @@ try:
 except Exception:
     print(0)' 2>/dev/null || echo 0)" "$report_path"
     warn "Carried customization from $old_rel into $new_rel with conflicts"
-    echo "  Every non-overlapping upstream change was applied; the old file is kept."
-    [[ -n "$report_path" ]] && echo "  Conflict report: $report_path"
+    info "  Every non-overlapping upstream change was applied; the old file is kept."
+    [[ -n "$report_path" ]] && info "  Conflict report: $report_path"
+    # The copy loop already classified the new path this run; replace that row
+    # so one path has exactly one classification and one action (#920 review).
+    drop_upgrade_result "$new_rel"
     record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS"
   else
     success "Carried customization from $old_rel into $new_rel"
+    drop_upgrade_result "$new_rel"
     record_upgrade_result converged "$new_rel"
   fi
   record_upgrade_result carried-forward "$old_rel"
@@ -6814,10 +6952,10 @@ PYEOF
     fi
   done < <(find "$PROJECT_TEMPLATES" -type f -print0)
 
-  # #903: reconcile the repo-tracking ignore even when .rig/.gitignore is a
-  # preserved customization. The copy loop has already installed/updated it.
+  # #903/#920: reconcile the repo-tracking ignore even when .rig/.gitignore is
+  # a preserved customization. The copy loop has already installed/updated it.
   if [[ "$RIG_TRACKING" == repo ]]; then
-    ensure_upgrade_reports_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
+    ensure_upgrade_artifacts_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
   fi
 
   # Codex discovers repository skills under .agents/skills/. Generate one
@@ -7534,8 +7672,10 @@ PYEOF
       record_upgrade_destination_conflict 'bin/rig' symlink
     elif [[ -f "$RIG_DISPATCHER" ]]; then
       # agent-plan: classification only, never change file modes.
-      # A skipped customized dispatcher keeps the mode the user left.
-      [[ "$AGENT_DRY_RUN" == true ]] || upgrade_skipped_path bin/rig "$RIG_DISPATCHER" || chmod +x "$RIG_DISPATCHER"
+      # A skipped or converged (including partially converged) dispatcher
+      # keeps the mode the user left (#920).
+      [[ "$AGENT_DRY_RUN" == true ]] || upgrade_skipped_path bin/rig "$RIG_DISPATCHER" || \
+        mode_preserved_this_run "$RIG_DISPATCHER" || chmod +x "$RIG_DISPATCHER"
       refresh_executable_manifest_entry "$RIG_DISPATCHER" "bin/rig"
       success "Set executable bit on bin/rig"
     fi
@@ -8127,6 +8267,7 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     echo "Conflict reports for this run: $UPGRADE_CONFLICT_DIR"
   fi
   _SKIP_DEGRADED=""
+  _PROJECT_PARITY_DIVERGENCE=false
   if [[ "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt 0 ]]; then
     UPGRADE_REVIEW_REQUIRED=1
     _skip_enforcement=0
@@ -8145,6 +8286,48 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     if [[ "$_skip_parity" -gt 0 ]]; then
       [[ -n "$_SKIP_DEGRADED" ]] && _SKIP_DEGRADED+=", "
       _SKIP_DEGRADED+="Claude/Codex workflow parity (${_skip_parity} customized command(s))"
+    fi
+  fi
+  # Issue #920: a converged or partially converged Claude command still runs
+  # the user's code while the Codex skill is generated from current Rig source,
+  # so provider divergence is real for it too. A *partially* converged
+  # enforcement hook is reported separately: its conflicting block kept the
+  # user's older logic, so enforcement there is genuinely stale. A cleanly
+  # converged hook is not called degraded -- it was updated, and its remaining
+  # edits are intentional.
+  if [[ "${#UPGRADE_CONVERGED_FILES[@]}" -gt 0 || "$UPGRADE_CONVERGED_PARTIAL_COUNT" -gt 0 ]]; then
+    _converged_parity=0
+    _converged_enforcement=0
+    _CONVERGED_PARITY_FILES=()
+    for _converged_file in \
+        ${UPGRADE_CONVERGED_FILES[@]+"${UPGRADE_CONVERGED_FILES[@]}"} \
+        ${UPGRADE_CONVERGED_PARTIAL_FILES[@]+"${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"}; do
+      _parity_text="$(merged_command_parity_impact "$_converged_file")"
+      if [[ -n "$_parity_text" ]]; then
+        _converged_parity=$((_converged_parity + 1))
+        _PROJECT_PARITY_DIVERGENCE=true
+        _CONVERGED_PARITY_FILES[${#_CONVERGED_PARITY_FILES[@]}]="$_converged_file|$_parity_text"
+      fi
+    done
+    for _converged_file in ${UPGRADE_CONVERGED_PARTIAL_FILES[@]+"${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"}; do
+      _converged_impact="$(skipped_customized_impact "$_converged_file")"
+      case "${_converged_impact%%|*}" in
+        enforcement) _converged_enforcement=$((_converged_enforcement + 1)) ;;
+      esac
+    done
+    if [[ "${#_CONVERGED_PARITY_FILES[@]}" -gt 0 ]]; then
+      echo "Merged commands that diverge from their generated Codex skill:"
+      for _parity_entry in "${_CONVERGED_PARITY_FILES[@]}"; do
+        echo "  - ${_parity_entry%%|*} — ${_parity_entry#*|}"
+      done
+    fi
+    if [[ "$_converged_parity" -gt 0 ]]; then
+      [[ -n "$_SKIP_DEGRADED" ]] && _SKIP_DEGRADED+=", "
+      _SKIP_DEGRADED+="Claude/Codex workflow parity (${_converged_parity} merged command(s))"
+    fi
+    if [[ "$_converged_enforcement" -gt 0 ]]; then
+      [[ -n "$_SKIP_DEGRADED" ]] && _SKIP_DEGRADED+=", "
+      _SKIP_DEGRADED+="protected-path/commit enforcement (${_converged_enforcement} partially converged hook file(s); conflicting blocks kept yours)"
     fi
   fi
   if [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]]; then
@@ -8168,6 +8351,11 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     for _future_file in "${UPGRADE_FUTURE_REVISION_FILES[@]}"; do
       echo "  - $_future_file"
     done
+  fi
+  if [[ "$_PROJECT_PARITY_DIVERGENCE" == true ]]; then
+    # The Claude and Codex providers now run different logic; that is a review
+    # surface even though every file converged.
+    UPGRADE_REVIEW_REQUIRED=1
   fi
   # Where the evidence lives, and how to undo this run (issue #562/#563).
   [[ -n "$BACKUP_DIR" ]] && echo "Backups: $BACKUP_DIR"
@@ -8238,9 +8426,12 @@ elif [[ "$COLLISION_STRATEGY" == upgrade && "${UPGRADE_REVIEW_REQUIRED:-0}" -eq 
   echo "The Rig upgrade finished but is not fully converged: the files listed above need review."
   echo "Your selected strategy was kept."
   # A global-only run has no project target, and guarded convergence covers
-  # project files only.
+  # project files only. A provider divergence from a converged project command
+  # warrants the route even when nothing was skipped (#920).
   if [[ "$DO_PROJECT" == true && -n "${TARGET:-}" &&
-        "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt "$UPGRADE_GLOBAL_SKIPPED_CUSTOMIZED_COUNT" ]]; then
+        ( "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt "$UPGRADE_GLOBAL_SKIPPED_CUSTOMIZED_COUNT" ||
+          "$UPGRADE_CONVERGED_PARTIAL_COUNT" -gt 0 ||
+          "${_PROJECT_PARITY_DIVERGENCE:-false}" == true ) ]]; then
     _route_tracking="$RIG_TRACKING"
     [[ "$_route_tracking" == exclude ]] && _route_tracking=local
     # Print a self-contained command that can be copied from any directory.

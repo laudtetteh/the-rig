@@ -40,7 +40,11 @@ assert_no_report_staged() {
   run git -C "$TEST_PROJECT" diff --cached --name-only
   [ "$status" -eq 0 ]
   [[ "$output" != *"upgrade-reports"* ]] || return 1
+  [[ "$output" != *"upgrade-conflicts"* ]] || return 1
   run git -C "$TEST_PROJECT" check-ignore -q ".rig/upgrade-reports/example.json"
+  [ "$status" -eq 0 ]
+  # Issue #920: per-run conflict reports are local review evidence too.
+  run git -C "$TEST_PROJECT" check-ignore -q ".rig/upgrade-conflicts/example.json"
   [ "$status" -eq 0 ]
 }
 

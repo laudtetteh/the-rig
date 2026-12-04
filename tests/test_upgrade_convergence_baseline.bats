@@ -50,9 +50,11 @@ assert_preserved() {
   if [ "$rel" = .claude/hooks/pre-tool.sh ]; then
     python3 -c '
 import json, os, sys
+# Issue #920: a convergence keeps the mode the user left (the test disables
+# the hook with chmod 644 above), and the manifest records that real mode.
 mode = format(os.stat(sys.argv[1]).st_mode & 0o777, "o")
 recorded = str(json.load(open(sys.argv[2]))["entries"][sys.argv[3]]["mode"])
-assert mode == recorded == "755", (mode, recorded)
+assert mode == recorded == "644", (mode, recorded)
 ' "$TEST_PROJECT/$rel" "$memory/.rig-manifest.json" "$rel" || return 1
   fi
 }
