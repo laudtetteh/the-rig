@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load timeout
+
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 
 make_repo() {
@@ -11,11 +13,11 @@ make_repo() {
   local home="$BATS_TEST_TMPDIR/home" project="$BATS_TEST_TMPDIR/project"
   mkdir -p "$home"
   make_repo "$project"
-  run bash -c 'printf "1\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
+  run rig_timeout "${RIG_TEST_TIMEOUT_SECONDS:-180}" bash -c 'printf "1\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
   [ "$status" -eq 0 ]
   [ -f "$project/bin/rig" ]
   [ ! -e "$home/.claude" ]
-  run bash -c 'printf "3\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
+  run rig_timeout "${RIG_TEST_TIMEOUT_SECONDS:-180}" bash -c 'printf "3\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
   [ "$status" -eq 0 ]
   [ ! -e "$home/.claude" ]
 }
@@ -23,7 +25,7 @@ make_repo() {
 @test "global-only with no strategy installs the global layer when stdin is EOF" {
   local home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home"
-  run env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only </dev/null
+  run rig_timeout "${RIG_TEST_TIMEOUT_SECONDS:-180}" env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only </dev/null
   [ "$status" -eq 0 ]
   [ -f "$home/.claude/CLAUDE.md" ]
   [ -d "$home/.claude/skills" ]
@@ -35,7 +37,7 @@ make_repo() {
   local home="$BATS_TEST_TMPDIR/home" project="$BATS_TEST_TMPDIR/project"
   mkdir -p "$home"
   make_repo "$project"
-  run env HOME="$home" bash "$REPO_ROOT/install.sh" --project-only \
+  run rig_timeout "${RIG_TEST_TIMEOUT_SECONDS:-180}" env HOME="$home" bash "$REPO_ROOT/install.sh" --project-only \
     --target "$project" --project-name project --tracking repo --project-agent claude </dev/null
   [ "$status" -eq 0 ]
   [ -f "$project/bin/rig" ]
@@ -49,7 +51,7 @@ make_repo() {
   # Choice 5 opens the strategy prompt; EOF there must not exit 1 under
   # `set -e`. The documented default is 2 (Skip), and the component prompt
   # that follows must also survive EOF with its own default (All).
-  run bash -c 'printf "5\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
+  run rig_timeout "${RIG_TEST_TIMEOUT_SECONDS:-180}" bash -c 'printf "5\n" | HOME="$1" bash "$2/install.sh" --project-only --target "$3" --project-name project --tracking repo --project-agent claude' bash "$home" "$REPO_ROOT" "$project"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Strategy: skip"* ]] || return 1
   [ -f "$project/bin/rig" ]
@@ -59,7 +61,7 @@ make_repo() {
 @test "global-only and project-only together are rejected before any writes" {
   local home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$home"
-  run env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only --project-only </dev/null
+  run rig_timeout "${RIG_TEST_TIMEOUT_SECONDS:-180}" env HOME="$home" bash "$REPO_ROOT/install.sh" --global-only --project-only </dev/null
   [ "$status" -eq 2 ]
   echo "$output" | grep -q 'mutually exclusive'
   [ ! -e "$home/.claude" ]

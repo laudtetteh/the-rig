@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load timeout
+
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   INSTALLER="$REPO_ROOT/install.sh"
@@ -48,7 +50,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
   run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --global-agent codex --strategy merge
   [ "$status" -eq 0 ]
 
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --strategy upgrade
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --global-only --strategy upgrade < /dev/null
   [ "$status" -eq 0 ]
   [ -f "$TEST_HOME/.agents/.rig-global-manifest" ]
   [ ! -e "$TEST_HOME/.claude/.rig-global-manifest" ]
@@ -111,7 +113,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
 }
 
 @test "legacy no-selector project install remains Claude" {
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo < /dev/null
   [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.claude/settings.json" ]
   /usr/bin/grep -q '"agents":\["claude"\]' "$TEST_PROJECT/.rig/install-targets.json"
@@ -230,9 +232,35 @@ JSON
   fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
   printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
   chmod +x "$fake_bin/opencode"
-  run python3 - "$INSTALLER" "$TEST_HOME" "$TEST_PROJECT" "$fake_bin" <<'PY'
+  # The installer only shows the agent menu when stdin is a terminal, so the
+  # driver allocates a pty and writes real keystrokes. Every read on that pty
+  # is bounded (select + deadline), and the whole driver runs under the
+  # portable alarm guard: a regression fails fast instead of parking the test
+  # for hours (issue #820).
+  run rig_timeout 90 python3 - "$INSTALLER" "$TEST_HOME" "$TEST_PROJECT" "$fake_bin" <<'PY'
 import os, pty, select, subprocess, sys, time
 installer, home, project, fake_bin = sys.argv[1:]
+
+def drain(fd, budget):
+    """Read whatever is buffered, bounded by a wall-clock budget."""
+    data = bytearray()
+    end = time.monotonic() + budget
+    while True:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        ready, _, _ = select.select([fd], [], [], min(0.1, remaining))
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
 for choice, missing, expected in ((b"5", "claude", "project=claude,opencode"),
                                  (b"6", "codex", "project=codex,opencode")):
     master, slave = pty.openpty()
@@ -247,21 +275,69 @@ for choice, missing, expected in ((b"5", "claude", "project=claude,opencode"),
     output = bytearray()
     deadline = time.monotonic() + 30
     while process.poll() is None and time.monotonic() < deadline:
-        ready, _, _ = select.select([master], [], [], 0.2)
-        if ready:
-            try: output.extend(os.read(master, 65536))
-            except OSError: break
+        output.extend(drain(master, 0.2))
     if process.poll() is None:
-        process.kill(); raise SystemExit("interactive installer timed out")
-    while True:
-        try: output.extend(os.read(master, 65536))
-        except OSError: break
+        process.kill()
+        process.wait()
+        os.close(master)
+        raise SystemExit("interactive installer timed out")
+    process.wait()
+    output.extend(drain(master, 2.0))
     os.close(master)
     text = output.decode(errors="replace")
     if process.returncode != 1 or expected not in text:
         raise SystemExit(f"choice {choice!r} did not select {expected}: exit={process.returncode}; output={text}")
     if "5) Claude + OpenCode  6) Codex + OpenCode" not in text:
         raise SystemExit("interactive menu did not display both mixed-provider options")
+PY
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_PROJECT/.rig" ]
+}
+
+@test "interactive project menu falls through to the documented default on EOF" {
+  # Issue #840 made an EOF on the agent menu take its documented default
+  # (Claude) instead of exiting or looping. The driver allocates a pty so the
+  # menu is visible, queues ^D (a canonical-mode EOF) for every prompt, and
+  # makes a required prerequisite missing so the run stops after the menu
+  # instead of writing a whole fixture tree.
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run rig_timeout 60 python3 - "$INSTALLER" "$TEST_HOME" "$TEST_PROJECT" "$fake_bin" <<'PY'
+import os, pty, select, subprocess, sys, time
+installer, home, project, fake_bin = sys.argv[1:]
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home, _RIG_DRIFT_DIR=project,
+           PATH=f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
+           _RIG_TEST_MISSING_COMMANDS="claude")
+process = subprocess.Popen(["bash", installer, "--project-only", "--target", project,
+                            "--strategy", "merge", "--tracking", "repo"],
+                           stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+os.write(master, b"\x04" * 20)
+output = bytearray()
+deadline = time.monotonic() + 30
+while process.poll() is None and time.monotonic() < deadline:
+    ready, _, _ = select.select([master], [], [], 0.2)
+    if ready:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:
+            break
+        if chunk:
+            output.extend(chunk)
+if process.poll() is None:
+    process.kill()
+    process.wait()
+    os.close(master)
+    raise SystemExit("interactive installer did not fall through on EOF")
+process.wait()
+os.close(master)
+text = output.decode(errors="replace")
+if process.returncode != 1:
+    raise SystemExit(f"EOF menu run exited {process.returncode}, expected the preflight failure: {text}")
+if "project=claude" not in text:
+    raise SystemExit(f"EOF did not take the documented Claude default: {text}")
 PY
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.rig" ]
@@ -378,7 +454,7 @@ PY
 @test "upgrade preserves persisted project target when selector is omitted" {
   run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --project-agent codex --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy upgrade --tracking repo
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy upgrade --tracking repo < /dev/null
   [ "$status" -eq 0 ]
   /usr/bin/grep -q '"agents":\["codex"\]' "$TEST_PROJECT/.rig/install-targets.json"
   [ ! -e "$TEST_PROJECT/.claude/settings.json" ]
@@ -389,7 +465,7 @@ PY
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.codex" ]
 
-  run env HOME="$TEST_HOME" CODEX_THREAD_ID=codex-runtime bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo
+  run env HOME="$TEST_HOME" CODEX_THREAD_ID=codex-runtime bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo < /dev/null
   [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.codex/hooks.json" ]
   [ -x "$TEST_PROJECT/.codex/hooks/rig-adapter.sh" ]
@@ -411,7 +487,7 @@ PY
   mkdir -p "$TEST_PROJECT/bin"
   printf '#!/usr/bin/env bash\nprintf project-tool\n' > "$TEST_PROJECT/bin/rig"
 
-  run env HOME="$TEST_HOME" CODEX_THREAD_ID=codex-runtime bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo
+  run env HOME="$TEST_HOME" CODEX_THREAD_ID=codex-runtime bash "$INSTALLER" --project-only --target "$TEST_PROJECT" --strategy merge --tracking repo < /dev/null
   [ "$status" -eq 0 ]
   /usr/bin/grep -q '"agents":\["claude"\]' "$TEST_PROJECT/.rig/install-targets.json"
   [ ! -e "$TEST_PROJECT/.codex" ]
@@ -440,7 +516,7 @@ PY
 }
 
 @test "json without preflight is usage error" {
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --json
+  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only --json < /dev/null
   [ "$status" -eq 2 ]
 }
 
