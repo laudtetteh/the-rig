@@ -1558,7 +1558,16 @@ if [[ -n "$PR_NUMBER" ]]; then
   gh pr diff "$PR_NUMBER" --name-only > "$REVIEW_DIR/files.txt" || exit 1
   TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
   TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
-  "$REPO/bin/rig" pr review-metadata --pr "$REVIEW_DIR/pr.json" --files "$REVIEW_DIR/files.txt" --issue-tracking "$TRACKING" --payload-out "$REVIEW_DIR/payload.json"
+  PR_LABELS=$(python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" pr-labels --choices on,off) || {
+    status=$?
+    [ "$status" -eq 3 ] || exit 1
+    PR_LABELS=
+  }
+  REVIEW_ARGS=(--pr "$REVIEW_DIR/pr.json" --files "$REVIEW_DIR/files.txt" --issue-tracking "$TRACKING" --payload-out "$REVIEW_DIR/payload.json")
+  if [ -n "$PR_LABELS" ]; then
+    REVIEW_ARGS+=(--pr-labels "$PR_LABELS")
+  fi
+  "$REPO/bin/rig" pr review-metadata "${REVIEW_ARGS[@]}"
 fi
 ```
 3. Review the Summary and Changes sections against the changed-file list. The

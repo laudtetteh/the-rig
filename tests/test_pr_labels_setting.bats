@@ -45,10 +45,11 @@ PY
 }
 
 write_closing() {
-  python3 - "$CLOSING_JSON" 12 <<'PY'
+  python3 - "$CLOSING_JSON" "$@" <<'PY'
 import json, sys
+nodes = [{"number": int(number)} for number in sys.argv[2:]]
 json.dump({"data": {"repository": {"pullRequest": {
-    "closingIssuesReferences": {"nodes": [{"number": 12}]}}}}}, open(sys.argv[1], "w"))
+    "closingIssuesReferences": {"nodes": nodes}}}}}, open(sys.argv[1], "w"))
 PY
 }
 
@@ -99,7 +100,7 @@ PY
 @test "pr-labels absent: a missing expected label stays a finding and a proposed write" {
   seed_labels absent
   write_pr 'fix(hooks): warn on branch change [#12]' 'Closes #12' '' 'fix(hooks): warn on branch change [#12]'
-  write_closing
+  write_closing 12
   review --pr "$PR_JSON" --closing "$CLOSING_JSON"
   [ "$status" -eq 3 ]
   case "$output" in
@@ -119,7 +120,7 @@ PY
 @test "pr-labels on: a missing expected label warns and skips instead of failing" {
   seed_labels on
   write_pr 'fix(hooks): warn on branch change [#12]' 'Closes #12' '' 'fix(hooks): warn on branch change [#12]'
-  write_closing
+  write_closing 12
   review --pr "$PR_JSON" --closing "$CLOSING_JSON" --pr-labels on --require-label 'area: hooks' --json
   [ "$status" -eq 0 ]
   JSON_OUTPUT="$output" python3 -c '
@@ -137,7 +138,7 @@ assert not any("labels" in command for command in d["commands"]), d["commands"]
 @test "pr-labels off: no label finding, warning, proposal, or --label write is emitted" {
   seed_labels off
   write_pr 'fix(hooks): warn on branch change [#12]' 'Closes #12' 'type: docs' 'fix(hooks): warn on branch change [#12]'
-  write_closing
+  write_closing 12
   review --pr "$PR_JSON" --closing "$CLOSING_JSON" --pr-labels off --require-label 'area: hooks' --json
   [ "$status" -eq 0 ]
   JSON_OUTPUT="$output" python3 -c '
@@ -155,7 +156,7 @@ assert not any("labels" in command for command in d["commands"]), d["commands"]
 @test "pr-labels off: text output names no label and no label command" {
   seed_labels off
   write_pr 'fix(hooks): warn on branch change [#12]' 'Closes #12' 'type: docs' 'fix(hooks): warn on branch change [#12]'
-  write_closing
+  write_closing 12
   review --pr "$PR_JSON" --closing "$CLOSING_JSON" --pr-labels off
   [ "$status" -eq 0 ]
   case "$output" in
@@ -177,6 +178,39 @@ assert not any("labels" in command for command in d["commands"]), d["commands"]
     *"--pr-labels"*) ;;
     *) return 1 ;;
   esac
+}
+
+@test "pr-labels on: non-label findings still fail the review" {
+  seed_labels on
+
+  # A blank body still fails even though the missing label is only a warning.
+  write_pr 'fix(hooks): warn [#12]' '' '' 'fix(hooks): warn [#12]'
+  write_closing 12
+  review --pr "$PR_JSON" --closing "$CLOSING_JSON" --pr-labels on --json
+  [ "$status" -eq 3 ]
+  JSON_OUTPUT="$output" python3 -c '
+import json, os
+d = json.loads(os.environ["JSON_OUTPUT"])
+codes = [finding["code"] for finding in d["findings"]]
+assert "empty_body" in codes, codes
+assert "missing_label" not in codes, codes
+assert d["ok"] is False, d
+'
+
+  # A stale title and an unlinked Closes line also survive `on`.
+  write_pr 'Repair hooks [#12]' 'Closes #12' '' 'fix(hooks): warn [#12]'
+  write_closing
+  review --pr "$PR_JSON" --closing "$CLOSING_JSON" --pr-labels on --json
+  [ "$status" -eq 3 ]
+  JSON_OUTPUT="$output" python3 -c '
+import json, os
+d = json.loads(os.environ["JSON_OUTPUT"])
+codes = [finding["code"] for finding in d["findings"]]
+assert "stale_title" in codes, codes
+assert "closing_link_not_linked" in codes, codes
+assert "missing_label" not in codes, codes
+assert d["ok"] is False, d
+'
 }
 
 @test "ship and post-merge documented setting reads seed all three states" {

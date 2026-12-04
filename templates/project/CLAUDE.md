@@ -217,19 +217,7 @@ commit-cleanup: yes
 | `yes` | (Default; also used when the line is missing) `commit-msg` removes known tool footers before the commit. If a client adds one later, `post-commit` warns; `RIG_POST_COMMIT_AUTO_AMEND=1` permits amendment of ordinary unsigned commits. Signed and replayed commits keep late footers for manual cleanup. |
 | `no` | Footers are kept: `commit-msg` skips footer removal and `post-commit` skips the late-footer check. Commit approval, base-branch and message checks still run. Do not delete the hooks; that disables those checks too. |
 
-```
-# pr-labels: on
-```
-
-| Value | Behaviour |
-|---|---|
-| `on` | Label conventions are expected, but a missing `type:` or `area:` label warns and is skipped instead of blocking the ship, post-merge, or metadata review. |
-| `off` | Label proposals and every `--label` flag are suppressed in the ship and post-merge flows; `bin/rig pr review-metadata` reports no label findings or label edits. |
-| *(absent)* | Today's stricter behavior: a missing expected label is a finding and must be resolved before the PR is opened or merged. |
-
-`pr-labels` is read with `python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off`.
-It never removes the per-write approval rule: applying or creating a label
-still needs approval for that exact action.
+`pr-labels:` (`on`/`off`; absent requires `type:`/`area:` labels) governs ship, post-merge, and `pr review-metadata` label actions; see `docs/customizing.md` from the project repository root.
 
 ```
 # transcript-retention-days: 14
