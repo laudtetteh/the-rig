@@ -101,8 +101,12 @@ trap rig_on_exit EXIT
 #     defaults are taken (strategy falls back to the flag, agent to claude,
 #     tracking to stealth, components to all)
 #   * target/name/base-branch inputs → take their documented defaults
-#   * every confirm() caller → takes its documented default (the same one a
-#     non-tty CI run already takes) and callers narrate the outcome
+#   * every confirm() caller → takes its documented non-interactive default
+#     (for file overwrites, the same one a non-tty CI run already took). Two
+#     destructive questions deliberately default to "keep" instead: removing a
+#     stale in-repo .rig/ (unless --tracking stealth|external or --rig-dir
+#     explicitly requested the migration) and removing the installer's own
+#     source tree after a self-install (issue #880 review, F1/F2).
 #   * per-file interactive-strategy prompt → only reachable for
 #     --strategy interactive or an intent-menu Custom run
 # The only prompt still reachable with an explicit flag is the intent menu when
@@ -1002,6 +1006,11 @@ for ((_early_i = 0; _early_i < ${#_early_args[@]}; _early_i++)); do
     --json) _EARLY_PREFLIGHT_JSON=true ;;
     --global-only|--project-only) _EARLY_HAS_SELECTOR=true ;;
     --target) _EARLY_HAS_SELECTOR=true ;;
+    # --recover and --repair-stale are single-word flags that the real parser
+    # turns into strategy=upgrade (see the flag loop). They already decide the
+    # run, so the drift check must not offer its menu on a tty for them either
+    # (issue #880 review, F5).
+    --recover|--repair-stale) _EARLY_HAS_SELECTOR=true ;;
     --strategy)
       _EARLY_HAS_SELECTOR=true
       # Last-wins, matching the real _FLAG_STRATEGY parser further down
@@ -1383,9 +1392,14 @@ if [[ "$PREFLIGHT_ONLY" != true && "$JSON_OUTPUT" != true && "$INSTALL_NOTIFICAT
     # Issue #880: an explicit strategy/target/layer decided this run, so take
     # the documented default instead of blocking a tty on a question the
     # caller never asked. State the choice so it is never a silent decision.
-    # Printed for a project-only run too: that is still the point where the
-    # question would have been asked, and --notifications remains opt-in.
-    info "notifications: off (non-interactive, rerun with --notifications)"
+    # The --notifications hint is only useful when the global layer is part of
+    # the run; for --project-only the flag is a documented no-op (issue #880
+    # review, F3).
+    if [[ "$DO_GLOBAL" == true ]]; then
+      info "notifications: off (non-interactive, rerun with --notifications)"
+    else
+      info "notifications: off (project-only run installs no notification helper)"
+    fi
   fi
 fi
 
@@ -5555,13 +5569,27 @@ if [[ "$DO_PROJECT" == true ]]; then
   RIG_TRACKING="stealth"   # default: zero Rig traces in git
   RIGPATH_FILE=""       # absolute path to .rigpath (set if external or stealth mode)
 
-  # ── Upgrade: auto-detect existing tracking mode ───────────────────────────
-  # When upgrading without --tracking and no .rigpath, infer the prior mode
-  # from git state instead of defaulting to stealth via the interactive prompt.
-  # Prevents silently migrating repo/local installs to stealth on upgrade.
-  if [[ "$COLLISION_STRATEGY" == "upgrade" && -z "$_FLAG_TRACKING" \
-        && -z "$EXTERNAL_RIG_DIR" && ! -f "$TARGET/.rigpath" \
-        && -d "$TARGET/.rig" ]]; then
+  # An explicit stealth/external migration is the only case where removing an
+  # existing in-repo .rig/ under explicit flags is what the caller asked for
+  # (issue #880 review, F1). Captured before the tracking branch below, while
+  # EXTERNAL_RIG_DIR can only have come from --rig-dir.
+  _TRACKING_MIGRATION_REQUESTED=false
+  if [[ "$_FLAG_TRACKING" == "stealth" || "$_FLAG_TRACKING" == "external" ]] ||
+     { [[ -z "$_FLAG_TRACKING" && -n "$EXTERNAL_RIG_DIR" ]]; }; then
+    _TRACKING_MIGRATION_REQUESTED=true
+  fi
+
+  # ── Auto-detect existing tracking mode ────────────────────────────────────
+  # When the target already has an in-repo .rig/ and the caller gave neither
+  # --tracking nor --rig-dir (and there is no .rigpath), infer the prior mode
+  # from git state instead of defaulting to stealth. This used to run only for
+  # --strategy upgrade; issue #880 review (F1) found that a plain
+  # `--strategy merge` into a repo-tracked install therefore fell through to
+  # stealth and then to the "remove the stale in-repo .rig/?" cleanup. The
+  # auto-detect now applies to every strategy: a merge must not silently
+  # migrate (and delete) an existing install's memory.
+  if [[ -z "$_FLAG_TRACKING" && -z "$EXTERNAL_RIG_DIR" \
+        && ! -f "$TARGET/.rigpath" && -d "$TARGET/.rig" ]]; then
     if [[ -n "$(git -C "$TARGET" ls-files -- ".rig/" 2>/dev/null)" ]]; then
       _FLAG_TRACKING="repo"
       info "Auto-detected existing tracking mode: repo (.rig/ is git-committed)"
@@ -6638,17 +6666,22 @@ PYEOF
         warn "Left in place because upgrade rollback cannot restore a removed .rig/ directory."
         warn "Remove it manually after validating the upgrade:"
         warn "  rm -rf \"$TARGET/.rig\""
-      elif confirm "Remove the stale in-repo .rig/ now?" "y"; then
-        # Issue #880: with explicit flags this confirm takes its documented
-        # default ("y"), exactly as piped/CI stdin already did. The removal is
-        # intentional under a migration to external/stealth tracking and is
-        # asserted by tests/test_install_d.bats; upgrade rollback never
-        # reaches here (see the branch above).
-        rm -rf "$TARGET/.rig"
-        success "Removed stale in-repo .rig/"
       else
-        warn "Left in place. Remove it manually to clean git status:"
-        warn "  rm -rf \"$TARGET/.rig\""
+        # Issue #880 review (F1): the non-interactive default is "keep" unless
+        # the caller explicitly asked to migrate to stealth/external with
+        # --tracking or --rig-dir. Deleting memory/ under flags is data loss,
+        # and a local-tracking .rig/ may never have been in git. An interactive
+        # operator can still say yes; a flag-driven run only removes it when
+        # the migration itself was requested.
+        _stale_rig_default="n"
+        [[ "$_TRACKING_MIGRATION_REQUESTED" == true ]] && _stale_rig_default="y"
+        if confirm "Remove the stale in-repo .rig/ now?" "$_stale_rig_default"; then
+          rm -rf "$TARGET/.rig"
+          success "Removed stale in-repo .rig/"
+        else
+          warn "Left in place. Remove it manually to clean git status:"
+          warn "  rm -rf \"$TARGET/.rig\""
+        fi
       fi
     fi
   fi
@@ -7037,10 +7070,16 @@ if [[ "$DO_PROJECT" == true && -n "${TARGET_ABS:-}" && -z "$AGENT_MODE" ]]; then
       echo "  Your project files (CLAUDE.md, .rig/, .claude/, .husky/, PROJECT_BRIEF.md, etc.)"
       echo "  are NOT affected."
       blank
-      # Issue #880: the explicit-flag default is "yes" (remove), matching
-      # piped stdin. The guards above already skip this for a git-tracked
-      # installer checkout and for agent mode.
-      if confirm "Remove these Rig source files from your project directory?" "y"; then
+      # Issue #880 review (F2): deleting the installer's own source tree is a
+      # one-way, user-visible action, so the non-interactive default is "keep".
+      # An interactive operator still gets the [Y/n] confirmation (the tarball
+      # flow is exactly where a confirm belongs); flags alone must not infer it.
+      _remove_rig_sources=false
+      if installer_interactive; then
+        confirm "Remove these Rig source files from your project directory?" "y" \
+          && _remove_rig_sources=true || true
+      fi
+      if [[ "$_remove_rig_sources" == true ]]; then
         for rig_file in templates docs CHANGELOG.md install.sh LICENSE README.md; do
           if [[ -e "$TARGET_ABS/$rig_file" ]]; then
             rm -rf "${TARGET_ABS:?}/$rig_file"
@@ -7051,7 +7090,11 @@ if [[ "$DO_PROJECT" == true && -n "${TARGET_ABS:-}" && -z "$AGENT_MODE" ]]; then
         warn "README.md was removed. Create a new one for your project:"
         echo "  Your project description, setup instructions, and usage go here."
       else
-        info "Skipped cleanup. Remove them manually when you're ready:"
+        if installer_interactive; then
+          info "Skipped cleanup. Remove them manually when you're ready:"
+        else
+          info "Kept The Rig source files (non-interactive default: keep). Remove them manually when you're ready:"
+        fi
         echo "    cd $TARGET_ABS"
         echo "    rm -rf templates/ docs/ CHANGELOG.md install.sh LICENSE README.md"
       fi

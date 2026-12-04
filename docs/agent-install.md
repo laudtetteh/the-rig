@@ -122,21 +122,28 @@ A terminal is not, by itself, a reason to ask. The installer treats a run as
 operator answered the intent menu, or asked for `--strategy interactive`).
 
 With explicit flags, confirmation prompts take their documented default and say what
-was chosen instead of blocking:
+was chosen instead of blocking. Destructive questions default to keeping data:
 
 | Site | Asks | Reachable with an explicit flag? | What happens now |
 |---|---|---|---|
-| Notification opt-in | Enable notifications? | `--strategy`/`--target`/layer flags | Default off; prints `notifications: off (non-interactive, rerun with --notifications)` |
-| Installer drift check | Update / continue / exit | Same flags, before parsing | Warns and continues with the current version |
-| Intent menu | What are you doing? | Only when `--strategy` is omitted | Still interactive; it selects the strategy |
+| Notification opt-in | Enable notifications? | `--strategy`/`--target`/layer flags | Global layer: default off, prints `notifications: off (non-interactive, rerun with --notifications)`. `--project-only`: `notifications: off (project-only run installs no notification helper)` — the flag is a documented no-op there |
+| Installer drift check | Update / continue / exit | Any selector, including `--recover`/`--repair-stale` (they imply `--strategy upgrade`), before parsing | Warns and continues with the current version |
+| Intent menu | What are you doing? | Only when `--strategy` is omitted | Still interactive; it selects the strategy, so defaulting it could silently merge instead of upgrade |
 | Agent target menu | Global/project agents | Same flags | Suppressed; defaults stay `claude` (or the explicit selector) |
-| Project target / name / base branch | Path, name, branch | Same flags | Documented defaults: cwd, directory basename, configured/detected/main |
-| Tracking menu | repo/local/external/stealth | Same flags | Menu default (stealth) with its default external path |
+| Project target path | Target directory? | Same flags (non-tty piped stdin is still read) | Defaults to the current directory on a tty |
+| Project name | Name? | Same flags | Directory basename |
+| Base branch | Branch? | Same flags | Configured value, then `origin/HEAD`, then `main` |
+| Tracking menu | repo/local/external/stealth | Same flags | An existing in-repo `.rig/` is auto-detected as repo/local on any strategy; otherwise the menu default (stealth) with its default external path. Non-tty piped answers still work |
 | Breaking-changes gate | Continue upgrade? | Same flags | Default continue, and says so |
-| Overwrite / customized-file gates | Overwrite this file? | Same flags | Documented default (never overwrite a user-owned file by default) |
-| Stale in-repo `.rig/` cleanup | Remove it? | Same flags | Documented default (`y`, same as piped stdin) |
+| Interactive-strategy overwrite | Overwrite this file? | `--strategy interactive` only | Still interactive: that strategy is a request to be asked per file |
+| Upgrade customized file | `(o)verwrite / (s)kip / (d)iff` | `--strategy interactive`, or a no-flag interactive run | Still interactive. Under flags (including plain `--strategy upgrade`) the file is skipped and reported for manual review |
+| User-owned file under `overwrite` | Overwrite it? | Same flags | Default **no** — never lose a user file; a backup is still taken when answered yes |
+| sha256 unavailable | Overwrite with the new version? | Same flags | Default yes (with backup), matching piped stdin |
+| Stale in-repo `.rig/` cleanup | Remove it? | Same flags | Default **keep**, unless `--tracking stealth`/`external` or `--rig-dir` explicitly requested the migration (then default remove, matching piped stdin) |
 | Husky init | Run `npx husky install`? | Same flags | Default no; no external command runs |
-| Per-file interactive strategy | overwrite/skip/diff | `--strategy interactive` only | Still interactive: that strategy is a request to be asked |
+| Component selection | Which components? | No (intent-menu Custom path only, and skipped when `--target` is given) | Unchanged |
+| Self-install source cleanup | Remove `install.sh`/`templates/`/`docs/`? | Same flags, when the installer runs from inside the target | Default **keep** and prints the manual command; interactive runs still get the `[Y/n]` confirm |
+| Non-git target (no `--target`) | Continue anyway? | Only without `--target` | Default no, and explains why the run stopped |
 
 `--notifications` still forces notifications on, and
 `--strategy agent-plan|agent-upgrade` still behaves exactly as before (never prompts).
