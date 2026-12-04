@@ -411,6 +411,87 @@ CODEX_GLOBAL_MANIFEST_FILE="$CODEX_GLOBAL_ROOT/.rig-global-manifest"
 LEGACY_GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"
 LEGACY_CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
 
+# Base the global layer's guard/backup transaction uses. $HOME for any root
+# under it (the default and most overrides), preserving ~/.rig-backup; only a
+# root outside HOME needs its parent. Recovery (#893) and the brain migration
+# (#835) must use this exact base, not $CLAUDE_DIR.
+global_guard_base() {
+  local claude_dir="$1"
+  case "$claude_dir" in
+    "$HOME"|"$HOME"/*) printf '%s\n' "$HOME" ;;
+    *) printf '%s\n' "$(dirname "$claude_dir")" ;;
+  esac
+}
+
+# ── INTERRUPTED TRANSACTION RECOVERY (#893) ──────────────────────────────────
+# Defined before the global selection/all-none gate so --recover can run with
+# no provider selector. The journal contains installer-generated relative
+# paths only; recovery rejects anything that could escape the selected base or
+# cross a symlink.
+upgrade_relpath_safe() {
+  local base="$1" rel="$2" component path
+  [[ -n "$rel" && "$rel" != /* ]] || return 1
+  case "$rel" in
+    .|..|./*|../*|*/./*|*/../*|*//*|*$'\t'*|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  path="$base"
+  while IFS= read -r component; do
+    [[ -n "$component" ]] || return 1
+    path="$path/$component"
+    [[ -L "$path" ]] && return 1
+  done < <(printf '%s\n' "$rel" | tr '/' '\n')
+  return 0
+}
+
+recover_upgrade_transaction() {
+  local base="$1"
+  local transaction="$base/.rig-backup/.in-progress"
+  local journal="$transaction/.journal"
+  UPGRADE_RECOVERY_PERFORMED=false
+  [[ -f "$journal" ]] || return 0
+  if [[ -L "$transaction" || ! -d "$transaction" ]]; then
+    error "Unsafe interrupted upgrade transaction path: $transaction"
+    return 2
+  fi
+  warn "Interrupted Rig upgrade detected; restoring its last transaction."
+  local operation rel destination backup recovery_failed=false
+  while IFS=$'\t' read -r operation rel; do
+    [[ -n "$operation" && -n "$rel" ]] || continue
+    if ! upgrade_relpath_safe "$base" "$rel" || ! upgrade_relpath_safe "$transaction" "$rel"; then
+      error "Unsafe path in interrupted upgrade journal; recovery stopped: $rel"
+      recovery_failed=true
+      continue
+    fi
+    destination="$base/$rel"
+    case "$operation" in
+      backup)
+        backup="$transaction/$rel"
+        if [[ -f "$backup" && ! -L "$backup" ]]; then
+          mkdir -p "$(dirname "$destination")"
+          cp "$backup" "$destination"
+        else
+          error "Missing or unsafe backup in interrupted upgrade journal: $rel"
+          recovery_failed=true
+        fi
+        ;;
+      created)
+        if [[ -f "$destination" || -L "$destination" ]]; then rm -f "$destination"; fi
+        ;;
+      *)
+        error "Unknown operation in interrupted upgrade journal: $operation"
+        recovery_failed=true
+        ;;
+    esac
+  done < <(tac "$journal" 2>/dev/null || tail -r "$journal")
+  if [[ "$recovery_failed" == true ]]; then
+    error "Interrupted upgrade recovery stopped; review $journal and repair it before retrying."
+    return 2
+  fi
+  rm -rf "$transaction"
+  UPGRADE_RECOVERY_PERFORMED=true
+  success "Interrupted upgrade restored; rerun Upgrade to converge safely."
+}
+
 manifest_artifact_source() {
   local rel="$1" manifest_file="${2:-${MANIFEST_FILE:-}}"
   if [[ "$manifest_file" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; then
@@ -1113,7 +1194,9 @@ _FLAG_BASE_BRANCH=""  # set via --base-branch <n>   (skips interactive prompt)
 _FLAG_TRACKING=""     # set via --tracking <mode>   (skips tracking prompt; orthogonal to --target)
 _FLAG_PROJECTS_ROOT="" # explicit user-level project discovery root
 RECOVER_ONLY=false
-RECOVERY_ONLY_COMPLETE=false
+# Set by recover_upgrade_transaction() only after the transaction directory
+# has actually been removed, so --recover never prints a false success.
+UPGRADE_RECOVERY_PERFORMED=false
 REPAIR_STALE=false
 SKIP_GIT_HOOKS=false       # set via --skip-git-hooks    (stealth: skip .git/hooks/ writes)
 INSTALL_FEATURE_DOCS=false # set via --feature-docs      (gates doc-feature/feature-context/etc.)
@@ -2325,6 +2408,29 @@ warn_orphaned_global_layers() {
 }
 warn_orphaned_global_layers
 
+# ── GLOBAL RECOVERY (#893) ────────────────────────────────────────────────────
+# Recovery must not depend on a provider selector: --recover can arrive with
+# GLOBAL_AGENT=none (a saved deselection) and the all-none fast path below
+# would exit before the global layer ever ran. Resolve the same guard base the
+# installer writes global transactions under ($HOME by default) and recover
+# before selection or preflight can gate it.
+if [[ "$DO_GLOBAL" == true && "$COLLISION_STRATEGY" == upgrade && "$AGENT_DRY_RUN" != true ]] &&
+   { [[ "$RECOVER_ONLY" == true ]] || [[ "$GLOBAL_AGENT" != none ]]; }; then
+  _global_recovery_base="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
+  recover_upgrade_transaction "$_global_recovery_base" || exit 2
+  if [[ "$RECOVER_ONLY" == true ]]; then
+    DO_GLOBAL=false
+    if [[ "$DO_PROJECT" != true ]]; then
+      if [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]]; then
+        echo "Recovery complete."
+      else
+        info "No interrupted global upgrade transaction found."
+      fi
+      exit 0
+    fi
+  fi
+fi
+
 {
   _preflight_target="${_FLAG_TARGET:-$(pwd)}"
   _repo_state="$_preflight_target/.rig/install-targets.json"
@@ -2902,70 +3008,6 @@ journal_append() {
   if [[ -f "$UPGRADE_JOURNAL" ]]; then cat "$UPGRADE_JOURNAL" > "$tmp"; fi
   printf '%s\t%s\n' "$operation" "$rel" >> "$tmp"
   mv "$tmp" "$UPGRADE_JOURNAL"
-}
-
-upgrade_relpath_safe() {
-  # Journal entries are installer-generated relative paths. Reject anything
-  # that could escape the selected base or cross a symlink during recovery.
-  local base="$1" rel="$2" component path
-  [[ -n "$rel" && "$rel" != /* ]] || return 1
-  case "$rel" in
-    .|..|./*|../*|*/./*|*/../*|*//*|*$'\t'*|*$'\n'*|*$'\r'*) return 1 ;;
-  esac
-  path="$base"
-  while IFS= read -r component; do
-    [[ -n "$component" ]] || return 1
-    path="$path/$component"
-    [[ -L "$path" ]] && return 1
-  done < <(printf '%s\n' "$rel" | tr '/' '\n')
-  return 0
-}
-
-recover_upgrade_transaction() {
-  local base="$1"
-  local transaction="$base/.rig-backup/.in-progress"
-  local journal="$transaction/.journal"
-  [[ -f "$journal" ]] || return 0
-  if [[ -L "$transaction" || ! -d "$transaction" ]]; then
-    error "Unsafe interrupted upgrade transaction path: $transaction"
-    return 2
-  fi
-  warn "Interrupted Rig upgrade detected; restoring its last transaction."
-  local operation rel destination backup recovery_failed=false
-  while IFS=$'\t' read -r operation rel; do
-    [[ -n "$operation" && -n "$rel" ]] || continue
-    if ! upgrade_relpath_safe "$base" "$rel" || ! upgrade_relpath_safe "$transaction" "$rel"; then
-      error "Unsafe path in interrupted upgrade journal; recovery stopped: $rel"
-      recovery_failed=true
-      continue
-    fi
-    destination="$base/$rel"
-    case "$operation" in
-      backup)
-        backup="$transaction/$rel"
-        if [[ -f "$backup" && ! -L "$backup" ]]; then
-          mkdir -p "$(dirname "$destination")"
-          cp "$backup" "$destination"
-        else
-          error "Missing or unsafe backup in interrupted upgrade journal: $rel"
-          recovery_failed=true
-        fi
-        ;;
-      created)
-        if [[ -f "$destination" || -L "$destination" ]]; then rm -f "$destination"; fi
-        ;;
-      *)
-        error "Unknown operation in interrupted upgrade journal: $operation"
-        recovery_failed=true
-        ;;
-    esac
-  done < <(tac "$journal" 2>/dev/null || tail -r "$journal")
-  if [[ "$recovery_failed" == true ]]; then
-    error "Interrupted upgrade recovery stopped; review $journal and repair it before retrying."
-    return 2
-  fi
-  rm -rf "$transaction"
-  success "Interrupted upgrade restored; rerun Upgrade to converge safely."
 }
 
 init_backup_dir() {
@@ -5129,28 +5171,12 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
 
   CLAUDE_DIR="$CLAUDE_CONFIG_ROOT"
   CLAUDE_ROOT_PARENT="$(dirname "$CLAUDE_CONFIG_ROOT")"
-  # Guard/backup base stays $HOME for any root under it (the default and most
-  # overrides), preserving the historical ~/.rig-backup location. Only a root
-  # outside HOME needs its parent as the base.
-  CLAUDE_GUARD_BASE="$HOME"
-  case "$CLAUDE_DIR" in
-    "$HOME"|"$HOME"/*) ;;
-    *) CLAUDE_GUARD_BASE="$CLAUDE_ROOT_PARENT" ;;
-  esac
+  # Guard/backup base matches the pre-gate recovery above and the postflight
+  # state write: $HOME for any root under it, the parent for an outside root.
+  CLAUDE_GUARD_BASE="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
   SKILLS_DIR="$CLAUDE_DIR/skills"
   COMMANDS_DIR="$CLAUDE_DIR/commands"
   DEST_CLAUDE="$CLAUDE_DIR/CLAUDE.md"
-
-  if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
-    # agent-plan: classification only, never recover an interrupted transaction.
-    [[ "$AGENT_DRY_RUN" == true ]] || recover_upgrade_transaction "$CLAUDE_DIR"
-    if [[ "$RECOVER_ONLY" == true ]]; then
-      # Recovery-only must continue into the project layer when both layers
-      # were selected.  A global-only invocation can finish here safely.
-      DO_GLOBAL=false
-      [[ "$DO_PROJECT" == true ]] || RECOVERY_ONLY_COMPLETE=true
-    fi
-  fi
 
   if [[ "$RECOVER_ONLY" != true ]]; then
   # Point manifest helpers at the global manifest for this section.
@@ -5403,11 +5429,6 @@ PYEOF
 
   blank
   fi
-fi
-
-if [[ "$RECOVERY_ONLY_COMPLETE" == true ]]; then
-  echo "Recovery complete."
-  exit 0
 fi
 
 if [[ "$DO_GLOBAL" == true ]]; then
