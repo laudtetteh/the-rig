@@ -213,6 +213,12 @@ raw = {
 REWORDED = {
     "`/rig-task` reads this section to orient itself when working on an existing project.":
         "The `rig-task` command reads this section to orient itself when working on an existing project.",
+    "This is the Claude-native compatibility source for a project that may run Claude Code and Codex.":
+        "This is the Claude-native compatibility source for a project that may run Claude Code, Codex, or OpenCode.",
+    "Shared `.rig` rules apply to either provider; Codex uses its configured context/skill adapter and does not imply Claude-only execution.":
+        "Shared `.rig` rules apply to every provider — Claude Code, Codex, and OpenCode; Codex uses its configured context/skill adapter and OpenCode loads this file by default, and neither implies Claude-only execution.",
+    "Claude global rules live in `~/.claude/CLAUDE.md`; Codex uses its supported global instructions and generated personal skills.":
+        "Claude Code's global rules live in `~/.claude/CLAUDE.md` (that layer is Claude Code only); Codex uses its supported global instructions and generated personal skills, and OpenCode has no Rig global layer.",
     "`/rig-post-merge`, `/rig-ship`, and related workflows read this field.":
         "The `rig-post-merge` and `rig-ship` commands, and related workflows, read this field.",
     "**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.":

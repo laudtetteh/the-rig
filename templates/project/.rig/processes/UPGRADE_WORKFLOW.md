@@ -1,6 +1,6 @@
 # UPGRADE_WORKFLOW.md — Upgrading The Rig
 
-> Upgrade every selected provider surface: Claude-native files under the project `.claude/` and the Claude global root (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), Codex configuration/hooks and generated `.agents/skills`, and OpenCode project delivery under `.opencode/` (OpenCode has no global layer). Shared `.rig` contracts are authoritative; provider-specific files retain their labeled adapter role. A global layer is upgraded when the project targets Claude or Codex and that layer's resolved manifest exists.
+> Upgrade every selected provider surface: Claude-native files under the project `.claude/` and the Claude global root (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), Codex configuration/hooks and generated `.agents/skills`, and OpenCode project delivery under `.opencode/` (OpenCode has no Rig global layer). Shared `.rig` contracts are authoritative; provider-specific files retain their labeled adapter role. A global layer is upgraded when the project targets Claude or Codex and that layer's resolved manifest exists.
 
 > Use this when upgrading The Rig in this project.
 > Read before running the installer — each failure mode below is real and
@@ -19,8 +19,8 @@ The installer (`install.sh`) handles the project layer automatically through
 its Upgrade strategy. The global layer is provider-specific: Claude's
 `CLAUDE.md` and `rig-rules/` still require a manual diff when the resolved
 Claude global layer exists, while Codex's generated skills are refreshed
-through the installer. A project that targets only OpenCode has no global
-layer at all.
+through the installer. A project that targets only OpenCode has no Rig global
+layer at all (OpenCode still loads its own global config root).
 
 ---
 
@@ -99,7 +99,7 @@ BASE_BRANCH="${BASE_BRANCH:-main}"
 
 # Survey only the provider surfaces this project selected. install.sh records
 # the selection in install-targets.json; a pre-metadata install has none and is
-# Claude-only by history. OpenCode has project files but no global layer.
+# Claude-only by history. OpenCode has project files but no Rig global layer.
 PROJECT_AGENTS="claude"
 if [[ -f "$RIG_DIR/install-targets.json" ]]; then
   PROJECT_AGENTS=$(python3 - "$RIG_DIR/install-targets.json" <<'PY' 2>/dev/null || echo none
@@ -165,7 +165,7 @@ refresh target from the global manifests that are installed, not from the
 recorded selection alone: a layer removed by hand is not reinstalled by an
 upgrade, and a project that targets Claude or Codex refreshes whichever of
 those global layers exists. A project that targets only OpenCode skips the
-phase, because OpenCode has no global layer.
+phase, because OpenCode has no Rig global layer.
 
 | Provider | Eligible when | Global artifacts | Resolved root |
 |---|---|---|---|
@@ -283,7 +283,7 @@ fi
 ```
 
 - `GLOBAL_PHASE=skip` with "no global layer for OpenCode": say "This project
-  targets only project-only providers; OpenCode has no global layer, so there
+  targets only project-only providers; OpenCode has no Rig global layer, so there
   is nothing to upgrade globally." Jump to Step 4. Never pass `opencode` to
   `--global-agent`.
 - `GLOBAL_PHASE=skip` with "no global layer": say "No global Rig layer is
@@ -505,7 +505,7 @@ fi
 ## Step 6 — Verify
 
 Run the checks for the providers the project selected. OpenCode has project
-files but no global layer, so it has no global check here.
+files but no Rig global layer, so it has no global check here.
 
 ```bash
 REPO=$(git rev-parse --show-toplevel) || exit 1

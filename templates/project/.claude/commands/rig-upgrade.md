@@ -49,7 +49,7 @@ for every selected layer. Project targets accept `claude`, `codex`, `opencode`,
 `both`, `all`, `none`, or a comma-separated set of distinct providers. Legacy
 `both` means Claude Code plus Codex; `all` means Claude Code, Codex, and OpenCode.
 Canonical global targets are `claude`, `codex`, `both`, or `none`; the installer
-also accepts `claude,codex` and normalizes it to `both`. OpenCode has no global
+also accepts `claude,codex` and normalizes it to `both`. OpenCode has no Rig global
 layer, so never pass it in `--global-agent`. Pass chosen values as
 `--global-agent VALUE` and `--project-agent VALUE` for their respective layers.
 When the user does not request a change, omit the selector so the installer can
@@ -333,7 +333,7 @@ verbatim, because it holds one line per provider that actually has a layer.
 
 A provider with no layer is omitted when the other provider has one; do not add a
 "not installed" line for it, and never collapse the two global layers (Claude and
-Codex) into one verdict. OpenCode has no global layer to report.
+Codex) into one verdict. OpenCode has no Rig global layer to report.
 A layer whose sidecar is missing or corrupt reports `unknown` for that provider
 only, leaving the other provider's line untouched. Relocated roots
 (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and the legacy `~/.claude` / `~/.agents`
@@ -629,7 +629,7 @@ case ",$PROJECT_AGENTS," in *",opencode,"*) OPENCODE_PROJECT=true ;; esac
 # A global layer is proven by its manifest, not by the target selection:
 # install.sh writes the manifest under the resolved provider root
 # (CLAUDE_CONFIG_DIR, default ~/.claude; CODEX_HOME, default ~/.agents).
-# OpenCode has no global layer, and a project-only or "--global-agent none"
+# OpenCode has no Rig global layer, and a project-only or "--global-agent none"
 # install has neither. Resolve the roots exactly as install.sh does (#706): a
 # check that only looks at ~/.claude reports "none" for a working relocated
 # install (#852).

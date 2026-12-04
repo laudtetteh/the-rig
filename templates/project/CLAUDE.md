@@ -6,7 +6,7 @@
   Claude Code loads this file natively. Codex loads it through The Rig's configured project-instruction fallback unless a native `AGENTS.override.md` or `AGENTS.md` takes precedence. OpenCode loads it by default when no `AGENTS.md` takes precedence.
   Fill in every [PLACEHOLDER]. Delete sections that don't apply.
   Keep it lean — only things specific to this project belong here.
-  Claude Code's global rules live in `~/.claude/CLAUDE.md` (that layer is Claude Code only); Codex uses its supported global instructions and generated personal skills, and OpenCode has no global layer.
+  Claude Code's global rules live in `~/.claude/CLAUDE.md` (that layer is Claude Code only); Codex uses its supported global instructions and generated personal skills, and OpenCode has no Rig global layer.
 
   Everything in a block-level HTML comment like this one is stripped before
   injection (#799). Directives, tables, and fenced settings blocks stay live.
