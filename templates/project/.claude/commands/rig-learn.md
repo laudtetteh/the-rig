@@ -164,9 +164,9 @@ The global layer is also governed: `~/.claude/CLAUDE.md`,
 
 `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` is regenerated at wrap and deleted when a
 session is archived; `PROGRESS.md` and the archive files are logs. A rule parked
-there disappears or is buried, so the planner refuses those targets and names
-the durable alternative: the narrowest skill, the conventions file, or the rule
-file the lesson belongs to.
+there disappears or is buried, so the planner, the guard, and the applier refuse
+those targets, case-insensitively, and name the durable alternative: the
+narrowest skill, the conventions file, or the rule file the lesson belongs to.
 
 ## Step 1 — Sweep
 
@@ -354,7 +354,9 @@ for row in grouped.values():
                     "quoted correction, preference, decision, or repeated choice")
         continue
     name = row["target"].rstrip("/").rsplit("/", 1)[-1]
-    if name in TRANSIENT or name.startswith(".snapshot-draft-"):
+    folded_name = name.casefold()
+    if folded_name in {item.casefold() for item in TRANSIENT} \
+            or folded_name.startswith(".snapshot-draft-"):
         reject(row, "transient target %r is regenerated or archived; use the "
                     "durable alternative: %s" % (name, DURABLE_ALTERNATIVE))
         continue
@@ -499,6 +501,10 @@ DEFAULT_POLICY = (
     "[REPO]/.rigpath",
     "[REPO]/.claude/hooks/",
 )
+TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
+             "ERRORS.md", "ERRORS_archive.md", "RIG_GAPS.md", "LEARN_LOG.md")
+DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
+                       "rule, or the skill/rule file the lesson belongs to")
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--repo", required=True)
@@ -583,6 +589,18 @@ if dangling is not None:
     print("reason: dangling symlink in target path: " + str(dangling))
     raise SystemExit(3)
 
+folded_name = target.name.casefold()
+if folded_name in {item.casefold() for item in TRANSIENT} \
+        or folded_name.startswith(".snapshot-draft-"):
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: transient")
+    print("decision: refuse")
+    print("reason: transient target: the file is regenerated or archived, so a "
+          "rule parked there disappears")
+    print("durable alternative: " + DURABLE_ALTERNATIVE)
+    raise SystemExit(3)
+
 resolved_target = real(target)
 protected = False
 for entry in entries:
@@ -615,7 +633,6 @@ confirmed = real(os.path.expanduser(args.confirm)) if args.confirm else None
 print("target: " + str(target))
 print("policy: " + source)
 print("sensitivity: " + sensitivity)
-print("decision: refuse")
 reason = None
 if approved != resolved_target:
     reason = ("approval must name this exact target; rerun with --approved %s"
@@ -625,6 +642,7 @@ elif sensitivity != "project" and confirmed != resolved_target:
               "path before a draft is emitted; rerun with --confirm %s"
               % (sensitivity, target))
 if reason:
+    print("decision: refuse")
     print("reason: " + reason)
     raise SystemExit(3)
 if sensitivity != "project":
@@ -950,8 +968,9 @@ if old_text is not None:
 else:
     added = [line for line in new_text.splitlines() if line.strip()]
 
-name = target.name
-if name in TRANSIENT or name.startswith(".snapshot-draft-"):
+folded_name = target.name.casefold()
+if folded_name in {item.casefold() for item in TRANSIENT} \
+        or folded_name.startswith(".snapshot-draft-"):
     print("refused: transient target " + str(target))
     print("reason: the file is regenerated or archived; a rule parked there "
           "disappears")

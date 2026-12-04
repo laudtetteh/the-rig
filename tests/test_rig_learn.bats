@@ -317,6 +317,68 @@ write_candidates() {
   esac
 }
 
+@test "a lowercase transient name is refused by planner, guard, and applier" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local upper="$rig/memory/CONTEXT_SNAPSHOT.md"
+  local lower="$rig/memory/context_snapshot.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/memory"
+  printf '# Snapshot\n' > "$upper"
+  cp "$upper" "$TEST_ROOT/before"
+  printf '# Snapshot\n\n**Convention**: a rule that must not land here.\n' > "$content"
+
+  write_candidates \
+    "snapshot-rule	preference	2	project	read	new	$lower	always run the linter (turns 3, 9)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"transient target"*) ;;
+    *) return 1 ;;
+  esac
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$lower" --approved "$lower"
+  [ "$status" -eq 3 ]
+  case "$output" in
+    *"sensitivity: transient"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: refuse"*) ;;
+    *) return 1 ;;
+  esac
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$upper" --approved "$upper"
+  [ "$status" -eq 3 ]
+  case "$output" in
+    *"sensitivity: transient"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$lower" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 5 ]
+  cmp -s "$upper" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a protected target prints one decision, not refuse and draft-only together" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo" "$rig"
+  printf 'base\n' > "$repo/CLAUDE.md"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$repo/CLAUDE.md" --approved "$repo/CLAUDE.md" --confirm "$repo/CLAUDE.md"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^decision:')" -eq 1 ]
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+}
+
 @test "an empty evidence quote or a relative target is rejected" {
   write_candidates \
     "no-evidence	preference	2	project	read	new	/p/project/PROJECT_CONVENTIONS.md	" \
@@ -581,6 +643,9 @@ write_candidates() {
 }
 
 @test "a case-insensitive volume cannot bypass governance through case variants" {
+  # This seed proves the bypass only on a case-insensitive volume (macOS APFS
+  # default). It is skipped on a case-sensitive runner, where the alias cannot
+  # exist.
   local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
   local governed="$rig/rules/coding-standards.md"
   local existing="$rig/RULES/coding-standards.md"
