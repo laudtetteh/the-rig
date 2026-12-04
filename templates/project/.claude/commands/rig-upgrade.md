@@ -96,31 +96,26 @@ CODEX_GLOBAL_ROOT="${CODEX_HOME:-}"
 CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT%/}"
 CODEX_GLOBAL_ROOT="${CODEX_GLOBAL_ROOT:-$HOME/.agents}"
 
-# Global installed layer version from manifest metadata. The global layer does
-# not install a VERSION file. The resolved root's .rig-global-manifest is the
-# installed-artifact provenance source, and its JSON sidecar
-# (.rig-global-manifest.json, written by write_manifest_metadata()) carries the
-# version. The text manifest itself records only SHA256 lines and its header
-# carries no version, so it must never be parsed as JSON (#865).
-GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"
-GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"
-# A relocated root may still hold only the legacy manifest until the next
-# upgrade rewrites it. Report that layer's provenance instead of "not installed".
-GLOBAL_MANIFEST_LEGACY=false
-if [[ ! -f "$GLOBAL_MANIFEST" && ! -f "$GLOBAL_MANIFEST_JSON" \
-      && -n "${CLAUDE_CONFIG_DIR:-}" \
-      && ( -f "$HOME/.claude/.rig-global-manifest" || -f "$HOME/.claude/.rig-global-manifest.json" ) ]]; then
-  GLOBAL_MANIFEST="$HOME/.claude/.rig-global-manifest"
-  GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"
-  GLOBAL_MANIFEST_LEGACY=true
-fi
-# Read the sidecar for the version. A present layer whose sidecar is missing or
-# corrupt reports "unknown"; only a genuinely absent layer says "not installed".
+# The global layer is per provider (#904). The version below checks each installed
+# provider independently: a Codex-only machine has a real layer at
+# $CODEX_GLOBAL_ROOT even when the Claude manifest does not exist, and one
+# combined verdict used to deny it. The global layer does not install a VERSION
+# file. The resolved root's .rig-global-manifest is the installed-artifact
+# provenance source, and its JSON sidecar (.rig-global-manifest.json, written by
+# write_manifest_metadata()) carries the version. The text manifest itself
+# records only SHA256 lines and its header carries no version, so it must never
+# be parsed as JSON (#865).
+
+# _rig_global_version MANIFEST SIDECAR -- print the layer version, "unknown" when
+# the layer exists but carries no readable version, or "not installed" when
+# neither file exists. A present layer whose sidecar is missing or corrupt
+# reports "unknown"; only a genuinely absent layer says "not installed".
 # Prefer last_run_version (the installer that last converged the layer) so a
 # no-op upgrade reports its own version even though no artifact was rewritten.
 # Older sidecars without that field fall back to the numerically newest
 # per-entry version -- never lexicographic, which would rank 1.9.0 above 1.10.0.
-GLOBAL_LAYER_VERSION=$(python3 - "$GLOBAL_MANIFEST" "$GLOBAL_MANIFEST_JSON" <<'PY' 2>/dev/null || echo "unknown"
+_rig_global_version() {
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || echo "unknown"
 import json, os, sys
 manifest, sidecar = sys.argv[1], sys.argv[2]
 
@@ -159,12 +154,66 @@ elif os.path.exists(manifest) or os.path.exists(sidecar):
 else:
     print("not installed")
 PY
-)
-GLOBAL_LAYER_TS_SOURCE="$GLOBAL_MANIFEST"
-[[ -f "$GLOBAL_LAYER_TS_SOURCE" ]] || GLOBAL_LAYER_TS_SOURCE="$GLOBAL_MANIFEST_JSON"
-GLOBAL_LAYER_TS=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$GLOBAL_LAYER_TS_SOURCE" 2>/dev/null \
-  || stat -c "%y" "$GLOBAL_LAYER_TS_SOURCE" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
-  || echo "unknown")
+}
+
+# _rig_global_ts MANIFEST SIDECAR -- print the layer's last-modified stamp.
+_rig_global_ts() {
+  local source="$1"
+  [[ -f "$source" ]] || source="$2"
+  stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$source" 2>/dev/null \
+    || stat -c "%y" "$source" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \
+    || echo "unknown"
+}
+
+# Claude global layer.
+GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"
+GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"
+# A relocated root may still hold only the legacy manifest until the next
+# upgrade rewrites it. Report that layer's provenance instead of "not installed".
+GLOBAL_MANIFEST_LEGACY=false
+if [[ ! -f "$GLOBAL_MANIFEST" && ! -f "$GLOBAL_MANIFEST_JSON" \
+      && -n "${CLAUDE_CONFIG_DIR:-}" \
+      && ( -f "$HOME/.claude/.rig-global-manifest" || -f "$HOME/.claude/.rig-global-manifest.json" ) ]]; then
+  GLOBAL_MANIFEST="$HOME/.claude/.rig-global-manifest"
+  GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"
+  GLOBAL_MANIFEST_LEGACY=true
+fi
+GLOBAL_LAYER_VERSION=$(_rig_global_version "$GLOBAL_MANIFEST" "$GLOBAL_MANIFEST_JSON")
+GLOBAL_LAYER_TS=$(_rig_global_ts "$GLOBAL_MANIFEST" "$GLOBAL_MANIFEST_JSON")
+
+# Codex global layer, resolved the same way: CODEX_HOME relocates it and the
+# legacy ~/.agents manifest is still reported when a relocated root is empty.
+CODEX_GLOBAL_MANIFEST="$CODEX_GLOBAL_ROOT/.rig-global-manifest"
+CODEX_GLOBAL_MANIFEST_JSON="$CODEX_GLOBAL_MANIFEST.json"
+CODEX_GLOBAL_MANIFEST_LEGACY=false
+if [[ ! -f "$CODEX_GLOBAL_MANIFEST" && ! -f "$CODEX_GLOBAL_MANIFEST_JSON" \
+      && -n "${CODEX_HOME:-}" \
+      && ( -f "$HOME/.agents/.rig-global-manifest" || -f "$HOME/.agents/.rig-global-manifest.json" ) ]]; then
+  CODEX_GLOBAL_MANIFEST="$HOME/.agents/.rig-global-manifest"
+  CODEX_GLOBAL_MANIFEST_JSON="$CODEX_GLOBAL_MANIFEST.json"
+  CODEX_GLOBAL_MANIFEST_LEGACY=true
+fi
+CODEX_GLOBAL_LAYER_VERSION=$(_rig_global_version "$CODEX_GLOBAL_MANIFEST" "$CODEX_GLOBAL_MANIFEST_JSON")
+CODEX_GLOBAL_LAYER_TS=$(_rig_global_ts "$CODEX_GLOBAL_MANIFEST" "$CODEX_GLOBAL_MANIFEST_JSON")
+
+# "not installed" is the only state that means the provider has no layer at all;
+# "unknown" still proves the layer exists. Report one line per installed
+# provider -- never collapse the two into a single verdict. Claude alone keeps
+# the historical single line byte for byte.
+CLAUDE_GLOBAL_INSTALLED=false
+[[ "$GLOBAL_LAYER_VERSION" == "not installed" ]] || CLAUDE_GLOBAL_INSTALLED=true
+CODEX_GLOBAL_INSTALLED=false
+[[ "$CODEX_GLOBAL_LAYER_VERSION" == "not installed" ]] || CODEX_GLOBAL_INSTALLED=true
+if [[ "$CLAUDE_GLOBAL_INSTALLED" == true && "$CODEX_GLOBAL_INSTALLED" == true ]]; then
+  GLOBAL_LAYER_REPORT="Global installed layer (claude): $GLOBAL_LAYER_VERSION   (manifest: $GLOBAL_LAYER_TS)
+Global installed layer (codex):  $CODEX_GLOBAL_LAYER_VERSION   (manifest: $CODEX_GLOBAL_LAYER_TS)"
+elif [[ "$CLAUDE_GLOBAL_INSTALLED" == true ]]; then
+  GLOBAL_LAYER_REPORT="Global installed layer:         $GLOBAL_LAYER_VERSION   (manifest: $GLOBAL_LAYER_TS)"
+elif [[ "$CODEX_GLOBAL_INSTALLED" == true ]]; then
+  GLOBAL_LAYER_REPORT="Global installed layer (codex):  $CODEX_GLOBAL_LAYER_VERSION   (manifest: $CODEX_GLOBAL_LAYER_TS)"
+else
+  GLOBAL_LAYER_REPORT="Global installed layer:         not installed (manifest: unknown)"
+fi
 
 # Configured installer checkout version. This supplies future upgrades; it
 # does not prove which version is already installed globally.
@@ -241,6 +290,9 @@ fi
 if [[ "${GLOBAL_MANIFEST_LEGACY:-false}" == true ]]; then
   echo "⚠️ Global manifest is only at $GLOBAL_MANIFEST; the next upgrade writes it to $CLAUDE_CONFIG_ROOT/.rig-global-manifest."
 fi
+if [[ "${CODEX_GLOBAL_MANIFEST_LEGACY:-false}" == true ]]; then
+  echo "⚠️ Codex global manifest is only at $CODEX_GLOBAL_MANIFEST; the next upgrade writes it to $CODEX_GLOBAL_ROOT/.rig-global-manifest."
+fi
 ```
 
 Output:
@@ -257,6 +309,28 @@ Output:
 > Codex project infrastructure:   complete
 > ```
 
+The `Global installed layer` line comes from `$GLOBAL_LAYER_REPORT`: print it
+verbatim, because it holds one line per provider that actually has a layer.
+
+- **Claude only** — unchanged, exactly the line above.
+- **Codex only** — the layer is reported, never denied:
+  ```
+  Global installed layer (codex):  1.33.0   (manifest: 2026-05-18 10:50)
+  ```
+- **Both** — one line per provider:
+  ```
+  Global installed layer (claude): 1.16.0   (manifest: 2026-05-18 10:50)
+  Global installed layer (codex):  1.33.0   (manifest: 2026-05-18 10:50)
+  ```
+- **Neither** — `Global installed layer:         not installed (manifest: unknown)`.
+
+A provider with no layer is omitted when the other provider has one; do not add a
+"not installed" line for it, and never collapse both providers into one verdict.
+A layer whose sidecar is missing or corrupt reports `unknown` for that provider
+only, leaving the other provider's line untouched. Relocated roots
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and the legacy `~/.claude` / `~/.agents`
+fallback are applied per provider by the block above.
+
 If `GITHUB_VERSION` is empty (gh not available or network failed), print instead:
 > ```
 > Latest GitHub release:          (unavailable — gh not found or no network)
@@ -264,9 +338,13 @@ If `GITHUB_VERSION` is empty (gh not available or network failed), print instead
 
 After printing the version and target lines, apply these checks in order:
 
-1. If `$PROJECT_VERSION` is not `not in project` and project and global
-   installed-layer versions differ:
+1. For **each installed provider** (Claude when `$CLAUDE_GLOBAL_INSTALLED` is
+   true, Codex when `$CODEX_GLOBAL_INSTALLED` is true), if `$PROJECT_VERSION` is
+   not `not in project` and that provider's layer version differs, warn for that
+   provider only. A provider with no layer is never compared.
    > "⚠️ Project is at `$PROJECT_VERSION` but global installed layer is at `$GLOBAL_LAYER_VERSION`. Run `/rig-upgrade` to sync."
+   >
+   > "⚠️ Project is at `$PROJECT_VERSION` but the Codex global installed layer is at `$CODEX_GLOBAL_LAYER_VERSION`. Run `/rig-upgrade` to sync."
 
 2. If an installer checkout is configured and its version differs from `$GITHUB_VERSION`
    (compare after stripping a leading `v`):

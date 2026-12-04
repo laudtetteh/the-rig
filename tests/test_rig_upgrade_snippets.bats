@@ -816,8 +816,32 @@ $preamble")
 printf 'LAYER_VERSION=%s\n' "$GLOBAL_LAYER_VERSION"
 printf 'MANIFEST=%s\n' "$GLOBAL_MANIFEST"
 printf 'LEGACY=%s\n' "$GLOBAL_MANIFEST_LEGACY"
+printf 'CODEX_LAYER_VERSION=%s\n' "$CODEX_GLOBAL_LAYER_VERSION"
+printf 'CODEX_MANIFEST=%s\n' "$CODEX_GLOBAL_MANIFEST"
+printf 'CODEX_LEGACY=%s\n' "$CODEX_GLOBAL_MANIFEST_LEGACY"
+printf 'CLAUDE_INSTALLED=%s\n' "$CLAUDE_GLOBAL_INSTALLED"
+printf 'CODEX_INSTALLED=%s\n' "$CODEX_GLOBAL_INSTALLED"
+printf 'REPORT_BEGIN\n%s\nREPORT_END\n' "$GLOBAL_LAYER_REPORT"
 EOF
   echo "$script"
+}
+
+# Seed one provider's global layer: the text manifest plus a JSON sidecar that
+# records the version, matching what install.sh writes.
+_seed_global_layer() {
+  local root="$1" version="$2"
+  mkdir -p "$root"
+  : > "$root/.rig-global-manifest"
+  cat > "$root/.rig-global-manifest.json" <<EOF
+{"schema_version": 1, "last_run_version": "$version", "entries": {
+  "CLAUDE.md": {"installer_version": "$version", "base_revision": "$version"}
+}}
+EOF
+}
+
+# Print just the provider report lines emitted between REPORT_BEGIN/REPORT_END.
+_report_lines() {
+  printf '%s\n' "$1" | sed -n '/^REPORT_BEGIN$/,/^REPORT_END$/p' | sed '1d;$d'
 }
 
 @test "rig-upgrade --version: a default global install reports its layer and version" {
@@ -876,7 +900,7 @@ CODEX_HOME=''")
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"LAYER_VERSION=unknown"* ]] || false
-  [[ "$output" != *"LAYER_VERSION=not installed"* ]] || false
+  ! printf '%s\n' "$output" | grep -qx 'LAYER_VERSION=not installed'
 }
 
 @test "rig-upgrade --version: a layer with no version sidecar says unknown" {
@@ -1038,4 +1062,123 @@ CODEX_HOME=''")
   [ "$status" -eq 0 ]
   [[ "$output" == *"LAYER_VERSION=1.10.0"* ]] || false
   [[ "$output" != *"LAYER_VERSION=unknown"* ]] || false
+}
+
+# ── #904: --version reports each installed provider separately ────────────────
+
+@test "rig-upgrade --version: Claude-only keeps the historical single line (#904)" {
+  _seed_global_layer "$HOME/.claude" "1.16.0"
+  local script report
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.16.0"* ]] || false
+  [[ "$output" == *"CODEX_LAYER_VERSION=not installed"* ]] || false
+  [[ "$output" == *"CLAUDE_INSTALLED=true"* ]] || false
+  [[ "$output" == *"CODEX_INSTALLED=false"* ]] || false
+  report=$(_report_lines "$output")
+  [ "$(printf '%s\n' "$report" | wc -l | tr -d ' ')" -eq 1 ]
+  [[ "$report" == "Global installed layer:         1.16.0   (manifest: "* ]] || false
+  [[ "$report" != *"(codex)"* ]] || false
+}
+
+@test "rig-upgrade --version: Codex-only reports the Codex layer, not not-installed (#904)" {
+  _seed_global_layer "$HOME/.agents" "1.33.0"
+  local script report
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=not installed"* ]] || false
+  [[ "$output" == *"CODEX_LAYER_VERSION=1.33.0"* ]] || false
+  [[ "$output" == *"CODEX_MANIFEST=$HOME/.agents/.rig-global-manifest"* ]] || false
+  [[ "$output" == *"CODEX_INSTALLED=true"* ]] || false
+  report=$(_report_lines "$output")
+  [ "$(printf '%s\n' "$report" | wc -l | tr -d ' ')" -eq 1 ]
+  [[ "$report" == "Global installed layer (codex):  1.33.0   (manifest: "* ]] || false
+  [[ "$report" != *"not installed"* ]] || false
+}
+
+@test "rig-upgrade --version: both providers report one line each (#904)" {
+  _seed_global_layer "$HOME/.claude" "1.16.0"
+  _seed_global_layer "$HOME/.agents" "1.33.0"
+  local script report first second
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.16.0"* ]] || false
+  [[ "$output" == *"CODEX_LAYER_VERSION=1.33.0"* ]] || false
+  [[ "$output" == *"CLAUDE_INSTALLED=true"* ]] || false
+  [[ "$output" == *"CODEX_INSTALLED=true"* ]] || false
+  report=$(_report_lines "$output")
+  [ "$(printf '%s\n' "$report" | wc -l | tr -d ' ')" -eq 2 ]
+  first=$(printf '%s\n' "$report" | sed -n '1p')
+  second=$(printf '%s\n' "$report" | sed -n '2p')
+  [[ "$first" == "Global installed layer (claude): 1.16.0   (manifest: "* ]] || false
+  [[ "$second" == "Global installed layer (codex):  1.33.0   (manifest: "* ]] || false
+}
+
+@test "rig-upgrade --version: neither provider installed says not installed (#904)" {
+  local script report
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CLAUDE_INSTALLED=false"* ]] || false
+  [[ "$output" == *"CODEX_INSTALLED=false"* ]] || false
+  report=$(_report_lines "$output")
+  [ "$report" = "Global installed layer:         not installed (manifest: unknown)" ]
+}
+
+@test "rig-upgrade --version: a corrupt Codex sidecar says unknown for Codex only (#904)" {
+  _seed_global_layer "$HOME/.claude" "1.16.0"
+  mkdir -p "$HOME/.agents"
+  : > "$HOME/.agents/.rig-global-manifest"
+  printf 'this is not json\n' > "$HOME/.agents/.rig-global-manifest.json"
+  local script report first second
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME=''")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LAYER_VERSION=1.16.0"* ]] || false
+  [[ "$output" == *"CODEX_LAYER_VERSION=unknown"* ]] || false
+  [[ "$output" != *"CODEX_LAYER_VERSION=not installed"* ]] || false
+  report=$(_report_lines "$output")
+  [ "$(printf '%s\n' "$report" | wc -l | tr -d ' ')" -eq 2 ]
+  first=$(printf '%s\n' "$report" | sed -n '1p')
+  second=$(printf '%s\n' "$report" | sed -n '2p')
+  [[ "$first" == "Global installed layer (claude): 1.16.0   (manifest: "* ]] || false
+  [[ "$second" == "Global installed layer (codex):  unknown   (manifest: "* ]] || false
+}
+
+@test "rig-upgrade --version: a relocated Codex root reports its own layer (#904)" {
+  local codex_root="$TEST_TMP/codex-home" script report
+  _seed_global_layer "$codex_root" "1.34.0"
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME='$codex_root'")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CODEX_LAYER_VERSION=1.34.0"* ]] || false
+  [[ "$output" == *"CODEX_MANIFEST=$codex_root/.rig-global-manifest"* ]] || false
+  [[ "$output" == *"CODEX_LEGACY=false"* ]] || false
+  report=$(_report_lines "$output")
+  [[ "$report" == "Global installed layer (codex):  1.34.0   (manifest: "* ]] || false
+}
+
+@test "rig-upgrade --version: a legacy-only Codex manifest is reported, not denied (#904)" {
+  _seed_global_layer "$HOME/.agents" "1.32.0"
+  local codex_root="$TEST_TMP/codex-home" script report
+  mkdir -p "$codex_root"
+  script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
+CODEX_HOME='$codex_root'")
+  run /bin/bash "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CODEX_LAYER_VERSION=1.32.0"* ]] || false
+  [[ "$output" == *"CODEX_MANIFEST=$HOME/.agents/.rig-global-manifest"* ]] || false
+  [[ "$output" == *"CODEX_LEGACY=true"* ]] || false
+  [[ "$output" == *"Codex global manifest is only at $HOME/.agents/.rig-global-manifest"* ]] || false
+  report=$(_report_lines "$output")
+  [[ "$report" == "Global installed layer (codex):  1.32.0   (manifest: "* ]] || false
 }
