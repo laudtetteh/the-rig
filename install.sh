@@ -2808,6 +2808,24 @@ upgrade_report_dir() {
   fi
 }
 
+# Issue #903: a customized .rig/.gitignore used to be skipped as user-owned,
+# leaving $RIG_DIR/upgrade-reports/ stageable. Preserve every user line and
+# idempotently add the one managed line; do not rebaseline the manifest, so the
+# file stays customized and is never overwritten on a later run.
+ensure_upgrade_reports_ignored() {
+  local ignore_file="$1" rel="$2"
+  [[ "$RIG_TRACKING" == repo ]] || return 0
+  [[ "$AGENT_DRY_RUN" != true ]] || return 0
+  [[ -f "$ignore_file" && ! -L "$ignore_file" ]] || return 0
+  grep -qxF '/upgrade-reports/' "$ignore_file" && return 0
+  if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
+    printf '\n' >> "$ignore_file"
+  fi
+  printf '%s\n' '/upgrade-reports/' >> "$ignore_file"
+  success "Added /upgrade-reports/ to ${rel}"
+  return 0
+}
+
 # Write the durable report for a completed upgrade-family mutation.
 # Sets UPGRADE_REPORT_PATH on success. Never called for agent-plan.
 write_upgrade_report() {
@@ -6341,6 +6359,12 @@ PYEOF
       copy_file "$src_file" "$dest_file" "$TARGET" "$rel"
     fi
   done < <(find "$PROJECT_TEMPLATES" -type f -print0)
+
+  # #903: reconcile the repo-tracking ignore even when .rig/.gitignore is a
+  # preserved customization. The copy loop has already installed/updated it.
+  if [[ "$RIG_TRACKING" == repo ]]; then
+    ensure_upgrade_reports_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
+  fi
 
   # Codex discovers repository skills under .agents/skills/. Generate one
   # skill per selected Rig command from the canonical Claude command body so

@@ -44,29 +44,16 @@ assert_no_report_staged() {
   [ "$status" -eq 0 ]
 }
 
-@test "fresh repo-tracking install ignores upgrade reports (#903)" {
-  install_project merge
-  [ "$status" -eq 0 ]
-  force_report
-  [ -d "$TEST_PROJECT/.rig/upgrade-reports" ]
-  assert_no_report_staged
-}
-
-@test "upgraded repo-tracking install with the older ignore file gains the entry (#903)" {
-  install_project merge
-  [ "$status" -eq 0 ]
-
-  # Recreate the pre-fix unmodified baseline: the old .rig/.gitignore had only
-  # /tmp/, and the manifest recorded that exact hash. This is what an existing
-  # v1.33.0 install looks like when it upgrades.
-  local old_ignore
+# Recreate the pre-fix unmodified baseline: the old .rig/.gitignore had only
+# /tmp/, and the manifest recorded that exact hash.
+write_old_ignore_baseline() {
+  local old_ignore old_hash
   old_ignore="$(printf '%s\n' \
     '# Agent scratch space. /rig-wrap registers artifacts under tmp/ and quarantines' \
     '# only registered, unchanged scratch into memory/artifacts-trash/. Scratch' \
     '# content is session runtime state — never committed, and never staged by a wrap.' \
     '/tmp/')"
   printf '%s\n' "$old_ignore" > "$TEST_PROJECT/.rig/.gitignore"
-  local old_hash
   old_hash="$(shasum -a 256 "$TEST_PROJECT/.rig/.gitignore" | awk '{print $1}')"
   python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest" \
     "$TEST_PROJECT/.rig/memory/.rig-manifest.json" "$old_hash" <<'PY'
@@ -85,6 +72,48 @@ data = json.load(open(metadata))
 data["entries"][".rig/.gitignore"]["sha256"] = digest
 json.dump(data, open(metadata, "w"), indent=2, sort_keys=True)
 PY
+}
+
+@test "a customized older .rig/.gitignore gains the managed line idempotently (#903)" {
+  install_project merge
+  [ "$status" -eq 0 ]
+
+  # An existing install whose ignore file was customized before the managed
+  # line existed. Its manifest baseline still matches the old content, so the
+  # upgrade classifies the file as customized and would normally skip it.
+  write_old_ignore_baseline
+  printf '\n# user customization\n' >> "$TEST_PROJECT/.rig/.gitignore"
+
+  force_report
+  [ "$status" -eq 0 ]
+  grep -q '^# user customization$' "$TEST_PROJECT/.rig/.gitignore"
+  [[ "$output" == *"Added /upgrade-reports/ to .rig/.gitignore"* ]] || return 1
+  [ "$(grep -cx '/upgrade-reports/' "$TEST_PROJECT/.rig/.gitignore")" -eq 1 ]
+  assert_no_report_staged
+
+  # Idempotent: a second upgrade must not add a duplicate line.
+  force_report
+  [ "$status" -eq 0 ]
+  grep -q '^# user customization$' "$TEST_PROJECT/.rig/.gitignore"
+  [ "$(grep -cx '/upgrade-reports/' "$TEST_PROJECT/.rig/.gitignore")" -eq 1 ]
+  assert_no_report_staged
+}
+
+@test "fresh repo-tracking install ignores upgrade reports (#903)" {
+  install_project merge
+  [ "$status" -eq 0 ]
+  force_report
+  [ -d "$TEST_PROJECT/.rig/upgrade-reports" ]
+  assert_no_report_staged
+}
+
+@test "upgraded repo-tracking install with the older ignore file gains the entry (#903)" {
+  install_project merge
+  [ "$status" -eq 0 ]
+
+  # An existing v1.33.0 install: old ignore content, unmodified, so the
+  # manifest hash matches and the upgrade can replace it in place.
+  write_old_ignore_baseline
 
   force_report
   grep -q '^/upgrade-reports/$' "$TEST_PROJECT/.rig/.gitignore"
