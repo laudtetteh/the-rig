@@ -583,3 +583,53 @@ debt to reconcile.
 - Launchers (`rig claude`, `rig codex`) are not wrapped — a skill cannot start the session it runs in — and `/rig-do` prints the resolved command instead of executing it.
 
 **Consequences:** The earlier objection was three delivered surfaces per wrapper. That cost is real and is paid automatically by the Codex and OpenCode generators, so the constraint is that every new command stays a thin adapter whose body is one CLI call plus rendering. A wrapper that grows its own logic is the failure mode to review for.
+
+---
+
+## 27. The review loop ships as commands with an inline poller, not a new `bin/rig-watch` launcher
+
+**Decided (2026-12-03, issue #825):** Ship the review loop as three commands —
+`/rig-watch`, `/rig-redteam`, and an extended `/rig-review` — and carry the
+poller as a self-contained shell block inside `/rig-watch`. Do **not** add a
+`bin/rig-watch` launcher or a `rig watch` verb in this change. The obligation
+record lives in the owning task card's `## Review obligation` section, not in a
+new Rig memory file and not in a tracker write.
+
+**Rejected — a new `templates/project/bin/rig-watch` launcher.** A project
+launcher is not a standalone file here. `install.sh` enumerates bin launchers
+twice: `is_rig_owned()` decides whether an upgrade treats a changed launcher as
+a Rig artifact or as user-owned (an unlisted one is reported as user-owned), and
+the pre-flight snapshot list decides what a failed install can restore (an
+unlisted launcher is not backed up). Both lists live in `install.sh`, which this
+change does not own. Shipping the file without them installs something upgrades
+misreport and recovery omits — worse than not shipping it in this change.
+Worktree bootstrap needs no edit: it picks up `bin/*` entries from the installed
+manifest at runtime.
+
+**Rejected — a `rig watch` verb.** It would invent a verb and duplicate
+`rig pr`'s boundary for a loop whose state is conversational (which PRs are
+being watched, at which reviewed SHA). Decision 26 says the CLI implements
+durable project state; a poll over `gh pr checks` is not durable state, and the
+task card already is.
+
+**Rejected — depending on an OpenCode automation or a provider tick.** The
+acceptance criterion is that no shipped command requires one. A tick is
+harness-specific; the poller is the portable core and runs anywhere `bash`,
+`gh`, and `python3` exist.
+
+**Rejected — `gh pr checks --watch` alone.** It has no multi-PR queue, no
+timeout, no JSON output, and prints every poll rather than one line per change,
+so it cannot drive the "act only on settle" rule.
+
+**Rationale:** The loop's value is the discipline, not the executable: poll,
+act on settle, re-review a moved head, merge only the reviewed commit. A
+`gh`-based poller inside the command delivers that to all three providers with
+no installer change and no new surface to keep in sync. The task card is the
+durable record the next session already reads.
+
+**Consequences:** If a downstream project wants a script, the poller block is
+complete and can be pasted into `bin/rig-watch` locally; promoting it to a
+shipped launcher is a separate change that must include the installer
+classification, pre-flight snapshot, upgrade provenance, and worktree-bootstrap
+entries together. `/rig-watch` reports that it cannot poll non-GitHub trackers
+rather than pretending the loop ran.

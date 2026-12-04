@@ -77,8 +77,10 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 | Command | What it does |
 |---|---|
 | `/rig-debug` | Structured diagnosis. Hypothesis → reproduce → isolate → fix → log in `ERRORS.md`. No code touched until the bug is reproduced. |
+| `/rig-review` | Diff-focused review of the current branch. Runs focused tests + lint (from `test-command:`/`lint-command:` in CLAUDE.md), analyses the diff by category (logic, security, coverage, dependency impact, style), reproduces findings before calling them blocking, and ends with an evidence block. `--delta <sha>` re-reviews a moved head; `--dispatch`/`--collect` split and merge independent reviews. Never runs the project's full local suite. Playwright opt-in via `testing: playwright`. |
+| `/rig-watch` | Hold a review obligation open for one or more PRs. Records it in the owning task file, polls `gh pr checks` with a provider-neutral poller, restarts on every push, re-reviews a head that moved after review, and merges only when the reviewed commit is the shipping commit and two independent reviews exist. The harness tick is optional; the poller is the portable core. |
+| `/rig-redteam` | Adversarial audit in three phases: an adversary writes numbered claims with reproducers, a blind corroborator reproduces each from the reproducer alone, and only CONFIRMED claims are filed. FALSE claims go into a "checked, not a problem" appendix. Distinct from `/rig-review` (balanced diff review), `/rig-audit` (are claims true), and `/rig-sweep` (what was forgotten). |
 | `/rig-review-comments` | Assess PR review comments (fetched with `gh`, pasted, or both) on their merits. Verifies each claim at the PR's pinned head SHA and sorts it into Blockers, Nits or Pushbacks, each with cited evidence or rationale. Read-only: replies, thread resolution, PR edits and follow-up tickets need explicit approval per write. |
-| `/rig-review` | Diff-focused review of the current branch. Runs tests + lint (from `test-command:`/`lint-command:` in CLAUDE.md), analyses the diff by category (logic, security, coverage, dependency impact, style), and produces a structured LGTM/HOLD report. Playwright opt-in via `testing: playwright`. |
 
 ## Release
 
