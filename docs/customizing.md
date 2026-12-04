@@ -33,7 +33,8 @@ any nonempty bracketed reference is accepted. `linear`, `trello`, and `gus`
 retain their existing preset patterns and examples, which can be overridden.
 
 **`pr-labels:`** controls `type:`/`area:` label handling in `/rig-ship`,
-`/rig-post-merge`, and `bin/rig pr review-metadata`. `off` suppresses label
+`/rig-post-merge`, `/rig-watch`, `/rig-wrap` (PR freshness step), and
+`bin/rig pr review-metadata`. `off` suppresses label
 proposals and every `--label` flag, including issue and PR creation; `on`
 warns and skips an expected label that does not exist instead of blocking;
 leaving the key absent keeps today's stricter behavior, where a missing
