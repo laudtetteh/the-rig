@@ -889,9 +889,11 @@ structured key conflict.
 ### Conflict reports
 
 Each run that has anything to report writes one bounded JSON file per artifact
-under `$RIG_DIR/upgrade-conflicts/<timestamp>_<pid>/`:
+under `$RIG_DIR/upgrade-conflicts/<timestamp>_<pid>/`. `$RIG_DIR` is the
+project's `.rig` directory for repo/local tracking and the external Rig
+directory for stealth/external tracking, exactly as for upgrade reports:
 
-- repo/local tracking: `.rig/upgrade-conflicts/`
+- repo/local tracking: `$RIG_DIR/upgrade-conflicts/`
 - stealth/external tracking: `$RIG_DIR/upgrade-conflicts/`
 
 Each file records the path, the outcome kind (`text-partial`, `rename-carried-partial`,

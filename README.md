@@ -331,8 +331,9 @@ or **Upgrade** in the menu. Global Claude skills, when selected, live at
 default); Codex personal skills live under `$CODEX_HOME/skills/`, and OpenCode has
 no Rig global layer.
 
-Use the agent upgrade path when you want a machine-readable result from an
-upgrade. Plain `--strategy upgrade` is the classic installer wizard: it updates
+Use the agent upgrade path when you want semantic convergence with a
+machine-readable result from an upgrade. Plain `--strategy upgrade` is the
+classic installer wizard: it updates
 unmodified Rig files, preserves user-owned files, and converges customized
 Rig-owned files partially — every non-conflicting upstream change is applied,
 and a colliding hunk is resolved by `--conflicts` (default `ours`) instead of

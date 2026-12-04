@@ -843,11 +843,15 @@ one hunk collided. JSON, TOML, and frontmatter key blocks stay whole-file on
 purpose (a half-merged object is a syntax edit the tool cannot verify), but
 their conflicting keys are reported by name and written to a conflict report.
 
-If you want a single machine-readable result during a Rig upgrade, use the
-agent path (`/rig-upgrade --mode=agent`, `$rig-upgrade --mode=agent`, or
+If you want semantic or intelligent convergence driven by a calling agent — a
+single machine-readable result you can act on — use the agent path
+(`/rig-upgrade --mode=agent`, `$rig-upgrade --mode=agent`, or
 `install.sh --strategy agent-upgrade`). Agent mode is an *output contract*, not
 a different merge strategy: it runs the same partial convergence, reports
 `converged-partial` artifacts, and exits `3` when anything still needs review.
+Do not use raw `install.sh --strategy upgrade` when you need that
+machine-readable contract: it converges the same files, but prints
+human-oriented output and reports review through `RIG_UPGRADE_REVIEW_REQUIRED`.
 
 Separately, `install.sh` also accepts two more `--strategy` values that exist
 specifically for a calling agent or script: `agent-plan` is read-only and emits
