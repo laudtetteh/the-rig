@@ -135,6 +135,12 @@ when it exists; otherwise these defaults apply:
 - `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `$RIG_DIR/contextual-tips.sh`
 - `<repo>/CLAUDE.md`, `<repo>/.rigpath`, `<repo>/.husky/`, `<repo>/.claude/hooks/`
 
+A project policy adds to those defaults; it never removes one. Classification
+resolves both the target and every policy root through symlinks, so a symlinked
+directory cannot smuggle a governed file out of the protected set. A target that
+is itself a symlink is refused outright: writing it would follow the link or
+replace it and destroy the link.
+
 The global layer is also governed: `~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, and every file under `~/.claude/skills/` or
 `~/.agents/skills/` is shared across projects.
@@ -201,7 +207,7 @@ canonical statement it would sit beside. The outcome is exactly one of:
 | Outcome | Meaning | What to propose |
 |---|---|---|
 | `already present` | The target already says it. | Nothing; report "already present". |
-| `contradicts <file>` | An existing canonical statement says the opposite (for example a gated merge rule beside a standing-approval rule). | A **reconciliation**: rewrite the conflicting statements into one consistent rule. Never append a third version beside them. |
+| `contradicts <file>` | An existing canonical statement says the opposite (for example a gated merge rule beside a standing-approval rule). | A **reconciliation**: rewrite the conflicting statements into one consistent rule. When the conflicting statement is in another file, the proposal is **draft-only**; never write only the writable side. |
 | `narrows <file>` | The finding is a narrower case of an existing rule. | Merge it into that rule and name it. |
 | `merges <rule>` | The target, or a sibling section, already states a near-duplicate. | Edit the existing rule; name which rule it replaces. Never add a near-copy beside it. |
 | `new` | Nothing equivalent or conflicting exists. | The atomic change. |
@@ -242,6 +248,7 @@ merge proposal. It emits one proposal per finding.
 ```bash
 python3 - "$@" <<'PY'
 import argparse
+import os
 import sys
 
 FIELDS = ("id", "kind", "occurrences", "scope", "tier", "relation",
@@ -250,7 +257,7 @@ KINDS = ("correction", "preference", "decision", "parameter")
 SCOPES = ("task", "project", "global")
 TIERS = ("read", "check", "reject")
 TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
-             "ERRORS_archive.md", "LEARN_LOG.md")
+             "ERRORS.md", "ERRORS_archive.md", "RIG_GAPS.md", "LEARN_LOG.md")
 DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
                        "rule, or the skill/rule file the lesson belongs to")
 
@@ -335,6 +342,13 @@ for row in grouped.values():
     if not row["target"].strip():
         reject(row, "no target path; the narrowest target must be named")
         continue
+    if not os.path.isabs(os.path.expanduser(row["target"])):
+        reject(row, "target must be an absolute path; got %r" % row["target"])
+        continue
+    if not row["evidence"].strip():
+        reject(row, "evidence is empty; a rule cannot be justified without a "
+                    "quoted correction, preference, decision, or repeated choice")
+        continue
     name = row["target"].rstrip("/").rsplit("/", 1)[-1]
     if name in TRANSIENT or name.startswith(".snapshot-draft-"):
         reject(row, "transient target %r is regenerated or archived; use the "
@@ -385,7 +399,17 @@ for row in grouped.values():
     print("  relation: " + relation)
     if relation == "contradicts":
         print("  contradicts: " + related)
-        print("  instruction: reconcile the two statements into one rule; do not append a third")
+        target_path = os.path.realpath(os.path.expanduser(row["target"]))
+        related_path = os.path.realpath(os.path.expanduser(related))
+        if not related.strip():
+            print("  instruction: name the file that states the conflicting rule")
+        elif target_path != related_path:
+            print("  draft-only: cross-file contradiction with " + related)
+            print("  instruction: the conflicting statement lives in another file; "
+                  "emit both sides as a patch and do not write only this side")
+        else:
+            print("  instruction: reconcile the two statements into one rule; "
+                  "do not append a third")
     elif relation == "narrows":
         print("  narrows: " + related)
         print("  instruction: merge this case into the existing rule and name it")
@@ -444,6 +468,11 @@ A `contradicts` or `merges` proposal must show the existing statement it
 reconciles or replaces in the diff, and the diff must remove or rewrite that
 statement. A diff that only adds a new rule beside it is not atomic: rework it.
 
+A `contradicts` relation whose conflicting statement lives in another file is
+**draft-only**. Emit the patch for the writable side together with the patch for
+the conflicting file and say both must be applied together; never write only one
+side. The planner marks this `draft-only: cross-file contradiction`.
+
 For a protected or shared target, after the confirmation, print the patch as a
 fenced `diff` block plus the evidence and the validator to run afterwards. Do
 not call the applier and do not retry the write. The refusal is the delivery.
@@ -481,23 +510,38 @@ home = pathlib.Path(os.path.abspath(os.path.expanduser("~")))
 target = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))
 
 policy_file = rig_dir / "rules" / "protected-paths.txt"
+# Fail closed: a project policy adds entries but never removes the built-in
+# governance set, so a partial policy cannot silently unprotect a path.
 entries = list(DEFAULT_POLICY)
 source = "built-in defaults"
 if policy_file.is_file():
-    entries = []
-    source = str(policy_file)
+    source = "built-in defaults + " + str(policy_file)
     for line in policy_file.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if line and not line.startswith("#"):
+        if line and not line.startswith("#") and line not in entries:
             entries.append(line)
 
 
+def real(path):
+    return pathlib.Path(os.path.realpath(str(path)))
+
+
 def covered(path, root):
-    path = pathlib.Path(os.path.abspath(str(path)))
-    root = pathlib.Path(os.path.abspath(str(root)))
+    path = real(path)
+    root = real(root)
     return path == root or root in path.parents
 
 
+if os.path.islink(str(target)):
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: symlink")
+    print("decision: refuse")
+    print("reason: target is a symlink; refusing to write through it or replace "
+          "the link")
+    raise SystemExit(3)
+
+resolved_target = real(target)
 protected = False
 for entry in entries:
     if entry.startswith("[RIG_DIR]/"):
@@ -508,35 +552,33 @@ for entry in entries:
         continue
     candidate = base / rest
     if rest.endswith("/"):
-        protected = protected or covered(target, candidate)
+        protected = protected or covered(resolved_target, candidate)
     else:
-        protected = protected or target == pathlib.Path(os.path.abspath(str(candidate)))
+        protected = protected or resolved_target == real(candidate)
 
 sensitivity = "protected" if protected else "project"
 shared = False
 for root in (".claude" + "/skills", ".agents" + "/skills"):
-    if covered(target, home / root):
+    if covered(resolved_target, home / root):
         shared = True
-if target == pathlib.Path(os.path.realpath(str(home / ".claude/CLAUDE.md"))) \
-        or target == pathlib.Path(os.path.realpath(str(home / ".codex/AGENTS.md"))):
+if resolved_target == real(home / ".claude/CLAUDE.md") \
+        or resolved_target == real(home / ".codex/AGENTS.md"):
     shared = True
 if shared and not protected:
     sensitivity = "shared"
 
-approved = pathlib.Path(os.path.abspath(os.path.expanduser(args.approved))) \
-    if args.approved else None
-confirmed = pathlib.Path(os.path.abspath(os.path.expanduser(args.confirm))) \
-    if args.confirm else None
+approved = real(os.path.expanduser(args.approved)) if args.approved else None
+confirmed = real(os.path.expanduser(args.confirm)) if args.confirm else None
 
 print("target: " + str(target))
 print("policy: " + source)
 print("sensitivity: " + sensitivity)
 print("decision: refuse")
 reason = None
-if approved != target:
+if approved != resolved_target:
     reason = ("approval must name this exact target; rerun with --approved %s"
               % target)
-elif sensitivity != "project" and confirmed != target:
+elif sensitivity != "project" and confirmed != resolved_target:
     reason = ("%s target requires an explicit per-write confirmation naming the "
               "path before a draft is emitted; rerun with --confirm %s"
               % (sensitivity, target))
@@ -565,11 +607,14 @@ Apply it with the applier below, which:
 
 - refuses to write when every added line is already present (**already
   present**);
-- refuses a transient target (`CONTEXT_SNAPSHOT.md`, a progress log) with the
-  durable alternative;
+- refuses a transient target (`CONTEXT_SNAPSHOT.md`, `ERRORS.md`, `RIG_GAPS.md`,
+  a progress log) with the durable alternative;
 - refuses a protected or shared target as draft-only, even when called;
+- refuses a symlinked target, so a link cannot redirect a write into a governed
+  file or be destroyed by a replace;
 - requires an approving date, enforcement tier, and quoted evidence in the added
-  lines of a new rule or skill;
+  lines of a rule, skill, or command by default, with
+  `--allow-missing-provenance` as the explicit exception;
 - backs up the previous bytes before writing;
 - runs the target's validator after writing;
 - restores the previous bytes (or removes a new file) when validation fails.
@@ -592,14 +637,18 @@ quoted evidence, for example:
 <!-- rig-learn: tier: read; evidence: "always run the linter before committing" -->
 ```
 
-Pass `--require-provenance` for every rule and skill target. The applier rejects
-an edit that omits any of the three. That is what makes a codified rule
-revertible instead of silently permanent.
+Pass nothing for provenance: it is required by default for rule, skill, and
+command targets. The applier rejects an edit that omits the date, tier, or
+evidence. That is what makes a codified rule revertible instead of silently
+permanent. Use `--allow-missing-provenance` only for a deliberate exception, and
+say why in the report.
 
 For a skill target, `skill-creator`'s `quick_validate.py` is discovered at
-`RIG_LEARN_QUICK_VALIDATE` when set, then under the Claude and Codex skill
-roots. The built-in structural check still runs, so a missing description fails
-even when the external script is absent.
+`RIG_LEARN_QUICK_VALIDATE` when set, then in the installed skill-creator trees
+(`<skill-root>/.system/skill-creator/scripts/quick_validate.py`, then the
+`skill-creator/scripts/` and `skill-creator/` layouts) under the Claude, Codex,
+and Agents skill roots. The built-in structural check still runs, so a missing
+description fails even when the external script is absent.
 
 <!-- rig-learn-apply:start -->
 ```bash
@@ -624,7 +673,7 @@ DEFAULT_POLICY = (
     "[REPO]/.claude/hooks/",
 )
 TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
-             "ERRORS_archive.md", "LEARN_LOG.md")
+             "ERRORS.md", "ERRORS_archive.md", "RIG_GAPS.md", "LEARN_LOG.md")
 DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
                        "rule, or the skill/rule file the lesson belongs to")
 
@@ -711,7 +760,11 @@ def quick_validate(path):
     if codex_home:
         roots.append(pathlib.Path(codex_home).expanduser() / "skills")
     for root in roots:
-        candidates.append(root / "skill-creator/quick_validate.py")
+        # Installed skill creators live under a .system tree.
+        candidates.append(root / ".system" / "skill-creator" / "scripts"
+                          / "quick_validate.py")
+        candidates.append(root / "skill-creator" / "scripts" / "quick_validate.py")
+        candidates.append(root / "skill-creator" / "quick_validate.py")
     for candidate in candidates:
         if candidate.is_file():
             result = subprocess.run(
@@ -745,18 +798,22 @@ def validate(path, kind):
 
 
 def covered(path, root):
-    path = pathlib.Path(os.path.abspath(str(path)))
-    root = pathlib.Path(os.path.abspath(str(root)))
+    path = pathlib.Path(os.path.realpath(str(path)))
+    root = pathlib.Path(os.path.realpath(str(root)))
     return path == root or root in path.parents
 
 
 def sensitivity_of(target, repo, rig_dir, home):
     policy = rig_dir / "rules" / "protected-paths.txt"
+    # Fail closed: the project policy adds entries but never removes the
+    # built-in governance set.
     entries = list(DEFAULT_POLICY)
     if policy.is_file():
-        entries = [line.strip() for line in
-                   policy.read_text(encoding="utf-8").splitlines()
-                   if line.strip() and not line.strip().startswith("#")]
+        for line in policy.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and line not in entries:
+                entries.append(line)
+    resolved = pathlib.Path(os.path.realpath(str(target)))
     protected = False
     for entry in entries:
         if entry.startswith("[RIG_DIR]/"):
@@ -767,18 +824,18 @@ def sensitivity_of(target, repo, rig_dir, home):
             continue
         candidate = base / rest
         if rest.endswith("/"):
-            protected = protected or covered(target, candidate)
+            protected = protected or covered(resolved, candidate)
         else:
-            protected = protected or target == pathlib.Path(
-                os.path.abspath(str(candidate)))
+            protected = protected or resolved == pathlib.Path(
+                os.path.realpath(str(candidate)))
     if protected:
         return "protected"
     for root in (home / ".claude" / "skills", home / ".agents" / "skills"):
-        if covered(target, root):
+        if covered(resolved, root):
             return "shared"
-    if target == pathlib.Path(os.path.abspath(
-            str(home / ".claude" / "CLAUDE.md"))) or target == pathlib.Path(
-            os.path.abspath(str(home / ".codex" / "AGENTS.md"))):
+    if resolved == pathlib.Path(os.path.realpath(
+            str(home / ".claude" / "CLAUDE.md"))) or resolved == pathlib.Path(
+            os.path.realpath(str(home / ".codex" / "AGENTS.md"))):
         return "shared"
     return "project"
 
@@ -791,7 +848,7 @@ parser.add_argument("--repo", required=True)
 parser.add_argument("--rig-dir", required=True)
 parser.add_argument("--validate-kind", default="rule",
                     choices=("skill", "command", "docs", "rule"))
-parser.add_argument("--require-provenance", action="store_true")
+parser.add_argument("--allow-missing-provenance", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
 args = parser.parse_args()
 
@@ -801,6 +858,12 @@ rig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))
 home = pathlib.Path(os.path.abspath(os.path.expanduser("~")))
 content_file = pathlib.Path(args.content)
 backup_dir = pathlib.Path(args.backup_dir)
+
+if os.path.islink(str(target)):
+    print("refused: symlinked target " + str(target))
+    print("reason: writing would follow the link or replace it and destroy the "
+          "link; emit a patch instead")
+    raise SystemExit(8)
 
 new_text = content_file.read_text(encoding="utf-8")
 old_bytes = target.read_bytes() if target.is_file() else None
@@ -837,7 +900,8 @@ if args.dry_run:
     print("dry-run: validation kind is " + args.validate_kind)
     raise SystemExit(0)
 
-if args.require_provenance:
+if args.validate_kind in ("rule", "skill", "command") \
+        and not args.allow_missing_provenance:
     added_text = "\n".join(added)
     missing = []
     if not PROVENANCE.search(added_text):
@@ -852,7 +916,8 @@ if args.require_provenance:
         for problem in missing:
             print("  - " + problem)
         print("reason: every codified rule records its approving date, tier, "
-              "and evidence so it can be reverted")
+              "and evidence so it can be reverted; use "
+              "--allow-missing-provenance only for a deliberate exception")
         raise SystemExit(7)
 
 backup_dir.mkdir(parents=True, exist_ok=True)

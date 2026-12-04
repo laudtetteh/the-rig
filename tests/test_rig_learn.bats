@@ -100,7 +100,8 @@ teardown() {
 @test "contradiction, near-duplicate, transient, and provenance rules are stated" {
   grep -Fq 'contradicts <file>' "$COMMAND"
   grep -Fq 'A **reconciliation**' "$COMMAND"
-  grep -Fq 'Never append a third version beside them.' "$COMMAND"
+  grep -Fq 'never write only the writable side' "$COMMAND"
+  grep -Fq 'is itself a symlink is refused outright' "$COMMAND"
   grep -Fq 'merges <rule>' "$COMMAND"
   grep -Fq 'Never add a near-copy beside it.' "$COMMAND"
   grep -Fq 'Never target transient state' "$COMMAND"
@@ -207,7 +208,7 @@ write_candidates() {
   esac
 }
 
-@test "a contradiction becomes a reconciliation, never an append" {
+@test "a cross-file contradiction is draft-only and never writes one side" {
   write_candidates \
     "merge-gate	preference	2	project	read	contradicts:/p/project/CLAUDE.md	/p/project/PROJECT_CONVENTIONS.md	standing merge approval is fine (turns 2, 7)"
   run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
@@ -222,8 +223,32 @@ write_candidates() {
     *) return 1 ;;
   esac
   case "$output" in
+    *"draft-only: cross-file contradiction"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"do not write only this side"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "an in-file contradiction becomes a reconciliation, never an append" {
+  write_candidates \
+    "merge-gate	preference	2	project	read	contradicts:/p/project/PROJECT_CONVENTIONS.md	/p/project/PROJECT_CONVENTIONS.md	the conventions contradict themselves (turns 2, 7)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 1 ]
+  case "$output" in
+    *"form: reconciliation"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
     *"reconcile the two statements into one rule; do not append a third"*) ;;
     *) return 1 ;;
+  esac
+  case "$output" in
+    *"draft-only:"*) return 1 ;;
+    *) ;;
   esac
 }
 
@@ -271,6 +296,40 @@ write_candidates() {
   esac
   case "$output" in
     *'durable alternative: $RIG_DIR/memory/PROJECT_CONVENTIONS.md'*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "ERRORS.md and RIG_GAPS.md are transient targets" {
+  write_candidates \
+    "error-rule	preference	2	project	read	new	/p/project/.rig/memory/ERRORS.md	always run the linter (turns 3, 9)" \
+    "gap-rule	preference	2	project	read	new	/p/project/.rig/memory/RIG_GAPS.md	the hook order is wrong (turns 4, 8)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"transient target 'ERRORS.md'"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"transient target 'RIG_GAPS.md'"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "an empty evidence quote or a relative target is rejected" {
+  write_candidates \
+    "no-evidence	preference	2	project	read	new	/p/project/PROJECT_CONVENTIONS.md	" \
+    "relative	preference	2	project	read	new	PROJECT_CONVENTIONS.md	use the short file name (turns 2, 6)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"evidence is empty"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"target must be an absolute path"*) ;;
     *) return 1 ;;
   esac
 }
@@ -360,6 +419,44 @@ write_candidates() {
   esac
 }
 
+@test "a symlinked directory cannot smuggle a governed file past the guard" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local governed="$TEST_ROOT/rig/rules/coding-standards.md"
+  local target="$TEST_ROOT/repo/docs/linked/coding-standards.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  printf 'governed rule\n' > "$governed"
+  ln -s "$rig/rules" "$repo/docs/linked"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+  [ "$(cat "$governed")" = "governed rule" ]
+}
+
+@test "a symlinked file target is refused outright by the guard" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local real="$TEST_ROOT/repo/real-rule.md" link="$TEST_ROOT/repo/link-rule.md"
+  mkdir -p "$repo" "$rig"
+  printf 'real\n' > "$real"
+  ln -s "$real" "$link"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$link" --approved "$link"
+  [ "$status" -eq 3 ]
+  case "$output" in
+    *"target is a symlink"*) ;;
+    *) return 1 ;;
+  esac
+  [ -L "$link" ]
+  [ "$(cat "$real")" = "real" ]
+}
+
 # ---------------------------------------------------------------------------
 # Applier: dry-run, duplicate, transient, protected, provenance, rollback
 # ---------------------------------------------------------------------------
@@ -429,7 +526,7 @@ write_candidates() {
   printf 'base\n\n**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
     --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
-    --validate-kind rule --require-provenance
+    --validate-kind rule
   [ "$status" -eq 6 ]
   case "$output" in
     *"protected target"*) ;;
@@ -443,6 +540,63 @@ write_candidates() {
   [ ! -e "$TEST_ROOT/backups" ]
 }
 
+@test "the applier refuses a symlinked directory that resolves into governance" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local governed="$TEST_ROOT/rig/rules/coding-standards.md"
+  local target="$TEST_ROOT/repo/docs/linked/coding-standards.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  printf 'governed rule\n' > "$governed"
+  cp "$governed" "$TEST_ROOT/before"
+  ln -s "$rig/rules" "$repo/docs/linked"
+  printf 'governed rule\n\n**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  cmp -s "$governed" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "the applier refuses a symlinked file target and keeps the link" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local real="$TEST_ROOT/repo/real-rule.md" link="$TEST_ROOT/repo/link-rule.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig"
+  printf 'real\n' > "$real"
+  cp "$real" "$TEST_ROOT/before"
+  ln -s "$real" "$link"
+  printf 'real\n\n**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$link" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 8 ]
+  case "$output" in
+    *"symlinked target"*) ;;
+    *) return 1 ;;
+  esac
+  [ -L "$link" ]
+  cmp -s "$real" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "the provenance requirement is default-on and has an explicit override" {
+  local target="$TEST_ROOT/plain-rule.md" content="$TEST_ROOT/plain.md"
+  printf '# Plain\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '# Plain\n\n**Convention**: no provenance here.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  cmp -s "$target" "$TEST_ROOT/before"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule --allow-missing-provenance
+  [ "$status" -eq 0 ]
+  grep -Fq 'no provenance here' "$target"
+}
+
 @test "a codified rule without approving date, tier, and evidence is refused" {
   local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
   printf '# Conventions\n' > "$target"
@@ -450,7 +604,7 @@ write_candidates() {
   printf '# Conventions\n\n**Convention**: Always run the linter.\n' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
     --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
-    --rig-dir "$TEST_ROOT/rig" --validate-kind rule --require-provenance
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
   [ "$status" -eq 7 ]
   case "$output" in
     *"missing provenance"*) ;;
@@ -469,7 +623,7 @@ write_candidates() {
     '**Approved**: 2026-12-03' '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
   run env HOME="$TEST_HOME" CODEX_HOME= bash "$APPLY" --target "$skill" --content "$content" \
     --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
-    --rig-dir "$TEST_ROOT/rig" --validate-kind skill --require-provenance
+    --rig-dir "$TEST_ROOT/rig" --validate-kind skill
   [ "$status" -eq 4 ]
   case "$output" in
     *"no description"*) ;;
@@ -494,10 +648,31 @@ write_candidates() {
   run env HOME="$TEST_HOME" RIG_LEARN_QUICK_VALIDATE="$stub" bash "$APPLY" \
     --target "$skill" --content "$content" --backup-dir "$TEST_ROOT/backups" \
     --repo "$TEST_ROOT/repo" --rig-dir "$TEST_ROOT/rig" \
-    --validate-kind skill --require-provenance
+    --validate-kind skill
   [ "$status" -eq 4 ]
   case "$output" in
     *"stub says the description is too vague"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$skill" "$TEST_ROOT/before-skill"
+}
+
+@test "quick_validate is discovered in the installed .system skill-creator layout" {
+  local skill="$TEST_ROOT/skills/demo/SKILL.md" content="$TEST_ROOT/new-skill.md"
+  local system="$TEST_HOME/.codex/skills/.system/skill-creator/scripts"
+  mkdir -p "$TEST_ROOT/skills/demo" "$system"
+  printf '%s\n' '---' 'name: demo' 'description: A description the system stub rejects.' '---' '' '# Demo' > "$skill"
+  cp "$skill" "$TEST_ROOT/before-skill"
+  printf '%s\n' '---' 'name: demo' 'description: A description the system stub rejects, expanded.' '---' '' '# Demo' \
+    '**Approved**: 2026-12-03' '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  printf '%s\n' 'import sys' 'print("system quick_validate rejected it")' 'raise SystemExit(1)' > "$system/quick_validate.py"
+  run env HOME="$TEST_HOME" bash "$APPLY" \
+    --target "$skill" --content "$content" --backup-dir "$TEST_ROOT/backups" \
+    --repo "$TEST_ROOT/repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind skill
+  [ "$status" -eq 4 ]
+  case "$output" in
+    *"system quick_validate rejected it"*) ;;
     *) return 1 ;;
   esac
   cmp -s "$skill" "$TEST_ROOT/before-skill"
@@ -512,7 +687,7 @@ write_candidates() {
     '<!-- rig-learn: tier: read; evidence: "always run the linter (turn 3)" -->' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
     --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
-    --rig-dir "$TEST_ROOT/rig" --validate-kind rule --require-provenance
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
   [ "$status" -eq 0 ]
   case "$output" in
     *"applied:"*) ;;
@@ -597,20 +772,45 @@ write_candidates() {
 }
 
 @test "a fresh install delivers rig-learn to every provider" {
-  local project="$TEST_ROOT/project"
+  local project="$TEST_ROOT/project" fake="$TEST_ROOT/provider-bin"
   local home="$TEST_ROOT/install-home"
-  mkdir -p "$project" "$home"
+  mkdir -p "$project" "$home" "$fake"
   git -C "$project" init -q
-  run env HOME="$home" bash "$REPO_ROOT/install.sh" --project-only \
+  # Hosted CI has no OpenCode binary, and the installer requires the pinned
+  # version for an OpenCode project target. Stub the exact reported version.
+  cat > "$fake/opencode" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--version" ]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$fake/opencode"
+  run env HOME="$home" PATH="$fake:$PATH" bash "$REPO_ROOT/install.sh" --project-only \
     --target "$project" --project-name LearnTest --tracking repo \
     --project-agent all --strategy merge < /dev/null
   [ "$status" -eq 0 ]
   [ -f "$project/.claude/commands/rig-learn.md" ]
   [ -f "$project/.agents/skills/rig-learn/SKILL.md" ]
   [ -f "$project/.opencode/commands/rig-learn.md" ]
+  [ -f "$project/.opencode/skills/rig-learn/SKILL.md" ]
   grep -Fq 'Do not scan transcript files.' "$project/.claude/commands/rig-learn.md"
   grep -Fq 'already present' "$project/.agents/skills/rig-learn/references/command.md"
   grep -Fq 'already present' "$project/.opencode/commands/rig-learn.md"
+}
+
+@test "an OpenCode install delivers rig-learn where OpenCode reads it" {
+  local project="$TEST_ROOT/opencode-project" fake="$TEST_ROOT/opencode-bin"
+  local home="$TEST_ROOT/opencode-home"
+  mkdir -p "$project" "$home" "$fake"
+  git -C "$project" init -q
+  printf '#!/usr/bin/env bash\nif [ "${1:-}" = "--version" ]; then printf "opencode v2.4.2\\n"; fi\n' > "$fake/opencode"
+  chmod +x "$fake/opencode"
+  run env HOME="$home" PATH="$fake:$PATH" bash "$REPO_ROOT/install.sh" --project-only \
+    --target "$project" --project-name LearnOpenCode --tracking repo \
+    --project-agent opencode --strategy merge < /dev/null
+  [ "$status" -eq 0 ]
+  [ -f "$project/.opencode/commands/rig-learn.md" ]
+  [ -f "$project/.opencode/skills/rig-learn/SKILL.md" ]
+  grep -Fq 'already present' "$project/.opencode/commands/rig-learn.md"
+  grep -Fq 'Do not scan transcript files.' "$project/.opencode/commands/rig-learn.md"
 }
 
 @test "a stealth install delivers rig-learn without writing a repo .rig tree" {
