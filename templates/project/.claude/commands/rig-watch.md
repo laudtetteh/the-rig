@@ -131,6 +131,11 @@ This is the durable record. Print the same table in the response. Clearing it is
 part of the merge step below; a session that ends mid-loop leaves the row
 readable by the next one.
 
+The table is agent-maintained prose, not an executable writer. "Never duplicate
+a row" and "never write to `tasks/done/`" are a contract the agent reading the
+file follows, not a guarantee the tooling enforces. For the same reason the
+poller writes nothing: it reports, and you reconcile the table.
+
 ## Step 3 — Start the poller
 
 Run the **Poller source** below in the background when the harness supports it
