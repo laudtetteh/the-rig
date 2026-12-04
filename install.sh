@@ -4407,6 +4407,10 @@ migrate_pre_split_global_brain() {
   dest_hash="$(sha256_file "$dest")"
   [[ -n "$new_hash" && -n "$dest_hash" ]] || return 1
   [[ "$dest_hash" != "$new_hash" ]] || return 1
+  # Preserve the normal no-follow/symlinked-parent refusal. If the destination
+  # is not a regular file under the guard base, let _copy_global_file_upgrade
+  # classify the conflict instead of writing through a link.
+  [[ "$(upgrade_destination_state "$CLAUDE_GUARD_BASE" "$dest")" == regular-file ]] || return 1
 
   if global_brain_matches_known_pre_split "$dest"; then
     if [[ "$AGENT_DRY_RUN" != true ]]; then
@@ -4426,12 +4430,14 @@ migrate_pre_split_global_brain() {
   if [[ "$AGENT_DRY_RUN" != true ]] && ! cmp -s "$src" "$sidecar"; then
     cp "$src" "$sidecar"
   fi
-  warn "Global brain is customized; keeping it: ${rel}"
+  warn "Global brain is customized or not a known shipped template; keeping it: ${rel}"
   info "New split core written beside it: ${rel}.rig-new"
   info "Review and merge with: diff -u \"$dest\" \"$sidecar\""
   info "Then replace ${rel} with the merged result; your local edits stay in the same file."
-  record_upgrade_result preserved-user "$rel"
-  return 0
+  # Let the normal user-owned/manifest-aware path decide whether this file is
+  # skipped, preserved, or updated. It never overwrites a file whose hash
+  # differs from its recorded baseline, and the sidecar is already available.
+  return 1
 }
 
 

@@ -620,7 +620,7 @@ _make_failing_sha_tools() {
   [[ "$output" == *"Preserved conflicting upgrade destination: .claude (symlink)"* ]] || return 1
 }
 
-@test "upgrade strategy: global CLAUDE.md is preserved when hash matches user-owned manifest" {
+@test "upgrade strategy: global CLAUDE.md is preserved when it is not a known shipped template" {
   local fake_home="$TEMP_DIR/fake-home"
   mkdir -p "$fake_home"
 
@@ -635,11 +635,14 @@ _make_failing_sha_tools() {
   old_hash=$(_sha256 "$fake_home/.claude/CLAUDE.md")
   printf '%s  CLAUDE.md\n' "$old_hash" > "$fake_home/.claude/.rig-global-manifest"
 
-  # Run upgrade — CLAUDE.md hash matches a user-owned manifest entry, so it
-  # remains protected even though its hash matches the baseline.
+  # Run upgrade — CLAUDE.md is user-owned and this content is not a known
+  # shipped template, so it remains protected. Only an exact shipped
+  # pre-split template is migrated (#835); the new core is offered as a
+  # sidecar instead.
   run bash -c "echo '' | HOME='$fake_home' bash '$INSTALLER' --global-only --strategy upgrade"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Skipped (user-owned): CLAUDE.md"* ]] || return 1
+  [ -f "$fake_home/.claude/CLAUDE.md.rig-new" ]
 
   grep -q '# old version' "$fake_home/.claude/CLAUDE.md"
 }
