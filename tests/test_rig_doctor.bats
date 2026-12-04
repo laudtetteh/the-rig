@@ -42,6 +42,20 @@ write_snapshot_chars() {
     > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
 }
 
+# The suite may shadow `codex` with a stub, so resolve a real CLI explicitly.
+real_codex() {
+  local dir candidate
+  local IFS=:
+  for dir in $PATH; do
+    candidate="$dir/codex"
+    if [ -x "$candidate" ] && "$candidate" --version 2>/dev/null | grep -q '^codex-cli '; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 doctor_snapshot_assert() {
   DOCTOR_JSON="$DOCTOR_JSON" python3 -c '
 import json, os, sys
@@ -1151,6 +1165,153 @@ assert check.get("fix"), check
 @test "doctor: context_snapshot_size is skipped when no snapshot exists" {
   run "$CASE_DIR/bin/rig" doctor --json
   DOCTOR_JSON="$output" doctor_snapshot_assert skipped 'no CONTEXT_SNAPSHOT.md'
+}
+
+@test "doctor: brain_volume reports raw lines and injected bytes for both brains" {
+  mkdir -p "$HOME/.claude"
+  python3 - "$HOME/.claude/CLAUDE.md" <<'PY'
+import sys
+raw = "<!-- " + "x" * 5000 + " -->\nline one\nline two\n"
+open(sys.argv[1], "w", encoding="utf-8").write(raw)
+PY
+  printf 'project line\n' > "$CASE_DIR/CLAUDE.md"
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+assert item["state"] == "pass", item
+detail = item["detail"]
+assert "global ~/.claude/CLAUDE.md 3 raw lines / 19 injected bytes (HTML comments stripped)" in detail, detail
+assert "project CLAUDE.md 1 raw line / 13 injected bytes (HTML comments stripped)" in detail, detail
+assert "ceiling 200 raw lines" in detail, detail
+assert "182" in detail and "reference point, not a rule" in detail, detail
+'
+}
+
+@test "doctor: brain_volume is advisory above the 200-raw-line target, never failing" {
+  mkdir -p "$HOME/.claude"
+  python3 - "$HOME/.claude/CLAUDE.md" <<'PY'
+import sys
+open(sys.argv[1], "w", encoding="utf-8").write("".join("line %d\n" % n for n in range(201)))
+PY
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+assert item["state"] == "advisory", item
+assert item["ok"] is True, item
+assert "global ~/.claude/CLAUDE.md 201 raw lines" in item["detail"], item
+assert item.get("fix") and "rig-rules" in item["fix"], item
+'
+}
+
+@test "doctor: brain_volume is skipped when neither brain exists" {
+  rm -f "$CASE_DIR/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+assert item["state"] == "skipped", item
+assert "no global or project brain file" in item["detail"], item
+'
+}
+
+@test "doctor and doctor --health cannot disagree about a failing check" {
+  write_snapshot_chars 10001
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+failing = [c["name"] for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["state"] == "fail"]
+assert "context_snapshot_size" in failing, failing
+'
+
+  run "$CASE_DIR/bin/rig" doctor --health
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | grep -Fq 'FAIL  context_snapshot_size:'
+  printf '%s' "$output" | grep -Fq 'fix:'
+}
+
+@test "doctor --health renders advisory checks with doctor's own numbers" {
+  write_snapshot_chars 9000
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "context_snapshot_size")
+assert item["state"] == "advisory", item
+'
+
+  run "$CASE_DIR/bin/rig" doctor --health
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -Fq 'ADVISORY  context_snapshot_size:'
+  printf '%s' "$output" | grep -Fq '9000 characters'
+  printf '%s' "$output" | grep -Fq 'Rig health: healthy, 1 advisory'
+}
+
+@test "doctor rejects --json and --health together" {
+  run "$CASE_DIR/bin/rig" doctor --json --health
+  [ "$status" -eq 64 ]
+  printf '%s' "$output" | grep -Fq 'mutually exclusive'
+}
+
+@test "the global Codex AGENTS.md is injected outside project_doc_max_bytes (#882)" {
+  # The claim doctor's chain comment makes is pinned here against the runtime
+  # that measured it. A future Codex release that changes the accounting skips
+  # this probe rather than silently keeping an unproven statement.
+  local codex_bin version codex_home
+  codex_bin="$(real_codex)" || skip "no real codex CLI on PATH"
+  version="$("$codex_bin" --version 2>/dev/null || true)"
+  [ "$version" = "codex-cli 0.172.0" ] || skip "pinned probe needs codex-cli 0.172.0 (found: ${version:-none})"
+
+  codex_home="$BATS_TEST_TMPDIR/codex-home"
+  mkdir -p "$codex_home/.codex"
+  printf 'project_doc_max_bytes = 20\n' > "$codex_home/.codex/config.toml"
+  printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$(cd "$CASE_DIR" && pwd -P)" \
+    >> "$codex_home/.codex/config.toml"
+  python3 - "$CASE_DIR/AGENTS.md" "$codex_home/.codex/AGENTS.md" <<'PY'
+import sys
+open(sys.argv[1], "w", encoding="utf-8").write("PROJECT_TOKEN_1234567")
+open(sys.argv[2], "w", encoding="utf-8").write(
+    "GLOBAL_HEAD_" + "x" * 50000 + "_GLOBAL_TAIL")
+PY
+
+  run env CODEX_HOME="$codex_home/.codex" "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "codex_instruction_chain")
+assert item["state"] == "fail", item
+assert "1 file(s), 21 bytes" in item["detail"], item
+assert "not counted against this limit" in item["detail"], item
+'
+
+  ( cd "$CASE_DIR" && CODEX_HOME="$codex_home/.codex" "$codex_bin" debug prompt-input "hi" ) \
+    > "$BATS_TEST_TMPDIR/prompt-input.json" 2>"$BATS_TEST_TMPDIR/codex.err"
+  python3 - "$BATS_TEST_TMPDIR/prompt-input.json" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1]))
+text = ""
+for item in items:
+    content = item.get("content")
+    body = content if isinstance(content, str) else " ".join(
+        part.get("text", "") for part in content or [] if isinstance(part, dict))
+    if "instructions for" in body and item.get("role") == "user":
+        text = body
+assert text, items
+instructions = text.split("<INSTRUCTIONS>", 1)[1].split("</INSTRUCTIONS>", 1)[0]
+# The 50 KB global file is injected in full even though the project limit is
+# 20 bytes, and the project file still receives its whole 20-byte budget. If
+# the global file counted, the project file would be dropped entirely.
+assert "GLOBAL_HEAD" in instructions and "_GLOBAL_TAIL" in instructions, instructions[:200]
+assert "PROJECT_TOKEN_123456" in instructions, instructions[-200:]
+assert "PROJECT_TOKEN_1234567" not in instructions, instructions[-200:]
+PY
 }
 
 @test "doctor decodes UTF-8 child output under a non-UTF-8 locale" {

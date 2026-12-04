@@ -104,6 +104,7 @@ is a deliberate act: the fixture must be regenerated and reviewed.
 | `@` imports of `rig-rules` | none |
 | Fresh install and v1.32.1 upgrade | files created; row in both global manifests |
 | `rig doctor` | reports a missing rule file as a failure; a customized or untracked one as advisory; a pre-split core that references none as advisory |
+| `rig doctor` `brain_volume` | reports each brain's raw lines and injected bytes (HTML comments stripped), and marks the global brain advisory above the 200-raw-line target. The 182 lines the split landed at is a reference point, not a rule; the check never fails an install for size |
 
 The byte ceilings are the anti-gaming guard: a line-only cap can be satisfied by
 joining lines, and comment growth is invisible to a live-line count.
