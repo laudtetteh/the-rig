@@ -111,6 +111,22 @@ may be project-scoped or global; a provider-shared skill is one file used by
 more than one agent. If the inventory cannot name the skill, report that and do
 not propose a target you cannot locate.
 
+### Enforcement tier
+
+Routing a rule is not enough: name what actually enforces it. Every proposal
+carries one of three tiers.
+
+| Tier | Meaning | What the proposal says |
+|---|---|---|
+| `read` | The canonical file is read at session start, so the agent sees the rule but nothing checks compliance. **This is the weak tier.** | `tier: read (reading only; weak)` and whether a cheap mechanical check exists |
+| `check` | A test, hook, doctor check, lint, or command gate enforces it. | `tier: mechanical check` and the check's path or name |
+| `reject` | No durable home can enforce it. | Not proposed; the finding is rejected with the reason |
+
+A rule that lives only in prose is a weaker deliverable than one a check can
+enforce. When the tier is `read` and a cheap check exists, prefer the check:
+propose the check as the tier, or add it as a second atomic proposal. Do not
+promise a check that does not exist.
+
 ### Protected and shared targets
 
 The project's protected-path policy is `$RIG_DIR/rules/protected-paths.txt`
@@ -119,19 +135,28 @@ when it exists; otherwise these defaults apply:
 - `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `$RIG_DIR/contextual-tips.sh`
 - `<repo>/CLAUDE.md`, `<repo>/.rigpath`, `<repo>/.husky/`, `<repo>/.claude/hooks/`
 
-The global layer is also protected from implicit writes: `~/.claude/CLAUDE.md`,
+The global layer is also governed: `~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, and every file under `~/.claude/skills/` or
-`~/.agents/skills/` is at least shared.
+`~/.agents/skills/` is shared across projects.
 
-- **Protected governance target:** after the user confirms the exact write,
-  leave the target file untouched. Print the complete new file or an apply block
-  for the user to paste, name the validator to run afterwards, and record nothing
-  as applied. Claude Code and Codex block these writes with `pre-tool.sh`; an
-  OpenCode agent must follow the same rule without a hook. There is no bypass.
-- **Shared target:** require the same exact confirmation naming the path. Apply
-  only after that confirmation, and record the provenance.
+- **Protected governance target: draft only.** Detect the protection, confirm
+  the exact target, then emit a human-applicable patch plus the evidence and
+  **never attempt the write**. The blocked write is the delivery format, not an
+  error. Do not treat a `pre-tool.sh` refusal as a failure to work around, do
+  not retry through another tool, and do not seek a different approval hoping
+  the hook will yield.
+- **Shared target: draft only.** The same rule applies: emit the patch and let
+  the owner apply it, because the file is used by other projects.
 - **Project target:** require the exact approval naming the path, then apply and
   validate.
+
+### Never target transient state
+
+`$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` is regenerated at wrap and deleted when a
+session is archived; `PROGRESS.md` and the archive files are logs. A rule parked
+there disappears or is buried, so the planner refuses those targets and names
+the durable alternative: the narrowest skill, the conventions file, or the rule
+file the lesson belongs to.
 
 ## Step 1 — Sweep
 
@@ -170,8 +195,19 @@ Reject as **not durable**, with the reason:
 A single-task fact belongs in the task file, `PROGRESS.md`, or `ERRORS.md`.
 Say that in the rejection; do not stretch it into a rule.
 
-If a candidate is already covered by the target, classify it as **already
-present** and propose nothing.
+Before proposing, compare the finding against the target's current text and the
+canonical statement it would sit beside. The outcome is exactly one of:
+
+| Outcome | Meaning | What to propose |
+|---|---|---|
+| `already present` | The target already says it. | Nothing; report "already present". |
+| `contradicts <file>` | An existing canonical statement says the opposite (for example a gated merge rule beside a standing-approval rule). | A **reconciliation**: rewrite the conflicting statements into one consistent rule. Never append a third version beside them. |
+| `narrows <file>` | The finding is a narrower case of an existing rule. | Merge it into that rule and name it. |
+| `merges <rule>` | The target, or a sibling section, already states a near-duplicate. | Edit the existing rule; name which rule it replaces. Never add a near-copy beside it. |
+| `new` | Nothing equivalent or conflicting exists. | The atomic change. |
+
+A contradiction or a near-duplicate is not an error. It is the signal that the
+proposal must reconcile or merge instead of appending.
 
 ## Step 3 — Propose atomically
 
@@ -182,7 +218,7 @@ thing.
 Encode the classified findings as tab-separated rows, one per finding:
 
 ```
-<id>	<kind>	<occurrences>	<scope>	<target>	<evidence>
+<id>	<kind>	<occurrences>	<scope>	<tier>	<relation>	<target>	<evidence>
 ```
 
 Column rules:
@@ -191,13 +227,16 @@ Column rules:
 - `kind` — `correction`, `preference`, `decision`, or `parameter`.
 - `occurrences` — how many times the user stated or chose it in this session.
 - `scope` — `task`, `project`, or `global`.
+- `tier` — `read`, `check`, or `reject`.
+- `relation` — `new`, `already`, `contradicts:<file>`, `narrows:<file>`, or `merges:<rule>`.
 - `target` — the absolute path chosen from the ladder.
 - `evidence` — the quoted evidence on one line, with the source in parentheses.
 
 Write the rows to a scratch file outside the repository and run the planner
-below. It is the mechanical classifier: it rejects single-task facts and
-one-occurrence flags, merges repeated rows for the same finding, and emits one
-proposal per finding.
+below. It is the mechanical classifier: it rejects transient and single-task
+targets, `reject`-tier and one-occurrence flags, reports `already present`
+outcomes, and turns a contradiction or near-duplicate into a reconciliation or
+merge proposal. It emits one proposal per finding.
 
 <!-- rig-learn-plan:start -->
 ```bash
@@ -205,19 +244,35 @@ python3 - "$@" <<'PY'
 import argparse
 import sys
 
-FIELDS = ("id", "kind", "occurrences", "scope", "target", "evidence")
+FIELDS = ("id", "kind", "occurrences", "scope", "tier", "relation",
+          "target", "evidence")
 KINDS = ("correction", "preference", "decision", "parameter")
 SCOPES = ("task", "project", "global")
+TIERS = ("read", "check", "reject")
+TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
+             "ERRORS_archive.md", "LEARN_LOG.md")
+DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
+                       "rule, or the skill/rule file the lesson belongs to")
 
 
 def reject(row, reason):
     print("REJECTED " + row["id"])
     print("  kind: " + row["kind"])
     print("  scope: " + row["scope"])
+    print("  tier: " + row["tier"])
     print("  target: " + row["target"])
     print("  occurrences: " + row["occurrences"])
     print("  reason: " + reason)
     print('  evidence: "' + row["evidence"] + '"')
+
+
+def relation_parts(value):
+    for prefix in ("contradicts:", "narrows:", "merges:"):
+        if value.startswith(prefix):
+            return prefix[:-1], value[len(prefix):].strip()
+    if value in ("new", "already"):
+        return value, ""
+    return None, ""
 
 
 parser = argparse.ArgumentParser()
@@ -273,12 +328,24 @@ for row in grouped.values():
         reject(row, "unknown scope %r; expected one of %s"
                % (row["scope"], ", ".join(SCOPES)))
         continue
+    if row["tier"] not in TIERS:
+        reject(row, "unknown enforcement tier %r; expected one of %s"
+               % (row["tier"], ", ".join(TIERS)))
+        continue
     if not row["target"].strip():
         reject(row, "no target path; the narrowest target must be named")
+        continue
+    name = row["target"].rstrip("/").rsplit("/", 1)[-1]
+    if name in TRANSIENT or name.startswith(".snapshot-draft-"):
+        reject(row, "transient target %r is regenerated or archived; use the "
+                    "durable alternative: %s" % (name, DURABLE_ALTERNATIVE))
         continue
     if row["scope"] == "task":
         reject(row, "single-task fact is not durable; record it in the task file, "
                     "PROGRESS.md, or ERRORS.md instead of promoting it to a rule")
+        continue
+    if row["tier"] == "reject":
+        reject(row, "enforcement tier is reject: no durable place enforces this")
         continue
     if row["kind"] == "parameter" and occurrences < 2:
         reject(row, "a flag needs repetition; one occurrence is not enough")
@@ -287,14 +354,44 @@ for row in grouped.values():
         reject(row, "occurrences must be at least 1")
         continue
 
+    relation, related = relation_parts(row["relation"])
+    if relation is None:
+        reject(row, "unknown relation %r; expected new, already, contradicts:<file>, "
+                    "narrows:<file>, or merges:<rule>" % row["relation"])
+        continue
+    if relation == "already":
+        reject(row, "already present: the target states this; change nothing")
+        continue
+
     form = "rule"
     if row["kind"] == "parameter":
         form = "flag (documented agent behaviour; not a CLI parser)"
+    if relation == "contradicts":
+        form = "reconciliation"
+    elif relation == "narrows":
+        form = "rule (narrows an existing rule)"
+    elif relation == "merges":
+        form = "merge (edit the existing rule)"
+
     print("PROPOSAL " + row["id"])
     print("  kind: " + row["kind"])
     print("  scope: " + row["scope"])
     print("  target: " + row["target"])
     print("  occurrences: " + str(occurrences))
+    if row["tier"] == "read":
+        print("  tier: read (reading only; weak - propose a mechanical check when one is cheap)")
+    else:
+        print("  tier: mechanical check")
+    print("  relation: " + relation)
+    if relation == "contradicts":
+        print("  contradicts: " + related)
+        print("  instruction: reconcile the two statements into one rule; do not append a third")
+    elif relation == "narrows":
+        print("  narrows: " + related)
+        print("  instruction: merge this case into the existing rule and name it")
+    elif relation == "merges":
+        print("  replaces: " + related)
+        print("  instruction: edit the existing rule instead of adding a near-copy")
     print("  form: " + form)
     print('  evidence: "' + row["evidence"] + '"')
     proposals += 1
@@ -325,8 +422,11 @@ Present one proposal at a time:
 
 - **Evidence**: "<quoted>" (<where it came from>)
 - **Durability**: <why this is durable, not a task fact>
-- **Target class**: project | shared | protected
+- **Enforcement tier**: read (reading only; weak) | mechanical check: <path> | rejected
+- **Relation**: new | contradicts <file> (reconciliation) | narrows <file> | merges <rule> (replaces it)
+- **Target class**: project | shared | protected (draft only)
 - **Validator**: <the check that will run>
+- **Provenance**: approving date, tier, and quoted evidence inside the rule
 
 ```diff
 --- a/<path>
@@ -339,6 +439,14 @@ Write this exact change to `<absolute target>`? (yes / no / edit)
 
 Wait for an answer before touching anything. `edit` revises the diff and asks
 again. `no` reports "Declined - nothing written" and moves to the next proposal.
+
+A `contradicts` or `merges` proposal must show the existing statement it
+reconciles or replaces in the diff, and the diff must remove or rewrite that
+statement. A diff that only adds a new rule beside it is not atomic: rework it.
+
+For a protected or shared target, after the confirmation, print the patch as a
+fenced `diff` block plus the evidence and the validator to run afterwards. Do
+not call the applier and do not retry the write. The refusal is the delivery.
 
 Run the target guard with the approved path immediately before applying:
 
@@ -367,9 +475,9 @@ parser.add_argument("--approved", default="")
 parser.add_argument("--confirm", default="")
 args = parser.parse_args()
 
-repo = pathlib.Path(args.repo).expanduser().resolve()
-rig_dir = pathlib.Path(args.rig_dir).expanduser().resolve()
-home = pathlib.Path(os.path.expanduser("~")).resolve()
+repo = pathlib.Path(os.path.abspath(os.path.expanduser(args.repo)))
+rig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))
+home = pathlib.Path(os.path.abspath(os.path.expanduser("~")))
 target = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))
 
 policy_file = rig_dir / "rules" / "protected-paths.txt"
@@ -415,9 +523,9 @@ if target == pathlib.Path(os.path.realpath(str(home / ".claude/CLAUDE.md"))) \
 if shared and not protected:
     sensitivity = "shared"
 
-approved = pathlib.Path(os.path.realpath(os.path.expanduser(args.approved))) \
+approved = pathlib.Path(os.path.abspath(os.path.expanduser(args.approved))) \
     if args.approved else None
-confirmed = pathlib.Path(os.path.realpath(os.path.expanduser(args.confirm))) \
+confirmed = pathlib.Path(os.path.abspath(os.path.expanduser(args.confirm))) \
     if args.confirm else None
 
 print("target: " + str(target))
@@ -430,11 +538,19 @@ if approved != target:
               % target)
 elif sensitivity != "project" and confirmed != target:
     reason = ("%s target requires an explicit per-write confirmation naming the "
-              "path; rerun with --confirm %s" % (sensitivity, target))
+              "path before a draft is emitted; rerun with --confirm %s"
+              % (sensitivity, target))
 if reason:
     print("reason: " + reason)
     raise SystemExit(3)
-print("decision: allow")
+if sensitivity != "project":
+    print("decision: draft-only")
+    print("delivery: human-applicable patch; never write this target")
+    print("reason: " + sensitivity + " target: the blocked write is the delivery "
+          "format, not an error. Emit the patch, the evidence, and the validator.")
+else:
+    print("decision: allow")
+    print("delivery: apply and validate")
 PY
 ```
 <!-- rig-learn-target-guard:end -->
@@ -449,6 +565,11 @@ Apply it with the applier below, which:
 
 - refuses to write when every added line is already present (**already
   present**);
+- refuses a transient target (`CONTEXT_SNAPSHOT.md`, a progress log) with the
+  durable alternative;
+- refuses a protected or shared target as draft-only, even when called;
+- requires an approving date, enforcement tier, and quoted evidence in the added
+  lines of a new rule or skill;
 - backs up the previous bytes before writing;
 - runs the target's validator after writing;
 - restores the previous bytes (or removes a new file) when validation fails.
@@ -458,10 +579,22 @@ Validators by target class:
 | Target | `--validate-kind` | Check |
 |---|---|---|
 | `SKILL.md` | `skill` | `skill-creator`'s `quick_validate.py` when available, then frontmatter `name` matches the directory and `description` is present and under 1024 characters |
-| A skill reference file | `rule` | Non-empty and free of merge-conflict markers |
-| `PROJECT_CONVENTIONS.md` | `rule` | Non-empty and free of merge-conflict markers |
+| A skill reference file | `rule` | Non-empty, no merge-conflict marker, provenance present |
+| `PROJECT_CONVENTIONS.md` | `rule` | Non-empty, no merge-conflict marker, provenance present |
 | `<repo>/docs/` | `docs` | Free of merge-conflict markers and duplicated `## ` headings |
 | A command file | `command` | First line `# Command: /<slug>` matches the filename and at least one `## ` section exists |
+
+Provenance in the added lines must contain an approving date, a tier, and the
+quoted evidence, for example:
+
+```markdown
+**Approved**: 2026-12-03
+<!-- rig-learn: tier: read; evidence: "always run the linter before committing" -->
+```
+
+Pass `--require-provenance` for every rule and skill target. The applier rejects
+an edit that omits any of the three. That is what makes a codified rule
+revertible instead of silently permanent.
 
 For a skill target, `skill-creator`'s `quick_validate.py` is discovered at
 `RIG_LEARN_QUICK_VALIDATE` when set, then under the Claude and Codex skill
@@ -475,12 +608,25 @@ import argparse
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
-import time
 
 CONFLICT = re.compile(r"^(<{7}|={7}|>{7})(\s|$)", re.MULTILINE)
+PROVENANCE = re.compile(
+    r"(?:\*\*Approved\*\*:\s*|\brig-learn:\s*approved\s+)(\d{4}-\d{2}-\d{2})")
+DEFAULT_POLICY = (
+    "[RIG_DIR]/processes/",
+    "[RIG_DIR]/rules/",
+    "[RIG_DIR]/contextual-tips.sh",
+    "[REPO]/.husky/",
+    "[REPO]/CLAUDE.md",
+    "[REPO]/.rigpath",
+    "[REPO]/.claude/hooks/",
+)
+TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
+             "ERRORS_archive.md", "LEARN_LOG.md")
+DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
+                       "rule, or the skill/rule file the lesson belongs to")
 
 
 def normalise(text):
@@ -598,16 +744,61 @@ def validate(path, kind):
     return problems, details
 
 
+def covered(path, root):
+    path = pathlib.Path(os.path.abspath(str(path)))
+    root = pathlib.Path(os.path.abspath(str(root)))
+    return path == root or root in path.parents
+
+
+def sensitivity_of(target, repo, rig_dir, home):
+    policy = rig_dir / "rules" / "protected-paths.txt"
+    entries = list(DEFAULT_POLICY)
+    if policy.is_file():
+        entries = [line.strip() for line in
+                   policy.read_text(encoding="utf-8").splitlines()
+                   if line.strip() and not line.strip().startswith("#")]
+    protected = False
+    for entry in entries:
+        if entry.startswith("[RIG_DIR]/"):
+            base, rest = rig_dir, entry[len("[RIG_DIR]/"):]
+        elif entry.startswith("[REPO]/"):
+            base, rest = repo, entry[len("[REPO]/"):]
+        else:
+            continue
+        candidate = base / rest
+        if rest.endswith("/"):
+            protected = protected or covered(target, candidate)
+        else:
+            protected = protected or target == pathlib.Path(
+                os.path.abspath(str(candidate)))
+    if protected:
+        return "protected"
+    for root in (home / ".claude" / "skills", home / ".agents" / "skills"):
+        if covered(target, root):
+            return "shared"
+    if target == pathlib.Path(os.path.abspath(
+            str(home / ".claude" / "CLAUDE.md"))) or target == pathlib.Path(
+            os.path.abspath(str(home / ".codex" / "AGENTS.md"))):
+        return "shared"
+    return "project"
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--target", required=True)
 parser.add_argument("--content", required=True)
 parser.add_argument("--backup-dir", required=True)
+parser.add_argument("--repo", required=True)
+parser.add_argument("--rig-dir", required=True)
 parser.add_argument("--validate-kind", default="rule",
                     choices=("skill", "command", "docs", "rule"))
+parser.add_argument("--require-provenance", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
 args = parser.parse_args()
 
-target = pathlib.Path(args.target).expanduser()
+target = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))
+repo = pathlib.Path(os.path.abspath(os.path.expanduser(args.repo)))
+rig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))
+home = pathlib.Path(os.path.abspath(os.path.expanduser("~")))
 content_file = pathlib.Path(args.content)
 backup_dir = pathlib.Path(args.backup_dir)
 
@@ -622,11 +813,47 @@ if old_text is not None:
     if not added:
         print("already present: " + str(target))
         raise SystemExit(0)
+else:
+    added = [line for line in new_text.splitlines() if line.strip()]
+
+name = target.name
+if name in TRANSIENT or name.startswith(".snapshot-draft-"):
+    print("refused: transient target " + str(target))
+    print("reason: the file is regenerated or archived; a rule parked there "
+          "disappears")
+    print("durable alternative: " + DURABLE_ALTERNATIVE)
+    raise SystemExit(5)
+
+sensitivity = sensitivity_of(target, repo, rig_dir, home)
+if sensitivity != "project":
+    print("refused: " + sensitivity + " target " + str(target))
+    print("reason: the target guard delivers a human-applicable patch; the "
+          "blocked write is the delivery format")
+    print("delivery: patch")
+    raise SystemExit(6)
 
 if args.dry_run:
     print("dry-run: would write " + str(target))
     print("dry-run: validation kind is " + args.validate_kind)
     raise SystemExit(0)
+
+if args.require_provenance:
+    added_text = "\n".join(added)
+    missing = []
+    if not PROVENANCE.search(added_text):
+        missing.append("approving date (**Approved**: YYYY-MM-DD or "
+                       "rig-learn: approved YYYY-MM-DD)")
+    if "tier:" not in added_text:
+        missing.append("enforcement tier (tier: read|check)")
+    if "evidence:" not in added_text:
+        missing.append("quoted evidence (evidence: \"...\")")
+    if missing:
+        print("refused: missing provenance in " + str(target))
+        for problem in missing:
+            print("  - " + problem)
+        print("reason: every codified rule records its approving date, tier, "
+              "and evidence so it can be reverted")
+        raise SystemExit(7)
 
 backup_dir.mkdir(parents=True, exist_ok=True)
 stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str(target)).strip("_")[-120:] or "target"
@@ -682,6 +909,11 @@ be reverted. Use the recorder below. It appends to
 `$RIG_DIR/memory/LEARN_LOG.md` and marks the named source entry only when the
 change already validated.
 
+The target itself also carries the provenance: the applier refuses a new rule or
+skill that omits the approving date, the enforcement tier, and the quoted
+evidence. Pass the same tier to the recorder. A rule with no date and evidence
+in the file cannot be reverted later; it only looks permanent.
+
 <!-- rig-learn-record:start -->
 ```bash
 python3 - "$@" <<'PY'
@@ -693,6 +925,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--rig-dir", required=True)
 parser.add_argument("--target", required=True)
 parser.add_argument("--evidence", required=True)
+parser.add_argument("--tier", default="read", choices=("read", "check"))
 parser.add_argument("--backup", default="")
 parser.add_argument("--source", default="")
 parser.add_argument("--entry-title", default="")
@@ -717,6 +950,8 @@ record = []
 record.append("## [" + today + "] - " + target.name)
 record.append("")
 record.append("- **Target**: `" + str(target) + "`")
+record.append("- **Approved**: " + today)
+record.append("- **Tier**: " + args.tier)
 record.append('- **Evidence**: "' + args.evidence + '"')
 record.append("- **Backup**: " + ("`" + args.backup + "`" if args.backup
                                  else "none (new file)"))
@@ -791,13 +1026,13 @@ End the run with one report:
 ## Rig learn report - [project] - [date]
 
 **Swept:** <N> candidates from the session<, plus the named entry>
-**Proposed:** <N> | **Applied:** <N> | **Declined:** <N> | **Rejected:** <N> | **Already present:** <N>
+**Proposed:** <N> | **Applied:** <N> | **Draft-only:** <N> | **Declined:** <N> | **Rejected:** <N> | **Already present:** <N>
 
 ### Applied
-- `<target>` - <one-line rule> (<backup>)
+- `<target>` - <one-line rule> (tier: <read|check>; <backup>)
 
-### Handed off
-- `<protected target>` - apply block printed; no write performed
+### Draft only (human applies)
+- `<protected target>` - <one-line rule> (tier: <tier>; patch printed; no write performed)
 
 ### Declined
 - `<target>` - nothing written
@@ -810,18 +1045,19 @@ End the run with one report:
 ```
 
 If nothing was durable, the report says so in one line and stops. Do not
-describe a rejection as a failure, and do not apply a rejected finding later in
-the same run.
+describe a rejection or a draft-only hand-off as a failure, and do not apply a
+rejected finding later in the same run.
 
 ## What this command does not do
 
 - It does not scan transcripts, provider stores, session records, or logs.
 - It does not install, upgrade, or edit `/rig-propose`.
-- It does not bundle findings, rewrite a file wholesale, or promote a rule from
-  a single observation.
+- It does not bundle findings, rewrite a file wholesale, promote a rule from a
+  single observation, or append beside a rule it contradicts.
 - It does not copy private data into a target.
-- It does not write a protected governance file, even after confirmation; it
-  hands off the exact change for a human to apply.
+- It does not write a protected or shared target, even after confirmation; it
+  emits the patch and leaves the write to the owner.
+- It does not park a rule in `CONTEXT_SNAPSHOT.md` or another transient file.
 - It does not commit, push, or open a pull request.
 
 ## Relationship to other commands

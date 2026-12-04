@@ -2,12 +2,13 @@
 #
 # tests/test_rig_learn.bats - /rig-learn command contract and mechanical rules.
 #
-# The command ships four reference scripts: the planner (durability and
-# repetition classification), the target guard (per-write approval, protected
-# paths), the applier (duplicate refusal, backup, validation, rollback), and the
-# recorder (provenance plus source marking). These tests extract each script
-# from the command and exercise it directly, so the acceptance rules are
-# enforced by behaviour rather than by grepping prose.
+# The command ships four reference scripts: the planner (durability, enforcement
+# tier, repetition, contradiction and near-duplicate classification), the target
+# guard (per-write approval, protected/shared draft-only delivery), the applier
+# (transient refusal, duplicate refusal, provenance requirement, backup,
+# validation, rollback), and the recorder (provenance plus source marking).
+# These tests extract each script from the command and exercise it directly, so
+# the acceptance rules are enforced by behaviour rather than by grepping prose.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-learn.md"
@@ -72,8 +73,8 @@ teardown() {
   grep -Fq 'only installs with `--contribute`' "$COMMAND"
   grep -Fq 'does not depend on it' "$COMMAND"
   grep -Fq 'Protected governance target' "$COMMAND"
-  grep -Fq 'leave the target file untouched' "$COMMAND"
-  grep -Fq 'There is no bypass.' "$COMMAND"
+  grep -Fq 'never attempt the write' "$COMMAND"
+  grep -Fq 'The blocked write is the delivery format' "$COMMAND"
   # No branch of the command may instruct the agent to run the proposal gate.
   run grep -nE 'Run .*/rig-propose|bash .*rig-propose' "$COMMAND"
   [ "$status" -ne 0 ]
@@ -88,18 +89,37 @@ teardown() {
   grep -Fq 'Never copy billing details' "$COMMAND"
 }
 
+@test "every proposal names its enforcement tier and reading-only is the weak tier" {
+  grep -Fq '## Enforcement tier' "$COMMAND"
+  grep -Fq '**This is the weak tier.**' "$COMMAND"
+  grep -Fq 'tier: read (reading only; weak)' "$COMMAND"
+  grep -Fq 'tier: mechanical check' "$COMMAND"
+  grep -Fq 'propose the check as the tier' "$COMMAND"
+}
+
+@test "contradiction, near-duplicate, transient, and provenance rules are stated" {
+  grep -Fq 'contradicts <file>' "$COMMAND"
+  grep -Fq 'A **reconciliation**' "$COMMAND"
+  grep -Fq 'Never append a third version beside them.' "$COMMAND"
+  grep -Fq 'merges <rule>' "$COMMAND"
+  grep -Fq 'Never add a near-copy beside it.' "$COMMAND"
+  grep -Fq 'Never target transient state' "$COMMAND"
+  grep -Fq 'disappears or is buried' "$COMMAND"
+  grep -Fq 'every codified rule records its approving date' "$COMMAND"
+}
+
 # ---------------------------------------------------------------------------
-# Planner: durability, repetition, deduplication
+# Planner: durability, tier, repetition, relation, transient targets
 # ---------------------------------------------------------------------------
 
 write_candidates() {
   printf '%b\n' "$@" > "$TEST_ROOT/candidates.tsv"
 }
 
-@test "a repeated preference produces exactly one proposal with quoted evidence" {
+@test "a repeated preference produces exactly one proposal with tier and evidence" {
   write_candidates \
-    "lint-preference	preference	2	project	/p/project/PROJECT_CONVENTIONS.md	always run the linter before committing (turn 3)" \
-    "lint-preference	preference	2	project	/p/project/PROJECT_CONVENTIONS.md	always run the linter before committing (turn 9)"
+    "lint-preference	preference	2	project	read	new	/p/project/PROJECT_CONVENTIONS.md	always run the linter before committing (turn 3)" \
+    "lint-preference	preference	2	project	read	new	/p/project/PROJECT_CONVENTIONS.md	always run the linter before committing (turn 9)"
   run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 1 ]
@@ -113,14 +133,41 @@ write_candidates() {
     *) return 1 ;;
   esac
   case "$output" in
+    *"tier: read (reading only; weak"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
     *"form: rule"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "a mechanical-check tier is reported as such" {
+  write_candidates \
+    "lint-check	preference	2	project	check	new	/p/project/.claude/skills/demo/references/rules.md	always run the linter before committing (turns 3, 5)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"tier: mechanical check"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "a reject-tier finding is not proposed" {
+  write_candidates \
+    "no-home	preference	3	project	reject	new	/p/project/PROJECT_CONVENTIONS.md	no durable place enforces this (three times)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"enforcement tier is reject"*) ;;
     *) return 1 ;;
   esac
 }
 
 @test "a single-task fact is rejected as not durable with the reason" {
   write_candidates \
-    "branch-name	preference	2	task	/p/project/PROJECT_CONVENTIONS.md	use feat/610-rig-learn for this issue (turn 4)"
+    "branch-name	preference	2	task	read	new	/p/project/PROJECT_CONVENTIONS.md	use feat/610-rig-learn for this issue (turn 4)"
   run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
@@ -137,7 +184,7 @@ write_candidates() {
 
 @test "a single parameter occurrence is not enough for a flag" {
   write_candidates \
-    "table-format	parameter	1	project	/p/project/PROJECT_CONVENTIONS.md	prefer tables with three columns (turn 6)"
+    "table-format	parameter	1	project	read	new	/p/project/PROJECT_CONVENTIONS.md	prefer tables with three columns (turn 6)"
   run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
@@ -150,7 +197,7 @@ write_candidates() {
 
 @test "a repeated parameter becomes a documented default, not a parser" {
   write_candidates \
-    "table-format	parameter	3	project	/p/project/PROJECT_CONVENTIONS.md	prefer tables with three columns (turns 6, 8, 12)"
+    "table-format	parameter	3	project	read	new	/p/project/PROJECT_CONVENTIONS.md	prefer tables with three columns (turns 6, 8, 12)"
   run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 1 ]
@@ -160,17 +207,85 @@ write_candidates() {
   esac
 }
 
+@test "a contradiction becomes a reconciliation, never an append" {
+  write_candidates \
+    "merge-gate	preference	2	project	read	contradicts:/p/project/CLAUDE.md	/p/project/PROJECT_CONVENTIONS.md	standing merge approval is fine (turns 2, 7)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 1 ]
+  case "$output" in
+    *"form: reconciliation"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"contradicts: /p/project/CLAUDE.md"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"reconcile the two statements into one rule; do not append a third"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "a near-duplicate becomes a merge that names the rule it replaces" {
+  write_candidates \
+    "execution-lanes	preference	2	project	read	merges:default execution shape	/p/project/PROJECT_CONVENTIONS.md	run the lanes in this order (turns 4, 9)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 1 ]
+  case "$output" in
+    *"form: merge (edit the existing rule)"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"replaces: default execution shape"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"instead of adding a near-copy"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "an already-present finding is refused as already present" {
+  write_candidates \
+    "lint-preference	preference	2	project	read	already	/p/project/PROJECT_CONVENTIONS.md	always run the linter (turns 3, 9)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"already present:"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "a transient snapshot target is refused and names the durable alternative" {
+  write_candidates \
+    "late-lint	preference	2	project	read	new	/p/project/.rig/memory/CONTEXT_SNAPSHOT.md	always run the linter (turns 3, 9)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"transient target"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *'durable alternative: $RIG_DIR/memory/PROJECT_CONVENTIONS.md'*) ;;
+    *) return 1 ;;
+  esac
+}
+
 @test "distinct findings stay separate proposals" {
   write_candidates \
-    "a	preference	2	project	/p/project/PROJECT_CONVENTIONS.md	always run the linter (turn 1)" \
-    "b	correction	2	project	/p/project/.claude/skills/demo/SKILL.md	quote file paths in full (turns 3, 5)"
+    "a	preference	2	project	read	new	/p/project/PROJECT_CONVENTIONS.md	always run the linter (turn 1)" \
+    "b	correction	2	project	read	new	/p/project/.claude/skills/demo/SKILL.md	quote file paths in full (turns 3, 5)"
   run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 2 ]
 }
 
 # ---------------------------------------------------------------------------
-# Target guard: per-write approval and protected paths
+# Target guard: per-write approval, protected/shared draft-only delivery
 # ---------------------------------------------------------------------------
 
 @test "a protected target without confirmation is refused" {
@@ -191,7 +306,7 @@ write_candidates() {
   [ "$(cat "$repo/CLAUDE.md")" = "base" ]
 }
 
-@test "a protected target is allowed only when the confirmation names that exact path" {
+@test "a confirmed protected target yields a patch and never a write" {
   local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig" other="$TEST_ROOT/other/CLAUDE.md"
   mkdir -p "$repo" "$rig/rules" "$TEST_ROOT/other"
   printf 'base\n' > "$repo/CLAUDE.md"
@@ -211,9 +326,14 @@ write_candidates() {
     *) return 1 ;;
   esac
   case "$output" in
-    *"decision: allow"*) ;;
+    *"decision: draft-only"*) ;;
     *) return 1 ;;
   esac
+  case "$output" in
+    *"delivery: human-applicable patch; never write this target"*) ;;
+    *) return 1 ;;
+  esac
+  [ "$(cat "$repo/CLAUDE.md")" = "base" ]
 }
 
 @test "a project target still requires approval naming that exact target" {
@@ -234,10 +354,14 @@ write_candidates() {
     *"sensitivity: project"*) ;;
     *) return 1 ;;
   esac
+  case "$output" in
+    *"decision: allow"*) ;;
+    *) return 1 ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
-# Applier: dry-run, duplicate, validation, rollback
+# Applier: dry-run, duplicate, transient, protected, provenance, rollback
 # ---------------------------------------------------------------------------
 
 @test "dry-run writes nothing at all" {
@@ -245,7 +369,8 @@ write_candidates() {
   mkdir -p "$TEST_ROOT/out"
   printf 'new rule\n' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
-    --backup-dir "$TEST_ROOT/backups" --validate-kind rule --dry-run
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule --dry-run
   [ "$status" -eq 0 ]
   case "$output" in
     *"dry-run: would write"*) ;;
@@ -261,10 +386,74 @@ write_candidates() {
   cp "$target" "$TEST_ROOT/before"
   printf '# Conventions\n\n**Convention**: Always run the linter before committing.\n\n' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
-    --backup-dir "$TEST_ROOT/backups" --validate-kind rule
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
   [ "$status" -eq 0 ]
   case "$output" in
     *"already present:"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a transient snapshot target is refused before any write" {
+  local rig="$TEST_ROOT/rig" target="$TEST_ROOT/rig/memory/CONTEXT_SNAPSHOT.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$rig/memory"
+  printf '# Snapshot\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '# Snapshot\n\n**Convention**: Always run the linter.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$rig" --validate-kind rule
+  [ "$status" -eq 5 ]
+  case "$output" in
+    *"transient target"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"PROJECT_CONVENTIONS.md"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "the applier refuses a protected target even when the guard is skipped" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/CLAUDE.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf 'base\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf 'base\n\n**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule --require-provenance
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"delivery: patch"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a codified rule without approving date, tier, and evidence is refused" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '# Conventions\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '# Conventions\n\n**Convention**: Always run the linter.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule --require-provenance
+  [ "$status" -eq 7 ]
+  case "$output" in
+    *"missing provenance"*) ;;
     *) return 1 ;;
   esac
   cmp -s "$target" "$TEST_ROOT/before"
@@ -276,9 +465,11 @@ write_candidates() {
   mkdir -p "$TEST_ROOT/skills/demo"
   printf '%s\n' '---' 'name: demo' 'description: Original description that is valid.' '---' '' '# Demo' > "$skill"
   cp "$skill" "$TEST_ROOT/before-skill"
-  printf '%s\n' '---' 'name: demo' '---' '' '# Demo' 'No description field.' > "$content"
+  printf '%s\n' '---' 'name: demo' '---' '' '# Demo' 'No description field.' \
+    '**Approved**: 2026-12-03' '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
   run env HOME="$TEST_HOME" CODEX_HOME= bash "$APPLY" --target "$skill" --content "$content" \
-    --backup-dir "$TEST_ROOT/backups" --validate-kind skill
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind skill --require-provenance
   [ "$status" -eq 4 ]
   case "$output" in
     *"no description"*) ;;
@@ -297,10 +488,13 @@ write_candidates() {
   mkdir -p "$TEST_ROOT/skills/demo"
   printf '%s\n' '---' 'name: demo' 'description: A description the stub rejects.' '---' '' '# Demo' > "$skill"
   cp "$skill" "$TEST_ROOT/before-skill"
-  printf '%s\n' '---' 'name: demo' 'description: A description the stub rejects, expanded.' '---' '' '# Demo' > "$content"
+  printf '%s\n' '---' 'name: demo' 'description: A description the stub rejects, expanded.' '---' '' '# Demo' \
+    '**Approved**: 2026-12-03' '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
   printf '%s\n' 'import sys' 'print("stub says the description is too vague")' 'raise SystemExit(1)' > "$stub"
   run env HOME="$TEST_HOME" RIG_LEARN_QUICK_VALIDATE="$stub" bash "$APPLY" \
-    --target "$skill" --content "$content" --backup-dir "$TEST_ROOT/backups" --validate-kind skill
+    --target "$skill" --content "$content" --backup-dir "$TEST_ROOT/backups" \
+    --repo "$TEST_ROOT/repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind skill --require-provenance
   [ "$status" -eq 4 ]
   case "$output" in
     *"stub says the description is too vague"*) ;;
@@ -309,18 +503,23 @@ write_candidates() {
   cmp -s "$skill" "$TEST_ROOT/before-skill"
 }
 
-@test "a valid change is applied and the previous bytes are backed up" {
+@test "a valid change with provenance is applied and the previous bytes are backed up" {
   local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
   printf '# Conventions\n' > "$target"
-  printf '# Conventions\n\n**Convention**: Always run the linter before committing.\n' > "$content"
+  printf '%s\n' '# Conventions' '' '## [Lint order]' '' \
+    '**Convention**: Always run the linter before committing.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "always run the linter (turn 3)" -->' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
-    --backup-dir "$TEST_ROOT/backups" --validate-kind rule
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule --require-provenance
   [ "$status" -eq 0 ]
   case "$output" in
     *"applied:"*) ;;
     *) return 1 ;;
   esac
   grep -Fq 'Always run the linter' "$target"
+  grep -Fq 'tier: read' "$target"
   [ "$(find "$TEST_ROOT/backups" -type f | wc -l | tr -d ' ')" -eq 1 ]
   local backup
   backup="$(find "$TEST_ROOT/backups" -type f | head -1)"
@@ -331,17 +530,19 @@ write_candidates() {
 # Recorder: provenance and source marking
 # ---------------------------------------------------------------------------
 
-@test "provenance is recorded and the source entry is marked only with a target" {
+@test "provenance is recorded with the approving date, tier, and evidence" {
   local rig="$TEST_ROOT/rig" target="$TEST_ROOT/skills/demo/SKILL.md"
   local source="$TEST_ROOT/ERRORS.md"
   mkdir -p "$rig/memory"
   printf '## [2026-12-03] - Linter ran after commit\n\n**Symptom**: late lint.\n' > "$source"
   run bash "$RECORD" --rig-dir "$rig" --target "$target" \
-    --evidence 'always run the linter before committing (turn 3)' \
+    --evidence 'always run the linter before committing (turn 3)' --tier read \
     --backup "$TEST_ROOT/backups/demo" --source "$source" --entry-title 'Linter ran after commit'
   [ "$status" -eq 0 ]
   [ -f "$rig/memory/LEARN_LOG.md" ]
   grep -Fq 'always run the linter before committing (turn 3)' "$rig/memory/LEARN_LOG.md"
+  grep -Fq -- '- **Approved**: ' "$rig/memory/LEARN_LOG.md"
+  grep -Fq -- '- **Tier**: read' "$rig/memory/LEARN_LOG.md"
   grep -Fq "$TEST_ROOT/backups/demo" "$rig/memory/LEARN_LOG.md"
   grep -Fq '[learned: SKILL.md]' "$source"
 
@@ -382,6 +583,7 @@ write_candidates() {
   [ -f "$codex/rig-learn/references/command.md" ]
   grep -Fq 'name: rig-learn' "$codex/rig-learn/SKILL.md"
   grep -Fq 'already present' "$codex/rig-learn/references/command.md"
+  grep -Fq 'draft-only' "$codex/rig-learn/references/command.md"
   grep -Fq 'Do not scan transcript files.' "$codex/rig-learn/references/command.md"
 
   run env PYTHONPATH="$REPO_ROOT/installer" python3 \
@@ -391,6 +593,7 @@ write_candidates() {
   [ -f "$opencode/rig-learn.md" ]
   grep -Fq 'rig-learn' "$opencode/rig-learn.md"
   grep -Fq 'already present' "$opencode/rig-learn.md"
+  grep -Fq 'reconciliation' "$opencode/rig-learn.md"
 }
 
 @test "a fresh install delivers rig-learn to every provider" {
