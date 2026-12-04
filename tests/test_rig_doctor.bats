@@ -42,6 +42,23 @@ write_snapshot_chars() {
     > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
 }
 
+# Record Codex project trust the way the CLI does: the canonical project path
+# under [projects."<path>"] in the user config (~/.codex/config.toml, or
+# $CODEX_HOME/config.toml when set).
+trust_codex_project() {
+  local target="${1:-$CASE_DIR}" config="${CODEX_HOME:-$HOME/.codex}/config.toml" canonical
+  mkdir -p "$(dirname "$config")"
+  canonical="$(cd "$target" && pwd -P)"
+  printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$canonical" >> "$config"
+}
+
+untrust_codex_project() {
+  local target="${1:-$CASE_DIR}" config="${CODEX_HOME:-$HOME/.codex}/config.toml" canonical
+  mkdir -p "$(dirname "$config")"
+  canonical="$(cd "$target" && pwd -P)"
+  printf '\n[projects."%s"]\ntrust_level = "untrusted"\n' "$canonical" >> "$config"
+}
+
 # The suite may shadow `codex` with a stub, so resolve a real CLI explicitly.
 real_codex() {
   local dir candidate
@@ -218,6 +235,7 @@ PY
   mkdir -p "$CASE_DIR/.codex"
   printf '{"hooks":{}}\n' > "$CASE_DIR/.codex/hooks.json"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  trust_codex_project
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert all(c[n]["state"]=="skipped" for n in ("claude_commands","codex_skill_parity","tracker_command_guidance")); assert c["settings_json"]["state"]==c["codex_project_instructions"]["state"]=="pass"'
@@ -284,6 +302,7 @@ PY
   make_generated_skill rig-ship
   mkdir -p "$CASE_DIR/.codex"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  trust_codex_project
   mkdir -p "$CASE_DIR/.agents/skills/extra"
   printf 'extra\n' > "$CASE_DIR/.agents/skills/extra/SKILL.md"
   run "$CASE_DIR/bin/rig" doctor --json
@@ -652,7 +671,7 @@ PY
   [ "$before_reference" = "$(cksum "$CASE_DIR/.agents/skills/rig-ship/references/command.md")" ]
 }
 
-@test "Codex target requires an effective project instruction source" {
+@test "Codex target requires trust before a fallback-delivered brain counts" {
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   mkdir -p "$CASE_DIR/.codex"
   printf 'project_doc_fallback_filenames = ["OTHER.md"]\n' > "$CASE_DIR/.codex/config.toml"
@@ -660,10 +679,41 @@ PY
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert not c["ok"] and "no effective" in c["detail"]'
 
+  # The fallback names CLAUDE.md and the file exists, but the project has no
+  # trust entry, so Codex loads no project config and therefore no brain (#905).
   printf 'project_doc_fallback_filenames = ["OTHER.md", "CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
   run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "codex_project_instructions")
+assert item["state"] == "fail", item
+assert "gated by project trust" in item["detail"], item
+assert "trust_level=not recorded" in item["detail"], item
+assert "[projects." in item["fix"] and "trust_level = \"trusted\"" in item["fix"], item
+'
+
+  trust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
-  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert c["ok"] and "CLAUDE.md" in c["detail"]'
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_project_instructions"); assert c["ok"] and "CLAUDE.md" in c["detail"] and "trust_level=trusted" in c["detail"]'
+}
+
+@test "an explicitly untrusted Codex project is advisory and never pass" {
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  mkdir -p "$CASE_DIR/.codex"
+  printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  untrust_codex_project
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "codex_project_instructions")
+assert item["state"] == "advisory", item
+assert "gated by project trust" in item["detail"], item
+assert "trust_level=untrusted" in item["detail"], item
+assert "[projects." in item["fix"], item
+'
 }
 
 @test "Codex runtime doctor skips Codex runtime gates when project target is Claude-only" {
@@ -699,6 +749,7 @@ PY
   mkdir -p "$CASE_DIR/.codex/hooks" "$CASE_DIR/.agents/skills/task" "$CASE_DIR/.agents/skills/rig-ship"
   printf '{"hooks":{}}\n' > "$CASE_DIR/.codex/hooks.json"
   printf 'project_doc_fallback_filenames = ["CLAUDE.md"]\n' > "$CASE_DIR/.codex/config.toml"
+  trust_codex_project
   printf '#!/usr/bin/env bash\n' > "$CASE_DIR/.codex/hooks/rig-adapter.sh"
   chmod +x "$CASE_DIR/.codex/hooks/rig-adapter.sh"
   make_generated_skill rig-task

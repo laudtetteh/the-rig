@@ -230,7 +230,7 @@ real_codex() {
   chain_field fix | grep -Fq "raise project_doc_max_bytes"
 }
 
-@test "an untrusted project's .codex/config.toml is ignored" {
+@test "an untrusted project's .codex/config.toml is ignored and named as gated" {
   cat > "$CODEX_DIR/config.toml" <<'EOF'
 project_doc_max_bytes = 1000
 project_doc_fallback_filenames = ["BIG.md", "CLAUDE.md"]
@@ -245,9 +245,12 @@ EOF
   chain_field detail | grep -Fq "BIG.md 1200 B"
   chain_field detail | grep -Fq "not load project config"
   chain_field detail | grep -Fq "trust_level=not recorded"
-  if chain_field detail | grep -Fq "CLAUDE.md 100 B"; then
-    return 1
-  fi
+  # The ignored project layer is not lost from the report: the check names the
+  # gate and measures the chain Codex would build if trusted (#905).
+  chain_field detail | grep -Fq "gated by project trust"
+  chain_field detail | grep -Fq "if trusted: project chain 1 file(s), 100 bytes"
+  chain_field detail | grep -Fq "CLAUDE.md 100 B"
+  chain_field fix | grep -Fq 'add [projects."'
 
   run env CODEX_HOME="$CODEX_DIR" python3 "$REPO_ROOT/installer/merge-codex-config.py" --chain-report "$PROJECT"
   [ "$(printf '%s' "$output" | cut -f1)" = "fail" ]
@@ -467,10 +470,13 @@ PY
   printf '%s' "$output" | grep -Fq "CLAUDE.md 300 B"
 }
 
-@test "an unconfigured project is skipped, not failed" {
+@test "an unconfigured project is skipped and names the file Codex does not see" {
   run_doctor
   [ "$(chain_field state)" = "skipped" ]
-  chain_field detail | grep -Fq "no project instruction files"
+  # CLAUDE.md exists but no fallback names it: the check says so instead of
+  # claiming no instruction file exists, so it cannot disagree with
+  # codex_project_instructions (#905).
+  chain_field detail | grep -Fq "CLAUDE.md exists but project_doc_fallback_filenames does not name it"
 }
 
 @test "an unreadable Codex config is skipped, not failed" {
