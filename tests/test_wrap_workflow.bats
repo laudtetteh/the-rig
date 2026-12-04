@@ -541,6 +541,33 @@ SH
   [ -f "$REPO/.rig/memory/agent-artifacts.jsonl" ]
 }
 
+@test "a scratch directory containing an unregistered worktree is refused" {
+  mkdir -p "$RIG/tmp/sandbox"
+  git -C "$REPO" worktree add -q -b task/unregistered "$RIG/tmp/sandbox/wt"
+
+  register "$RIG/tmp/sandbox" scratch-dir
+
+  [ "$status" -ne 0 ]
+  expect_output "git worktree or repository boundary"
+  [ -d "$RIG/tmp/sandbox/wt" ]
+  [ ! -e "$RIG/memory/agent-artifacts.jsonl" ]
+}
+
+@test "a worktree added inside a registered directory is retained" {
+  mkdir -p "$RIG/tmp/sandbox"
+  printf 'note\n' > "$RIG/tmp/sandbox/note.txt"
+  register "$RIG/tmp/sandbox" scratch-dir
+  [ "$status" -eq 0 ]
+  git -C "$REPO" worktree add -q -b task/later "$RIG/tmp/sandbox/wt"
+
+  run_block clean
+
+  [ "$status" -eq 0 ]
+  expect_output "contains a .git entry"
+  [ -d "$RIG/tmp/sandbox/wt" ]
+  [ ! -d "$RIG/memory/artifacts-trash" ]
+}
+
 @test "a scratch directory cannot swallow a registered worktree" {
   mkdir -p "$RIG/tmp/sandbox"
   git -C "$REPO" worktree add -q -b task/sandbox "$RIG/tmp/sandbox/wt"
@@ -576,7 +603,7 @@ PY
 @test "wrap documents the report-first artifact surface and its exclusions" {
   grep -Fq '## Agent artifact cleanup — session-owned only' "$WRAP"
   grep -Fq 'never scans a directory to discover artifacts' "$WRAP"
-  grep -Fq 'never removed by this step' "$WRAP"
+  grep -Fq 'Registered worktrees and branches are never removed by this step' "$WRAP"
   grep -Fq 'Task cards under `$RIG_DIR/tasks/`' "$WRAP"
   grep -Fq 'Background shells and processes' "$WRAP"
   grep -Fq 'ignored files' "$WRAP"

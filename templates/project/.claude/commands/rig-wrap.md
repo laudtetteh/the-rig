@@ -383,10 +383,13 @@ scratch candidates, then rerun the block with `WRAP_ARTIFACT_MODE=clean` (or
 `$RIG_DIR/memory/artifacts-trash/<UTC timestamp>/`. Each move prints the exact
 `mv` command that restores it.
 
-Worktrees and branches are never removed by this step. A clean, merged, PR-free
-worktree or branch prints the exact `git worktree remove` / `git branch -d`
-command and waits for a separate explicit approval, because removing them affects
-the shared repository rather than a session scratch path.
+Registered worktrees and branches are never removed by this step. A clean,
+merged, PR-free worktree or branch prints the exact `git worktree remove` /
+`git branch -d` command and waits for a separate explicit approval, because
+removing them affects the shared repository rather than a session scratch path. A
+directory candidate that contains a `.git` entry is refused at registration and
+retained during classification, because that entry marks an unregistered worktree
+or nested repository that moving the directory would relocate.
 
 If the user declines a quarantine, record the decline with
 `WRAP_ARTIFACT_DECLINE=all` (or one absolute path). That stamps `declined_at` and
@@ -525,6 +528,20 @@ def dir_manifest(path):
                             "sha256": digest, "size": size})
     entries.sort(key=lambda item: item["path"])
     return entries
+
+
+def nested_git_entry(root):
+    """Relative path of any `.git` entry below root, or None.
+
+    A checkout inside a directory is a worktree or nested repository. Moving the
+    directory would relocate it and leave `git worktree list` pointing at a
+    prunable path, so the directory is never treated as disposable scratch.
+    """
+    for current, dirnames, filenames in os.walk(root):
+        for name in list(dirnames) + list(filenames):
+            if name == ".git":
+                return os.path.relpath(os.path.join(current, name), root)
+    return None
 
 
 def git(path, *args, timeout_value=None):
@@ -747,6 +764,9 @@ def classify_scratch(row, path, anchor):
     else:
         if not os.path.isdir(resolved):
             return "retained", "registered path is not a directory", {}
+        nested = nested_git_entry(resolved)
+        if nested:
+            return "retained", "contains a .git entry (%s): worktree or nested repository" % nested, {}
         current_manifest = dir_manifest(resolved)
         if current_manifest is None:
             return "retained", "directory contains a symlink", {}
@@ -992,6 +1012,12 @@ def register(anchor):
             say("Agent artifact registration refused: path overlaps an existing registration (%s)."
                 % overlap)
             return 2
+        if kind == "scratch-dir":
+            nested = nested_git_entry(path)
+            if nested:
+                say("Agent artifact registration refused: directory contains a git worktree "
+                    "or repository boundary (%s)." % nested)
+                return 2
         row = build_row(path, kind, anchor, task_hint)
         previous = None
         for entry_kind, other in entries:
@@ -1147,8 +1173,8 @@ def main():
             say("Summary: %d moved to %s, %d candidate retained for review, %d retained, "
                 "%d already moved." % (counters["moved"], trash_root, counters["candidate"],
                                        counters["retained"], counters["already-moved"]))
-            say("Worktrees and branches are never removed by this step; review each candidate "
-                "and run its suggested command yourself.")
+            say("Registered worktrees and branches are never removed by this step; review "
+                "each candidate and run its suggested command yourself.")
         return 0
     finally:
         if own_lock and not release_workflow_lock(lock_token):
