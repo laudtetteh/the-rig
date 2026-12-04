@@ -1552,6 +1552,17 @@ has_agent() {
   [[ ",$set," == *",$agent,"* ]]
 }
 
+# A disabled layer has no provider to report (#910). Keep the layer's stored
+# agent value untouched for enablement decisions; this is display only.
+layer_target_label() {
+  local enabled="$1" agent="$2"
+  if [[ "$enabled" == true ]]; then
+    printf '%s' "$agent"
+  else
+    printf 'disabled'
+  fi
+}
+
 project_has_existing_rig_install() {
   local target="$1" state_file="${2:-}"
   [[ -f "$target/.rigpath" || -f "$target/.rig/VERSION" ]] && return 0
@@ -2412,7 +2423,7 @@ if installer_interactive; then
   [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]] && GLOBAL_AGENT="$(choose_agent_target global)"
   [[ "$DO_PROJECT" == true && -z "$_FLAG_PROJECT_AGENT" ]] && PROJECT_AGENT="$(choose_agent_target project)"
   _INTERACTIVE_AGENT_CHOICE=true
-  echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
+  echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
   confirm "Continue with this target matrix?" "y" || exit 0
 fi
 
@@ -2541,7 +2552,13 @@ fi
     fi
   fi
   maybe_enable_codex_runtime_project_target "$_preflight_target" "$_preflight_project_state"
-  _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$GLOBAL_AGENT" --project-agent "$PROJECT_AGENT" --global-destination "$CLAUDE_CONFIG_ROOT" --project-destination "$_preflight_target")
+  # A disabled layer must report no provider in preflight JSON (#910). Pass
+  # "none" for that layer; the renderer already emits [] for enabled=false.
+  _render_global_agent="$GLOBAL_AGENT"
+  [[ "$DO_GLOBAL" == true ]] || _render_global_agent=none
+  _render_project_agent="$PROJECT_AGENT"
+  [[ "$DO_PROJECT" == true ]] || _render_project_agent=none
+  _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$_render_global_agent" --project-agent "$_render_project_agent" --global-destination "$CLAUDE_CONFIG_ROOT" --project-destination "$_preflight_target")
   [[ "$DO_GLOBAL" == true ]] && _render_args+=(--global-enabled)
   [[ "$DO_PROJECT" == true ]] && _render_args+=(--project-enabled)
   [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none && -f "$_preflight_target/package.json" ]] && _render_args+=(--project-husky)
@@ -2560,7 +2577,7 @@ fi
   # which is not the final single document either) for both.
   if [[ "$JSON_OUTPUT" == true ]]; then printf '%s\n' "$_preflight_json"
   elif [[ -z "$AGENT_MODE" ]]; then
-    echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
+    echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("Missing prerequisites: " + (", ".join(x["id"] for x in d["dependencies"] if x["status"] != "ok" and x["classification"] != "optional") or "none")); print("Degraded features: " + (", ".join(d["degraded_features"]) or "none")); print("Next steps: " + (", ".join(d["next_steps"]) or "none"))' <<< "$_preflight_json"
   fi
   [[ "$PREFLIGHT_ONLY" == true ]] && exit "$_preflight_status"
@@ -7624,7 +7641,7 @@ if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
   blank
 fi
 if [[ "$COLLISION_STRATEGY" != upgrade ]]; then
-  echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
+  echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
   echo "Missing required prerequisites: none"
   if [[ "$GITLEAKS_OK" == true ]]; then echo "Degraded features: none"; else echo "Degraded features: secret-scanning (gitleaks missing)"; fi
 fi
