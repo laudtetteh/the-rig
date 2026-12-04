@@ -101,7 +101,7 @@ teardown() {
   grep -Fq 'contradicts <file>' "$COMMAND"
   grep -Fq 'A **reconciliation**' "$COMMAND"
   grep -Fq 'never write only the writable side' "$COMMAND"
-  grep -Fq 'is itself a symlink is refused outright' "$COMMAND"
+  grep -Fq 'is refused outright: writing it would follow the link' "$COMMAND"
   grep -Fq 'merges <rule>' "$COMMAND"
   grep -Fq 'Never add a near-copy beside it.' "$COMMAND"
   grep -Fq 'Never target transient state' "$COMMAND"
@@ -578,6 +578,92 @@ write_candidates() {
   [ -L "$link" ]
   cmp -s "$real" "$TEST_ROOT/before"
   [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a case-insensitive volume cannot bypass governance through case variants" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local governed="$rig/rules/coding-standards.md"
+  local existing="$rig/RULES/coding-standards.md"
+  local fresh="$rig/RULES/new-rule.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf 'governed rule\n' > "$governed"
+  # Only meaningful where the filesystem folds case.
+  printf 'probe\n' > "$rig/rules/ProbeFile.md"
+  if [ ! -e "$rig/rules/probefile.md" ]; then
+    rm -f "$rig/rules/ProbeFile.md"
+    skip "case-sensitive volume"
+  fi
+  rm -f "$rig/rules/ProbeFile.md"
+  cp "$governed" "$TEST_ROOT/before"
+  printf 'governed rule\n\n**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$existing" --approved "$existing" --confirm "$existing"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$fresh" --approved "$fresh" --confirm "$fresh"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$existing" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  cmp -s "$governed" "$TEST_ROOT/before"
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$fresh" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  [ ! -e "$TEST_ROOT/rig/rules/new-rule.md" ]
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a dangling intermediate symlink is refused cleanly, not a traceback" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/dangling/new.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig"
+  ln -s "$TEST_ROOT/missing-directory" "$repo/dangling"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target"
+  [ "$status" -eq 3 ]
+  case "$output" in
+    *"dangling symlink"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 8 ]
+  case "$output" in
+    *"dangling symlink"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
 }
 
 @test "the provenance requirement is default-on and has an explicit override" {

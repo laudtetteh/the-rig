@@ -136,10 +136,14 @@ when it exists; otherwise these defaults apply:
 - `<repo>/CLAUDE.md`, `<repo>/.rigpath`, `<repo>/.husky/`, `<repo>/.claude/hooks/`
 
 A project policy adds to those defaults; it never removes one. Classification
-resolves both the target and every policy root through symlinks, so a symlinked
-directory cannot smuggle a governed file out of the protected set. A target that
-is itself a symlink is refused outright: writing it would follow the link or
-replace it and destroy the link.
+resolves both the target and every policy root through symlinks and compares
+filesystem identity (the inode), not path strings. On a case-insensitive volume,
+`rig/RULES/...` is the same file as `rig/rules/...`; a string compare would let
+it through, so the guard and applier test identity for an existing target and
+walk a new target's nearest existing ancestor. A target that is itself a symlink
+is refused outright: writing it would follow the link or replace it and destroy
+the link. A dangling symlink in the target's parent chain is refused the same
+way, not reported as a crash.
 
 The global layer is also governed: `~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, and every file under `~/.claude/skills/` or
@@ -526,10 +530,39 @@ def real(path):
     return pathlib.Path(os.path.realpath(str(path)))
 
 
-def covered(path, root):
-    path = real(path)
-    root = real(root)
-    return path == root or root in path.parents
+def same_identity(path, other):
+    # realpath does not fold case, and APFS folds case, so a string compare
+    # lets `rig/RULES/x` pass as a different path from `rig/rules/x`. Compare
+    # filesystem identity instead.
+    try:
+        return os.path.samefile(str(path), str(other))
+    except OSError:
+        return False
+
+
+def within(path, root):
+    # An existing target or an existing ancestor is contained when it shares
+    # an inode with the root. A new file is contained through its nearest
+    # existing ancestor.
+    current = pathlib.Path(path)
+    while True:
+        if same_identity(current, root):
+            return True
+        parent = current.parent
+        if parent == current:
+            return False
+        current = parent
+
+
+def dangling_component(path):
+    current = pathlib.Path(path)
+    while True:
+        if os.path.islink(str(current)) and not os.path.exists(str(current)):
+            return current
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
 
 
 if os.path.islink(str(target)):
@@ -539,6 +572,15 @@ if os.path.islink(str(target)):
     print("decision: refuse")
     print("reason: target is a symlink; refusing to write through it or replace "
           "the link")
+    raise SystemExit(3)
+
+dangling = dangling_component(target)
+if dangling is not None:
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: symlink")
+    print("decision: refuse")
+    print("reason: dangling symlink in target path: " + str(dangling))
     raise SystemExit(3)
 
 resolved_target = real(target)
@@ -552,17 +594,17 @@ for entry in entries:
         continue
     candidate = base / rest
     if rest.endswith("/"):
-        protected = protected or covered(resolved_target, candidate)
+        protected = protected or within(resolved_target, candidate)
     else:
-        protected = protected or resolved_target == real(candidate)
+        protected = protected or same_identity(resolved_target, candidate)
 
 sensitivity = "protected" if protected else "project"
 shared = False
 for root in (".claude" + "/skills", ".agents" + "/skills"):
-    if covered(resolved_target, home / root):
+    if within(resolved_target, home / root):
         shared = True
-if resolved_target == real(home / ".claude/CLAUDE.md") \
-        or resolved_target == real(home / ".codex/AGENTS.md"):
+if same_identity(resolved_target, home / ".claude/CLAUDE.md") \
+        or same_identity(resolved_target, home / ".codex/AGENTS.md"):
     shared = True
 if shared and not protected:
     sensitivity = "shared"
@@ -797,10 +839,35 @@ def validate(path, kind):
     return problems, details
 
 
-def covered(path, root):
-    path = pathlib.Path(os.path.realpath(str(path)))
-    root = pathlib.Path(os.path.realpath(str(root)))
-    return path == root or root in path.parents
+def same_identity(path, other):
+    # realpath does not fold case, and APFS folds case, so compare filesystem
+    # identity instead of strings.
+    try:
+        return os.path.samefile(str(path), str(other))
+    except OSError:
+        return False
+
+
+def within(path, root):
+    current = pathlib.Path(path)
+    while True:
+        if same_identity(current, root):
+            return True
+        parent = current.parent
+        if parent == current:
+            return False
+        current = parent
+
+
+def dangling_component(path):
+    current = pathlib.Path(path)
+    while True:
+        if os.path.islink(str(current)) and not os.path.exists(str(current)):
+            return current
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
 
 
 def sensitivity_of(target, repo, rig_dir, home):
@@ -824,18 +891,16 @@ def sensitivity_of(target, repo, rig_dir, home):
             continue
         candidate = base / rest
         if rest.endswith("/"):
-            protected = protected or covered(resolved, candidate)
+            protected = protected or within(resolved, candidate)
         else:
-            protected = protected or resolved == pathlib.Path(
-                os.path.realpath(str(candidate)))
+            protected = protected or same_identity(resolved, candidate)
     if protected:
         return "protected"
     for root in (home / ".claude" / "skills", home / ".agents" / "skills"):
-        if covered(resolved, root):
+        if within(resolved, root):
             return "shared"
-    if resolved == pathlib.Path(os.path.realpath(
-            str(home / ".claude" / "CLAUDE.md"))) or resolved == pathlib.Path(
-            os.path.realpath(str(home / ".codex" / "AGENTS.md"))):
+    if same_identity(resolved, home / ".claude" / "CLAUDE.md") \
+            or same_identity(resolved, home / ".codex" / "AGENTS.md"):
         return "shared"
     return "project"
 
@@ -863,6 +928,12 @@ if os.path.islink(str(target)):
     print("refused: symlinked target " + str(target))
     print("reason: writing would follow the link or replace it and destroy the "
           "link; emit a patch instead")
+    raise SystemExit(8)
+
+dangling = dangling_component(target)
+if dangling is not None:
+    print("refused: dangling symlink in target path: " + str(dangling))
+    print("reason: the target's parent chain is incomplete; emit a patch instead")
     raise SystemExit(8)
 
 new_text = content_file.read_text(encoding="utf-8")
