@@ -309,10 +309,16 @@ cd ~/code/my-project
   --strategy upgrade
 ```
 
-`--project-only` is a scope flag (skip the global layer). It does not imply non-interactive
-mode on its own — provide `--strategy` and `--tracking` to skip all prompts.
-The scope flag also applies when you choose **First install** or **Upgrade** in
-the menu. Global Claude skills, when selected, live at
+`--project-only` is a scope flag (skip the global layer). Since issue #880, any of
+`--strategy`, `--target`, `--project-only`, or `--global-only` also makes the run
+non-interactive: confirmation prompts take their documented default and state the
+choice instead of waiting on a terminal. Destructive questions default to keeping
+data (a stale in-repo `.rig/` and the installer's own source tree are only removed
+when explicitly requested or interactively confirmed). The "What are you doing?"
+menu still appears when `--strategy` is omitted, and `--tracking` is still needed to
+pick a tracking mode other than the menu default (stealth). `--strategy interactive`
+always asks per file. The scope flag also applies when you choose **First install**
+or **Upgrade** in the menu. Global Claude skills, when selected, live at
 `~/.claude/skills/<name>/SKILL.md`.
 
 Use the agent upgrade path when you want semantic convergence of customized
@@ -327,7 +333,8 @@ stricter and should be reviewed like any other code-changing upgrade.
 
 > **Forgot to pull first?** If you run the installer before pulling, it detects
 > the stale source and offers to pull and re-run automatically — just choose option 1
-> at the prompt. The installer passes all your flags through to the re-run.
+> at the prompt. With explicit flags it warns and continues with the current version
+> instead of asking. The installer passes all your flags through to the re-run.
 
 > **Agent-driven mode.** `install.sh` also accepts `--strategy agent-plan`
 > (read-only JSON preview) and `--strategy agent-upgrade` (applies, then emits
