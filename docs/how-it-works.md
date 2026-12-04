@@ -1,6 +1,6 @@
 # How The Rig works
 
-> Coexistence: The Rig’s shared `.rig` processes run across Claude Code and Codex. Provider adapters expose the same workflows through Claude commands/hooks and Codex skills/hooks; provider-specific mechanics below are labeled explicitly.
+> Coexistence: The Rig’s shared `.rig` processes run across Claude Code, Codex, and the OpenCode project tier. Provider adapters expose the same workflows through Claude commands/hooks, Codex skills/hooks, and generated OpenCode commands/skills; provider-specific mechanics below are labeled explicitly.
 
 OpenCode V2.4.2 currently receives a project delivery tier: the installer renders
 Rig commands and skills from the canonical command sources into `.opencode/`, and
@@ -65,38 +65,42 @@ Three locations work together. The installer repo produces the other two:
                 ▼                         ▼
 ┌──────────────────────────┐  ┌───────────────────────────────────┐
 │  GLOBAL LAYER            │  │  PROJECT LAYER                    │
-│  (~/.claude/)            │  │  (tracking configurable)          │
-│  Once per machine.       │  │  Once per project.                │
+│  (Claude Code only;      │  │  (tracking configurable)          │
+│   plus Codex personal    │  │  Once per project.                │
+│   skills)                │  │                                   │
+│  Once per machine.       │  │  CLAUDE.md       ← project brain  │
+│  ~/.claude/CLAUDE.md     │  │  .rig/           ← Rig system     │
+│    └─ Hard rules,        │  │  .rig/processes/ ← workflows      │
+│       working style,     │  │  .rig/rules/     ← standards      │
+│       memory discipline, │  │  .rig/memory/    ← PROGRESS +     │
+│       planning, git,     │  │                    ERRORS +        │
+│       code quality,      │  │                    SNAPSHOT        │
+│       personal context,  │  │  .rig/tasks/     ← backlog/active/│
+│       skill trigger table│  │                    done            │
+│                          │  │  .claude/        ← hooks +        │
+│  ~/.claude/skills/       │  │                    commands        │
+│    ├─ rig-debug-basics/  │  │  .husky/         ← git hooks      │
+│    ├─ rig-review-basics/ │  │  .github/        ← PR + issue     │
+│    ├─ refactor.md        │  │                    templates       │
+│    ├─ write-tests.md     │  │  .agents/skills/ ← Codex skills   │
+│    └─ explain.md         │  │  .codex/         ← Codex adapter  │
+│  ~/.claude/commands/     │  │  .opencode/      ← OpenCode       │
+│    └─ rig-upgrade.md     │  │                    delivery        │
+│  ~/.agents/skills/       │  │                                   │
+│    └─ generated Codex    │  │                                   │
+│       personal skills    │  │                                   │
 │                          │  │                                   │
-│  ~/.claude/CLAUDE.md     │  │  CLAUDE.md       ← project brain  │
-│    └─ Hard rules,        │  │  .rig/           ← Rig system     │
-│       working style,     │  │  .rig/processes/ ← workflows      │
-│       memory discipline, │  │  .rig/rules/     ← standards      │
-│       planning, git,     │  │  .rig/memory/    ← PROGRESS +     │
-│       code quality,      │  │                    ERRORS +        │
-│       personal context,  │  │                    SNAPSHOT        │
-│       skill trigger table│  │  .rig/tasks/     ← backlog/active/│
-│                          │  │                    done            │
-│  ~/.claude/skills/       │  │  .claude/        ← hooks +        │
-│    ├─ rig-debug-basics/  │  │                    commands        │
-│    ├─ rig-review-basics/ │  │  .husky/         ← git hooks      │
-│    ├─ refactor.md        │  │  .github/        ← PR + issue     │
-│    ├─ write-tests.md     │  │                    templates       │
-│    └─ explain.md         │  └───────────────────────────────────┘
-│  ~/.claude/commands/     │
-│    └─ rig-upgrade.md     │
-│  ~/.agents/skills/       │
-│    └─ generated Codex    │
-│       personal skills    │
-│                          │
-└──────────────────────────┘
+└──────────────────────────┘  └───────────────────────────────────┘
 ```
 
 Claude Code loads its global layer natively. Codex consumes generated personal
-skills and supported instruction files. At project scope, both providers share
-the same `.rig/` memory, rules, and processes: `.claude/` is the Claude adapter,
-`.agents/skills/` contains generated Codex skills, and `.codex/` contains the
-Codex hook adapter. The installer repo runs only during install or upgrade.
+skills and supported instruction files. That global instruction file and its
+`rig-rules/` are Claude Code only: Codex's global layer is skills-only, and
+OpenCode has no global layer. At project scope, all three providers work from
+the same `.rig/` memory, rules, and processes on disk: `.claude/` is the Claude adapter,
+`.agents/skills/` contains generated Codex skills, `.codex/` contains the
+Codex hook adapter, and `.opencode/` holds generated OpenCode commands, skills,
+and plugins. The installer repo runs only during install or upgrade.
 
 The global paths shown above are the defaults. Set `CLAUDE_CONFIG_DIR` to
 relocate the Claude layer (including its manifest) and `CODEX_HOME` to relocate
@@ -151,36 +155,49 @@ hook into a Rig session record and records the fork/child parentage
 Session starts
      │
      ▼
-session-start.sh fires (SessionStart hook)
+Claude Code: session-start.sh fires (SessionStart hook)
+Codex:       .codex/hooks/rig-adapter.sh normalizes the event and runs the
+             same session-start contract
+OpenCode:    rig-lifecycle observes the prompt only; no context injection
      │  Reads CONTEXT_SNAPSHOT.md + checks .wrap-needed / .post-merge-pending
      │  Injects snapshot content and any warnings as additionalContext
      │  (before the first user turn — no manual file read required)
      │
      ▼
-Selected provider loads its supported global instructions
-     │  Identity, hard rules, routing, context loading
+Global instructions — Claude Code only
+     │  ~/.claude/CLAUDE.md: identity, hard rules, routing, context loading
      │  Longer rules load on demand from ~/.claude/rig-rules/
+     │  Codex has no Rig global instruction file: it loads its own
+     │  ~/.codex/AGENTS.override.md or AGENTS.md plus generated personal
+     │  skills, and receives no rig-rules.
+     │  OpenCode has no global layer in the project tier; it starts at the
+     │  project brain below.
      │
      ▼
-CLAUDE.md instructs: read ./CLAUDE.md
+Project brain loads (CLAUDE.md for all three providers — Claude Code
+natively, Codex through the configured fallback, OpenCode by default)
      │  Project identity, stack, conventions
      │
      ▼
-CLAUDE.md instructs: check .rig/memory/CONTEXT_SNAPSHOT.md
+Claude Code's global brain instructs: check .rig/memory/CONTEXT_SNAPSHOT.md
      │  Already injected by hook above — agent confirms or loads from disk if absent
      │  If it exists → sufficient for orientation. Stop here.
      │  If absent or stale → load .rig/memory/PROGRESS.md (last 20 entries only)
+     │  Codex gets the same snapshot by adapter injection but has no global
+     │  brain to issue this instruction; its project brain and generated
+     │  skills carry the workflow. OpenCode has neither injection nor a
+     │  global brain, so memory is read when a command directs it.
      │
      ▼
-CLAUDE.md instructs: read ./.rig/memory/ERRORS.md
+Claude Code's global brain instructs: read ./.rig/memory/ERRORS.md
      │  Known pitfalls to avoid (only if snapshot absent/stale)
      │
      ▼
-CLAUDE.md instructs: skim ./.rig/memory/DECISIONS.md
+Claude Code's global brain instructs: skim ./.rig/memory/DECISIONS.md
      │  Significant architectural and process decisions (skim only)
      │
      ▼
-CLAUDE.md instructs: read the installed task path
+Claude Code's global brain instructs: read the installed task path
      │  What task is currently in flight in a standard install
      │
      ▼
@@ -225,7 +242,7 @@ Agent is oriented. Hooks are live. Ready to work.
      │       (lightweight; idempotent — safe to run after every response)
      │
      ▼
-Claude /rig-wrap or Codex $rig-wrap — run manually before closing
+/rig-wrap in Claude Code or OpenCode, $rig-wrap in Codex — run manually before closing
      │  Refreshes the shared snapshot header and this session's task handoffs
      │  while preserving other active sessions' handoffs
      │  Expands PROGRESS.md stubs; trims if > 20 entries
@@ -243,6 +260,10 @@ Session ends
           On clear: logs context-cleared; no .wrap-needed
           On resume: no action; Stop (per-turn): PROGRESS marker only
 ```
+
+Hook names in the diagram are Claude Code's. Codex routes the same contracts
+through `.codex/hooks/rig-adapter.sh`; the OpenCode adapters record their own
+lifecycle and observation signals instead of running these scripts.
 
 In a shared Rig directory, an exact native SessionEnd attributes an unexpanded
 auto-logged commit only when its PROGRESS heading carries that session's
@@ -822,26 +843,32 @@ the budget in check.
 
 ### What loads at session start (always)
 
-These files form the required orientation set. Claude loads them through native
-instructions/imports; Codex uses its supported instruction fallback and generated
-skills. Exact delivery differs by provider, but the shared `.rig` contract does not:
+These files form the required orientation set. Claude Code loads them through
+native instructions/imports; Codex uses its supported instruction fallback and
+generated skills; OpenCode loads the project brain and generated commands only.
+Exact delivery differs by provider, but the shared `.rig` contract does not:
 
 | Source | Typical size | Notes |
 |---|---|---|
-| `~/.claude/CLAUDE.md` (global) | ~13 KB | Identity, hard rules, routing, context loading — comments are stripped |
+| `~/.claude/CLAUDE.md` (global, Claude Code only) | ~13 KB | Identity, hard rules, routing, context loading — comments are stripped |
 | Project `CLAUDE.md` | ~12 KB | Stack, structure, settings, off-limits — comments are stripped |
 | `.rig/rules/` (4 files, via `@`) | ~10 KB | Coding standards, git, security, verification |
 | `docs/features/README.md` (via `@`) | ~1.4 KB | Feature index |
 | `PROJECT_CONVENTIONS.md` | ~1.5 KB initially | Explicitly approved current rules/preferences |
 | `CONTEXT_SNAPSHOT.md` | ~2 KB | Session state — the most important gate |
 
-**Session-start baseline: ~40 KB across these current template files.** Installed project content and provider load order can change the actual amount read.
+**Session-start baseline: ~40 KB across these current template files for a
+Claude Code target.** It is smaller wherever the provider does not load a row:
+Codex has no Rig global instruction file, and OpenCode has no global layer. Installed
+project content and provider load order can change the actual amount read.
 
 The global brain is split: a core of identity, hard rules, command routing, and
 context loading is always on, while workflow, git, code-quality, and skill-trigger
 rules live in `~/.claude/rig-rules/` and are read by instruction only when a task
 needs them (#798). Both brain templates keep explanation and rationale in HTML
-comments, which are stripped before injection (#799).
+comments, which are stripped before injection (#799). This split applies to the
+Claude Code global layer only; Codex gets generated personal skills and no
+`rig-rules`, and OpenCode gets no global layer.
 [`brain-injection-budget.md`](brain-injection-budget.md) records the measured
 before/after sizes, the sentence-diff proof, and the directive-to-file map.
 
