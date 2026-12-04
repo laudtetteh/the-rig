@@ -181,9 +181,11 @@ if a line seems missing, rerun the renderer instead of reconstructing it.
 Doctor's first line is its own verdict, `Rig health: ...`. When `PROVIDER_FAILS`
 is greater than 0 and that verdict says healthy, replace only that line with
 `Rig health: doctor checks healthy, [PROVIDER_FAILS] provider hook check(s)
-failing` so the report never announces healthy and failing together. Keep
-doctor's `Checks:` line and every check line as printed; when doctor itself
-reports failing checks, leave its verdict line unchanged.
+failing` so the report never announces healthy and failing together. Also
+suppress doctor's `No failing or advisory checks.` line in that case — it is the
+same verdict restated, and it contradicts the provider FAIL lines. Keep doctor's
+`Checks:` line and every individual check line as printed; when doctor itself
+reports failing checks, leave its verdict and closing lines unchanged.
 
 Finish with one summary line. Three counts feed it: doctor's failing count,
 `PROVIDER_FAILS` and `PROVIDER_ADVISORIES` from the step 3 preflight. Never count

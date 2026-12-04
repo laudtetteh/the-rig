@@ -270,6 +270,7 @@ PY
   grep -Fq 'Never print ✗ when the failing count is 0.' "$COMMAND"
   grep -Fq 'PROVIDER_ADVISORIES' "$COMMAND"
   grep -Fq 'Rig health: doctor checks healthy, [PROVIDER_FAILS] provider hook check(s)' "$COMMAND"
+  grep -Fq 'suppress doctor'"'"'s `No failing or advisory checks.` line' "$COMMAND"
   grep -Fq 'never summarize them as "all required' "$COMMAND"
   run grep -Fq 'all required hooks' "$COMMAND"
   [ "$status" -ne 0 ]
