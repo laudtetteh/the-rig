@@ -74,15 +74,65 @@ rig_on_exit() {
 }
 trap rig_on_exit EXIT
 
+# ── Interactive intent (issue #880) ──────────────────────────────────────────
+# The installer asks questions in two shapes: confirmations, which have a safe
+# documented default, and genuine choice menus (intent, strategy, agent target,
+# tracking, components), which do not. A run may only do either when the
+# operator did not already decide the run with flags. The whole rule lives
+# here so every prompt site agrees:
+#
+#   interactive  = stdin is a terminal
+#                  AND not agent-plan/agent-upgrade
+#                  AND not --preflight/--json
+#                  AND (the operator opened the intent menu, OR
+#                       --strategy interactive was requested, OR
+#                       none of --strategy/--target/--project-only/--global-only
+#                       was passed)
+#
+# `--strategy interactive` is deliberately treated as interactive intent: it is
+# itself a request to be asked per file. Any other explicit --strategy, or any
+# --target/--project-only/--global-only, means the caller decided the run, so a
+# tty must not block waiting for an answer the flags already imply.
+#
+# Audit of the prompt sites this gates (site → explicit-flag behavior):
+#   * notification opt-in (main flow) → takes "off", states it
+#   * stale-installer drift menu → warns and continues, like piped stdin
+#   * intent/strategy/agent/tracking/component menus → suppressed; documented
+#     defaults are taken (strategy falls back to the flag, agent to claude,
+#     tracking to stealth, components to all)
+#   * target/name/base-branch inputs → take their documented defaults
+#   * every confirm() caller → takes its documented default (the same one a
+#     non-tty CI run already takes) and callers narrate the outcome
+#   * per-file interactive-strategy prompt → only reachable for
+#     --strategy interactive or an intent-menu Custom run
+# The only prompt still reachable with an explicit flag is the intent menu when
+# --strategy is absent: it selects the strategy, the run is not determined
+# without it, and it is a menu rather than a confirmation.
+installer_interactive() {
+  [[ -t 0 ]] || return 1
+  [[ -z "${AGENT_MODE:-}" ]] || return 1
+  [[ "${PREFLIGHT_ONLY:-false}" != true ]] || return 1
+  [[ "${JSON_OUTPUT:-false}" != true ]] || return 1
+  [[ "${_INTENT_MENU_USED:-false}" != true ]] || return 0
+  if [[ "${_FLAG_STRATEGY:-}" == "interactive" || "${COLLISION_STRATEGY:-}" == "interactive" ]]; then
+    return 0
+  fi
+  [[ -z "${_FLAG_STRATEGY:-}" ]] || return 1
+  [[ -z "${_FLAG_TARGET:-}" ]] || return 1
+  [[ "${_FLAG_PROJECT_ONLY:-false}" != true ]] || return 1
+  [[ "${_FLAG_GLOBAL_ONLY:-false}" != true ]] || return 1
+  return 0
+}
+
 confirm() {
   local msg="$1"
   local default="${2:-n}"
   local prompt
   if [[ "$default" == "y" ]]; then prompt="[Y/n]"; else prompt="[y/N]"; fi
-  # Non-interactive (CI / piped stdin) or agent mode: accept the default
-  # without prompting. Agent modes must never block on a TTY prompt even if
-  # stdin happens to be a terminal.
-  if [[ ! -t 0 || -n "$AGENT_MODE" ]]; then
+  # Non-interactive intent (piped stdin, agent mode, or flags that already
+  # decided the run): accept the documented default without prompting. A tty
+  # alone is not enough — that was the #880 bug.
+  if ! installer_interactive; then
     [[ "$default" =~ ^[Yy]$ ]]
     return
   fi
@@ -938,28 +988,46 @@ _EARLY_PREFLIGHT_JSON=false
 # agent-plan/agent-upgrade was requested before deciding whether it's safe
 # to print unguarded narration or block on an interactive prompt.
 _EARLY_AGENT_MODE=false
+# Issue #880: the drift check below runs before the real flag parser, so it
+# needs its own lookahead to know whether the caller already decided this run.
+# Any of --strategy (except `interactive`, which asks to be prompted) /
+# --target / --project-only / --global-only means a tty must not block on the
+# stale-installer menu.
+_EARLY_HAS_SELECTOR=false
+_EARLY_STRATEGY_INTERACTIVE=false
 _early_args=("$@")
 for ((_early_i = 0; _early_i < ${#_early_args[@]}; _early_i++)); do
   case "${_early_args[$_early_i]}" in
     --preflight) _EARLY_PREFLIGHT=true ;;
     --json) _EARLY_PREFLIGHT_JSON=true ;;
+    --global-only|--project-only) _EARLY_HAS_SELECTOR=true ;;
+    --target) _EARLY_HAS_SELECTOR=true ;;
     --strategy)
+      _EARLY_HAS_SELECTOR=true
       # Last-wins, matching the real _FLAG_STRATEGY parser further down
       # (a plain forward-loop overwrite is naturally last-wins) -- every
       # occurrence must unconditionally reassign _EARLY_AGENT_MODE, not
       # just set it true and never reset it, or a duplicated --strategy
       # flag (e.g. "--strategy agent-plan --strategy merge") leaves this
       # true even though the run actually resolves to a human-capable
-      # strategy (issue #483).
+      # strategy (issue #483). Same last-wins rule for `interactive`.
       if [[ $((_early_i + 1)) -lt ${#_early_args[@]} ]]; then
         case "${_early_args[$((_early_i + 1))]}" in
           agent-plan|agent-upgrade) _EARLY_AGENT_MODE=true ;;
           *) _EARLY_AGENT_MODE=false ;;
         esac
+        case "${_early_args[$((_early_i + 1))]}" in
+          interactive) _EARLY_STRATEGY_INTERACTIVE=true ;;
+          *) _EARLY_STRATEGY_INTERACTIVE=false ;;
+        esac
       fi
       ;;
   esac
 done
+_EARLY_EXPLICIT_RUN=false
+if [[ "$_EARLY_HAS_SELECTOR" == true && "$_EARLY_STRATEGY_INTERACTIVE" != true ]]; then
+  _EARLY_EXPLICIT_RUN=true
+fi
 
 # ── Installer branch drift check ─────────────────────────────────────────────
 # If the installer lives inside a git repo, check whether it's behind its
@@ -987,8 +1055,9 @@ if [[ "$_EARLY_PREFLIGHT" != true && "$_EARLY_AGENT_MODE" != true ]] && git -C "
       warn "The installer is ${_BEHIND} commit(s) behind ${_TRACKING}."
       warn "Running from a stale version may install outdated hooks and commands."
       blank
-      if [[ ! -t 0 ]]; then
-        # Non-interactive (CI / piped stdin): warn and continue, don't block.
+      if [[ ! -t 0 || "$_EARLY_EXPLICIT_RUN" == true ]]; then
+        # Non-interactive (CI / piped stdin), or an explicit-flag run on a
+        # tty (issue #880): warn and continue, don't block on a menu.
         warn "Run: git -C \"$_DRIFT_DIR\" pull   to get the latest version first."
         warn "Proceeding with the current version..."
         blank
@@ -1107,6 +1176,8 @@ for arg in "$@"; do
       echo "  --json                Emit JSON (valid only with --preflight)"
       blank
       echo "Non-interactive flags (bypass all prompts — useful for scripting and CI):"
+      echo "  Any of --strategy/--target/--project-only/--global-only means the run is"
+      echo "  non-interactive: confirmations take their documented default and say so."
       echo "  --strategy <name>     Set strategy directly."
       echo "                        Values: merge | skip | overwrite | upgrade | interactive |"
       echo "                                agent-plan | agent-upgrade"
@@ -1305,8 +1376,17 @@ if [[ "$ADOPT_LEGACY_RIG_DIR" == true ]] &&
   exit 2
 fi
 
-if [[ -t 0 && "$PREFLIGHT_ONLY" != true && "$INSTALL_NOTIFICATIONS" != true ]]; then
-  confirm "Enable audible/visual agent notifications?" "n" && INSTALL_NOTIFICATIONS=true || true
+if [[ "$PREFLIGHT_ONLY" != true && "$JSON_OUTPUT" != true && "$INSTALL_NOTIFICATIONS" != true ]]; then
+  if installer_interactive; then
+    confirm "Enable audible/visual agent notifications?" "n" && INSTALL_NOTIFICATIONS=true || true
+  else
+    # Issue #880: an explicit strategy/target/layer decided this run, so take
+    # the documented default instead of blocking a tty on a question the
+    # caller never asked. State the choice so it is never a silent decision.
+    # Printed for a project-only run too: that is still the point where the
+    # question would have been asked, and --notifications remains opt-in.
+    info "notifications: off (non-interactive, rerun with --notifications)"
+  fi
 fi
 
 agent_json() {
@@ -2026,7 +2106,11 @@ fi
 #
 # _SKIP_COMPONENT_SELECTION: set to true for intents 1–4 (install all components).
 # Component selection is only shown for intent 5 (Custom).
+# _INTENT_MENU_USED: set once the operator answers the intent menu. From then
+# on the run IS interactive even if --project-only/--target were also passed —
+# the operator is sitting at the prompt (issue #880).
 _SKIP_COMPONENT_SELECTION=false
+_INTENT_MENU_USED=false
 
 if [[ -n "$_FLAG_STRATEGY" ]]; then
   # Non-interactive: --strategy flag bypasses the intent menu entirely.
@@ -2061,6 +2145,7 @@ elif [[ "$PREFLIGHT_ONLY" == true ]]; then
   COLLISION_STRATEGY="merge"
   _SKIP_COMPONENT_SELECTION=true
 else
+  _INTENT_MENU_USED=true
   echo "What are you doing?"
   blank
   echo "  1) First install  — set up The Rig on this machine for the first time"
@@ -2167,7 +2252,10 @@ choose_agent_target() {
   fi
 }
 _INTERACTIVE_AGENT_CHOICE=false
-if [[ -t 0 && "$PREFLIGHT_ONLY" != true && -z "$AGENT_MODE" ]]; then
+# Genuine choice menu: interactive only when the operator did not already
+# decide the run with flags (issue #880). With explicit flags the defaults are
+# already claude, and asking here was the second tty hang.
+if installer_interactive; then
   [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]] && GLOBAL_AGENT="$(choose_agent_target global)"
   [[ "$DO_PROJECT" == true && -z "$_FLAG_PROJECT_AGENT" ]] && PROJECT_AGENT="$(choose_agent_target project)"
   _INTERACTIVE_AGENT_CHOICE=true
@@ -3253,9 +3341,16 @@ _show_breaking_changes() {
     done <<< "$breaking_lines"
   fi
   blank
-  if ! confirm "Continue upgrade with the above breaking changes?" "y"; then
-    info "Upgrade cancelled. No files were modified."
-    exit 0
+  if installer_interactive; then
+    if ! confirm "Continue upgrade with the above breaking changes?" "y"; then
+      info "Upgrade cancelled. No files were modified."
+      exit 0
+    fi
+  else
+    # Issue #880: do not ask a question the caller did not ask to be asked.
+    # "Continue" is the documented default (and already what piped/CI stdin
+    # takes); say so instead of silently landing on it.
+    info "Continuing past the breaking changes above (non-interactive default: continue)."
   fi
   blank
 }
@@ -3477,6 +3572,8 @@ copy_file() {
   # File exists — apply strategy
   case "$COLLISION_STRATEGY" in
     interactive)
+      # Only reachable for --strategy interactive or an intent-menu Custom
+      # run; both are an explicit request to be asked per file (#880).
       if confirm "Overwrite existing: ${dest#${base}/}?"; then
         _upgrade_write "$src" "$dest" "$base"
         success "Updated ${dest#${base}/}"
@@ -3516,6 +3613,9 @@ copy_file() {
           echo "  it's been customized can't be determined. A backup will be"
           echo "  saved to .rig-backup/ before overwriting."
           blank
+          # Issue #880: the explicit-flag default is "no" (keep the user's
+          # file), so no user-owned file is ever lost without an interactive
+          # "yes"; _upgrade_write backs up before writing when it is given.
           if ! confirm "Overwrite ${rel} with the new template?" "n"; then
             info "Skipped (kept your version, recorded its current hash): ${rel}"
             write_manifest_entry "$_dest_hash" "$rel" "$MANIFEST_FILE" "$dest"
@@ -3527,6 +3627,7 @@ copy_file() {
           echo "  Your version differs from what The Rig originally installed."
           echo "  A backup will be saved to .rig-backup/ before overwriting."
           blank
+          # Same #880 default as above: keep the user's modified file.
           if ! confirm "Overwrite ${rel} with the new template?" "n"; then
             info "Skipped (kept your version): ${rel}"
             return
@@ -3853,6 +3954,8 @@ _copy_upgrade_existing() {
       record_upgrade_result up-to-date "$rel"
     else
       warn "sha256 unavailable — cannot detect customizations in: ${rel}"
+      # Issue #880: explicit flags take the documented default ("y", update),
+      # exactly as piped/CI stdin already did; _upgrade_write keeps a backup.
       if confirm "Overwrite ${rel} with new version?" "y"; then
         _upgrade_write "$src" "$dest" "$base"
         success "Updated: ${rel}"
@@ -4023,8 +4126,10 @@ PYEOF
       record_upgrade_result skipped-customized "$rel" "$_converged_output"
       return
     fi
-    # Non-interactive (CI / piped stdin): skip without prompting.
-    if [[ ! -t 0 ]]; then
+    # Non-interactive (CI / piped stdin, or an explicit-flag run on a tty —
+    # issue #880): skip without prompting. The default is the safe one: keep
+    # the user's file and report it for manual review.
+    if [[ ! -t 0 ]] || ! installer_interactive; then
       info "Non-interactive mode — skipping customized file: ${rel}"
       info "Run the installer interactively to review and update this file."
       record_upgrade_result skipped-customized "$rel"
@@ -5295,13 +5400,13 @@ if [[ "$DO_PROJECT" == true ]]; then
     # regardless. Adding `-t 0` silently skipped that read and defaulted to
     # $(pwd) instead, desynchronizing every subsequent piped answer (the
     # tracking-menu choice consumed the target path meant for this prompt).
-    # `-z "$AGENT_MODE"` alone is both necessary and sufficient: it closes
-    # the actual hang (agent-plan/agent-upgrade always skip this prompt,
-    # regardless of stdin), and a plain `read` on non-agent, non-tty stdin
-    # (closed, /dev/null, or a heredoc) never blocks -- it returns
-    # immediately, empty on EOF or populated from the pipe, exactly
-    # matching this call site's original safe behavior.
-    if [[ -z "$AGENT_MODE" ]]; then
+    # `-z "$AGENT_MODE"` closes the agent-mode hang; the `-t 0` /
+    # installer_interactive half added for issue #880 closes the explicit-flag
+    # hang on a real terminal, while a plain `read` on non-agent, non-tty
+    # stdin (closed, /dev/null, or a heredoc) still never blocks -- it returns
+    # immediately, empty on EOF or populated from the pipe, exactly matching
+    # this call site's original safe behavior.
+    if [[ -z "$AGENT_MODE" ]] && { [[ ! -t 0 ]] || installer_interactive; }; then
       ask "Target project directory?"
       read -r -p "    Path [${DEFAULT_TARGET}]: " TARGET_INPUT || true
       TARGET="${TARGET_INPUT:-$DEFAULT_TARGET}"
@@ -5336,6 +5441,9 @@ if [[ "$DO_PROJECT" == true ]]; then
     if [[ -n "$_FLAG_TARGET" ]]; then
       warn "Continuing non-interactively (--target provided)."
     elif ! confirm "Continue anyway?"; then
+      # Issue #880: with explicit flags but no --target this defaults to "no"
+      # (the safe answer, same as piped stdin), so say why the run stopped.
+      info "Stopped: the target is not a git repository."
       exit 0
     fi
   fi
@@ -5347,8 +5455,10 @@ if [[ "$DO_PROJECT" == true ]]; then
     # Independent-review finding on issue #476: same class as the
     # base-branch prompt fix above -- this `-t 0` check had no AGENT_MODE
     # guard, so it blocked under a real TTY whenever --project-name was
-    # omitted, regardless of --strategy.
-    if [[ -t 0 && -z "$AGENT_MODE" ]]; then
+    # omitted, regardless of --strategy. Since issue #880 the same rule also
+    # suppresses it for flag-driven tty runs; the name falls back to the
+    # target directory's basename.
+    if installer_interactive; then
       ask "Project name (used in CLAUDE.md)?"
       read -r -p "    Name [${DEFAULT_PROJECT_NAME}]: " PROJECT_NAME_INPUT || true
       PROJECT_NAME="${PROJECT_NAME_INPUT:-$DEFAULT_PROJECT_NAME}"
@@ -5406,8 +5516,10 @@ if [[ "$DO_PROJECT" == true ]]; then
     # already reliably assigned by this point in execution (the --strategy
     # case statement runs during flag parsing, well before this point), so
     # this fix is a straightforward extra guard rather than needing its own
-    # early lookahead.
-    if [[ -t 0 && -z "$AGENT_MODE" ]]; then
+    # early lookahead. Issue #880 extends the same guard to every flag-driven
+    # tty run: with an explicit strategy/target/layer, the detected default is
+    # taken instead of blocking for an answer the caller never asked to give.
+    if installer_interactive; then
       ask "What is the base branch for this repo?"
       read -r -p "    Branch [${_DEFAULT_BASE}]: " _BASE_INPUT || true
       BASE_BRANCH="${_BASE_INPUT:-$_DEFAULT_BASE}"
@@ -5500,13 +5612,17 @@ if [[ "$DO_PROJECT" == true ]]; then
       RIG_TRACKING="external"
     fi
     info "Detected .rigpath — using ${RIG_TRACKING} mode: $EXTERNAL_RIG_DIR"
-  elif [[ -n "$AGENT_MODE" ]]; then
+  elif [[ -n "$AGENT_MODE" ]] || { [[ -t 0 ]] && ! installer_interactive; }; then
     # Independent-review finding on issue #476: this whole interactive
     # tracking-mode menu had no `-t 0` guard at all -- it read
     # unconditionally whenever none of --tracking/--rig-dir/.rigpath were
     # present, reachable by an agent-plan/agent-upgrade invocation with a
     # real TTY attached. Fall back to the menu's own documented default
     # (stealth) instead of prompting, matching option 4 below exactly.
+    # Issue #880: a flag-driven tty run takes the same documented default
+    # instead of blocking. Non-tty stdin still reaches the menu below so
+    # piped answers (and EOF, which defaults to the same option 4) keep
+    # working exactly as before.
     RIG_TRACKING="stealth"
     EXTERNAL_RIG_DIR="${HOME}/.rig/projects/${PROJECT_NAME}"
   else
@@ -6523,6 +6639,11 @@ PYEOF
         warn "Remove it manually after validating the upgrade:"
         warn "  rm -rf \"$TARGET/.rig\""
       elif confirm "Remove the stale in-repo .rig/ now?" "y"; then
+        # Issue #880: with explicit flags this confirm takes its documented
+        # default ("y"), exactly as piped/CI stdin already did. The removal is
+        # intentional under a migration to external/stealth tracking and is
+        # asserted by tests/test_install_d.bats; upgrade rollback never
+        # reaches here (see the branch above).
         rm -rf "$TARGET/.rig"
         success "Removed stale in-repo .rig/"
       else
@@ -6916,6 +7037,9 @@ if [[ "$DO_PROJECT" == true && -n "${TARGET_ABS:-}" && -z "$AGENT_MODE" ]]; then
       echo "  Your project files (CLAUDE.md, .rig/, .claude/, .husky/, PROJECT_BRIEF.md, etc.)"
       echo "  are NOT affected."
       blank
+      # Issue #880: the explicit-flag default is "yes" (remove), matching
+      # piped stdin. The guards above already skip this for a git-tracked
+      # installer checkout and for agent mode.
       if confirm "Remove these Rig source files from your project directory?" "y"; then
         for rig_file in templates docs CHANGELOG.md install.sh LICENSE README.md; do
           if [[ -e "$TARGET_ABS/$rig_file" ]]; then

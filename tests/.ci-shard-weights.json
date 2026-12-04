@@ -145,5 +145,6 @@
   "tests/test_hook_payload_locale.bats": 12.9,
   "tests/test_interactive_timeout.bats": 5.0,
   "tests/test_review_loop.bats": 39.0,
-  "tests/test_wrap_workflow.bats": 5.0
+  "tests/test_wrap_workflow.bats": 5.0,
+  "tests/test_tty_prompts.bats": 45.0
 }

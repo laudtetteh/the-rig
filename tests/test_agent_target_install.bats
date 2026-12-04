@@ -232,11 +232,14 @@ JSON
   fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
   printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
   chmod +x "$fake_bin/opencode"
-  # The installer only shows the agent menu when stdin is a terminal, so the
-  # driver allocates a pty and writes real keystrokes. Every read on that pty
-  # is bounded (select + deadline), and the whole driver runs under the
-  # portable alarm guard: a regression fails fast instead of parking the test
-  # for hours (issue #820).
+  # The installer only shows the agent menu for an interactive run (issue #880:
+  # any of --strategy/--target/--project-only/--global-only suppresses it), so
+  # the driver starts with no flags, answers the notification prompt, picks
+  # "New project", accepts the defaults for target/name/base branch, selects
+  # repo tracking, and then drives the agent menu. Every read on the pty is
+  # bounded (select + deadline), and the whole driver runs under the portable
+  # alarm guard: a regression fails fast instead of parking the test for hours
+  # (issue #820).
   run rig_timeout 90 python3 - "$INSTALLER" "$TEST_HOME" "$TEST_PROJECT" "$fake_bin" <<'PY'
 import os, pty, select, subprocess, sys, time
 installer, home, project, fake_bin = sys.argv[1:]
@@ -261,17 +264,22 @@ def drain(fd, budget):
         data.extend(chunk)
     return bytes(data)
 
+# notification=n, intent=2 (New project) with no --strategy/--target, then the
+# agent menu choice and the target-matrix confirmation. (The target/name/base
+# prompts live in the project layer, after the menu, and are not reached before
+# the forced preflight stop.)
+prefix = b"n\n2\n"
 for choice, missing, expected in ((b"5", "claude", "project=claude,opencode"),
                                  (b"6", "codex", "project=codex,opencode")):
     master, slave = pty.openpty()
     env = dict(os.environ, HOME=home, _RIG_DRIFT_DIR=project,
                PATH=f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
                _RIG_TEST_MISSING_COMMANDS=missing)
-    process = subprocess.Popen(["bash", installer, "--project-only", "--target", project,
-                                "--strategy", "merge", "--tracking", "repo"],
-                               stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+    process = subprocess.Popen(["bash", installer],
+                               stdin=slave, stdout=slave, stderr=slave, env=env,
+                               cwd=project, close_fds=True)
     os.close(slave)
-    os.write(master, b"n\n" + choice + b"\ny\n")
+    os.write(master, prefix + choice + b"\ny\n")
     output = bytearray()
     deadline = time.monotonic() + 30
     while process.poll() is None and time.monotonic() < deadline:
@@ -296,10 +304,11 @@ PY
 
 @test "interactive project menu falls through to the documented default on EOF" {
   # Issue #840 made an EOF on the agent menu take its documented default
-  # (Claude) instead of exiting or looping. The driver allocates a pty so the
-  # menu is visible, queues ^D (a canonical-mode EOF) for every prompt, and
-  # makes a required prerequisite missing so the run stops after the menu
-  # instead of writing a whole fixture tree.
+  # (Claude) instead of exiting or looping. Issue #880 made the menu reachable
+  # only for an interactive (no explicit selector) run, so the driver starts
+  # with no flags, queues ^D for every prompt, and makes a required
+  # prerequisite missing so the run stops after the menu instead of writing a
+  # whole fixture tree.
   fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
   printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$fake_bin/opencode"
   chmod +x "$fake_bin/opencode"
@@ -310,11 +319,11 @@ master, slave = pty.openpty()
 env = dict(os.environ, HOME=home, _RIG_DRIFT_DIR=project,
            PATH=f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
            _RIG_TEST_MISSING_COMMANDS="claude")
-process = subprocess.Popen(["bash", installer, "--project-only", "--target", project,
-                            "--strategy", "merge", "--tracking", "repo"],
-                           stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+process = subprocess.Popen(["bash", installer],
+                           stdin=slave, stdout=slave, stderr=slave, env=env,
+                           cwd=project, close_fds=True)
 os.close(slave)
-os.write(master, b"\x04" * 20)
+os.write(master, b"\x04" * 40)
 output = bytearray()
 deadline = time.monotonic() + 30
 while process.poll() is None and time.monotonic() < deadline:

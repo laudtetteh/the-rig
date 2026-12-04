@@ -114,7 +114,34 @@ aborts before the first destination write when a required prerequisite is missin
 
 ---
 
-## Scenario commands
+## Prompts and explicit flags (issue #880)
+
+A terminal is not, by itself, a reason to ask. The installer treats a run as
+**interactive** only when stdin is a tty, no agent strategy is selected, and none of
+`--strategy`, `--target`, `--project-only`, or `--global-only` was passed (or the
+operator answered the intent menu, or asked for `--strategy interactive`).
+
+With explicit flags, confirmation prompts take their documented default and say what
+was chosen instead of blocking:
+
+| Site | Asks | Reachable with an explicit flag? | What happens now |
+|---|---|---|---|
+| Notification opt-in | Enable notifications? | `--strategy`/`--target`/layer flags | Default off; prints `notifications: off (non-interactive, rerun with --notifications)` |
+| Installer drift check | Update / continue / exit | Same flags, before parsing | Warns and continues with the current version |
+| Intent menu | What are you doing? | Only when `--strategy` is omitted | Still interactive; it selects the strategy |
+| Agent target menu | Global/project agents | Same flags | Suppressed; defaults stay `claude` (or the explicit selector) |
+| Project target / name / base branch | Path, name, branch | Same flags | Documented defaults: cwd, directory basename, configured/detected/main |
+| Tracking menu | repo/local/external/stealth | Same flags | Menu default (stealth) with its default external path |
+| Breaking-changes gate | Continue upgrade? | Same flags | Default continue, and says so |
+| Overwrite / customized-file gates | Overwrite this file? | Same flags | Documented default (never overwrite a user-owned file by default) |
+| Stale in-repo `.rig/` cleanup | Remove it? | Same flags | Documented default (`y`, same as piped stdin) |
+| Husky init | Run `npx husky install`? | Same flags | Default no; no external command runs |
+| Per-file interactive strategy | overwrite/skip/diff | `--strategy interactive` only | Still interactive: that strategy is a request to be asked |
+
+`--notifications` still forces notifications on, and
+`--strategy agent-plan|agent-upgrade` still behaves exactly as before (never prompts).
+
+---
 
 ### OpenCode-only project (pinned V2.4.2)
 

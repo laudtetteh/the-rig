@@ -18,6 +18,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The provider adaptation runbook and troubleshooting guide document Claude Code's provider-native context surfaces with their version gates: `/context all` (no published minimum; verified in 2.1.333, do not advertise below it), `/doctor prompt-audit` (2.1.283+, bundled `/claude-api` skill required), and the `InstructionsLoaded` hook event (no published minimum; treat as unverified, and it does not fire for a directly read `AGENTS.md`). The Rig installs no hook for any of them and does not replace a doctor check with a provider built-in: the built-ins audit prompt quality, while doctor checks install state, manifests, provider config, parity, and truncation (#883).
 
+### Fixed
+
+- `install.sh` no longer blocks on confirmation prompts when the caller already decided the run with flags. A tty alone used to be enough to ask "Enable audible/visual agent notifications?" (and to show the agent-target menu), so `bash install.sh --project-only --target X --strategy merge` run from a terminal parked until answered even though every relevant choice was already on the command line; CI never saw it because GitHub Actions gives steps a non-tty stdin. The installer now has one interactive-intent rule: stdin is a tty and no agent strategy is selected and none of `--strategy`/`--target`/`--project-only`/`--global-only` was passed (or the operator answered the "What are you doing?" menu, or asked for `--strategy interactive`). With explicit flags, confirmations take their documented default — the same one piped stdin already took — the notification gate states `notifications: off (non-interactive, rerun with --notifications)`, and the stale-installer drift check warns and continues instead of offering a menu. Genuine choice menus stay interactive for a no-flag run. `--notifications` and `--strategy agent-plan|agent-upgrade` are unchanged (#880).
+
 ## [1.33.0] — 2026-12-03
 
 ### Added
