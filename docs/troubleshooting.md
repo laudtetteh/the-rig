@@ -222,12 +222,12 @@ reference point rather than a rule). Fix: move on-demand sections into
 `$CLAUDE_CONFIG_DIR/rig-rules/*.md` using the #798 pattern, and keep the
 always-on core small. Doctor never fails an install for brain size.
 
-Claude Code can also show what it actually loaded: `/context all` lists the
-memory files, and `/doctor prompt-audit` (Claude Code 2.1.283+) audits
-`CLAUDE.md`, `AGENTS.md`, rules, skills, and commands. Both are version-gated,
-Claude-only surfaces. The Rig installs no hook for them, and they do not replace
-`bin/rig doctor` — doctor still checks install state, manifests, provider
-config, parity, and truncation.
+Claude Code can also show what it actually loaded: `/context all` (verified in
+Claude Code 2.1.333; no published minimum) lists the memory files, and
+`/doctor prompt-audit` (Claude Code 2.1.283+) audits `CLAUDE.md`, `AGENTS.md`,
+rules, skills, and commands. Both are version-gated, Claude-only surfaces. The
+Rig installs no hook for them, and they do not replace `bin/rig doctor` — doctor
+still checks install state, manifests, provider config, parity, and truncation.
 
 ---
 

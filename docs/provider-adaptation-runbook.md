@@ -557,7 +557,7 @@ version-gated, Claude-only, and none is a substitute for a Rig doctor check:
 
 | Surface | What it answers | Version gate | Rig adoption |
 |---|---|---|---|
-| `/context all` | Lists the memory files the session loaded | No published minimum; present in Claude Code 2.1.333 (measured 2026-12-03). Update Claude Code if the command is absent | Referenced only; never parsed as a dependency |
+| `/context all` | Lists the memory files the session loaded | No published minimum; verified in 2.1.333 (measured 2026-12-03), so do not advertise it below that version | Referenced only; never parsed as a dependency |
 | `/doctor prompt-audit` | Audits `CLAUDE.md`, `AGENTS.md`, rules, skills, and commands for prompt health | Claude Code 2.1.283+; runs through the bundled `/claude-api` skill and is unavailable when bundled skills are disabled | Referenced behind the version check; the Rig never invokes it |
 | `InstructionsLoaded` hook event | Reports `CLAUDE.md` and `.claude/rules/*.md` loads with `load_reason` and `file_path`; no decision control, and it does not fire for an `AGENTS.md` read directly | No published minimum; treat it as unverified | Documented as a future hook surface only |
 

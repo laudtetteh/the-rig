@@ -1220,6 +1220,24 @@ assert "no global or project brain file" in item["detail"], item
 '
 }
 
+@test "doctor: brain_volume refuses a symlinked brain instead of leaking ELOOP" {
+  mkdir -p "$HOME/.claude"
+  printf 'brain target\n' > "$BATS_TEST_TMPDIR/brain-target.md"
+  ln -s "$BATS_TEST_TMPDIR/brain-target.md" "$HOME/.claude/CLAUDE.md"
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+assert item["state"] == "fail", item
+assert "refused: ~/.claude/CLAUDE.md is not a regular file" in item["detail"], item
+assert "ELOOP" not in item["detail"], item
+assert "Too many levels" not in item["detail"], item
+assert item.get("fix") and "regular file" in item["fix"], item
+'
+}
+
 @test "doctor and doctor --health cannot disagree about a failing check" {
   write_snapshot_chars 10001
 
@@ -1252,6 +1270,31 @@ assert item["state"] == "advisory", item
   printf '%s' "$output" | grep -Fq 'ADVISORY  context_snapshot_size:'
   printf '%s' "$output" | grep -Fq '9000 characters'
   printf '%s' "$output" | grep -Fq 'Rig health: healthy, 1 advisory'
+}
+
+@test "rig-status health prose maps advisory-only output to healthy" {
+  local command_file="$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-status.md"
+  write_snapshot_chars 9000
+
+  run "$CASE_DIR/bin/rig" doctor --health
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -Fq 'Rig health: healthy, 1 advisory'
+
+  run python3 - "$command_file" "$output" <<'PY'
+import pathlib
+import sys
+
+doc = pathlib.Path(sys.argv[1]).read_text()
+renderer = sys.argv[2]
+verdict = next(line for line in renderer.splitlines() if line.startswith("Rig health:"))
+# The renderer calls this healthy; the command must map that state to ✓, not ✗.
+assert "healthy" in verdict and "0 failing" not in verdict, verdict
+assert "including `healthy, 1 advisory`" in doc, "missing the advisory-only healthy branch"
+assert "Never print ✗ when the failing count is 0." in doc, "missing the zero-failure guard"
+# The reviewed defect: an `otherwise` branch turned advisories into a failure.
+assert "otherwise → `**Overall: ✗" not in doc, "advisory-only output can still map to ✗"
+assert "**Overall: ✓ healthy" in doc
+PY
 }
 
 @test "doctor rejects --json and --health together" {

@@ -173,10 +173,17 @@ Then print the renderer's output verbatim under `**Doctor checks:**`. Keep every
 not add checks, reorder them, recompute counts, or write your own repair steps:
 if a line seems missing, rerun the renderer instead of reconstructing it.
 
-Finish with one summary line taken from the renderer's own numbers:
+Finish with one summary line taken from the renderer's own numbers. Branch on
+the failing count, never on whether an advisory line exists: an advisory-only
+run is healthy.
 
-- `Rig health: healthy` and `No failing or advisory checks.` → `**Overall: ✓ healthy — no failing or advisory checks**`
-- otherwise → `**Overall: ✗ [N] failing, [M] advisory** — see the FAIL and ADVISORY lines above`
+- `Rig health: healthy` (including `healthy, 1 advisory`) →
+  `**Overall: ✓ healthy — no failing checks; [M] advisory**`, or
+  `**Overall: ✓ healthy — no failing or advisory checks**` when M is 0.
+- `Rig health: [N] failing...` with N greater than 0 →
+  `**Overall: ✗ [N] failing, [M] advisory** — see the FAIL and ADVISORY lines above`.
+
+Never print ✗ when the failing count is 0.
 
 Do not list the issues again; the user has already read them.
 
@@ -188,12 +195,18 @@ Add the identity line once, before the checks:
 
 ### 3. Optional provider hint (Claude Code only)
 
-If `claude --version` reports 2.1.283 or newer, append one line after the checks:
+`/doctor prompt-audit` requires Claude Code 2.1.283+. `/context all` has no
+published minimum; it is verified in Claude Code 2.1.333, so do not advertise it
+below that version.
 
-> For a prompt-quality view from the provider itself, Claude Code 2.1.283+ has `/doctor prompt-audit`; `/context all` lists the memory files it loaded. These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
+- If `claude --version` reports 2.1.283 or newer, append:
+  > For a prompt-quality view from the provider itself, Claude Code 2.1.283+ has `/doctor prompt-audit`.
+- If it reports 2.1.333 or newer, append to the same line:
+  > `/context all` lists the memory files it loaded (verified in 2.1.333).
+- End the line with:
+  > These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
 
-Only print that line when the installed version supports it. Do not invoke the
-provider command or install a hook for it from this command.
+Do not invoke either provider command or install a hook for it from this command.
 
 ---
 

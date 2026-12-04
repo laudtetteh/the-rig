@@ -4110,24 +4110,39 @@ def brain_display(path):
 def brain_count(value, singular):
     return f"{value} {singular}" if value == 1 else f"{value} {singular}s"
 
-brain_paths = [("global", global_core)] if global_core.is_file() else []
+def brain_regular_file(path):
+    """lstat-based type check; global brains live outside the content anchor."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+brain_paths = [("global", global_core)] if (global_core.exists() or global_core.is_symlink()) else []
 project_brain = root / "CLAUDE.md"
-if project_brain.is_file():
+if project_brain.exists() or project_brain.is_symlink():
     brain_paths.append(("project", project_brain))
 if not brain_paths:
     check("brain_volume", True, "skipped: no global or project brain file found", state=SKIPPED)
 else:
     brain_measurements, brain_unreadable = [], []
     for brain_label, brain_path in brain_paths:
+        if not brain_regular_file(brain_path):
+            # Same convention as context_snapshot_size: a symlink or other
+            # non-regular input is refused by name, never surfaced as ELOOP.
+            brain_unreadable.append(
+                f"refused: {brain_display(brain_path)} is not a regular file")
+            continue
         brain_values, brain_error = brain_metrics(brain_path)
         if brain_error is not None:
-            brain_unreadable.append(f"{brain_label} {brain_display(brain_path)}: {brain_error}")
+            brain_unreadable.append(
+                f"could not read {brain_display(brain_path)}: {brain_error}")
         else:
             brain_measurements.append((brain_label, brain_path, brain_values))
     if brain_unreadable:
         check("brain_volume", False,
-              "could not read " + "; ".join(brain_unreadable),
-              fix="restore read access to the brain file (for example chmod u+r) or re-run the installer")
+              "; ".join(brain_unreadable),
+              fix="replace each listed path with a regular file (or restore it from the "
+                  "installer template), then rerun doctor")
     else:
         brain_detail = "; ".join(
             f"{brain_label} {brain_display(brain_path)} {brain_count(brain_values['raw_lines'], 'raw line')} / "
