@@ -83,3 +83,9 @@ tips/
 # .rig-tips-disabled is the global opt-out sentinel for the tips system.
 # touch this file to disable all feature discovery tips for this project.
 .rig-tips-disabled
+
+# Agent artifact cleanup (/rig-wrap): the registration ledger records absolute
+# scratch paths and the trash directory holds quarantined content. Both are
+# session runtime state — never committed.
+agent-artifacts.jsonl
+artifacts-trash/

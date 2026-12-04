@@ -1,0 +1,4 @@
+# Agent scratch space. /rig-wrap registers artifacts under tmp/ and quarantines
+# only registered, unchanged scratch into memory/artifacts-trash/. Scratch
+# content is session runtime state — never committed, and never staged by a wrap.
+/tmp/
