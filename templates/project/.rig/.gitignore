@@ -2,3 +2,8 @@
 # only registered, unchanged scratch into memory/artifacts-trash/. Scratch
 # content is session runtime state — never committed, and never staged by a wrap.
 /tmp/
+
+# Upgrade reports and their pre-upgrade metadata snapshots are local rollback
+# evidence, not project history. The report path is still printed; it is just
+# not stageable, so a repo-tracked upgrade never dirties the tree (#903).
+/upgrade-reports/

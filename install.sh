@@ -217,6 +217,7 @@ git_exclude_contains() {
 #              .opencode/plugins/rig-lifecycle.ts and .opencode/rig-lifecycle/
 #              (the version-pinned prompt/context + compaction observer),
 #              .codex/skills/rig-sprint/SKILL.md, .codex/hooks.json, .codex/hooks/, .rig/processes/,
+#              .rig/.gitignore (the repo-tracking ignore manifest for runtime state),
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only), and the
 #              global-layer rig-rules/*.md on-demand rule files (#798)
@@ -240,6 +241,7 @@ is_rig_owned() {
     .codex/hooks.json|\
     .codex/hooks/*|\
     .rig/processes/*|\
+    .rig/.gitignore|\
     .rig/rules/protected-paths.txt|\
     .husky/*|\
     .git/hooks/*|\
@@ -410,6 +412,87 @@ CODEX_GLOBAL_MANIFEST_FILE="$CODEX_GLOBAL_ROOT/.rig-global-manifest"
 # the root. Never written while an override is set (issue #706).
 LEGACY_GLOBAL_MANIFEST_FILE="$HOME/.claude/.rig-global-manifest"
 LEGACY_CODEX_GLOBAL_MANIFEST_FILE="$HOME/.agents/.rig-global-manifest"
+
+# Base the global layer's guard/backup transaction uses. $HOME for any root
+# under it (the default and most overrides), preserving ~/.rig-backup; only a
+# root outside HOME needs its parent. Recovery (#893) and the brain migration
+# (#835) must use this exact base, not $CLAUDE_DIR.
+global_guard_base() {
+  local claude_dir="$1"
+  case "$claude_dir" in
+    "$HOME"|"$HOME"/*) printf '%s\n' "$HOME" ;;
+    *) printf '%s\n' "$(dirname "$claude_dir")" ;;
+  esac
+}
+
+# ── INTERRUPTED TRANSACTION RECOVERY (#893) ──────────────────────────────────
+# Defined before the global selection/all-none gate so --recover can run with
+# no provider selector. The journal contains installer-generated relative
+# paths only; recovery rejects anything that could escape the selected base or
+# cross a symlink.
+upgrade_relpath_safe() {
+  local base="$1" rel="$2" component path
+  [[ -n "$rel" && "$rel" != /* ]] || return 1
+  case "$rel" in
+    .|..|./*|../*|*/./*|*/../*|*//*|*$'\t'*|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  path="$base"
+  while IFS= read -r component; do
+    [[ -n "$component" ]] || return 1
+    path="$path/$component"
+    [[ -L "$path" ]] && return 1
+  done < <(printf '%s\n' "$rel" | tr '/' '\n')
+  return 0
+}
+
+recover_upgrade_transaction() {
+  local base="$1"
+  local transaction="$base/.rig-backup/.in-progress"
+  local journal="$transaction/.journal"
+  UPGRADE_RECOVERY_PERFORMED=false
+  [[ -f "$journal" ]] || return 0
+  if [[ -L "$transaction" || ! -d "$transaction" ]]; then
+    error "Unsafe interrupted upgrade transaction path: $transaction"
+    return 2
+  fi
+  warn "Interrupted Rig upgrade detected; restoring its last transaction."
+  local operation rel destination backup recovery_failed=false
+  while IFS=$'\t' read -r operation rel; do
+    [[ -n "$operation" && -n "$rel" ]] || continue
+    if ! upgrade_relpath_safe "$base" "$rel" || ! upgrade_relpath_safe "$transaction" "$rel"; then
+      error "Unsafe path in interrupted upgrade journal; recovery stopped: $rel"
+      recovery_failed=true
+      continue
+    fi
+    destination="$base/$rel"
+    case "$operation" in
+      backup)
+        backup="$transaction/$rel"
+        if [[ -f "$backup" && ! -L "$backup" ]]; then
+          mkdir -p "$(dirname "$destination")"
+          cp "$backup" "$destination"
+        else
+          error "Missing or unsafe backup in interrupted upgrade journal: $rel"
+          recovery_failed=true
+        fi
+        ;;
+      created)
+        if [[ -f "$destination" || -L "$destination" ]]; then rm -f "$destination"; fi
+        ;;
+      *)
+        error "Unknown operation in interrupted upgrade journal: $operation"
+        recovery_failed=true
+        ;;
+    esac
+  done < <(tac "$journal" 2>/dev/null || tail -r "$journal")
+  if [[ "$recovery_failed" == true ]]; then
+    error "Interrupted upgrade recovery stopped; review $journal and repair it before retrying."
+    return 2
+  fi
+  rm -rf "$transaction"
+  UPGRADE_RECOVERY_PERFORMED=true
+  success "Interrupted upgrade restored; rerun Upgrade to converge safely."
+}
 
 manifest_artifact_source() {
   local rel="$1" manifest_file="${2:-${MANIFEST_FILE:-}}"
@@ -669,14 +752,23 @@ for e in d.get("future_revision") or []:
 # manifest metadata for those paths is left untouched pending explicit
 # operator review, per the "never silently overwrite or silently fix" policy
 # in TASK_444.
+#
+# managed=false (#906) audits a manifest for a provider this run no longer
+# selects: its findings go to UPGRADE_PRESERVED_STALE_FILES and never drive
+# --repair-stale or UPGRADE_REVIEW_REQUIRED. The caller reports that layer as
+# preserved instead of letting it look clean.
 report_stale_manifest_entries() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
-  local metadata_file="$1" artifact_root="$2" label="$3" rig_root="${4:-}"
+  local metadata_file="$1" artifact_root="$2" label="$3" rig_root="${4:-}" managed="${5:-true}"
   [[ -f "$metadata_file" ]] || return 0
   local stale_count=0 category stale_rel
   while IFS=$'\t' read -r category stale_rel; do
     [[ -n "$stale_rel" ]] || continue
     stale_count=$((stale_count + 1))
+    if [[ "$managed" != true ]]; then
+      UPGRADE_PRESERVED_STALE_FILES[${#UPGRADE_PRESERVED_STALE_FILES[@]}]="$label:$category:$stale_rel"
+      continue
+    fi
     UPGRADE_STALE_FILES[${#UPGRADE_STALE_FILES[@]}]="$label:$category:$stale_rel"
     if [[ "$category" == missing ]]; then
       if [[ "$REPAIR_STALE" == true ]]; then
@@ -741,9 +833,43 @@ for rel in sorted(data.get("entries", {})):
         print(f"wrong-type\t{rel}")
 PYEOF
   )
-  if [[ "$stale_count" -gt 0 ]]; then
+  if [[ "$managed" == true && "$stale_count" -gt 0 ]]; then
     UPGRADE_STALE_COUNT=$((UPGRADE_STALE_COUNT + stale_count))
   fi
+  return 0
+}
+
+# Audit every global manifest this run can see (#906): the selected Claude
+# and/or Codex manifest, plus any manifest belonging to an unselected provider
+# as a preserved layer. A Codex-only upgrade must not certify a Codex manifest
+# through the (possibly deleted) Claude one.
+audit_global_stale_manifests() {
+  [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true ]] || return 0
+  local before
+
+  if [[ -f "${GLOBAL_MANIFEST_FILE}.json" ]]; then
+    before="$UPGRADE_STALE_COUNT"
+    if has_agent "$GLOBAL_AGENT" claude; then
+      report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" global "" true
+      UPGRADE_STALE_CLAUDE_COUNT=$((UPGRADE_STALE_COUNT - before))
+      UPGRADE_AUDITED_GLOBAL_CLAUDE=true
+    else
+      report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" preserved-claude "" false
+    fi
+  fi
+
+  if [[ -f "${CODEX_GLOBAL_MANIFEST_FILE}.json" ]]; then
+    before="$UPGRADE_STALE_COUNT"
+    if has_agent "$GLOBAL_AGENT" codex; then
+      report_stale_manifest_entries "${CODEX_GLOBAL_MANIFEST_FILE}.json" "$CODEX_GLOBAL_BASE" codex-global "" true
+      UPGRADE_STALE_CODEX_COUNT=$((UPGRADE_STALE_COUNT - before))
+      UPGRADE_AUDITED_GLOBAL_CODEX=true
+    else
+      report_stale_manifest_entries "${CODEX_GLOBAL_MANIFEST_FILE}.json" "$CODEX_GLOBAL_BASE" preserved-codex "" false
+    fi
+  fi
+
+  UPGRADE_PRESERVED_STALE_COUNT=${#UPGRADE_PRESERVED_STALE_FILES[@]}
   return 0
 }
 
@@ -1113,7 +1239,9 @@ _FLAG_BASE_BRANCH=""  # set via --base-branch <n>   (skips interactive prompt)
 _FLAG_TRACKING=""     # set via --tracking <mode>   (skips tracking prompt; orthogonal to --target)
 _FLAG_PROJECTS_ROOT="" # explicit user-level project discovery root
 RECOVER_ONLY=false
-RECOVERY_ONLY_COMPLETE=false
+# Set by recover_upgrade_transaction() only after the transaction directory
+# has actually been removed, so --recover never prints a false success.
+UPGRADE_RECOVERY_PERFORMED=false
 REPAIR_STALE=false
 SKIP_GIT_HOOKS=false       # set via --skip-git-hooks    (stealth: skip .git/hooks/ writes)
 INSTALL_FEATURE_DOCS=false # set via --feature-docs      (gates doc-feature/feature-context/etc.)
@@ -1424,6 +1552,17 @@ has_agent() {
   [[ ",$set," == *",$agent,"* ]]
 }
 
+# A disabled layer has no provider to report (#910). Keep the layer's stored
+# agent value untouched for enablement decisions; this is display only.
+layer_target_label() {
+  local enabled="$1" agent="$2"
+  if [[ "$enabled" == true ]]; then
+    printf '%s' "$agent"
+  else
+    printf 'disabled'
+  fi
+}
+
 project_has_existing_rig_install() {
   local target="$1" state_file="${2:-}"
   [[ -f "$target/.rigpath" || -f "$target/.rig/VERSION" ]] && return 0
@@ -1587,6 +1726,16 @@ UPGRADE_STALE_COUNT=0
 # every missing-entry finding it could.
 UPGRADE_STALE_UNREPAIRED_COUNT=0
 UPGRADE_STALE_FILES=()
+# Per-provider global audit (issue #906). The selected provider's count rolls
+# into UPGRADE_STALE_COUNT exactly as before; a manifest belonging to an
+# unselected provider is reported separately as a preserved layer and never
+# drives REPAIR_STALE or UPGRADE_REVIEW_REQUIRED.
+UPGRADE_STALE_CLAUDE_COUNT=0
+UPGRADE_STALE_CODEX_COUNT=0
+UPGRADE_AUDITED_GLOBAL_CLAUDE=false
+UPGRADE_AUDITED_GLOBAL_CODEX=false
+UPGRADE_PRESERVED_STALE_FILES=()
+UPGRADE_PRESERVED_STALE_COUNT=0
 # Manifest entries whose base_revision claims an installer VERSION newer
 # than the one currently running (issue #463) — see
 # report_future_manifest_revisions()/validate_manifest_provenance() below.
@@ -2274,7 +2423,7 @@ if installer_interactive; then
   [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]] && GLOBAL_AGENT="$(choose_agent_target global)"
   [[ "$DO_PROJECT" == true && -z "$_FLAG_PROJECT_AGENT" ]] && PROJECT_AGENT="$(choose_agent_target project)"
   _INTERACTIVE_AGENT_CHOICE=true
-  echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
+  echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
   confirm "Continue with this target matrix?" "y" || exit 0
 fi
 
@@ -2292,7 +2441,7 @@ if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true && -f "$GLOBAL_TA
   elif [[ -z "$_FLAG_GLOBAL_AGENT" && "$_INTERACTIVE_AGENT_CHOICE" != true ]]; then GLOBAL_AGENT="$_saved_global"
   fi
 fi
-[[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=${GLOBAL_AGENT} project=${PROJECT_AGENT}"
+[[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
 
 # ── GLOBAL AGENT SWITCH (#833) ────────────────────────────────────────────────
 # The global selection is single-valued. Switching preserves the previous
@@ -2324,6 +2473,41 @@ warn_orphaned_global_layers() {
   done
 }
 warn_orphaned_global_layers
+
+# ── GLOBAL RECOVERY (#893) ────────────────────────────────────────────────────
+# Recovery must not depend on a provider selector: --recover can arrive with
+# GLOBAL_AGENT=none (a saved deselection) and the all-none fast path below
+# would exit before the global layer ever ran. Resolve the same guard base the
+# installer writes global transactions under ($HOME by default) and recover
+# before selection or preflight can gate it.
+#
+# Two bases are legitimate for global transactions: the guard base ($HOME) for
+# state/migration writes, and the Claude config root for the ordinary global
+# copy path (which passes $CLAUDE_DIR to _upgrade_write). Recover both, with
+# the guard base first, so neither historical layout is left interrupted.
+if [[ "$DO_GLOBAL" == true && "$COLLISION_STRATEGY" == upgrade && "$AGENT_DRY_RUN" != true ]] &&
+   { [[ "$RECOVER_ONLY" == true ]] || [[ "$GLOBAL_AGENT" != none ]]; }; then
+  _global_recovery_base="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
+  _global_recovered=false
+  recover_upgrade_transaction "$_global_recovery_base" || exit 2
+  [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && _global_recovered=true
+  if [[ "$CLAUDE_CONFIG_ROOT" != "$_global_recovery_base" ]]; then
+    recover_upgrade_transaction "$CLAUDE_CONFIG_ROOT" || exit 2
+    [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && _global_recovered=true
+  fi
+  UPGRADE_RECOVERY_PERFORMED="$_global_recovered"
+  if [[ "$RECOVER_ONLY" == true ]]; then
+    DO_GLOBAL=false
+    if [[ "$DO_PROJECT" != true ]]; then
+      if [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]]; then
+        echo "Recovery complete."
+      else
+        info "No interrupted global upgrade transaction found."
+      fi
+      exit 0
+    fi
+  fi
+fi
 
 {
   _preflight_target="${_FLAG_TARGET:-$(pwd)}"
@@ -2380,7 +2564,13 @@ warn_orphaned_global_layers
     fi
   fi
   maybe_enable_codex_runtime_project_target "$_preflight_target" "$_preflight_project_state"
-  _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$GLOBAL_AGENT" --project-agent "$PROJECT_AGENT" --global-destination "$CLAUDE_CONFIG_ROOT" --project-destination "$_preflight_target")
+  # A disabled layer must report no provider in preflight JSON (#910). Pass
+  # "none" for that layer; the renderer already emits [] for enabled=false.
+  _render_global_agent="$GLOBAL_AGENT"
+  [[ "$DO_GLOBAL" == true ]] || _render_global_agent=none
+  _render_project_agent="$PROJECT_AGENT"
+  [[ "$DO_PROJECT" == true ]] || _render_project_agent=none
+  _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$_render_global_agent" --project-agent "$_render_project_agent" --global-destination "$CLAUDE_CONFIG_ROOT" --project-destination "$_preflight_target")
   [[ "$DO_GLOBAL" == true ]] && _render_args+=(--global-enabled)
   [[ "$DO_PROJECT" == true ]] && _render_args+=(--project-enabled)
   [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none && -f "$_preflight_target/package.json" ]] && _render_args+=(--project-husky)
@@ -2399,7 +2589,7 @@ warn_orphaned_global_layers
   # which is not the final single document either) for both.
   if [[ "$JSON_OUTPUT" == true ]]; then printf '%s\n' "$_preflight_json"
   elif [[ -z "$AGENT_MODE" ]]; then
-    echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
+    echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("Missing prerequisites: " + (", ".join(x["id"] for x in d["dependencies"] if x["status"] != "ok" and x["classification"] != "optional") or "none")); print("Degraded features: " + (", ".join(d["degraded_features"]) or "none")); print("Next steps: " + (", ".join(d["next_steps"]) or "none"))' <<< "$_preflight_json"
   fi
   [[ "$PREFLIGHT_ONLY" == true ]] && exit "$_preflight_status"
@@ -2616,6 +2806,24 @@ upgrade_report_dir() {
   else
     printf '%s\n' "${TARGET:-}/.rig/upgrade-reports"
   fi
+}
+
+# Issue #903: a customized .rig/.gitignore used to be skipped as user-owned,
+# leaving $RIG_DIR/upgrade-reports/ stageable. Preserve every user line and
+# idempotently add the one managed line; do not rebaseline the manifest, so the
+# file stays customized and is never overwritten on a later run.
+ensure_upgrade_reports_ignored() {
+  local ignore_file="$1" rel="$2"
+  [[ "$RIG_TRACKING" == repo ]] || return 0
+  [[ "$AGENT_DRY_RUN" != true ]] || return 0
+  [[ -f "$ignore_file" && ! -L "$ignore_file" ]] || return 0
+  grep -qxF '/upgrade-reports/' "$ignore_file" && return 0
+  if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
+    printf '\n' >> "$ignore_file"
+  fi
+  printf '%s\n' '/upgrade-reports/' >> "$ignore_file"
+  success "Added /upgrade-reports/ to ${rel}"
+  return 0
 }
 
 # Write the durable report for a completed upgrade-family mutation.
@@ -2902,70 +3110,6 @@ journal_append() {
   if [[ -f "$UPGRADE_JOURNAL" ]]; then cat "$UPGRADE_JOURNAL" > "$tmp"; fi
   printf '%s\t%s\n' "$operation" "$rel" >> "$tmp"
   mv "$tmp" "$UPGRADE_JOURNAL"
-}
-
-upgrade_relpath_safe() {
-  # Journal entries are installer-generated relative paths. Reject anything
-  # that could escape the selected base or cross a symlink during recovery.
-  local base="$1" rel="$2" component path
-  [[ -n "$rel" && "$rel" != /* ]] || return 1
-  case "$rel" in
-    .|..|./*|../*|*/./*|*/../*|*//*|*$'\t'*|*$'\n'*|*$'\r'*) return 1 ;;
-  esac
-  path="$base"
-  while IFS= read -r component; do
-    [[ -n "$component" ]] || return 1
-    path="$path/$component"
-    [[ -L "$path" ]] && return 1
-  done < <(printf '%s\n' "$rel" | tr '/' '\n')
-  return 0
-}
-
-recover_upgrade_transaction() {
-  local base="$1"
-  local transaction="$base/.rig-backup/.in-progress"
-  local journal="$transaction/.journal"
-  [[ -f "$journal" ]] || return 0
-  if [[ -L "$transaction" || ! -d "$transaction" ]]; then
-    error "Unsafe interrupted upgrade transaction path: $transaction"
-    return 2
-  fi
-  warn "Interrupted Rig upgrade detected; restoring its last transaction."
-  local operation rel destination backup recovery_failed=false
-  while IFS=$'\t' read -r operation rel; do
-    [[ -n "$operation" && -n "$rel" ]] || continue
-    if ! upgrade_relpath_safe "$base" "$rel" || ! upgrade_relpath_safe "$transaction" "$rel"; then
-      error "Unsafe path in interrupted upgrade journal; recovery stopped: $rel"
-      recovery_failed=true
-      continue
-    fi
-    destination="$base/$rel"
-    case "$operation" in
-      backup)
-        backup="$transaction/$rel"
-        if [[ -f "$backup" && ! -L "$backup" ]]; then
-          mkdir -p "$(dirname "$destination")"
-          cp "$backup" "$destination"
-        else
-          error "Missing or unsafe backup in interrupted upgrade journal: $rel"
-          recovery_failed=true
-        fi
-        ;;
-      created)
-        if [[ -f "$destination" || -L "$destination" ]]; then rm -f "$destination"; fi
-        ;;
-      *)
-        error "Unknown operation in interrupted upgrade journal: $operation"
-        recovery_failed=true
-        ;;
-    esac
-  done < <(tac "$journal" 2>/dev/null || tail -r "$journal")
-  if [[ "$recovery_failed" == true ]]; then
-    error "Interrupted upgrade recovery stopped; review $journal and repair it before retrying."
-    return 2
-  fi
-  rm -rf "$transaction"
-  success "Interrupted upgrade restored; rerun Upgrade to converge safely."
 }
 
 init_backup_dir() {
@@ -4240,6 +4384,81 @@ _copy_global_file_upgrade() {
     "$manifest_file" none "$rig_owned_default"
 }
 
+# ── GLOBAL BRAIN SPLIT MIGRATION (#835) ──────────────────────────────────────
+# The #819 split shipped a smaller always-on core plus on-demand rig-rules/
+# files. Fresh installs got it; upgraded installs did not, because the global
+# CLAUDE.md is structurally user-owned and the upgrade preserves it.
+#
+# This is a deterministic, content-based migration — never a silent overwrite
+# of a customized brain:
+#   * installed file hashes to a known shipped pre-split template
+#     -> replace it with the current core (normal backup/journal path);
+#   * anything else -> keep it and write the current core beside it as
+#     CLAUDE.md.rig-new, then print the exact diff/merge command.
+# The hashes below are the complete set of distinct upstream global-brain
+# templates shipped between v1.16.0 and v1.32.1, the last pre-split release.
+GLOBAL_BRAIN_PRE_SPLIT_HASHES=(
+  f427b05b86f837b91fe8d963b89c4a10c247acad221c7084c10c7c6ef2aa618b
+  64548c2c0d30ee7b6ecb870da5494e01d3780a08e0a05d9c07cf16f4d75b2cba
+  c3e47f7723575299a6204ce5deb5174b3441138a08b0cc398bd73aaf8b6e2f02
+  2d578878dca84094348afa7a911e3934a4ae477d26b201925d6bd7562c52d463
+)
+
+global_brain_matches_known_pre_split() {
+  local file="$1" hash known
+  hash="$(sha256_file "$file")"
+  [[ -n "$hash" ]] || return 1
+  for known in "${GLOBAL_BRAIN_PRE_SPLIT_HASHES[@]}"; do
+    [[ "$hash" == "$known" ]] && return 0
+  done
+  return 1
+}
+
+migrate_pre_split_global_brain() {
+  local src="$1" dest="$2" rel="$3" manifest_file="$4"
+  [[ "$COLLISION_STRATEGY" == upgrade ]] || return 1
+  [[ "$rel" == "CLAUDE.md" && "$manifest_file" == "$GLOBAL_MANIFEST_FILE" ]] || return 1
+  [[ -f "$dest" && ! -L "$dest" ]] || return 1
+
+  local new_hash dest_hash sidecar
+  new_hash="$(sha256_file "$src")"
+  dest_hash="$(sha256_file "$dest")"
+  [[ -n "$new_hash" && -n "$dest_hash" ]] || return 1
+  [[ "$dest_hash" != "$new_hash" ]] || return 1
+  # Preserve the normal no-follow/symlinked-parent refusal. If the destination
+  # is not a regular file under the guard base, let _copy_global_file_upgrade
+  # classify the conflict instead of writing through a link.
+  [[ "$(upgrade_destination_state "$CLAUDE_GUARD_BASE" "$dest")" == regular-file ]] || return 1
+
+  if global_brain_matches_known_pre_split "$dest"; then
+    if [[ "$AGENT_DRY_RUN" != true ]]; then
+      # Use the guard base ($HOME) so an interrupted migration is recoverable
+      # by --recover, which resolves the same base (#893).
+      if ! _upgrade_write "$src" "$dest" "$CLAUDE_GUARD_BASE"; then
+        return 0
+      fi
+      write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
+    fi
+    success "Migrated: ${rel} (adopted the on-demand rule split)"
+    record_upgrade_result updated "$rel"
+    return 0
+  fi
+
+  sidecar="${dest}.rig-new"
+  if [[ "$AGENT_DRY_RUN" != true ]] && ! cmp -s "$src" "$sidecar"; then
+    cp "$src" "$sidecar"
+  fi
+  warn "Global brain is customized or not a known shipped template; keeping it: ${rel}"
+  info "New split core written beside it: ${rel}.rig-new"
+  info "Review and merge with: diff -u \"$dest\" \"$sidecar\""
+  info "Then replace ${rel} with the merged result; your local edits stay in the same file."
+  # Let the normal user-owned/manifest-aware path decide whether this file is
+  # skipped, preserved, or updated. It never overwrites a file whose hash
+  # differs from its recorded baseline, and the sidecar is already available.
+  return 1
+}
+
+
 # ── RETIRED RIG ARTIFACTS (issues #714, #612) ───────────────────────────────
 # Upgrade removes an installed Rig artifact that the current release no
 # longer ships, but only when the manifest proves it unchanged; anything else
@@ -5060,28 +5279,12 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
 
   CLAUDE_DIR="$CLAUDE_CONFIG_ROOT"
   CLAUDE_ROOT_PARENT="$(dirname "$CLAUDE_CONFIG_ROOT")"
-  # Guard/backup base stays $HOME for any root under it (the default and most
-  # overrides), preserving the historical ~/.rig-backup location. Only a root
-  # outside HOME needs its parent as the base.
-  CLAUDE_GUARD_BASE="$HOME"
-  case "$CLAUDE_DIR" in
-    "$HOME"|"$HOME"/*) ;;
-    *) CLAUDE_GUARD_BASE="$CLAUDE_ROOT_PARENT" ;;
-  esac
+  # Guard/backup base matches the pre-gate recovery above and the postflight
+  # state write: $HOME for any root under it, the parent for an outside root.
+  CLAUDE_GUARD_BASE="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
   SKILLS_DIR="$CLAUDE_DIR/skills"
   COMMANDS_DIR="$CLAUDE_DIR/commands"
   DEST_CLAUDE="$CLAUDE_DIR/CLAUDE.md"
-
-  if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
-    # agent-plan: classification only, never recover an interrupted transaction.
-    [[ "$AGENT_DRY_RUN" == true ]] || recover_upgrade_transaction "$CLAUDE_DIR"
-    if [[ "$RECOVER_ONLY" == true ]]; then
-      # Recovery-only must continue into the project layer when both layers
-      # were selected.  A global-only invocation can finish here safely.
-      DO_GLOBAL=false
-      [[ "$DO_PROJECT" == true ]] || RECOVERY_ONLY_COMPLETE=true
-    fi
-  fi
 
   if [[ "$RECOVER_ONLY" != true ]]; then
   # Point manifest helpers at the global manifest for this section.
@@ -5175,7 +5378,12 @@ PYEOF
     # rig_owned_default=false: CLAUDE.md is user-owned (see is_rig_owned()'s
     # own classification comment), unlike the skills files below — a missing
     # manifest entry must default to skip-and-warn, not silent overwrite.
-    _copy_global_file_upgrade "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE" false
+    # The one deterministic exception is the #819 brain split: an exact old
+    # shipped template migrates to the new core, while a customized brain is
+    # preserved and gets CLAUDE.md.rig-new beside it (#835).
+    if ! migrate_pre_split_global_brain "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE"; then
+      _copy_global_file_upgrade "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md" "$GLOBAL_MANIFEST_FILE" false
+    fi
   else
     copy_file "$GLOBAL_TEMPLATES/CLAUDE.md" "$DEST_CLAUDE" "$CLAUDE_DIR" "CLAUDE.md"
   fi
@@ -5331,11 +5539,6 @@ PYEOF
   fi
 fi
 
-if [[ "$RECOVERY_ONLY_COMPLETE" == true ]]; then
-  echo "Recovery complete."
-  exit 0
-fi
-
 if [[ "$DO_GLOBAL" == true ]]; then
   # A plan describes the incoming install while the current install can still
   # lack required artifacts. Smoke the destination only after an actual apply.
@@ -5351,14 +5554,12 @@ if [[ "$DO_GLOBAL" == true ]]; then
   fi
 fi
 if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true ]]; then
-  # Global manifest entries are recorded relative to $CLAUDE_DIR ($HOME/.claude
-  # — see the copy_file call installing CLAUDE.md with base="$CLAUDE_DIR",
-  # rel="CLAUDE.md"), not $HOME directly. Passing $HOME here resolved every
-  # entry one directory too shallow, so every global artifact was reported as
-  # a false-positive "missing" stale entry. This went unnoticed before lane
-  # 444-E started counting unrepaired stale entries toward
-  # UPGRADE_REVIEW_REQUIRED; now it must resolve correctly.
-  report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" global
+  # Audit every manifest this run manages (#906). Claude entries resolve under
+  # $CLAUDE_DIR (the copy_file call installing CLAUDE.md uses that base, not
+  # $HOME); Codex entries resolve under $CODEX_GLOBAL_BASE ($HOME by default).
+  # A manifest for a provider no longer selected is reported as a preserved
+  # layer instead of being silently skipped.
+  audit_global_stale_manifests
   # report_future_manifest_revisions() for this layer already ran earlier,
   # before any global-layer write — see the call right after MANIFEST_FILE
   # is pointed at GLOBAL_MANIFEST_FILE, above. Running it here too would
@@ -6158,6 +6359,12 @@ PYEOF
       copy_file "$src_file" "$dest_file" "$TARGET" "$rel"
     fi
   done < <(find "$PROJECT_TEMPLATES" -type f -print0)
+
+  # #903: reconcile the repo-tracking ignore even when .rig/.gitignore is a
+  # preserved customization. The copy loop has already installed/updated it.
+  if [[ "$RIG_TRACKING" == repo ]]; then
+    ensure_upgrade_reports_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
+  fi
 
   # Codex discovers repository skills under .agents/skills/. Generate one
   # skill per selected Rig command from the canonical Claude command body so
@@ -7363,11 +7570,23 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   fi
   echo "Skipped untracked user-owned: $UPGRADE_SKIPPED_UNTRACKED_COUNT"
   echo "Stale/missing tracked artifacts: $UPGRADE_STALE_COUNT"
+  if [[ "$UPGRADE_AUDITED_GLOBAL_CODEX" == true ]]; then
+    if [[ "$UPGRADE_AUDITED_GLOBAL_CLAUDE" == true ]]; then
+      echo "  claude global: $UPGRADE_STALE_CLAUDE_COUNT"
+    fi
+    echo "  codex global: $UPGRADE_STALE_CODEX_COUNT"
+  fi
   echo "Future/bogus manifest base_revision: $UPGRADE_FUTURE_REVISION_COUNT"
   if [[ "$UPGRADE_STALE_COUNT" -gt 0 ]]; then
     echo "Stale artifacts requiring explicit repair or migration:"
     for _stale_file in "${UPGRADE_STALE_FILES[@]}"; do
       echo "  - $_stale_file"
+    done
+  fi
+  if [[ "$UPGRADE_PRESERVED_STALE_COUNT" -gt 0 ]]; then
+    echo "Preserved layer for unselected provider (not repaired): $UPGRADE_PRESERVED_STALE_COUNT stale manifest entries"
+    for _preserved_file in "${UPGRADE_PRESERVED_STALE_FILES[@]}"; do
+      echo "  - $_preserved_file"
     done
   fi
   _SKIP_DEGRADED=""
@@ -7427,7 +7646,7 @@ print("Selected agents: global=%s project=%s" % (sys.argv[1], sys.argv[2]))
 print("Missing prerequisites: " + (", ".join(missing) or "none"))
 degraded=list(d["degraded_features"]) + ([sys.argv[3]] if sys.argv[3] else [])
 print("Degraded/skipped capabilities: " + (", ".join(degraded) or "none"))
-print("Exact next steps: " + ("; ".join(d["next_steps"]) or "none"))' "$GLOBAL_AGENT" "$PROJECT_AGENT" "${_SKIP_DEGRADED:-}" <<< "$_preflight_json"
+print("Exact next steps: " + ("; ".join(d["next_steps"]) or "none"))' "$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT")" "$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")" "${_SKIP_DEGRADED:-}" <<< "$_preflight_json"
   [[ "$DO_GLOBAL" == true ]] && echo "Global smoke tests (expected signal: passed): ${_global_smoke:-none}"
   [[ "$DO_PROJECT" == true ]] && echo "Project smoke tests (expected signal: passed): ${_project_smoke:-none}"
   blank
@@ -7464,7 +7683,7 @@ if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
   blank
 fi
 if [[ "$COLLISION_STRATEGY" != upgrade ]]; then
-  echo "Target matrix: global=$GLOBAL_AGENT project=$PROJECT_AGENT"
+  echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
   echo "Missing required prerequisites: none"
   if [[ "$GITLEAKS_OK" == true ]]; then echo "Degraded features: none"; else echo "Degraded features: secret-scanning (gitleaks missing)"; fi
 fi
