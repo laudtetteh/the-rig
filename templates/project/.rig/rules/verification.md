@@ -7,7 +7,7 @@
 
 ## A test must assert the status of the command it runs
 
-`run cmd` in bats always returns 0. `run cmd || status=$?` inside a platform helper can hide the same thing. If a test wraps a checker, a generator, or any command in `run` and then asserts only on `$output`, the assertions can fail while the test passes — and the guard it represents is decoration.
+`run cmd` in bats always returns 0. Re-deriving the status from `$?` after `run` (for example `run cmd; local rc=$?`) hides the same thing, because `$?` is the status of `run`. If a test wraps a checker, a generator, or any command in `run` and then asserts only on `$output`, the check inside the command can fail while the test passes — and the guard it represents is decoration.
 
 - Assert `[ "$status" -eq 0 ]` (or the expected non-zero code) after every `run` whose success is part of the property.
 - When the assertion block is a heredoc (`run python3 - <<'PY' … PY`), the status check goes immediately after the heredoc. Without it, `run` returns 0 and the test cannot fail.

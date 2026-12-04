@@ -1,6 +1,6 @@
 # Lessons learned
 
-Twenty-seven documented pitfalls — from the original pilot project (#1-#13) through
+Twenty-eight documented pitfalls — from the original pilot project (#1-#13) through
 The Rig's own ongoing development (#14 onward) — the failures that shaped The Rig.
 
 Every component in this system exists because something went wrong without it. These are the incidents, in the order they were discovered.
@@ -395,6 +395,6 @@ An early probe asked the session lookup about a root session, saw no parent fiel
 **Date**: 2026-12-03
 **Area**: tests, verification discipline
 
-Three separate tests written the same afternoon could not fail. One wrapped a generator check in `run python3 - <<'PY'` and never asserted `$status`, so it passed with the old prose restored. One asserted a watchdog returned promptly using `true` as the command, which finished before the bug could appear. One tested the #826 disclaimer by deleting it but not by adding a yield claim, so the guard caught removal only.
+Three separate tests written the same day could not fail. One wrapped a prose check in `run python3 - <<'PY'` and never asserted `$status`, so it passed with the old prose restored. One asserted a watchdog returned promptly using `true` as the command, which finished before the bug could appear. One tested the #826 disclaimer by deleting it but not by adding a yield claim, so the guard caught removal only.
 
 **Fix:** each test was seeded against the unfixed tree and made to fail before it was trusted, and the missing status assertion was added. Lesson: the seed is part of the test. "It passes" means nothing until the same test has been observed failing; a test written after the fix is the easiest place to accidentally encode the fix's own assumptions.
