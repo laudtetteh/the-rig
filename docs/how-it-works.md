@@ -959,7 +959,7 @@ table. The OpenCode guard, session, and observation adapters are described above
 | `/rig-doc-list` | Docs index | Reads `docs/INDEX.md` and displays the table. Use before loading a full doc file to identify which one covers what you need. |
 | `/rig-help` | Command reference | Prints all Rig commands with one-liner descriptions and key flags. Self-contained — no individual command files are loaded. |
 | `/rig-skills` / `$rig-skills` | Skill inventory | Lists the Rig-provided skills installed in the project — purpose, source scope (project/global), opt-in status, and per-provider availability — read from the install manifest rather than filenames, so user, plugin, and provider-native skills are never claimed. |
-| `/rig-status --health` | Rig health check | Runs provider-neutral status checks for hooks, memory, adapter wiring, and pending flags. |
+| `/rig-status --health` | Rig health check | Renders doctor's failing and advisory checks, then reports hook wiring for each provider selected in `install-targets.json` — Claude settings, `.codex/hooks.json` registration plus adapter executability, or `.opencode` plugin adapters. A Claude-only target adds no line, so its report matches doctor exactly. |
 
 ### Governance and housekeeping
 | Command | Triggers | Key behaviour |

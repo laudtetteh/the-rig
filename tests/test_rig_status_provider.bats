@@ -1,0 +1,274 @@
+#!/usr/bin/env bats
+#
+# tests/test_rig_status_provider.bats — provider-aware `/rig-status --health` (#902)
+#
+# `/rig-status --health` renders `bin/rig doctor --health`, but doctor's Codex
+# checks only run inside a Codex runtime. A Codex- or OpenCode-driven project
+# therefore needs its own provider hook-wiring preflight, selected from
+# `$RIG_DIR/install-targets.json`. These tests pin the three target shapes:
+#
+#   - Claude-only: no preflight output at all (byte-identical doctor render)
+#   - Codex-only:  adapter registration + executability, missing adapter fails
+#   - mixed:       one line per selected provider
+#
+# The preflight lives in the command file as a sentinel-delimited bash block so
+# it can be exercised directly, like rig-wrap's orphan-session scan.
+
+REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-status.md"
+
+setup() {
+  CASE="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$CASE/.rig/memory" "$CASE/bin"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$CASE/bin/"
+  BLOCK="$BATS_TEST_TMPDIR/provider-health.sh"
+  sed -n '/^# provider-health:start$/,/^# provider-health:end$/p' "$COMMAND" > "$BLOCK"
+  [ -s "$BLOCK" ]
+}
+
+run_health() {
+  run env REPO="$CASE" RIG_DIR="$CASE/.rig" bash "$BLOCK"
+}
+
+seed_targets() {
+  printf '{"schema_version":1,"agents":[%s]}\n' "$1" \
+    > "$CASE/.rig/install-targets.json"
+}
+
+seed_claude_settings() {
+  mkdir -p "$CASE/.claude"
+  python3 - "$CASE/.claude/settings.json" <<'PY'
+import json
+import sys
+
+events = ["PreToolUse", "PostToolUse", "Stop", "SessionStart",
+          "UserPromptSubmit", "PermissionRequest", "SessionEnd",
+          "PreCompact", "PostCompact"]
+json.dump({"hooks": {event: [{"hooks": [{"type": "command", "command": "bash hook.sh"}]}]
+                     for event in events}},
+          open(sys.argv[1], "w"))
+PY
+}
+
+seed_codex() {
+  mkdir -p "$CASE/.codex/hooks"
+  python3 - "$CASE/.codex/hooks.json" <<'PY'
+import json
+import sys
+
+events = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop",
+          "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
+          "PostCompact", "UserPromptSubmit", "Stop"]
+command = 'bash "$(git rev-parse --show-toplevel)/.codex/hooks/rig-adapter.sh"'
+json.dump({"description": "fixture",
+           "hooks": {event: [{"hooks": [{"type": "command", "command": command}]}]
+                     for event in events}},
+          open(sys.argv[1], "w"))
+PY
+  printf '#!/usr/bin/env bash\n' > "$CASE/.codex/hooks/rig-adapter.sh"
+  chmod +x "$CASE/.codex/hooks/rig-adapter.sh"
+}
+
+seed_opencode() {
+  mkdir -p "$CASE/.opencode/plugins" "$CASE/.opencode/rig-guard" \
+    "$CASE/.opencode/rig-lifecycle"
+  printf '// guard\n' > "$CASE/.opencode/plugins/rig-guard.ts"
+  printf '// guard core\n' > "$CASE/.opencode/rig-guard/core.mjs"
+  printf '// lifecycle\n' > "$CASE/.opencode/plugins/rig-lifecycle.ts"
+  printf '// lifecycle core\n' > "$CASE/.opencode/rig-lifecycle/core.mjs"
+}
+
+# ── Claude-only ───────────────────────────────────────────────────────────────
+
+@test "provider block: Claude-only target prints nothing so the report stays byte-identical" {
+  seed_targets '"claude"'
+  seed_claude_settings
+  run_health
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "provider block: a Claude-only target without settings output prints nothing — doctor owns that line" {
+  seed_targets '"claude"'
+  run_health
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# ── Codex-only ────────────────────────────────────────────────────────────────
+
+@test "provider block: Codex-only target reports registration and executability, never Claude" {
+  seed_targets '"codex"'
+  seed_codex
+  run_health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"**Provider hook wiring:**"* ]] || return 1
+  [[ "$output" == *"**Hooks (Codex):**"* ]] || return 1
+  [[ "$output" == *".codex/hooks.json registers .codex/hooks/rig-adapter.sh for all 11 expected events"* ]] || return 1
+  [[ "$output" == *"adapter executable"* ]] || return 1
+  [[ "$output" != *"Claude"* ]] || return 1
+  [[ "$output" != *"all required hooks"* ]] || return 1
+}
+
+@test "provider block: a missing Codex adapter is a failing item with a repair path" {
+  seed_targets '"codex"'
+  seed_codex
+  rm "$CASE/.codex/hooks/rig-adapter.sh"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  hooks(Codex): .codex/hooks/rig-adapter.sh missing"* ]] || return 1
+  [[ "$output" == *"fix: install.sh --project-only --project-agent codex --strategy merge"* ]] || return 1
+  [[ "$output" == *"chmod +x .codex/hooks/rig-adapter.sh"* ]] || return 1
+  [[ "$output" != *"**Hooks (Claude Code):**"* ]] || return 1
+}
+
+@test "provider block: a non-executable Codex adapter fails with its own repair step" {
+  seed_targets '"codex"'
+  seed_codex
+  chmod -x "$CASE/.codex/hooks/rig-adapter.sh"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  hooks(Codex): .codex/hooks/rig-adapter.sh not executable"* ]] || return 1
+  [[ "$output" == *"chmod +x .codex/hooks/rig-adapter.sh"* ]] || return 1
+}
+
+@test "provider block: hooks.json that does not register the adapter names the missing events" {
+  seed_targets '"codex"'
+  seed_codex
+  printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash .codex/hooks/rig-adapter.sh"}]}]}}\n' \
+    > "$CASE/.codex/hooks.json"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  hooks(Codex): .codex/hooks.json does not register rig-adapter.sh for:"* ]] || return 1
+  [[ "$output" == *"SessionEnd"* ]] || return 1
+  [[ "$output" == *"PostCompact"* ]] || return 1
+  [[ "$output" == *"fix: install.sh"* ]] || return 1
+}
+
+@test "provider block: a hooks.json with the wrong JSON shape fails instead of crashing" {
+  seed_targets '"codex"'
+  seed_codex
+  printf '[]\n' > "$CASE/.codex/hooks.json"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  hooks(Codex): .codex/hooks.json has no hooks object"* ]] || return 1
+  [[ "$output" == *"fix: install.sh"* ]] || return 1
+}
+
+# ── Mixed ─────────────────────────────────────────────────────────────────────
+
+@test "provider block: mixed target reports one line per selected provider" {
+  seed_targets '"claude","codex"'
+  seed_claude_settings
+  seed_codex
+  run_health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"**Hooks (Claude Code):**"* ]] || return 1
+  [[ "$output" == *".claude/settings.json registers all 9 expected hook events"* ]] || return 1
+  [[ "$output" == *"**Hooks (Codex):**"* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c '^\*\*Hooks (')" -eq 2 ]
+}
+
+@test "provider block: mixed target keeps Claude green while the Codex item fails" {
+  seed_targets '"claude","codex"'
+  seed_claude_settings
+  seed_codex
+  rm "$CASE/.codex/hooks/rig-adapter.sh"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"**Hooks (Claude Code):**"* ]] || return 1
+  [[ "$output" == *"**Hooks (Claude Code):** ✓"* ]] || return 1
+  [[ "$output" == *"FAIL  hooks(Codex): .codex/hooks/rig-adapter.sh missing"* ]] || return 1
+}
+
+# ── OpenCode ──────────────────────────────────────────────────────────────────
+
+@test "provider block: OpenCode-only target checks plugin adapter wiring" {
+  seed_targets '"opencode"'
+  seed_opencode
+  run_health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"**Hooks (OpenCode):**"* ]] || return 1
+  [[ "$output" == *".opencode/plugins/rig-guard.ts"* ]] || return 1
+  [[ "$output" == *".opencode/plugins/rig-lifecycle.ts"* ]] || return 1
+  [[ "$output" != *"Claude"* ]] || return 1
+}
+
+@test "provider block: missing OpenCode lifecycle adapter fails and names the file" {
+  seed_targets '"opencode"'
+  seed_opencode
+  rm "$CASE/.opencode/plugins/rig-lifecycle.ts"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  hooks(OpenCode): adapter wiring missing: .opencode/plugins/rig-lifecycle.ts"* ]] || return 1
+  [[ "$output" == *"fix: install.sh --project-only --project-agent opencode --strategy merge"* ]] || return 1
+}
+
+# ── Selection edge cases ──────────────────────────────────────────────────────
+
+@test "provider block: a legacy install without target metadata infers the present provider" {
+  seed_codex
+  run_health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"**Hooks (Codex):**"* ]] || return 1
+  [[ "$output" != *"Claude"* ]] || return 1
+}
+
+@test "provider block: no selected provider says so instead of falling back to Claude" {
+  seed_targets ''
+  run_health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no provider selected in install-targets.json"* ]] || return 1
+  [[ "$output" != *"Claude"* ]] || return 1
+}
+
+@test "provider block: invalid target metadata is a failing item that names the repair" {
+  printf '{not json\n' > "$CASE/.rig/install-targets.json"
+  run_health
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  hooks(install-targets): install-targets.json is unreadable"* ]] || return 1
+  [[ "$output" == *"fix: restore valid install-target metadata from a backup or rerun the installer"* ]] || return 1
+}
+
+# ── Command document contract ─────────────────────────────────────────────────
+
+@test "rig-status.md: health mode scopes hook wiring to the selected providers" {
+  grep -Fq '### 3. Provider hook wiring (selected providers)' "$COMMAND"
+  grep -Fq 'install-targets.json' "$COMMAND"
+  grep -Fq 'PROVIDER_FAILS' "$COMMAND"
+  grep -Fq 'A Claude-only target prints nothing here.' "$COMMAND"
+  grep -Fq 'never summarize them as "all required' "$COMMAND"
+  run grep -Fq 'all required hooks' "$COMMAND"
+  [ "$status" -ne 0 ]
+}
+
+@test "rig-status.md: provider preflight output is placed above the doctor checks" {
+  run python3 - "$COMMAND" <<'PY'
+import pathlib
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+section = text.index("### 3. Provider hook wiring (selected providers)")
+placement = text.index("above `**Doctor checks:**`", section)
+assert placement > section
+summary = text[section:]
+assert "PROVIDER_FAILS" in summary
+assert "doctor failing count + `PROVIDER_FAILS`" in text
+assert "Never print" in text and "combined failing count" in text
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "generated Codex and OpenCode rig-status keep the provider preflight" {
+  local generated="$BATS_TEST_TMPDIR/generated"
+  run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
+    --output "$generated" --base-branch main "$COMMAND"
+  [ "$status" -eq 0 ]
+  grep -Fq '# provider-health:start' "$generated/rig-status/references/command.md"
+
+  run env PYTHONPATH="$REPO_ROOT/installer" python3 \
+    "$REPO_ROOT/installer/generate-opencode-commands.py" \
+    --output "$generated/opencode" --base-branch main "$COMMAND"
+  [ "$status" -eq 0 ]
+  grep -Fq '# provider-health:start' "$generated/opencode/rig-status.md"
+}
