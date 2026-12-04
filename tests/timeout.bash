@@ -13,6 +13,10 @@
 # SIGALRM (exit status 142), which fails the calling test instead of
 # hanging it.
 #
+# Without perl the helper falls back to a watchdog that keeps the command's
+# stdin, escalates TERM to KILL, and reaps itself. RIG_TEST_NO_PERL=1 forces
+# that path so it stays tested on hosts that do have perl.
+#
 # Load from a Bats file with:
 #   load timeout
 
@@ -25,17 +29,39 @@ rig_timeout() {
     seconds="${RIG_TEST_TIMEOUT_SECONDS:-60}"
   fi
 
-  if command -v perl >/dev/null 2>&1; then
+  case "$seconds" in
+    ''|*[!0-9]*)
+      echo "rig_timeout: timeout must be a positive integer, got '$seconds'" >&2
+      return 2
+      ;;
+  esac
+  if [ "$seconds" -lt 1 ]; then
+    echo "rig_timeout: timeout must be at least 1 second" >&2
+    return 2
+  fi
+
+  if [ "${RIG_TEST_NO_PERL:-}" != 1 ] && command -v perl >/dev/null 2>&1; then
     perl -e 'alarm shift; exec @ARGV or die "exec failed: $!\n"' -- "$seconds" "$@"
     return $?
   fi
 
   # Fallback for a host without perl: run the command under a watchdog.
-  # It only signals the direct child, which is sufficient for the installer
-  # invocations this helper guards.
-  "$@" &
+  # `<&0` is required because a background command otherwise has its stdin
+  # redirected from /dev/null, which would silently starve a guarded prompt.
+  # `set -m` gives the command its own process group so TERM and the KILL
+  # escalation reach its children too; a child that ignores TERM (or an
+  # orphaned grandchild holding the output pipe) would otherwise outlive the
+  # guard. The watchdog is reaped on the success path so no `sleep` lingers.
+  set -m
+  "$@" <&0 &
   local child=$!
-  ( sleep "$seconds"; kill -TERM "$child" 2>/dev/null ) &
+  set +m
+  (
+    sleep "$seconds"
+    kill -TERM -- -"$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null || exit 0
+    sleep 2
+    kill -KILL -- -"$child" 2>/dev/null || kill -KILL "$child" 2>/dev/null
+  ) &
   local watchdog=$!
   wait "$child"
   local status=$?

@@ -140,6 +140,7 @@ jobs:
               tests/test_provider_reminders.bats
               tests/test_precommit_skip_list.bats
               tests/test_security_recovery_gates.bats
+              tests/test_interactive_timeout.bats
 
     steps:
       - name: Checkout

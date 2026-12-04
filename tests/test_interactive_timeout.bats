@@ -34,3 +34,34 @@ REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   [ "$status" -eq 0 ]
   [ "$output" = "keystrokes" ]
 }
+
+@test "the fallback path keeps the command's stdin" {
+  # No perl: the watchdog must not let bash redirect the guarded command's
+  # stdin from /dev/null, or a prompt test silently reads nothing.
+  run env RIG_TEST_NO_PERL=1 bash -c \
+    'source "$1/tests/timeout.bash"; printf "keystrokes\n" | rig_timeout 10 bash -c "IFS= read -r line; printf %s \"\$line\""' \
+    _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ "$output" = "keystrokes" ]
+}
+
+@test "the fallback path kills a child that ignores TERM" {
+  local start="$SECONDS"
+  cat > "$BATS_TEST_TMPDIR/term-ignorer" <<'SH'
+#!/bin/bash
+trap "" TERM
+sleep 30
+SH
+  chmod +x "$BATS_TEST_TMPDIR/term-ignorer"
+  run env RIG_TEST_NO_PERL=1 bash -c \
+    'source "$1/tests/timeout.bash"; rig_timeout 2 bash "$2"' \
+    _ "$REPO_ROOT" "$BATS_TEST_TMPDIR/term-ignorer"
+  [ "$status" -ne 0 ]
+  [ $((SECONDS - start)) -le 12 ] || { echo "# TERM-ignoring child outlived the guard"; return 1; }
+}
+
+@test "a non-numeric timeout is rejected instead of swallowing the command" {
+  run rig_timeout sleep 10
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"positive integer"* ]]
+}
