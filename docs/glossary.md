@@ -2,9 +2,15 @@
 
 Short definitions for terms used by the installer and session workflows. [How The Rig works](how-it-works.md) covers the full architecture.
 
+**Name the class.** "Docs" alone is ambiguous in The Rig: it can mean repository docs, Rig docs, Rig memory, or shipped template prose, and the answer changes who owns a file, whether it ships, and whether a doc-freshness check applies. Name the class on first use in a section, and never use bare "docs" where the class determines the answer.
+
 | Term | Meaning | Contract |
 |---|---|---|
 | **`RIG_DIR`** | The effective Rig data directory for one project. In `repo` or `local` tracking it is the project's `.rig/`; in `external` or `stealth` tracking, `.rigpath` points to the configured path. Either mode accepts an in-project path that Git may show. | [Tracking options](customizing.md#keeping-rig-invisible-to-teammates) |
+| **Repository docs** | Tracked, shipped documentation in the project repository: `README.md`, `docs/**` (how-it-works, customizing, troubleshooting, glossary), and `docs/features/**`. This is the product's documentation — what doc-freshness and ship-time doc checks review. | [Docs index](INDEX.md); [feature docs](features/README.md) |
+| **Rig docs** | Maintainer artifacts under `$RIG_DIR/docs/**` — audits, plans, research reports, release evidence. Synced with the Rig directory, never shipped to users, and not part of the product's documentation. | `$RIG_DIR/docs/` |
+| **Rig memory** | The session-continuity files under `$RIG_DIR/memory/**` — `PROGRESS.md`, `ERRORS.md`, `DECISIONS.md`, `CONTEXT_SNAPSHOT.md`, `PROJECT_CONVENTIONS.md`. Not documentation; they orient the next session. | [Memory system](how-it-works.md#the-memory-system) |
+| **Shipped template prose** | Comments, help text, and prose inside `templates/**` and `install.sh` that a user receives in an install. Reviewed as product text, not as repository docs. | [Customizing](customizing.md) |
 | **Session anchor** | The Rig's UUID for one session record and work segment. One provider conversation can have multiple Rig records over its lifetime; exact identity determines which anchor is current. | [Session identity](../templates/project/.rig/rules/session-identity.md), [continuation](how-it-works.md#session-identity-and-continuation) |
 | **Native session ID** | The ID supplied by Claude Code or Codex for its conversation or thread. Rig binds it with the provider and project to resolve the exact session record; a branch name or process ID cannot substitute for it. | [Session identity](../templates/project/.rig/rules/session-identity.md) |
 | **Tracking mode** | The installer's `repo`, `local`, `external`, or `stealth` choice for data placement and Git exclusions. `external` uses the selected path, whose Git visibility depends on its location; `stealth` hides project adapters. This is separate from which agent is installed. | [Tracking options](customizing.md#keeping-rig-invisible-to-teammates) |
