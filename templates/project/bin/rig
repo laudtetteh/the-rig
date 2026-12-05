@@ -2682,7 +2682,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_event_observer", True,
-              "durable end is observed (session.deleted) and its recorded end is consumed to retire the matching bound record; subagent lineage is observed, automatic wrap obligations are not installed, and no subagent control policy is applied")
+              "durable end is observed (session.deleted) and its recorded end is consumed to retire the matching bound record; subagent lineage is observed, automatic wrap obligations are not installed and no subagent control policy is applied")
 
 json_files = []
 claude_settings = root / ".claude" / "settings.json"
