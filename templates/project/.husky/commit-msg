@@ -271,11 +271,9 @@ TRACKER_CONFIG="${ROOT}/bin/rig-tracker-config.py"
 # Used when a commit legitimately has no associated ticket (e.g. one-off fixes,
 # chores on personal projects with issue-tracking: github but no issue worth
 # opening). Add  # no-issue  as a standalone line in the commit body.
-if grep -q "^# no-issue" "$COMMIT_MSG_FILE" 2>/dev/null; then
-  accept_commit
-fi
-
-if [ ! -f "$TRACKER_CONFIG" ] || ! python3 "$TRACKER_CONFIG" validate-subject "$CLAUDE_MD" "$SUBJECT"; then
+# The acceptance lives in rig-tracker-config.py so doctor's reference checks
+# cannot drift from the hook (#931).
+if [ ! -f "$TRACKER_CONFIG" ] || ! python3 "$TRACKER_CONFIG" validate-message "$CLAUDE_MD" < "$COMMIT_MSG_FILE"; then
   echo "  Got: $SUBJECT" >&2
   echo "  Per-commit bypass: add # no-issue as a line in the commit body" >&2
   exit 1

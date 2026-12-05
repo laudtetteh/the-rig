@@ -52,6 +52,26 @@ def destination_status(path):
         return "missing", "unwritable"
     return "ok", None
 
+def project_tracker(path):
+    """Read issue-tracking: the way the installed helper does, default github."""
+    config = os.path.join(path, "CLAUDE.md")
+    try:
+        with open(config, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return "github"
+    values = []
+    for line in text.splitlines():
+        match = re.match(r"^\s*issue-tracking:\s*(.*?)\s*$", line, re.I)
+        if not match:
+            continue
+        value = re.split(r"\s+#", match.group(1), 1)[0].strip().strip("'\"")
+        if value:
+            values.append(value.lower())
+    # The helper rejects duplicate settings; preflight stays permissive and
+    # uses the documented default rather than inventing a second parser.
+    return values[0] if len(values) == 1 else "github"
+
 def agents(value):
     if value == "none": return []
     if value == "both": return ["claude", "codex"]
@@ -79,6 +99,12 @@ if a.project_enabled and agents(a.project_agent):
     if project_destination_detail: project_destination_dep["detail"] = project_destination_detail
     deps.append(project_destination_dep)
     deps.append({"id":"git","classification":"project","scope":"project","agents":agents(a.project_agent),"status":"ok" if available("git") else "missing","required_for":["project-rig-core"],"remediation":"Install git"})
+    # jq is only needed by two shipped workflows, so it is declared but does
+    # not block an install. gh is a hard prerequisite for the GitHub tracker,
+    # which is the default, and optional for every other tracker (#907).
+    deps.append({"id":"jq","classification":"optional","scope":"project","agents":[],"status":"ok" if available("jq") else "missing","required_for":["rig-recon","rig-review-comments"],"remediation":"Install jq for the rig-recon and rig-review-comments workflows"})
+    tracker = project_tracker(a.project_destination)
+    deps.append({"id":"gh","classification":"required" if tracker == "github" else "optional","scope":"project","agents":[],"status":"ok" if available("gh") else "missing","required_for":["github-issue-tracking","rig-ship","rig-task","rig-review-comments"],"remediation":"Install the GitHub CLI (gh) and run gh auth login; it is required only when issue-tracking is github"})
     gitleaks_path = resolve_gitleaks()
     deps.append({"id":"gitleaks","classification":"optional","scope":"project","agents":[],"status":"ok" if gitleaks_path else "missing","detail":gitleaks_path or "not found on PATH or in fallback locations","required_for":["secret-scanning"],"remediation":"Install gitleaks to enable commit secret scanning"})
     deps.append({"id":"sha256","classification":"optional","scope":"project","agents":[],"status":"ok" if (shutil.which("sha256sum") or shutil.which("shasum")) else "missing","required_for":["customization-detection"],"remediation":"Install sha256sum or shasum for upgrade customization detection"})
@@ -103,6 +129,7 @@ if "opencode" in selected:
     degraded.append("opencode-lifecycle-support")
     degraded.append("opencode-instruction-loading-mode-limited")
 if any(d["id"] == "gitleaks" and d["status"] != "ok" for d in deps): degraded.append("secret-scanning")
+if any(d["id"] == "jq" and d["status"] != "ok" for d in deps): degraded.append("jq-command-workflows")
 if any(d["id"] == "sha256" and d["status"] != "ok" for d in deps): degraded.append("customization-detection")
 warnings = []
 if any(d["id"] == "project-destination" and d.get("detail") == "unwritable" for d in deps):

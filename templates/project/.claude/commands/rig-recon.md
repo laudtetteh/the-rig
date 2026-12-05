@@ -90,6 +90,10 @@ external sweep. The user may already have enough context.
 Search merged PR titles and bodies for the keyword(s):
 
 ```bash
+command -v jq >/dev/null 2>&1 || {
+  echo "rig-recon needs jq for the merged-PR sweep; install jq and retry." >&2
+  exit 1
+}
 gh pr list --state merged --limit 200 --json number,title,body,mergedAt \
   | jq '.[] | select(.title + .body | ascii_downcase | contains("<keyword>"))'
 ```

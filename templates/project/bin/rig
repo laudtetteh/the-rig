@@ -1788,7 +1788,7 @@ doctor() {
   _doctor_primary="$(dirname "${_doctor_common:-$_doctor_root/.git}")"
   _doctor_paths="$(rig_bootstrap_paths "$_doctor_primary" 2>/dev/null || printf '%s' "$RIG_WORKTREE_BOOTSTRAP_PATHS")"
   RIG_ROOT="$_doctor_root" RIG_DIR="$(rig_dir)" RIG_BOOTSTRAP_PATHS="$_doctor_paths" python3 - "$@" <<'PY'
-import hashlib, importlib.util, json, os, pathlib, re, shlex, stat, subprocess, sys
+import hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys
 sys.dont_write_bytecode = True
 
 try:
@@ -2002,7 +2002,7 @@ def read_bytes_regular(path):
         except OSError:
             return None
 
-def run(command, timeout=10):
+def run(command, timeout=10, input_text=None):
     # Most callers are quick git probes. The stealth audit walks every Rig
     # artifact in the project and takes 12s+ on a large checkout, so it needs
     # its own budget; a 10s cap made doctor report "audit failed to execute"
@@ -2015,7 +2015,7 @@ def run(command, timeout=10):
         # `gh auth status` prints UTF-8, and under LC_ALL=C with PYTHONUTF8=0
         # the default ASCII decode raised UnicodeDecodeError from inside the
         # doctor, discarding every check (#813).
-        return subprocess.run(command, cwd=root, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)
+        return subprocess.run(command, cwd=root, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout, input=input_text)
     except subprocess.TimeoutExpired:
         RUN_ERROR = "timed out after %ss" % timeout
         return None
@@ -3792,7 +3792,13 @@ if not tracker_valid:
 elif tracker == "github":
     auth = run(["gh", "auth", "status"])
     authenticated = auth is not None and auth.returncode == 0
-    check("github_auth", authenticated, "authenticated" if authenticated else "gh authentication unavailable",
+    if authenticated:
+        auth_detail = "authenticated"
+    elif auth is None and shutil.which("gh") is None:
+        auth_detail = "gh is missing from PATH; it is required only when issue-tracking is github"
+    else:
+        auth_detail = "gh authentication unavailable; run gh auth login"
+    check("github_auth", authenticated, auth_detail,
           fix="gh auth status")
 else:
     check("github_auth", True, f"not required for {tracker}", state=SKIPPED)
@@ -3904,21 +3910,33 @@ else:
 if not tracker_valid:
     check("recent_commit_references", True, "requires a valid issue-tracking setting", state=SKIPPED)
 else:
-    log = run(["git", "log", "-20", "--format=%P%x09%s"])
-    commits = [line.split("\t", 1) for line in log.stdout.splitlines()] if log is not None and log.returncode == 0 else []
-    authored = [subject for parents, subject in commits if len(parents.split()) <= 1]
+    # %B is the full message: the reference lives in the subject, while the
+    # documented standalone # no-issue bypass lives in the body. NUL-separated
+    # records keep multi-line bodies unambiguous (#931).
+    log = run(["git", "log", "-z", "-20", "--format=%P%x09%B"])
+    commits = []
+    if log is not None and log.returncode == 0:
+        for entry in log.stdout.split("\x00"):
+            parents, separator, body = entry.partition("\t")
+            if separator:
+                commits.append((parents, body))
+    authored = [body for parents, body in commits if len(parents.split()) <= 1]
     merge_count = len(commits) - len(authored)
-    def valid_subject_ref(subject):
-        result = run([sys.executable, str(tracker_helper), "validate-subject",
-                      str(root / "CLAUDE.md"), subject])
+    def commit_subject(body):
+        return body.splitlines()[0] if body.splitlines() else ""
+    def valid_commit_message(body):
+        # The helper owns the single # no-issue definition shared with the
+        # commit-msg hook, so subject refs and body bypasses cannot drift.
+        result = run([sys.executable, str(tracker_helper), "validate-message",
+                      str(root / "CLAUDE.md")], input_text=body)
         return result is not None and result.returncode == 0
     if tracker != "none" and authored:
-        drift = [subject for subject in authored if not valid_subject_ref(subject)]
+        drift = [commit_subject(body) for body in authored if not valid_commit_message(body)]
         detail = f"{len(authored)-len(drift)}/{len(authored)} authored commits match {tracker}; {merge_count} merge commits excluded"
         if drift:
             detail += f"; first drift: {drift[0]}"
         check("recent_commit_references", not drift, detail,
-              fix="git log -20 --format='%P%x09%s'")
+              fix="git log -20 --format='%P%x09%B'")
     else:
         detail = ("no convention required" if tracker == "none" else
                   f"no authored commits to inspect; {merge_count} merge commits excluded")
@@ -3939,11 +3957,16 @@ if tracker_valid and tracker == "github" and "github.com" in remote_url and auth
         check("recent_pr_references", False, "unable to inspect GitHub PRs",
               fix="gh pr list --state all --limit 20 --json title,body")
     else:
-        # A project may use conventional PR titles without the commit-only [#N]
-        # suffix. Accept an issue reference or close keyword in either title/body.
-        unlinked = [pr.get("title", "") for pr in pr_data
-                    if not re.search(r"(?i)(?:\[#\d+\]|\b(?:closes|fixes|resolves)\s+#\d+\b)",
-                                     pr.get("title", "") + "\n" + (pr.get("body") or ""))]
+        # The helper owns the one # no-issue definition shared with the
+        # commit-msg hook, so an explicitly unlinked release PR is not drift
+        # while an ordinary unlinked PR still fails (#931).
+        unlinked = []
+        for pull_request in pr_data:
+            result = run([sys.executable, str(tracker_helper), "validate-pr",
+                          str(root / "CLAUDE.md")],
+                         input_text=json.dumps(pull_request))
+            if result is None or result.returncode != 0:
+                unlinked.append(pull_request.get("title", ""))
         check("recent_pr_references", not unlinked,
               f"{len(pr_data)-len(unlinked)}/{len(pr_data)} linked; first drift: {unlinked[0]}" if unlinked else f"{len(pr_data)}/{len(pr_data)} linked",
               fix="gh pr list --state all --limit 20 --json title,body")
