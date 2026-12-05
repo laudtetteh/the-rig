@@ -116,6 +116,20 @@ assert "secret-scanning" in d["degraded_features"], d["degraded_features"]
   [ "$output" = "$FALLBACK_DIR/gitleaks" ] || return 1
 }
 
+@test "installer summary finds a fallback-only gitleaks (#915)" {
+  stub_gitleaks "$FALLBACK_DIR"
+  # Positive direction: PATH-only is off, so the shared resolver finds the
+  # custom fallback directory. The old hard-coded check only knew the two
+  # Homebrew paths, so this fails on a CI runner without them.
+  run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+    RIG_GITLEAKS_FALLBACK_DIRS="$FALLBACK_DIR" \
+    bash "$INSTALLER" --project-only --project-agent claude \
+    --target "$TEST_PROJECT" --strategy merge </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gitleaks is installed — secret scanning is active"* ]] || return 1
+  [[ "$output" == *"Degraded features: none"* ]] || return 1
+}
+
 @test "installer summary uses the shared resolver and honors RIG_GITLEAKS_PATH_ONLY (#915)" {
   stub_gitleaks "$FALLBACK_DIR"
   # The final summary must reflect what a commit would use. With PATH-only,

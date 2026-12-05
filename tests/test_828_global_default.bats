@@ -24,6 +24,10 @@ setup() {
   printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/gh"
   printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/jq"
   chmod +x "$STUB_BIN/codex" "$STUB_BIN/claude" "$STUB_BIN/gh" "$STUB_BIN/jq"
+  # Never touch a developer's real global roots (the reviewer's finding): a
+  # Codex user commonly exports CODEX_HOME, which would receive the skills.
+  export CODEX_HOME="$TEST_HOME/.codex"
+  export CLAUDE_CONFIG_DIR="$TEST_HOME/.claude"
 }
 
 teardown() {
@@ -115,6 +119,19 @@ assert d["next_steps"] == ["Launch codex"], d["next_steps"]
   [[ "$output" != *"manifest-derived checks passed"* ]] || return 1
 }
 
+@test "capability_checks never reports passed while a selected CLI is missing (#828)" {
+  _preflight "$STUB_BIN" claude --global-agent claude --json
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+checks = d["capability_checks"]
+assert checks["applicable"] is True, checks
+assert checks["failed"] >= 1, checks
+assert checks["result"] == "failed", checks
+'
+}
+
 @test "a Codex-only preflight reports and checks the Codex destination (#828)" {
   _preflight "$STUB_BIN" claude --json
   [ "$status" -eq 0 ]
@@ -122,7 +139,7 @@ assert d["next_steps"] == ["Launch codex"], d["next_steps"]
 import json, sys
 d = json.load(sys.stdin)
 dest = d["layers"]["global"]["destination"]
-assert dest.endswith("/.agents"), dest
+assert dest.endswith("/.codex"), dest
 assert d["layers"]["global"]["destinations"]["codex"] == dest, d["layers"]["global"]
 dep = next(x for x in d["dependencies"] if x["id"] == "global-destination")
 assert dep["status"] == "ok", dep

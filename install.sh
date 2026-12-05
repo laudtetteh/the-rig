@@ -1822,7 +1822,13 @@ run_global_capability_smoke() {
       codex) root="$CODEX_GLOBAL_ROOT" ;;
       *) continue ;;
     esac
-    docs[${#docs[@]}]="$(run_capability_smoke global "$agent" "$root")" || return 1
+    if ! doc="$(run_capability_smoke global "$agent" "$root")"; then
+      # Keep the failing document: the caller prints it, and an empty
+      # "Postflight smoke failed:" message is not actionable.
+      printf '%s' "$doc"
+      return 1
+    fi
+    docs[${#docs[@]}]="$doc"
   done
   if [[ "${#docs[@]}" -eq 0 ]]; then
     printf '{"ok":true,"results":[]}'
@@ -2753,7 +2759,15 @@ if [[ "$DO_GLOBAL" == true && -f "$GLOBAL_TARGET_STATE" ]]; then
   if [[ "${_state_status:-0}" -eq 3 ]]; then
     _GLOBAL_STATE_FUTURE=true
     [[ -n "$_FLAG_GLOBAL_AGENT" ]] || _GLOBAL_STATE_ERROR="future global metadata requires explicit selector"
-  elif [[ "${_state_status:-0}" -eq 2 ]]; then _GLOBAL_STATE_ERROR="malformed global target metadata"
+  elif [[ "${_state_status:-0}" -eq 2 ]]; then
+    if [[ -n "$_FLAG_GLOBAL_AGENT" ]]; then
+      # An explicit selector wins over unreadable state, matching the
+      # documented precedence. With no selector the run stops with a message
+      # that names both remedies.
+      _GLOBAL_STATE_ERROR=""
+    else
+      _GLOBAL_STATE_ERROR="malformed global target metadata; repair or remove $GLOBAL_TARGET_STATE, or pass --global-agent"
+    fi
   fi
 fi
 if [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]]; then
@@ -2935,7 +2949,12 @@ fi
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("Missing prerequisites: " + (", ".join(x["id"] for x in d["dependencies"] if x["status"] != "ok" and x["classification"] != "optional") or "none")); print("Degraded features: " + (", ".join(d["degraded_features"]) or "none")); print("Next steps: " + (", ".join(d["next_steps"]) or "none"))' <<< "$_preflight_json"
   fi
   [[ "$PREFLIGHT_ONLY" == true ]] && exit "$_preflight_status"
-  if [[ "$_preflight_status" -ne 0 ]]; then error "Required preflight checks failed before writes."; exit "$_preflight_status"; fi
+  if [[ "$_preflight_status" -ne 0 ]]; then
+    # Print the precise state failure before the generic line; the summary
+    # above only prints missing/degraded ids.
+    [[ -n "$_GLOBAL_STATE_ERROR" ]] && error "$_GLOBAL_STATE_ERROR"
+    error "Required preflight checks failed before writes."; exit "$_preflight_status";
+  fi
 }
 if [[ -n "$_GLOBAL_STATE_ERROR" ]]; then error "$_GLOBAL_STATE_ERROR"; [[ "$_GLOBAL_STATE_FUTURE" == true ]] && exit 2 || exit 1; fi
 
@@ -8083,7 +8102,7 @@ GITLEAKS_OK=false
 if [[ ",${_RIG_TEST_MISSING_COMMANDS:-}," != *",gitleaks,"* ]]; then
   _gitleaks_resolver="$SCRIPT_DIR/templates/project/.husky/pre-commit"
   if [[ -f "$_gitleaks_resolver" ]] && \
-     [[ -n "$(RIG_GITLEAKS_RESOLVE_ONLY=1 bash "$_gitleaks_resolver" 2>/dev/null)" ]]; then
+     [[ -n "$(RIG_GITLEAKS_RESOLVE_ONLY=1 /bin/sh "$_gitleaks_resolver" 2>/dev/null)" ]]; then
     GITLEAKS_OK=true
   fi
 fi
@@ -8659,7 +8678,18 @@ print("Missing prerequisites: " + (", ".join(missing) or "none"))
 degraded=list(d["degraded_features"]) + ([sys.argv[3]] if sys.argv[3] else [])
 print("Degraded/skipped capabilities: " + (", ".join(degraded) or "none"))
 print("Exact next steps: " + ("; ".join(d["next_steps"]) or "none"))' "$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT")" "$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")" "${_SKIP_DEGRADED:-}" <<< "$_preflight_json"
-  [[ "$DO_GLOBAL" == true ]] && echo "Global smoke tests (expected signal: passed): ${_global_smoke:-none}"
+  if [[ "$DO_GLOBAL" == true ]]; then
+    _global_smoke_count="$(python3 -c 'import json,sys
+try:
+    print(len(json.loads(sys.argv[1]).get("results") or []))
+except Exception:
+    print(0)' "${_global_smoke:-}" 2>/dev/null || echo 0)"
+    if [[ "$_global_smoke_count" -eq 0 ]]; then
+      echo "Global smoke tests: no capability checks apply to this selection."
+    else
+      echo "Global smoke tests (expected signal: passed): ${_global_smoke:-none}"
+    fi
+  fi
   [[ "$DO_PROJECT" == true ]] && echo "Project smoke tests (expected signal: passed): ${_project_smoke:-none}"
   blank
 fi

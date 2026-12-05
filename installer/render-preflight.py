@@ -195,8 +195,15 @@ for agent in sorted(set(selected)):
 if any(w["code"] == "opencode-agents-precedence" for w in warnings):
     next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
 # Selection-dependent checks (global/project scope). A selection with none must
-# never be reported as a passing capability check (#828).
-capability_checks = [dep for dep in deps if dep["scope"] in ("global", "project")]
+# never be reported as a passing capability check (#828). Provider deps carry
+# scope "both", so include any required dep whose agents intersect the
+# selection; otherwise a missing selected CLI would still read "passed".
+_selected_agents = set(selected)
+capability_checks = [
+    dep for dep in deps
+    if dep["scope"] in ("global", "project")
+    or (dep.get("agents") and _selected_agents.intersection(dep["agents"]))
+]
 capability_failures = [dep for dep in capability_checks if dep["classification"] != "optional" and dep["status"] != "ok"]
 capability_check_status = {"count":len(capability_checks),"applicable":bool(capability_checks),"failed":len(capability_failures),
     "result":"no-checks" if not capability_checks else "failed" if capability_failures else "passed"}
