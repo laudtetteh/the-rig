@@ -58,7 +58,7 @@ PY
   [ ! -e "$TEST_ROOT/inline-output" ]
 }
 
-@test "session-dependent OpenCode skill stops before canonical workflow" {
+@test "session-dependent OpenCode skill carries the resolved-session boundary without an entry stop" {
   printf '# Command: /rig-wrap\n\nWrite memory later.\n' > "$TEST_ROOT/rig-wrap.md"
   run python3 "$RENDERER" --output "$TEST_ROOT/output" --base-branch main "$TEST_ROOT/rig-wrap.md"
   [ "$status" -eq 0 ]
@@ -66,7 +66,10 @@ PY
 from pathlib import Path
 import sys
 body = Path(sys.argv[1]).read_text()
-assert body.index("Stop before starting this workflow") < body.index("# Command: /rig-wrap")
-assert "Do not read or write workflow state" in body
+assert "Resolve the exact session before starting" not in body
+assert "Stop before starting this workflow" not in body
+assert "OPENCODE_SESSION_ID" in body
+assert body.index("OpenCode project delivery boundary") < body.index("# Command: /rig-wrap")
+assert "does not install an OpenCode lifecycle, session" not in body
 PY
 }

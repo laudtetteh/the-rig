@@ -9,8 +9,9 @@
 //
 // Proven facts and limits (tests/fixtures/opencode/):
 //   - The session ID is a server-generated `ses_` slug carried by `prompt`,
-//     `context`, `title`, and `execute.before` hooks — not an ambient env var
-//     (session-binding-contract.py).
+//     `context`, `title`, and `execute.before` hooks. The pinned runtime also
+//     exports it to tool shells as `OPENCODE_SESSION_ID`; the binding adapter
+//     remains the source of lineage, and resolution never infers an ID.
 //   - The runtime DOES report parentage for a derived session:
 //     `ctx.session.get` returns `parentID` for a child and `fork.sessionID` for
 //     a fork, and `session.created` / `session.forked` carry it at creation

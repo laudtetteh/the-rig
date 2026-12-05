@@ -42,11 +42,15 @@ def option(name):
 agent, native_id = option("--agent"), option("--native-session-id")
 verbose = "--verbose" in args
 graph_check = "--graph-check" in args
+NATIVE_ENV_VARS = {"codex": "CODEX_THREAD_ID",
+                   "claude": "CLAUDE_CODE_SESSION_ID",
+                   "opencode": "OPENCODE_SESSION_ID"}
 def native_env_name(agent_name):
-    # Claude and Codex expose native session identity through process env vars.
-    # OpenCode does not: its native session ID is observed from a plugin hook,
-    # not an ambient env var, so there is no `--from-env` source for it.
-    return {"codex": "CODEX_THREAD_ID", "claude": "CLAUDE_CODE_SESSION_ID"}.get(agent_name)
+    # Claude Code, Codex, and OpenCode all expose native session identity through
+    # process env vars. OpenCode's `ses_` slug was observed in the pinned V2.4.2
+    # runtime (`OPENCODE_SESSION_ID`) even though an earlier contract claimed it
+    # was hook-only (#932); the binding adapter remains the source of lineage.
+    return NATIVE_ENV_VARS.get(agent_name)
 def project_identity():
     try:
         common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True, stderr=subprocess.DEVNULL).strip()
@@ -162,12 +166,14 @@ def emit(path, data, confidence, reason):
             env_name = native_env_name(agent)
             recovery_agent = agent if env_name and os.environ.get(env_name) == native_id else None
         else:
-            recovery_agent = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
+            recovery_agent = ("codex" if os.environ.get("CODEX_THREAD_ID") else
+                              "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else
+                              "opencode" if os.environ.get("OPENCODE_SESSION_ID") else None)
         if recovery_agent:
             out["recovery"] = f"bin/rig session retrofit --agent {recovery_agent} --from-env --source resume --json"
         elif agent == "opencode" and reason == "not_found":
-            # No ambient OpenCode session env exists; recovery names the native
-            # session explicitly rather than inventing an env source.
+            # No ambient ID in this process: name the native session explicitly
+            # rather than inferring one.
             out["recovery"] = f"bin/rig session bind --agent opencode --native-session-id {native_id} --source resume --json"
     if "--json" in sys.argv[1:]:
         print(json.dumps(out))
@@ -366,6 +372,28 @@ if native_id:
         emit(p,d,"exact","native_id"); raise SystemExit(0)
     cross = [(p,d) for p,d in records if d.get("schema_version") == 1 and d.get("agent") == agent and d.get("native", {}).get("session_id") == native_id]
     emit(None, None, "none", "cross_project" if cross else "not_found"); raise SystemExit(3 if cross else 1)
+def other_provider_env_conflict(record_agent):
+    """Classify the ambient IDs that are not this record's own provider.
+
+    - an inherited ID with no matching active record is ignored (a host process
+      can carry another provider's exported ID);
+    - an ID that matches an in-project record is a genuine second identity, so
+      the caller must fail closed rather than guess which one owns the process.
+    Returns "ambiguous" or "".
+    """
+    for agent_name, env_name in NATIVE_ENV_VARS.items():
+        if agent_name == record_agent:
+            continue
+        value = os.environ.get(env_name)
+        if not value:
+            continue
+        if any(record.get("schema_version") == 1 and
+               record.get("project", {}).get("identity") == project_id and
+               record.get("agent") == agent_name and
+               record.get("native", {}).get("session_id") == value
+               for _, record in records):
+            return "ambiguous"
+    return ""
 env_file = os.environ.get("RIG_SESSION_FILE")
 if "RIG_SESSION_FILE" in os.environ:
     p = confined_session_path(env_file)
@@ -376,9 +404,10 @@ if "RIG_SESSION_FILE" in os.environ:
         emit(None, None, "none", "malformed_record"); raise SystemExit(4)
     if d and isinstance(d.get("schema_version"), int) and d["schema_version"] > 1:
         emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
-    # A raw child can inherit its parent's launcher path and native ID.
-    if os.environ.get("CODEX_THREAD_ID") and os.environ.get("CLAUDE_CODE_SESSION_ID"):
-        emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
+    # A raw child can inherit its parent's launcher path and native ID, and a
+    # host can inherit another provider's exported ID. Compare only the signal
+    # for this record's own provider; an unrelated inherited ID is not evidence
+    # about this record (#932 review).
     state = d.get("lifecycle", {}).get("state", d.get("status")) if d else None
     if p and d and state == "active" and "done" not in p.parts:
         expected_anchor = os.environ.get("RIG_SESSION_ANCHOR")
@@ -389,11 +418,13 @@ if "RIG_SESSION_FILE" in os.environ:
         if d.get("schema_version") == 1 and not d.get("native", {}).get("session_id"):
             emit(None, None, "none", "invalid_native_binding"); raise SystemExit(3)
         if d.get("schema_version") == 1: require_valid_graph([(p, d)])
-        native_agent = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
-        native_env_id = os.environ.get("CODEX_THREAD_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID")
-        if native_agent and (d.get("schema_version") != 1 or d.get("project", {}).get("identity") != project_id or
-                             d.get("agent") != native_agent or d.get("native", {}).get("session_id") != native_env_id):
-            emit(None, None, "none", "native_conflict"); raise SystemExit(3)
+        if d.get("schema_version") == 1:
+            env_name = native_env_name(d.get("agent"))
+            native_env_id = os.environ.get(env_name) if env_name else None
+            if native_env_id and d.get("native", {}).get("session_id") != native_env_id:
+                emit(None, None, "none", "native_conflict"); raise SystemExit(3)
+            if other_provider_env_conflict(d.get("agent")) == "ambiguous":
+                emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
         emit(p, d, "exact", "launcher_file"); raise SystemExit(0)
     # The launcher can keep exporting an ended record's original path. A
     # completed record moves into done/; SessionEnd leaves an inactive record
@@ -419,13 +450,13 @@ if "RIG_SESSION_FILE" in os.environ:
                 emit(None, None, "none", "cross_project"); raise SystemExit(3)
             origin_agent = origin.get("agent")
             origin_native_id = origin.get("native", {}).get("session_id")
-            if not origin_native_id or origin_agent not in ("claude", "codex"):
+            if not origin_native_id or origin_agent not in ("claude", "codex", "opencode"):
                 emit(None, None, "none", "invalid_launcher_file"); raise SystemExit(3)
-            native_env_signals = [("codex", os.environ.get("CODEX_THREAD_ID")),
-                                  ("claude", os.environ.get("CLAUDE_CODE_SESSION_ID"))]
-            if any(value and (env_agent != origin_agent or value != origin_native_id)
-                   for env_agent, value in native_env_signals):
+            origin_env_id = os.environ.get(native_env_name(origin_agent))
+            if origin_env_id and origin_env_id != origin_native_id:
                 emit(None, None, "none", "native_conflict"); raise SystemExit(3)
+            if other_provider_env_conflict(origin_agent) == "ambiguous":
+                emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
             same_native = [(q, record) for q, record in records if record.get("schema_version") == 1 and
                            record.get("agent") == origin_agent and record.get("native", {}).get("session_id") == origin_native_id]
             if any(record.get("project", {}).get("identity") != project_id for _, record in same_native):
@@ -444,8 +475,8 @@ if "RIG_SESSION_FILE" in os.environ:
 if unsupported: emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
 if malformed: emit(None, None, "none", "malformed_record"); raise SystemExit(4)
 refuse_historical_flat()
-# Claude Code and Codex both expose native session identity through process
-# environment variables, and every subprocess they spawn (hooks, and every
+# Claude Code, Codex, and OpenCode expose native session identity through
+# process environment variables, and every subprocess they spawn (hooks, and every
 # ad-hoc tool-call shell) inherits those values via normal fork/exec — unlike
 # RIG_SESSION_FILE/ANCHOR, which a hook script can only export into its own
 # short-lived process, or the PID-sentinel scheme below, which breaks once a
@@ -462,15 +493,24 @@ if os.environ.get("CODEX_THREAD_ID"):
     native_env_signals.append(("codex", os.environ.get("CODEX_THREAD_ID")))
 if os.environ.get("CLAUDE_CODE_SESSION_ID"):
     native_env_signals.append(("claude", os.environ.get("CLAUDE_CODE_SESSION_ID")))
-# With no exact provider/ID or launcher file, two ambient IDs cannot identify
-# which host owns this process.
-if len(native_env_signals) > 1:
-    emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
+if os.environ.get("OPENCODE_SESSION_ID"):
+    native_env_signals.append(("opencode", os.environ.get("OPENCODE_SESSION_ID")))
 def fallback_native_conflict(data):
-    return (data.get("schema_version") == 1 and native_env_signals and
-            (data["project"].get("identity") != project_id or
-             any(data.get("agent") != env_agent or data["native"].get("session_id") != env_id
-                 for env_agent, env_id in native_env_signals)))
+    # Only a signal for the record's own provider can contradict that record.
+    # A host process can inherit another provider's exported ID (an OpenCode
+    # server launched from a Codex shell carries CODEX_THREAD_ID); treating that
+    # as a conflict blocked every session on the machine (#932 review).
+    if data.get("schema_version") != 1:
+        return False
+    env_name = native_env_name(data.get("agent"))
+    value = os.environ.get(env_name) if env_name else None
+    return (data["project"].get("identity") != project_id or
+            (bool(value) and data["native"].get("session_id") != value))
+# An ambient ID is evidence only when it matches an exact record for this
+# project. Signals with no record are ignored (typically inherited); two
+# distinct signals that both match are a real ambiguity.
+matched_native = []
+cross_project_native = False
 for native_env_agent, native_env_id in native_env_signals:
     matches = [(p, d) for p, d in records if d.get("schema_version") == 1 and
                d.get("project", {}).get("identity") == project_id and d.get("agent") == native_env_agent and
@@ -481,15 +521,22 @@ for native_env_agent, native_env_id in native_env_signals:
         if selected: matches = [selected]
         else: emit(None, None, "ambiguous", "duplicate_native_id"); raise SystemExit(2)
     if len(matches) == 1:
-        p, d = matches[0]
-        state = d.get("lifecycle", {}).get("state")
-        if state in ended_states:
-            emit(None, None, "none", "ended_record"); raise SystemExit(3)
-        if "done" in p.parts or state != "active":
-            emit(None, None, "none", "invalid_lifecycle_transition"); raise SystemExit(3)
-        emit(p, d, "exact", "native_id"); raise SystemExit(0)
+        matched_native.append(matches[0])
+        continue
     cross = [(p, d) for p, d in records if d.get("schema_version") == 1 and d.get("agent") == native_env_agent and d.get("native", {}).get("session_id") == native_env_id]
-    if cross: emit(None, None, "none", "cross_project"); raise SystemExit(3)
+    if cross: cross_project_native = True
+if len(matched_native) > 1:
+    emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
+if len(matched_native) == 1:
+    p, d = matched_native[0]
+    state = d.get("lifecycle", {}).get("state")
+    if state in ended_states:
+        emit(None, None, "none", "ended_record"); raise SystemExit(3)
+    if "done" in p.parts or state != "active":
+        emit(None, None, "none", "invalid_lifecycle_transition"); raise SystemExit(3)
+    emit(p, d, "exact", "native_id"); raise SystemExit(0)
+if cross_project_native:
+    emit(None, None, "none", "cross_project"); raise SystemExit(3)
 files = [(p,d) for p,d in records if "done" not in p.parts and d.get("lifecycle", {}).get("state", d.get("status")) == "active"]
 explicit_anchor = "RIG_SESSION_ANCHOR" in os.environ
 anchor = os.environ.get("RIG_SESSION_ANCHOR", "")
