@@ -647,24 +647,8 @@ def version_anchored_base(args):
     return None
 
 
-def resolve(args):
-    require_git_source(args.source_repo)
-    require_safe_rel(args.rel)
-
-    generated = is_generated_skill(args.rel)
-    if generated:
-        # Raises Refusal early for a structurally unusable skill path, before
-        # anything is scanned.
-        skill_command_name(args.rel)
-
-    # Rename carry-forward (#930) asks for the installed version's shape
-    # before any content-addressed scan, so a stale recorded baseline cannot
-    # turn a later release's rename into a conflict.
-    if args.installed_version:
-        anchored = version_anchored_base(args)
-        if anchored is not None:
-            return anchored
-
+def content_addressed_base(args, generated):
+    """The base proven by the manifest's recorded hash, or raise Refusal."""
     scanned = 0
     seen_template = False
     # Tags at which the canonical Claude command existed, for generated skills.
@@ -707,7 +691,7 @@ def resolve(args):
         seen_template = True
         rendered = matches(args, raw)
         if rendered is not None:
-            return tag, rendered, scanned, "recorded-hash"
+            return tag, rendered, scanned, "recorded-baseline"
 
     if generated and not seen_commands:
         raise Refusal(
@@ -743,6 +727,94 @@ def resolve(args):
     )
 
 
+def current_text(args):
+    """The file being upgraded, when the caller supplied and it is readable."""
+    if not args.current:
+        return None
+    try:
+        with open(args.current, encoding="utf-8", newline="") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def resolve(args):
+    """Choose the historical base nearest to the file on disk (#930, #942).
+
+    Two bases can be available for the same artifact:
+
+    - the installed-version shape (#930), which is correct when the file was
+      rebaselined by the upgrade that installed that version;
+    - the recorded-baseline shape, which is correct when the file was
+      preserved (interactive skip/EOF, a refused convergence, or an upgrade
+      run by a pre-#920 installer) and therefore still descends from an older
+      manifest baseline.
+
+    Comparing both against the current file picks the nearer one instead of
+    guessing which lifecycle produced it. Without a readable current file the
+    comparison is undefined, so the installed-version base keeps the #930
+    precedence. A tie also keeps it: that base is the safer default when the
+    file fits both shapes equally well.
+
+    Returns (tag, content, scanned, source, detail). `source` is
+    "installed-version", "recorded-baseline", "worktree", or "nearest".
+    """
+    require_git_source(args.source_repo)
+    require_safe_rel(args.rel)
+
+    generated = is_generated_skill(args.rel)
+    if generated:
+        # Raises Refusal early for a structurally unusable skill path, before
+        # anything is scanned.
+        skill_command_name(args.rel)
+
+    anchored = version_anchored_base(args) if args.installed_version else None
+
+    recorded = None
+    recorded_refusal = None
+    try:
+        recorded = content_addressed_base(args, generated)
+    except Refusal as refusal:
+        recorded_refusal = refusal
+
+    if anchored is not None and recorded is not None:
+        if anchored[0] == recorded[0] and anchored[1] == recorded[1]:
+            # Both pointers describe the same bytes; there is nothing to choose.
+            return anchored + ({},)
+        on_disk = current_text(args)
+        if on_disk is None:
+            return anchored + ({},)
+        anchored_distance = _line_distance(
+            anchored[1].decode("utf-8", "replace"), on_disk
+        )
+        recorded_distance = _line_distance(
+            recorded[1].decode("utf-8", "replace"), on_disk
+        )
+        chosen = anchored if anchored_distance <= recorded_distance else recorded
+        detail = {
+            "base_candidates": {
+                "installed-version": {
+                    "tag": anchored[0],
+                    "distance": anchored_distance,
+                },
+                "recorded-baseline": {
+                    "tag": recorded[0],
+                    "distance": recorded_distance,
+                },
+            }
+        }
+        return chosen[0], chosen[1], anchored[2] + recorded[2], "nearest", detail
+    if anchored is not None:
+        return anchored + ({},)
+    if recorded is not None:
+        return recorded + ({},)
+    # Neither base exists. Preserve the recorded-hash refusal: it is the one
+    # that names the manifest baseline the user can act on.
+    raise recorded_refusal or Refusal(
+        "no historical base could be resolved for %s" % args.rel
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-repo", required=True)
@@ -767,7 +839,7 @@ def main():
         return 1
 
     try:
-        tag, content, scanned, source = resolve(args)
+        tag, content, scanned, source, detail = resolve(args)
     except Refusal as refusal:
         doc = {"ok": False, "rel": args.rel, "reason": refusal.reason}
         doc.update(refusal.extra)
@@ -801,14 +873,16 @@ def main():
             }, separators=(",", ":")))
             return 2
 
-    print(json.dumps({
+    doc = {
         "ok": True,
         "rel": args.rel,
         "base_tag": tag,
         "base_source": source,
         "tags_scanned": scanned,
         "generated": is_generated_skill(args.rel),
-    }, separators=(",", ":")))
+    }
+    doc.update(detail or {})
+    print(json.dumps(doc, separators=(",", ":")))
     return 0
 
 

@@ -248,7 +248,82 @@ Original body.
 
   [ "$status" -eq 0 ]
   [[ "$output" == *'"base_tag":"v1.14.0"'* ]] || return 1
-  [[ "$output" == *'"base_source":"recorded-hash"'* ]] || return 1
+  [[ "$output" == *'"base_source":"recorded-baseline"'* ]] || return 1
+}
+
+# ── Nearest-base selection (#942) ────────────────────────────────────────────
+#
+# A preserved customization still descends from the recorded baseline, which
+# may be several releases older than the installed version. Anchoring only to
+# the installed version treats upstream text added in between as a deletion on
+# the user's side, so the resolver compares both shapes against the file on
+# disk and keeps the nearer one.
+
+@test "historical base: a preserved customization picks the nearer recorded baseline (#942)" {
+  _build_history
+  # The manifest recorded 1.14.0 and the file was preserved through the 1.17.0
+  # upgrade, then edited. Anchoring to 1.17.0 makes the "Added upstream line."
+  # paragraph look like a deletion; 1.14.0 is the shape it actually descends
+  # from.
+  local baseline current
+  baseline="$(_sha256_string "# wrap v1.14.0
+Original body.
+")"
+  current="$TEMP_DIR/current-wrap.md"
+  printf '# wrap v1.14.0\nOriginal body.\nMy local edit.\n' > "$current"
+
+  _resolve --rel .claude/commands/wrap.md --recorded-hash "$baseline" \
+    --installed-version 1.17.0 --current "$current" \
+    --output "$TEMP_DIR/base.out"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.14.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"nearest"'* ]] || return 1
+  [[ "$output" == *'"base_candidates"'* ]] || return 1
+  [ "$(_sha256 "$TEMP_DIR/base.out")" = "$baseline" ]
+}
+
+@test "historical base: a file at the installed version still picks that base (#942)" {
+  _build_history
+  # Stale recorded baseline (1.14.0) but the file was rebaselined at 1.17.0 and
+  # then edited: the installed shape is nearer, so #930's choice must survive.
+  local stale current
+  stale="$(_sha256_string "# wrap v1.14.0
+Original body.
+")"
+  current="$TEMP_DIR/current-wrap.md"
+  printf '# wrap v1.17.0\nOriginal body.\nAdded upstream line.\nMy local edit.\n' > "$current"
+
+  _resolve --rel .claude/commands/wrap.md --recorded-hash "$stale" \
+    --installed-version 1.17.0 --current "$current" \
+    --output "$TEMP_DIR/base.out"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.17.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"nearest"'* ]] || return 1
+  [ "$(_sha256 "$TEMP_DIR/base.out")" = "$(_sha256_string "# wrap v1.17.0
+Original body.
+Added upstream line.
+")" ]
+}
+
+@test "historical base: one available base is used without comparison (#942)" {
+  _build_history
+  # No readable current file, so the installed-version base keeps #930's
+  # precedence even though the recorded baseline still resolves.
+  local stale
+  stale="$(_sha256_string "# wrap v1.14.0
+Original body.
+")"
+
+  _resolve --rel .claude/commands/wrap.md --recorded-hash "$stale" \
+    --installed-version 1.17.0 --current "$TEMP_DIR/absent.md" \
+    --output "$TEMP_DIR/base.out"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.17.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"installed-version"'* ]] || return 1
+  [[ "$output" != *'"nearest"'* ]] || return 1
 }
 
 @test "historical base: an upstream-rendered baseline resolves after the placeholder conversion (#887)" {

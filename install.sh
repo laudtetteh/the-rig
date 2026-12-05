@@ -4214,7 +4214,16 @@ resolve_historical_base() {
   set -e
   if [[ "$status" -eq 0 ]]; then
     trap - RETURN
-    printf '%s\n' "$out"
+    # Two lines: the base file and the resolver's recorded reason for choosing
+    # it (#942). Callers split on the newline; the report carries the reason so
+    # a preserved-customization base choice is auditable.
+    local base_source=""
+    base_source="$(python3 -c 'import json,sys
+try:
+    print(json.loads(sys.argv[1]).get("base_source", ""))
+except Exception:
+    print("")' "$reason" 2>/dev/null || true)"
+    printf '%s\n%s\n' "$out" "$base_source"
     return 0
   fi
   rm -f "$out"
@@ -4319,6 +4328,7 @@ payload = {
     "fallback": doc.get("fallback", ""),
     "reason": doc.get("reason", ""),
     "no_base": bool(doc.get("no_base")),
+    "base_source": doc.get("base_source", ""),
     "conflict_count": len(conflicts),
     "conflicts": bounded,
     "truncated": len(conflicts) > LIMIT,
@@ -4379,6 +4389,7 @@ print("\x1f".join([
     flat(doc.get("mode", "")),
     flat(doc.get("fallback", "")),
     flat(doc.get("reason", "")),
+    flat(doc.get("base_source", "")),
 ]))
 PYEOF
 )"
@@ -4389,9 +4400,10 @@ PYEOF
   MERGE_MODE=""
   MERGE_FALLBACK=""
   MERGE_REASON=""
+  MERGE_BASE_SOURCE=""
   if [[ -n "$parsed" ]]; then
     IFS=$'\x1f' read -r MERGE_STATUS MERGE_OUTPUT MERGE_CONFLICTS MERGE_KEYS \
-      MERGE_MODE MERGE_FALLBACK MERGE_REASON <<< "$parsed"
+      MERGE_MODE MERGE_FALLBACK MERGE_REASON MERGE_BASE_SOURCE <<< "$parsed"
   fi
 }
 
@@ -4434,7 +4446,7 @@ _merged_write_preserving_mode() {
 # evaluated as shell. Never writes to $dest itself.
 attempt_convergence_merge() {
   local src="$1" dest="$2" rel="$3" manifest_hash="${4:-}" installed_version="${5:-}"
-  local tool out report status base base_arg base_failure
+  local tool out report status base base_arg base_failure resolved base_source
   local _mode="$UPGRADE_CONFLICT_MODE" _mode_note="" _stderr_target="/dev/null"
   command -v python3 >/dev/null 2>&1 || {
     printf '{"ok":false,"output":"","conflicts":[],"reason":"python3 unavailable"}\n'
@@ -4449,7 +4461,9 @@ attempt_convergence_merge() {
   # three-way merge. Failure here is not fatal: the helpers still run without
   # --base and report a conflict rather than guessing.
   base_arg=()
-  if base="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
+  if resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
+    base="${resolved%%$'\n'*}"
+    base_source="${resolved#*$'\n'}"
     base_arg=(--base "$base")
     base_failure=""
   else
@@ -4498,9 +4512,10 @@ out = {
     "mode": doc.get("mode", ""),
     "fallback": fallback,
     "reason": doc.get("reason", ""),
+    "base_source": sys.argv[4],
 }
 print(json.dumps(out, separators=(",", ":")))
-' "$report" "$out" "$_mode_note" 2>/dev/null || printf '{"ok":true,"partial":false,"output":"%s","conflicts":[]}\n' "$out"
+' "$report" "$out" "$_mode_note" "$base_source" 2>/dev/null || printf '{"ok":true,"partial":false,"output":"%s","conflicts":[]}\n' "$out"
     return 0
   fi
   rm -f "$out"
@@ -4535,9 +4550,10 @@ out = {
     "fallback": fallback,
     "reason": doc.get("reason", ""),
     "no_base": bool(doc.get("no_base") or base_failure),
+    "base_source": sys.argv[4],
 }
 print(json.dumps(out, separators=(",", ":")))
-' "$report" "$base_failure" "$_mode_note" 2>/dev/null || echo '{"ok":false,"output":"","conflicts":[]}'
+' "$report" "$base_failure" "$_mode_note" "$base_source" 2>/dev/null || echo '{"ok":false,"output":"","conflicts":[]}'
   return 1
 }
 
@@ -4859,6 +4875,7 @@ except Exception:
           blank
           warn "Converged with conflicts: ${rel}"
           echo "  ${_conflict_count} conflicting block(s) kept your side; every other upstream change was applied."
+          [[ -n "$MERGE_BASE_SOURCE" ]] && echo "  Base selection: ${MERGE_BASE_SOURCE}"
           [[ "$MERGE_MODE" == "markers" ]] && echo "  Resolve the markers in place: grep -n '^<<<<<<<' '$dest'"
           if [[ -n "$MERGE_FALLBACK" ]]; then
             echo "  ${MERGE_FALLBACK}"
@@ -5230,7 +5247,8 @@ rig_artifact_unchanged() {
   [[ "$current" == "$recorded" ]] && return 0
   [[ "$layer" == project && "$rel" == .claude/commands/*.md ]] || return 1
   if proven="$(resolve_historical_base "$rel" "$current")"; then
-    rm -f "$proven"
+    # Success is two lines: the base file, then the recorded selection reason.
+    rm -f "${proven%%$'\n'*}"
     return 0
   fi
   # Only the resolver's "proof unavailable" refusals are surfaced; a plain
@@ -5404,6 +5422,7 @@ except Exception:
     print(0)' 2>/dev/null || echo 0)" "$report_path"
     warn "Carried customization from $old_rel into $new_rel with conflicts"
     info "  Every non-overlapping upstream change was applied; the old file is kept."
+    [[ -n "$MERGE_BASE_SOURCE" ]] && info "  Base selection: ${MERGE_BASE_SOURCE}"
     info "  Delete $old_rel once $new_rel is reviewed."
     [[ -n "$report_path" ]] && info "  Conflict report: $report_path"
     # The copy loop already classified the new path this run; replace that row
