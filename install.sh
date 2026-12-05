@@ -319,18 +319,18 @@ rendered_project_template_hash() {
   local rel="${3:-}"
 
   is_project_upgrade_base "$base" "$rel" || return 0
-  grep -Eq '\[(REPO_ROOT|BASE_BRANCH|Project Name)\]' "$src" 2>/dev/null || return 0
+  grep -Eq '\[(REPO_ROOT|BASE_BRANCH|Project Name|UPSTREAM_REPO)\]' "$src" 2>/dev/null || return 0
   command -v python3 >/dev/null 2>&1 || return 0
 
   local target_abs rendered_hash rendered_tmp
   target_abs="$(cd "$TARGET" && pwd)"
   rendered_tmp="$(mktemp /tmp/rig-rendered-template-XXXXXX)"
-  python3 - "$src" "$rendered_tmp" "$target_abs" "$BASE_BRANCH" "$PROJECT_NAME" <<'PYEOF'
+  python3 - "$src" "$rendered_tmp" "$target_abs" "$BASE_BRANCH" "$PROJECT_NAME" "$UPSTREAM_REPO" <<'PYEOF'
 import json
 import shlex
 import sys
 
-source, target, repo_root, base_branch, project_name = sys.argv[1:]
+source, target, repo_root, base_branch, project_name, upstream_repo = sys.argv[1:]
 with open(source, "r", encoding="utf-8") as fh:
     content = fh.read()
 if source.endswith("/.claude/settings.json"):
@@ -340,6 +340,7 @@ if source.endswith("/.claude/settings.json"):
 content = content.replace("[REPO_ROOT]", repo_root)
 content = content.replace("[BASE_BRANCH]", base_branch)
 content = content.replace("[Project Name]", project_name)
+content = content.replace("[UPSTREAM_REPO]", upstream_repo)
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(content)
 PYEOF
@@ -1108,6 +1109,18 @@ GLOBAL_TEMPLATES="$SCRIPT_DIR/templates/global"
 PROJECT_TEMPLATES="$SCRIPT_DIR/templates/project"
 INSTALLER_VERSION="$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo "unknown")"
 CAPABILITY_MANIFEST="${_RIG_CAPABILITY_MANIFEST:-$SCRIPT_DIR/installer/capabilities.v1.json}"
+# The upstream repository slug has exactly one source of truth. Templates ship
+# an [UPSTREAM_REPO] placeholder; every render site below reads the value here
+# so a fork retargets installer/upstream-repo.txt and nothing else (#887).
+UPSTREAM_REPO=""
+if [[ -r "$SCRIPT_DIR/installer/upstream-repo.txt" ]]; then
+  UPSTREAM_REPO="$(awk '!/^[[:space:]]*#/ && NF { print $1; exit }' \
+    "$SCRIPT_DIR/installer/upstream-repo.txt")"
+fi
+if [[ -z "$UPSTREAM_REPO" ]]; then
+  error "installer/upstream-repo.txt is missing a repository slug."
+  exit 1
+fi
 _EARLY_PREFLIGHT=false
 _EARLY_PREFLIGHT_JSON=false
 # issue #476: the real AGENT_MODE assignment happens much later, inside the
@@ -4492,13 +4505,13 @@ print(json.dumps(out, separators=(",", ":")))
 # The manifest baseline to record after convergence: what Rig itself would
 # install at this path, never the merged result, so the local customization
 # stays detectable on the next upgrade (#636). Only the named workflow files
-# receive post-copy [BASE_BRANCH] substitution; other templates may mention
-# placeholders as literal documentation (bin/rig mentions [Project Name]) and
-# are copied verbatim.
+# receive post-copy [BASE_BRANCH]/[UPSTREAM_REPO] substitution; other templates
+# may mention placeholders as literal documentation (bin/rig mentions
+# [Project Name]) and are copied verbatim.
 converged_manifest_baseline() {
   local src="$1" base="$2" rel="$3" new_hash="$4" baseline
   case "$rel" in
-    .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
+    .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.claude/commands/rig-gaps.md|.claude/commands/rig-help.md|.claude/commands/rig-upgrade.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
       baseline="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
       [[ -n "$baseline" ]] || baseline="$new_hash"
       ;;
@@ -4684,10 +4697,12 @@ _copy_upgrade_existing() {
   fi
 
   if [[ -n "$manifest_hash" && "$dest_hash" != "$manifest_hash" ]] &&
-     grep -q '\[BASE_BRANCH\]' "$src" 2>/dev/null; then
+     grep -Eq '\[(BASE_BRANCH|UPSTREAM_REPO)\]' "$src" 2>/dev/null; then
     local rendered_src rendered_hash raw_dest raw_dest_hash
     rendered_src="$(mktemp /tmp/rig-base-branch-rendered-XXXXXX)"
-    sed "s/\\[BASE_BRANCH\\]/$(sed_escape_replacement "$BASE_BRANCH")/g" "$src" > "$rendered_src"
+    sed -e "s/\\[BASE_BRANCH\\]/$(sed_escape_replacement "$BASE_BRANCH")/g" \
+        -e "s/\\[UPSTREAM_REPO\\]/$(sed_escape_replacement "$UPSTREAM_REPO")/g" \
+        "$src" > "$rendered_src"
     rendered_hash="$(sha256_file "$rendered_src")"
     rm -f "$rendered_src"
     if [[ -n "$rendered_hash" && "$dest_hash" == "$rendered_hash" ]]; then
@@ -4700,13 +4715,14 @@ _copy_upgrade_existing() {
     fi
 
     raw_dest="$(mktemp /tmp/rig-base-branch-raw-dest-XXXXXX)"
-    python3 - "$dest" "$BASE_BRANCH" "$raw_dest" <<'PYEOF'
+    python3 - "$dest" "$BASE_BRANCH" "$UPSTREAM_REPO" "$raw_dest" <<'PYEOF'
 import sys
 
-source, base_branch, target = sys.argv[1:]
+source, base_branch, upstream_repo, target = sys.argv[1:]
 with open(source, "r", encoding="utf-8") as fh:
     content = fh.read()
 content = content.replace(base_branch, "[BASE_BRANCH]")
+content = content.replace(upstream_repo, "[UPSTREAM_REPO]")
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(content)
 PYEOF
@@ -7348,9 +7364,11 @@ PYEOF
     fi
   fi
 
-  # Substitute [BASE_BRANCH] in CLAUDE.md, commands, and process files.
-  # Covers both inline (.claude/commands/) and external (.rig/processes/) paths.
+  # Substitute [BASE_BRANCH] and [UPSTREAM_REPO] in CLAUDE.md, commands, and
+  # process files. Covers both inline (.claude/commands/) and external
+  # (.rig/processes/) paths.
   _BASE_ESC="$(sed_escape_replacement "$BASE_BRANCH")"
+  _UPSTREAM_ESC="$(sed_escape_replacement "$UPSTREAM_REPO")"
   _subst_base_branch() {
     local f="$1" base="$TARGET" rel target_rig_dir="${_TARGET_RIG_DIR:-}"
     [[ -f "$f" ]] || return 0
@@ -7370,6 +7388,7 @@ PYEOF
     # agent-plan: classification only, never substitute placeholders.
     [[ "$AGENT_DRY_RUN" == true ]] && return 0
     sed_inplace "s/\\[BASE_BRANCH\\]/${_BASE_ESC}/g" "$f"
+    sed_inplace "s/\\[UPSTREAM_REPO\\]/${_UPSTREAM_ESC}/g" "$f"
     # Refresh the manifest hash for whatever this substitution just changed.
     # A manifest entry recorded earlier in this same run (by copy_file()'s
     # write_manifest_entry() call, before this substitution ever ran) goes
@@ -7409,6 +7428,12 @@ PYEOF
   _subst_base_branch "$TARGET/CLAUDE.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-ship.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-post-merge.md"
+  # These three command files carry [UPSTREAM_REPO] but no usable
+  # [BASE_BRANCH] site. Before #887 they were never passed here, so a converted
+  # template would ship the raw placeholder.
+  _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-help.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md"
   # .rig/processes/ may be in-repo or external
   _TARGET_RIG_DIR="$TARGET/.rig"
   if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
@@ -7416,7 +7441,7 @@ PYEOF
   fi
   _subst_base_branch "$_TARGET_RIG_DIR/processes/POST_MERGE_WORKFLOW.md"
   _subst_base_branch "$_TARGET_RIG_DIR/processes/SHIP_WORKFLOW.md"
-  success "Substituted [BASE_BRANCH] → $BASE_BRANCH in workflow files"
+  success "Substituted [BASE_BRANCH] → $BASE_BRANCH and [UPSTREAM_REPO] → $UPSTREAM_REPO in workflow files"
 
   # Renamed commands are retired only after the replacements are installed and
   # [BASE_BRANCH]-substituted, so the manifest proves each replacement intact.
@@ -8558,11 +8583,14 @@ else
 fi
 blank
 
+_next_step=1
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" claude; then
-  echo "  1. Fill in $CLAUDE_CONFIG_ROOT/CLAUDE.md:"
+  echo "  $_next_step. Fill in $CLAUDE_CONFIG_ROOT/CLAUDE.md:"
   echo "     - '## Stack defaults' — the languages and frameworks you use"
   echo "     - '## Personal context' — your name, role, and working style"
-  echo "  2. Optional: $CLAUDE_CONFIG_ROOT/rig-rules/ holds the longer on-demand rules"
+  _next_step=$((_next_step + 1))
+  echo "  $_next_step. Optional: $CLAUDE_CONFIG_ROOT/rig-rules/ holds the longer on-demand rules"
+  _next_step=$((_next_step + 1))
   blank
 fi
 
@@ -8572,16 +8600,30 @@ if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" codex; then
 fi
 
 if [[ "$DO_PROJECT" == true ]]; then
-  echo "  3. Fill in ${TARGET:-your-project}/CLAUDE.md"
+  echo "  $_next_step. Fill in ${TARGET:-your-project}/CLAUDE.md"
   echo "     (stack, conventions, off-limits paths)"
   blank
+  _next_step=$((_next_step + 1))
   if has_agent "$PROJECT_AGENT" claude; then
-    echo "  4. Open a Claude Code session in your project and run /rig-kickoff or /rig-task"
+    echo "  $_next_step. Open a Claude Code session in your project and run /rig-kickoff or /rig-task"
     blank
   fi
   if has_agent "$PROJECT_AGENT" codex; then
-    echo "  4. Open a Codex session in your project and run \$rig-kickoff or \$rig-task"
+    echo "  $_next_step. Open a Codex session in your project and run \$rig-kickoff or \$rig-task"
     blank
+  fi
+  if has_agent "$PROJECT_AGENT" opencode; then
+    echo "  $_next_step. Open an OpenCode session in your project and run /rig-kickoff or /rig-task"
+    echo "     Generated commands: .opencode/commands; generated skills: .opencode/skills"
+    blank
+    # Provider-aware remediation: OpenCode's verified project mode (v2.4.2 CLI)
+    # reads a project AGENTS.md before CLAUDE.md, so the Rig brain can be
+    # hidden unless it is included there too.
+    if [[ -n "${TARGET:-}" && -f "$TARGET/AGENTS.md" ]]; then
+      echo "  OpenCode: project AGENTS.md takes precedence over CLAUDE.md in the verified"
+      echo "  v2.4.2 CLI. Include the Rig brain in AGENTS.md explicitly."
+      blank
+    fi
   fi
 fi
 
@@ -8596,7 +8638,7 @@ if has_agent "$GLOBAL_AGENT" codex || has_agent "$PROJECT_AGENT" codex; then
   echo "  Codex hooks: open /hooks, review The Rig project hooks, and trust their current definitions."
 fi
 
-echo "Documentation: https://github.com/laudtetteh/the-rig"
+echo "Documentation: https://github.com/$UPSTREAM_REPO"
 blank
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   echo "RIG_UPGRADE_REVIEW_REQUIRED=$UPGRADE_REVIEW_REQUIRED"

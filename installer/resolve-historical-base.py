@@ -385,6 +385,24 @@ def generated_candidate(source_repo, tag, rel, base_branch, seen_commands):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def upstream_repo_value():
+    """Return the current tree's upstream slug, or None when unreadable.
+
+    installer/upstream-repo.txt is the single source of truth (#887). A
+    historical generator is replayed from a temp directory that holds only the
+    .py file, so the value is passed through RIG_UPSTREAM_REPO instead.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "upstream-repo.txt")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            values = [line.strip() for line in handle
+                      if line.strip() and not line.lstrip().startswith("#")]
+    except OSError:
+        return None
+    return values[0] if len(values) == 1 else None
+
+
 def replay_generator(generator_file, commands_dir, name, inner, base_branch):
     """Run one generator over one command tree and return the named artifact."""
     sources = sorted(
@@ -397,10 +415,20 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch):
     output_dir = tempfile.mkdtemp(prefix=".rig-histbase-out.")
     try:
         try:
+            # The historical generator alone has no sibling upstream-repo.txt
+            # (issue #887). Supply the current tree's single-source slug so a
+            # converted template's [UPSTREAM_REPO] renders exactly as the
+            # downstream install did. Generators older than the placeholder
+            # ignore the variable.
+            env = dict(os.environ)
+            upstream = upstream_repo_value()
+            if upstream:
+                env["RIG_UPSTREAM_REPO"] = upstream
             proc = subprocess.run(
                 [sys.executable, generator_file, "--output", output_dir,
                  "--base-branch", base_branch or "[BASE_BRANCH]"] + sources,
                 capture_output=True,
+                env=env,
                 # A historical generator that hangs or reads stdin would
                 # otherwise stall the upgrade, or eat the interactive
                 # installer's input.

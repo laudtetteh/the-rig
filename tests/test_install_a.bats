@@ -727,3 +727,71 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
   [[ "$output" == *".rig/VERSION"* ]] || return 1
   [[ "$output" == *".codex/config.toml"* ]] || return 1
 }
+
+# ── Upstream repository placeholder (#887) ───────────────────────────────────
+
+@test "upstream placeholder: a fresh install renders the slug in every converted file" {
+  run_installer --strategy upgrade
+  [ "$status" -eq 0 ]
+
+  # No raw placeholder may survive anywhere the install wrote.
+  if grep -rq '\[UPSTREAM_REPO\]' "$TEST_PROJECT"; then return 1; fi
+  for rel in \
+    .claude/commands/rig-help.md \
+    .claude/commands/rig-upgrade.md \
+    CLAUDE.md; do
+    grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/$rel" || return 1
+  done
+}
+
+@test "upstream placeholder: generated Codex and OpenCode mirrors render the slug" {
+  local fake_bin="$TEMP_DIR/bin"
+  mkdir -p "$fake_bin"
+  cat > "$fake_bin/opencode" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--version" ]] && printf 'opencode v2.4.2\n'
+SH
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/codex"
+  chmod +x "$fake_bin/opencode" "$fake_bin/codex"
+
+  run env PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only \
+    --target "$TEST_PROJECT" --project-name "TestProject" --tracking repo \
+    --strategy upgrade --project-agent all --yes </dev/null
+  [ "$status" -eq 0 ]
+
+  if grep -rq '\[UPSTREAM_REPO\]' "$TEST_PROJECT"; then return 1; fi
+  for rel in \
+    .agents/skills/rig-help/references/command.md \
+    .opencode/skills/rig-upgrade/SKILL.md \
+    .opencode/commands/rig-help.md \
+    .opencode/commands/rig-upgrade.md; do
+    [ -f "$TEST_PROJECT/$rel" ] || return 1
+    grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/$rel" || return 1
+  done
+}
+
+@test "upstream placeholder: upgrade after the conversion reports no customized files" {
+  run_installer --strategy upgrade
+  [ "$status" -eq 0 ]
+
+  # A pre-fix install wrote the same rendered bytes this install wrote, so the
+  # on-disk seed already matches. Additionally seed the stale raw-template
+  # manifest shape #498 left behind for a file that has no [BASE_BRANCH] site
+  # (rig-help.md carries only [UPSTREAM_REPO]), which is exactly what the
+  # widened un-render gate must converge.
+  local help="$TEST_PROJECT/.claude/commands/rig-help.md"
+  local manifest="$TEST_PROJECT/.rig/memory/.rig-manifest"
+  local raw_hash tmp
+  raw_hash="$(_sha256 "$REPO_ROOT/templates/project/.claude/commands/rig-help.md")"
+  tmp="$TEMP_DIR/manifest"
+  grep -v '  \.claude/commands/rig-help\.md$' "$manifest" > "$tmp" || true
+  printf '%s  %s\n' "$raw_hash" ".claude/commands/rig-help.md" >> "$tmp"
+  mv "$tmp" "$manifest"
+
+  run_installer --strategy upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+  [[ "$output" != *"Customized files requiring manual review:"* ]] || return 1
+  grep -Fq 'laudtetteh/the-rig' "$help"
+  if grep -Fq '[UPSTREAM_REPO]' "$help"; then return 1; fi
+}

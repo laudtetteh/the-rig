@@ -5,15 +5,20 @@
 # Catalog rows are: priority|id|evidence function|suppression function|copy.
 # Evidence and suppression names are static; project content is never evaluated.
 
-# A command counts as installed when Claude Code or Codex has it: the Claude
-# command file, a generated Codex skill, or a hand-maintained Codex skill
-# (sprint). A Codex-only install has no .claude/commands directory. OpenCode
-# commands are not counted here yet (#897), so an OpenCode-only install shows
-# no command tip from this check.
+# A command counts as installed when the project carries any provider's
+# artifact for it: the Claude command file, a generated Codex skill, a
+# hand-maintained Codex skill (sprint), or an OpenCode command/skill. A
+# Codex-only install has no .claude/commands directory and an OpenCode-only
+# install has no .claude or .agents tree, so every layout must be checked.
+# Tips are delivered by the Claude Code and Codex session-start hooks; OpenCode
+# has no equivalent injection path yet (#897), so this availability check only
+# matters once that delivery decision changes.
 tip_command_available() {
   [[ -f "$REPO/.claude/commands/$1.md" ||
     -f "$REPO/.agents/skills/$1/SKILL.md" ||
-    -f "$REPO/.codex/skills/$1/SKILL.md" ]]
+    -f "$REPO/.codex/skills/$1/SKILL.md" ||
+    -f "$REPO/.opencode/commands/$1.md" ||
+    -f "$REPO/.opencode/skills/$1/SKILL.md" ]]
 }
 
 # Evidence of use is a whole command invocation (/name or $name) sitting where a
@@ -46,10 +51,10 @@ tip_command_already_used() {
 }
 
 # How the active provider invokes a Rig workflow, matching session-start.sh's
-# rig_workflow_invocation: /name for Claude, $name for Codex.
+# rig_workflow_invocation: /name for Claude and OpenCode, $name for Codex.
 tip_invocation() {
   case "${RIG_AGENT:-claude}" in
-    claude) printf '/%s' "$1" ;;
+    claude|opencode) printf '/%s' "$1" ;;
     codex) printf '$%s' "$1" ;;
     *) printf 'the %s workflow' "$1" ;;
   esac

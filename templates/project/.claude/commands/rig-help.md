@@ -199,4 +199,4 @@ For Claude Code, the project wiring and bundled Claude Code commands provide fou
   row is a convenience gap, never a capability loss
 - For a complete provider-aware skill inventory (which Rig skills are installed, with scope and per-provider availability), run `/rig-skills` (Codex `$rig-skills`)
 - For full command details, read the relevant `.claude/commands/[name].md` file
-- For Rig storage, identity, and manifest terms, see the [glossary](https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md)
+- For Rig storage, identity, and manifest terms, see the [glossary](https://github.com/[UPSTREAM_REPO]/blob/main/docs/glossary.md)

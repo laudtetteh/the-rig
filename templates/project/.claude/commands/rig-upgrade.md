@@ -252,7 +252,7 @@ fi
 GITHUB_VERSION=""
 GITHUB_DATE=""
 if command -v gh >/dev/null 2>&1; then
-  _gh_json=$(gh release view --repo laudtetteh/the-rig --json tagName,publishedAt 2>/dev/null || true)
+  _gh_json=$(gh release view --repo [UPSTREAM_REPO] --json tagName,publishedAt 2>/dev/null || true)
   if [[ -n "$_gh_json" ]]; then
     GITHUB_VERSION=$(echo "$_gh_json" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['tagName'])" 2>/dev/null || true)
     GITHUB_DATE=$(echo "$_gh_json" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['publishedAt'][:10])" 2>/dev/null || true)

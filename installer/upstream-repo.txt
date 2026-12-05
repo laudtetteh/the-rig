@@ -4,9 +4,8 @@
 # to equal this value, and rejects any other `<owner>/the-rig` reference.
 # A fork retargets by changing this one line.
 #
-# The shipped templates still carry the literal slug at each reference site
-# because the installer does not yet substitute a placeholder. Converting them
-# to an `[UPSTREAM_REPO]` placeholder is batched into the install lane
-# (install.sh:265 and install.sh:271) so the shipped text is never rendered with
-# an unreplaced placeholder.
+# Shipped templates carry the `[UPSTREAM_REPO]` placeholder instead of the
+# literal (#887). install.sh reads this file and substitutes the placeholder at
+# install and upgrade time; the Codex/OpenCode generators read it too, so the
+# installed tree never contains an unreplaced placeholder.
 laudtetteh/the-rig

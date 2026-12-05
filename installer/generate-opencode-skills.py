@@ -11,14 +11,36 @@ future shared tree needs explicit consumer-aware provenance and migration.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
+from typing import Optional
 
 from opencode_workflow_contract import guard_body, rewrite_command_paths
 
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 SHELL_BLOCK = re.compile(r"![ \t]*`")
+
+
+def upstream_repo() -> Optional[str]:
+    """Return the single-source upstream slug, or None when unavailable.
+
+    See generate-codex-skills.py: the sibling file is the normal source,
+    RIG_UPSTREAM_REPO covers historical replay, and an absent value leaves a
+    pre-#887 template untouched.
+    """
+    value = os.environ.get("RIG_UPSTREAM_REPO", "").strip()
+    if value:
+        return value
+    try:
+        text = (Path(__file__).resolve().parent / "upstream-repo.txt").read_text(
+            encoding="utf-8")
+    except OSError:
+        return None
+    values = [line.strip() for line in text.splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
+    return values[0] if len(values) == 1 else None
 
 
 def generate(output: Path, sources: list[Path], base_branch: str) -> None:
@@ -42,6 +64,9 @@ def generate(output: Path, sources: list[Path], base_branch: str) -> None:
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"command source must be a regular file: {source}")
         body = source.read_text(encoding="utf-8").replace("[BASE_BRANCH]", base_branch)
+        repo = upstream_repo()
+        if repo:
+            body = body.replace("[UPSTREAM_REPO]", repo)
         body = rewrite_command_paths(body, f".claude/commands/{name}.md")
         if not body.strip():
             raise ValueError(f"empty Rig command source: {source}")

@@ -445,3 +445,62 @@ EOF
   fi
   if grep -Fq 'fewer-prompts' "$RIG_DIR/contextual-tips.sh"; then return 1; fi
 }
+
+# ── Provider coverage (#897) ─────────────────────────────────────────────────
+
+@test "#897: every provider's command artifact counts as installed" {
+  # Claude command file.
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$RIG_DIR/contextual-tips.sh"; tip_command_available rig-task' \
+    _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+
+  # Generated Codex skill and hand-maintained Codex skill.
+  rm "$REPO/.claude/commands/rig-task.md"
+  mkdir -p "$REPO/.agents/skills/rig-task"
+  : > "$REPO/.agents/skills/rig-task/SKILL.md"
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$RIG_DIR/contextual-tips.sh"; tip_command_available rig-task' \
+    _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+  rm -rf "$REPO/.agents/skills/rig-task"
+  mkdir -p "$REPO/.codex/skills/rig-task"
+  : > "$REPO/.codex/skills/rig-task/SKILL.md"
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$RIG_DIR/contextual-tips.sh"; tip_command_available rig-task' \
+    _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+
+  # OpenCode command file and OpenCode skill.
+  rm -rf "$REPO/.codex/skills/rig-task"
+  mkdir -p "$REPO/.opencode/commands"
+  : > "$REPO/.opencode/commands/rig-task.md"
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$RIG_DIR/contextual-tips.sh"; tip_command_available rig-task' \
+    _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+  rm "$REPO/.opencode/commands/rig-task.md"
+  mkdir -p "$REPO/.opencode/skills/rig-task"
+  : > "$REPO/.opencode/skills/rig-task/SKILL.md"
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$RIG_DIR/contextual-tips.sh"; tip_command_available rig-task' \
+    _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+}
+
+@test "#897: OpenCode invocation renders /name while Codex keeps \$name" {
+  run bash -c 'RIG_AGENT=opencode; source "$1"; tip_invocation rig-task' \
+    _ "$RIG_DIR/contextual-tips.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/rig-task" ]
+
+  run bash -c 'RIG_AGENT=claude; source "$1"; tip_invocation rig-task' \
+    _ "$RIG_DIR/contextual-tips.sh"
+  [ "$output" = "/rig-task" ]
+
+  run bash -c 'RIG_AGENT=codex; source "$1"; tip_invocation rig-task' \
+    _ "$RIG_DIR/contextual-tips.sh"
+  [ "$output" = '$rig-task' ]
+}
+
+@test "#897: README scopes tips to providers that actually inject them" {
+  grep -Fq 'Tips are delivered by the Claude Code and Codex' \
+    "$BATS_TEST_DIRNAME/../README.md"
+  grep -Fq 'OpenCode sessions do not receive tips yet' \
+    "$BATS_TEST_DIRNAME/../README.md"
+}

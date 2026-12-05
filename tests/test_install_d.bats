@@ -629,6 +629,53 @@ sys.exit(1)
   [[ "$output" != *"RIG_UPGRADE_REVIEW_REQUIRED="* ]] || return 1
 }
 
+@test "next steps: an OpenCode-only project install names the generated command surfaces" {
+  local fake_bin="$TEMP_DIR/bin"
+  mkdir -p "$fake_bin"
+  cat > "$fake_bin/opencode" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--version" ]] && printf 'opencode v2.4.2\n'
+SH
+  chmod +x "$fake_bin/opencode"
+
+  run env PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only \
+    --target "$TEST_PROJECT" --project-name TestProject --tracking repo \
+    --strategy upgrade --project-agent opencode --yes </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Open an OpenCode session in your project and run /rig-kickoff or /rig-task"* ]] || return 1
+  [[ "$output" == *".opencode/commands"* ]] || return 1
+  [[ "$output" == *".opencode/skills"* ]] || return 1
+  # The project-only list starts at 1 instead of skipping to 3.
+  [[ "$output" == *"  1. Fill in "* ]] || return 1
+  [[ "$output" != *"  3. Fill in "* ]] || return 1
+}
+
+@test "next steps: OpenCode remediation names AGENTS.md precedence when it exists" {
+  local fake_bin="$TEMP_DIR/bin"
+  mkdir -p "$fake_bin"
+  cat > "$fake_bin/opencode" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--version" ]] && printf 'opencode v2.4.2\n'
+SH
+  chmod +x "$fake_bin/opencode"
+  printf '# Project instructions\n' > "$TEST_PROJECT/AGENTS.md"
+
+  run env PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only \
+    --target "$TEST_PROJECT" --project-name TestProject --tracking repo \
+    --strategy upgrade --project-agent opencode --yes </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project AGENTS.md takes precedence over CLAUDE.md"* ]] || return 1
+}
+
+@test "next steps: a Claude project install keeps its existing numbered lines" {
+  run_installer --strategy upgrade
+  [ "$status" -eq 0 ]
+  # With no global layer, the project steps are 1 and 2.
+  [[ "$output" == *"  1. Fill in $TEST_PROJECT/CLAUDE.md"* ]] || return 1
+  [[ "$output" == *"  2. Open a Claude Code session in your project and run /rig-kickoff or /rig-task"* ]] || return 1
+  [[ "$output" != *"Open an OpenCode session"* ]] || return 1
+}
+
 @test "upgrade summary counts an untracked user-owned file separately" {
   run_installer --strategy overwrite
   [ "$status" -eq 0 ]

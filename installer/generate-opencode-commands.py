@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
+from typing import Optional
 
 from opencode_workflow_contract import guard_body, rewrite_command_paths
 
@@ -16,6 +18,26 @@ ARG_TEMPLATE = re.compile(r"\{\{\s*args\s*\}\}|\$ARGUMENTS\b", re.IGNORECASE)
 POSITIONAL = re.compile(r"\$([1-9])\b")
 MULTI_DIGIT_POSITIONAL = re.compile(r"\$[0-9]{2,}")
 BARE_POSITIONAL = re.compile(r"\$[0-9]")
+
+
+def upstream_repo() -> Optional[str]:
+    """Return the single-source upstream slug, or None when unavailable.
+
+    See generate-codex-skills.py: the sibling file is the normal source,
+    RIG_UPSTREAM_REPO covers historical replay, and an absent value leaves a
+    pre-#887 template untouched.
+    """
+    value = os.environ.get("RIG_UPSTREAM_REPO", "").strip()
+    if value:
+        return value
+    try:
+        text = (Path(__file__).resolve().parent / "upstream-repo.txt").read_text(
+            encoding="utf-8")
+    except OSError:
+        return None
+    values = [line.strip() for line in text.splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
+    return values[0] if len(values) == 1 else None
 
 
 def reserved_names(path: Path | None) -> set[str]:
@@ -42,6 +64,9 @@ def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str
     # rewriting awk's current-record $0 to ${0} breaks the awk program.
     body = POSITIONAL.sub(lambda match: "${" + match.group(1) + "}", body)
     body = body.replace("[BASE_BRANCH]", base_branch)
+    repo = upstream_repo()
+    if repo:
+        body = body.replace("[UPSTREAM_REPO]", repo)
     body = rewrite_command_paths(body, f".claude/commands/{name}.md")
     if SHELL_BLOCK.search(body) or ARG_TEMPLATE.search(body) or BARE_POSITIONAL.search(body):
         raise ValueError(f"unsafe rendered OpenCode template in {source}")

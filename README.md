@@ -453,7 +453,10 @@ Feature tips use only local project signals (such as recorded errors, workflow
 gaps, branch history, sessions, and issue references). A shared deterministic
 catalog selects the highest-priority applicable tip, suppresses commands that
 are unavailable or already used, and records a one-time sentinel under
-`$RIG_DIR/memory/tips/`. To opt out, create `$RIG_DIR/memory/.rig-tips-disabled`.
+`$RIG_DIR/memory/tips/`. Tips are delivered by the Claude Code and Codex
+session-start hooks; OpenCode's adapters observe the session but inject no
+context, so OpenCode sessions do not receive tips yet. To opt out, create
+`$RIG_DIR/memory/.rig-tips-disabled`.
 To reset one tip, remove its `$RIG_DIR/memory/tips/.tip-<id>-shown` file; remove
 the `tips/` directory to reset all tips.
 
