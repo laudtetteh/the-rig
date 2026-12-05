@@ -47,13 +47,23 @@ Claude command tree at that same tag -- never inferred from downstream content.
 Usage:
     resolve-historical-base.py --source-repo DIR --rel PATH \
         --recorded-hash SHA256 [--hint-revision X.Y.Z] \
+        [--installed-version X.Y.Z] [--current PATH] \
         [--repo-root PATH] [--base-branch BRANCH] [--project-name NAME] \
         [--output FILE] [--max-tags N]
+
+`--installed-version` is the version the target was on when this upgrade run
+started (.rig/VERSION before the bump). Supplying it switches resolution to an
+ancestry base: the template at that release, or the nearest earlier release
+where the artifact still existed. That is what rename carry-forward needs
+(#930); it deliberately ignores the recorded hash, which may describe a much
+older baseline than the content on disk. Without the flag, resolution is the
+unchanged content-addressed scan.
 
 Prints one JSON report line to stdout and exits 0 (resolved, base written to
 --output when given), 1 (refused, with a precise `reason`), or 2 (I/O failure).
 """
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -500,6 +510,112 @@ def matches(args, raw):
     return None
 
 
+def installed_version_tag(tags, version):
+    """The release tag matching `version`, or None when it is not a release.
+
+    Accepts "1.31.1" and "v1.31.1". A version with no tag (a dev checkout, a
+    typo, an un-fetched release) must not silently anchor to a different
+    release, so callers fall back to the content-addressed scan instead.
+    """
+    want = (version or "").strip()
+    if not want:
+        return None
+    tag = want if want.startswith("v") else "v" + want
+    return tag if tag in tags else None
+
+
+def _line_distance(left, right):
+    """Cheap line-level distance between two rendered candidates.
+
+    Only used to pick which rendering of one template best matches the file
+    on disk; a handful of candidates at most, never a full merge.
+    """
+    if left == right:
+        return 0
+    left_lines = left.splitlines()
+    right_lines = right.splitlines()
+    matcher = difflib.SequenceMatcher(None, left_lines, right_lines, autojunk=False)
+    return sum(
+        (i2 - i1) + (j2 - j1)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes()
+        if tag != "equal"
+    )
+
+
+def select_rendering(args, raw):
+    """The rendering of `raw` closest to the file being upgraded.
+
+    A template is installed post-substitution, so a raw base with [BASE_BRANCH]
+    still in it would show a phantom difference against every real file.
+    `renderings()` yields the plausible forms; when the caller supplies the
+    current path, the one that most closely resembles it wins. Without a
+    current file (a resolver-only invocation), the fully substituted form is
+    the best guess because that is what the installer writes.
+    """
+    candidates = renderings(
+        raw, args.repo_root, args.base_branch, args.project_name
+    )
+    if args.current:
+        try:
+            with open(args.current, encoding="utf-8", newline="") as handle:
+                current_text = handle.read()
+        except OSError:
+            current_text = None
+    else:
+        current_text = None
+    if current_text is not None:
+        return min(
+            candidates,
+            key=lambda rendered: _line_distance(
+                rendered.decode("utf-8", "replace"), current_text
+            ),
+        )
+    return candidates[-1]
+
+
+def version_anchored_base(args):
+    """The template at (or nearest below) the version installed before upgrade.
+
+    Issue #930. A rename carry-forward merges an old artifact into its
+    successor. The manifest's recorded hash may describe a baseline several
+    releases older than the content on disk (the generated Codex skills on a
+    real 1.31.1 install still recorded 1.27.1), so a hash match produces a
+    four-version-old base and every intervening rename becomes an add/add
+    conflict resolved `ours`. Anchoring to the version the run started from --
+    walking back only when the old path no longer exists at that release --
+    yields the shape the old file actually descends from, so a rename-only
+    difference is applied from the incoming template.
+
+    This base is *ancestry*, not a hash proof: the caller already established
+    that the old file is a genuine customization by other means. Deliberately
+    ignore `--recorded-hash` here; honoring it is the stale-base bug.
+    """
+    try:
+        tags = release_tags(args.source_repo)
+    except Refusal:
+        # No usable tag history means no ancestry base. Fall back to the
+        # content-addressed scan (which may still resolve via the worktree)
+        # instead of turning a resolver limitation into a hard refusal.
+        return None
+    anchor = installed_version_tag(tags, args.installed_version)
+    if anchor is None:
+        return None
+    anchor_key = version_key(anchor)
+    candidates = [tag for tag in tags if version_key(tag) <= anchor_key]
+    if args.max_tags and args.max_tags > 0:
+        candidates = candidates[: args.max_tags]
+
+    generated = is_generated_skill(args.rel)
+    seen_commands = []
+    scanned = 0
+    for tag, raw in candidate_contents(args, candidates, generated, seen_commands):
+        scanned += 1
+        if raw is None:
+            continue
+        return tag, select_rendering(args, raw), scanned, "installed-version"
+    return None
+
+
 def resolve(args):
     require_git_source(args.source_repo)
     require_safe_rel(args.rel)
@@ -509,6 +625,14 @@ def resolve(args):
         # Raises Refusal early for a structurally unusable skill path, before
         # anything is scanned.
         skill_command_name(args.rel)
+
+    # Rename carry-forward (#930) asks for the installed version's shape
+    # before any content-addressed scan, so a stale recorded baseline cannot
+    # turn a later release's rename into a conflict.
+    if args.installed_version:
+        anchored = version_anchored_base(args)
+        if anchored is not None:
+            return anchored
 
     scanned = 0
     seen_template = False
@@ -521,7 +645,7 @@ def resolve(args):
         seen_template = True
         rendered = matches(args, worktree_raw)
         if rendered is not None:
-            return "worktree", rendered, scanned
+            return "worktree", rendered, scanned, "worktree"
 
     try:
         tags = release_tags(args.source_repo)
@@ -552,7 +676,7 @@ def resolve(args):
         seen_template = True
         rendered = matches(args, raw)
         if rendered is not None:
-            return tag, rendered, scanned
+            return tag, rendered, scanned, "recorded-hash"
 
     if generated and not seen_commands:
         raise Refusal(
@@ -594,6 +718,8 @@ def main():
     parser.add_argument("--rel", required=True)
     parser.add_argument("--recorded-hash", required=True)
     parser.add_argument("--hint-revision")
+    parser.add_argument("--installed-version")
+    parser.add_argument("--current")
     parser.add_argument("--repo-root")
     parser.add_argument("--base-branch")
     parser.add_argument("--project-name")
@@ -610,7 +736,7 @@ def main():
         return 1
 
     try:
-        tag, content, scanned = resolve(args)
+        tag, content, scanned, source = resolve(args)
     except Refusal as refusal:
         doc = {"ok": False, "rel": args.rel, "reason": refusal.reason}
         doc.update(refusal.extra)
@@ -648,6 +774,7 @@ def main():
         "ok": True,
         "rel": args.rel,
         "base_tag": tag,
+        "base_source": source,
         "tags_scanned": scanned,
         "generated": is_generated_skill(args.rel),
     }, separators=(",", ":")))

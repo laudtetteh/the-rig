@@ -2907,6 +2907,9 @@ UPGRADE_METADATA_SNAPSHOT=""
 # Set when a manifest already existed at the start of this run — i.e. this is a
 # genuine upgrade of an existing install rather than a first install.
 UPGRADE_HAD_PRIOR_MANIFEST=false
+# The version recorded in .rig/VERSION when the run started (issue #930),
+# captured before the post-copy version bump.
+UPGRADE_INSTALLED_VERSION=""
 
 project_prior_manifest_exists() {
   [[ -n "${TARGET:-}" ]] || return 1
@@ -4113,7 +4116,9 @@ PYEOF
 # resolver's refusal reason (exit 1). Called from a command substitution, so
 # like attempt_convergence_merge() it must return everything via stdout.
 resolve_historical_base() {
-  local rel="$1" manifest_hash="$2" out hint status reason
+  local rel="$1" manifest_hash="$2" installed_version="${3:-}"
+  local out hint status reason
+  local -a version_arg=()
   [[ -n "$manifest_hash" ]] || { echo "no recorded manifest baseline"; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "python3 unavailable"; return 1; }
   [[ -f "$SCRIPT_DIR/installer/resolve-historical-base.py" ]] || {
@@ -4132,6 +4137,14 @@ resolve_historical_base() {
   # would abort the installer under `set -u`.
   local repo_root_abs
   repo_root_abs="$(cd "${TARGET:-}" 2>/dev/null && pwd)" || repo_root_abs="${TARGET:-}"
+  # Issue #930: rename carry-forward passes the version the project was on
+  # before this run so the resolver can anchor to that release's shape instead
+  # of a possibly stale per-entry base_revision. Empty for every other caller,
+  # which keeps the content-addressed contract unchanged.
+  if [[ -n "$installed_version" ]]; then
+    version_arg=(--installed-version "$installed_version" \
+      --current "$repo_root_abs/$rel")
+  fi
   out="$(mktemp)"
   trap 'rm -f "$out"' RETURN
   set +e
@@ -4140,6 +4153,7 @@ resolve_historical_base() {
     --rel "$rel" \
     --recorded-hash "$manifest_hash" \
     ${hint:+--hint-revision "$hint"} \
+    "${version_arg[@]+"${version_arg[@]}"}" \
     --repo-root "$repo_root_abs" \
     --base-branch "${BASE_BRANCH:-}" \
     --project-name "${PROJECT_NAME:-}" \
@@ -4367,7 +4381,7 @@ _merged_write_preserving_mode() {
 # The caller must parse it with read_merge_report(); the raw JSON is never
 # evaluated as shell. Never writes to $dest itself.
 attempt_convergence_merge() {
-  local src="$1" dest="$2" rel="$3" manifest_hash="${4:-}"
+  local src="$1" dest="$2" rel="$3" manifest_hash="${4:-}" installed_version="${5:-}"
   local tool out report status base base_arg base_failure
   local _mode="$UPGRADE_CONFLICT_MODE" _mode_note="" _stderr_target="/dev/null"
   command -v python3 >/dev/null 2>&1 || {
@@ -4383,7 +4397,7 @@ attempt_convergence_merge() {
   # three-way merge. Failure here is not fatal: the helpers still run without
   # --base and report a conflict rather than guessing.
   base_arg=()
-  if base="$(resolve_historical_base "$rel" "$manifest_hash")"; then
+  if base="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
     base_arg=(--base "$base")
     base_failure=""
   else
@@ -5307,7 +5321,12 @@ carry_forward_renamed_customization() {
   new_hash="$(sha256_file "$new_path")"
   [[ -n "$new_hash" ]] || return 1
 
-  raw="$(attempt_convergence_merge "$new_path" "$old_path" "$old_rel" "$old_hash")" || true
+  # #930: anchor the base to the version this project was on when the run
+  # started, not to the per-entry baseline the manifest may still record from
+  # several releases earlier. Otherwise every command rename introduced since
+  # that baseline is an add/add conflict and the default `ours` keeps the old
+  # name in the new skill.
+  raw="$(attempt_convergence_merge "$new_path" "$old_path" "$old_rel" "$old_hash" "${UPGRADE_INSTALLED_VERSION:-}")" || true
   read_merge_report "$raw"
   if [[ "$MERGE_STATUS" == "refused" ]]; then
     # No partial merge possible for this pair. Keep the existing warning so
@@ -6716,16 +6735,33 @@ PYEOF
     fi
   fi
   maybe_enable_codex_runtime_project_target "$TARGET" "$PROJECT_TARGET_STATE"
+  # Issue #930: remember the version this project was on before this run
+  # rewrites .rig/VERSION (that happens after the copy loop, far too late for
+  # rename carry-forward). Resolving the historical base at this release, not
+  # at a possibly stale per-entry base_revision, keeps a later release's
+  # rename from becoming an add/add conflict.
+  UPGRADE_INSTALLED_VERSION=""
+  if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
+    _installed_version_file="$EXTERNAL_RIG_DIR/VERSION"
+  else
+    _installed_version_file="$TARGET/.rig/VERSION"
+  fi
+  if [[ -L "$_installed_version_file" ]]; then
+    # Do not follow it: an unexpected symlink could name a release this
+    # project was never on and silently pick the wrong ancestry base. Say so
+    # and fall back to the recorded-baseline scan instead of skipping mutely.
+    warn "Installed-version base unavailable: ${_installed_version_file} is a symlink; using the recorded baseline."
+  elif [[ -f "$_installed_version_file" ]]; then
+    # `read` returns 1 at EOF when the file has no trailing newline but still
+    # assigns the content; `|| true` keeps that anchor instead of blanking it.
+    IFS= read -r UPGRADE_INSTALLED_VERSION < "$_installed_version_file" || true
+  fi
   # ── BREAKING CHANGE GATE (upgrade only) ───────────────────────────────────
   # Read the project's installed Rig version and surface any breaking changes
   # between it and the incoming installer version before touching any files.
   # Tests can override _RIG_TEST_CHANGELOG to point to a controlled fixture.
   if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
-    if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
-      _installed_version=$(cat "$EXTERNAL_RIG_DIR/VERSION" 2>/dev/null || echo "unknown")
-    else
-      _installed_version=$(cat "$TARGET/.rig/VERSION" 2>/dev/null || echo "unknown")
-    fi
+    _installed_version="${UPGRADE_INSTALLED_VERSION:-unknown}"
     _changelog_path="${_RIG_TEST_CHANGELOG:-$SCRIPT_DIR/CHANGELOG.md}"
     _show_breaking_changes "$_installed_version" "$_changelog_path"
   fi

@@ -912,6 +912,13 @@ partial rule. The old file is preserved untouched. The customization therefore
 lands on the live path instead of being left only on the retired one; the old
 path is reported as `carried-forward` rather than as a manual-review skip.
 
+The base for this merge is the template at the version the project was on when
+the upgrade started (`$RIG_DIR/VERSION` before the bump), falling back to the
+nearest earlier release where the old name still existed. A per-entry manifest
+baseline can be several releases stale; anchoring to it would turn every
+command rename introduced since into an add/add conflict resolved `ours`, and
+the newly installed skill would keep the old names.
+
 On later runs the converged successor satisfies the retirement gate even though
 its on-disk bytes differ from the Rig baseline (the baseline is the template,
 the merged bytes never are), so the carry is re-applied idempotently and the old
@@ -923,11 +930,14 @@ has been reviewed. A replacement that Rig did not install is reported as
 
 Guarded convergence needs to know which side actually changed a customized
 file, which means it needs the file's original content — not just its hash.
-That base is recovered **by content, not by version number**: the installer
-takes the baseline SHA256 the manifest recorded and finds the template revision
-that reproduces it exactly, checking the installer's checked-out templates
-first and then its release tags. A base is accepted only on exact hash
-equality, so it is proven rather than assumed.
+For ordinary convergence the base is recovered **by content, not by version
+number**: the installer takes the baseline SHA256 the manifest recorded and
+finds the template revision that reproduces it exactly, checking the
+installer's checked-out templates first and then its release tags. A base is
+accepted only on exact hash equality, so it is proven rather than assumed.
+Rename carry-forward is the deliberate exception described above: it anchors
+to the installed version's template because the recorded baseline is often
+older than the content on disk.
 
 Two consequences worth knowing:
 
