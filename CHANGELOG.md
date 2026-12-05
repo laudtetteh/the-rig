@@ -9,14 +9,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.34.1] — 2026-12-05
+
 ### Changed
 
 - The documented `# no-issue` bypass is a standalone line only: `# no-issue <prose>` no longer skips the commit or PR reference check. `bin/rig doctor` now applies the same definition as `.husky/commit-msg` to recent commits and PRs, and a release commit or PR with the standalone line no longer shows as drift (#931).
-
 - `jq` and `gh` are declared in installer preflight: both are optional for installation, a missing `jq` degrades `jq-command-workflows`, and a missing `gh` degrades `github-workflows` while GitHub-tracked workflows still require it (#907).
+- OpenCode capability claims come from one manifest (`installer/opencode-capabilities.json`). The generated boundary, doctor details, preflight capability fields, parity matrix, and generated commands/skills are checked against it, so a denial can no longer name an adapter that ships (#933).
 
 ### Fixed
 
+- OpenCode sessions resolve exactly from the bound native ID the runtime exposes as `OPENCODE_SESSION_ID`, so `session current`, `retrofit --from-env`, `/rig-wrap`, `/rig-handoff`, and `/rig-session-name` work in the project tier. An ambient ID is evidence only when it matches an exact active record: an inherited other-provider ID with no record is ignored, while two signals that each match a record remain `ambiguous_native_provider` (#932).
+- The OpenCode command boundary no longer denies the session or observation adapters that ship, and the blanket command-name entry gate is gone. `/rig-wrap`, `/rig-handoff`, and `/rig-session-name` run when an exact session resolves; lifecycle/compaction injection or enforcement, commit policy, automatic wrap obligations, subagent control, and global delivery remain gated (#932).
+- A renamed Rig artifact's customization is carried forward against the version installed before the upgrade, not a stale per-entry manifest baseline, so command renames introduced between releases apply cleanly instead of becoming add/add conflicts resolved to the old names. A genuine user edit on a renamed line still keeps the user's side and is reported (#930).
+- The OpenCode pre-write guard always protects all four adapter entry points and their cores, independent of the project policy file or manifest readability; the installer can still replace them (#935).
 - OpenCode session records now consume the durable end the event observer already records. `bin/rig session reconcile` matches each `session.deleted` observation to exactly one bound active record and marks it `inactive` with `end_reason`, observation time, signal, and durable key; it is idempotent, ignores unknown native IDs, and never infers an end from idle time, a PID, a branch, or a title. The observer runs it after appending an end, and the command is also documented for manual use. `bin/rig session reap --older-than DAYS --dry-run|--acknowledge` is the explicit operator path for records that never produced an end: it lists age and evidence, never deletes, and never touches a record whose recorded PID is alive, whose native ID the current process reports, or that resolves as the current session. The prompt/context + compaction observation log now defaults to the documented `$RIG_DIR/memory/opencode-lifecycle.jsonl` (1 MiB rotation; `RIG_OPENCODE_LIFECYCLE_LOG` overrides) instead of being inert unless an env var is set. A failed OpenCode bind is retried once, only joins the adapter's `bound` set after success, and reports the final failure to stderr without requiring an env var. `bin/rig doctor` now proves a real bind and resolve in a throwaway project and Rig directory, so it fails when the adapter files exist but the machinery is broken (#934).
 
 ## [1.34.0] — 2026-12-04
