@@ -904,16 +904,32 @@ resolved per `--conflicts` instead of skipping the file whole. See
 ### 1d — Survey changed files
 
 For each key Rig-owned file, compare the installed version to the template.
-Where the template uses `[BASE_BRANCH]` or the upstream-repository placeholder,
-substitute `$BASE_BRANCH` / `$UPSTREAM_REPO` before diffing.
+Render the same placeholders install.sh writes for that path: `[BASE_BRANCH]`,
+`[REPO_ROOT]`, and the upstream-repository placeholder. Three command files
+(`rig-gaps`, `rig-help`, `rig-upgrade`) receive only the repository slug —
+their `[BASE_BRANCH]` text is documentation, not a template slot — so leave the
+branch placeholder unrendered for them.
 
 ```bash
+# The converted command files install with only the slug rendered (#887).
+_tpl_renders_base() {
+  case "$1" in
+    .claude/commands/rig-gaps.md|.claude/commands/rig-help.md|.claude/commands/rig-upgrade.md) return 1 ;;
+  esac
+  return 0
+}
+
 _diff_tpl() {
   local rel="$1" tpl_path="$2" installed_path="$3"
   if [[ ! -f "$tpl_path" ]]; then echo "NO_TEMPLATE: $rel"; return; fi
   if [[ ! -f "$installed_path" ]]; then echo "MISSING:     $rel"; return; fi
   local tmp; tmp=$(mktemp)
-  sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g; s/${UPSTREAM_SLOT_PATTERN}/${UPSTREAM_REPO}/g" "$tpl_path" > "$tmp"
+  if _tpl_renders_base "$rel"; then
+    sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g; s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g" "$tpl_path" > "$tmp"
+  else
+    # Slug only: install writes no [BASE_BRANCH] or [REPO_ROOT] into these.
+    sed "s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g" "$tpl_path" > "$tmp"
+  fi
   if diff -q "$installed_path" "$tmp" >/dev/null 2>&1; then
     echo "up-to-date:  $rel"
   else
@@ -1338,8 +1354,13 @@ For each file the installer reported as `"Customized file detected:"`:
    above; see the path-resolution note):
    ```bash
    tmp=$(mktemp)
-   sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g; s/${UPSTREAM_SLOT_PATTERN}/${UPSTREAM_REPO}/g" \
-     "$TEMPLATES/$rel" > "$tmp"
+   if _tpl_renders_base "$rel"; then
+     sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g; s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g" \
+       "$TEMPLATES/$rel" > "$tmp"
+   else
+     sed "s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g" \
+       "$TEMPLATES/$rel" > "$tmp"
+   fi
    if [[ "$rel" == .rig/* ]]; then
      installed_path="$RIG_DIR/${rel#.rig/}"
    else
