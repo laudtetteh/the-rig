@@ -489,6 +489,11 @@ EOF
   [ "$status" -eq 0 ]
   [ "$output" = "/rig-task" ]
 
+  # Catalog copy is rendered with the active provider's invocation form.
+  run bash -c 'RIG_AGENT=opencode; source "$1"; tip_render_copy "Run {rig-task} to give multi-file work a recovery anchor"' \
+    _ "$RIG_DIR/contextual-tips.sh"
+  [ "$output" = "Run /rig-task to give multi-file work a recovery anchor" ]
+
   run bash -c 'RIG_AGENT=claude; source "$1"; tip_invocation rig-task' \
     _ "$RIG_DIR/contextual-tips.sh"
   [ "$output" = "/rig-task" ]
