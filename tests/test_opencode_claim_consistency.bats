@@ -269,3 +269,194 @@ if problems:
     raise SystemExit("\n".join(problems))
 PY
 }
+
+@test "each row composes from its own status and every gated row is emitted" {
+  python3 - "$REPO_ROOT" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1] + "/installer")
+import opencode_workflow_contract as contract
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+def gated(capabilities, capability):
+    return {**capabilities, capability: {**capabilities[capability], "effective_status": "gated"}}
+
+
+base = contract.effective_capabilities()
+rows = contract.CAPABILITIES
+
+# Resolution stands alone when binding is gated: the #932 scenario must be
+# representable instead of silently dropping the still-delivered resolution.
+body = flat(contract.compose_boundary(gated(base, "binding")))
+assert "a project-scoped session-binding adapter" not in body
+assert rows["binding"]["boundary_denial"] in body
+assert "It resolves an exact session from `OPENCODE_SESSION_ID`" in body
+assert "The `/rig-wrap` command renders into the OpenCode command and skill set." in body
+
+# wrap_command degrades independently of the session rows.
+body = flat(contract.compose_boundary(gated(base, "wrap_command")))
+assert rows["wrap_command"]["boundary_denial"] in body
+assert "The `/rig-wrap` command renders" not in body
+
+# Each observation row degrades in place without dropping the others.
+for capability in ("prompt_context_observation", "compaction_observation", "end_observed"):
+    body = flat(contract.compose_boundary(gated(base, capability)))
+    assert rows[capability]["boundary_denial"] in body, capability
+    assert rows[capability]["boundary_delivery"] not in body, capability
+
+# With every row gated, every denial is emitted and no delivery sentence remains.
+all_gated = {name: {**row, "effective_status": "gated"} for name, row in base.items()}
+body = flat(contract.compose_boundary(all_gated))
+for capability, row in rows.items():
+    assert row["boundary_denial"] in body, capability
+    marker = row.get("boundary_delivery", "")
+    if marker:
+        assert marker not in body, capability
+PY
+}
+
+@test "deleting an observation adapter or the wrap command degrades the boundary in place" {
+  stage_fixture
+  rm -f "$FIXTURE/templates/project/.opencode/plugins/rig-lifecycle.ts"
+  rm -f "$FIXTURE/templates/project/.claude/commands/rig-wrap.md"
+  python3 - "$FIXTURE" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1] + "/installer")
+import opencode_workflow_contract as contract
+
+body = " ".join(contract.OPEN_CODE_BOUNDARY.split())
+rows = contract.CAPABILITIES
+for capability in ("prompt_context_observation", "compaction_observation", "wrap_command"):
+    assert rows[capability]["boundary_denial"] in body, capability
+assert "prompt admission and context snapshots" not in body
+assert "The `/rig-wrap` command renders" not in body
+# The still-present event observer keeps its delivered sentence.
+assert rows["end_observed"]["boundary_delivery"] in body
+PY
+}
+
+@test "doctor and preflight report the capability manifest's statuses" {
+  mkdir -p "$FIXTURE/doctor/.rig/memory" "$FIXTURE/doctor/bin"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$REPO_ROOT/templates/project/bin/rig-path.py" "$FIXTURE/doctor/bin/"
+  chmod +x "$FIXTURE/doctor/bin/rig"
+  cp -R "$REPO_ROOT/templates/project/.opencode" "$FIXTURE/doctor/.opencode"
+  git -C "$FIXTURE/doctor" init -q
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$FIXTURE/doctor/.rig/install-targets.json"
+  python3 - "$FIXTURE/doctor" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+paths = []
+for adapter in ("rig-guard", "rig-session", "rig-lifecycle", "rig-observer"):
+    paths.append(f".opencode/plugins/{adapter}.ts")
+    paths.append(f".opencode/{adapter}/core.mjs")
+(root / ".rig/memory/.rig-manifest").write_text(
+    "\n".join(f"deadbeef {path}" for path in paths) + "\n", encoding="utf-8"
+)
+(root / ".rig/memory/.rig-manifest.json").write_text(
+    json.dumps({"entries": {path: {"owner": "rig", "source": "opencode-native", "provider": "opencode"} for path in paths}}),
+    encoding="utf-8",
+)
+PY
+  # Doctor exits nonzero in this minimal fixture for unrelated missing state;
+  # the OpenCode details are what this check compares.
+  run "$FIXTURE/doctor/bin/rig" doctor --json
+  python3 - "$REPO_ROOT" "$output" <<'PY'
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1] + "/installer")
+import opencode_workflow_contract as contract
+
+checks = {item["name"]: item for item in json.loads(sys.argv[2])["checks"]}
+text = " ".join(item["detail"] for name, item in checks.items() if name.startswith("opencode"))
+
+# Each row maps to the doctor detail that states its truth. A capability flip
+# fails here until the doctor text changes with it.
+expectations = {
+    "binding": (["session binding installed"], ["session binding is not recorded", "missing session-binding adapter"]),
+    "resolution": (["exact resolution and wrap work when OPENCODE_SESSION_ID"], ["session binding is not recorded", "missing session-binding adapter"]),
+    "prompt_context_observation": (["observed but not injected"], ["observer is not recorded", "missing prompt/context"]),
+    "compaction_observation": (["observed but not injected"], ["observer is not recorded", "missing prompt/context"]),
+    "end_observed": (["durable end is observed"], ["event observation is not recorded", "missing event observer"]),
+    "wrap_command": (["wrap work when OPENCODE_SESSION_ID"], ["session binding is not recorded", "missing session-binding adapter"]),
+    "wrap_obligation": (["wrap obligations are installed"], ["wrap obligations are not installed"]),
+    "subagent_control": (["subagent control policy is applied"], ["subagent control remains unavailable", "no subagent control policy is applied"]),
+    "global_delivery": (["global delivery is available"], ["global delivery and subagent control are unavailable"]),
+}
+for capability, (delivered, gated) in expectations.items():
+    expected = delivered if contract.CAPABILITIES[capability]["status"] == "delivered" else gated
+    assert any(phrase in text for phrase in expected), (capability, contract.CAPABILITIES[capability]["status"], expected)
+for capability, row in contract.CAPABILITIES.items():
+    if row["status"] != "delivered":
+        continue
+    for phrase in row.get("denial_phrases", []):
+        assert phrase.lower() not in text.lower(), (capability, phrase)
+# Documented gap: no doctor check reports commit policy yet.
+assert "commit policy" not in text.lower() and "commit-policy" not in text.lower()
+
+statuses = contract.CAPABILITIES
+observed = [name for name in ("prompt_context_observation", "compaction_observation", "end_observed")
+            if statuses[name]["status"] == "delivered"]
+expected_lifecycle = ("observation-only" if len(observed) == 3
+                      else "partial-observation" if observed else "unsupported")
+print(json.dumps({"lifecycle": expected_lifecycle,
+                  "global_delivery": "supported" if statuses["global_delivery"]["status"] == "delivered" else "unsupported"}))
+PY
+  mkdir -p "$FIXTURE/preflight/bin" "$FIXTURE/preflight/project"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$FIXTURE/preflight/bin/opencode"
+  chmod +x "$FIXTURE/preflight/bin/opencode"
+  git -C "$FIXTURE/preflight/project" init -q
+  run env PATH="$FIXTURE/preflight/bin:$PATH" python3 "$REPO_ROOT/installer/render-preflight.py" \
+    --manifest "$REPO_ROOT/installer/capabilities.v1.json" --version 1.35.0 --operation install \
+    --global-agent none --project-agent opencode --project-enabled \
+    --global-destination "$FIXTURE/preflight/global" --project-destination "$FIXTURE/preflight/project"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json
+import sys
+
+payload = json.loads(sys.argv[1])["capabilities"]["opencode"]
+assert payload["lifecycle"] == "observation-only", payload
+assert payload["global_delivery"] == "unsupported", payload
+PY
+}
+
+@test "preflight derives lifecycle from the manifest instead of a fixed string" {
+  mkdir -p "$FIXTURE/preflight/bin" "$FIXTURE/preflight/project" "$FIXTURE/derive"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$FIXTURE/preflight/bin/opencode"
+  chmod +x "$FIXTURE/preflight/bin/opencode"
+  git -C "$FIXTURE/preflight/project" init -q
+  cp -R "$REPO_ROOT/installer" "$FIXTURE/derive/installer"
+  python3 - "$FIXTURE/derive/installer/opencode-capabilities.json" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text(encoding="utf-8"))
+for row in data["capabilities"]:
+    if row["id"] == "prompt_context_observation":
+        row["status"] = "gated"
+path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+  run env PATH="$FIXTURE/preflight/bin:$PATH" python3 "$FIXTURE/derive/installer/render-preflight.py" \
+    --manifest "$FIXTURE/derive/installer/capabilities.v1.json" --version 1.35.0 --operation install \
+    --global-agent none --project-agent opencode --project-enabled \
+    --global-destination "$FIXTURE/preflight/global" --project-destination "$FIXTURE/preflight/project"
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'PY'
+import json
+import sys
+
+payload = json.loads(sys.argv[1])["capabilities"]["opencode"]
+assert payload["lifecycle"] == "partial-observation", payload
+PY
+}

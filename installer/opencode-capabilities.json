@@ -8,7 +8,7 @@
     "One row per capability. Facts that used to share a sentence are separate rows: binding vs resolution, observation vs injection, end observed vs end consumed, and wrap command vs wrap obligation (#933).",
     "evidence is the repo-relative artifact that would make the claim true. A delivered row must point at a file that exists; a gated row points at the missing artifact. installer/opencode_workflow_contract.py composes OPEN_CODE_BOUNDARY from these rows and only emits a denial for a gated row.",
     "boundary_delivery and boundary_denial are the exact fragments the generated boundary uses for the row. boundary_denial is emitted only while the evidence file is absent.",
-    "consumer names the Rig surface that reports or consumes the capability, where one exists. Slice 2 (#933) projects these rows into bin/rig doctor and $RIG_DIR/memory/."
+    "consumer names the Rig surface that reports or consumes the capability, where one exists. Doctor details and preflight fields are checked against these rows by tests/test_opencode_claim_consistency.bats; composing doctor text from the manifest at runtime is a follow-up."
   ],
   "capabilities": [
     {
@@ -21,7 +21,7 @@
         "session binding",
         "session-binding adapter"
       ],
-      "boundary_delivery": "session-binding adapter",
+      "boundary_delivery": "It installs a project-scoped session-binding adapter (native `ses_` identity, plus fork/child parentage when the runtime reports it).",
       "boundary_denial": "no session-binding adapter",
       "denial_phrases": [
         "no session-binding",
@@ -41,7 +41,7 @@
         "exact resolution",
         "resolves an exact session"
       ],
-      "boundary_delivery": "resolves an exact session",
+      "boundary_delivery": "It resolves an exact session from `OPENCODE_SESSION_ID` when that native ID matches an active record, so `/rig-wrap`, `/rig-handoff`, and `/rig-session-name` run.",
       "boundary_denial": "OpenCode session resolution is unavailable",
       "denial_phrases": [
         "no session resolution",
@@ -143,7 +143,7 @@
         "/rig-wrap",
         "wrap command"
       ],
-      "boundary_delivery": "/rig-wrap",
+      "boundary_delivery": "The `/rig-wrap` command renders into the OpenCode command and skill set.",
       "boundary_denial": "the /rig-wrap command is unavailable",
       "denial_phrases": [
         "wrap is unavailable",

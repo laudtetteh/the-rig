@@ -45,6 +45,26 @@ def opencode_version():
     output = (result.stdout + "\n" + result.stderr).strip()
     match = re.fullmatch(r"(?:opencode\s+)?v?([0-9]+\.[0-9]+\.[0-9]+)", output, re.IGNORECASE)
     return match.group(1) if match else None
+OPCODE_OBSERVATION = ("prompt_context_observation", "compaction_observation", "end_observed")
+def opencode_capability_statuses():
+    """Read the OpenCode capability manifest beside this renderer.
+
+    Preflight reports capability state, not prose: the same manifest that
+    composes OPEN_CODE_BOUNDARY also controls these fields (#933).
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opencode-capabilities.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return {row["id"]: row["status"] for row in data["capabilities"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+def opencode_lifecycle_state(statuses):
+    observed = [name for name in OPCODE_OBSERVATION if statuses.get(name) == "delivered"]
+    if len(observed) == len(OPCODE_OBSERVATION):
+        return "observation-only"
+    return "partial-observation" if observed else "unsupported"
+
 def destination_status(path):
     if not os.path.isdir(path):
         return "missing", None
@@ -105,7 +125,7 @@ for dep in deps:
 degraded = []
 if "opencode" in selected:
     degraded.append("opencode-global-support") if a.global_enabled else None
-    degraded.append("opencode-lifecycle-support")
+    degraded.append("opencode-lifecycle-consumption")
     degraded.append("opencode-instruction-loading-mode-limited")
 if any(d["id"] == "gitleaks" and d["status"] != "ok" for d in deps): degraded.append("secret-scanning")
 if any(d["id"] == "jq" and d["status"] != "ok" for d in deps): degraded.append("jq-command-workflows")
@@ -121,9 +141,10 @@ operation = "upgrade" if a.operation == "upgrade" else "repair" if a.operation =
 next_steps = [f"Launch {x}" for x in sorted(set(selected))]
 if any(w["code"] == "opencode-agents-precedence" for w in warnings):
     next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
+opencode_statuses = opencode_capability_statuses()
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
-"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 CLI instruction loading; TUI instruction loading and global precedence remain unverified; instruction reload is also unverified (only permission reload is proven)","global_delivery":"unsupported","lifecycle":"unsupported"}},
+"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 CLI instruction loading; TUI instruction loading and global precedence remain unverified; instruction reload is also unverified (only permission reload is proven)","global_delivery":"supported" if opencode_statuses.get("global_delivery") == "delivered" else "unsupported","lifecycle":opencode_lifecycle_state(opencode_statuses)}},
 "dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)

@@ -2,10 +2,13 @@
 
 Every delivery and denial claim in ``OPEN_CODE_BOUNDARY`` is composed from
 ``opencode-capabilities.json`` next to this module instead of being written by
-hand. A capability is claimed as delivered only while its evidence artifact
-exists, so removing an adapter turns its sentence into a denial without a second
-edit. ``tests/test_opencode_claim_consistency.bats`` fails when the manifest and
-the adapters (or the parity matrix) disagree (#933).
+hand. Each row is rendered from its own status/evidence: a delivered row emits
+its ``boundary_delivery`` text and a gated row emits its ``boundary_denial`` text.
+A row is delivered only while its evidence artifact exists, so removing an
+adapter turns its sentence into a denial without a second edit.
+``tests/test_opencode_claim_consistency.bats`` fails when the manifest and the
+adapters (or the parity matrix, doctor text, preflight output, or docs)
+disagree (#933).
 """
 
 from __future__ import annotations
@@ -22,6 +25,27 @@ DELIVERED = "delivered"
 GATED = "gated"
 PARTIAL = "partial"
 KNOWN_STATUSES = {DELIVERED, GATED, PARTIAL}
+
+# Rows whose delivered text composes the session sentence. Each is rendered from
+# its own status, so deleting the binding adapter does not hide a delivered
+# resolution path (#933 review).
+SESSION_ORDER = ("binding", "resolution")
+# Rows whose delivered text composes the observation sentence.
+OBSERVATION_ORDER = ("prompt_context_observation", "compaction_observation", "end_observed")
+# Rows whose denial is a consequence of an observation record not being consumed.
+CONSUMPTION_ORDER = ("compaction_injection", "end_consumed", "subagent_control")
+# Rows whose denial is a delivery gap independent of observation.
+DELIVERY_ORDER = (
+    "binding",
+    "resolution",
+    "prompt_context_observation",
+    "compaction_observation",
+    "end_observed",
+    "wrap_command",
+    "wrap_obligation",
+    "global_delivery",
+    "commit_policy",
+)
 
 
 def _evidence_path(evidence: str) -> Path:
@@ -63,6 +87,8 @@ def load_capabilities(path: Path = MANIFEST_PATH) -> dict[str, dict]:
             raise ValueError(f"{path}: {capability} needs path:line evidence")
         if not isinstance(row.get("reason"), str) or not row["reason"]:
             raise ValueError(f"{path}: {capability} needs a reason")
+        if not isinstance(row.get("boundary_denial"), str) or not row["boundary_denial"]:
+            raise ValueError(f"{path}: {capability} needs boundary_denial text")
         _evidence_path(row["evidence"])
         loaded[capability] = row
     return loaded
@@ -102,14 +128,16 @@ def _denies(capabilities: dict[str, dict], capability: str) -> bool:
 
 
 def _join(items: list[str]) -> str:
-    """Join clauses with semicolons so each denied claim stays distinct."""
+    """Join clauses so each denied claim stays distinct and readable."""
     if len(items) == 1:
         return items[0]
+    if len(items) == 2:
+        return items[0] + " and " + items[1]
     return "; ".join(items[:-1]) + "; and " + items[-1]
 
 
 def compose_boundary(capabilities: dict[str, dict] | None = None) -> str:
-    """Build the OpenCode boundary from capability statuses."""
+    """Build the OpenCode boundary from each capability's own status."""
     capabilities = capabilities or effective_capabilities()
     paragraphs: list[str] = [
         "**OpenCode project delivery boundary (V2.4.2).** The Rig installs a "
@@ -121,53 +149,45 @@ def compose_boundary(capabilities: dict[str, dict] | None = None) -> str:
         "`read` tool instead."
     ]
 
-    session: list[str] = []
-    session_denials: list[str] = []
-    if _requires(capabilities, "binding"):
-        session.append(
-            "It installs a project-scoped session-binding adapter (native `ses_` "
-            "identity, plus fork/child parentage when the runtime reports it)"
-        )
-        if _requires(capabilities, "resolution"):
-            session.append(
-                ", and resolves an exact session from that bound native ID "
-                "through `OPENCODE_SESSION_ID`, so `/rig-wrap`, `/rig-handoff`, "
-                "and `/rig-session-name` run when `bin/rig session current "
-                "--json` returns an exact active record"
-            )
-        else:
-            session_denials.append(capabilities["resolution"]["boundary_denial"])
-    else:
-        session_denials.append(capabilities["binding"]["boundary_denial"])
+    session = [
+        capabilities[capability]["boundary_delivery"]
+        for capability in SESSION_ORDER
+        if _requires(capabilities, capability)
+    ]
     if session:
-        paragraphs.append("".join(session) + ".")
+        paragraphs.append(" ".join(session))
 
-    observed: list[str] = []
-    for capability in ("prompt_context_observation", "compaction_observation", "end_observed"):
-        if _requires(capabilities, capability):
-            observed.append(capabilities[capability]["boundary_delivery"])
+    observed = [
+        capabilities[capability]["boundary_delivery"]
+        for capability in OBSERVATION_ORDER
+        if _requires(capabilities, capability)
+    ]
     if observed:
         paragraphs.append(
-            "It also installs observation adapters for lifecycle and events that "
-            f"record {', '.join(observed)} when their log sinks are enabled."
+            "It also installs observation adapters that record "
+            f"{', '.join(observed)} when their log sinks are enabled."
         )
+
+    if _requires(capabilities, "wrap_command"):
+        paragraphs.append(capabilities["wrap_command"]["boundary_delivery"])
 
     unconsumed = [
         capabilities[capability]["boundary_denial"]
-        for capability in ("compaction_injection", "end_consumed", "subagent_control")
+        for capability in CONSUMPTION_ORDER
         if _denies(capabilities, capability)
     ]
     if unconsumed:
         paragraphs.append(f"Those records are not consumed: {_join(unconsumed)}.")
 
-    withheld = session_denials + [
+    withheld = [
         capabilities[capability]["boundary_denial"]
-        for capability in ("commit_policy", "wrap_obligation", "global_delivery")
+        for capability in DELIVERY_ORDER
         if _denies(capabilities, capability)
     ]
     if withheld:
         paragraphs.append(
-            "Beyond the guarded pre-write routes, " + _join(withheld) + "."
+            "Beyond the guarded pre-write routes, the following are not delivered: "
+            + _join(withheld) + "."
         )
 
     paragraphs.append(
