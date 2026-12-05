@@ -15,7 +15,40 @@
 // Version contract: OpenCode 2.4.2 only. The plugin reads the runtime version
 // and never registers on an unknown version.
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 export const SUPPORTED_VERSION = "2.4.2";
+
+// The observation log is a diagnostic, not a record store. It defaults to a
+// project-local file and rotates once it reaches this size so a long session
+// cannot grow it without bound. RIG_OPENCODE_LIFECYCLE_LOG still overrides the
+// location (the live probe uses that to keep its output in a temp directory).
+export const LIFECYCLE_LOG_MAX_BYTES = 1024 * 1024;
+
+export function resolveRigDir(root, readFile = readFileSync) {
+  const pointer = path.join(root, ".rigpath");
+  let raw = null;
+  try {
+    raw = String(readFile(pointer, "utf8"));
+  } catch {
+    raw = null;
+  }
+  if (raw) {
+    const first = raw.split(/\r?\n/, 1)[0].trim();
+    if (first) return path.resolve(root, first);
+  }
+  return path.join(root, ".rig");
+}
+
+export function resolveLifecycleLogPath(rigDir, override = null) {
+  if (typeof override === "string" && override.trim()) return override;
+  return path.join(rigDir, "memory", "opencode-lifecycle.jsonl");
+}
+
+export function shouldRotateLog(size) {
+  return typeof size === "number" && Number.isFinite(size) && size >= LIFECYCLE_LOG_MAX_BYTES;
+}
 
 // The four compaction event types emitted by the exact runtime, as observed
 // live (started/delta/failed) and corroborated by the binary's event table

@@ -15,6 +15,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `jq` and `gh` are declared in installer preflight: both are optional for installation, a missing `jq` degrades `jq-command-workflows`, and a missing `gh` degrades `github-workflows` while GitHub-tracked workflows still require it (#907).
 
+### Fixed
+
+- OpenCode session records now consume the durable end the event observer already records. `bin/rig session reconcile` matches each `session.deleted` observation to exactly one bound active record and marks it `inactive` with `end_reason`, observation time, signal, and durable key; it is idempotent, ignores unknown native IDs, and never infers an end from idle time, a PID, a branch, or a title. The observer runs it after appending an end, and the command is also documented for manual use. `bin/rig session reap --older-than DAYS --dry-run|--acknowledge` is the explicit operator path for records that never produced an end: it lists age and evidence, never deletes, and never touches a record whose recorded PID is alive, whose native ID the current process reports, or that resolves as the current session. The prompt/context + compaction observation log now defaults to the documented `$RIG_DIR/memory/opencode-lifecycle.jsonl` (1 MiB rotation; `RIG_OPENCODE_LIFECYCLE_LOG` overrides) instead of being inert unless an env var is set. A failed OpenCode bind is retried once, only joins the adapter's `bound` set after success, and reports the final failure to stderr without requiring an env var. `bin/rig doctor` now proves a real bind and resolve in a throwaway project and Rig directory, so it fails when the adapter files exist but the machinery is broken (#934).
+
 ## [1.34.0] — 2026-12-04
 
 ### Added

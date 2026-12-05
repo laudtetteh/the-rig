@@ -26,6 +26,10 @@ setup() {
   [ "$status" -eq 0 ]
   run grep -F 'experimental.job.updated' "$CORE"
   [ "$status" -eq 0 ]
+  # A durable end is handed to the documented consumer; the observer itself
+  # still runs no wrap obligation and controls no subagent.
+  run grep -F '"session", "reconcile"' "$PLUGIN"
+  [ "$status" -eq 0 ]
 }
 
 @test "event observer claims no wrap obligation and no subagent control" {

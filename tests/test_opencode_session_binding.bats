@@ -239,6 +239,72 @@ assert checks["v1_required_fields"]["ok"] is True, checks.get("v1_required_field
 PY
 }
 
+@test "a failed bind is retried once and only success joins the bound set" {
+  command -v node >/dev/null || skip "node is required for the OpenCode session-binding unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const { bindWithRetry } = await import("file://" + process.argv[2])
+let attempts = 0
+const recovered = await bindWithRetry(async () => {
+  attempts += 1
+  if (attempts === 1) throw new Error("transient")
+}, 1)
+if (!recovered.ok || recovered.attempts !== 2 || attempts !== 2) {
+  throw new Error(JSON.stringify({ recovered, attempts }))
+}
+attempts = 0
+const lost = await bindWithRetry(async () => {
+  attempts += 1
+  throw new Error("still failing")
+}, 1)
+if (lost.ok || lost.attempts !== 2 || attempts !== 2) {
+  throw new Error(JSON.stringify({ lost, attempts }))
+}
+JS
+  [ "$status" -eq 0 ]
+  # The adapter only remembers a session after a successful bind and reports a
+  # final failure to stderr, not only to an optional log file.
+  run grep -F 'if (result.ok) {' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'bound.add(decision.sessionID)' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'console.error(`[rig-session] bind failed' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
+@test "doctor fails when the adapter files exist but the fixture bind cannot resolve" {
+  local target="$BATS_TEST_TMPDIR/oc-probe"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  [ -f "$target/.opencode/plugins/rig-session.ts" ]
+  [ -f "$target/.opencode/rig-session/core.mjs" ]
+
+  # Baseline: the behavioural probe runs and passes on a healthy install.
+  run "$target/bin/rig" doctor --json
+  [ -n "$output" ]
+  printf '%s' "$output" | python3 -c 'import json,sys; c={i["name"]:i for i in json.load(sys.stdin)["checks"]}; assert c["opencode_session_binding"]["state"] == "pass", c["opencode_session_binding"]; assert "bind and resolve probe passed" in c["opencode_session_binding"]["detail"]'
+
+  # Keep every adapter file and manifest entry, but make the resolver inert.
+  cat > "$target/bin/rig-session-resolve.py" <<'PY'
+#!/usr/bin/env python3
+import sys
+sys.exit(1)
+PY
+  chmod +x "$target/bin/rig-session-resolve.py"
+  run "$target/bin/rig" doctor --json
+  [ -n "$output" ]
+  printf '%s' "$output" | python3 -c 'import json,sys; c={i["name"]:i for i in json.load(sys.stdin)["checks"]}; b=c["opencode_session_binding"]; assert b["state"] == "fail", b; assert "bind/resolve probe failed" in b["detail"], b'
+}
+
 @test "session-binding live fixture proves hook exposure and absent parentage" {
   [ "${RIG_OPENCODE_SESSION_LIVE:-0}" = "1" ] || skip "set RIG_OPENCODE_SESSION_LIVE=1 for the exact installed V2.4.2 session probe"
   [ -x "${OPENCODE_BIN:-}" ] || skip "OPENCODE_BIN must name the exact installed OpenCode 2.4.2 binary"

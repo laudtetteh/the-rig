@@ -79,6 +79,8 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `session list` | yes | Redacted public summaries. |
 | `session index` | yes | Exit 2 means the query completed with findings. |
 | `session archive` | yes | Preview, then `--confirm TOKEN`. |
+| `session reap` | yes | Preview with `--dry-run`, then `--acknowledge`. |
+| `session reconcile` | yes | Consumes recorded OpenCode ends; `--dry-run` previews. |
 | `session doctor` | yes | Session-record integrity and privacy. |
 | `session legacy` | yes | Preview, then `--confirm`/`--restore`. |
 | `session repair` | yes | Preview, then `--confirm TOKEN --reason`. |

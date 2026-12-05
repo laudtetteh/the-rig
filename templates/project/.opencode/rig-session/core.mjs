@@ -113,6 +113,27 @@ export function decide({ sessionID, version, supported, source = "hook", parentN
 }
 
 /**
+ * Run one bind attempt and retry a transient failure once.
+ *
+ * The adapter only adds a native ID to its in-process `bound` set after an
+ * attempt succeeds, so a later admission can try again even if both attempts
+ * fail. `attempt` receives the zero-based attempt index and must reject on
+ * failure. Returns `{ ok, attempts, error }`.
+ */
+export async function bindWithRetry(attempt, retries = 1) {
+  let lastError = null
+  for (let index = 0; index <= retries; index += 1) {
+    try {
+      await attempt(index)
+      return { ok: true, attempts: index + 1, error: null }
+    } catch (error) {
+      lastError = error
+    }
+  }
+  return { ok: false, attempts: retries + 1, error: lastError }
+}
+
+/**
  * Resolve the Rig directory for this project. Duplicated from the guard core on
  * purpose: the session adapter must load and work when the pre-write guard is
  * absent, and doctor reports the two checks as independent.

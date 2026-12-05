@@ -23,7 +23,7 @@
 
 import { appendFileSync } from "node:fs"
 import { spawn } from "node:child_process"
-import { buildBindArgs, decide, parentageFromSession, resolveRigDir, SUPPORTED_VERSION } from "../rig-session/core.mjs"
+import { bindWithRetry, buildBindArgs, decide, parentageFromSession, resolveRigDir, SUPPORTED_VERSION } from "../rig-session/core.mjs"
 
 export default {
   id: "rig-session",
@@ -67,7 +67,6 @@ export default {
         return
       }
       if (bound.has(decision.sessionID)) return
-      bound.add(decision.sessionID)
 
       // The runtime reports a fork/child relation on the session record. A
       // failed lookup is not a binding failure: bind the root rather than
@@ -89,8 +88,8 @@ export default {
       })
       const root = projectRoot()
       const rigDir = resolveRigDir(root)
-      try {
-        await new Promise<void>((resolve, reject) => {
+      const runBind = () =>
+        new Promise<void>((resolve, reject) => {
           const child = spawn(`${root}/bin/rig`, bindArgs, {
             cwd: root,
             env: { ...process.env, RIG_ROOT: root, RIG_DIR: rigDir },
@@ -102,11 +101,22 @@ export default {
             else reject(new Error(`bin/rig exited ${code}`))
           })
         })
+
+      // A transient spawn or process failure is retried once. The ID joins
+      // `bound` only after success, so a later admission is still allowed to
+      // recover even if both attempts fail.
+      const result = await bindWithRetry(runBind, 1)
+      if (result.ok) {
+        bound.add(decision.sessionID)
         log({ event: "bound", sessionID: decision.sessionID, relation: parentage.relation,
-              parent: parentage.parentNativeSessionId, version, supported })
-      } catch (error) {
-        // A failed bind is recorded but never retried into a loop.
-        log({ event: "bind_error", sessionID: decision.sessionID, error: String(error) })
+              parent: parentage.parentNativeSessionId, version, supported, attempts: result.attempts })
+      } else {
+        // Unconditional: a lost binding must never be silent, and must not
+        // depend on an optional environment variable.
+        console.error(`[rig-session] bind failed for ${decision.sessionID} ` +
+                      `after ${result.attempts} attempt(s): ${String(result.error)}`)
+        log({ event: "bind_error", sessionID: decision.sessionID, attempts: result.attempts,
+              error: String(result.error) })
       }
     })
   },
