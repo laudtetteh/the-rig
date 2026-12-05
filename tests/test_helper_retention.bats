@@ -305,6 +305,104 @@ PY
   cmp -s "$RIG/docs/helpers/README.md" "$TEST_ROOT/readme-before"
 }
 
+@test "a source swapped during the secret scan is refused without leaving a destination" {
+  printf '#!/bin/sh\necho reviewed\n' > "$RIG/tmp/swap.sh"
+  register_helper "$RIG/tmp/swap.sh"
+  [ "$status" -eq 0 ]
+
+  preview_helper "$RIG/tmp/swap.sh"
+  digest="$(preview_digest)"
+  [ -n "$digest" ]
+
+  cat > "$STUB/gitleaks" <<SH
+#!/usr/bin/env bash
+printf '#!/bin/sh\necho swapped\n' > "$RIG/tmp/swap.sh"
+exit 0
+SH
+  chmod +x "$STUB/gitleaks"
+
+  confirm_helper "$RIG/tmp/swap.sh" "$digest"
+
+  [ "$status" -ne 0 ]
+  expect_output "did not match the reviewed digest"
+  [ ! -e "$RIG/docs/helpers/swap.sh" ]
+  [ -z "$(find "$RIG/docs/helpers" -maxdepth 1 -name '.retain-*.tmp' -print 2>/dev/null)" ]
+}
+
+@test "a write failure leaves no destination or partial helper" {
+  printf '#!/bin/sh\necho reviewed\n' > "$RIG/tmp/writefail.sh"
+  register_helper "$RIG/tmp/writefail.sh"
+  [ "$status" -eq 0 ]
+  preview_helper "$RIG/tmp/writefail.sh"
+  digest="$(preview_digest)"
+  [ -n "$digest" ]
+
+  mkdir -p "$RIG/docs/helpers"
+  chmod 500 "$RIG/docs/helpers"
+
+  confirm_helper "$RIG/tmp/writefail.sh" "$digest"
+  status_now="$status"
+  chmod 700 "$RIG/docs/helpers"
+
+  [ "$status_now" -ne 0 ]
+  expect_output "Helper retention failed"
+  [ ! -e "$RIG/docs/helpers/writefail.sh" ]
+  [ -z "$(find "$RIG/docs/helpers" -maxdepth 1 -name '.retain-*.tmp' -print 2>/dev/null)" ]
+}
+
+@test "the helper index preserves CRLF and non-UTF-8 bytes outside the marker pair" {
+  mkdir -p "$RIG/docs/helpers"
+  python3 - "$RIG/docs/helpers/README.md" <<'PY'
+import sys
+
+path = sys.argv[1]
+prefix = b"# Team notes\r\n\r\nLegacy byte: \xff\r\n\r\n"
+start = b"<!-- rig-helper-index:start -->\n"
+end = b"<!-- rig-helper-index:end -->\r\n"
+middle = b"| old | table |\r\n"
+open(path, "wb").write(prefix + start + middle + end + b"suffix\r\n")
+PY
+  printf '#!/bin/sh\necho bytes\n' > "$RIG/tmp/bytes.sh"
+  register_helper "$RIG/tmp/bytes.sh"
+  [ "$status" -eq 0 ]
+  preview_helper "$RIG/tmp/bytes.sh"
+  digest="$(preview_digest)"
+  confirm_helper "$RIG/tmp/bytes.sh" "$digest"
+
+  [ "$status" -eq 0 ]
+  python3 - "$RIG/docs/helpers/README.md" <<'PY'
+import sys
+
+data = open(sys.argv[1], "rb").read()
+prefix = b"# Team notes\r\n\r\nLegacy byte: \xff\r\n\r\n"
+start = b"<!-- rig-helper-index:start -->\n"
+end = b"<!-- rig-helper-index:end -->\r\n"
+assert data.startswith(prefix + start), data[:80]
+assert data.endswith(end + b"suffix\r\n"), data[-80:]
+assert b"bytes.sh" in data
+PY
+}
+
+@test "registering a directory or FIFO as a helper is refused before fingerprinting" {
+  mkdir -p "$RIG/tmp/not-a-file"
+
+  run_env WRAP_ARTIFACT_REGISTER="$RIG/tmp/not-a-file" WRAP_ARTIFACT_ROLE=helper \
+    WRAP_ARTIFACT_KIND=scratch-file bash "$BLOCK"
+
+  [ "$status" -ne 0 ]
+  expect_output "not a regular file"
+  if printf '%s\n' "$output" | grep -q 'IsADirectoryError'; then return 1; fi
+
+  mkfifo "$RIG/tmp/not-a-file.fifo"
+
+  run_env WRAP_ARTIFACT_REGISTER="$RIG/tmp/not-a-file.fifo" WRAP_ARTIFACT_ROLE=helper \
+    WRAP_ARTIFACT_KIND=scratch-file bash "$BLOCK"
+
+  [ "$status" -ne 0 ]
+  expect_output "not a regular file"
+  [ ! -e "$RIG/memory/agent-artifacts.jsonl" ]
+}
+
 @test "generated Codex and OpenCode copies carry the helper retention route" {
   local codex="$TEST_ROOT/generated-codex" opencode="$TEST_ROOT/generated-opencode"
 
