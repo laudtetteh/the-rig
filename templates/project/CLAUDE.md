@@ -217,6 +217,21 @@ commit-cleanup: yes
 | `yes` | (Default; also used when the line is missing) `commit-msg` removes known tool footers before the commit. If a client adds one later, `post-commit` warns; `RIG_POST_COMMIT_AUTO_AMEND=1` permits amendment of ordinary unsigned commits. Signed and replayed commits keep late footers for manual cleanup. |
 | `no` | Footers are kept: `commit-msg` skips footer removal and `post-commit` skips the late-footer check. Commit approval, base-branch and message checks still run. Do not delete the hooks; that disables those checks too. |
 
+```
+progress-keep: 20
+errors-keep: 30
+```
+
+| Value | Behaviour |
+|---|---|
+| A positive integer (`20` / `30` by default when the line or value is missing) | `/rig-wrap` keeps that many newest `## ` entries and moves older entries to `PROGRESS_archive.md` / `ERRORS_archive.md`. Archives are complete and prepend-only. |
+| `off` | `/rig-wrap` stops moving entries for that file. Nothing is deleted, and the existing archive is preserved and reported with its path. |
+
+`0` is invalid because it cannot distinguish "keep nothing" from "keep everything".
+Any non-positive or non-integer value is refused rather than guessed. Existing
+installations that lack these keys keep the old 20 / 30 limits until an owner adds
+them; upgrading preserves the user-owned `CLAUDE.md`.
+
 `pr-labels:` (`on`/`off`; absent requires `type:`/`area:` labels) governs ship, post-merge, and `pr review-metadata` label actions.
 
 ```
