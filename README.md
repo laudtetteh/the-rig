@@ -57,8 +57,9 @@ rather than aborting the install.
   the pitfall log, and `PROJECT_CONVENTIONS.md` always loads. The per-session
   overhead tracks the snapshot you keep, not the size of memory.
 - **Setup effort.** Two small edits in the global brain's `CLAUDE.md` (`## Stack defaults`
-  and `## Personal context`; Claude Code only — Codex installs generated personal
-  skills with no equivalent instruction file, and OpenCode has no Rig global layer), a
+  and `## Personal context`; Claude Code only — Codex installs 6 generated personal
+  skills only when its global layer is selected, with no equivalent instruction
+  file, and OpenCode has no Rig global layer), a
   `## Project settings` block per project, and a task intake per task. The command
   set below is the daily surface; everything else runs inside those workflows.
 - **Files and review.** An install writes the files listed under
@@ -133,7 +134,7 @@ The Rig has two layers that load at session start when the provider supplies the
 
 | Component | Location | What it does |
 |---|---|---|
-| Global identity | `templates/global/CLAUDE.md` | Claude Code only. Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex gets generated personal skills and no global instruction file; OpenCode gets no Rig global layer |
+| Global identity | `templates/global/CLAUDE.md` | Claude Code only; installed when the global selection includes Claude (the default when `claude` is on `PATH`). Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex gets 6 generated personal skills only when its global layer is selected, and no global instruction file; OpenCode gets no Rig global layer |
 | On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed to `~/.claude/rig-rules/` and read by explicit instruction only when a task needs them |
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
 | Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
@@ -166,21 +167,31 @@ git clone git@github.com:laudtetteh/the-rig.git ~/tools/the-rig
 
 cd ~/tools/the-rig
 ./install.sh --global-only
+# With no --global-agent, selects the recorded layer, then Claude if `claude`
+# is on PATH, then Codex if `codex` is; pass --global-agent to override.
 
-# Fill in your personal context (name, role, expertise, working style)
+# Claude targets only: fill in your personal context (name, role, expertise,
+# working style)
 $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"   # ## Personal context
 ```
 
-This installs the selected global layer once: the Claude instruction layer by
-default (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default `~/.claude/CLAUDE.md`, personal
-skills, and `commands/rig-upgrade.md`), and Codex personal skills when
-`--global-agent codex` or `both` is selected. The Claude instruction file and
-`rig-rules/` are Claude Code only; Codex receives generated personal skills and no
-global instruction file, and OpenCode has no Rig global layer (it still discovers
-its own global config root).
-For Codex targets, the matching global personal skill is generated under the
-resolved Codex root (`$CODEX_HOME/skills/rig-upgrade/` when set, default
-`~/.agents/skills/rig-upgrade/`). Every project on your machine shares it.
+This installs one global layer. Precedence is: an explicit `--global-agent`,
+then the selection recorded by an earlier run, then Claude when `claude` is on
+`PATH`, then Codex when `codex` is on `PATH`, then Claude as a fallback whose
+error names the working flags. A plain `--global-only` is therefore not
+provider-neutral: on a machine with Claude installed it installs the Claude
+instruction layer (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default
+`~/.claude/CLAUDE.md`, plus personal skills and `commands/rig-upgrade.md`).
+Codex personal skills (6) are generated only for `--global-agent codex` or
+`both`, under the resolved Codex root (`$CODEX_HOME/skills/` when set, default
+`~/.agents/skills/`). The Claude instruction file and `rig-rules/` are Claude
+Code only; Codex's global layer is personal skills only and has no instruction
+file or `rig-rules/`. OpenCode has no Rig global layer and
+`--global-agent opencode` is rejected, though its runtime still discovers its
+own global config root. A machine with no Claude CLI no longer stops with only
+"Launch claude": when neither CLI is found, the next step names
+`--global-agent codex|both|none`; a project-only run names
+`--project-agent codex|opencode`.
 
 ---
 
@@ -330,10 +341,13 @@ when explicitly requested or interactively confirmed). The "What are you doing?"
 menu still appears when `--strategy` is omitted, and `--tracking` is still needed to
 pick a tracking mode other than the menu default (stealth). `--strategy interactive`
 always asks per file. The scope flag also applies when you choose **First install**
-or **Upgrade** in the menu. Global Claude skills, when selected, live at
+or **Upgrade** in the menu. A `--global-only` run without `--global-agent` installs
+the detected or recorded global layer — Claude when `claude` is on `PATH` — so pass
+`--global-agent claude|codex|both|none` when Claude is installed but not the layer
+you want. Global Claude skills, when selected, live at
 `$CLAUDE_CONFIG_DIR/skills/<name>/SKILL.md` (`~/.claude/skills/<name>/SKILL.md` by
-default); Codex personal skills live under `$CODEX_HOME/skills/`, and OpenCode has
-no Rig global layer.
+default); the 6 Codex personal skills are generated only for `--global-agent codex`
+or `both`, under `$CODEX_HOME/skills/`, and OpenCode has no Rig global layer.
 
 Use the agent upgrade path when you want semantic convergence with a
 machine-readable result from an upgrade. Plain `--strategy upgrade` is the
@@ -388,10 +402,13 @@ When you move to a new machine or re-clone a project that already has The Rig in
 git clone https://github.com/laudtetteh/the-rig.git ~/tools/the-rig
 
 # 2. Install the global layer on the new machine
+#    Detection: recorded selection, then Claude if `claude` is on PATH, then
+#    Codex if `codex` is. Pass --global-agent to override.
 cd ~/tools/the-rig
 ./install.sh --global-only
 
-# 3. Fill in your personal context (machine-local — ## Personal context section)
+# 3. Claude targets only: fill in your personal context
+#    (machine-local — ## Personal context section)
 $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 
 # 4. Clone your project
@@ -429,7 +446,8 @@ adapters observe the session without injecting context:
 1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter observes the prompt but injects no context)
 2. Claude Code loads machine/user instructions such as `~/.claude/CLAUDE.md` and
    `~/.claude/rules/`; Codex loads `~/.codex/AGENTS.override.md` or
-   `~/.codex/AGENTS.md` plus supported user config and generated personal skills;
+   `~/.codex/AGENTS.md` plus supported user config, and its generated personal
+   skills when the Codex global layer was installed;
    OpenCode installs no Rig global layer in this tier (the runtime still loads its
    own global config root)
 3. Project instructions load after global instructions: Claude reads project
