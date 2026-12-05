@@ -170,7 +170,8 @@ run_install() {
   [ "$status" -eq 0 ]
   grep -Fq 'user customization' "$TEST_PROJECT/.agents/skills/rig-status/references/command.md"
   grep -Fq '.agents/skills/rig-status/references/command.md' "$TEST_PROJECT/.rig/memory/.rig-manifest"
-  [[ "$output" == *'Non-interactive mode — skipping customized file: .agents/skills/rig-status/references/command.md'* ]] || return 1
+  # Issue #920: a compatible customization converges; it is not skipped whole.
+  [[ "$output" == *'Converged: .agents/skills/rig-status/references/command.md'* ]] || return 1
 }
 
 @test "global Codex target installs valid personal skills without Claude assets" {

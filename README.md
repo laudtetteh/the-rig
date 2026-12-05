@@ -331,15 +331,19 @@ or **Upgrade** in the menu. Global Claude skills, when selected, live at
 default); Codex personal skills live under `$CODEX_HOME/skills/`, and OpenCode has
 no Rig global layer.
 
-Use the agent upgrade path when you want semantic convergence of customized
-Rig-owned files. Plain `--strategy upgrade` is the conservative installer
-wizard: it updates unmodified Rig files, preserves user-owned files, and reports
-customized Rig-owned files for manual review. Claude `/rig-upgrade --mode=agent`
-and Codex `$rig-upgrade --mode=agent` run `--strategy agent-upgrade`, which adds
-guarded three-way convergence for mergeable customized files and refuses with
-JSON repair guidance when a human decision is still needed. This can preserve
-local customizations while applying incoming Rig changes, but it is intentionally
-stricter and should be reviewed like any other code-changing upgrade.
+Use the agent upgrade path when you want semantic convergence with a
+machine-readable result from an upgrade. Plain `--strategy upgrade` is the
+classic installer wizard: it updates
+unmodified Rig files, preserves user-owned files, and converges customized
+Rig-owned files partially — every non-conflicting upstream change is applied,
+and a colliding hunk is resolved by `--conflicts` (default `ours`) instead of
+skipping the file whole. Claude `/rig-upgrade --mode=agent` and Codex
+`$rig-upgrade --mode=agent` run `--strategy agent-upgrade`, the same partial
+convergence with a single JSON result; it exits `3` with per-file conflict
+reports and repair guidance when a human decision is still needed. This can
+preserve local customizations while applying incoming Rig changes, but it is
+intentionally explicit and should be reviewed like any other code-changing
+upgrade.
 
 > **Forgot to pull first?** If you run the installer before pulling, it detects
 > the stale source and offers to pull and re-run automatically — just choose option 1

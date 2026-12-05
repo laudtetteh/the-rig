@@ -581,9 +581,12 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
 
   run_installer --strategy upgrade --project-agent codex
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Non-interactive mode — skipping customized file: .codex/hooks/rig-adapter.sh"* ]] || return 1
-  [[ "$output" == *"Non-interactive mode — skipping customized file: .agents/skills/"* ]] || return 1
-  [[ "$output" == *"Skipped customized:"* ]] || return 1
+  # Issue #920: both artifacts converge instead of being skipped whole; the
+  # customization is preserved and the incoming template equals the base, so
+  # nothing is overwritten.
+  [[ "$output" == *"Converged: .codex/hooks/rig-adapter.sh"* ]] || return 1
+  [[ "$output" == *"Converged: .agents/skills/"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   grep -q 'user hook customization' "$hook"
   grep -q 'user skill customization' "$skill"
 }

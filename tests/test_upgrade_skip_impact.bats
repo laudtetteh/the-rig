@@ -37,6 +37,21 @@ install_rig() {
   install_rig repo merge --base-branch develop
   [ "$status" -eq 0 ]
   printf '\n# team note\n' >> "$TEST_PROJECT/.claude/hooks/pre-tool.sh"
+  # Issue #920 converges every compatible customization, so force the true
+  # no-partial-merge path this test describes: a baseline hash that reproduces
+  # no released template leaves no provable base.
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest" <<'PY'
+import sys
+
+path = sys.argv[1]
+lines = []
+for line in open(path):
+    if line.rstrip("\n").endswith("  .claude/hooks/pre-tool.sh"):
+        lines.append("%s  .claude/hooks/pre-tool.sh\n" % ("0" * 64))
+    else:
+        lines.append(line)
+open(path, "w").writelines(lines)
+PY
   install_rig repo upgrade --base-branch develop
   [ "$status" -eq 0 ]
   [[ "$output" == *"- .claude/hooks/pre-tool.sh — protected-path and commit policy still run your customized older copy"* ]] || return 1
@@ -62,8 +77,11 @@ assert_codex_retrofit_reports_divergence() {
   [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.agents/skills/rig-ship/SKILL.md" ]
   grep -Fq 'local ship tweak' "$TEST_PROJECT/.claude/commands/rig-ship.md"
-  [[ "$output" == *'- .claude/commands/rig-ship.md — Claude /rig-ship keeps your customized copy, but the Codex $rig-ship skill was generated from current Rig source'* ]] || return 1
-  [[ "$DEGRADED" == *"Claude/Codex workflow parity (1 customized command(s))"* ]] || return 1
+  # Issue #920: the Claude command converges, so it is reported as a merged
+  # copy rather than a skipped one -- the divergence from the generated Codex
+  # skill is the same either way.
+  [[ "$output" == *'- .claude/commands/rig-ship.md — Claude /rig-ship keeps your merged copy, but the Codex $rig-ship skill was generated from current Rig source'* ]] || return 1
+  [[ "$DEGRADED" == *"Claude/Codex workflow parity (1 merged command(s))"* ]] || return 1
   [[ "$output" == *"not fully converged"* && "$output" == *"--strategy agent-plan"* ]] || return 1
 }
 
@@ -115,6 +133,21 @@ assert_codex_retrofit_reports_divergence() {
   install_rig repo merge --project-agent claude
   [ "$status" -eq 0 ]
   printf '\n<!-- local ship tweak -->\n' >> "$TEST_PROJECT/.claude/commands/rig-ship.md"
+  # Force the no-partial-merge path so the impact list still has a real skip to
+  # describe (#920 converges every compatible customization): a baseline hash
+  # that reproduces no released template leaves no provable base.
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest" <<'PY'
+import sys
+
+path = sys.argv[1]
+lines = []
+for line in open(path):
+    if line.rstrip("\n").endswith("  .claude/commands/rig-ship.md"):
+        lines.append("%s  .claude/commands/rig-ship.md\n" % ("0" * 64))
+    else:
+        lines.append(line)
+open(path, "w").writelines(lines)
+PY
   install_rig repo upgrade --project-agent claude
   [ "$status" -eq 0 ]
   [[ "$output" == *"- .claude/commands/rig-ship.md — Claude /rig-ship keeps your customized older copy"* ]] || return 1

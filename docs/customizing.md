@@ -823,29 +823,51 @@ skips (since those are user-owned).
 ### Agent-driven upgrade mode (`agent-plan` / `agent-upgrade`)
 
 Everything above describes the **ordinary** Upgrade intent — interactive by
-default, and choice-driven in non-interactive/CI use (a customized file is
-always skipped and reported, never silently changed). That behavior has not
-changed.
+default, and choice-driven in non-interactive/CI use. Since issue #920 the
+ordinary upgrade also converges: a customized Rig-owned file gains every
+non-conflicting upstream change, and a genuinely overlapping hunk is resolved
+by the conflict mode rather than causing the whole file to be skipped.
 
-If you want semantic or intelligent convergence during a Rig upgrade, use the
-agent path (`/rig-upgrade --mode=agent`, `$rig-upgrade --mode=agent`, or
-`install.sh --strategy agent-upgrade`). Do not use raw `install.sh --strategy
-upgrade` for that expectation: the raw installer is deliberately conservative
-and treats customized Rig-owned files as manual-review surfaces unless the
-ordinary upgrade path already knows they are safe to update.
+The conflict modes are supplied with `--conflicts` (accepted by
+`--strategy upgrade`, `agent-plan`, and `agent-upgrade`):
+
+| Mode | Default? | On a hunk both sides changed |
+|---|---|---|
+| `ours` | yes | keep your side of that block; upstream applies everywhere else |
+| `markers` | no | write diff3 markers in place so you can resolve them |
+| `ask` | no | prompt once per block (terminal only) with base/yours/incoming: keep mine, take upstream, or markers |
+
+`ask` never prompts without a terminal; it falls back to `ours` and says so.
+Convergence is partial in every mode — no file is skipped whole just because
+one hunk collided. JSON, TOML, and frontmatter key blocks stay whole-file on
+purpose (a half-merged object is a syntax edit the tool cannot verify), but
+their conflicting keys are reported by name and written to a conflict report.
+
+If you want semantic or intelligent convergence driven by a calling agent — a
+single machine-readable result you can act on — use the agent path
+(`/rig-upgrade --mode=agent`, `$rig-upgrade --mode=agent`, or
+`install.sh --strategy agent-upgrade`). Agent mode is an *output contract*, not
+a different merge strategy: it runs the same partial convergence, reports
+`converged-partial` artifacts, and exits `3` when anything still needs review.
+Do not use raw `install.sh --strategy upgrade` when you need that
+machine-readable contract: it converges the same files, but prints
+human-oriented output and reports review through `RIG_UPGRADE_REVIEW_REQUIRED`.
 
 Separately, `install.sh` also accepts two more `--strategy` values that exist
 specifically for a calling agent or script: `agent-plan` is read-only and emits
 a JSON plan of what an upgrade would do with zero writes; `agent-upgrade`
-applies the same convergeable actions non-interactive `upgrade` already
-applies, plus a structure-aware/three-way merge step for customized files when
-the incoming and local changes don't conflict. `settings.json` has a dedicated
-JSON merge path; JSON, TOML, frontmatter Markdown, and other text artifacts use
-the convergence helper appropriate to their file type. Both print one
-machine-readable JSON document
+applies the same convergeable actions non-interactive `upgrade` applies, plus
+the same structure-aware/three-way merge step for customized files.
+`settings.json` has a dedicated JSON merge path; JSON, TOML, frontmatter
+Markdown, and other text artifacts use the convergence helper appropriate to
+their file type. Both print one machine-readable JSON document
 and exit `3` (`status: "refused"`) rather than `0` if anything still needs a
 human — see `.rig/processes/UPGRADE_WORKFLOW.md` → "Agent-driven upgrade
 contract" for the full schema, exit codes, and worked examples.
+
+Each run that has conflicts writes bounded per-artifact reports under
+`$RIG_DIR/upgrade-conflicts/<run>/`; the upgrade summary names the files and
+the report directory, and a rerun never overwrites an earlier run's reports.
 
 **`/rig-upgrade` now wires both modes explicitly.** Its survey phase (1c-bis)
 always uses `agent-plan` as a read-only preview. Phase 2 (2-mode) then chooses
@@ -861,12 +883,14 @@ for the full Phase 2/2a-agent/2b-agent/3d flow.
 
 Tradeoff summary:
 
-- `--strategy upgrade`: easiest to reason about; never attempts semantic merges
-  for customized surfaces; leaves more manual review when you have local Rig
-  customizations.
-- `--strategy agent-upgrade`: preserves compatible local customizations while
-  applying incoming Rig changes; refuses instead of guessing when convergence is
-  unsafe; requires the caller to inspect JSON conflicts and validate the result.
+- `--strategy upgrade`: easiest to operate; converges customized files
+  partially (upstream hunks applied, colliding hunks resolved by
+  `--conflicts`, default `ours`) and leaves a manual review list plus conflict
+  reports for anything that genuinely needs you.
+- `--strategy agent-upgrade`: the same partial convergence, with a
+  machine-readable JSON result and a distinct exit `3` when review is
+  required; requires the caller to inspect JSON conflicts and validate the
+  result.
 - `/rig-upgrade` / `$rig-upgrade`: preferred user-facing flow because it runs
   the preview, applies the selected mode, and follows with doctor checks.
 

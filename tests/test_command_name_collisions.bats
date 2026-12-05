@@ -244,7 +244,7 @@ OLD_COMMANDS="status code-review debug run ship"
   [ -z "$(manifest_hash "$rig_dir/memory/.rig-manifest" .claude/commands/run.md)" ]
 }
 
-@test "upgrade: a customized old command is preserved with a warning and flagged by doctor" {
+@test "upgrade: a customized old command is carried into the new name and the old file is flagged by doctor" {
   install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy merge --project-agent claude
   [ "$status" -eq 0 ]
@@ -252,8 +252,11 @@ OLD_COMMANDS="status code-review debug run ship"
   install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy upgrade --project-agent claude
   [ "$status" -eq 0 ]
+  # Issue #920: the customization lands on the live path, and the old file is
+  # preserved (so doctor still flags the shadowing name until it is deleted).
   grep -Fq 'team ship tweak' "$TEST_PROJECT/.claude/commands/ship.md"
-  [[ "$output" == *"Preserved customized renamed Rig artifact: .claude/commands/ship.md (Claude Code never loads a custom command named ship)"* ]] || return 1
+  grep -Fq 'team ship tweak' "$TEST_PROJECT/.claude/commands/rig-ship.md"
+  [[ "$output" == *"Carried customization from .claude/commands/ship.md into .claude/commands/rig-ship.md"* ]] || return 1
   [ ! -e "$TEST_PROJECT/.claude/commands/status.md" ]
   run "$TEST_PROJECT/bin/rig" doctor --json
   printf '%s' "$output" | python3 -c '
@@ -294,7 +297,11 @@ assert ".claude/commands/ship.md (use /rig-ship)" in check["detail"], check
     --tracking repo --strategy upgrade --project-agent claude
   [ -f "$TEST_PROJECT/.claude/commands/run.md" ]
   [ -d "$TEST_PROJECT/.claude/commands/rig-run.md" ]
-  [[ "$output" == *"Preserved renamed Rig artifact until its replacement is installed: .claude/commands/run.md"* ]] || return 1
+  [[ "$output" == *"Preserved renamed Rig artifact because its replacement is not installed by Rig: .claude/commands/run.md"* ]] || return 1
+  # The reason must not claim a type/symlink conflict: the new path is a
+  # directory, but the old path's gate failed because Rig's replacement is
+  # absent, not because the destination type is wrong (issue #920 review R1).
+  [[ "$output" != *"unsupported type/symlink"* ]] || return 1
 }
 
 @test "upgrade: agent-plan reports retirements without changing anything" {
@@ -448,10 +455,11 @@ PY
     --tracking repo --strategy upgrade --project-agent both
   [ "$status" -eq 0 ]
   [[ "$output" == *"CLAUDE.md mentions renamed Rig commands or skills"* ]] || return 1
-  [[ "$output" == *"Preserved customized renamed Rig artifact: .claude/commands/task.md"* ]] || return 1
+  [[ "$output" == *"Carried customization from .claude/commands/task.md into .claude/commands/rig-task.md"* ]] || return 1
   grep -Fq 'run /task' "$TEST_PROJECT/CLAUDE.md"
   grep -Fq 'run $task' "$TEST_PROJECT/CLAUDE.md"
   grep -Fq 'team task tweak' "$TEST_PROJECT/.claude/commands/task.md"
+  grep -Fq 'team task tweak' "$TEST_PROJECT/.claude/commands/rig-task.md"
   [ -f "$TEST_PROJECT/.claude/commands/rig-task.md" ]
 }
 

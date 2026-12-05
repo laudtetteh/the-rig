@@ -190,6 +190,9 @@ def main():
     parser.add_argument("--current", required=True)
     parser.add_argument("--incoming", required=True)
     parser.add_argument("--output", required=True)
+    # Accepted for interface parity with the text helpers; a TOML table is
+    # never partially rewritten, so a key conflict refuses the whole file.
+    parser.add_argument("--conflicts", default="ours")
     args = parser.parse_args()
 
     try:
@@ -210,7 +213,16 @@ def main():
     merged = merge_dict(base_struct, current_struct, incoming_struct, "", conflicts)
 
     if conflicts:
-        print(json.dumps({"ok": False, "conflicts": conflicts}))
+        # Issue #920: see merge-json.py -- structured files stay whole-file,
+        # but every conflicting key is named so the caller can report it.
+        print(json.dumps({
+            "ok": False,
+            "partial": False,
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": "whole-file",
+            "reason": "key conflict; structured merge refuses partial table edits",
+        }))
         return 1
 
     # Preserve current's block order; append any incoming-only blocks at the end.

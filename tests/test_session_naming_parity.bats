@@ -126,7 +126,7 @@ EOF
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md"
 }
 
-@test "upgrade warns when customized generated session-name artifact is preserved" {
+@test "upgrade converges a customized generated session-name artifact" {
   run_install merge
   [ "$status" -eq 0 ]
   codex="$TEST_PROJECT/.agents/skills/rig-session-name/references/command.md"
@@ -135,6 +135,6 @@ EOF
   run_install upgrade
   [ "$status" -eq 0 ]
   grep -Fq 'legacy customized session naming' "$codex"
-  [[ "$output" == *'Non-interactive mode — skipping customized file: .agents/skills/rig-session-name/references/command.md'* ]] || return 1
-  [[ "$output" == *'Run the installer interactively to review and update this file.'* ]] || return 1
+  # Issue #920: the customization is applied with the merge, not skipped.
+  [[ "$output" == *'Converged: .agents/skills/rig-session-name/references/command.md'* ]] || return 1
 }

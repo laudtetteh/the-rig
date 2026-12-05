@@ -875,19 +875,22 @@ mode Phase 2 ends up using. What Phase 2 does with that preview depends on
   `bin/rig doctor --json` and surfaces any gate failure before the command
   declares completion.
 - `UPGRADE_MODE=classic`: Phase 2 invokes `install.sh --strategy upgrade` —
-  the original conservative, choice-driven installer run, with the original
-  manual `[a]ccept template` / `[k]eep yours` / `[s]how full file` decision
-  per customized file in Phase 2b. This path is unchanged from before agent
-  mode existed and remains available on request.
+  the original choice-driven installer run, with the original manual
+  `[a]ccept template` / `[k]eep yours` / `[s]how full file` decision per
+  customized file in Phase 2b. Classic convergence is no weaker than agent
+  mode: the same partial merge runs, and `--conflicts=ours|markers|ask`
+  selects how a colliding hunk is resolved (default `ours`). Only a file with
+  no possible partial merge (no provable base, structured key conflict)
+  reaches the manual prompt.
 
 Both modes still route through the same artifact discovery/classification code
-path in `install.sh`, but they intentionally differ after a customized
-Rig-owned file is detected. `agent-upgrade` attempts guarded convergence first:
-it preserves local edits, adds incoming Rig changes when the merge tool can do
-so defensively, dedupes where the structured merge supports it, and leaves true
-conflicts untouched with JSON repair guidance. Classic `upgrade` keeps the old
-interactive prompt/skip behavior. See `UPGRADE_WORKFLOW.md` → "Agent-driven
-upgrade contract" for the full JSON schema and exit-code table.
+path in `install.sh`, and both run the same guarded merge. Agent mode differs
+in its *output contract* — one JSON document and exit `3` when review is
+required — never in the merge strategy. Convergence is partial in every mode:
+non-conflicting upstream hunks are always applied, and a conflicting hunk is
+resolved per `--conflicts` instead of skipping the file whole. See
+`UPGRADE_WORKFLOW.md` → "Conflict modes and partial convergence" and
+"Agent-driven upgrade contract" for the full JSON schema and exit-code table.
 
 ### 1d — Survey changed files
 
@@ -1127,11 +1130,12 @@ if still unclear, default to `agent`.
 
 For an agent-driven/noninteractive execution context with no `--mode` flag and
 no user available to prompt, default to `UPGRADE_MODE=agent` directly without
-asking — guarded convergence never silently overwrites a customized file (a
-customized or conflicting file is always left untouched and reported in
-`conflicts[]`, per "Refusal semantics and exit code 3" in
-`UPGRADE_WORKFLOW.md`), and it produces the structured JSON result Phase 3's
-`bin/rig doctor` check expects to reason about.
+asking — convergence is partial in every mode and never silently overwrites
+the user's side of a conflict (a conflicting hunk keeps the user's side by
+default, or is listed in `conflicts[]` when no partial merge is possible, per
+"Refusal semantics and exit code 3" in `UPGRADE_WORKFLOW.md`), and it produces
+the structured JSON result Phase 3's `bin/rig doctor` check expects to reason
+about.
 
 Then continue to **2a-agent** if `UPGRADE_MODE=agent`, or **2a-classic** if
 `UPGRADE_MODE=classic`. Both paths converge again at **2c**.
@@ -1154,9 +1158,13 @@ Interpret `$AGENT_UPGRADE_STATUS`:
   file needs manual review. Continue to 2b-agent (it reports nothing to
   review and moves straight on).
 - **`3`** — `status` is `"refused"`. Every safe/convergeable action was still
-  applied (see `summary.updated`, `summary.merged`, and `summary.converged`
-  in the JSON) — this is not a failed run. At least one artifact is left
-  untouched and listed in `conflicts[]`. Continue to 2b-agent to present it.
+  applied (see `summary.updated`, `summary.merged`, `summary.converged`, and
+  `summary.converged_partial` in the JSON) — this is not a failed run. At
+  least one artifact still needs review: either it was partially converged
+  (non-conflicting upstream hunks applied, each conflicting block resolved per
+  `--conflicts` and recorded in `conflict_reports`) or it could not be merged
+  at all and remains untouched. Both are listed in `conflicts[]`. Continue to
+  2b-agent to present it.
 - **Any other exit code** — a genuine fatal error unrelated to conflicts (for
   example a missing target directory). Show `$AGENT_UPGRADE_JSON` verbatim
   (or, if it is empty, say the command produced no output), stop, and do not
@@ -1188,7 +1196,7 @@ echo "$AGENT_UPGRADE_JSON" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 for a in d['artifacts']:
-    if a['classification'] == 'converged':
+    if a['classification'] in ('converged', 'converged-partial'):
         print('CONVERGED\t' + a['path'])
     elif a['action'] in ('update', 'merge', 'remove', 'rewrite'):
         print('UPGRADED\t' + a['path'] + ' (' + a['action'] + ')')

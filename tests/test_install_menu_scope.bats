@@ -138,18 +138,21 @@ PY
 @test "the per-file overwrite prompt stops at EOF instead of re-prompting forever" {
   # `read ... || true` turned EOF into an empty answer inside `while true`, so
   # a closed stdin re-prompted indefinitely instead of exiting. The prompt is
-  # interactive-only ([[ -t 0 ]]), which is why this asserts the source shape
-  # rather than driving a pty.
+  # interactive-only, which is why this asserts the source shape rather than
+  # driving a pty. Issue #920 moved the loop into one shared helper; the EOF
+  # contract must survive that move.
   python3 - "$REPO_ROOT/install.sh" <<'PY'
 import sys
 src = open(sys.argv[1]).read()
 marker = src.index('(o)verwrite  (s)kip  (d)iff')
-start = src.rindex('while true; do', 0, marker)
-end = src.index('\n    done', marker)
+start = src.index('prompt_customized_file_choice()', 0, marker)
+end = src.index('\n}\n', marker)
 block = src[start:end]
+assert 'while true; do' in block, 'per-file prompt lost its loop'
 assert 'if ! read -r -p' in block, 'per-file prompt does not distinguish EOF from an empty line'
 read_line = next(line for line in block.splitlines() if 'read -r -p' in line)
 assert '|| true' not in read_line, 'per-file prompt still swallows EOF and re-prompts: ' + read_line
-assert 'break' in block.split('case', 1)[0], 'EOF path does not break out of the prompt loop'
+eof_path = block.split('case', 1)[0]
+assert 'return' in eof_path or 'break' in eof_path, 'EOF path does not leave the prompt loop'
 PY
 }

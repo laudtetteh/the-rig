@@ -1238,6 +1238,13 @@ _FLAG_PROJECT_NAME="" # set via --project-name <n>  (skips interactive prompt)
 _FLAG_BASE_BRANCH=""  # set via --base-branch <n>   (skips interactive prompt)
 _FLAG_TRACKING=""     # set via --tracking <mode>   (skips tracking prompt; orthogonal to --target)
 _FLAG_PROJECTS_ROOT="" # explicit user-level project discovery root
+# Issue #920: how a three-way text merge resolves the hunks that genuinely
+# collide. `ours` keeps the user's side of each conflicting block while every
+# non-conflicting upstream hunk is still applied; `markers` writes resolvable
+# diff3 markers in place; `ask` prompts once per block and is interactive
+# only (a non-tty stdin falls back to `ours` and says so). Invariant across
+# all three: convergence is partial, never all-or-nothing per file.
+UPGRADE_CONFLICT_MODE="ours"
 RECOVER_ONLY=false
 # Set by recover_upgrade_transaction() only after the transaction directory
 # has actually been removed, so --recover never prints a false success.
@@ -1283,9 +1290,11 @@ for arg in "$@"; do
     --json)             JSON_OUTPUT=true ;;
     --global-agent|--project-agent|--projects-root)
       ;;
-    --rig-dir|--strategy|--target|--project-name|--base-branch|--tracking|--projects-root)
+    --rig-dir|--strategy|--target|--project-name|--base-branch|--tracking|--projects-root|--conflicts)
       # two-arg flags; value captured in the loop below
       ;;
+    --conflicts=*)
+      UPGRADE_CONFLICT_MODE="${arg#--conflicts=}" ;;
     --version|-v)
       VERSION_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/VERSION"
       if [[ -f "$VERSION_FILE" ]]; then
@@ -1344,6 +1353,15 @@ for arg in "$@"; do
       echo "                        stealth  — zero Rig traces; hooks go to .git/hooks/"
       echo "                        Orthogonal to --target: both can be used together."
       echo "  --projects-root <dir> Add an existing absolute directory to user-level project discovery."
+      echo "  --conflicts <mode>    How a rig upgrade resolves a text hunk that both sides"
+      echo "                        changed (issue #920):"
+      echo "                        ours    — keep your side of each conflicting hunk; every"
+      echo "                                  other upstream hunk still applies (default)"
+      echo "                        markers — write resolvable diff3 markers in place"
+      echo "                        ask     — prompt once per conflict block (tty only;"
+      echo "                                  falls back to ours without a tty)"
+      echo "                        Convergence is partial in every mode: a file is never"
+      echo "                        skipped whole because one hunk collided."
       blank
       echo "Other:"
       echo "  --rig-dir <path>      Install .rig/ to an external path outside the repo."
@@ -1402,6 +1420,9 @@ for (( i=0; i<${#args[@]}; i++ )); do
   if [[ "${args[$i]}" == "--strategy" && $((i+1)) -lt ${#args[@]} ]]; then
     _FLAG_STRATEGY="${args[$((i+1))]}"
   fi
+  if [[ "${args[$i]}" == "--conflicts" && $((i+1)) -lt ${#args[@]} ]]; then
+    UPGRADE_CONFLICT_MODE="${args[$((i+1))]}"
+  fi
   if [[ "${args[$i]}" == "--target" && $((i+1)) -lt ${#args[@]} ]]; then
     _FLAG_TARGET="${args[$((i+1))]}"
   fi
@@ -1436,6 +1457,17 @@ fi
 if [[ -n "$_FLAG_PROJECTS_ROOT" ]]; then
   _FLAG_PROJECTS_ROOT="$(python3 "$SCRIPT_DIR/installer/set-projects-root.py" check "$_FLAG_PROJECTS_ROOT")" || exit 2
 fi
+
+# Issue #920: an unknown conflict mode must fail loudly. Silently coercing it
+# would leave the operator believing they picked `markers` when they got
+# `ours`, which is the one distinction this flag exists to make.
+case "$UPGRADE_CONFLICT_MODE" in
+  ours|markers|ask) ;;
+  *)
+    error "--conflicts must be one of: ours | markers | ask (got '${UPGRADE_CONFLICT_MODE}')"
+    exit 2
+    ;;
+esac
 
 # Set AGENT_MODE/AGENT_DRY_RUN as soon as --strategy is known (rather than
 # down in the intent-menu bypass block below) so the info/success/warn/bold/
@@ -1711,6 +1743,11 @@ UPGRADE_SKIPPED_UNTRACKED_COUNT=0
 UPGRADE_SKIPPED_CUSTOMIZED_FILES=()
 UPGRADE_SKIPPED_CONFLICT_COUNT=0
 UPGRADE_SKIPPED_CONFLICT_FILES=()
+# Renamed artifacts preserved because the replacement is not installed by Rig
+# (issue #920 review, R1). Never a hash mismatch on the old path -- that is a
+# customization and is handled by carry-forward.
+UPGRADE_SKIPPED_REPLACEMENT_COUNT=0
+UPGRADE_SKIPPED_REPLACEMENT_FILES=()
 # A write whose required backup could not be written (issue #855). Counted
 # separately from a path-type conflict: the destination is fine, the backup
 # location is not, so telling the user to "repair the conflicting path" would
@@ -1720,6 +1757,24 @@ UPGRADE_BACKUP_FAILED_FILES=()
 # Paths whose customized content agent-upgrade merged this run. Their manifest
 # baseline is the incoming Rig template, never the merged result (#636).
 UPGRADE_CONVERGED_FILES=()
+# Issue #920: files where convergence applied every non-conflicting upstream
+# hunk but at least one hunk collided and was resolved per
+# $UPGRADE_CONFLICT_MODE. Applied (so they are not skips) yet still require
+# review -- the caller never sees a silent "customized, skipped" for them.
+UPGRADE_CONVERGED_PARTIAL_COUNT=0
+UPGRADE_CONVERGED_PARTIAL_FILES=()
+# Renamed artifacts whose preserved customization was merged into the new
+# path this run (issue #920). Reported, never review-required by itself.
+UPGRADE_CARRIED_FORWARD_COUNT=0
+# Per-run directory holding one bounded JSON conflict report per artifact.
+# Created lazily; stays empty when the run had nothing to report.
+UPGRADE_CONFLICT_DIR=""
+UPGRADE_CONFLICT_REPORTS=()   # "rel|report_path"
+UPGRADE_CONFLICT_ENTRIES=()  # "rel|conflict_count|report_path"
+# Absolute paths whose mode a convergence write deliberately preserved. The
+# post-copy chmod pass must not re-enable a hook the user disabled with
+# `chmod -x` (#920).
+UPGRADE_PRESERVED_MODE_PATHS=()
 UPGRADE_REMOVED_COUNT=0
 UPGRADE_STALE_COUNT=0
 # Subset of UPGRADE_STALE_COUNT that --repair-stale did not (and, for
@@ -1782,6 +1837,24 @@ skipped_customized_impact() {
   esac
 }
 
+# A converged Claude command keeps the user's merged copy while its generated
+# Codex skill is rebuilt from current Rig source. Echoes the divergence
+# sentence, or nothing when this path is not a command or Codex is not
+# selected (#920).
+merged_command_parity_impact() {
+  local rel="$1" name
+  case "$rel" in
+    .claude/commands/*.md)
+      name="${rel##*/}"
+      name="${name%.md}"
+      if has_agent "${PROJECT_AGENT:-claude}" codex && \
+         ! upgrade_skipped_path ".agents/skills/${name}/SKILL.md" ""; then
+        printf 'Claude /%s keeps your merged copy, but the Codex $%s skill was generated from current Rig source' "$name" "$name"
+      fi
+      ;;
+  esac
+}
+
 record_upgrade_result() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
   local result="$1" rel="${2:-}" detail="${3:-}"
@@ -1792,6 +1865,10 @@ record_upgrade_result() {
     converged)
       UPGRADE_CONVERGED_COUNT=$((UPGRADE_CONVERGED_COUNT + 1))
       UPGRADE_CONVERGED_FILES[${#UPGRADE_CONVERGED_FILES[@]}]="$rel"
+      ;;
+    converged-partial)
+      UPGRADE_CONVERGED_PARTIAL_COUNT=$((UPGRADE_CONVERGED_PARTIAL_COUNT + 1))
+      UPGRADE_CONVERGED_PARTIAL_FILES[${#UPGRADE_CONVERGED_PARTIAL_FILES[@]}]="$rel"
       ;;
     skipped-customized)
       UPGRADE_SKIPPED_CUSTOMIZED_COUNT=$((UPGRADE_SKIPPED_CUSTOMIZED_COUNT + 1))
@@ -1804,12 +1881,132 @@ record_upgrade_result() {
       UPGRADE_SKIPPED_CONFLICT_COUNT=$((UPGRADE_SKIPPED_CONFLICT_COUNT + 1))
       UPGRADE_SKIPPED_CONFLICT_FILES[${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}]="$rel"
       ;;
+    skipped-replacement)
+      UPGRADE_SKIPPED_REPLACEMENT_COUNT=$((UPGRADE_SKIPPED_REPLACEMENT_COUNT + 1))
+      UPGRADE_SKIPPED_REPLACEMENT_FILES[${#UPGRADE_SKIPPED_REPLACEMENT_FILES[@]}]="$rel"
+      ;;
     skipped-backup-failed)
       UPGRADE_BACKUP_FAILED_COUNT=$((UPGRADE_BACKUP_FAILED_COUNT + 1))
       UPGRADE_BACKUP_FAILED_FILES[${#UPGRADE_BACKUP_FAILED_FILES[@]}]="$rel"
       ;;
     removed) UPGRADE_REMOVED_COUNT=$((UPGRADE_REMOVED_COUNT + 1)) ;;
+    carried-forward)
+      # Issue #920: the old renamed path is preserved untouched, but its
+      # customization now also lives at the new path, so it needs no manual
+      # review of its own.
+      UPGRADE_CARRIED_FORWARD_COUNT=$((UPGRADE_CARRIED_FORWARD_COUNT + 1))
+      ;;
   esac
+}
+
+# Drop every earlier record for REL and roll back the counters it contributed.
+# A rename carry-forward writes the new path AFTER the copy loop already
+# classified it, and the agent contract allows exactly one classification per
+# path: the later, more specific outcome wins (#920 review). Without this the
+# artifact list carries both "unmodified-since-install" and "converged-partial"
+# rows for one file and the summary counts both.
+drop_upgrade_result() {
+  local rel="$1" index=0 record result
+  local -a survivors=()
+  local -a kept_converged=()
+  local -a kept_partial=()
+  local -a kept_skipped=()
+  local -a kept_conflict=()
+  local -a kept_backup=()
+  while [[ "$index" -lt "${#UPGRADE_ARTIFACT_RECORDS[@]}" ]]; do
+    record="${UPGRADE_ARTIFACT_RECORDS[$index]}"
+    index=$((index + 1))
+    if [[ "${record%%$'\x1e'*}" != "$rel" ]]; then
+      survivors[${#survivors[@]}]="$record"
+      continue
+    fi
+    result="${record#*$'\x1e'}"
+    result="${result%%$'\x1e'*}"
+    case "$result" in
+      updated) UPGRADE_UPDATED_COUNT=$((UPGRADE_UPDATED_COUNT - 1)) ;;
+      merged) UPGRADE_MERGED_COUNT=$((UPGRADE_MERGED_COUNT - 1)) ;;
+      converged) UPGRADE_CONVERGED_COUNT=$((UPGRADE_CONVERGED_COUNT - 1)) ;;
+      converged-partial)
+        UPGRADE_CONVERGED_PARTIAL_COUNT=$((UPGRADE_CONVERGED_PARTIAL_COUNT - 1)) ;;
+      skipped-customized)
+        UPGRADE_SKIPPED_CUSTOMIZED_COUNT=$((UPGRADE_SKIPPED_CUSTOMIZED_COUNT - 1)) ;;
+      skipped-untracked)
+        UPGRADE_SKIPPED_UNTRACKED_COUNT=$((UPGRADE_SKIPPED_UNTRACKED_COUNT - 1)) ;;
+      skipped-conflict)
+        UPGRADE_SKIPPED_CONFLICT_COUNT=$((UPGRADE_SKIPPED_CONFLICT_COUNT - 1)) ;;
+      skipped-backup-failed)
+        UPGRADE_BACKUP_FAILED_COUNT=$((UPGRADE_BACKUP_FAILED_COUNT - 1)) ;;
+      removed) UPGRADE_REMOVED_COUNT=$((UPGRADE_REMOVED_COUNT - 1)) ;;
+    esac
+  done
+  UPGRADE_ARTIFACT_RECORDS=()
+  index=0
+  while [[ "$index" -lt "${#survivors[@]}" ]]; do
+    UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${survivors[$index]}"
+    index=$((index + 1))
+  done
+  # Rebuild the per-outcome name lists without REL.
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_CONVERGED_FILES[@]}" ]]; do
+    [[ "${UPGRADE_CONVERGED_FILES[$index]}" == "$rel" ]] || \
+      kept_converged[${#kept_converged[@]}]="${UPGRADE_CONVERGED_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_CONVERGED_PARTIAL_FILES[@]}" ]]; do
+    [[ "${UPGRADE_CONVERGED_PARTIAL_FILES[$index]}" == "$rel" ]] || \
+      kept_partial[${#kept_partial[@]}]="${UPGRADE_CONVERGED_PARTIAL_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_SKIPPED_CUSTOMIZED_FILES[@]}" ]]; do
+    [[ "${UPGRADE_SKIPPED_CUSTOMIZED_FILES[$index]}" == "$rel" ]] || \
+      kept_skipped[${#kept_skipped[@]}]="${UPGRADE_SKIPPED_CUSTOMIZED_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}" ]]; do
+    [[ "${UPGRADE_SKIPPED_CONFLICT_FILES[$index]}" == "$rel" ]] || \
+      kept_conflict[${#kept_conflict[@]}]="${UPGRADE_SKIPPED_CONFLICT_FILES[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#UPGRADE_BACKUP_FAILED_FILES[@]}" ]]; do
+    [[ "${UPGRADE_BACKUP_FAILED_FILES[$index]}" == "$rel" ]] || \
+      kept_backup[${#kept_backup[@]}]="${UPGRADE_BACKUP_FAILED_FILES[$index]}"
+    index=$((index + 1))
+  done
+  UPGRADE_CONVERGED_FILES=()
+  UPGRADE_CONVERGED_PARTIAL_FILES=()
+  UPGRADE_SKIPPED_CUSTOMIZED_FILES=()
+  UPGRADE_SKIPPED_CONFLICT_FILES=()
+  UPGRADE_BACKUP_FAILED_FILES=()
+  index=0
+  while [[ "$index" -lt "${#kept_converged[@]}" ]]; do
+    UPGRADE_CONVERGED_FILES[${#UPGRADE_CONVERGED_FILES[@]}]="${kept_converged[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_partial[@]}" ]]; do
+    UPGRADE_CONVERGED_PARTIAL_FILES[${#UPGRADE_CONVERGED_PARTIAL_FILES[@]}]="${kept_partial[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_skipped[@]}" ]]; do
+    UPGRADE_SKIPPED_CUSTOMIZED_FILES[${#UPGRADE_SKIPPED_CUSTOMIZED_FILES[@]}]="${kept_skipped[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_conflict[@]}" ]]; do
+    UPGRADE_SKIPPED_CONFLICT_FILES[${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}]="${kept_conflict[$index]}"
+    index=$((index + 1))
+  done
+  index=0
+  while [[ "$index" -lt "${#kept_backup[@]}" ]]; do
+    UPGRADE_BACKUP_FAILED_FILES[${#UPGRADE_BACKUP_FAILED_FILES[@]}]="${kept_backup[$index]}"
+    index=$((index + 1))
+  done
+  return 0
 }
 
 # Classify an upgrade destination without following its leaf or parent
@@ -1882,6 +2079,8 @@ upgrade_set_executable_bits() {
   while IFS= read -r -d '' path; do
     # A skipped customized file keeps the mode the user left, too.
     upgrade_skipped_path "${rel}$(basename "$path")" "$path" && continue
+    # A converged file's mode was preserved on purpose (#920).
+    mode_preserved_this_run "$path" && continue
     chmod +x "$path"
     refresh_executable_manifest_entry "$path" "${rel}$(basename "$path")"
   done < <(find -P "$directory" -maxdepth 1 -type f -name "$pattern" -print0)
@@ -1908,7 +2107,9 @@ upgrade_skipped_path() {
 # make the next upgrade treat it as unmodified Rig content and replace it.
 upgrade_converged_path() {
   local rel="$1" converged
-  for converged in ${UPGRADE_CONVERGED_FILES[@]+"${UPGRADE_CONVERGED_FILES[@]}"}; do
+  for converged in \
+      ${UPGRADE_CONVERGED_FILES[@]+"${UPGRADE_CONVERGED_FILES[@]}"} \
+      ${UPGRADE_CONVERGED_PARTIAL_FILES[@]+"${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"}; do
     [[ "$converged" == "$rel" ]] && return 0
   done
   return 1
@@ -2810,21 +3011,25 @@ upgrade_report_dir() {
   fi
 }
 
-# Issue #903: a customized .rig/.gitignore used to be skipped as user-owned,
-# leaving $RIG_DIR/upgrade-reports/ stageable. Preserve every user line and
-# idempotently add the one managed line; do not rebaseline the manifest, so the
-# file stays customized and is never overwritten on a later run.
-ensure_upgrade_reports_ignored() {
-  local ignore_file="$1" rel="$2"
+# Issue #903/#920: a customized .rig/.gitignore used to be skipped as
+# user-owned, leaving $RIG_DIR/upgrade-reports/ and $RIG_DIR/upgrade-conflicts/
+# stageable. Preserve every user line and idempotently add each managed line.
+# Never rebaseline: a user-customized ignore must stay reviewable and must
+# never be overwritten (#903), and a managed line the installer adds is not
+# the user's content.
+ensure_upgrade_artifacts_ignored() {
+  local ignore_file="$1" rel="$2" entry
   [[ "$RIG_TRACKING" == repo ]] || return 0
   [[ "$AGENT_DRY_RUN" != true ]] || return 0
   [[ -f "$ignore_file" && ! -L "$ignore_file" ]] || return 0
-  grep -qxF '/upgrade-reports/' "$ignore_file" && return 0
-  if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
-    printf '\n' >> "$ignore_file"
-  fi
-  printf '%s\n' '/upgrade-reports/' >> "$ignore_file"
-  success "Added /upgrade-reports/ to ${rel}"
+  for entry in '/upgrade-reports/' '/upgrade-conflicts/'; do
+    grep -qxF "$entry" "$ignore_file" && continue
+    if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
+      printf '\n' >> "$ignore_file"
+    fi
+    printf '%s\n' "$entry" >> "$ignore_file"
+    success "Added ${entry} to ${rel}"
+  done
   return 0
 }
 
@@ -3961,24 +4166,219 @@ except Exception:
   return 1
 }
 
+# ── CONFLICT REPORTING (#920) ────────────────────────────────────────────────
+# One directory per run under $RIG_DIR/upgrade-conflicts/, so a rerun never
+# overwrites the previous run's evidence. Reports are bounded: at most 50
+# conflicts per artifact and 400 characters per snippet, with the true count
+# and a "truncated" flag recorded, so an enormous merge cannot turn a summary
+# into a megabyte of terminal.
+upgrade_conflict_root() {
+  if [[ ( "$RIG_TRACKING" == "stealth" || "$RIG_TRACKING" == "external" ) && -n "${EXTERNAL_RIG_DIR:-}" ]]; then
+    printf '%s\n' "${EXTERNAL_RIG_DIR}/upgrade-conflicts"
+  else
+    printf '%s\n' "${TARGET:-}/.rig/upgrade-conflicts"
+  fi
+}
+
+ensure_upgrade_conflict_dir() {
+  [[ -n "$UPGRADE_CONFLICT_DIR" ]] && return 0
+  [[ -n "${TARGET:-}" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  [[ "$AGENT_DRY_RUN" != true ]] || return 1
+  local root run
+  root="$(upgrade_conflict_root)"
+  [[ -n "$root" ]] || return 1
+  run="${BACKUP_TS:-$(date +%Y%m%d_%H%M%S)}_$$"
+  if ! mkdir -p "$root/$run" 2>/dev/null; then
+    return 1
+  fi
+  UPGRADE_CONFLICT_DIR="$root/$run"
+  return 0
+}
+
+# write_conflict_report REL KIND DETAIL_JSON [MERGED_OUTPUT]
+# Prints the report path on success, nothing on failure. Never fails the run:
+# a report is evidence, not a mutation, and losing it must not undo a merge.
+write_conflict_report() {
+  local rel="$1" kind="$2" detail="$3" merged="${4:-}"
+  [[ -n "${TARGET:-}" ]] || return 0
+  ensure_upgrade_conflict_dir || return 0
+  python3 - "$rel" "$kind" "$detail" "$UPGRADE_CONFLICT_DIR" "$merged" <<'PYEOF' 2>/dev/null || return 0
+import hashlib
+import json
+import os
+import sys
+
+rel, kind, detail_raw, directory, merged = sys.argv[1:6]
+try:
+    doc = json.loads(detail_raw) if detail_raw else {}
+except ValueError:
+    doc = {}
+if isinstance(doc, list):
+    doc = {"conflicts": doc}
+conflicts = doc.get("conflicts") or []
+LIMIT = 50
+SNIP = 400
+
+
+def trim(value):
+    if not isinstance(value, str):
+        return value
+    if len(value) <= SNIP:
+        return value
+    return value[:SNIP] + "..."
+
+
+bounded = []
+for entry in conflicts[:LIMIT]:
+    if not isinstance(entry, dict):
+        continue
+    bounded.append({
+        "path": trim(entry.get("path", "")),
+        "lines": trim(entry.get("lines", "")),
+        "resolution": entry.get("resolution", ""),
+        "base": trim(entry.get("base", "")),
+        "current": trim(entry.get("current", "")),
+        "incoming": trim(entry.get("incoming", "")),
+    })
+safe = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in rel)
+# A short content hash keeps two different paths that sanitise to the same
+# string (a-x.md vs a/x.md) from overwriting each other's report.
+suffix = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:8]
+payload = {
+    "schema_version": 1,
+    "path": rel,
+    "kind": kind,
+    "mode": doc.get("mode", ""),
+    "fallback": doc.get("fallback", ""),
+    "reason": doc.get("reason", ""),
+    "no_base": bool(doc.get("no_base")),
+    "conflict_count": len(conflicts),
+    "conflicts": bounded,
+    "truncated": len(conflicts) > LIMIT,
+}
+if merged:
+    payload["merged_output"] = merged
+target = os.path.join(directory, safe + "-" + suffix + ".json")
+with open(target, "w") as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write("\n")
+print(target)
+PYEOF
+}
+
+# Remember one report for the summary and the agent-mode JSON document.
+# Runs in the parent shell (unlike write_conflict_report, which is called from
+# a command substitution), so this is where UPGRADE_CONFLICT_DIR must be
+# initialised: a directory created inside the subshell would never be visible
+# to the summary line or the agent document.
+record_conflict_report() {
+  local rel="$1" count="$2" path="$3"
+  [[ -n "$path" ]] || return 0
+  ensure_upgrade_conflict_dir || return 0
+  UPGRADE_CONFLICT_REPORTS[${#UPGRADE_CONFLICT_REPORTS[@]}]="${rel}|${path}"
+  UPGRADE_CONFLICT_ENTRIES[${#UPGRADE_CONFLICT_ENTRIES[@]}]="${rel}|${count}|${path}"
+}
+
+# Split attempt_convergence_merge()'s JSON document into the MERGE_* globals.
+# `read` runs in the current shell (process substitution, not a pipeline), so
+# the values survive for the caller; a pipeline would lose them in a subshell.
+read_merge_report() {
+  local raw="$1" parsed
+  parsed="$(python3 - "$raw" <<'PYEOF' 2>/dev/null
+import json, sys
+
+try:
+    doc = json.loads(sys.argv[1])
+    assert isinstance(doc, dict)
+except Exception:
+    doc = {}
+
+
+def flat(value):
+    return str(value).replace("\x1f", " ")
+
+
+if not doc.get("ok"):
+    status = "refused"
+elif doc.get("partial"):
+    status = "partial"
+else:
+    status = "clean"
+print("\x1f".join([
+    status,
+    flat(doc.get("output", "")),
+    json.dumps(doc.get("conflicts") or [], separators=(",", ":")),
+    json.dumps(doc.get("conflict_keys") or [], separators=(",", ":")),
+    flat(doc.get("mode", "")),
+    flat(doc.get("fallback", "")),
+    flat(doc.get("reason", "")),
+]))
+PYEOF
+)"
+  MERGE_STATUS="refused"
+  MERGE_OUTPUT=""
+  MERGE_CONFLICTS="[]"
+  MERGE_KEYS="[]"
+  MERGE_MODE=""
+  MERGE_FALLBACK=""
+  MERGE_REASON=""
+  if [[ -n "$parsed" ]]; then
+    IFS=$'\x1f' read -r MERGE_STATUS MERGE_OUTPUT MERGE_CONFLICTS MERGE_KEYS \
+      MERGE_MODE MERGE_FALLBACK MERGE_REASON <<< "$parsed"
+  fi
+}
+
+# True when a convergence write this run kept PATH's existing mode, so the
+# post-copy executable-bit pass must leave it alone.
+mode_preserved_this_run() {
+  local path="$1" candidate
+  for candidate in ${UPGRADE_PRESERVED_MODE_PATHS[@]+"${UPGRADE_PRESERVED_MODE_PATHS[@]}"}; do
+    [[ "$candidate" == "$path" ]] && return 0
+  done
+  return 1
+}
+
+# Write a merged result without changing the file's existing mode. `cp`
+# adopts the source file's mode, so a user who disabled a hook with
+# `chmod -x` would have it silently re-enabled by a convergence that applied
+# an unrelated upstream hunk. The merged content is ours; the mode is theirs.
+_merged_write_preserving_mode() {
+  local merged="$1" dest="$2" base="$3" mode=""
+  if [[ -f "$dest" && ! -L "$dest" ]]; then
+    mode="$(manifest_artifact_mode "$dest")"
+  fi
+  if [[ -n "$mode" ]]; then
+    chmod "$mode" "$merged" 2>/dev/null || true
+  fi
+  UPGRADE_PRESERVED_MODE_PATHS[${#UPGRADE_PRESERVED_MODE_PATHS[@]}]="$dest"
+  _upgrade_write "$merged" "$dest" "$base"
+}
+
 # Attempt a convergence merge for one customized file. The caller invokes
 # this via command substitution ($(...)), which runs it in a subshell -- so,
 # unlike most helpers in this script, it cannot hand data back through a
 # global variable (any assignment would be lost when the subshell exits).
-# Everything it returns must go through stdout instead:
-#   exit 0 -> stdout is the path of a temp file holding the merged content;
-#             the caller is responsible for applying and removing it.
-#   exit 1 -> stdout is a JSON-encoded array of the specific conflicting
-#             keys/lines (compact, single-line -- safe to capture as one
-#             command-substitution value even though individual conflict
-#             snippets may contain escaped newlines).
-# Never writes to $dest itself.
+# Everything it returns goes through stdout as exactly one JSON document:
+#   exit 0 -> {"ok":true,"partial":<bool>,"output":"<temp path>",
+#              "conflicts":[...],"mode":...,"fallback":...}
+#   exit 1 -> {"ok":false,"output":"","conflicts":[...],"conflict_keys":[...],
+#              "mode":...,"fallback":...,"reason":...}
+# The caller must parse it with read_merge_report(); the raw JSON is never
+# evaluated as shell. Never writes to $dest itself.
 attempt_convergence_merge() {
   local src="$1" dest="$2" rel="$3" manifest_hash="${4:-}"
   local tool out report status base base_arg base_failure
-  command -v python3 >/dev/null 2>&1 || { echo "[]"; return 1; }
+  local _mode="$UPGRADE_CONFLICT_MODE" _mode_note="" _stderr_target="/dev/null"
+  command -v python3 >/dev/null 2>&1 || {
+    printf '{"ok":false,"output":"","conflicts":[],"reason":"python3 unavailable"}\n'
+    return 1
+  }
   tool="$(agent_convergence_merge_tool "$rel")"
-  [[ -n "$tool" ]] || { echo "[]"; return 1; }
+  [[ -n "$tool" ]] || {
+    printf '{"ok":false,"output":"","conflicts":[],"reason":"no merge helper for this path"}\n'
+    return 1
+  }
   # A proven historical base turns the conservative 2-way rule into a real
   # three-way merge. Failure here is not fatal: the helpers still run without
   # --base and report a conflict rather than guessing.
@@ -3991,26 +4391,62 @@ attempt_convergence_merge() {
     base=""
   fi
   out="$(mktemp)"
+  # Agent mode is an output contract and never prompts, even on a tty: its
+  # whole reason to exist is a single JSON document. An explicit ask is
+  # honoured as ours and the report says so.
+  if [[ -n "$AGENT_MODE" && "$_mode" == "ask" ]]; then
+    _mode="ours"
+    _mode_note="agent mode never prompts; --conflicts=ask treated as ours"
+  fi
+  # The ask prompt is written to stderr (stdout is the JSON contract), so
+  # stderr must reach the terminal in that one mode instead of /dev/null.
+  [[ "$_mode" == "ask" ]] && _stderr_target="/dev/stderr"
   set +e
-  # "${base_arg[@]+"${base_arg[@]}"}" — bash 3.2 (macOS default) treats an
+  # "${base_arg[@]+"${base_arg[@]}"}" -- bash 3.2 (macOS default) treats an
   # empty array as unbound under `set -u`, so the plain "${base_arg[@]}" form
   # would abort the installer whenever no base was resolved.
-  report="$(python3 "$SCRIPT_DIR/installer/$tool" "${base_arg[@]+"${base_arg[@]}"}" --current "$dest" --incoming "$src" --output "$out" 2>/dev/null)"
+  report="$(python3 "$SCRIPT_DIR/installer/$tool" "${base_arg[@]+"${base_arg[@]}"}" \
+    --current "$dest" --incoming "$src" --output "$out" \
+    --conflicts "$_mode" 2>"$_stderr_target")"
   status=$?
   set -e
   [[ -n "$base" ]] && rm -f "$base"
   if [[ "$status" -eq 0 ]]; then
-    printf '%s\n' "$out"
+    python3 -c '
+import json, sys
+try:
+    doc = json.loads(sys.argv[1]) if sys.argv[1] else {}
+    assert isinstance(doc, dict)
+except Exception:
+    doc = {}
+note = sys.argv[3]
+fallback = doc.get("fallback", "")
+if note:
+    fallback = note + (("; " + fallback) if fallback else "")
+out = {
+    "ok": True,
+    "partial": bool(doc.get("partial")),
+    "output": sys.argv[2],
+    "conflicts": doc.get("conflicts") or [],
+    "conflict_keys": doc.get("conflict_keys") or [],
+    "mode": doc.get("mode", ""),
+    "fallback": fallback,
+    "reason": doc.get("reason", ""),
+}
+print(json.dumps(out, separators=(",", ":")))
+' "$report" "$out" "$_mode_note" 2>/dev/null || printf '{"ok":true,"partial":false,"output":"%s","conflicts":[]}\n' "$out"
     return 0
   fi
   rm -f "$out"
   python3 -c '
 import json, sys
 try:
-    doc = json.loads(sys.argv[1])
-    conflicts = doc.get("conflicts", [])
-    assert isinstance(conflicts, list)
+    doc = json.loads(sys.argv[1]) if sys.argv[1] else {}
+    assert isinstance(doc, dict)
 except Exception:
+    doc = {}
+conflicts = doc.get("conflicts") or []
+if not isinstance(conflicts, list):
     conflicts = []
 base_failure = sys.argv[2]
 if base_failure:
@@ -4019,9 +4455,84 @@ if base_failure:
         "current": base_failure,
         "incoming": "",
     })
-print(json.dumps(conflicts, separators=(",", ":")))
-' "$report" "$base_failure" 2>/dev/null || echo "[]"
+note = sys.argv[3]
+fallback = doc.get("fallback", "")
+if note:
+    fallback = note + (("; " + fallback) if fallback else "")
+out = {
+    "ok": False,
+    "partial": False,
+    "output": "",
+    "conflicts": conflicts,
+    "conflict_keys": doc.get("conflict_keys") or [],
+    "mode": doc.get("mode", ""),
+    "fallback": fallback,
+    "reason": doc.get("reason", ""),
+    "no_base": bool(doc.get("no_base") or base_failure),
+}
+print(json.dumps(out, separators=(",", ":")))
+' "$report" "$base_failure" "$_mode_note" 2>/dev/null || echo '{"ok":false,"output":"","conflicts":[]}'
   return 1
+}
+
+# The manifest baseline to record after convergence: what Rig itself would
+# install at this path, never the merged result, so the local customization
+# stays detectable on the next upgrade (#636). Only the named workflow files
+# receive post-copy [BASE_BRANCH] substitution; other templates may mention
+# placeholders as literal documentation (bin/rig mentions [Project Name]) and
+# are copied verbatim.
+converged_manifest_baseline() {
+  local src="$1" base="$2" rel="$3" new_hash="$4" baseline
+  case "$rel" in
+    .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
+      baseline="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
+      [[ -n "$baseline" ]] || baseline="$new_hash"
+      ;;
+    *) baseline="$new_hash" ;;
+  esac
+  printf '%s\n' "$baseline"
+}
+
+# Per-file overwrite/skip/diff prompt for a customized Rig-owned file that no
+# partial merge could resolve (issue #880's interactive contract, unchanged by
+# #920). Records its own upgrade result.
+prompt_customized_file_choice() {
+  local src="$1" dest="$2" base="$3" rel="$4" new_hash="$5" manifest_file="$6" choice
+  while true; do
+    # Distinguish an empty line (valid: re-prompt) from EOF. Treating EOF as
+    # an empty answer would spin this loop forever on a closed stdin; keep
+    # the user's file and stop instead (#840 review).
+    if ! read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice; then
+      blank
+      info "No input — keeping your version: ${rel}"
+      record_upgrade_result skipped-customized "$rel"
+      return
+    fi
+    case "${choice:-}" in
+      o|O)
+        _upgrade_write "$src" "$dest" "$base"
+        success "Updated (overwritten): ${rel}"
+        record_upgrade_result updated "$rel"
+        write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
+        return
+        ;;
+      s|S)
+        info "Skipped (kept your version): ${rel}"
+        record_upgrade_result skipped-customized "$rel"
+        return
+        ;;
+      d|D)
+        blank
+        echo "  ── diff: your version (a) → new Rig version (b) ──"
+        diff -u "$dest" "$src" | head -100 || true
+        echo "  ── end diff ──"
+        blank
+        ;;
+      *)
+        echo "  Please enter o, s, or d."
+        ;;
+    esac
+  done
 }
 
 # ── UPGRADE STRATEGY HANDLER ──────────────────────────────────────────────────
@@ -4237,54 +4748,94 @@ PYEOF
     record_upgrade_result updated "$rel"
     write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
   else
-    # dest_hash differs from manifest_hash — user has customized this file.
-    # Show what changed and ask before overwriting (agent mode: this is
-    # narrative-only chatter ahead of the JSON result, so suppress it).
+    # dest_hash differs from manifest_hash -- user has customized this file.
+    # Issue #920: convergence runs for EVERY strategy=upgrade run, not only
+    # agent mode, because the all-or-nothing rule was the UX killer: one
+    # overlapping hunk discarded every non-conflicting upstream change. A
+    # clean merge is applied silently; a partial merge applies the
+    # non-conflicting hunks and records the resolution of each conflicting
+    # block (ours / markers / ask) with a bounded report. Only a result that
+    # genuinely cannot be produced falls through to the old skip/prompt path.
+    #
+    # `--strategy interactive` never reaches this function: copy_file() owns
+    # that strategy's per-file prompt (issue #880), so it cannot be silently
+    # converged behind the operator's back.
+    local _merge_raw _merge_rc _conflict_count _report_path
+    _merge_rc=0
+    if _merge_raw="$(attempt_convergence_merge "$src" "$dest" "$rel" "$manifest_hash")"; then
+      _merge_rc=0
+    else
+      _merge_rc=1
+    fi
+    read_merge_report "$_merge_raw"
+    _conflict_count="$(python3 -c 'import json, sys
+try:
+    print(len(json.loads(sys.argv[1])))
+except Exception:
+    print(0)' "$MERGE_CONFLICTS" 2>/dev/null || echo 0)"
+
+    if [[ "$_merge_rc" -eq 0 ]]; then
+      if [[ "$AGENT_DRY_RUN" != true ]]; then
+        _merged_write_preserving_mode "$MERGE_OUTPUT" "$dest" "$base"
+        # Baseline = what Rig itself would install here, so the merged
+        # customization stays detectable as customized (#636).
+        write_manifest_entry \
+          "$(converged_manifest_baseline "$src" "${base:-}" "$rel" "$new_hash")" \
+          "$rel" "$manifest_file" "$dest"
+      fi
+      rm -f "$MERGE_OUTPUT"
+      if [[ "$MERGE_STATUS" == "partial" ]]; then
+        _report_path="$(write_conflict_report "$rel" "text-partial" "$_merge_raw")"
+        record_conflict_report "$rel" "$_conflict_count" "$_report_path"
+        if [[ -z "$AGENT_MODE" ]]; then
+          blank
+          warn "Converged with conflicts: ${rel}"
+          echo "  ${_conflict_count} conflicting block(s) kept your side; every other upstream change was applied."
+          [[ "$MERGE_MODE" == "markers" ]] && echo "  Resolve the markers in place: grep -n '^<<<<<<<' '$dest'"
+          if [[ -n "$MERGE_FALLBACK" ]]; then
+            echo "  ${MERGE_FALLBACK}"
+          fi
+          [[ -n "$_report_path" ]] && echo "  Conflict report: $_report_path"
+          blank
+        fi
+        record_upgrade_result converged-partial "$rel" "$MERGE_CONFLICTS"
+        return
+      fi
+      success "Converged: ${rel}"
+      record_upgrade_result converged "$rel"
+      return
+    fi
+
+    # No partial merge was possible: a structured (JSON/TOML/frontmatter) key
+    # conflict, no provable base, or the merge helper is unavailable. Record
+    # the specific conflict anyway -- a silent "customized, skipped" is what
+    # #920 exists to remove -- and write the same bounded report.
+    _report_path="$(write_conflict_report "$rel" "refused" "$_merge_raw")"
+    record_conflict_report "$rel" "$_conflict_count" "$_report_path"
     if [[ -z "$AGENT_MODE" ]]; then
       blank
       warn "Customized file detected: ${rel}"
       echo "  Your version differs from what The Rig originally installed."
-      echo "  The new Rig version also modifies this file."
+      echo "  The new Rig version also modifies this file, and the overlap"
+      echo "  cannot be merged automatically."
+      if [[ -n "$MERGE_REASON" ]]; then
+        echo "  ${MERGE_REASON}"
+      fi
+      if [[ -n "$MERGE_FALLBACK" ]]; then
+        echo "  ${MERGE_FALLBACK}"
+      fi
+      if [[ "$MERGE_KEYS" != "[]" ]]; then
+        echo "  Conflicting keys: $(printf '%s' "$MERGE_KEYS" | tr -d '[]"' | sed 's/,/, /g')"
+      fi
+      if [[ -n "$_report_path" ]]; then
+        echo "  Conflict report: $_report_path"
+      fi
       blank
     fi
-    # Agent mode (issue #444 lane 444-C): before falling back to the
-    # non-interactive skip below, try the structure-aware/three-way
-    # convergence engine. A clean merge is applied (or, in agent-plan's
-    # AGENT_DRY_RUN, classified only) and the run is NOT refused for this
-    # file. A merge conflict still falls through to the same
-    # skipped-customized refusal as before, just with specific
-    # keys/lines attached instead of a generic reason.
     if [[ -n "$AGENT_MODE" ]]; then
-      # attempt_convergence_merge()'s stdout is a temp file path on success
-      # (exit 0) or a JSON conflicts array on failure (exit 1) — see its own
-      # comment for why it can't hand this back via a global variable.
-      local _converged_output
-      if _converged_output="$(attempt_convergence_merge "$src" "$dest" "$rel" "$manifest_hash")"; then
-        if [[ "$AGENT_DRY_RUN" != true ]]; then
-          _upgrade_write "$_converged_output" "$dest" "$base"
-          # Baseline = what Rig itself would install here, so the merged
-          # customization stays detectable as customized (#636). Only the
-          # named workflow files receive post-copy [BASE_BRANCH] substitution;
-          # other templates may mention placeholders as literal documentation
-          # (bin/rig mentions [Project Name]) and are copied verbatim.
-          local _converged_baseline
-          case "$rel" in
-            .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
-              _converged_baseline="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
-              [[ -n "$_converged_baseline" ]] || _converged_baseline="$new_hash"
-              ;;
-            *) _converged_baseline="$new_hash" ;;
-          esac
-          write_manifest_entry "$_converged_baseline" "$rel" "$manifest_file" "$dest"
-        fi
-        rm -f "$_converged_output"
-        success "Converged: ${rel}"
-        record_upgrade_result converged "$rel"
-        return
-      fi
       info "Non-interactive mode — merge conflict, skipping: ${rel}"
       info "Run the installer interactively to review and update this file."
-      record_upgrade_result skipped-customized "$rel" "$_converged_output"
+      record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
       return
     fi
     # Non-interactive (CI / piped stdin, or an explicit-flag run on a tty —
@@ -4293,45 +4844,12 @@ PYEOF
     if [[ ! -t 0 ]] || ! installer_interactive; then
       info "Non-interactive mode — skipping customized file: ${rel}"
       info "Run the installer interactively to review and update this file."
-      record_upgrade_result skipped-customized "$rel"
+      record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
       return
     fi
-    local choice
-    while true; do
-      # Distinguish an empty line (valid: re-prompt) from EOF. Treating EOF as
-      # an empty answer would spin this loop forever on a closed stdin; keep
-      # the user's file and stop instead (#840 review).
-      if ! read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice; then
-        blank
-        info "No input — keeping your version: ${rel}"
-        record_upgrade_result skipped-customized "$rel"
-        break
-      fi
-      case "${choice:-}" in
-        o|O)
-          _upgrade_write "$src" "$dest" "$base"
-          success "Updated (overwritten): ${rel}"
-          record_upgrade_result updated "$rel"
-          write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
-          break
-          ;;
-        s|S)
-          info "Skipped (kept your version): ${rel}"
-          record_upgrade_result skipped-customized "$rel"
-          break
-          ;;
-        d|D)
-          blank
-          echo "  ── diff: your version (a) → new Rig version (b) ──"
-          diff -u "$dest" "$src" | head -100 || true
-          echo "  ── end diff ──"
-          blank
-          ;;
-        *)
-          echo "  Please enter o, s, or d."
-          ;;
-      esac
-    done
+    # An interactive upgrade that reached a non-convergeable file asks per
+    # file, exactly as before #920.
+    prompt_customized_file_choice "$src" "$dest" "$base" "$rel" "$new_hash" "$manifest_file"
   fi
 }
 
@@ -4596,10 +5114,33 @@ rig_installed_intact() {
 # run would create it) or a regular file Rig already owns (the run would
 # update it), and still refuses a user-owned file at the new path or one the
 # run could not write (a symlinked parent, a directory, another file type).
+# True when a renamed artifact's successor proves Rig installed it: either the
+# on-disk content still matches its recorded baseline, or the path carries a
+# Rig-owned manifest entry while the on-disk content differs. The second case
+# is a converged or carried-forward customization: convergence never records
+# the merged bytes as the baseline, so a difference means "customized here",
+# not "replacement missing". Requiring a Rig-owned entry keeps a user file at
+# the new name from authorizing the old file's removal.
+rig_installed_successor() {
+  local base="$1" rel="$2" manifest_file="$3" recorded owner
+  rig_installed_intact "$base" "$rel" "$manifest_file" && return 0
+  recorded="$(read_manifest_hash "$rel" "$manifest_file")"
+  [[ -n "$recorded" ]] || return 1
+  owner="$(read_manifest_owner "$rel" "$manifest_file")"
+  [[ "$owner" == rig ]] || return 1
+  [[ "$(upgrade_destination_state "$base" "$base/$rel")" == regular-file ]]
+}
+
+# The replacement gate. A real run requires the replacement installed by Rig
+# and either intact or converged (see rig_installed_successor). agent-plan
+# writes nothing, so it accepts a missing replacement (the run would create
+# it) or a regular file Rig already owns (the run would update/converge it),
+# and still refuses a user-owned file at the new path or one the run could
+# not write (a symlinked parent, a directory, another file type).
 retire_replacement_ready() {
   local base="$1" rel="$2" manifest_file="$3" state
   if [[ "$AGENT_DRY_RUN" != true ]]; then
-    rig_installed_intact "$base" "$rel" "$manifest_file"
+    rig_installed_successor "$base" "$rel" "$manifest_file"
     return
   fi
   state="$(upgrade_destination_state "$base" "$base/$rel")"
@@ -4732,6 +5273,81 @@ retire_style() {
   fi
 }
 
+# ── RENAME CARRY-FORWARD (#920) ──────────────────────────────────────────────
+# A renamed Rig artifact whose user copy is customized used to be preserved
+# with the advice "move your changes there and delete the old file". That
+# leaves the customization only on the retired path, where the new Rig never
+# reads it. Merge it into the new path instead, with the same conflict modes
+# and the same partial rule, and leave the old file exactly as it was.
+#
+# The incoming side is the new path's freshly installed content: the caller
+# already proved it is intact Rig content (retire_replacement_ready), so it is
+# the template this release ships at the new name. The base is the old path's
+# recorded manifest hash, proven by the historical-base resolver. Returns 0
+# only when a merge result was applied; otherwise the caller keeps its
+# previous preserve-and-warn behaviour untouched.
+carry_forward_renamed_customization() {
+  local layer="$1" old_rel="$2" new_rel="$3" manifest_file="$4"
+  local root base old_path new_path old_hash new_hash raw report_path
+  [[ "$AGENT_DRY_RUN" != true ]] || return 1
+  # Project layer only: the historical-base resolver is keyed to
+  # templates/project, so a global skill path has no provable base and this
+  # function must not guess one.
+  [[ "$layer" == project ]] || return 1
+  root="$(retire_layer_root "$layer")"
+  base="${root%%|*}"
+  [[ -n "$base" ]] || return 1
+  old_path="$base/$old_rel"
+  new_path="$base/$new_rel"
+  [[ -f "$old_path" && ! -L "$old_path" ]] || return 1
+  [[ -f "$new_path" && ! -L "$new_path" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  old_hash="$(read_manifest_hash "$old_rel" "$manifest_file")"
+  [[ -n "$old_hash" ]] || return 1
+  new_hash="$(sha256_file "$new_path")"
+  [[ -n "$new_hash" ]] || return 1
+
+  raw="$(attempt_convergence_merge "$new_path" "$old_path" "$old_rel" "$old_hash")" || true
+  read_merge_report "$raw"
+  if [[ "$MERGE_STATUS" == "refused" ]]; then
+    # No partial merge possible for this pair. Keep the existing warning so
+    # the customization is still reported, never silently dropped.
+    return 1
+  fi
+
+  _upgrade_write "$MERGE_OUTPUT" "$new_path" "$base"
+  rm -f "$MERGE_OUTPUT"
+  # Baseline stays the incoming template so the carried-forward customization
+  # is detectable on the next upgrade, exactly like a normal convergence.
+  if [[ -n "$manifest_file" ]]; then
+    write_manifest_entry "$new_hash" "$new_rel" "$manifest_file" "$new_path"
+  fi
+  if [[ "$MERGE_STATUS" == "partial" ]]; then
+    report_path="$(write_conflict_report "$new_rel" "rename-carried-partial" "$raw")"
+    record_conflict_report "$new_rel" "$(printf '%s' "$MERGE_CONFLICTS" | python3 -c 'import json,sys
+try:
+    print(len(json.load(sys.stdin)))
+except Exception:
+    print(0)' 2>/dev/null || echo 0)" "$report_path"
+    warn "Carried customization from $old_rel into $new_rel with conflicts"
+    info "  Every non-overlapping upstream change was applied; the old file is kept."
+    info "  Delete $old_rel once $new_rel is reviewed."
+    [[ -n "$report_path" ]] && info "  Conflict report: $report_path"
+    # The copy loop already classified the new path this run; replace that row
+    # so one path has exactly one classification and one action (#920 review).
+    drop_upgrade_result "$new_rel"
+    record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS"
+  else
+    success "Carried customization from $old_rel into $new_rel"
+    info "  The old file is preserved; delete $old_rel once $new_rel is reviewed."
+    drop_upgrade_result "$new_rel"
+    record_upgrade_result converged "$new_rel"
+  fi
+  record_upgrade_result carried-forward "$old_rel"
+  return 0
+}
+
+
 # Report why a retirement was blocked and record the upgrade result. A
 # customized renamed or layout artifact is skipped-customized (the changes
 # belong in the replacement); with no replacement it is a conflict the
@@ -4778,8 +5394,9 @@ report_retire_blocker() {
   esac
   case "${blocker%%|*}" in
     replacement)
-      warn "Preserved renamed Rig artifact until its replacement is installed: $old_rel ($why)"
-      record_upgrade_result skipped-conflict "$old_rel" ;;
+      warn "Preserved renamed Rig artifact because its replacement is not installed by Rig: $old_rel ($why)"
+      info "Install $new_rel as Rig content, then delete the old file."
+      record_upgrade_result skipped-replacement "$old_rel" ;;
     state)
       warn "Preserved renamed Rig artifact requiring review (${blocker#*|}): $old_rel ($why)"
       record_upgrade_result skipped-conflict "$old_rel" ;;
@@ -4837,6 +5454,14 @@ retire_rig_artifact() {
     if [[ -e "$base/$sib_old" || -L "$base/$sib_old" ]]; then
       sib_kind="$(retire_blocker "$layer" "$sib_old" "$sib_new")"
       [[ -z "$sib_kind" ]] || blocker="pair|$sib_old|${sib_kind%%|*}"
+    fi
+  fi
+  if [[ -n "$blocker" && -n "$new_rel" && "${blocker%%|*}" == customized ]]; then
+    # Issue #920: carry the customization into the new path rather than
+    # leaving it only on a dead path. Falls back to the warning below when no
+    # merge result is possible (no provable base, structured conflict).
+    if carry_forward_renamed_customization "$layer" "$old_rel" "$new_rel" "$manifest_file"; then
+      return 0
     fi
   fi
   if [[ -n "$blocker" ]]; then
@@ -6362,10 +6987,10 @@ PYEOF
     fi
   done < <(find "$PROJECT_TEMPLATES" -type f -print0)
 
-  # #903: reconcile the repo-tracking ignore even when .rig/.gitignore is a
-  # preserved customization. The copy loop has already installed/updated it.
+  # #903/#920: reconcile the repo-tracking ignore even when .rig/.gitignore is
+  # a preserved customization. The copy loop has already installed/updated it.
   if [[ "$RIG_TRACKING" == repo ]]; then
-    ensure_upgrade_reports_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
+    ensure_upgrade_artifacts_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
   fi
 
   # Codex discovers repository skills under .agents/skills/. Generate one
@@ -7082,8 +7707,10 @@ PYEOF
       record_upgrade_destination_conflict 'bin/rig' symlink
     elif [[ -f "$RIG_DISPATCHER" ]]; then
       # agent-plan: classification only, never change file modes.
-      # A skipped customized dispatcher keeps the mode the user left.
-      [[ "$AGENT_DRY_RUN" == true ]] || upgrade_skipped_path bin/rig "$RIG_DISPATCHER" || chmod +x "$RIG_DISPATCHER"
+      # A skipped or converged (including partially converged) dispatcher
+      # keeps the mode the user left (#920).
+      [[ "$AGENT_DRY_RUN" == true ]] || upgrade_skipped_path bin/rig "$RIG_DISPATCHER" || \
+        mode_preserved_this_run "$RIG_DISPATCHER" || chmod +x "$RIG_DISPATCHER"
       refresh_executable_manifest_entry "$RIG_DISPATCHER" "bin/rig"
       success "Set executable bit on bin/rig"
     fi
@@ -7327,6 +7954,11 @@ if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then UPGRADE_REVIEW_REQUIRED=1; fi
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   [[ "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
+  [[ "$UPGRADE_SKIPPED_REPLACEMENT_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
+  # Issue #920: a partial convergence is applied, not skipped, but its
+  # conflicting blocks still need a human eye -- that is why agent mode must
+  # exit 3 rather than claim a clean success.
+  [[ "$UPGRADE_CONVERGED_PARTIAL_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   [[ "$UPGRADE_STALE_UNREPAIRED_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   # issue #463: a manifest entry claiming a future/bogus base_revision is
   # never silently accepted — same fail-closed treatment as the findings
@@ -7388,13 +8020,17 @@ if [[ -n "$AGENT_MODE" ]]; then
   # the pipe for that fd). A file argv sidesteps the conflict entirely.
   _agent_records_file="$(mktemp)"
   printf '%s\n' "${UPGRADE_ARTIFACT_RECORDS[@]:-}" > "$_agent_records_file"
+  _agent_reports_file="$(mktemp)"
+  printf '%s\n' "${UPGRADE_CONFLICT_REPORTS[@]:-}" > "$_agent_reports_file"
   _agent_json="$(python3 - \
     "$AGENT_MODE" "$_agent_status" "$_agent_records_file" \
     "$UPGRADE_UPDATED_COUNT" "$UPGRADE_MERGED_COUNT" "$UPGRADE_REMOVED_COUNT" \
     "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" "$UPGRADE_SKIPPED_CONFLICT_COUNT" \
     "$UPGRADE_SKIPPED_UNTRACKED_COUNT" "$UPGRADE_STALE_COUNT" "$UPGRADE_CONVERGED_COUNT" \
     "$UPGRADE_REPORT_PATH" "$UPGRADE_ROLLBACK_ID" \
-    "$_FLAG_BASE_BRANCH" "${_CONFIGURED_BASE:-}" "${BASE_BRANCH:-}" <<'PYEOF'
+    "$_FLAG_BASE_BRANCH" "${_CONFIGURED_BASE:-}" "${BASE_BRANCH:-}" \
+    "$UPGRADE_CONVERGED_PARTIAL_COUNT" "$_agent_reports_file" \
+    "$UPGRADE_CONFLICT_DIR" <<'PYEOF'
 import json, sys
 
 mode, status, records_path = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -7402,6 +8038,9 @@ mode, status, records_path = sys.argv[1], sys.argv[2], sys.argv[3]
  skipped_untracked, stale, converged) = (int(x) for x in sys.argv[4:12])
 report_path, rollback_id = sys.argv[12], sys.argv[13]
 override_base, configured_base, rendered_base = sys.argv[14:17]
+converged_partial = int(sys.argv[17])
+reports_path = sys.argv[18]
+conflict_dir = sys.argv[19]
 
 # result-code (as passed to record_upgrade_result in install.sh) -> fields.
 CLASSIFICATION = {
@@ -7414,26 +8053,38 @@ CLASSIFICATION = {
     # bash 3.2 (macOS default) mis-tracks quote balance if a heredoc body
     # here contains a literal apostrophe, so avoid them in this block.
     "converged": "converged",
+    # Issue #920: non-conflicting upstream hunks applied, but at least one
+    # hunk collided and was resolved per --conflicts. Applied, so it is not a
+    # skip, yet the caller must review it.
+    "converged-partial": "converged-partial",
     "removed": "obsolete",
+    "carried-forward": "carried-forward",
     "migrated": "moved-project-reference",
     "up-to-date": "up-to-date",
     "preserved-user": "user-owned-preserved",
     "skipped-untracked": "user-owned-untracked",
     "skipped-customized": "customized",
     "skipped-conflict": "conflict",
+    # Issue #920 review R1: a renamed artifact whose successor is not owned by
+    # Rig. Never reuse "conflict" here -- that reason names a type/symlink
+    # problem, which is not what a missing replacement is.
+    "skipped-replacement": "replacement-missing",
     "skipped-backup-failed": "backup-failed",
 }
 ACTION = {
     "updated": "update",
     "merged": "merge",
     "converged": "merge",
+    "converged-partial": "merge",
     "removed": "remove",
+    "carried-forward": "skip",
     "migrated": "rewrite",
     "up-to-date": "none",
     "preserved-user": "skip",
     "skipped-untracked": "skip",
     "skipped-customized": "skip",
     "skipped-conflict": "skip",
+    "skipped-replacement": "skip",
     "skipped-backup-failed": "skip",
 }
 REASON = {
@@ -7443,16 +8094,34 @@ REASON = {
         "local customization preserved while incorporating conflict-free "
         "incoming Rig changes via structure-aware or three-way merge"
     ),
+    "converged-partial": (
+        "partial merge applied: every non-conflicting incoming Rig change "
+        "landed, and each conflicting block was resolved per --conflicts"
+    ),
     "removed": "obsolete Rig-owned artifact retired",
+    "carried-forward": (
+        "old renamed artifact preserved; its customization was merged into "
+        "the new path"
+    ),
     "migrated": "path references rewritten for a moved project root",
     "up-to-date": "already matches the incoming Rig version; no action needed",
     "preserved-user": "user-owned file intentionally preserved untouched",
     "skipped-untracked": "user-owned file with no prior manifest baseline; preserved untouched",
     "skipped-customized": "local content differs from the recorded Rig baseline (customized)",
     "skipped-conflict": "destination path has an unsupported type/symlink/location conflict",
+    "skipped-replacement": (
+        "renamed artifact preserved because its replacement is not installed "
+        "as Rig content"
+    ),
     "skipped-backup-failed": "a required backup could not be written, so the file was left unchanged",
 }
 REPAIR_GUIDANCE = {
+    "converged-partial": (
+        "Review each conflicting block that kept your side (or the markers, "
+        "for --conflicts=markers). The per-file conflict report under "
+        "$RIG_DIR/upgrade-conflicts/ names the line ranges and snippets; "
+        "every non-conflicting upstream change was already applied."
+    ),
     "skipped-customized": (
         "Resolve manually and re-run, or restore the file from .rig-backup/ "
         "and accept the incoming template on the next upgrade."
@@ -7460,6 +8129,10 @@ REPAIR_GUIDANCE = {
     "skipped-conflict": (
         "Remove or repair the conflicting path explicitly (wrong type, "
         "symlink, or out-of-root location), then re-run the upgrade."
+    ),
+    "skipped-replacement": (
+        "Install the replacement at the new path as Rig content (repair any "
+        "conflicting destination first), then delete the old file."
     ),
     "skipped-backup-failed": (
         "Make the backup location writable (or free space) and re-run the "
@@ -7525,6 +8198,9 @@ doc = {
         "updated": updated,
         "merged": merged,
         "converged": converged,
+        # Issue #920: partial convergence is applied but review-required, so
+        # it is counted separately from a clean convergence and from a skip.
+        "converged_partial": converged_partial,
         "removed_obsolete": removed,
         "skipped_customized": skipped_customized,
         "skipped_conflict": skipped_conflict,
@@ -7535,6 +8211,14 @@ doc = {
         # artifact list it summarizes.
         "skipped_backup_failed": sum(
             1 for entry in artifacts if entry["classification"] == "backup-failed"
+        ),
+        "skipped_replacement": sum(
+            1 for entry in artifacts if entry["classification"] == "replacement-missing"
+        ),
+        # Issue #920: derived, like skipped_backup_failed, so the count cannot
+        # drift from the artifact rows it summarizes.
+        "carried_forward": sum(
+            1 for entry in artifacts if entry["classification"] == "carried-forward"
         ),
     },
     "artifacts": artifacts,
@@ -7547,10 +8231,30 @@ if report_path:
     doc["report_path"] = report_path
 if report_path and rollback_id:
     doc["rollback_id"] = rollback_id
+# Issue #920: per-artifact conflict reports, when any were written. The list
+# mirrors the summary line ("Conflict reports: <dir>") so a machine consumer
+# never has to guess the path.
+conflict_reports = []
+try:
+    with open(reports_path) as fh:
+        for line in fh.read().split("\n"):
+            if not line or "|" not in line:
+                continue
+            rel, _, path = line.partition("|")
+            conflict_reports.append({"path": rel, "report_path": path})
+except OSError:
+    pass
+if conflict_reports:
+    doc["conflict_reports"] = conflict_reports
+if conflict_dir:
+    doc["conflict_report_dir"] = conflict_dir
+if converged_partial:
+    doc["partial_convergence"] = True
 print(json.dumps(doc, separators=(",", ":")))
 PYEOF
 )"
   rm -f "$_agent_records_file"
+  rm -f "$_agent_reports_file"
   printf '%s\n' "$_agent_json"
   if [[ "$_agent_status" == "refused" ]]; then
     exit 3
@@ -7564,7 +8268,10 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   bold "── Upgrade summary ──"
   echo "Updated: $UPGRADE_UPDATED_COUNT"
   echo "Merged: $UPGRADE_MERGED_COUNT"
+  echo "Converged: $UPGRADE_CONVERGED_COUNT"
+  echo "Converged with conflicts (review required): $UPGRADE_CONVERGED_PARTIAL_COUNT"
   echo "Removed obsolete: $UPGRADE_REMOVED_COUNT"
+  echo "Carried forward from renamed paths: $UPGRADE_CARRIED_FORWARD_COUNT"
   echo "Skipped customized: $UPGRADE_SKIPPED_CUSTOMIZED_COUNT"
   echo "Skipped conflicts: $UPGRADE_SKIPPED_CONFLICT_COUNT"
   if [[ "$UPGRADE_BACKUP_FAILED_COUNT" -gt 0 ]]; then
@@ -7591,7 +8298,28 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
       echo "  - $_preserved_file"
     done
   fi
+  if [[ "$UPGRADE_CONVERGED_PARTIAL_COUNT" -gt 0 ]]; then
+    UPGRADE_REVIEW_REQUIRED=1
+    echo "Converged with conflicts (applied; each conflicting block needs review):"
+    for _partial_file in "${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"; do
+      _partial_report=""
+      for _entry in ${UPGRADE_CONFLICT_ENTRIES[@]+"${UPGRADE_CONFLICT_ENTRIES[@]}"}; do
+        [[ "${_entry%%|*}" == "$_partial_file" ]] || continue
+        _partial_report="${_entry##*|}"
+        break
+      done
+      if [[ -n "$_partial_report" ]]; then
+        echo "  - $_partial_file — conflict report: $_partial_report"
+      else
+        echo "  - $_partial_file"
+      fi
+    done
+  fi
+  if [[ -n "$UPGRADE_CONFLICT_DIR" ]]; then
+    echo "Conflict reports for this run: $UPGRADE_CONFLICT_DIR"
+  fi
   _SKIP_DEGRADED=""
+  _PROJECT_PARITY_DIVERGENCE=false
   if [[ "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt 0 ]]; then
     UPGRADE_REVIEW_REQUIRED=1
     _skip_enforcement=0
@@ -7612,11 +8340,60 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
       _SKIP_DEGRADED+="Claude/Codex workflow parity (${_skip_parity} customized command(s))"
     fi
   fi
+  # Issue #920: a converged or partially converged Claude command still runs
+  # the user's code while the Codex skill is generated from current Rig source,
+  # so provider divergence is real for it too. A *partially* converged
+  # enforcement hook is reported separately: its conflicting block kept the
+  # user's older logic, so enforcement there is genuinely stale. A cleanly
+  # converged hook is not called degraded -- it was updated, and its remaining
+  # edits are intentional.
+  if [[ "${#UPGRADE_CONVERGED_FILES[@]}" -gt 0 || "$UPGRADE_CONVERGED_PARTIAL_COUNT" -gt 0 ]]; then
+    _converged_parity=0
+    _converged_enforcement=0
+    _CONVERGED_PARITY_FILES=()
+    for _converged_file in \
+        ${UPGRADE_CONVERGED_FILES[@]+"${UPGRADE_CONVERGED_FILES[@]}"} \
+        ${UPGRADE_CONVERGED_PARTIAL_FILES[@]+"${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"}; do
+      _parity_text="$(merged_command_parity_impact "$_converged_file")"
+      if [[ -n "$_parity_text" ]]; then
+        _converged_parity=$((_converged_parity + 1))
+        _PROJECT_PARITY_DIVERGENCE=true
+        _CONVERGED_PARITY_FILES[${#_CONVERGED_PARITY_FILES[@]}]="$_converged_file|$_parity_text"
+      fi
+    done
+    for _converged_file in ${UPGRADE_CONVERGED_PARTIAL_FILES[@]+"${UPGRADE_CONVERGED_PARTIAL_FILES[@]}"}; do
+      _converged_impact="$(skipped_customized_impact "$_converged_file")"
+      case "${_converged_impact%%|*}" in
+        enforcement) _converged_enforcement=$((_converged_enforcement + 1)) ;;
+      esac
+    done
+    if [[ "${#_CONVERGED_PARITY_FILES[@]}" -gt 0 ]]; then
+      echo "Merged commands that diverge from their generated Codex skill:"
+      for _parity_entry in "${_CONVERGED_PARITY_FILES[@]}"; do
+        echo "  - ${_parity_entry%%|*} — ${_parity_entry#*|}"
+      done
+    fi
+    if [[ "$_converged_parity" -gt 0 ]]; then
+      [[ -n "$_SKIP_DEGRADED" ]] && _SKIP_DEGRADED+=", "
+      _SKIP_DEGRADED+="Claude/Codex workflow parity (${_converged_parity} merged command(s))"
+    fi
+    if [[ "$_converged_enforcement" -gt 0 ]]; then
+      [[ -n "$_SKIP_DEGRADED" ]] && _SKIP_DEGRADED+=", "
+      _SKIP_DEGRADED+="protected-path/commit enforcement (${_converged_enforcement} partially converged hook file(s); conflicting blocks kept yours)"
+    fi
+  fi
   if [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]]; then
     UPGRADE_REVIEW_REQUIRED=1
     echo "Conflicting legacy artifacts requiring explicit repair:"
     for _conflict_file in "${UPGRADE_SKIPPED_CONFLICT_FILES[@]}"; do
       echo "  - $_conflict_file"
+    done
+  fi
+  if [[ "$UPGRADE_SKIPPED_REPLACEMENT_COUNT" -gt 0 ]]; then
+    UPGRADE_REVIEW_REQUIRED=1
+    echo "Renamed artifacts preserved because their replacement is not installed by Rig:"
+    for _replacement_file in "${UPGRADE_SKIPPED_REPLACEMENT_FILES[@]}"; do
+      echo "  - $_replacement_file — install the replacement, then delete the old file"
     done
   fi
   if [[ "$UPGRADE_BACKUP_FAILED_COUNT" -gt 0 ]]; then
@@ -7633,6 +8410,11 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     for _future_file in "${UPGRADE_FUTURE_REVISION_FILES[@]}"; do
       echo "  - $_future_file"
     done
+  fi
+  if [[ "$_PROJECT_PARITY_DIVERGENCE" == true ]]; then
+    # The Claude and Codex providers now run different logic; that is a review
+    # surface even though every file converged.
+    UPGRADE_REVIEW_REQUIRED=1
   fi
   # Where the evidence lives, and how to undo this run (issue #562/#563).
   [[ -n "$BACKUP_DIR" ]] && echo "Backups: $BACKUP_DIR"
@@ -7703,9 +8485,12 @@ elif [[ "$COLLISION_STRATEGY" == upgrade && "${UPGRADE_REVIEW_REQUIRED:-0}" -eq 
   echo "The Rig upgrade finished but is not fully converged: the files listed above need review."
   echo "Your selected strategy was kept."
   # A global-only run has no project target, and guarded convergence covers
-  # project files only.
+  # project files only. A provider divergence from a converged project command
+  # warrants the route even when nothing was skipped (#920).
   if [[ "$DO_PROJECT" == true && -n "${TARGET:-}" &&
-        "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt "$UPGRADE_GLOBAL_SKIPPED_CUSTOMIZED_COUNT" ]]; then
+        ( "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt "$UPGRADE_GLOBAL_SKIPPED_CUSTOMIZED_COUNT" ||
+          "$UPGRADE_CONVERGED_PARTIAL_COUNT" -gt 0 ||
+          "${_PROJECT_PARITY_DIVERGENCE:-false}" == true ) ]]; then
     _route_tracking="$RIG_TRACKING"
     [[ "$_route_tracking" == exclude ]] && _route_tracking=local
     # Print a self-contained command that can be copied from any directory.
