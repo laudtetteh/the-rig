@@ -48,7 +48,8 @@ Defaults are 20 newest `PROGRESS.md` entries and 30 newest `ERRORS.md` entries;
 older entries move to `PROGRESS_archive.md` / `ERRORS_archive.md`. Values are
 positive integers or `off`. `off` stops moving entries for that file but never
 deletes or prunes the archive; wrap reports the archive path. `0` is invalid
-because it cannot distinguish "keep nothing" from "keep everything". Archives
+because it cannot distinguish "keep nothing" from "keep everything". An omitted
+key uses the default; a present but empty value is invalid and refused. Archives
 are complete and prepend-only. Existing installations that lack these keys keep
 the old 20 / 30 limits until an owner adds them.
 
