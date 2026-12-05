@@ -495,6 +495,23 @@ write. A changed or rebound record requires manual investigation. The private
 manifest preserves record hashes, original modes, and a reason; a redacted
 `archive-audit.jsonl` records archive and restore actions.
 
+`bin/rig session reconcile --json` consumes
+`$RIG_DIR/memory/opencode-observations.jsonl`. A durable `session.deleted`
+record retires exactly the bound active record with that native ID (state
+`inactive`, `end_reason: opencode_session_deleted`, plus the signal and
+observation time as evidence). The command is idempotent, ignores an unknown
+native ID, and never infers an end from idle time, a PID, a branch, or a title.
+The OpenCode event observer runs it after appending an end, so it also works
+without a manual step.
+
+`bin/rig session reap --older-than DAYS --dry-run --json` lists active records
+that have no durable end and no local sign of life, with their age and evidence.
+Repeat with `--acknowledge` to mark eligible records `inactive` with
+`end_reason: reaped_stale`. Reap never deletes a record, never touches one whose
+recorded PID is alive, whose native ID the current process still reports, or
+that resolves as the current session, and writes a redacted
+`session-reap-audit.jsonl` entry.
+
 `bin/rig session index --json` searches Rig session records in the current
 project, immediate installed projects under the configured project roots, and
 immediate external Rig directories under `~/.rig/projects/`. Set

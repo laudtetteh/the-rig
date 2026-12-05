@@ -121,16 +121,16 @@
     },
     {
       "id": "end_consumed",
-      "status": "gated",
-      "evidence": "templates/project/.opencode/rig-observer/end-consumer.mjs:1",
-      "consumer": "none",
-      "reason": "The end payload cannot distinguish a root end from a cascaded child end and carries only the session ID, so a recorded end never triggers a Rig workflow. docs/opencode-parity-acceptance-matrix.md records the observed payload limit.",
+      "status": "delivered",
+      "evidence": "templates/project/bin/rig:1",
+      "consumer": "bin/rig session reconcile",
+      "reason": "The event observer records session.deleted, and bin/rig session reconcile retires exactly the matching bound active record with evidence. It never triggers a wrap on its own.",
       "claim_terms": [
         "end consumed",
         "wrap trigger"
       ],
-      "boundary_delivery": "",
-      "boundary_denial": "a recorded durable end never triggers a wrap",
+      "boundary_delivery": "a recorded durable end retires the matching bound record",
+      "boundary_denial": "",
       "denial_phrases": []
     },
     {
@@ -156,7 +156,7 @@
       "status": "gated",
       "evidence": "templates/project/.opencode/rig-observer/wrap-obligation.mjs:1",
       "consumer": "none",
-      "reason": "No automatic checkpoint or wrap obligation is defined for OpenCode. Claude Code and Codex maintain it through their stop hooks; OpenCode's end signal is observed but never consumed.",
+      "reason": "No automatic checkpoint or wrap obligation is defined for OpenCode. Claude Code and Codex maintain it through their stop hooks; OpenCode's end signal retires the matching record but never triggers a wrap.",
       "claim_terms": [
         "wrap obligation",
         "automatic wrap"

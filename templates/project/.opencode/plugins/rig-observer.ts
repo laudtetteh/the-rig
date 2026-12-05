@@ -13,8 +13,11 @@
 //
 // Observation only. It does not run wrap obligations, does not control or wait
 // on subagents, and makes no lifecycle-parity claim. It records nothing for an
-// unsupported version and never throws into the runtime.
+// unsupported version and never throws into the runtime. When it records a
+// durable end it also hands the log to `bin/rig session reconcile`, which only
+// retires the matching bound record; no wrap obligation runs from here.
 
+import { spawn } from "node:child_process"
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { classify, mergeRecord, recordKey, resolveRigDir, SUPPORTED_VERSION } from "../rig-observer/core.mjs"
@@ -38,6 +41,24 @@ export default {
       }
     }
 
+    // Hand a durable end to the session consumer. Detached and best-effort:
+    // observation must stay independent of a missing or busy `bin/rig`.
+    const consumeEnd = () => {
+      try {
+        const child = spawn(`${root}/bin/rig`, ["session", "reconcile", "--quiet"], {
+          cwd: root,
+          env: { ...process.env, RIG_ROOT: root, RIG_DIR: rigDir },
+          stdio: "ignore",
+          detached: true,
+        })
+        child.on("error", () => {})
+        child.unref()
+      } catch {
+        // A consumer that cannot start leaves the append-only signal in place;
+        // `bin/rig session reconcile` remains the documented manual path.
+      }
+    }
+
     const handle = (event: unknown) => {
       const { record, reason } = classify(event, { version, supported })
       if (!record) {
@@ -48,6 +69,7 @@ export default {
       const merged = mergeRecord(records.get(key), record)
       records.set(key, merged)
       append({ time: new Date().toISOString(), ...merged })
+      if (merged.kind === "end") consumeEnd()
     }
 
     const subscribe = ctx?.event?.subscribe

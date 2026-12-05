@@ -1,8 +1,8 @@
 # OpenCode lifecycle adapter plan (#752)
 
 Status: **Capabilities 1-6 delivered as bounded, project-only adapters; end
-consumption, wrap obligation, subagent control policy, and global delivery
-remain gated.** OpenCode stays project-only. The shipped adapters enforce
+retirement through `session reconcile`, but a wrap obligation, commit policy,
+subagent control, and global delivery remain gated.** OpenCode stays project-only. The shipped adapters enforce
 pre-write protection (Cap 1), bind and resolve the native session (Cap 2),
 observe prompt admission, context snapshots, and compaction (Caps 3 and 4), and
 observe durable end and subagent lineage (Caps 5 and 6) for the exact V2 `2.4.2`
@@ -26,10 +26,11 @@ implement, advertise, or test capabilities beyond the evidence available.
 | Protected paths / commit policy | Pre-write paths delivered; commit policy gated | adapter rules; commit-policy parity not implemented |
 | Static permission behavior | Gated | config parsed only |
 | Native session identity (binding) | **Delivered for V2.4.2** | `rig-session.ts`, session-binding-contract.py, identity-lineage-contract.py |
-| Session consumers (exact resolution) | **Delivered** | `bin/rig-session-resolve.py`; `session current/resolve --agent opencode` |
+| Session consumers (exact resolution) | **Delivered for V2.4.2** | bind, exact resolve, end consumption, explicit reap; automatic wrap remains gated |
 | Lifecycle events (prompt/context + compaction observation) | **Delivered** | `rig-lifecycle.ts`, prompt-compaction-contract.py |
 | Durable end and lineage observation | **Delivered** | `rig-observer.ts`, end-observer-contract.py |
-| End consumption / wrap obligation | Gated | end payload cannot distinguish root from cascade; no obligation installed |
+| End consumption (record retirement) | **Delivered** | `bin/rig session reconcile` retires the matching bound record |
+| Wrap obligation | Gated | no automatic checkpoint/wrap obligation is installed |
 | Subagent control policy | Gated | control surface proven by #785; no Rig policy installed |
 | Global delivery | Gated | no fixture |
 | TUI/model execution | Gated | API only |
@@ -193,14 +194,51 @@ none may be described as delivered while these adapters are observe-only.
 ## Observation log
 
 The prompt/context and compaction observer appends to
-`$RIG_DIR/memory/opencode-lifecycle.jsonl` (one JSON object per line,
-unbounded). Each line carries `time`, `kind`, `sessionID`, and the normalized
-payload: for prompt admission the prompt text and delivery mode, for context
-the model/agent/system/message identifiers and tool names, for compaction the
-reason and, on `delta`, the streamed compaction text.
+`$RIG_DIR/memory/opencode-lifecycle.jsonl` by default (one JSON object per
+line). `RIG_OPENCODE_LIFECYCLE_LOG` overrides the location; the live probe uses
+that to keep its output in a temporary directory. The file rotates to
+`opencode-lifecycle.jsonl.1` once it reaches 1 MiB, so one long session cannot
+grow it without bound. Each line carries `time`, `kind`, `sessionID`, and the
+normalized payload: for prompt admission the prompt text and delivery mode, for
+context the model/agent/system/message identifiers and tool names, for
+compaction the reason and, on `delta`, the streamed compaction text.
 
 **It contains conversation content.** Prompt text and compaction deltas are
 recorded verbatim, which means anything a user or model typed can appear in
 this file. Treat it as sensitive, keep it out of commits and shared logs, and
-prune it like other `$RIG_DIR/memory/` diagnostics. Nothing rotates it and no
-retention policy is implemented; that is a known gap, not a feature.
+prune it like other `$RIG_DIR/memory/` diagnostics.
+
+## Session end consumption and stale records
+
+The event observer appends a durable `session.deleted` record to
+`$RIG_DIR/memory/opencode-observations.jsonl`. That record is a signal, not a
+transition by itself. `bin/rig session reconcile` consumes the file, matches
+each end to the one bound active record with that native ID, and marks it
+`inactive` with `end_reason: opencode_session_deleted` plus evidence (signal,
+observation time, and durable key). The observer runs this command after
+appending an end, and it is also safe to run manually:
+
+```bash
+bin/rig session reconcile --dry-run --json
+bin/rig session reconcile --json
+```
+
+It is idempotent: a second observation of the same end is a no-op, an unknown
+native ID is ignored, and a record created after the observation is never
+touched. Idle, execution success, and a missing active session are not ends.
+
+For records that have no end signal at all (for example a TUI or background
+session that never produced `session.deleted`), use the explicit operator
+command. It never deletes a record and never touches one whose recorded PID is
+alive, whose native ID the current process still reports, or that resolves as
+the current session:
+
+```bash
+bin/rig session reap --older-than 30 --dry-run --json
+bin/rig session reap --older-than 30 --acknowledge --json
+```
+
+`--dry-run` lists each eligible record with its age and evidence. A real run
+marks eligible records `inactive` with `end_reason: reaped_stale` and appends a
+private audit line to `$RIG_DIR/memory/session-reap-audit.jsonl`. Native IDs
+appear only with `--verbose`.

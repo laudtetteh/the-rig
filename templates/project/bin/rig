@@ -23,6 +23,8 @@ Commands:
   rig session list          List redacted public session summaries
   rig session index         Search Rig records across known projects
   rig session archive       Preview, archive, or restore selected stale records
+  rig session reap          Retire active records with no live native session
+  rig session reconcile     Consume recorded OpenCode session ends
   rig session doctor        Check session-record integrity and privacy
   rig session legacy        Quarantine or restore a historical flat record
   rig session repair        Preview or confirm explicit orphan repair
@@ -1788,7 +1790,7 @@ doctor() {
   _doctor_primary="$(dirname "${_doctor_common:-$_doctor_root/.git}")"
   _doctor_paths="$(rig_bootstrap_paths "$_doctor_primary" 2>/dev/null || printf '%s' "$RIG_WORKTREE_BOOTSTRAP_PATHS")"
   RIG_ROOT="$_doctor_root" RIG_DIR="$(rig_dir)" RIG_BOOTSTRAP_PATHS="$_doctor_paths" python3 - "$@" <<'PY'
-import hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys
+import hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys, tempfile, uuid
 sys.dont_write_bytecode = True
 
 try:
@@ -2510,6 +2512,70 @@ else:
 # record. It is independent of the pre-write guard: a project can have one
 # without the other, and neither implies prompt/context, compaction, wrap, or
 # subagent support.
+def opencode_binding_probe():
+    """Prove a real bind and resolve in a throwaway project and Rig directory.
+
+    Presence of the shipped files only proves they were copied. This probe
+    runs the installed `bin/rig session bind` for a synthetic native ID in a
+    temporary git project whose `.rigpath` points at a temporary Rig directory,
+    then resolves that ID. Nothing touches this project's session records.
+    """
+    helpers = ("rig", "rig-path.py", "rig-session-resolve.py")
+    missing_helpers = [name for name in helpers if not regular_content_file(root / "bin" / name)]
+    if missing_helpers:
+        return (False, "session helper missing: " + ", ".join("bin/" + name for name in missing_helpers),
+                "preview a project-only Rig installer upgrade")
+    try:
+        with tempfile.TemporaryDirectory(prefix="rig-doctor-session-") as directory:
+            project = pathlib.Path(directory)
+            binaries = project / "bin"
+            binaries.mkdir()
+            for entry in sorted((root / "bin").iterdir()):
+                if not entry.is_file() or entry.is_symlink():
+                    continue
+                destination = binaries / entry.name
+                try:
+                    os.symlink(entry, destination)
+                except OSError:
+                    shutil.copy2(entry, destination)
+            (project / ".rigpath").write_text(str(project / "rig") + "\n")
+            (project / "rig" / "memory").mkdir(parents=True)
+            init = subprocess.run(["git", "init", "-q", str(project)], cwd=str(project),
+                                  capture_output=True, text=True, timeout=20)
+            if init.returncode != 0:
+                return False, "probe project could not be initialized: " + (init.stderr.strip() or "git failed"), None
+            env = {key: value for key, value in os.environ.items()
+                   if key not in ("RIG_ROOT", "RIG_DIR", "RIG_SESSION_FILE", "RIG_SESSION_ANCHOR",
+                                  "RIG_SESSION_PID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
+                                  "OPENCODE_SESSION_ID")}
+            native = "ses_doctor" + uuid.uuid4().hex[:16]
+            bind = subprocess.run(
+                [str(binaries / "rig"), "session", "bind", "--agent", "opencode",
+                 "--native-session-id", native, "--source", "doctor", "--json"],
+                cwd=str(project), env=env, capture_output=True, text=True, timeout=30)
+            try:
+                bound = json.loads(bind.stdout)
+            except ValueError:
+                bound = {}
+            if bind.returncode != 0 or bound.get("ok") is not True:
+                reason = bound.get("reason") or (bind.stderr.strip() or "bind exited %d" % bind.returncode)
+                return False, "bind failed: " + reason, None
+            resolve = subprocess.run(
+                [str(binaries / "rig"), "session", "resolve", "--agent", "opencode",
+                 "--native-session-id", native, "--json"],
+                cwd=str(project), env=env, capture_output=True, text=True, timeout=30)
+            try:
+                resolved = json.loads(resolve.stdout)
+            except ValueError:
+                resolved = {}
+            if (resolve.returncode != 0 or resolved.get("ok") is not True or
+                    resolved.get("confidence") != "exact" or resolved.get("state") != "active"):
+                reason = resolved.get("reason") or (resolve.stderr.strip() or "resolve exited %d" % resolve.returncode)
+                return False, "resolve failed: " + reason, None
+            return True, "bind and resolve probe passed", None
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, "probe could not run: " + (str(error) or error.__class__.__name__), None
+
 opencode_session_paths = [".opencode/plugins/rig-session.ts", ".opencode/rig-session/core.mjs"]
 if target_metadata_invalid:
     check("opencode_session_binding", True, "requires valid install-target metadata", state=SKIPPED)
@@ -2521,10 +2587,22 @@ else:
                         if isinstance((opencode_entries or {}).get(rel), dict)
                         and (opencode_entries or {})[rel].get("owner") == "rig"
                         and rel in manifest_paths]
+    binding_detail = ("session binding installed for OpenCode 2.4.2 (root sessions plus native "
+                      "fork/child parentage when the runtime reports it); exact resolution and wrap "
+                      "work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context "
+                      "and compaction are observed but not injected, the recorded end is consumed "
+                      "to retire the matching bound record, and subagent control remains unavailable")
+    probe_ok, probe_detail, probe_fix = opencode_binding_probe() if not session_missing else (None, None, None)
     if session_recorded and session_missing:
         check("opencode_session_binding", False,
               "missing session-binding adapter: " + ", ".join(session_missing),
               fix="preview a project-only Rig installer upgrade")
+    elif probe_ok is False:
+        # File presence is not behaviour. A broken installer, resolver, or
+        # bin/rig must fail doctor even when both adapter files are present.
+        check("opencode_session_binding", False,
+              binding_detail + "; bind/resolve probe failed: " + probe_detail,
+              fix=probe_fix or "preview a project-only Rig installer upgrade")
     elif not session_recorded:
         # An install from before Capability 2 has no baseline. Report the gap
         # without failing a project that predates the adapter.
@@ -2536,8 +2614,7 @@ else:
               "session binding present but only partly recorded as Rig-owned manifest provenance",
               state=ADVISORY)
     else:
-        check("opencode_session_binding", True,
-              "session binding installed for OpenCode 2.4.2 (root sessions plus native fork/child parentage when the runtime reports it); exact resolution and wrap work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context and compaction are observed but not injected, durable end is observed but not enforced at, and subagent control remains unavailable")
+        check("opencode_session_binding", True, binding_detail + "; " + probe_detail)
 
 # Capabilities 3 and 4 of #752 are observation-only: a version-pinned consumer
 # normalizes prompt admission, context snapshots, and compaction events into an
@@ -2568,7 +2645,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_lifecycle_consumer", True,
-              "prompt/context + compaction observer installed for OpenCode 2.4.2 (records only when RIG_OPENCODE_LIFECYCLE_LOG is set); exact session resolution and wrap come from the session binding adapter, and durable end is observed separately")
+              "prompt/context + compaction observer installed for OpenCode 2.4.2 (writes $RIG_DIR/memory/opencode-lifecycle.jsonl by default with 1 MiB rotation; RIG_OPENCODE_LIFECYCLE_LOG overrides); exact session resolution and wrap come from the session binding adapter, and durable end is recorded separately")
 
 # Capabilities 5 and 6 of #752 are observation-only: a version-pinned observer
 # records the durable end signal and subagent lineage. It runs no wrap
@@ -5123,6 +5200,153 @@ session_archive() {
     python3 "$(dirname "${BASH_SOURCE[0]}")/rig-session-archive.py" "$@"
 }
 
+session_reap() {
+  RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" \
+    python3 "$(dirname "${BASH_SOURCE[0]}")/rig-session-reap.py" "$@"
+}
+
+session_reconcile() {
+  RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" python3 - "$@" <<'PY'
+import datetime as dt, fcntl, hashlib, json, os, pathlib, re, stat, subprocess, sys, tempfile
+args=sys.argv[1:]
+as_json="--json" in args; dry_run="--dry-run" in args; quiet="--quiet" in args
+if any(arg not in ("--json","--dry-run","--quiet") for arg in args):
+    print(json.dumps({"ok":False,"reason":"invalid_input","no_write":True})); raise SystemExit(3)
+root=pathlib.Path(os.environ["RIG_ROOT"]).resolve(); memory=pathlib.Path(os.environ["RIG_DIR"])/"memory"; sessions=memory/"sessions"
+observations=memory/"opencode-observations.jsonl"
+native_re=re.compile(r"ses_[A-Za-z0-9_-]{4,251}\Z")
+def project_identity():
+    try:
+        common=subprocess.check_output(["git","-C",str(root),"rev-parse","--git-common-dir"],text=True,encoding="utf-8",errors="replace",stderr=subprocess.DEVNULL).strip()
+        common=pathlib.Path(common if os.path.isabs(common) else root/common).resolve()
+    except (OSError,subprocess.SubprocessError): common=root
+    return hashlib.sha256(str(common).encode()).hexdigest()
+project_id=project_identity()
+def parse_time(value):
+    if not isinstance(value,str): raise ValueError
+    parsed=dt.datetime.fromisoformat(value.replace("Z","+00:00"))
+    if parsed.tzinfo is None: raise ValueError
+    return parsed.astimezone(dt.timezone.utc)
+def safe_dir(path):
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents): return False
+    return path.is_dir()
+def read_record(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>1048576: return None
+    try:
+        data=json.loads(path.read_text(encoding="utf-8"))
+    except (OSError,UnicodeError,ValueError): return None
+    if (not isinstance(data,dict) or type(data.get("schema_version")) is not int or
+        data["schema_version"]!=1 or
+        not isinstance(data.get("native"),dict) or not isinstance(data.get("project"),dict) or
+        not isinstance(data.get("lifecycle"),dict) or not isinstance(data.get("anchor"),str)):
+        return None
+    return data
+def atomic_write(path,data):
+    raw=(json.dumps(data,indent=2)+"\n").encode(); mode=stat.S_IMODE(path.stat().st_mode)
+    fd,name=tempfile.mkstemp(prefix=".session-",suffix=".tmp",dir=str(path.parent))
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(raw); stream.flush(); os.fsync(stream.fileno())
+        os.chmod(name,mode); os.replace(name,path)
+    finally:
+        try: os.unlink(name)
+        except FileNotFoundError: pass
+if not memory.is_dir():
+    if not quiet or as_json:
+        print(json.dumps({"ok":True,"command":"session reconcile","observations":0,
+                          "transitions":[],"would_transition":[],"noops":[],"errors":[],"no_write":True}))
+    raise SystemExit(0)
+if not safe_dir(memory):
+    print(json.dumps({"ok":False,"reason":"storage_unavailable","no_write":True})); raise SystemExit(4)
+if sessions.exists() and not safe_dir(sessions):
+    print(json.dumps({"ok":False,"reason":"storage_unavailable","no_write":True})); raise SystemExit(4)
+ends={}; observed=0; malformed=0
+try:
+    with observations.open("r",encoding="utf-8",errors="replace") as stream:
+        for line in stream:
+            if len(line)>65536: malformed+=1; continue
+            try: record=json.loads(line)
+            except ValueError: malformed+=1; continue
+            if not isinstance(record,dict) or record.get("kind")!="end": continue
+            if record.get("signal")!="session.deleted": continue
+            sid=record.get("sessionID")
+            if not isinstance(sid,str) or not native_re.fullmatch(sid): malformed+=1; continue
+            try: observed_at=parse_time(record.get("time"))
+            except ValueError: malformed+=1; continue
+            observed+=1
+            previous=ends.get(sid)
+            if previous is None or observed_at>=previous[0]:
+                ends[sid]=(observed_at,record)
+except FileNotFoundError:
+    ends={}
+records=[]; errors=[]
+for path in sorted(sessions.glob("session-*.json")):
+    data=read_record(path)
+    if data is None: errors.append({"record":path.name,"reason":"malformed_record"}); continue
+    records.append((path,data))
+transitions=[]; noops=[]; would_change=[]
+# A dry run must not create the lock file or any other state.
+lock=open(sessions/".bind.lock","a+") if sessions.is_dir() and not dry_run else None
+if lock is not None: fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+try:
+    for sid,(observed_at,record) in sorted(ends.items()):
+        matches=[(path,data) for path,data in records
+                 if data.get("agent")=="opencode" and data["project"].get("identity")==project_id
+                 and data["native"].get("session_id")==sid]
+        if not matches:
+            noops.append({"native_id_sha256":hashlib.sha256(sid.encode()).hexdigest()[:16],"reason":"unmatched"})
+            continue
+        active=[(path,data) for path,data in matches if data["lifecycle"].get("state")=="active"]
+        if not active:
+            noops.append({"anchor":matches[0][1]["anchor"],"reason":"already_ended"}); continue
+        if len(active)>1:
+            noops.append({"reason":"ambiguous_native_id","matches":len(active)}); continue
+        path,data=active[0]
+        bound_value=data["native"].get("bound_at") or data.get("created_at")
+        try: bound_at=parse_time(bound_value)
+        except ValueError: bound_at=None
+        if bound_at is not None and observed_at < bound_at:
+            noops.append({"anchor":data["anchor"],"reason":"end_predates_binding"}); continue
+        if dry_run:
+            would_change.append({"anchor":data["anchor"],"record":str(path.relative_to(sessions)),
+                                 "end_reason":"opencode_session_deleted","observed_at":observed_at.isoformat()})
+            continue
+        # Re-read under the lock so a concurrent bind or another consumer wins.
+        current=read_record(path)
+        if (current is None or current["lifecycle"].get("state")!="active" or
+            current["native"].get("session_id")!=sid):
+            noops.append({"anchor":data["anchor"],"reason":"changed"}); continue
+        now=dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+        current["lifecycle"].update({"state":"inactive","last_event":"session_deleted",
+            "last_event_at":observed_at.isoformat(),"end_reason":"opencode_session_deleted",
+            "end_evidence":{"source":"memory/opencode-observations.jsonl","signal":"session.deleted",
+                            "observed_at":observed_at.isoformat(),
+                            "durable_key":record.get("durableKey")}})
+        current["updated_at"]=now; current["revision"]=int(current.get("revision",0))+1
+        atomic_write(path,current)
+        transitions.append({"anchor":current["anchor"],"record":str(path.relative_to(sessions)),
+                            "state":"inactive","end_reason":"opencode_session_deleted",
+                            "observed_at":observed_at.isoformat()})
+finally:
+    if lock is not None: lock.close()
+if quiet and not as_json:
+    raise SystemExit(0)
+result={"ok":True,"command":"session reconcile","observations":observed,"malformed_observations":malformed,
+        "transitions":transitions,"would_transition":would_change,"noops":noops,"errors":errors,
+        "no_write":dry_run}
+if as_json: print(json.dumps(result))
+else:
+    for item in transitions:
+        print("RETIRED  %s  %s" % (item["anchor"],item["end_reason"]))
+    for item in would_change:
+        print("WOULD RETIRE  %s  %s" % (item["anchor"],item["end_reason"]))
+    for item in noops:
+        print("unchanged  %s  %s" % (item.get("anchor","-"),item["reason"]))
+    print("Observations consumed: %d (%d malformed); %d transitioned, %d unchanged" %
+          (observed,malformed,len(transitions)+len(would_change),len(noops)))
+PY
+}
+
 session_inspect() {
   local action="$1"; shift
   RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" RIG_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" python3 - "$action" "$@" <<'PY'
@@ -6563,6 +6787,26 @@ Usage: rig session doctor [--json] [--verbose]
 Checks session-record integrity and privacy for this project. Read-only.
 EOF
       ;;
+    session:reconcile) cat <<'EOF'
+Usage: rig session reconcile [--dry-run] [--json] [--quiet]
+
+Consumes $RIG_DIR/memory/opencode-observations.jsonl and transitions the one
+bound active record named by each durable session.deleted signal to inactive,
+with end reason and evidence. Idempotent. Unknown native IDs are ignored; a
+record is never inferred from an idle session, a PID, a branch, or a title.
+The OpenCode event observer runs this command after appending an end record.
+EOF
+      ;;
+    session:reap) cat <<'EOF'
+Usage: rig session reap --older-than DAYS --dry-run [--json] [--verbose]
+       rig session reap --older-than DAYS --acknowledge [--json] [--verbose]
+
+Lists active records with no live native session and, with --acknowledge, marks
+them inactive with evidence. Never deletes a record and never touches a record
+whose recorded PID is alive, whose native ID this process still reports, or
+that resolves as the current session. Minimum age is 1 day.
+EOF
+      ;;
     session:legacy) cat <<'EOF'
 Usage: rig session legacy --file NAME [--confirm TOKEN | --restore TOKEN] [--acknowledge-active] [--json]
 
@@ -6736,7 +6980,7 @@ main() {
       subcommand="${1:-}"; shift || true
       # Help never runs the subcommand, so it cannot resolve, bind or write.
       if help_requested "$@" && subcommand_help "$command" "$subcommand"; then return; fi
-      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
+      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
     *) shift; usage_error "unknown command: $command" "$@";;
   esac
 }

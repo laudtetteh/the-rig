@@ -56,6 +56,26 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "lifecycle observation log has a documented bounded default and env override" {
+  command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const { LIFECYCLE_LOG_MAX_BYTES, resolveLifecycleLogPath, shouldRotateLog } =
+  await import("file://" + process.argv[2])
+const resolved = resolveLifecycleLogPath("/p/.rig", undefined)
+if (resolved !== "/p/.rig/memory/opencode-lifecycle.jsonl") throw new Error(resolved)
+const overridden = resolveLifecycleLogPath("/p/.rig", "/tmp/custom.jsonl")
+if (overridden !== "/tmp/custom.jsonl") throw new Error(overridden)
+if (!shouldRotateLog(LIFECYCLE_LOG_MAX_BYTES)) throw new Error("rotation threshold not reached")
+if (shouldRotateLog(LIFECYCLE_LOG_MAX_BYTES - 1)) throw new Error("rotated below the bound")
+if (LIFECYCLE_LOG_MAX_BYTES !== 1024 * 1024) throw new Error(String(LIFECYCLE_LOG_MAX_BYTES))
+JS
+  [ "$status" -eq 0 ]
+  run grep -F 'renameSync(file, file + ".1")' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'resolveLifecycleLogPath(' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
 @test "lifecycle consumer normalizes recorded prompt and context payloads and fails closed" {
   command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
   run node --input-type=module - "$CORE" "$RECORDS" <<'JS'
