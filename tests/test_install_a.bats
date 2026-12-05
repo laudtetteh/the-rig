@@ -742,6 +742,9 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
     CLAUDE.md; do
     grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/$rel" || return 1
   done
+  # rig-upgrade documents [BASE_BRANCH] as a placeholder; only the slug is
+  # rendered there, so the doctor parity refusal keeps its contract.
+  grep -Fq '[BASE_BRANCH]' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
 }
 
 @test "upstream placeholder: generated Codex and OpenCode mirrors render the slug" {

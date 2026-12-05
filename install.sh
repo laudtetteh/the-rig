@@ -349,6 +349,28 @@ PYEOF
   printf '%s\n' "$rendered_hash"
 }
 
+# Hash of a template with only [UPSTREAM_REPO] rendered. Three command files
+# are converted for the slug but must keep their literal [BASE_BRANCH] sites:
+# rig-upgrade.md documents the placeholder and shells out against it, and
+# rig-gaps.md/rig-help.md never receive base-branch substitution. Passing them
+# through the full renderer would rewrite documentation (and, historically,
+# break the doctor parity refusal that depends on [BASE_BRANCH] being present).
+rendered_upstream_template_hash() {
+  local src="$1"
+  local base="${2:-}"
+  local rel="${3:-}"
+
+  is_project_upgrade_base "$base" "$rel" || return 0
+  grep -q '\[UPSTREAM_REPO\]' "$src" 2>/dev/null || return 0
+
+  local tmp rendered_hash
+  tmp="$(mktemp /tmp/rig-rendered-upstream-XXXXXX)"
+  sed "s/\\[UPSTREAM_REPO\\]/$(sed_escape_replacement "$UPSTREAM_REPO")/g" "$src" > "$tmp"
+  rendered_hash="$(sha256_file "$tmp")"
+  rm -f "$tmp"
+  printf '%s\n' "$rendered_hash"
+}
+
 render_repo_root_settings() {
   local source="$1" destination="$2" repo_root="$3"
   python3 - "$source" "$destination" "$repo_root" <<'PYEOF'
@@ -4511,7 +4533,10 @@ print(json.dumps(out, separators=(",", ":")))
 converged_manifest_baseline() {
   local src="$1" base="$2" rel="$3" new_hash="$4" baseline
   case "$rel" in
-    .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.claude/commands/rig-gaps.md|.claude/commands/rig-help.md|.claude/commands/rig-upgrade.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
+    .claude/commands/rig-gaps.md|.claude/commands/rig-help.md|.claude/commands/rig-upgrade.md)
+      baseline="$(rendered_upstream_template_hash "$src" "${base:-}" "$rel")"
+      ;;
+    .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
       baseline="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
       [[ -n "$baseline" ]] || baseline="$new_hash"
       ;;
@@ -7366,11 +7391,13 @@ PYEOF
 
   # Substitute [BASE_BRANCH] and [UPSTREAM_REPO] in CLAUDE.md, commands, and
   # process files. Covers both inline (.claude/commands/) and external
-  # (.rig/processes/) paths.
+  # (.rig/processes/) paths. `$2` may be "false" to render only [UPSTREAM_REPO]:
+  # rig-gaps/rig-help/rig-upgrade document [BASE_BRANCH] as a placeholder and
+  # must keep it literal (the doctor parity refusal depends on it).
   _BASE_ESC="$(sed_escape_replacement "$BASE_BRANCH")"
   _UPSTREAM_ESC="$(sed_escape_replacement "$UPSTREAM_REPO")"
   _subst_base_branch() {
-    local f="$1" base="$TARGET" rel target_rig_dir="${_TARGET_RIG_DIR:-}"
+    local f="$1" substitute_base="${2:-true}" base="$TARGET" rel target_rig_dir="${_TARGET_RIG_DIR:-}"
     [[ -f "$f" ]] || return 0
     rel="${f#"$TARGET"/}"
     if [[ -n "$target_rig_dir" && "$f" == "$target_rig_dir/"* ]]; then
@@ -7387,7 +7414,8 @@ PYEOF
     guard_destination_before_write "$base" "$f" "$rel" || return 0
     # agent-plan: classification only, never substitute placeholders.
     [[ "$AGENT_DRY_RUN" == true ]] && return 0
-    sed_inplace "s/\\[BASE_BRANCH\\]/${_BASE_ESC}/g" "$f"
+    [[ "$substitute_base" == true ]] && \
+      sed_inplace "s/\\[BASE_BRANCH\\]/${_BASE_ESC}/g" "$f"
     sed_inplace "s/\\[UPSTREAM_REPO\\]/${_UPSTREAM_ESC}/g" "$f"
     # Refresh the manifest hash for whatever this substitution just changed.
     # A manifest entry recorded earlier in this same run (by copy_file()'s
@@ -7429,11 +7457,13 @@ PYEOF
   _subst_base_branch "$TARGET/.claude/commands/rig-ship.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-post-merge.md"
   # These three command files carry [UPSTREAM_REPO] but no usable
-  # [BASE_BRANCH] site. Before #887 they were never passed here, so a converted
-  # template would ship the raw placeholder.
-  _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md"
-  _subst_base_branch "$TARGET/.claude/commands/rig-help.md"
-  _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md"
+  # [BASE_BRANCH] site (rig-upgrade's are literal documentation). Before #887
+  # they were never passed here, so a converted template would ship the raw
+  # placeholder. Base-branch substitution is deliberately disabled so the
+  # installed documentation and the doctor parity refusal keep their contract.
+  _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md" false
+  _subst_base_branch "$TARGET/.claude/commands/rig-help.md" false
+  _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md" false
   # .rig/processes/ may be in-repo or external
   _TARGET_RIG_DIR="$TARGET/.rig"
   if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
