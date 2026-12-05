@@ -2540,19 +2540,25 @@ def opencode_binding_probe():
                     shutil.copy2(entry, destination)
             (project / ".rigpath").write_text(str(project / "rig") + "\n")
             (project / "rig" / "memory").mkdir(parents=True)
-            init = subprocess.run(["git", "init", "-q", str(project)], cwd=str(project),
-                                  capture_output=True, text=True, timeout=20)
-            if init.returncode != 0:
-                return False, "probe project could not be initialized: " + (init.stderr.strip() or "git failed"), None
+            # A Git hook can export GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE. The
+            # probe must initialize and bind its own throwaway repository, not
+            # the caller's real one, so those variables never leak through.
             env = {key: value for key, value in os.environ.items()
                    if key not in ("RIG_ROOT", "RIG_DIR", "RIG_SESSION_FILE", "RIG_SESSION_ANCHOR",
                                   "RIG_SESSION_PID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
-                                  "OPENCODE_SESSION_ID")}
+                                  "OPENCODE_SESSION_ID", "GIT_DIR", "GIT_WORK_TREE",
+                                  "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+            init = subprocess.run(["git", "init", "-q", str(project)], cwd=str(project),
+                                  env=env, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=20)
+            if init.returncode != 0:
+                return False, "probe project could not be initialized: " + (init.stderr.strip() or "git failed"), None
             native = "ses_doctor" + uuid.uuid4().hex[:16]
             bind = subprocess.run(
                 [str(binaries / "rig"), "session", "bind", "--agent", "opencode",
                  "--native-session-id", native, "--source", "doctor", "--json"],
-                cwd=str(project), env=env, capture_output=True, text=True, timeout=30)
+                cwd=str(project), env=env, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30)
             try:
                 bound = json.loads(bind.stdout)
             except ValueError:
@@ -2563,7 +2569,8 @@ def opencode_binding_probe():
             resolve = subprocess.run(
                 [str(binaries / "rig"), "session", "resolve", "--agent", "opencode",
                  "--native-session-id", native, "--json"],
-                cwd=str(project), env=env, capture_output=True, text=True, timeout=30)
+                cwd=str(project), env=env, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30)
             try:
                 resolved = json.loads(resolve.stdout)
             except ValueError:

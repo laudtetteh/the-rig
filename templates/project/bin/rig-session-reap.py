@@ -44,7 +44,8 @@ def project_identity():
     try:
         common = subprocess.check_output(
             ["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
-            text=True, stderr=subprocess.DEVNULL).strip()
+            text=True, encoding="utf-8", errors="replace",
+            stderr=subprocess.DEVNULL).strip()
         common = pathlib.Path(common if os.path.isabs(common) else ROOT / common).resolve()
     except (OSError, subprocess.SubprocessError):
         common = ROOT

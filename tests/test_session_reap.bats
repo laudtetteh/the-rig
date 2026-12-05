@@ -116,7 +116,7 @@ assert data["lifecycle"]["end_reason"] == "reaped_stale", data["lifecycle"]
 assert data["lifecycle"]["end_evidence"]["source"] == "session_reap", data["lifecycle"]
 PY
   [ -f "$CASE_DIR/.rig/memory/session-reap-audit.jsonl" ]
-  [ "$(stat -f '%Lp' "$CASE_DIR/.rig/memory/session-reap-audit.jsonl" 2>/dev/null || stat -c '%a' "$CASE_DIR/.rig/memory/session-reap-audit.jsonl")" = "600" ]
+  [ "$(stat -c '%a' "$CASE_DIR/.rig/memory/session-reap-audit.jsonl" 2>/dev/null || stat -f '%Lp' "$CASE_DIR/.rig/memory/session-reap-audit.jsonl")" = "600" ]
 
   # A second run is a no-op and does not rewrite the retired record.
   run "$CASE_DIR/bin/rig" session reap --older-than 7 --acknowledge --json
