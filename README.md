@@ -32,11 +32,15 @@ The Rig solves all of this. Not through better prompts — through enforced stru
 | Git 2.23+ | Hooks, worktrees, and the commit-history workflows |
 | Python 3.9+ | Installer, CLI helpers, and hooks for structured file and JSON handling |
 | Standard CLI tools | `grep`, `awk`, `sed`, and `sha256sum` or `shasum` |
+| [jq](https://jqlang.github.io/jq/) (optional) | `/rig-recon` and `/rig-review-comments` use it to filter GitHub JSON; the installer does not need it |
+| [GitHub CLI](https://cli.github.com/) (`gh`) | Required for GitHub-tracked workflows (`/rig-ship`, `/rig-task`, `/rig-review-comments`, and doctor's auth check); optional for every other tracker. Preflight reports a missing `gh` as a degraded `github-workflows` feature instead of aborting installation. Run `gh auth login`. |
 | [gitleaks](https://github.com/gitleaks/gitleaks) (optional) | Secret scanning in the pre-commit hook; install from Homebrew, `apt`, `dnf`, `pacman`, or the official release binaries |
 | npm / npx (optional) | Husky initialization for Node projects |
 
-`jq` is not required by the installer. The installer and shipped workflows are
-tested with the versions above.
+The installer itself needs only Bash, Git, Python 3, and the standard CLI tools.
+`jq` is not required for an install; `gh` is optional but required for
+GitHub-tracked workflows. Preflight names a missing tool as a degraded feature
+rather than aborting the install.
 
 ---
 

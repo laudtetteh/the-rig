@@ -17,6 +17,13 @@ PRESETS = {
     "gus": (r"W-[0-9]+", "W-1234567"),
 }
 KEYS = {"issue-tracking", "issue-ref-pattern", "issue-ref-example"}
+# One definition of the documented per-commit/per-PR bypass. The commit-msg
+# hook, the PR template, and `bin/rig doctor` all accept this standalone line;
+# keep the acceptance in this helper so the three cannot drift (#931).
+NO_ISSUE_BYPASS = re.compile(r"^# no-issue[ \t]*$", re.M)
+# PR titles are not required to carry the commit-only [#N] suffix, so a linked
+# PR is either a bracket ref or a close keyword in its title/body.
+PR_REFERENCE = re.compile(r"(?i)(?:\[#\d+\]|\b(?:closes|fixes|resolves)\s+#\d+\b)")
 
 
 def read_config(path):
@@ -86,9 +93,35 @@ def subject_has_ref(config, subject):
                for ref in re.findall(r"\[([^\]\n]+)\]", subject))
 
 
+def has_no_issue_bypass(message):
+    """True when the full text carries the documented standalone bypass line."""
+    # Git normalises commit messages, but PR bodies arrive from the API with
+    # whatever line endings the author used; accept CRLF too (#907 review).
+    text = (message or "").replace("\r\n", "\n").replace("\r", "\n")
+    return bool(NO_ISSUE_BYPASS.search(text))
+
+
+def message_valid(config, message):
+    """Commit validity: an issue ref in the subject, or a body bypass line."""
+    if has_no_issue_bypass(message):
+        return True
+    subject = message.splitlines()[0] if message.splitlines() else ""
+    return subject_has_ref(config, subject)
+
+
+def pr_valid(config, pull_request):
+    """PR validity: a linked title/body, or the documented body bypass line."""
+    title = pull_request.get("title") or ""
+    body = pull_request.get("body") or ""
+    if has_no_issue_bypass(body):
+        return True
+    return bool(PR_REFERENCE.search(title + "\n" + body))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("show", "validate-ref", "validate-subject"))
+    parser.add_argument("action", choices=("show", "validate-ref", "validate-subject",
+                                           "validate-message", "validate-pr"))
     parser.add_argument("config")
     parser.add_argument("subject", nargs="?")
     args = parser.parse_args()
@@ -100,10 +133,25 @@ def main():
     if args.action == "show":
         print(json.dumps(config, sort_keys=True))
         return 0
-    if args.subject is None:
-        parser.error(f"{args.action} requires a value")
-    valid = (reference_valid(config, args.subject) if args.action == "validate-ref"
-             else subject_has_ref(config, args.subject))
+    if args.action == "validate-message":
+        # Full commit message on stdin: the subject carries the reference and
+        # the body may carry the standalone # no-issue bypass (#931).
+        valid = message_valid(config, sys.stdin.read())
+    elif args.action == "validate-pr":
+        try:
+            pull_request = json.load(sys.stdin)
+        except ValueError:
+            print("ERROR: validate-pr expects one JSON object on stdin.", file=sys.stderr)
+            return 2
+        if not isinstance(pull_request, dict):
+            print("ERROR: validate-pr expects one JSON object on stdin.", file=sys.stderr)
+            return 2
+        valid = pr_valid(config, pull_request)
+    else:
+        if args.subject is None:
+            parser.error(f"{args.action} requires a value")
+        valid = (reference_valid(config, args.subject) if args.action == "validate-ref"
+                 else subject_has_ref(config, args.subject))
     if valid:
         return 0
     example = config["example"] or "TICKET-123"
@@ -111,9 +159,13 @@ def main():
         config["tracker"], config["tracker"].title())
     if args.action == "validate-ref":
         print(f"ERROR: invalid {tracker_name} reference; expected {example}.", file=sys.stderr)
+    elif args.action == "validate-pr":
+        print(f"ERROR: Pull request must reference a {tracker_name} issue such as [{example}], "
+              "or carry # no-issue as a line in its body.", file=sys.stderr)
     else:
         kind = "issue reference" if config["tracker"] == "github" else "reference"
-        print(f"ERROR: Commit message must include a {tracker_name} {kind} such as [{example}].", file=sys.stderr)
+        print(f"ERROR: Commit message must include a {tracker_name} {kind} such as [{example}]. "
+              "Per-commit bypass: add # no-issue as a line in the commit body.", file=sys.stderr)
     return 1
 
 

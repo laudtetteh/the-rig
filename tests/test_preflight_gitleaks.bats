@@ -19,6 +19,11 @@ setup() {
   # exercise gitleaks resolution without depending on the host's installs.
   printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/claude"
   chmod +x "$STUB_BIN/claude"
+  # The github tracker is preflight's default, so a missing gh would fail these
+  # gitleaks cases for an unrelated reason (#907).
+  printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/gh"
+  printf '#!/bin/sh\nexit 0\n' > "$STUB_BIN/jq"
+  chmod +x "$STUB_BIN/gh" "$STUB_BIN/jq"
 }
 
 teardown() {

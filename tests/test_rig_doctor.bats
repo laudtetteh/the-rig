@@ -37,6 +37,25 @@ json_assert() {
   JSON_OUTPUT="$output" python3 -c "$1"
 }
 
+stub_gh_with_prs() {
+  cat > "$FAKE_BIN/gh" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1 $2" == "auth status" ]]; then exit 0; fi
+if [[ "$1 $2" == "pr list" ]]; then printf '%s\n' "${FAKE_PR_PAYLOAD:-[]}"; exit 0; fi
+exit 99
+SH
+  chmod +x "$FAKE_BIN/gh"
+}
+
+init_github_case() {
+  printf 'issue-tracking: github\n' > "$CASE_DIR/CLAUDE.md"
+  stub_gh_with_prs
+  git -C "$CASE_DIR" config user.email test@example.com
+  git -C "$CASE_DIR" config user.name Test
+  git -C "$CASE_DIR" remote add origin git@github.com:example/project.git
+  git -C "$CASE_DIR" add .
+}
+
 write_snapshot_chars() {
   python3 -c 'import sys; sys.stdout.write("x" * int(sys.argv[1]))' "$1" \
     > "$CASE_DIR/.rig/memory/CONTEXT_SNAPSHOT.md"
@@ -847,6 +866,69 @@ SH
   run env PATH="$FAKE_BIN:$PATH" "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); assert not next(x for x in d["checks"] if x["name"]=="recent_commit_references")["ok"]'
+}
+
+@test "doctor honours the # no-issue bypass for a release commit and a release PR (#931)" {
+  init_github_case
+  git -C "$CASE_DIR" commit -qm 'chore(release): v9.9.9' -m '# no-issue'
+
+  run env PATH="$FAKE_BIN:$PATH" \
+    FAKE_PR_PAYLOAD='[{"title":"chore(release): v9.9.9","body":"Release PR.\r\n\r\n# no-issue\r\n"}]' \
+    "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["recent_commit_references"]["state"]=="pass", c["recent_commit_references"]; assert c["recent_pr_references"]["state"]=="pass", c["recent_pr_references"]'
+}
+
+@test "doctor still fails an ordinary unlinked commit beside a bypassed release commit (#931)" {
+  init_github_case
+  git -C "$CASE_DIR" commit -qm 'chore(release): v9.9.9' -m '# no-issue'
+  printf 'drift\n' > "$CASE_DIR/drift"
+  git -C "$CASE_DIR" add drift
+  git -C "$CASE_DIR" commit -qm 'feat: unlinked work'
+
+  run env PATH="$FAKE_BIN:$PATH" \
+    FAKE_PR_PAYLOAD='[{"title":"chore(release): v9.9.9","body":"# no-issue"}]' \
+    "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["recent_commit_references"]["state"]=="fail", c["recent_commit_references"]; assert "first drift: feat: unlinked work" in c["recent_commit_references"]["detail"], c["recent_commit_references"]; assert c["recent_pr_references"]["state"]=="pass", c["recent_pr_references"]'
+}
+
+@test "doctor does not exempt a chore(release) subject without the marker (#931)" {
+  init_github_case
+  git -C "$CASE_DIR" commit -qm 'chore(release): v9.9.9'
+
+  run env PATH="$FAKE_BIN:$PATH" \
+    FAKE_PR_PAYLOAD='[{"title":"chore(release): v9.9.9","body":"# no-issue"}]' \
+    "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["recent_commit_references"]["state"]=="fail", c["recent_commit_references"]; assert "chore(release): v9.9.9" in c["recent_commit_references"]["detail"], c["recent_commit_references"]; assert c["recent_pr_references"]["state"]=="pass", c["recent_pr_references"]'
+}
+
+@test "doctor fails an ordinary unlinked PR but passes a bypassed release PR (#931)" {
+  init_github_case
+  git -C "$CASE_DIR" commit -qm 'chore(release): v9.9.9' -m '# no-issue'
+
+  run env PATH="$FAKE_BIN:$PATH" \
+    FAKE_PR_PAYLOAD='[{"title":"feat: unlinked pull request","body":"No issue reference here."}]' \
+    "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["recent_commit_references"]["state"]=="pass", c["recent_commit_references"]; assert c["recent_pr_references"]["state"]=="fail", c["recent_pr_references"]; assert "first drift: feat: unlinked pull request" in c["recent_pr_references"]["detail"], c["recent_pr_references"]'
+}
+
+@test "doctor names a missing gh as required only for the github tracker (#907)" {
+  printf 'issue-tracking: github\n' > "$CASE_DIR/CLAUDE.md"
+  # Force the shared missing-command hook instead of trimming PATH: ubuntu
+  # runners ship /usr/bin/gh, so a PATH-only shim would not be hermetic.
+  run env _RIG_TEST_MISSING_COMMANDS=gh "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["github_auth"]["state"]=="fail", c["github_auth"]; assert "gh is missing" in c["github_auth"]["detail"], c["github_auth"]; assert "required only when issue-tracking is github" in c["github_auth"]["detail"], c["github_auth"]'
+}
+
+@test "doctor skips github_auth for a non-GitHub tracker (#907)" {
+  printf 'issue-tracking: none\n' > "$CASE_DIR/CLAUDE.md"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["github_auth"]["state"]=="skipped", c["github_auth"]; assert "not required for none" in c["github_auth"]["detail"], c["github_auth"]'
 }
 
 write_fixture_provenance_validator() {

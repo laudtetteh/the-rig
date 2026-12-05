@@ -48,6 +48,10 @@ Otherwise resolve the PR. `PR_REF` is the number or URL the user passed, or empt
 
 ```bash
 PR_REF="<number, URL, or empty>"
+command -v jq >/dev/null 2>&1 || {
+  echo "rig-review-comments needs jq to read PR metadata; install jq or rerun with --paste." >&2
+  exit 1
+}
 if [[ -n "$PR_REF" ]]; then
   PR_JSON=$(gh pr view "$PR_REF" --json number,url,state,headRefName,headRefOid,baseRefName,isCrossRepository) || exit 1
 else

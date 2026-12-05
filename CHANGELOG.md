@@ -9,6 +9,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The documented `# no-issue` bypass is a standalone line only: `# no-issue <prose>` no longer skips the commit or PR reference check. `bin/rig doctor` now applies the same definition as `.husky/commit-msg` to recent commits and PRs, and a release commit or PR with the standalone line no longer shows as drift (#931).
+
+- `jq` and `gh` are declared in installer preflight: both are optional for installation, a missing `jq` degrades `jq-command-workflows`, and a missing `gh` degrades `github-workflows` while GitHub-tracked workflows still require it (#907).
+
 ## [1.34.0] — 2026-12-04
 
 ### Added

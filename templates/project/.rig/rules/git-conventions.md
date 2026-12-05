@@ -68,10 +68,12 @@ tracker's format. Required when a tracker issue exists; omit it entirely when
 | Any other tracker | Configured `issue-ref-example:`, or the user's actual reference |
 | `none` | omit the reference entirely |
 
-The commit hook validates it through
-`python3 bin/rig-tracker-config.py validate-subject`: GitHub requires `#N`;
+The commit hook validates the full message through
+`python3 bin/rig-tracker-config.py validate-message`: GitHub requires `#N`;
 any other tracker validates against the optional `issue-ref-pattern:` when one
-is set, and otherwise accepts any nonempty bracketed reference.
+is set, and otherwise accepts any nonempty bracketed reference. A standalone
+`# no-issue` line in the commit or PR body bypasses the reference check for
+any tracker; `# no-issue <prose>` is not a bypass.
 
 **Auto-close is a GitHub feature, not a universal rule.** Under
 `issue-tracking: github`, GitHub auto-closes the linked issue only when
