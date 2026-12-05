@@ -1799,6 +1799,9 @@ except ImportError:
 root = pathlib.Path(os.environ["RIG_ROOT"])
 rig = pathlib.Path(os.environ["RIG_DIR"])
 checks = []
+# Shared test hook with installer preflight: a forced-missing command must be
+# treated as absent regardless of the host PATH, so checks stay hermetic.
+forced_missing = {name for name in os.environ.get("_RIG_TEST_MISSING_COMMANDS", "").split(",") if name}
 
 # Every check carries an explicit state so an unexecuted check is never shown
 # as PASS:
@@ -3790,11 +3793,12 @@ authenticated = False
 if not tracker_valid:
     check("github_auth", True, "requires a valid issue-tracking setting", state=SKIPPED)
 elif tracker == "github":
-    auth = run(["gh", "auth", "status"])
+    gh_present = "gh" not in forced_missing and shutil.which("gh") is not None
+    auth = run(["gh", "auth", "status"]) if gh_present else None
     authenticated = auth is not None and auth.returncode == 0
     if authenticated:
         auth_detail = "authenticated"
-    elif auth is None and shutil.which("gh") is None:
+    elif not gh_present:
         auth_detail = "gh is missing from PATH; it is required only when issue-tracking is github"
     else:
         auth_detail = "gh authentication unavailable; run gh auth login"

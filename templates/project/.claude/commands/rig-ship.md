@@ -755,6 +755,11 @@ Fill that section by tracker:
   ticket through that tracker's own workflow — never a GitHub close keyword.
 - `none`: delete the `## Closes` section.
 
+**Release and housekeeping PRs with no issue to close** (for example a
+`chore(release): vX.Y.Z` PR) must put `# no-issue` on its own line in the PR
+body. `bin/rig doctor` honours the same standalone line as the commit hook.
+Write only the standalone line: `# no-issue <prose>` is not a bypass.
+
 For a multi-issue PR under `issue-tracking: github`, render the `## Closes`
 section as one closing line per issue:
 

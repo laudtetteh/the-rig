@@ -59,19 +59,21 @@ assert "jq-command-workflows" in d["degraded_features"], d["degraded_features"]
 '
 }
 
-@test "preflight requires gh for the default github tracker (#907)" {
+@test "preflight reports gh as a degraded GitHub workflow feature, never an install blocker (#907)" {
   printf 'issue-tracking: github\n' > "$TEST_PROJECT/CLAUDE.md"
   run preflight_json gh
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ]
 
   assert_dependency gh "assert dep['status'] == 'missing', dep
-assert dep['classification'] == 'required', dep
+assert dep['classification'] == 'optional', dep
+assert 'github-issue-tracking' in dep['required_for'], dep
 assert 'rig-ship' in dep['required_for'], dep
 assert 'rig-task' in dep['required_for'], dep"
   printf '%s' "$output" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-assert any(e["code"] == "missing-gh" for e in d["errors"]), d["errors"]
+assert "github-workflows" in d["degraded_features"], d["degraded_features"]
+assert not any(e["code"] == "missing-gh" for e in d["errors"]), d["errors"]
 '
 }
 
@@ -95,19 +97,24 @@ assert not any(e["code"] == "missing-gh" for e in d["errors"]), d["errors"]
   [ "$status" -eq 0 ]
 
   assert_dependency jq "assert set(dep['required_for']) == {'rig-recon', 'rig-review-comments'}, dep"
-  assert_dependency gh "assert dep['classification'] == 'required', dep
+  assert_dependency gh "assert dep['classification'] == 'optional', dep
 assert 'github-issue-tracking' in dep['required_for'], dep"
 
   jq_row="$(grep -E '^\| \[jq\]' "$REPO_ROOT/README.md")"
   gh_row="$(grep -E '^\| \[GitHub CLI\]' "$REPO_ROOT/README.md")"
   [[ "$jq_row" == *"/rig-recon"* && "$jq_row" == *"/rig-review-comments"* ]] || return 1
   [[ "$jq_row" == *"optional"* ]] || return 1
-  [[ "$gh_row" == *"Required when \`issue-tracking: github\`"* ]] || return 1
+  [[ "$gh_row" == *"Required for GitHub-tracked workflows"* ]] || return 1
+  [[ "$gh_row" == *"degraded \`github-workflows\` feature"* ]] || return 1
   [[ "$gh_row" == *"/rig-ship"* && "$gh_row" == *"/rig-task"* && "$gh_row" == *"/rig-review-comments"* ]] || return 1
 }
 
-@test "the jq consumers guard the tool before the pipeline (#907)" {
+@test "the jq consumers guard the tool before the first jq call (#907)" {
   for command in rig-recon rig-review-comments; do
-    grep -q 'command -v jq' "$REPO_ROOT/templates/project/.claude/commands/$command.md" || return 1
+    file="$REPO_ROOT/templates/project/.claude/commands/$command.md"
+    guard_line="$(grep -n 'command -v jq' "$file" | head -1 | cut -d: -f1)"
+    first_jq_line="$(grep -n 'jq ' "$file" | grep -v 'command -v jq' | grep -v 'needs jq' | head -1 | cut -d: -f1)"
+    [ -n "$guard_line" ] && [ -n "$first_jq_line" ] || return 1
+    [ "$guard_line" -lt "$first_jq_line" ] || return 1
   done
 }

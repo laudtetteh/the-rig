@@ -33,13 +33,14 @@ The Rig solves all of this. Not through better prompts — through enforced stru
 | Python 3.9+ | Installer, CLI helpers, and hooks for structured file and JSON handling |
 | Standard CLI tools | `grep`, `awk`, `sed`, and `sha256sum` or `shasum` |
 | [jq](https://jqlang.github.io/jq/) (optional) | `/rig-recon` and `/rig-review-comments` use it to filter GitHub JSON; the installer does not need it |
-| [GitHub CLI](https://cli.github.com/) (`gh`) | Required when `issue-tracking: github` (the default) for `/rig-ship`, `/rig-task`, `/rig-review-comments`, and doctor's auth check; optional for every other tracker. Run `gh auth login`. |
+| [GitHub CLI](https://cli.github.com/) (`gh`) | Required for GitHub-tracked workflows (`/rig-ship`, `/rig-task`, `/rig-review-comments`, and doctor's auth check); optional for every other tracker. Preflight reports a missing `gh` as a degraded `github-workflows` feature instead of aborting installation. Run `gh auth login`. |
 | [gitleaks](https://github.com/gitleaks/gitleaks) (optional) | Secret scanning in the pre-commit hook; install from Homebrew, `apt`, `dnf`, `pacman`, or the official release binaries |
 | npm / npx (optional) | Husky initialization for Node projects |
 
 The installer itself needs only Bash, Git, Python 3, and the standard CLI tools.
-`jq` and `gh` are workflow-level: `jq` is optional, and `gh` becomes required
-only when the project tracks issues on GitHub.
+`jq` and `gh` are workflow-level: preflight names either as a degraded feature
+rather than aborting the install, and `gh` is required only for workflows in a
+project that tracks issues on GitHub.
 
 ---
 

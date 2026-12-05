@@ -873,7 +873,7 @@ SH
   git -C "$CASE_DIR" commit -qm 'chore(release): v9.9.9' -m '# no-issue'
 
   run env PATH="$FAKE_BIN:$PATH" \
-    FAKE_PR_PAYLOAD='[{"title":"chore(release): v9.9.9","body":"Release PR.\n\n# no-issue"}]' \
+    FAKE_PR_PAYLOAD='[{"title":"chore(release): v9.9.9","body":"Release PR.\r\n\r\n# no-issue\r\n"}]' \
     "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
   json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["recent_commit_references"]["state"]=="pass", c["recent_commit_references"]; assert c["recent_pr_references"]["state"]=="pass", c["recent_pr_references"]'
@@ -917,7 +917,9 @@ SH
 
 @test "doctor names a missing gh as required only for the github tracker (#907)" {
   printf 'issue-tracking: github\n' > "$CASE_DIR/CLAUDE.md"
-  run env PATH="$FAKE_BIN:/usr/bin:/bin" "$CASE_DIR/bin/rig" doctor --json
+  # Force the shared missing-command hook instead of trimming PATH: ubuntu
+  # runners ship /usr/bin/gh, so a PATH-only shim would not be hermetic.
+  run env _RIG_TEST_MISSING_COMMANDS=gh "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["github_auth"]["state"]=="fail", c["github_auth"]; assert "gh is missing" in c["github_auth"]["detail"], c["github_auth"]; assert "required only when issue-tracking is github" in c["github_auth"]["detail"], c["github_auth"]'
 }

@@ -95,7 +95,10 @@ def subject_has_ref(config, subject):
 
 def has_no_issue_bypass(message):
     """True when the full text carries the documented standalone bypass line."""
-    return bool(NO_ISSUE_BYPASS.search(message or ""))
+    # Git normalises commit messages, but PR bodies arrive from the API with
+    # whatever line endings the author used; accept CRLF too (#907 review).
+    text = (message or "").replace("\r\n", "\n").replace("\r", "\n")
+    return bool(NO_ISSUE_BYPASS.search(text))
 
 
 def message_valid(config, message):
