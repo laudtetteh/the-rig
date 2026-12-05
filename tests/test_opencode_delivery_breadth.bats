@@ -40,8 +40,66 @@ setup() {
   [ "$status" -eq 0 ]
   run grep -F '"unsupported-opencode-global"' "$REPO_ROOT/installer/render-preflight.py"
   [ "$status" -eq 0 ]
-  run grep -F '"global_delivery":"unsupported"' "$REPO_ROOT/installer/render-preflight.py"
-  [ "$status" -eq 0 ]
+
+  # Assert the behavior, not a source literal: preflight derives these fields
+  # from installer/opencode-capabilities.json (#933).
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/global" "$BATS_TEST_TMPDIR/project"
+  cat > "$BATS_TEST_TMPDIR/bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/opencode"
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" python3 "$REPO_ROOT/installer/render-preflight.py" \
+    --manifest "$REPO_ROOT/installer/capabilities.v1.json" --version 1.35.0 --operation install \
+    --global-agent opencode --global-enabled --project-agent none \
+    --global-destination "$BATS_TEST_TMPDIR/global" --project-destination "$BATS_TEST_TMPDIR/project"
+  # Global selection is rejected, so preflight exits nonzero; its JSON is still
+  # the contract this test reads.
+  python3 - "$REPO_ROOT" "$output" <<'PY'
+import json
+import sys
+
+root = sys.argv[1]
+sys.path.insert(0, root + "/installer")
+import opencode_workflow_contract as contract
+
+payload = json.loads(sys.argv[2])
+assert any(error["code"] == "unsupported-opencode-global" for error in payload["errors"]), payload
+assert payload["ok"] is False, payload
+opencode = payload["capabilities"]["opencode"]
+assert opencode["global_delivery"] == "unsupported", opencode
+observed = [name for name in ("prompt_context_observation", "compaction_observation", "end_observed")
+            if contract.CAPABILITIES[name]["status"] == "delivered"]
+expected_lifecycle = ("observation-only" if len(observed) == 3
+                      else "partial-observation" if observed else "unsupported")
+assert opencode["lifecycle"] == expected_lifecycle, opencode
+PY
+
+  # Non-vacuous: a manifest change moves the reported field.
+  cp -R "$REPO_ROOT/installer" "$BATS_TEST_TMPDIR/fixture-installer"
+  python3 - "$BATS_TEST_TMPDIR/fixture-installer/opencode-capabilities.json" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text(encoding="utf-8"))
+for row in data["capabilities"]:
+    if row["id"] == "global_delivery":
+        row["status"] = "delivered"
+path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" python3 "$BATS_TEST_TMPDIR/fixture-installer/render-preflight.py" \
+    --manifest "$BATS_TEST_TMPDIR/fixture-installer/capabilities.v1.json" --version 1.35.0 --operation install \
+    --global-agent opencode --global-enabled --project-agent none \
+    --global-destination "$BATS_TEST_TMPDIR/global" --project-destination "$BATS_TEST_TMPDIR/project"
+  python3 - "$output" <<'PY'
+import json
+import sys
+
+opencode = json.loads(sys.argv[1])["capabilities"]["opencode"]
+assert opencode["global_delivery"] == "supported", opencode
+PY
 }
 
 @test "the acceptance record names the global and TUI evidence" {

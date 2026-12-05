@@ -447,7 +447,7 @@ project's `.rig/`; in stealth or external tracking it is the path stored in
 
 On every user prompt, `prompt-submit.sh` re-checks for pending flag warnings and re-injects them if still present. No re-briefing. No repeating context. Every session picks up exactly where the last one left off.
 
-When several conversations are open, Claude Code's `/color` and `/rename` or the Codex CLI `codex resume` picker can help distinguish them. These are provider controls; `/rig-session-name` (Claude Code and OpenCode) or `$rig-session-name` (Codex) writes The Rig's session name. See `/rig-help` or the Codex `$rig-help` skill for the commands.
+When several conversations are open, Claude Code's `/color` and `/rename` or the Codex CLI `codex resume` picker can help distinguish them. These are provider controls; `/rig-session-name` (Claude Code and OpenCode, when the session resolves to an exact active record) or `$rig-session-name` (Codex) writes The Rig's session name. See `/rig-help` or the Codex `$rig-help` skill for the commands.
 
 Feature tips use only local project signals (such as recorded errors, workflow
 gaps, branch history, sessions, and issue references). A shared deterministic
@@ -457,12 +457,14 @@ are unavailable or already used, and records a one-time sentinel under
 To reset one tip, remove its `$RIG_DIR/memory/tips/.tip-<id>-shown` file; remove
 the `tips/` directory to reset all tips.
 
-**At session end**, provider hook adapters bind lifecycle work to the exact native
-session record. `stop.sh` maintains the checkpoint and wrap obligation for the
-exact root session. Use `/rig-wrap --checkpoint` in Claude Code or OpenCode, or
-`$rig-wrap --checkpoint` in Codex,
-to save an active-session handoff. Run plain `/rig-wrap` or `$rig-wrap` before closing
-for a full snapshot — hooks are a safety net, not a replacement.
+**At session end**, Claude Code and Codex hook adapters bind lifecycle work to the
+exact native session record. `stop.sh` maintains the checkpoint and wrap obligation
+for the exact root session. Use `/rig-wrap --checkpoint` in Claude Code, or
+`$rig-wrap --checkpoint` in Codex, to save an active-session handoff. In OpenCode
+no automatic obligation exists — the durable end is observed but never consumed —
+so run `/rig-wrap --checkpoint` explicitly from the active bound session. Run
+plain `/rig-wrap` or `$rig-wrap` before closing for a full snapshot — hooks are a
+safety net, not a replacement.
 
 ---
 
@@ -470,8 +472,10 @@ for a full snapshot — hooks are a safety net, not a replacement.
 
 Invocation forms differ by provider: `/rig-x` is the Claude Code and OpenCode
 command form, and `$rig-x` is the Codex skill form. The entries below are written
-in the Claude Code form; every generated Codex and OpenCode adapter exposes the
-same workflow under its own form.
+in the Claude Code form; every generated Codex adapter exposes the same workflow
+under its own form. OpenCode exposes the same workflows except where its delivery
+boundary names a gated capability; a step that depends on one stops at that step
+rather than blocking the whole command.
 
 **Start a project**
 ```
