@@ -189,6 +189,68 @@ Original body.
   [[ "$output" == *'"tags_scanned":1'* ]] || return 1
 }
 
+# ── Installed-version ancestry base (#930) ───────────────────────────────────
+
+@test "historical base: installed version beats a stale recorded baseline" {
+  _build_history
+  # The manifest still records 1.14.0 while the project is on 1.17.0 -- the
+  # shape that turned every intervening rename into an add/add conflict.
+  local stale
+  stale="$(_sha256_string "# wrap v1.14.0
+Original body.
+")"
+
+  _resolve --rel .claude/commands/wrap.md --recorded-hash "$stale" \
+    --installed-version 1.17.0 --output "$TEMP_DIR/base.out"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.17.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"installed-version"'* ]] || return 1
+  [ "$(_sha256 "$TEMP_DIR/base.out")" = "$(_sha256_string "# wrap v1.17.0
+Original body.
+Added upstream line.
+")" ]
+}
+
+@test "historical base: installed version walks back when the old path is already renamed" {
+  _build_history
+  # v1.35.0 removes the old name entirely, so the installed release cannot
+  # provide it. The nearest earlier release that could is the base.
+  rm -f "$SOURCE_REPO/templates/project/.claude/commands/wrap.md"
+  _write_template ".claude/commands/rig-wrap.md" "# rig-wrap v1.35.0
+Body.
+"
+  _release "v1.35.0"
+
+  _resolve --rel .claude/commands/wrap.md \
+    --recorded-hash "$(_sha256_string 'irrelevant stale baseline')" \
+    --installed-version 1.35.0 --output "$TEMP_DIR/base.out"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.29.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"installed-version"'* ]] || return 1
+  [ "$(_sha256 "$TEMP_DIR/base.out")" = "$(_sha256_string "# wrap v1.29.0
+Original body.
+Added upstream line.
+Newest upstream line.
+")" ]
+}
+
+@test "historical base: an unknown installed version falls back to the recorded hash" {
+  _build_history
+  local baseline
+  baseline="$(_sha256_string "# wrap v1.14.0
+Original body.
+")"
+
+  _resolve --rel .claude/commands/wrap.md --recorded-hash "$baseline" \
+    --installed-version 9.9.9
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.14.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"recorded-hash"'* ]] || return 1
+}
+
 # ── Checked-out template candidate ───────────────────────────────────────────
 
 @test "historical base: resolves from the checked-out template before any tag" {
