@@ -813,8 +813,8 @@ TEMPLATES="$INSTALLER_SRC/templates/project"
 # converted file as changed (#887). The survey pattern is assembled from two
 # pieces because install.sh replaces every contiguous upstream-repo
 # placeholder in this file; a literal one here would be rewritten into the slug.
-UPSTREAM_REPO=$(awk '!/^[[:space:]]*#/ && NF { print $1; exit }' \
-  "$INSTALLER_SRC/installer/upstream-repo.txt" 2>/dev/null || true)
+UPSTREAM_REPO=$(grep -v '^[[:space:]]*#' "$INSTALLER_SRC/installer/upstream-repo.txt" 2>/dev/null \
+  | grep -v '^[[:space:]]*$' | head -1)
 UPSTREAM_SLOT_PATTERN='\[UPSTREAM_'
 UPSTREAM_SLOT_PATTERN+='REPO\]'
 # The base branch every workflow file is rendered with. Resolve it with the
@@ -913,8 +913,8 @@ branch placeholder unrendered for them.
 ```bash
 # The converted command files install with only the slug rendered (#887).
 _tpl_renders_base() {
-  case "$1" in
-    .claude/commands/rig-gaps.md|.claude/commands/rig-help.md|.claude/commands/rig-upgrade.md) return 1 ;;
+  case "${1##*/}" in
+    rig-gaps.md|rig-help.md|rig-upgrade.md) return 1 ;;
   esac
   return 0
 }
