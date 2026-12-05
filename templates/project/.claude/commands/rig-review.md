@@ -227,7 +227,8 @@ Review whether the change set still describes itself. The target class is
 `<repo>/docs/features/**`). Rig docs (maintainer artifacts in the `$RIG_DIR`
 docs directory), Rig memory (`$RIG_DIR/memory/**`), and shipped template prose
 (`<repo>/templates/**`, `install.sh`) are different classes. Name the class; a
-bare "docs" is never an answer. The vocabulary is in `<repo>/docs/glossary.md`.
+bare "docs" is never an answer. The vocabulary is defined in the shipped
+[glossary](https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md).
 
 Apply four checks:
 
@@ -248,7 +249,8 @@ Apply four checks:
    requires a repository-doc update.
 
 Report the classification line exactly as `/rig-ship` states it:
-`repository docs updated: <paths>` or `no repository doc: <reason>`.
+`repository docs updated: <paths>`, `repository docs already accurate: <paths>`,
+or `no repository doc: <reason>`.
 
 ---
 
@@ -331,6 +333,9 @@ Full local suite: **not run** — focused checks above; CI owns the complete sui
 - [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None
 
 **Dependency impact gaps**
+- [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None
+
+**Documentation currency**
 - [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None
 
 **Style**

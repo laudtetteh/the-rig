@@ -11,7 +11,7 @@
 - Downstream install/upgrade:
 - Cross-agent/runtime parity:
 - Docs/examples:
-- Repository docs: `repository docs updated: <paths>` or `no repository doc: <reason>`
+- Repository docs: `repository docs updated: <paths>` | `repository docs already accurate: <paths>` | `no repository doc: <reason>`
 - Persistent state:
 - Runtime/config dependencies:
 
