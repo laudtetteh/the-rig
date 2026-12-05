@@ -130,7 +130,7 @@
         "wrap trigger"
       ],
       "boundary_delivery": "a recorded durable end retires the matching bound record",
-      "boundary_denial": "",
+      "boundary_denial": "a recorded durable end does not retire a record",
       "denial_phrases": []
     },
     {

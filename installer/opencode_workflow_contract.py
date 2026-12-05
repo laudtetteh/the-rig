@@ -171,6 +171,13 @@ def compose_boundary(capabilities: dict[str, dict] | None = None) -> str:
     if _requires(capabilities, "wrap_command"):
         paragraphs.append(capabilities["wrap_command"]["boundary_delivery"])
 
+    consumed = [
+        capabilities[capability]["boundary_delivery"]
+        for capability in CONSUMPTION_ORDER
+        if _requires(capabilities, capability)
+    ]
+    if consumed:
+        paragraphs.append(f"Those records are consumed: {_join(consumed)}.")
     unconsumed = [
         capabilities[capability]["boundary_denial"]
         for capability in CONSUMPTION_ORDER
