@@ -9,6 +9,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Upstream references in shipped templates use one `[UPSTREAM_REPO]` placeholder rendered from `installer/upstream-repo.txt`, so a fork retargets a single file and every converted command plus its generated Codex/OpenCode artifacts follow. Upgrades converge a customized converted file instead of reporting a false "user-modified" or a perpetual "Updated" (#887).
+- An OpenCode-only project install now prints an OpenCode next step naming its generated commands and skills and counts `.opencode` artifacts as installed for tips availability (#897). The global layer no longer assumes Claude: the provider is detected from the explicit selector, the recorded selection, then PATH, and the Codex global layer is reported as personal skills only (#828).
+
 ## [1.34.1] — 2026-12-05
 
 ### Changed

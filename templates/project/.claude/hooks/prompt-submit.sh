@@ -34,10 +34,11 @@ RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 2
 # UserPromptSubmit must never wait on the network.
 
 # Print a Rig workflow invocation in the active provider's syntax, or a
-# provider-neutral name when the provider is unknown.
+# provider-neutral name when the provider is unknown. Keep in sync with
+# tip_invocation() in .rig/contextual-tips.sh.
 rig_workflow_invocation() {
   case "${RIG_AGENT:-claude}" in
-    claude) printf '/%s' "$1" ;;
+    claude|opencode) printf '/%s' "$1" ;;
     codex) printf '$%s' "$1" ;;
     *) printf 'the %s workflow' "$1" ;;
   esac

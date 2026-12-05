@@ -4,10 +4,33 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 from pathlib import Path
 from typing import Optional
+
+
+def upstream_repo() -> Optional[str]:
+    """Return the single-source upstream slug, or None when unavailable.
+
+    The installer stages this generator beside installer/upstream-repo.txt.
+    Historical replay copies the generator alone, and a pre-#887 tag has no
+    [UPSTREAM_REPO] placeholder, so an absent value is safe: leave the body
+    exactly as the historical template wrote it. RIG_UPSTREAM_REPO lets
+    resolve-historical-base.py supply the value from the current tree.
+    """
+    value = os.environ.get("RIG_UPSTREAM_REPO", "").strip()
+    if value:
+        return value
+    try:
+        text = (Path(__file__).resolve().parent / "upstream-repo.txt").read_text(
+            encoding="utf-8")
+    except OSError:
+        return None
+    values = [line.strip() for line in text.splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
+    return values[0] if len(values) == 1 else None
 
 
 def rewrite_invocations(body: str, command_names: set[str]) -> str:
@@ -215,6 +238,9 @@ def generate(
 
         body = source.read_text()
         body = body.replace("[BASE_BRANCH]", base_branch)
+        repo = upstream_repo()
+        if repo:
+            body = body.replace("[UPSTREAM_REPO]", repo)
         body = rewrite_command_paths(body, f".claude/commands/{name}.md")
         body = rewrite_invocations(body, all_commands)
         (references / "command.md").write_text(body)

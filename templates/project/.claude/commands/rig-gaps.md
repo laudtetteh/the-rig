@@ -432,7 +432,7 @@ Confirm:
 ## Submit mode (GitHub issue creation)
 
 If the user says **"submit"**, **"--submit"**, or **"open issues"**, run this flow.
-This creates real GitHub issues in `laudtetteh/the-rig` via the `gh` CLI.
+This creates real GitHub issues in `[UPSTREAM_REPO]` via the `gh` CLI.
 It requires explicit opt-in and `gh` auth with public repo access.
 
 ### Step S1 — Check opt-in
@@ -449,7 +449,7 @@ If the file does not exist:
 > `touch $RIG_DIR/memory/.rig-contribute-enabled`
 >
 > This allows `/rig-gaps --submit` to create public GitHub issues in
-> `laudtetteh/the-rig` on your behalf. Gap entries become publicly visible.
+> `[UPSTREAM_REPO]` on your behalf. Gap entries become publicly visible.
 > Only enable this if you're comfortable sharing workflow observations publicly."
 
 Stop. Do not proceed without the opt-in file.
@@ -473,7 +473,7 @@ Stop.
 Show a privacy warning once:
 
 > "⚠ **Privacy notice:** the following entries will be posted as public GitHub
-> issues in `laudtetteh/the-rig`. Anyone can read them.
+> issues in `[UPSTREAM_REPO]`. Anyone can read them.
 > Strip any project-specific details (client names, internal paths, proprietary
 > logic) before submitting. You will review each entry individually."
 
@@ -493,7 +493,7 @@ Wait for confirmation. Do not submit without it.
 For each unsubmitted entry, in order:
 
 1. **Show the exact issue action:** target repository
-   `laudtetteh/the-rig`, title derived from the entry header, complete body,
+   `[UPSTREAM_REPO]`, title derived from the entry header, complete body,
    and `type: gap-report` label if it exists (otherwise show that no label will
    be applied). Format the body as it will appear in the GitHub issue:
 
@@ -524,7 +524,7 @@ For each unsubmitted entry, in order:
    - Run:
      ```bash
      gh issue create \
-       --repo laudtetteh/the-rig \
+       --repo [UPSTREAM_REPO] \
        --title "[derived title]" \
        --body "[entry body + submitted-via footer]" \
        --label "type: gap-report"
@@ -557,5 +557,5 @@ After the loop, for each entry that was successfully submitted:
   Where `#N` is the issue number extracted from the URL returned by `gh issue create`.
 
 Confirm:
-> "[N] entries submitted to laudtetteh/the-rig. [M] skipped.
+> "[N] entries submitted to [UPSTREAM_REPO]. [M] skipped.
 > Submitted entries marked in `RIG_GAPS.md`."
