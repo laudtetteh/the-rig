@@ -35,13 +35,13 @@
       "status": "delivered",
       "evidence": "templates/project/bin/rig-session-resolve.py:1",
       "consumer": "bin/rig session resolve|current; /rig-wrap, /rig-handoff, /rig-session-name",
-      "reason": "The resolver maps OPENCODE_SESSION_ID to the bound native ID and returns an exact active record; /rig-wrap, /rig-handoff, and /rig-session-name run when session current --json returns that record. No identity is inferred from a PID, title, branch, or transcript.",
+      "reason": "The resolver maps OPENCODE_SESSION_ID to the bound native ID and returns an exact active record; /rig-wrap, /rig-handoff, and /rig-session-name run when session current --json returns that record. The command artifacts themselves are the wrap_command row. No identity is inferred from a PID, title, branch, or transcript.",
       "claim_terms": [
         "session resolution",
         "exact resolution",
         "resolves an exact session"
       ],
-      "boundary_delivery": "It resolves an exact session from `OPENCODE_SESSION_ID` when that native ID matches an active record, so `/rig-wrap`, `/rig-handoff`, and `/rig-session-name` run.",
+      "boundary_delivery": "It resolves an exact session from `OPENCODE_SESSION_ID` when that native ID matches an active record.",
       "boundary_denial": "OpenCode session resolution is unavailable",
       "denial_phrases": [
         "no session resolution",

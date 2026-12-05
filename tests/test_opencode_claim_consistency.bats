@@ -272,6 +272,7 @@ PY
 
 @test "each row composes from its own status and every gated row is emitted" {
   python3 - "$REPO_ROOT" <<'PY'
+import re
 import sys
 
 sys.path.insert(0, sys.argv[1] + "/installer")
@@ -297,10 +298,16 @@ assert rows["binding"]["boundary_denial"] in body
 assert "It resolves an exact session from `OPENCODE_SESSION_ID`" in body
 assert "The `/rig-wrap` command renders into the OpenCode command and skill set." in body
 
-# wrap_command degrades independently of the session rows.
+# wrap_command degrades independently of the session rows. The command claim
+# belongs to this row alone: `/rig-wrap` may appear only in the denial, never in
+# a sentence that says it runs.
 body = flat(contract.compose_boundary(gated(base, "wrap_command")))
 assert rows["wrap_command"]["boundary_denial"] in body
 assert "The `/rig-wrap` command renders" not in body
+assert "so `/rig-wrap`" not in body
+for sentence in re.split(r"(?<=[.;:])\s+", body):
+    if "/rig-wrap" in sentence:
+        assert "unavailable" in sentence, sentence
 
 # Each observation row degrades in place without dropping the others.
 for capability in ("prompt_context_observation", "compaction_observation", "end_observed"):
@@ -386,6 +393,8 @@ expectations = {
     "prompt_context_observation": (["observed but not injected"], ["observer is not recorded", "missing prompt/context"]),
     "compaction_observation": (["observed but not injected"], ["observer is not recorded", "missing prompt/context"]),
     "end_observed": (["durable end is observed"], ["event observation is not recorded", "missing event observer"]),
+    "compaction_injection": (["compaction records are injected"], ["not injected"]),
+    "end_consumed": (["end is consumed"], ["not enforced at"]),
     "wrap_command": (["wrap work when OPENCODE_SESSION_ID"], ["session binding is not recorded", "missing session-binding adapter"]),
     "wrap_obligation": (["wrap obligations are installed"], ["wrap obligations are not installed"]),
     "subagent_control": (["subagent control policy is applied"], ["subagent control remains unavailable", "no subagent control policy is applied"]),
