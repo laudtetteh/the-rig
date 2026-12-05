@@ -57,6 +57,21 @@ The [official V1/V2 migration guide](https://opencode.ai/docs/migrate-v1/) and [
 
 For every capability that ships, record positive and negative fixture results over its applicable dimensions: Claude only, Codex only, OpenCode only, Claude+Codex, Claude+OpenCode, Codex+OpenCode, all, none; repository, external, stealth, linked worktree; exact runtime/API and default/background versus standalone modes; fresh, repeat, legacy, customized, missing, and user-owned artifact states; allowed/asked/denied, malformed, unknown-version, external, path-alias, symlink/FIFO/race, multi-target patch, shell-write, and command shell-block security states; new, resumed, forked, child, compacted, idle, explicitly ended, and retried session states wherever exposed. An unavailable dimension must be named as gated rather than silently omitted.
 
+## v1.34.0 release outcome
+
+The [v1.34.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.34.0) was published on 2026-12-04 at `0d7183b`, tagged `v1.34.0`. It is a minor release: partial upgrade convergence with `--conflicts=ours|markers|ask`, bounded conflict reports, rename carry-forward, provider-labelled docs, the pre-split global brain migration, and the 1.34 state-bug fixes (recovery bases, report ignores, per-provider audit, disabled-layer labels, snapshot caps, compaction delivery, Codex trust, provider `--version`).
+
+Pilots:
+
+- Fresh install: `--project-only` into a new git repo exited 0, wrote 116 files with commands and `bin/rig`, and reported `.rig/VERSION` `1.34.0` after the release.
+- Upgrade, `v1.33.0 → 1.34.0`, project with two customizations: 25 files updated, 1 clean converge, 1 partial converge with a conflict report (the user's line kept, the non-conflicting upstream hunk applied), 0 whole-file skips, `RIG_UPGRADE_REVIEW_REQUIRED=1`, exit 0.
+- Global upgrade: exit 0; 0 files updated, 6 user-owned files preserved, the four `rig-rules/` present, and the user-owned global brain preserved with `CLAUDE.md.rig-new` written for a manual merge. `RIG_UPGRADE_REVIEW_REQUIRED=1`.
+- Multi-version upgrade, `1.31.1 → 1.34.0` on the source repo (a real install, not a fixture): exit 0, `.rig/VERSION` moved to `1.34.0`, 116 files updated, 2 clean converges, 14 partial converges (9 rename carry-forwards, 5 text files), 16 customized files preserved, 0 conflict skips. All 14 conflict reports were written; no tracked file was dirtied.
+  - The multi-version case also exposed the historical-base limit this release does not remove: rename carry-forwards ran against a base recorded at 1.27.1 on a 1.31.1 install and kept old command names in the new generated skills (#930), and five customized `.rig/processes/*` files had no reproducible base and were preserved whole with a report. Both are the gap #925 (installed-version base) and #930 address.
+  - `bin/rig doctor` reported two release-convention false failures (`recent_commit_references`, `recent_pr_references`) because the `# no-issue` bypass the commit hook accepts is not honoured by the check (#931).
+
+No row above moved from gated to delivered. The release changes upgrade mechanics and documentation, not the OpenCode capability surface, and the gated list is unchanged.
+
 ## v1.33.0 release outcome
 
 The [v1.33.0 release](https://github.com/laudtetteh/the-rig/releases/tag/v1.33.0) was published on 2026-12-03 at `8c20768`, tagged `v1.33.0`. It is a minor release: `/rig-sessions`, `/rig-sweep`, and `/rig-do`, the split global brain, provider-gated upgrade phases, Codex notification delivery from the global layer, and provider config root resolution, plus the fix wave from this work.
