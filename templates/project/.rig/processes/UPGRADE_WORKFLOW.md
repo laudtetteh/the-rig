@@ -912,6 +912,13 @@ partial rule. The old file is preserved untouched. The customization therefore
 lands on the live path instead of being left only on the retired one; the old
 path is reported as `carried-forward` rather than as a manual-review skip.
 
+On later runs the converged successor satisfies the retirement gate even though
+its on-disk bytes differ from the Rig baseline (the baseline is the template,
+the merged bytes never are), so the carry is re-applied idempotently and the old
+path stays `carried-forward`. Delete the preserved old file once the successor
+has been reviewed. A replacement that Rig did not install is reported as
+`replacement-missing` — never as a type/symlink conflict.
+
 ### Trusted merge bases
 
 Guarded convergence needs to know which side actually changed a customized

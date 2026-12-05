@@ -539,6 +539,43 @@ assert not [a for a in doc["artifacts"] if a["path"] == ".claude/commands/rig-ta
   grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_NEW"
 }
 
+@test "a second upgrade after a carried-forward rename is not re-reported as a conflict" {
+  install_129
+  [ "$status" -eq 0 ]
+  printf '\nUSER-CARRY-MARKER: my local task note\n' >> "$TEST_PROJECT/$RENAME_OLD"
+
+  upgrade_133
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Carried customization from $RENAME_OLD into $RENAME_NEW"* ]] || return 1
+
+  # Round 2, same source. The successor is converged: its manifest baseline is
+  # the template while its bytes are merged, so the old `manifest == disk`
+  # gate called it a missing replacement and reported a false conflict.
+  upgrade_133
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipped conflicts: 0"* ]] || return 1
+  [[ "$output" != *"replacement is not installed"* ]] || return 1
+  [[ "$output" != *"Preserved renamed Rig artifact"* ]] || return 1
+  [[ "$output" == *"Carried customization from $RENAME_OLD into $RENAME_NEW"* ]] || return 1
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+  grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_NEW"
+  grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_OLD"
+
+  # agent-plan cannot carry (it writes nothing), so the old path may still be
+  # a review item -- but its reason must be the customization, never the
+  # type/symlink conflict the old mapping invented.
+  _run_source v1.33.0 agent-plan claude
+  [ "$status" -eq 3 ]
+  python3 -c '
+import json
+import sys
+
+doc = json.loads(sys.argv[1])
+for conflict in doc["conflicts"]:
+    assert "unsupported type/symlink" not in conflict["reason"], conflict
+' "$output"
+}
+
 @test "--conflicts=ask prompts per conflict on a pty and defaults to ours without one" {
   local workdir="$BATS_TEST_TMPDIR/ask"
   mkdir -p "$workdir"

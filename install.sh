@@ -1743,6 +1743,11 @@ UPGRADE_SKIPPED_UNTRACKED_COUNT=0
 UPGRADE_SKIPPED_CUSTOMIZED_FILES=()
 UPGRADE_SKIPPED_CONFLICT_COUNT=0
 UPGRADE_SKIPPED_CONFLICT_FILES=()
+# Renamed artifacts preserved because the replacement is not installed by Rig
+# (issue #920 review, R1). Never a hash mismatch on the old path -- that is a
+# customization and is handled by carry-forward.
+UPGRADE_SKIPPED_REPLACEMENT_COUNT=0
+UPGRADE_SKIPPED_REPLACEMENT_FILES=()
 # A write whose required backup could not be written (issue #855). Counted
 # separately from a path-type conflict: the destination is fine, the backup
 # location is not, so telling the user to "repair the conflicting path" would
@@ -1875,6 +1880,10 @@ record_upgrade_result() {
     skipped-conflict)
       UPGRADE_SKIPPED_CONFLICT_COUNT=$((UPGRADE_SKIPPED_CONFLICT_COUNT + 1))
       UPGRADE_SKIPPED_CONFLICT_FILES[${#UPGRADE_SKIPPED_CONFLICT_FILES[@]}]="$rel"
+      ;;
+    skipped-replacement)
+      UPGRADE_SKIPPED_REPLACEMENT_COUNT=$((UPGRADE_SKIPPED_REPLACEMENT_COUNT + 1))
+      UPGRADE_SKIPPED_REPLACEMENT_FILES[${#UPGRADE_SKIPPED_REPLACEMENT_FILES[@]}]="$rel"
       ;;
     skipped-backup-failed)
       UPGRADE_BACKUP_FAILED_COUNT=$((UPGRADE_BACKUP_FAILED_COUNT + 1))
@@ -5105,10 +5114,33 @@ rig_installed_intact() {
 # run would create it) or a regular file Rig already owns (the run would
 # update it), and still refuses a user-owned file at the new path or one the
 # run could not write (a symlinked parent, a directory, another file type).
+# True when a renamed artifact's successor proves Rig installed it: either the
+# on-disk content still matches its recorded baseline, or the path carries a
+# Rig-owned manifest entry while the on-disk content differs. The second case
+# is a converged or carried-forward customization: convergence never records
+# the merged bytes as the baseline, so a difference means "customized here",
+# not "replacement missing". Requiring a Rig-owned entry keeps a user file at
+# the new name from authorizing the old file's removal.
+rig_installed_successor() {
+  local base="$1" rel="$2" manifest_file="$3" recorded owner
+  rig_installed_intact "$base" "$rel" "$manifest_file" && return 0
+  recorded="$(read_manifest_hash "$rel" "$manifest_file")"
+  [[ -n "$recorded" ]] || return 1
+  owner="$(read_manifest_owner "$rel" "$manifest_file")"
+  [[ "$owner" == rig ]] || return 1
+  [[ "$(upgrade_destination_state "$base" "$base/$rel")" == regular-file ]]
+}
+
+# The replacement gate. A real run requires the replacement installed by Rig
+# and either intact or converged (see rig_installed_successor). agent-plan
+# writes nothing, so it accepts a missing replacement (the run would create
+# it) or a regular file Rig already owns (the run would update/converge it),
+# and still refuses a user-owned file at the new path or one the run could
+# not write (a symlinked parent, a directory, another file type).
 retire_replacement_ready() {
   local base="$1" rel="$2" manifest_file="$3" state
   if [[ "$AGENT_DRY_RUN" != true ]]; then
-    rig_installed_intact "$base" "$rel" "$manifest_file"
+    rig_installed_successor "$base" "$rel" "$manifest_file"
     return
   fi
   state="$(upgrade_destination_state "$base" "$base/$rel")"
@@ -5299,6 +5331,7 @@ except Exception:
     print(0)' 2>/dev/null || echo 0)" "$report_path"
     warn "Carried customization from $old_rel into $new_rel with conflicts"
     info "  Every non-overlapping upstream change was applied; the old file is kept."
+    info "  Delete $old_rel once $new_rel is reviewed."
     [[ -n "$report_path" ]] && info "  Conflict report: $report_path"
     # The copy loop already classified the new path this run; replace that row
     # so one path has exactly one classification and one action (#920 review).
@@ -5306,6 +5339,7 @@ except Exception:
     record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS"
   else
     success "Carried customization from $old_rel into $new_rel"
+    info "  The old file is preserved; delete $old_rel once $new_rel is reviewed."
     drop_upgrade_result "$new_rel"
     record_upgrade_result converged "$new_rel"
   fi
@@ -5360,8 +5394,9 @@ report_retire_blocker() {
   esac
   case "${blocker%%|*}" in
     replacement)
-      warn "Preserved renamed Rig artifact until its replacement is installed: $old_rel ($why)"
-      record_upgrade_result skipped-conflict "$old_rel" ;;
+      warn "Preserved renamed Rig artifact because its replacement is not installed by Rig: $old_rel ($why)"
+      info "Install $new_rel as Rig content, then delete the old file."
+      record_upgrade_result skipped-replacement "$old_rel" ;;
     state)
       warn "Preserved renamed Rig artifact requiring review (${blocker#*|}): $old_rel ($why)"
       record_upgrade_result skipped-conflict "$old_rel" ;;
@@ -7919,6 +7954,7 @@ if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then UPGRADE_REVIEW_REQUIRED=1; fi
 if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
   [[ "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
+  [[ "$UPGRADE_SKIPPED_REPLACEMENT_COUNT" -gt 0 ]] && UPGRADE_REVIEW_REQUIRED=1
   # Issue #920: a partial convergence is applied, not skipped, but its
   # conflicting blocks still need a human eye -- that is why agent mode must
   # exit 3 rather than claim a clean success.
@@ -8029,6 +8065,10 @@ CLASSIFICATION = {
     "skipped-untracked": "user-owned-untracked",
     "skipped-customized": "customized",
     "skipped-conflict": "conflict",
+    # Issue #920 review R1: a renamed artifact whose successor is not owned by
+    # Rig. Never reuse "conflict" here -- that reason names a type/symlink
+    # problem, which is not what a missing replacement is.
+    "skipped-replacement": "replacement-missing",
     "skipped-backup-failed": "backup-failed",
 }
 ACTION = {
@@ -8044,6 +8084,7 @@ ACTION = {
     "skipped-untracked": "skip",
     "skipped-customized": "skip",
     "skipped-conflict": "skip",
+    "skipped-replacement": "skip",
     "skipped-backup-failed": "skip",
 }
 REASON = {
@@ -8068,6 +8109,10 @@ REASON = {
     "skipped-untracked": "user-owned file with no prior manifest baseline; preserved untouched",
     "skipped-customized": "local content differs from the recorded Rig baseline (customized)",
     "skipped-conflict": "destination path has an unsupported type/symlink/location conflict",
+    "skipped-replacement": (
+        "renamed artifact preserved because its replacement is not installed "
+        "as Rig content"
+    ),
     "skipped-backup-failed": "a required backup could not be written, so the file was left unchanged",
 }
 REPAIR_GUIDANCE = {
@@ -8084,6 +8129,10 @@ REPAIR_GUIDANCE = {
     "skipped-conflict": (
         "Remove or repair the conflicting path explicitly (wrong type, "
         "symlink, or out-of-root location), then re-run the upgrade."
+    ),
+    "skipped-replacement": (
+        "Install the replacement at the new path as Rig content (repair any "
+        "conflicting destination first), then delete the old file."
     ),
     "skipped-backup-failed": (
         "Make the backup location writable (or free space) and re-run the "
@@ -8162,6 +8211,9 @@ doc = {
         # artifact list it summarizes.
         "skipped_backup_failed": sum(
             1 for entry in artifacts if entry["classification"] == "backup-failed"
+        ),
+        "skipped_replacement": sum(
+            1 for entry in artifacts if entry["classification"] == "replacement-missing"
         ),
         # Issue #920: derived, like skipped_backup_failed, so the count cannot
         # drift from the artifact rows it summarizes.
@@ -8335,6 +8387,13 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     echo "Conflicting legacy artifacts requiring explicit repair:"
     for _conflict_file in "${UPGRADE_SKIPPED_CONFLICT_FILES[@]}"; do
       echo "  - $_conflict_file"
+    done
+  fi
+  if [[ "$UPGRADE_SKIPPED_REPLACEMENT_COUNT" -gt 0 ]]; then
+    UPGRADE_REVIEW_REQUIRED=1
+    echo "Renamed artifacts preserved because their replacement is not installed by Rig:"
+    for _replacement_file in "${UPGRADE_SKIPPED_REPLACEMENT_FILES[@]}"; do
+      echo "  - $_replacement_file — install the replacement, then delete the old file"
     done
   fi
   if [[ "$UPGRADE_BACKUP_FAILED_COUNT" -gt 0 ]]; then

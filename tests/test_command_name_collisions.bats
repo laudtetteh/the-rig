@@ -297,7 +297,11 @@ assert ".claude/commands/ship.md (use /rig-ship)" in check["detail"], check
     --tracking repo --strategy upgrade --project-agent claude
   [ -f "$TEST_PROJECT/.claude/commands/run.md" ]
   [ -d "$TEST_PROJECT/.claude/commands/rig-run.md" ]
-  [[ "$output" == *"Preserved renamed Rig artifact until its replacement is installed: .claude/commands/run.md"* ]] || return 1
+  [[ "$output" == *"Preserved renamed Rig artifact because its replacement is not installed by Rig: .claude/commands/run.md"* ]] || return 1
+  # The reason must not claim a type/symlink conflict: the new path is a
+  # directory, but the old path's gate failed because Rig's replacement is
+  # absent, not because the destination type is wrong (issue #920 review R1).
+  [[ "$output" != *"unsupported type/symlink"* ]] || return 1
 }
 
 @test "upgrade: agent-plan reports retirements without changing anything" {
