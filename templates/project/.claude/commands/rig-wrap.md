@@ -10,14 +10,14 @@ between sessions:
 
 1. Refreshes `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while preserving other sessions' task handoffs
 2. Ensures `$RIG_DIR/memory/PROGRESS.md` is up to date — expands any auto-stubbed entries
-3. **Trims `$RIG_DIR/memory/PROGRESS.md`** if it has grown beyond 20 entries (see Trim step below)
+3. **Trims `$RIG_DIR/memory/PROGRESS.md`** when it exceeds `progress-keep` entries (default 20, or `off`) (see Trim steps below)
 4. **Prunes stale session-end markers** from `PROGRESS.md` (see Marker prune step below)
 5. Checks `$RIG_DIR/memory/ERRORS.md` — prompts you to log anything unexpected; **checks archive before logging** to prevent duplicate entries (see ERRORS.md logging step below)
 6. Checks for significant architectural, product, or process decisions made this session and logs new ones to `$RIG_DIR/memory/DECISIONS.md` (see DECISIONS.md logging step below)
 7. **Self-improvement check** — scans for Rig workflow gaps and logs them to `$RIG_DIR/memory/RIG_GAPS.md`
-8. **Trims `$RIG_DIR/memory/ERRORS.md`** if it has grown beyond 30 entries (see Trim step below)
+8. **Trims `$RIG_DIR/memory/ERRORS.md`** when it exceeds `errors-keep` entries (default 30, or `off`) (see Trim steps below)
 9. Reports installed active tasks, or that this install omitted task lifecycle
-10. **Reviews session-owned agent artifacts** — reports registered scratch files, scratch directories, worktrees, and branches with their provenance; quarantines only provably session-owned scratch into a recoverable trash directory, and only after confirmation (see Agent artifact cleanup step below)
+10. **Reviews session-owned agent artifacts** — reports registered scratch files, scratch directories, worktrees, and branches with their provenance; quarantines only provably session-owned scratch into a recoverable trash directory, and only after confirmation. It also surfaces registered helpers awaiting review and retains one only after an inspected, digest-confirmed copy (see Agent artifact cleanup step below)
 11. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
 12. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
 13. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
@@ -47,9 +47,13 @@ Checkpoint report and saved-handoff result.
 /rig-wrap
 /rig-wrap --checkpoint
 /rig-wrap --clean-artifacts
+/rig-wrap --register-helper <path>
+/rig-wrap --retain-helper <path>
+/rig-wrap --retain-helper <path> --digest <sha256>
 ```
 
-`--checkpoint` and `--clean-artifacts` are the only accepted options. `--checkpoint`
+`--checkpoint`, `--clean-artifacts`, `--register-helper`, and `--retain-helper` are
+the only accepted options. `--checkpoint`
 must be explicit: an ordinary request to wrap follows the final wrap path. In
 checkpoint mode, follow the Checkpoint route below and stop at its exit; do not
 continue into final wrap.
@@ -58,6 +62,15 @@ continue into final wrap.
 never removes worktrees or branches, and it changes nothing until the same run has
 printed the exact eligible paths. Without it, the artifact step reports only.
 The generated Codex `$rig-wrap --checkpoint` skill follows the same route.
+
+`--register-helper <path>` records intent to keep a reusable session script. It
+writes only the registration ledger row (role `helper`) and copies nothing.
+`--retain-helper <path>` without `--digest` prints the exact source, destination,
+size, and SHA-256 and copies nothing. Only `--retain-helper <path> --digest
+<sha256>` copies, and only when the digest still matches the bytes you inspected.
+The block below implements these routes through `WRAP_ARTIFACT_ROLE`,
+`WRAP_ARTIFACT_MODE=retain`, `WRAP_ARTIFACT_RETAIN`, and
+`WRAP_ARTIFACT_RETAIN_DIGEST`.
 
 ## Checkpoint route — preserve the exact active session
 
@@ -213,7 +226,7 @@ do not silently perform a partial wrap.
 
 Gather all findings silently — no output yet:
 
-1. **PROGRESS.md entry count** — note if trim is needed (count > 20) and how many would be archived
+1. **PROGRESS.md entry count** — read `progress-keep` (default 20, or `off`) and note whether trim is needed and how many entries would be archived
 2. **Session-end markers** — count stale markers (all but the most recent)
 3. **"This session" summary** — from conversation context: PRs merged or opened, tasks completed, issues resolved, significant changes made. Conversation context is the primary signal; PROGRESS.md markers are cross-reference only.
 4. **ERRORS.md additions** — infer from session context whether any unexpected behaviors, footguns, or non-obvious pitfalls should be added (see ERRORS.md logging step below)
@@ -227,8 +240,9 @@ Gather all findings silently — no output yet:
 10. **Agent artifacts** — register any scratch artifacts this session created (see the
     registration route in the Agent artifact cleanup step), then run that step's block
     in report mode. Record its candidate, retained, and already-moved counts for the
-    report. Never register or clean an artifact you cannot attribute to this exact
-    session.
+    report. Register reusable helper scripts with `WRAP_ARTIFACT_ROLE=helper`; the same
+    report lists each registered helper as pending review or retained. Never register or
+    clean an artifact you cannot attribute to this exact session.
 
 ### Report
 
@@ -245,12 +259,13 @@ Print a single structured report before executing anything:
 - [other work items]
 (omit this section if nothing meaningful shipped this session)
 
-**PROGRESS.md:** [N entries → trimming X to archive (topics: CI setup, stealth mode, ...) | N entries, no trim needed]
+**PROGRESS.md:** [N entries → trimming X to `<archive>` (topics: CI setup, stealth mode, ...) | N entries, no trim at `progress-keep` | disabled by `progress-keep: off`; archive preserved at `<path>`]
 **Session-end markers:** [pruned N stale markers | none to prune]
 **ERRORS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **DECISIONS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **Feature docs:** [⚠ overlap detected — run /rig-refresh-feature-doc X | no overlaps]
 **Agent artifacts:** [N candidate ([K] scratch ready to quarantine, [L] worktree/branch needing a separate command) | nothing registered | session identity unresolved — nothing moved]
+**Helpers:** [N registered, K retained, M pending review | nothing registered]
 **Active tasks:** [task-slug | none]
 **Post-merge:** [skipped — reason and next action | not requested]
 
@@ -289,11 +304,11 @@ markers by hand.
 
 After printing the report, **execute all automatic actions without further prompts**:
 
-- Trim PROGRESS.md if count > 20
+- Trim PROGRESS.md when it exceeds `progress-keep` (default 20; `off` disables)
 - Prune stale session-end markers
 - Add inferred ERRORS.md entries (if any)
 - Add inferred DECISIONS.md entries (if any)
-- Trim ERRORS.md if count > 30
+- Trim ERRORS.md when it exceeds `errors-keep` (default 30; `off` disables)
 - Write CONTEXT_SNAPSHOT.md (project state only — no Session name field)
 - Write final session name to session file and move to `sessions/done/` — only if user confirms the suggested name
 
@@ -414,6 +429,59 @@ the candidates eligible for the same session's later clean pass.
   branches, anything dirty, unmerged, or tied to an open or unknown PR, and
   anything reached through a symlink or outside the scratch roots.
 
+### Reusable helper retention — inspect, confirm, then copy
+
+A reusable helper script is session scratch only until someone deliberately keeps
+it. Registration records ownership and intent; it is never consent to retain the
+file contents. The retention route is a separate opt-in with three gates:
+
+1. **Register with intent.** Run the block with `WRAP_ARTIFACT_REGISTER=<path>`,
+   `WRAP_ARTIFACT_KIND=scratch-file`, and `WRAP_ARTIFACT_ROLE=helper`. The row keeps
+   its source path, session anchor, fingerprint, and review state. Registration
+   refuses a helper that is not a regular file, a symlink, outside a scratch root,
+   a credential-looking filename, or a common data-dump extension.
+2. **Preview the exact bytes.** Run the block with `WRAP_ARTIFACT_MODE=retain` and
+   `WRAP_ARTIFACT_RETAIN=<path>` and no digest. It prints the resolved source,
+   proposed destination under `$RIG_DIR/docs/helpers/`, size, and SHA-256 and copies
+   nothing. Open the file yourself, inspect it, and redact anything sensitive. If
+   you redact it, re-register the helper so the recorded fingerprint matches the
+   reviewed bytes.
+3. **Confirm the reviewed digest.** Run again with the same variables plus
+   `WRAP_ARTIFACT_RETAIN_DIGEST=<sha256>`. The copy proceeds only when the digest
+   still matches. A changed file is refused rather than copied. Exactly those
+   reviewed bytes are written with `O_EXCL`, so an existing different file is never
+   overwritten. The registration is stamped `retained_at`, `retained_path`,
+   `retained_sha256`, `retained_size`, and `retained_session`, and one row is added
+   to the managed index block in `$RIG_DIR/docs/helpers/README.md`.
+
+Retention reapplies every registration refusal: a symlink, a non-file, a path that
+escapes the scratch roots, a stale session anchor, a changed fingerprint, or a
+declined registration is refused. It additionally refuses credential-shaped names
+(`.env`, `netrc`, private keys, keystores), common data-dump extensions (`.sql`,
+`.dump`, `.db`, `.csv`, `.parquet`, archives), files larger than 1 MiB, binary
+content, and any built-in or `gitleaks` secret finding. A missing `gitleaks`
+binary is not a failure; the built-in patterns still run. A present but broken
+scanner fails closed.
+
+Report mode lists every registered helper as `helper pending review` or `helper
+retained`; it never copies one. Clean and report passes never quarantine a helper
+row. `$RIG_DIR/docs/helpers/README.md` is the index, and its managed block is
+delimited by `<!-- rig-helper-index:start -->` and
+`<!-- rig-helper-index:end -->`. Retaining a helper leaves every other file under
+`$RIG_DIR/docs/helpers/` and every byte outside that managed block untouched. If
+the README already exists without those markers, the index section is appended; a
+malformed marker pair is refused rather than rewritten. In a repo-tracking install
+the retained file is durable on disk under `.rig/docs/helpers/` and can be committed
+if the project wants to share it.
+
+The exact commands are:
+
+```
+/rig-wrap --register-helper "$RIG_DIR/tmp/example-helper.sh"
+/rig-wrap --retain-helper "$RIG_DIR/tmp/example-helper.sh"
+/rig-wrap --retain-helper "$RIG_DIR/tmp/example-helper.sh" --digest <sha256>
+```
+
 Run the clean pass after the workflow lock below is held and pass its token, so the
 ledger rewrite is serialized with the other memory housekeeping:
 
@@ -443,9 +511,11 @@ registration. Anything else is reported and left alone.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 repo = os.path.normpath(sys.argv[1])
@@ -453,11 +523,42 @@ rig_dir = os.path.normpath(sys.argv[2])
 ledger_path = sys.argv[3]
 memory_dir = os.path.join(rig_dir, "memory")
 trash_root = os.path.join(memory_dir, "artifacts-trash")
+docs_root = os.path.join(rig_dir, "docs")
+helpers_root = os.path.join(docs_root, "helpers")
+helper_index = os.path.join(helpers_root, "README.md")
+INDEX_START = "<!-- rig-helper-index:start -->"
+INDEX_END = "<!-- rig-helper-index:end -->"
+MAX_HELPER_BYTES = 1024 * 1024
+CREDENTIAL_NAME = re.compile(
+    r"^(?:\.env(?:\..*)?|env\.local|\.netrc|netrc|credentials?|secrets?|"
+    r"tokens?|id_(?:rsa|dsa|ecdsa|ed25519)|\.?aws|\.?ssh)$"
+    r"|\.(?:pem|key|p12|pfx|jks|keystore|gpg|asc|ppk)$",
+    re.IGNORECASE)
+DATA_DUMP_NAME = re.compile(
+    r"\.(?:sql|dump|bak|db|sqlite|sqlite3|parquet|avro|ndjson|tsv|csv|"
+    r"xlsx?|docx?|pptx?|zip|tar|tgz|gz|bz2|xz|7z|rar|pcap|har)$",
+    re.IGNORECASE)
+SECRET_PATTERNS = (
+    ("a private key block", re.compile(
+        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
+    ("an AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("a GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
+    ("a Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),
+    ("a bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{20,}")),
+    ("a credential assignment", re.compile(
+        r"(?i)\b(?:api[_-]?key|secret|token|password|passwd|client[_-]?secret)"
+        r"\b\s*[:=]\s*['\"]?[A-Za-z0-9_\-/+=]{16,}")),
+    ("a connection-string password", re.compile(
+        r"(?i)\b(?:password|pwd)=[^;\s]{8,}")),
+)
 mode = (os.environ.get("WRAP_ARTIFACT_MODE") or "report").strip()
 register_path = (os.environ.get("WRAP_ARTIFACT_REGISTER") or "").strip()
 kind_hint = (os.environ.get("WRAP_ARTIFACT_KIND") or "").strip()
 task_hint = (os.environ.get("WRAP_ARTIFACT_TASK") or "").strip()
+role_hint = (os.environ.get("WRAP_ARTIFACT_ROLE") or "").strip()
 decline_target = (os.environ.get("WRAP_ARTIFACT_DECLINE") or "").strip()
+retain_path = (os.environ.get("WRAP_ARTIFACT_RETAIN") or "").strip()
+retain_digest = (os.environ.get("WRAP_ARTIFACT_RETAIN_DIGEST") or "").strip().lower()
 timeout = 60
 
 
@@ -504,6 +605,215 @@ def file_fingerprint(path):
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest(), os.path.getsize(path)
+
+
+def helper_name_refused(name):
+    """Reason this basename may not be retained as a helper, or empty."""
+    if not name or name in (".", "..") or name.startswith("."):
+        return "credential-shaped or hidden helper name"
+    if CREDENTIAL_NAME.search(name):
+        return "credential-shaped helper name"
+    if DATA_DUMP_NAME.search(name):
+        return "common data-dump extension"
+    if name == "README.md":
+        return "the helper index name is reserved"
+    if any(character in name for character in ("\n", "\r", "\t", "\x00")):
+        return "helper name contains control characters"
+    return ""
+
+
+def secret_findings(path):
+    """Built-in, conservative credential scan. Returns human-readable findings."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_HELPER_BYTES + 1)
+    except OSError as error:
+        return ["the file could not be read: %s" % error]
+    if b"\x00" in data:
+        return ["binary content"]
+    text = data.decode("utf-8", "replace")
+    findings = []
+    for label, pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            findings.append(label)
+    return findings
+
+
+def gitleaks_findings(path):
+    """Optional secondary scan. Returns (findings, failure detail).
+
+    A missing binary is not a failure: the built-in patterns still run. A binary
+    that exists but cannot complete is reported as a failure so the caller can
+    refuse rather than silently skip a configured gate.
+    """
+    binary = shutil.which("gitleaks")
+    if not binary:
+        for candidate in ("/usr/local/bin/gitleaks", "/opt/homebrew/bin/gitleaks"):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                binary = candidate
+                break
+    if not binary:
+        return [], ""
+    config = os.path.join(repo, ".gitleaks.toml")
+    try:
+        with tempfile.TemporaryDirectory() as sandbox:
+            shutil.copyfile(path, os.path.join(sandbox, "helper"))
+            args = [binary, "detect", "--no-git", "--source", sandbox, "--no-banner"]
+            if os.path.isfile(config):
+                args.extend(["--config", config])
+            proc = subprocess.run(
+                args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        return [], "the secret scanner could not run: %s" % error
+    output = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode == 0:
+        return [], ""
+    if "leak" in output.lower() or "secret" in output.lower():
+        return ["gitleaks reported a secret finding"], ""
+    return [], "the secret scanner failed (exit %d)" % proc.returncode
+
+
+def escape_cell(value):
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+
+def index_block(rows):
+    """Managed Markdown table for retained helpers, or the empty block."""
+    lines = [
+        INDEX_START,
+        "",
+        "| Helper | SHA-256 | Bytes | Session | Registered | Retained |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in sorted(rows, key=lambda item: (
+            item.get("retained_at") or "", item.get("retained_path") or "")):
+        name = os.path.basename(row.get("retained_path") or "")
+        cells = [
+            "`%s`" % name,
+            "`%s`" % (row.get("retained_sha256") or ""),
+            row.get("retained_size") or "",
+            "`%s`" % (row.get("retained_session") or row.get("session") or "")[:8],
+            (row.get("created") or "")[:10],
+            row.get("retained_at") or "",
+        ]
+        lines.append("| " + " | ".join(escape_cell(cell) for cell in cells) + " |")
+    lines.extend(["", INDEX_END])
+    return "\n".join(lines)
+
+
+def write_index(rows):
+    """Write or refresh only the managed index block, preserving every other byte.
+
+    Returns an error string on refusal, or None on success.
+    """
+    if os.path.islink(docs_root) or os.path.islink(helpers_root):
+        return "Helper retention refused: the Rig docs or helpers directory is a symlink."
+    if os.path.lexists(helper_index) and not os.path.isfile(helper_index):
+        return "Helper retention refused: the helper index path is not a regular file."
+    if os.path.islink(helper_index):
+        return "Helper retention refused: the helper index is a symlink."
+    try:
+        os.makedirs(helpers_root, exist_ok=True)
+    except OSError as error:
+        return "Helper retention refused: the helpers directory could not be created: %s" % error
+    block = index_block(rows)
+    if not os.path.lexists(helper_index):
+        text = ("# Retained helper scripts\n\n"
+                "Reusable session helpers retained after human inspection. The table "
+                "below is managed by `/rig-wrap`; keep other notes outside the marker "
+                "pair.\n\n" + block + "\n")
+    else:
+        try:
+            with open(helper_index, encoding="utf-8", errors="replace") as handle:
+                existing = handle.read()
+        except OSError as error:
+            return "Helper retention refused: the helper index could not be read: %s" % error
+        starts = existing.count(INDEX_START)
+        ends = existing.count(INDEX_END)
+        if starts == 0 and ends == 0:
+            text = existing.rstrip("\n") + (
+                "\n\n## Retained helper scripts\n\n" + block + "\n")
+        elif starts == 1 and ends == 1 \
+                and existing.index(INDEX_START) < existing.index(INDEX_END):
+            before = existing[:existing.index(INDEX_START)]
+            after = existing[existing.index(INDEX_END) + len(INDEX_END):]
+            text = before + block + after
+        else:
+            return ("Helper retention refused: the helper index marker pair is "
+                    "malformed; repair it by hand before retaining.")
+    temporary = helper_index + ".tmp-%d" % os.getpid()
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, helper_index)
+    except OSError as error:
+        return ("Helper retention refused: the helper index could not be written: %s "
+                "(temporary file left at %s)" % (error, temporary))
+    return None
+
+
+def helper_row(entries, path):
+    for entry_kind, row in entries:
+        if entry_kind != "row" or row.get("role") != "helper":
+            continue
+        other = row.get("path") or ""
+        if isinstance(other, str) and other and real(other) == real(path):
+            return row
+    return None
+
+
+def retain_validation(row, path, anchor):
+    """Return (destination, digest, size, refusal) for a helper retain request."""
+    if not row:
+        return None, None, None, "the path is not registered as a helper"
+    if row.get("session") != anchor:
+        return None, None, None, "stale session provenance"
+    if row.get("declined_at"):
+        return None, None, None, "the registration was declined"
+    if row.get("kind") != "scratch-file":
+        return None, None, None, "the registration is not a regular file"
+    bucket, detail, _extra = classify_scratch(row, path, anchor)
+    if bucket != "candidate":
+        return None, None, None, detail
+    resolved = real(path)
+    digest, size = file_fingerprint(resolved)
+    if size > MAX_HELPER_BYTES:
+        return None, None, None, (
+            "file is larger than %d bytes (data-dump guard)" % MAX_HELPER_BYTES)
+    name = os.path.basename(resolved)
+    refused = helper_name_refused(name)
+    if refused:
+        return None, None, None, refused
+    findings = secret_findings(resolved)
+    if findings:
+        return None, None, None, "secret scan found " + ", ".join(sorted(set(findings)))
+    findings, failure = gitleaks_findings(resolved)
+    if failure:
+        return None, None, None, failure
+    if findings:
+        return None, None, None, ", ".join(findings)
+    destination = os.path.join(helpers_root, name)
+    if not inside(destination, helpers_root):
+        return None, None, None, "the proposed destination escapes the helpers directory"
+    if os.path.islink(os.path.dirname(destination)) \
+            or os.path.islink(destination):
+        return None, None, None, "the proposed destination or its parent is a symlink"
+    if os.path.lexists(destination) and not os.path.isfile(destination):
+        return None, None, None, "the proposed destination is not a regular file"
+    return destination, digest, size, ""
+
+
+def print_retain_preview(row, path, destination, digest, size):
+    say("Helper retention preview (session %s):" % (row.get("session") or "")[:8])
+    say("- source: %s" % path)
+    say("- destination: %s" % destination)
+    say("- sha256: %s" % digest)
+    say("- bytes: %d" % size)
+    say("- review: open the source, inspect it, and redact anything sensitive. "
+        "If you redact it, re-register it first. Then rerun with "
+        "WRAP_ARTIFACT_RETAIN_DIGEST=%s (or /rig-wrap --retain-helper <source> "
+        "--digest %s)." % (digest, digest))
+    say("Nothing copied; registration alone is not consent to retain contents.")
 
 
 def dir_manifest(path):
@@ -638,7 +948,7 @@ def branch_merged(branch):
 def classify(row, anchor, current_toplevel):
     """Return (bucket, detail, extra) for one ledger row.
 
-    bucket: candidate | retained | already-moved
+    bucket: candidate | helper | retained | already-moved
     extra: dict with restore details or a suggested command
     """
     kind = row.get("kind") or ""
@@ -654,6 +964,13 @@ def classify(row, anchor, current_toplevel):
     if row.get("session") != anchor:
         other = str(row.get("session") or "unrecorded")[:8]
         return "retained", "stale session provenance (%s)" % other, {}
+
+    if row.get("role") == "helper":
+        if kind != "scratch-file":
+            return "retained", "helper registration is not a regular file", {}
+        if row.get("retained_at"):
+            return "helper", "retained helper at %s" % row.get("retained_path"), {}
+        return "helper", "registered helper awaiting review; nothing copied", {}
 
     if kind == "worktree":
         return classify_worktree(row, path, current_toplevel)
@@ -946,9 +1263,15 @@ def registration_overlap(entries, path):
 
 def register(anchor):
     entries, _bad = load_ledger()
+    if role_hint and role_hint != "helper":
+        say("Agent artifact registration refused: unknown role %r." % role_hint)
+        return 2
     kind = kind_hint or ("scratch-dir" if os.path.isdir(register_path) else "scratch-file")
     if kind not in ("scratch-file", "scratch-dir", "worktree", "branch"):
         say("Agent artifact registration refused: unknown kind %r." % kind)
+        return 2
+    if role_hint == "helper" and kind != "scratch-file":
+        say("Agent artifact registration refused: a helper must be a regular file.")
         return 2
     if kind == "branch":
         name = register_path.strip()
@@ -1018,7 +1341,14 @@ def register(anchor):
                 say("Agent artifact registration refused: directory contains a git worktree "
                     "or repository boundary (%s)." % nested)
                 return 2
+        if role_hint == "helper":
+            refused = helper_name_refused(os.path.basename(path))
+            if refused:
+                say("Agent artifact registration refused: %s." % refused)
+                return 2
         row = build_row(path, kind, anchor, task_hint)
+        if role_hint == "helper":
+            row["role"] = "helper"
         previous = None
         for entry_kind, other in entries:
             if entry_kind != "row":
@@ -1031,6 +1361,11 @@ def register(anchor):
         if previous and previous.get("declined_at"):
             row["declined_at"] = previous["declined_at"]
             row["declined_session"] = previous.get("declined_session", "")
+        if previous and previous.get("role") == "helper":
+            for key in ("retained_at", "retained_path", "retained_sha256",
+                        "retained_size", "retained_session"):
+                if key in previous:
+                    row[key] = previous[key]
 
     def same_target(value):
         if not isinstance(value, dict) or value.get("kind") != row["kind"]:
@@ -1045,6 +1380,9 @@ def register(anchor):
     entries.append(("row", row))
     write_ledger(entries)
     say("Registered %s %s for session %s." % (kind, row["path"], anchor[:8]))
+    if row.get("role") == "helper":
+        say("Registration is not consent to retain contents; preview, inspect, and confirm "
+            "the reviewed digest before any bytes are copied.")
     return 0
 
 
@@ -1072,13 +1410,104 @@ def decline(anchor, entries, rows, target, current_toplevel):
     return 0
 
 
+def retain_target():
+    if not retain_path:
+        return ""
+    if not os.path.isabs(retain_path):
+        return ""
+    return os.path.normpath(os.path.abspath(retain_path))
+
+
+def retain_preview(anchor):
+    path = retain_target()
+    if not path:
+        say("Helper retention refused: WRAP_ARTIFACT_RETAIN must be an absolute path.")
+        return 2
+    entries, _bad = load_ledger()
+    row = helper_row(entries, path)
+    destination, digest, size, refusal = retain_validation(row, path, anchor)
+    if refusal:
+        say("Helper retention refused: %s." % refusal)
+        return 2
+    print_retain_preview(row, path, destination, digest, size)
+    return 0
+
+
+def retain_copy(anchor):
+    path = retain_target()
+    if not path:
+        say("Helper retention refused: WRAP_ARTIFACT_RETAIN must be an absolute path.")
+        return 2
+    entries, _bad = load_ledger()
+    row = helper_row(entries, path)
+    destination, digest, size, refusal = retain_validation(row, path, anchor)
+    if refusal:
+        say("Helper retention refused: %s." % refusal)
+        return 2
+    if retain_digest != digest:
+        say("Helper retention refused: the file no longer matches the reviewed digest.")
+        say("- reviewed: %s" % retain_digest)
+        say("- current:  %s" % digest)
+        say("Inspect the current bytes, then rerun the preview and confirm its digest.")
+        return 2
+
+    copied = False
+    if os.path.lexists(destination):
+        existing, existing_size = file_fingerprint(destination)
+        if existing != digest or existing_size != size:
+            say("Helper retention refused: a different file already exists at %s; "
+                "it was not overwritten." % destination)
+            return 2
+    else:
+        try:
+            os.makedirs(helpers_root, exist_ok=True)
+            with open(real(path), "rb") as source_handle, \
+                    open(destination, "xb") as destination_handle:
+                shutil.copyfileobj(source_handle, destination_handle)
+            shutil.copymode(real(path), destination)
+            copied = True
+        except OSError as error:
+            say("Helper retention failed: could not copy the reviewed bytes: %s" % error)
+            return 3
+        if file_fingerprint(destination)[0] != digest:
+            say("Helper retention failed: the copied bytes did not match the reviewed digest.")
+            return 3
+
+    retained_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    row["retained_at"] = retained_at
+    row["retained_path"] = destination
+    row["retained_sha256"] = digest
+    row["retained_size"] = size
+    row["retained_session"] = anchor
+    write_ledger(entries)
+
+    retained_rows = [value for entry_kind, value in entries
+                     if entry_kind == "row" and value.get("role") == "helper"
+                     and value.get("retained_at")]
+    index_error = write_index(retained_rows)
+    if index_error:
+        say(index_error)
+        say("The reviewed bytes were copied, but the index was not updated. "
+            "Repair the index and rerun the same retain command.")
+        return 3
+    say("Retained helper %s -> %s (%s)" % (path, destination, digest[:12]))
+    say("Index updated: %s" % helper_index)
+    if not copied:
+        say("The destination already held these exact bytes; only the registration state "
+            "and index were refreshed.")
+    return 0
+
+
 def main():
-    if mode not in ("report", "clean"):
+    if mode not in ("report", "clean", "retain"):
         say("Agent artifact cleanup: unknown mode %r; refusing to act." % mode)
         return 2
     anchor, why = current_session()
     if register_path and decline_target:
         say("Agent artifact cleanup: register and decline are separate passes; run one at a time.")
+        return 2
+    if mode == "retain" and (register_path or decline_target):
+        say("Helper retention is a separate pass; do not combine it with registration or decline.")
         return 2
     if register_path and not anchor:
         say("Agent artifact registration skipped: %s." % why)
@@ -1086,8 +1515,15 @@ def main():
     if decline_target and not anchor:
         say("Agent artifact decline skipped: %s; nothing changed." % why)
         return 2
+    if mode == "retain" and not retain_path:
+        say("Helper retention refused: WRAP_ARTIFACT_RETAIN names no path.")
+        return 2
+    if mode == "retain" and not anchor:
+        say("Helper retention skipped: %s; nothing copied." % why)
+        return 2
 
-    needs_write = bool(register_path) or bool(decline_target) or mode == "clean"
+    needs_write = bool(register_path) or bool(decline_target) or mode == "clean" \
+        or (mode == "retain" and bool(retain_digest))
     if needs_write and not anchor:
         needs_write = False
     if needs_write:
@@ -1107,6 +1543,11 @@ def main():
     try:
         if register_path:
             return register(anchor)
+
+        if mode == "retain":
+            if retain_digest:
+                return retain_copy(anchor)
+            return retain_preview(anchor)
 
         entries, bad = load_ledger()
         rows = [value for kind, value in entries if kind == "row"]
@@ -1128,12 +1569,26 @@ def main():
         if decline_target:
             return decline(anchor, entries, rows, decline_target, current_toplevel)
 
-        counters = {"candidate": 0, "retained": 0, "moved": 0, "already-moved": 0}
+        counters = {"candidate": 0, "retained": 0, "moved": 0, "already-moved": 0,
+                    "helper": 0, "helper-pending": 0, "helper-retained": 0}
         run_stamp = stamp()
         say("Agent artifact cleanup (%s mode, session %s):" % (mode, anchor[:8]))
         for row in rows:
             bucket, detail, extra = classify(row, anchor, current_toplevel)
             path = row.get("path") or "?"
+            if bucket == "helper":
+                counters["helper"] += 1
+                if row.get("retained_at"):
+                    counters["helper-retained"] += 1
+                    say("- helper retained %s -- copied to %s (%s)"
+                        % (path, row.get("retained_path") or detail,
+                           "retained %s" % row["retained_at"]))
+                else:
+                    counters["helper-pending"] += 1
+                    say("- helper pending review %s -- %s (registered %s); run "
+                        "/rig-wrap --retain-helper \"%s\" and confirm the inspected digest"
+                        % (path, detail, row.get("created") or "unknown", path))
+                continue
             if bucket == "candidate" and mode == "clean" and row.get("kind") in ("scratch-file", "scratch-dir"):
                 try:
                     destination = quarantine(path, run_stamp)
@@ -1166,13 +1621,20 @@ def main():
                     % (row.get("kind"), path, detail, provenance))
 
         if mode == "report":
-            say("Summary: %d candidate, %d retained, %d already moved. Nothing moved; "
-                "confirm before any session-owned scratch artifact is quarantined in a later clean pass."
-                % (counters["candidate"], counters["retained"], counters["already-moved"]))
+            say("Summary: %d candidate, %d helper (%d pending review, %d retained), "
+                "%d retained, %d already moved. Nothing moved; confirm before any "
+                "session-owned scratch artifact is quarantined in a later clean pass."
+                % (counters["candidate"], counters["helper"], counters["helper-pending"],
+                   counters["helper-retained"], counters["retained"],
+                   counters["already-moved"]))
         else:
-            say("Summary: %d moved to %s, %d candidate retained for review, %d retained, "
-                "%d already moved." % (counters["moved"], trash_root, counters["candidate"],
-                                       counters["retained"], counters["already-moved"]))
+            say("Summary: %d moved to %s, %d candidate retained for review, %d helper "
+                "(%d pending review, %d retained; helpers are never quarantined), "
+                "%d retained, %d already moved."
+                % (counters["moved"], trash_root, counters["candidate"],
+                   counters["helper"], counters["helper-pending"],
+                   counters["helper-retained"], counters["retained"],
+                   counters["already-moved"]))
             say("Registered worktrees and branches are never removed by this step; review "
                 "each candidate and run its suggested command yourself.")
         return 0
@@ -1245,23 +1707,231 @@ degraded mode if exact recovery is unavailable.
 
 ---
 
-## Trim step — PROGRESS.md
+## Trim steps — PROGRESS.md and ERRORS.md
 
-After updating `$RIG_DIR/memory/PROGRESS.md`, count the number of `## ` entry headers in the file.
+Both entry limits are project settings read through `bin/rig-config`:
 
-**If the count is 20 or fewer:** nothing to do.
+- `progress-keep`: default 20. A positive integer or `off`.
+- `errors-keep`: default 30. A positive integer or `off`.
 
-**If the count exceeds 20:** note in the Wrap report, then execute automatically after the report is printed:
-1. Identify the oldest entries (bottom of the file, since entries are newest-first)
-2. Prepend them to `$RIG_DIR/memory/PROGRESS_archive.md` (create if absent)
-3. Remove them from `$RIG_DIR/memory/PROGRESS.md`, leaving the 20 most recent entries
-4. **Append a trim stub** at the bottom of the trimmed `PROGRESS.md`:
-   ```
-   <!-- archived YYYY-MM-DD: [N] entries moved to PROGRESS_archive.md. Topics: [3–6 word comma-separated summary of what was archived, e.g. "CI setup, manifest tracking, stealth mode, command rename"] -->
-   ```
-   This lets future sessions know what history exists in the archive without loading it.
+`off` disables moving entries for that file; the archive is preserved and its path
+is reported. A missing key keeps the default, so existing installations keep the
+old limits until an owner opts in. `0` is invalid because it cannot distinguish
+"keep nothing" from "keep everything". Any other non-positive or non-integer value
+is refused rather than guessed.
 
-Never delete entries — only move them.
+After updating `$RIG_DIR/memory/PROGRESS.md`, run the block below with
+`MEMORY_TRIM_TARGET=progress`. It counts `## ` entry headers, keeps the newest N,
+prepends the older entries to `PROGRESS_archive.md`, appends the trim stub, and
+prints the complete archive path and entry count; note in the Wrap report whether
+anything moved. The ERRORS trim step later runs
+the same block with `MEMORY_TRIM_TARGET=errors`; `MEMORY_TRIM_TARGET=all` processes
+both files in one pass.
+
+Never delete entries — only move them. A disabled or no-trim result never writes
+the memory file or the archive.
+
+```bash
+# memory-trim:start
+if [ -z "${REPO:-}" ] || [ -z "${RIG_DIR:-}" ]; then
+  echo "Memory trim skipped: REPO and RIG_DIR must be resolved first."
+  exit 0
+fi
+python3 - "$REPO" "$RIG_DIR" <<'PY'
+"""Apply the configured PROGRESS.md and ERRORS.md retention limits.
+
+The limit is read through the shipped bin/rig-config helper, never re-parsed
+here. Entries are newest-first, so the oldest entries at the bottom move to the
+archive. Archives are prepend-only, complete, and never pruned. Disabled mode
+touches neither the memory file nor its archive.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+repo = os.path.normpath(sys.argv[1])
+rig_dir = os.path.normpath(sys.argv[2])
+memory_dir = os.path.join(rig_dir, "memory")
+target = (os.environ.get("MEMORY_TRIM_TARGET") or "all").strip().lower()
+timeout = 60
+ENTRY = re.compile(r"^## ")
+STUB = "<!-- archived "
+
+
+def say(line=""):
+    print(line, flush=True)
+
+
+def setting(key, default):
+    """Return (limit, display, error). limit None means disabled."""
+    helper = os.path.join(repo, "bin", "rig-config")
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return None, "unavailable", "bin/rig-config is unavailable"
+    command = [sys.executable or "python3", helper, "get",
+               os.path.join(repo, "CLAUDE.md"), key, "--default", default]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, "unavailable", "the setting reader could not run: %s" % error
+    if proc.returncode != 0:
+        detail = [line for line in (proc.stderr or "").strip().splitlines() if line]
+        return None, "unavailable", detail[0] if detail else "invalid %s" % key
+    value = (proc.stdout or "").strip().lower()
+    if value == "off":
+        return None, "off", ""
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        return None, value or "empty", (
+            "%s must be a positive integer or off, not %r" % (key, value))
+    return int(value), str(int(value)), ""
+
+
+def archive_for(path):
+    return os.path.splitext(path)[0] + "_archive.md"
+
+
+def entry_count(text):
+    return sum(1 for line in text.splitlines() if line.startswith("## "))
+
+
+def archive_state(path):
+    if os.path.islink(path):
+        return "symlink (not touched)"
+    if os.path.lexists(path) and not os.path.isfile(path):
+        return "not a regular file (not touched)"
+    if not os.path.lexists(path):
+        return "absent"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return "%d entries" % entry_count(handle.read())
+    except OSError:
+        return "unreadable (not touched)"
+
+
+def strip_stub(lines):
+    """Remove a trailing archived stub from the lines that will move."""
+    end = len(lines)
+    while end > 0 and not lines[end - 1].strip():
+        end -= 1
+    if end == 0 or not lines[end - 1].rstrip().endswith("-->"):
+        return lines
+    for index in range(end - 1, -1, -1):
+        if lines[index].lstrip().startswith(STUB):
+            return lines[:index] + lines[end:]
+    return lines
+
+
+def atomic_write(path, text):
+    temporary = path + ".tmp-%d" % os.getpid()
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(temporary, path)
+
+
+def trim_one(label, filename, key, default, limit_display):
+    path = os.path.join(memory_dir, filename)
+    archive = archive_for(path)
+    limit, display, error = setting(key, default)
+    limit_display[key] = display
+    if error:
+        say("- %s: trim skipped: %s; nothing moved." % (label, error))
+        return 2
+    if not os.path.lexists(path):
+        say("- %s: absent; nothing to trim; archive: %s (%s)"
+            % (label, archive, archive_state(archive)))
+        return 0
+    if os.path.islink(path) or not os.path.isfile(path):
+        say("- %s: trim refused: memory file is not a regular file; nothing moved."
+            % label)
+        return 2
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError as exception:
+        say("- %s: trim refused: %s; nothing moved." % (label, exception))
+        return 2
+    lines = text.splitlines(keepends=True)
+    indexes = [index for index, line in enumerate(lines) if line.startswith("## ")]
+    count = len(indexes)
+    if limit is None:
+        say("- %s: %d entries; disabled by %s: off; nothing moved; archive "
+            "preserved at %s (%s)"
+            % (label, count, key, archive, archive_state(archive)))
+        return 0
+    if count <= limit:
+        say("- %s: %d entries; no trim (limit %d); archive: %s (%s)"
+            % (label, count, limit, archive, archive_state(archive)))
+        return 0
+    if os.path.islink(archive) or (
+            os.path.lexists(archive) and not os.path.isfile(archive)):
+        say("- %s: trim refused: archive is not a regular file; nothing moved."
+            % label)
+        return 2
+
+    moved_lines = strip_stub(lines[indexes[limit]:])
+    kept_lines = lines[:indexes[limit]]
+    moved_count = sum(1 for line in moved_lines if line.startswith("## "))
+    moved_text = "".join(moved_lines).rstrip("\n")
+    summary_key = "MEMORY_TRIM_TOPICS" if filename == "PROGRESS.md" \
+        else "MEMORY_TRIM_CATEGORIES"
+    summary = (os.environ.get(summary_key) or "see archive").strip()
+    summary_label = "Topics" if filename == "PROGRESS.md" else "Categories"
+    stub = "%s%s: %d entries moved to %s. %s: %s -->" % (
+        STUB, time.strftime("%Y-%m-%d", time.gmtime()), moved_count,
+        os.path.basename(archive), summary_label, summary)
+    if filename == "ERRORS.md":
+        stub = stub[:-4] + " — NEW ENTRIES GO ABOVE THIS LINE -->"
+
+    if os.path.lexists(archive):
+        with open(archive, encoding="utf-8", errors="replace") as handle:
+            existing = handle.read()
+        archive_text = moved_text + "\n\n" + existing
+    else:
+        archive_text = moved_text + "\n"
+    kept_text = "".join(kept_lines).rstrip("\n") + "\n\n" + stub + "\n"
+
+    try:
+        atomic_write(archive, archive_text)
+        atomic_write(path, kept_text)
+    except OSError as exception:
+        say("- %s: trim failed while writing: %s" % (label, exception))
+        return 2
+    say("- %s: %d entries; kept %d, moved %d -> %s (archive now %s)"
+        % (label, count, limit, moved_count, archive, archive_state(archive)))
+    return 0
+
+
+if target not in ("all", "progress", "errors"):
+    say("Memory trim refused: MEMORY_TRIM_TARGET must be all, progress, or errors.")
+    sys.exit(2)
+
+limits = {}
+say("Memory trim:")
+status = 0
+if target in ("all", "progress"):
+    status |= trim_one("PROGRESS.md", "PROGRESS.md", "progress-keep", "20", limits)
+if target in ("all", "errors"):
+    status |= trim_one("ERRORS.md", "ERRORS.md", "errors-keep", "30", limits)
+say("Limits: progress-keep=%s, errors-keep=%s. Archives are complete and prepend-only; "
+    "nothing was deleted." % (limits.get("progress-keep", "not read"),
+                              limits.get("errors-keep", "not read")))
+sys.exit(status)
+PY
+# memory-trim:end
+```
+
+---
+
+## Trim step — ERRORS.md
+
+After checking `$RIG_DIR/memory/ERRORS.md`, run the same memory-trim block with
+`MEMORY_TRIM_TARGET=errors`. It applies `errors-keep` (default 30) and the same
+no-delete, archive-preserving rules, and appends the ERRORS stub with the
+`NEW ENTRIES GO ABOVE THIS LINE` marker. Never delete entries — only move them.
+ERRORS.md is always newest-first: add new `## ` entries at the **top**, never
+below the archived stub.
 
 ---
 
@@ -1401,31 +2071,6 @@ For each significant adopted decision:
 If no significant adopted decision occurred, report `no new entries` and make no change.
 Do not ask for confirmation and do not turn decision logging into a required gate; it is
 part of the automatic actions that follow the existing Wrap report.
-
----
-
-## Trim step — ERRORS.md
-
-After checking `$RIG_DIR/memory/ERRORS.md`, count the number of `## ` entry headers in the file.
-
-**If the count is 30 or fewer:** nothing to do.
-
-**If the count exceeds 30:** note in the Wrap report, then execute automatically after the report is printed:
-1. Identify the oldest entries (bottom of the file, since entries are newest-first)
-2. Prepend them to `$RIG_DIR/memory/ERRORS_archive.md` (create if absent)
-3. Remove them from `$RIG_DIR/memory/ERRORS.md`, leaving the 30 most recent entries
-4. **Append a trim stub** at the bottom of the trimmed `ERRORS.md`:
-   ```
-   <!-- archived YYYY-MM-DD: [N] entries moved to ERRORS_archive.md. Categories: [3–6 word comma-separated summary, e.g. "bats non-interactive, gitleaks path, Husky sh-e, worktree writes"] — NEW ENTRIES GO ABOVE THIS LINE -->
-   ```
-   This lets the agent grep for a category keyword without loading the archive, and
-   signals to the ERRORS.md logging step that the archive should be checked.
-   The `NEW ENTRIES GO ABOVE THIS LINE` marker is load-bearing: it prevents future
-   sessions from appending entries below the stub (which inverts newest-first order
-   and breaks the next trim's direction detection).
-
-Never delete entries — only move them. ERRORS.md is always newest-first: add new
-`## ` entries at the **top**, never below the archived stub.
 
 ---
 
