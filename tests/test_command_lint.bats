@@ -1016,7 +1016,7 @@ PY
 
 @test "rig-help advertises dependency impact review gates" {
   grep -Fq "dependency impact" "$COMMAND_DIR/rig-help.md"
-  grep -Fq "coverage, dependency impact, style" "$COMMAND_DIR/rig-help.md"
+  grep -Fq "coverage, dependency impact, documentation currency, style" "$COMMAND_DIR/rig-help.md"
 }
 
 @test "wrap.md: transcript pruning skips ambiguous provider paths" {
