@@ -4665,6 +4665,147 @@ else:
           "installed global layers match the recorded selection: "
           + (", ".join(sorted(global_selected)) or "none"))
 
+# ── Codex global brain and pointer block (#828 slice 2) ──────────────────────
+# The brain lives under the Codex global manifest root. The pointer block lives
+# in the provider's instruction root, which is a different directory when
+# CODEX_HOME is unset (`~/.agents` vs `~/.codex`). Never reuse one variable for
+# both. Doctor proves file existence, block integrity, path resolution, and
+# hash tracking only; it does not claim Codex loaded the brain.
+RIG_BLOCK_START = "<!-- rig:global-brain:start -->"
+RIG_BLOCK_END = "<!-- rig:global-brain:end -->"
+codex_instruction_home = _provider_root("CODEX_HOME", ".codex")
+codex_brain = codex_global_home / "rig" / "global.md"
+codex_pointer = codex_instruction_home / CODEX_AGENTS_NAME
+codex_override = codex_instruction_home / CODEX_OVERRIDE_NAME
+codex_global_manifest_file = codex_global_home / ".rig-global-manifest"
+codex_manifest_hashes = global_manifest_hashes(codex_global_manifest_file)
+codex_selected = bool(global_selected and "codex" in global_selected)
+
+
+def codex_recorded_hash(rel):
+    """Recorded hash for a Codex-global rel in either active layout.
+
+    The manifest records `rig/...` when CODEX_HOME is set and
+    `.agents/rig/...` otherwise. Doctor may run in a different shell than the
+    installer, so accept both rather than trusting the current environment.
+    """
+    return codex_manifest_hashes.get(rel, "") or codex_manifest_hashes.get(".agents/" + rel, "")
+
+codex_block_text = None
+codex_block_problem = None
+if codex_pointer.exists() or codex_pointer.is_symlink():
+    try:
+        if not stat.S_ISREG(codex_pointer.lstat().st_mode):
+            codex_block_problem = f"{codex_pointer} is not a regular file"
+        else:
+            codex_block_text = read_global(codex_pointer)
+    except OSError as exc:
+        codex_block_problem = f"could not read {codex_pointer}: {exc}"
+else:
+    codex_block_text = ""
+
+codex_block_present = bool(codex_block_text) and RIG_BLOCK_START in codex_block_text
+if not codex_selected and not codex_brain.is_file() and not codex_block_present:
+    check("codex_global_brain", True,
+          "skipped: Codex is not selected and no Codex global brain is installed",
+          state=SKIPPED)
+else:
+    codex_problems, codex_notes, codex_success = [], [], []
+    if codex_block_problem:
+        codex_problems.append(codex_block_problem)
+    else:
+        starts = codex_block_text.count(RIG_BLOCK_START)
+        ends = codex_block_text.count(RIG_BLOCK_END)
+        if starts != ends or starts > 1:
+            codex_problems.append(
+                f"{codex_pointer}: expected exactly one balanced {RIG_BLOCK_START} ... "
+                f"{RIG_BLOCK_END} pair, found {starts} start and {ends} end marker(s)")
+        elif starts == 0:
+            if codex_brain.is_file():
+                codex_problems.append(f"{codex_pointer}: no {RIG_BLOCK_START} block, so Codex never sees the Rig brain")
+            else:
+                codex_problems.append(f"no Rig global brain at {codex_brain} and no pointer block in {codex_pointer}")
+        elif codex_block_text.index(RIG_BLOCK_START) > codex_block_text.index(RIG_BLOCK_END):
+            codex_problems.append(f"{codex_pointer}: {RIG_BLOCK_END} appears before {RIG_BLOCK_START}")
+        else:
+            block_body = codex_block_text[codex_block_text.index(RIG_BLOCK_START):
+                                          codex_block_text.index(RIG_BLOCK_END) + len(RIG_BLOCK_END)]
+            named = re.findall(r"`([^`]*rig/global\.md)`", block_body)
+            if len(named) != 1:
+                codex_problems.append(
+                    f"{codex_pointer}: block must name exactly one absolute rig/global.md path (found {len(named)})")
+            else:
+                pointer_path = pathlib.Path(os.path.expanduser(named[0]))
+                if not pointer_path.is_absolute():
+                    codex_problems.append(f"{codex_pointer}: block names a relative brain path: {named[0]}")
+                elif not pointer_path.is_file():
+                    codex_problems.append(f"{codex_pointer}: block names {named[0]}, which does not resolve to a file")
+                elif pointer_path.resolve() != codex_brain.resolve():
+                    codex_problems.append(
+                        f"{codex_pointer}: block names {named[0]} but the installed brain is {codex_brain}")
+                else:
+                    codex_success.append(f"pointer resolves to {codex_brain}")
+            if not codex_brain.is_file():
+                codex_problems.append(f"missing Rig global brain: {codex_brain}")
+
+    if not codex_problems and codex_brain.is_file():
+        recorded_brain = codex_recorded_hash("rig/global.md")
+        if not recorded_brain:
+            codex_notes.append("brain present but not manifest-tracked")
+        else:
+            try:
+                actual_brain = hashlib.sha256(codex_brain.read_bytes()).hexdigest()
+            except OSError:
+                codex_problems.append(f"could not read {codex_brain}")
+            else:
+                if actual_brain != recorded_brain:
+                    codex_notes.append("brain customized since install (upgrade preserves your version)")
+
+        brain_text = read_global(codex_brain)
+        referenced_codex_rules = sorted(set(re.findall(r"rig-rules/([A-Za-z0-9_.-]+\.md)", brain_text)))
+        missing_codex_rules, drifted_codex_rules, untracked_codex_rules = [], [], []
+        for name in referenced_codex_rules:
+            rule_path = codex_global_home / "rig-rules" / name
+            if not rule_path.is_file():
+                missing_codex_rules.append(name)
+                continue
+            recorded_rule = codex_recorded_hash("rig-rules/" + name)
+            if not recorded_rule:
+                untracked_codex_rules.append(name)
+            elif hashlib.sha256(rule_path.read_bytes()).hexdigest() != recorded_rule:
+                drifted_codex_rules.append(name)
+        if missing_codex_rules:
+            codex_problems.append("missing Codex on-demand rule files: " + ", ".join(missing_codex_rules))
+        if drifted_codex_rules:
+            codex_notes.append("rules customized since install: " + ", ".join(drifted_codex_rules))
+        if untracked_codex_rules:
+            codex_notes.append("rules present but not manifest-tracked: " + ", ".join(untracked_codex_rules))
+
+    if codex_problems:
+        check("codex_global_brain", False, "; ".join(codex_problems),
+              fix="re-run the global layer with --global-agent codex --strategy upgrade; "
+                  "if the marker layout is duplicated, unbalanced, or out of order, repair it by hand first",
+              state=None if codex_selected else ADVISORY)
+    elif codex_notes:
+        check("codex_global_brain", True, "; ".join(codex_notes + codex_problems), state=ADVISORY,
+              fix="review the customization or re-run the global layer to restore the Rig template")
+    else:
+        detail = "; ".join(codex_success) or "balanced pointer block in " + str(codex_pointer)
+        detail += ", brain and rules tracked"
+        if not codex_selected:
+            detail += "; Codex is not in the recorded global selection (preserved layer)"
+        check("codex_global_brain", True, detail)
+
+if codex_block_present and codex_override.exists():
+    check("codex_global_brain_shadowed", True,
+          f"{codex_override} exists and takes precedence over {codex_pointer}; "
+          "Codex will not see the Rig pointer block while the override is present",
+          fix="remove AGENTS.override.md, or merge the Rig block into it and stop managing the pointer",
+          state=ADVISORY)
+else:
+    check("codex_global_brain_shadowed", True,
+          "no AGENTS.override.md shadows the Rig pointer block", state=SKIPPED)
+
 # Idempotence gate: doctor is a read-only diagnostic and deliberately never
 # re-invokes the installer against a live project tree (there is no safe way
 # to snapshot/roll back a real target from inside a read-only command).
