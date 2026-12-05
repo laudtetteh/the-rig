@@ -1,0 +1,211 @@
+{
+  "schema": "https://the-rig.dev/schemas/opencode-capabilities/v1",
+  "schema_version": 1,
+  "provider": "opencode",
+  "runtime": "2.4.2",
+  "layer": "project",
+  "notes": [
+    "One row per capability. Facts that used to share a sentence are separate rows: binding vs resolution, observation vs injection, end observed vs end consumed, and wrap command vs wrap obligation (#933).",
+    "evidence is the repo-relative artifact that would make the claim true. A delivered row must point at a file that exists; a gated row points at the missing artifact. installer/opencode_workflow_contract.py composes OPEN_CODE_BOUNDARY from these rows and only emits a denial for a gated row.",
+    "boundary_delivery and boundary_denial are the exact fragments the generated boundary uses for the row. boundary_denial is emitted only while the evidence file is absent.",
+    "consumer names the Rig surface that reports or consumes the capability, where one exists. Slice 2 (#933) projects these rows into bin/rig doctor and $RIG_DIR/memory/."
+  ],
+  "capabilities": [
+    {
+      "id": "binding",
+      "status": "delivered",
+      "evidence": "templates/project/.opencode/plugins/rig-session.ts:1",
+      "consumer": "bin/rig session bind; doctor opencode_session_binding",
+      "reason": "The project-scoped rig-session adapter binds the runtime-reported native ses_ identity at the prompt hook, including fork/child parentage when the runtime reports it; a plain resume binds as a root.",
+      "claim_terms": [
+        "session binding",
+        "session-binding adapter"
+      ],
+      "boundary_delivery": "session-binding adapter",
+      "boundary_denial": "no session-binding adapter",
+      "denial_phrases": [
+        "no session-binding",
+        "no session binding",
+        "session binding is unavailable",
+        "does not install an OpenCode lifecycle, session"
+      ]
+    },
+    {
+      "id": "resolution",
+      "status": "delivered",
+      "evidence": "templates/project/bin/rig-session-resolve.py:1",
+      "consumer": "bin/rig session resolve|current; /rig-wrap, /rig-handoff, /rig-session-name",
+      "reason": "The resolver maps OPENCODE_SESSION_ID to the bound native ID and returns an exact active record; /rig-wrap, /rig-handoff, and /rig-session-name run when session current --json returns that record. No identity is inferred from a PID, title, branch, or transcript.",
+      "claim_terms": [
+        "session resolution",
+        "exact resolution",
+        "resolves an exact session"
+      ],
+      "boundary_delivery": "resolves an exact session",
+      "boundary_denial": "OpenCode session resolution is unavailable",
+      "denial_phrases": [
+        "no session resolution",
+        "session resolution is unavailable",
+        "cannot resolve an OpenCode session"
+      ]
+    },
+    {
+      "id": "prompt_context_observation",
+      "status": "delivered",
+      "evidence": "templates/project/.opencode/plugins/rig-lifecycle.ts:1",
+      "consumer": "doctor opencode_lifecycle_consumer",
+      "reason": "The rig-lifecycle adapter registers the prompt and context hooks and writes normalized prompt-admission and context-snapshot records to RIG_OPENCODE_LIFECYCLE_LOG when it is set. Observation only; nothing is injected into the model context (see compaction_injection).",
+      "claim_terms": [
+        "prompt/context observation",
+        "context snapshots",
+        "prompt admission"
+      ],
+      "boundary_delivery": "prompt admission and context snapshots",
+      "boundary_denial": "no prompt/context observation adapter",
+      "denial_phrases": [
+        "observes the prompt only",
+        "prompt/context observation is unavailable",
+        "no prompt/context observation"
+      ]
+    },
+    {
+      "id": "compaction_observation",
+      "status": "delivered",
+      "evidence": "templates/project/.opencode/plugins/rig-lifecycle.ts:76",
+      "consumer": "doctor opencode_lifecycle_consumer",
+      "reason": "The same adapter registers the compaction hook and normalizes compaction.started/compaction.failed events into observational records. Injection of those records is a separate, gated capability.",
+      "claim_terms": [
+        "compaction observation",
+        "compaction events"
+      ],
+      "boundary_delivery": "compaction events",
+      "boundary_denial": "no compaction observation adapter",
+      "denial_phrases": [
+        "compaction observation is unavailable",
+        "compaction remains gated",
+        "no compaction observation"
+      ]
+    },
+    {
+      "id": "compaction_injection",
+      "status": "gated",
+      "evidence": "templates/project/.opencode/rig-lifecycle/inject.mjs:1",
+      "consumer": "none",
+      "reason": "No adapter injects compaction records into the model context or a Rig snapshot; observation records are written only to the optional lifecycle log.",
+      "claim_terms": [
+        "compaction injection",
+        "injected into the model context"
+      ],
+      "boundary_delivery": "",
+      "boundary_denial": "no compaction record is injected into the model context",
+      "denial_phrases": []
+    },
+    {
+      "id": "end_observed",
+      "status": "delivered",
+      "evidence": "templates/project/.opencode/plugins/rig-observer.ts:1",
+      "consumer": "doctor opencode_event_observer",
+      "reason": "The rig-observer adapter records the only durable end signal (session.deleted) and subagent lineage to $RIG_DIR/memory/opencode-observations.jsonl.",
+      "claim_terms": [
+        "durable end",
+        "durable session end",
+        "end observation"
+      ],
+      "boundary_delivery": "durable session end and subagent lineage",
+      "boundary_denial": "no durable end observer",
+      "denial_phrases": [
+        "durable end is unavailable",
+        "end observation is unavailable",
+        "no durable end observer"
+      ]
+    },
+    {
+      "id": "end_consumed",
+      "status": "gated",
+      "evidence": "templates/project/.opencode/rig-observer/end-consumer.mjs:1",
+      "consumer": "none",
+      "reason": "The end payload cannot distinguish a root end from a cascaded child end and carries only the session ID, so a recorded end never triggers a Rig workflow. docs/opencode-parity-acceptance-matrix.md records the observed payload limit.",
+      "claim_terms": [
+        "end consumed",
+        "wrap trigger"
+      ],
+      "boundary_delivery": "",
+      "boundary_denial": "a recorded durable end never triggers a wrap",
+      "denial_phrases": []
+    },
+    {
+      "id": "wrap_command",
+      "status": "delivered",
+      "evidence": "templates/project/.claude/commands/rig-wrap.md:1",
+      "consumer": "generated .opencode/commands/rig-wrap.md and .opencode/skills/rig-wrap/SKILL.md",
+      "reason": "The canonical /rig-wrap command renders into the OpenCode command and skill with no entry gate. It runs when session current --json returns an exact active record.",
+      "claim_terms": [
+        "/rig-wrap",
+        "wrap command"
+      ],
+      "boundary_delivery": "/rig-wrap",
+      "boundary_denial": "the /rig-wrap command is unavailable",
+      "denial_phrases": [
+        "wrap is unavailable",
+        "wrap command is unavailable",
+        "/rig-wrap` is unavailable"
+      ]
+    },
+    {
+      "id": "wrap_obligation",
+      "status": "gated",
+      "evidence": "templates/project/.opencode/rig-observer/wrap-obligation.mjs:1",
+      "consumer": "none",
+      "reason": "No automatic checkpoint or wrap obligation is defined for OpenCode. Claude Code and Codex maintain it through their stop hooks; OpenCode's end signal is observed but never consumed.",
+      "claim_terms": [
+        "wrap obligation",
+        "automatic wrap"
+      ],
+      "boundary_delivery": "",
+      "boundary_denial": "automatic wrap obligations are not defined",
+      "denial_phrases": []
+    },
+    {
+      "id": "subagent_control",
+      "status": "gated",
+      "evidence": "templates/project/.opencode/rig-observer/subagent-control.mjs:1",
+      "consumer": "none",
+      "reason": "The runtime control surface (wait, steer, interrupt) is proven, but the shipped observer applies no control policy and no Rig workflow consumes the lineage record.",
+      "claim_terms": [
+        "subagent control",
+        "control policy"
+      ],
+      "boundary_delivery": "",
+      "boundary_denial": "no subagent control policy is installed",
+      "denial_phrases": []
+    },
+    {
+      "id": "global_delivery",
+      "status": "gated",
+      "evidence": "installer/opencode-global-layer.py:1",
+      "consumer": "none",
+      "reason": "The Rig owns no ~/.config/opencode destination; installer and preflight reject OpenCode global selection. The incidental ~/.claude/skills discovery is not global delivery.",
+      "claim_terms": [
+        "global delivery",
+        "global OpenCode tier"
+      ],
+      "boundary_delivery": "",
+      "boundary_denial": "nothing is delivered to the global OpenCode tier",
+      "denial_phrases": []
+    },
+    {
+      "id": "commit_policy",
+      "status": "gated",
+      "evidence": "templates/project/.opencode/rig-guard/commit-policy.mjs:1",
+      "consumer": "none",
+      "reason": "The guard enforces protected paths on direct pre-write routes only; no OpenCode adapter enforces commit-message or commit-content policy. Git hooks still run when Git invokes them.",
+      "claim_terms": [
+        "commit policy",
+        "commit-policy parity"
+      ],
+      "boundary_delivery": "",
+      "boundary_denial": "no commit-policy adapter is installed",
+      "denial_phrases": []
+    }
+  ]
+}

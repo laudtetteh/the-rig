@@ -1,31 +1,188 @@
-"""Capability boundary shared by generated OpenCode commands and skills."""
+"""Capability boundary shared by generated OpenCode commands and skills.
 
+Every delivery and denial claim in ``OPEN_CODE_BOUNDARY`` is composed from
+``opencode-capabilities.json`` next to this module instead of being written by
+hand. A capability is claimed as delivered only while its evidence artifact
+exists, so removing an adapter turns its sentence into a denial without a second
+edit. ``tests/test_opencode_claim_consistency.bats`` fails when the manifest and
+the adapters (or the parity matrix) disagree (#933).
+"""
+
+from __future__ import annotations
+
+import json
 import re
+from pathlib import Path
 
 from marker_blocks import marker_block_lines
 
-OPEN_CODE_BOUNDARY = """**OpenCode project delivery boundary (V2.4.2).** The Rig installs a
-project-scoped pre-write guard that denies protected-path mutations for `write`
-and `edit` calls and denies `shell` calls whose raw command text references a
-protected path in the pinned V2.4.2 runtime. Shell detection is conservative
-text matching, not a parsed target list, so a shell command that merely reads a
-protected path is also refused; use the `read` tool instead. It installs a
-project-scoped session-binding adapter (native `ses_` identity, plus fork/child
-parentage when the runtime reports it), and resolves an exact session from that
-bound native ID through `OPENCODE_SESSION_ID`, so `/rig-wrap`, `/rig-handoff`,
-and `/rig-session-name` run when `bin/rig session current --json` returns an
-exact active record. It ships observation adapters for prompt/context,
-compaction, and the durable end, but installs no lifecycle or compaction
-injection/enforcement adapter and no commit-policy adapter; automatic wrap
-obligations, subagent control, and global delivery remain gated, and it makes
-no global-delivery claim. Claude Code and Codex hook,
-settings, and native-session instructions below apply only when those providers
-are selected and their adapters are active. Before a step that depends on a
-provider lifecycle end, compaction, commit policy, or enforcement outside the
-guarded pre-write routes, stop that step and report the unavailable capability;
-never infer identity or enforcement. Git hooks still run when Git invokes them.
-Use `bin/rig doctor --json` to inspect OpenCode project delivery.
-"""
+MANIFEST_PATH = Path(__file__).resolve().parent / "opencode-capabilities.json"
+SOURCE_ROOT = MANIFEST_PATH.parent.parent
+DELIVERED = "delivered"
+GATED = "gated"
+PARTIAL = "partial"
+KNOWN_STATUSES = {DELIVERED, GATED, PARTIAL}
+
+
+def _evidence_path(evidence: str) -> Path:
+    """Return the repo-relative evidence file named by ``path:line``."""
+    path, separator, line = evidence.rpartition(":")
+    if not separator or not path or not re.fullmatch(r"[0-9]+", line):
+        raise ValueError(f"evidence must be path:line, got {evidence!r}")
+    candidate = (SOURCE_ROOT / path).resolve()
+    try:
+        candidate.relative_to(SOURCE_ROOT.resolve())
+    except ValueError as exc:
+        raise ValueError(f"evidence escapes the Rig source tree: {evidence!r}") from exc
+    return candidate
+
+
+def evidence_exists(evidence: str) -> bool:
+    """Whether the artifact that supports a claim is present in this checkout."""
+    return _evidence_path(evidence).is_file()
+
+
+def load_capabilities(path: Path = MANIFEST_PATH) -> dict[str, dict]:
+    """Load and validate the capability rows, keyed by id."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows = data.get("capabilities")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"{path}: capabilities must be a nonempty list")
+    loaded: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError(f"{path}: every capability must be an object")
+        capability = row.get("id")
+        if not isinstance(capability, str) or not capability:
+            raise ValueError(f"{path}: every capability needs an id")
+        if capability in loaded:
+            raise ValueError(f"{path}: duplicate capability {capability}")
+        if row.get("status") not in KNOWN_STATUSES:
+            raise ValueError(f"{path}: {capability} has unknown status {row.get('status')!r}")
+        if not isinstance(row.get("evidence"), str):
+            raise ValueError(f"{path}: {capability} needs path:line evidence")
+        if not isinstance(row.get("reason"), str) or not row["reason"]:
+            raise ValueError(f"{path}: {capability} needs a reason")
+        _evidence_path(row["evidence"])
+        loaded[capability] = row
+    return loaded
+
+
+CAPABILITIES = load_capabilities()
+
+
+def effective_capabilities() -> dict[str, dict]:
+    """Capability rows with delivery downgraded when the evidence is absent.
+
+    A manifest row that says ``delivered`` while its adapter is missing is a
+    disagreement the consistency test must report, not a claim the boundary may
+    repeat. The boundary fails closed: it denies until the artifact is back.
+    """
+    effective: dict[str, dict] = {}
+    for capability, row in CAPABILITIES.items():
+        status = row["status"]
+        if status == DELIVERED and not evidence_exists(row["evidence"]):
+            status = GATED
+        effective[capability] = {**row, "effective_status": status}
+    return effective
+
+
+def _requires(capabilities: dict[str, dict], capability: str) -> bool:
+    try:
+        return capabilities[capability]["effective_status"] == DELIVERED
+    except KeyError as exc:
+        raise ValueError(f"manifest is missing the {capability} capability") from exc
+
+
+def _denies(capabilities: dict[str, dict], capability: str) -> bool:
+    try:
+        return capabilities[capability]["effective_status"] != DELIVERED
+    except KeyError as exc:
+        raise ValueError(f"manifest is missing the {capability} capability") from exc
+
+
+def _join(items: list[str]) -> str:
+    """Join clauses with semicolons so each denied claim stays distinct."""
+    if len(items) == 1:
+        return items[0]
+    return "; ".join(items[:-1]) + "; and " + items[-1]
+
+
+def compose_boundary(capabilities: dict[str, dict] | None = None) -> str:
+    """Build the OpenCode boundary from capability statuses."""
+    capabilities = capabilities or effective_capabilities()
+    paragraphs: list[str] = [
+        "**OpenCode project delivery boundary (V2.4.2).** The Rig installs a "
+        "project-scoped pre-write guard that denies protected-path mutations for "
+        "`write` and `edit` calls and denies `shell` calls whose raw command text "
+        "references a protected path in the pinned V2.4.2 runtime. Shell detection "
+        "is conservative text matching, not a parsed target list, so a shell "
+        "command that merely reads a protected path is also refused; use the "
+        "`read` tool instead."
+    ]
+
+    session: list[str] = []
+    session_denials: list[str] = []
+    if _requires(capabilities, "binding"):
+        session.append(
+            "It installs a project-scoped session-binding adapter (native `ses_` "
+            "identity, plus fork/child parentage when the runtime reports it)"
+        )
+        if _requires(capabilities, "resolution"):
+            session.append(
+                ", and resolves an exact session from that bound native ID "
+                "through `OPENCODE_SESSION_ID`, so `/rig-wrap`, `/rig-handoff`, "
+                "and `/rig-session-name` run when `bin/rig session current "
+                "--json` returns an exact active record"
+            )
+        else:
+            session_denials.append(capabilities["resolution"]["boundary_denial"])
+    else:
+        session_denials.append(capabilities["binding"]["boundary_denial"])
+    if session:
+        paragraphs.append("".join(session) + ".")
+
+    observed: list[str] = []
+    for capability in ("prompt_context_observation", "compaction_observation", "end_observed"):
+        if _requires(capabilities, capability):
+            observed.append(capabilities[capability]["boundary_delivery"])
+    if observed:
+        paragraphs.append(
+            "It also installs observation adapters for lifecycle and events that "
+            f"record {', '.join(observed)} when their log sinks are enabled."
+        )
+
+    unconsumed = [
+        capabilities[capability]["boundary_denial"]
+        for capability in ("compaction_injection", "end_consumed", "subagent_control")
+        if _denies(capabilities, capability)
+    ]
+    if unconsumed:
+        paragraphs.append(f"Those records are not consumed: {_join(unconsumed)}.")
+
+    withheld = session_denials + [
+        capabilities[capability]["boundary_denial"]
+        for capability in ("commit_policy", "wrap_obligation", "global_delivery")
+        if _denies(capabilities, capability)
+    ]
+    if withheld:
+        paragraphs.append(
+            "Beyond the guarded pre-write routes, " + _join(withheld) + "."
+        )
+
+    paragraphs.append(
+        "Claude Code and Codex hook, settings, and native-session instructions "
+        "below apply only when those providers are selected and their adapters "
+        "are active. Before a step that depends on a provider lifecycle end, "
+        "compaction injection, commit policy, or enforcement outside the guarded "
+        "pre-write routes, stop that step and report the unavailable capability; "
+        "never infer identity or enforcement. Git hooks still run when Git invokes "
+        "them. Use `bin/rig doctor --json` to inspect OpenCode project delivery."
+    )
+    return "\n".join(paragraphs)
+
+
+OPEN_CODE_BOUNDARY = compose_boundary()
 
 
 def guard_body(name: str, body: str) -> str:

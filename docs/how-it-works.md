@@ -158,7 +158,9 @@ Session starts
 Claude Code: session-start.sh fires (SessionStart hook)
 Codex:       .codex/hooks/rig-adapter.sh normalizes the event and runs the
              same session-start contract
-OpenCode:    rig-lifecycle observes the prompt only; no context injection
+OpenCode:    rig-lifecycle observes prompt admission, context snapshots, and
+             compaction; it injects no context (rig-observer separately records
+             durable end and subagent lineage)
      │  Reads CONTEXT_SNAPSHOT.md + checks .wrap-needed / .post-merge-pending
      │  Injects snapshot content and any warnings as additionalContext
      │  (before the first user turn — no manual file read required)
@@ -241,6 +243,9 @@ Agent is oriented. Hooks are live. Ready to work.
      │
      ▼
 /rig-wrap in Claude Code or OpenCode, $rig-wrap in Codex — run manually before closing
+     │  Claude Code and Codex hooks also maintain the checkpoint and wrap
+     │  obligation; OpenCode has no automatic obligation (its durable end is
+     │  observed, never consumed), so the manual run is the only trigger
      │  Refreshes the shared snapshot header and this session's task handoffs
      │  while preserving other active sessions' handoffs
      │  Expands PROGRESS.md stubs; trims if > 20 entries

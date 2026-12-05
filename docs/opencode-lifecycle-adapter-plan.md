@@ -1,10 +1,14 @@
 # OpenCode lifecycle adapter plan (#752)
 
-Status: **Capabilities 1, 3, and 4 delivered; later capabilities remain gated.**
-OpenCode stays project-only. The shipped adapter enforces pre-write protection
-(Cap 1) and observes prompt admission, context snapshots, and compaction
-(Caps 3 and 4) for the exact V2 `2.4.2` runtime, and makes no session-binding,
-wrap, subagent, global-delivery, or full protected-path parity claim.
+Status: **Capabilities 1-6 delivered as bounded, project-only adapters; end
+consumption, wrap obligation, subagent control policy, and global delivery
+remain gated.** OpenCode stays project-only. The shipped adapters enforce
+pre-write protection (Cap 1), bind and resolve the native session (Cap 2),
+observe prompt admission, context snapshots, and compaction (Caps 3 and 4), and
+observe durable end and subagent lineage (Caps 5 and 6) for the exact V2 `2.4.2`
+runtime. No adapter injects compaction into the model context, runs a wrap
+obligation, controls a subagent, or delivers to the global tier. The
+machine-readable status is [`installer/opencode-capabilities.json`](../installer/opencode-capabilities.json).
 
 ## Goal
 
@@ -19,12 +23,14 @@ implement, advertise, or test capabilities beyond the evidence available.
 | Exact version/API fail-closed gate | Supported project tier | runtime-evidence.json, probe-runtime.sh |
 | Mutation interception (selected calls) | Gated (research only) | plugin-contract.sh, external-rig-mutation-contract.py |
 | Capability 1: pre-write enforcement | **Delivered for V2.4.2** | `templates/project/.opencode/`, `guard-contract.sh`, `test_opencode_guard_adapter.bats` |
-| Protected paths / commit policy | Gated (pre-write paths only) | adapter rules; commit-policy parity not implemented |
+| Protected paths / commit policy | Pre-write paths delivered; commit policy gated | adapter rules; commit-policy parity not implemented |
 | Static permission behavior | Gated | config parsed only |
-| Native session identity | Gated | bounded ses_/child/fork + one continuation |
-| Session consumers | Gated | no OpenCode persisted-session integration |
-| Lifecycle events/retry | Gated | execute.before only; retry/order/idempotency unproven |
-| Durable end/wrap/subagents | Gated | no true end signal |
+| Native session identity (binding) | **Delivered for V2.4.2** | `rig-session.ts`, session-binding-contract.py, identity-lineage-contract.py |
+| Session consumers (exact resolution) | **Delivered** | `bin/rig-session-resolve.py`; `session current/resolve --agent opencode` |
+| Lifecycle events (prompt/context + compaction observation) | **Delivered** | `rig-lifecycle.ts`, prompt-compaction-contract.py |
+| Durable end and lineage observation | **Delivered** | `rig-observer.ts`, end-observer-contract.py |
+| End consumption / wrap obligation | Gated | end payload cannot distinguish root from cascade; no obligation installed |
+| Subagent control policy | Gated | control surface proven by #785; no Rig policy installed |
 | Global delivery | Gated | no fixture |
 | TUI/model execution | Gated | API only |
 
@@ -46,10 +52,11 @@ exact paths and modes it proves.
 
 ## Explicit non-goals for Capability 1
 
-- No session binding or persisted OpenCode session records.
-- No durable end/wrap/subagent claims.
-- No global delivery.
-- No static-permission parity.
+- Capability 1 alone binds no session and persists no OpenCode session record;
+  Capability 2 ships those separately.
+- Capability 1 claims no durable end/wrap/subagent behavior.
+- Capability 1 delivers nothing to the global tier.
+- Capability 1 proves no static-permission parity.
 - No claim that shell parsing is authoritative unless proven.
 - No unrelated neutral-brain migration.
 
@@ -172,8 +179,10 @@ and unknown tools (no denial).
 Limits kept explicit: shell targets are detected conservatively from the raw
 command, not from a parsed authoritative target list, so a shell command that
 merely reads a protected path is refused as well. FIFO/race behavior is not
-proven. Commit-policy parity, session binding, wrap obligations,
-wrap, subagents, global delivery, and TUI/model execution remain gated.
+proven. Commit-policy parity, end consumption, wrap obligations, subagent
+control, global delivery, and TUI/model execution remain gated. Session binding,
+exact resolution, and prompt/context, compaction, durable-end, and lineage
+observation are delivered by their own adapters.
 
 ## Release stance
 
