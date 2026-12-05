@@ -38,9 +38,9 @@ The Rig solves all of this. Not through better prompts — through enforced stru
 | npm / npx (optional) | Husky initialization for Node projects |
 
 The installer itself needs only Bash, Git, Python 3, and the standard CLI tools.
-`jq` and `gh` are workflow-level: preflight names either as a degraded feature
-rather than aborting the install, and `gh` is required only for workflows in a
-project that tracks issues on GitHub.
+`jq` is not required for an install; `gh` is optional but required for
+GitHub-tracked workflows. Preflight names a missing tool as a degraded feature
+rather than aborting the install.
 
 ---
 
