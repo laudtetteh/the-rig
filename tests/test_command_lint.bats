@@ -768,8 +768,30 @@ PY
   grep -Fq 'Use this command only for product or business feature traces' "$COMMAND_DIR/rig-doc-feature.md"
   grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-refresh-feature-doc.md"
   grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-help.md"
-  run grep -R '\$RIG_DIR/docs' "$COMMAND_DIR"
-  [ "$status" -ne 0 ]
+  # Feature docs belong in the project repository. The one deliberate Rig-docs
+  # exception is the retained-helper store (#611): reviewed helper bytes live
+  # under $RIG_DIR/docs/helpers/ and are indexed there.
+  run python3 - "$COMMAND_DIR" <<'PY'
+from pathlib import Path
+import sys
+
+violations = []
+for path in sorted(Path(sys.argv[1]).glob("*.md")):
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        start = 0
+        while True:
+            index = line.find("$RIG_DIR/docs", start)
+            if index < 0:
+                break
+            if not line[index:].startswith("$RIG_DIR/docs/helpers"):
+                violations.append(f"{path.name}:{number}: {line.strip()}")
+                break
+            start = index + len("$RIG_DIR/docs")
+if violations:
+    print("\n".join(violations))
+    raise SystemExit(1)
+PY
+  [ "$status" -eq 0 ]
 }
 
 @test "rig-handoff preserves separate explicit consent gates" {
