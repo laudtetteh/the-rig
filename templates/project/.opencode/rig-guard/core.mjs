@@ -28,6 +28,24 @@ export const MUTATION_TOOLS = new Set([
   "bash",
 ]);
 
+// Every Rig adapter entry point and its core module, plus the repository's Rig
+// pointer. These are always protected, whatever the project's policy file says
+// and whether or not the manifest is readable: an agent must not be able to
+// disable governance by editing a sibling adapter or repointing `.rigpath` at a
+// decoy directory. The installer/upgrade path is unaffected because it never
+// reaches this module — the guard only inspects agent tool events.
+export const ALWAYS_PROTECTED = [
+  "[REPO]/.rigpath",
+  "[REPO]/.opencode/plugins/rig-guard.ts",
+  "[REPO]/.opencode/rig-guard/core.mjs",
+  "[REPO]/.opencode/plugins/rig-session.ts",
+  "[REPO]/.opencode/rig-session/core.mjs",
+  "[REPO]/.opencode/plugins/rig-lifecycle.ts",
+  "[REPO]/.opencode/rig-lifecycle/core.mjs",
+  "[REPO]/.opencode/plugins/rig-observer.ts",
+  "[REPO]/.opencode/rig-observer/core.mjs",
+];
+
 // Built-in fallback used when the project has no protected-paths rules file.
 // Keep this list in sync with templates/project/.rig/rules/protected-paths.txt.
 export const DEFAULT_RULES = [
@@ -36,10 +54,8 @@ export const DEFAULT_RULES = [
   "[RIG_DIR]/contextual-tips.sh",
   "[REPO]/.husky/",
   "[REPO]/CLAUDE.md",
-  "[REPO]/.rigpath",
   "[REPO]/.claude/hooks/",
-  "[REPO]/.opencode/plugins/rig-guard.ts",
-  "[REPO]/.opencode/rig-guard/core.mjs",
+  ...ALWAYS_PROTECTED,
 ];
 
 const PATH_FIELDS = ["path", "filePath", "file", "target", "filename"];
@@ -86,14 +102,11 @@ export function loadRules({ root, rigDir, readFile = readFileSync }) {
   const parsed = text === null ? [] : parseRules(text, { root, rigDir });
   const rules = (parsed.length ? parsed : parseRules(DEFAULT_RULES.join("\n"), { root, rigDir }))
     .map((rule) => ({ ...rule, absolute: canonicalPath(rule.absolute) }));
-  // The adapter's own files and the .rigpath pointer are always protected,
-  // even if a project rule file omits them. An agent must not be able to
-  // disable its own guard or repoint governance at a decoy directory.
-  for (const raw of [
-    "[REPO]/.opencode/plugins/rig-guard.ts",
-    "[REPO]/.opencode/rig-guard/core.mjs",
-    "[REPO]/.rigpath",
-  ]) {
+  // Every adapter entry/core file and the .rigpath pointer are always
+  // protected, even if a project rule file omits them or the manifest is
+  // unreadable. An agent must not be able to disable governance by editing a
+  // sibling adapter or repointing the project at a decoy directory.
+  for (const raw of ALWAYS_PROTECTED) {
     for (const rule of parseRules(raw, { root, rigDir })) {
       const canonical = canonicalPath(rule.absolute);
       if (!rules.some((existing) => existing.absolute === canonical)) {

@@ -10,3 +10,13 @@
 [REPO]/CLAUDE.md
 [REPO]/.rigpath
 [REPO]/.claude/hooks/
+# Rig adapter entry points and cores. The OpenCode guard always protects these
+# itself, so protection survives an older policy file or an unreadable manifest.
+[REPO]/.opencode/plugins/rig-guard.ts
+[REPO]/.opencode/rig-guard/core.mjs
+[REPO]/.opencode/plugins/rig-session.ts
+[REPO]/.opencode/rig-session/core.mjs
+[REPO]/.opencode/plugins/rig-lifecycle.ts
+[REPO]/.opencode/rig-lifecycle/core.mjs
+[REPO]/.opencode/plugins/rig-observer.ts
+[REPO]/.opencode/rig-observer/core.mjs

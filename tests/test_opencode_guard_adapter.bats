@@ -361,3 +361,168 @@ if (guardCanonical !== path.join(realpathSync(rig), "processes", "state.md")) {
 JS
   [ "$status" -eq 0 ]
 }
+
+@test "guard denies every adapter entry and core for write, edit, and shell" {
+  command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
+  run node --input-type=module - "$CORE" "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" <<'JS'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+
+const core = await import(pathToFileURL(process.argv[2]).href)
+const shippedPolicy = readFileSync(process.argv[3], "utf8")
+const adapters = [
+  ".opencode/plugins/rig-guard.ts",
+  ".opencode/rig-guard/core.mjs",
+  ".opencode/plugins/rig-session.ts",
+  ".opencode/rig-session/core.mjs",
+  ".opencode/plugins/rig-lifecycle.ts",
+  ".opencode/rig-lifecycle/core.mjs",
+  ".opencode/plugins/rig-observer.ts",
+  ".opencode/rig-observer/core.mjs",
+]
+
+function projectWithPolicy(policyText) {
+  const root = mkdtempSync(path.join(tmpdir(), "rig-guard-adapters-"))
+  const rigDir = path.join(root, ".rig")
+  mkdirSync(path.join(rigDir, "rules"), { recursive: true })
+  mkdirSync(path.join(root, ".opencode", "plugins"), { recursive: true })
+  writeFileSync(path.join(rigDir, "rules", "protected-paths.txt"), policyText)
+  return { root, rigDir, rules: core.loadRules({ root, rigDir }) }
+}
+
+function decision(project, tool, input) {
+  return core.decide({
+    event: { tool, input },
+    root: project.root,
+    rigDir: project.rigDir,
+    rules: project.rules,
+    cwd: project.root,
+    version: "2.4.2",
+    supported: true,
+  })
+}
+
+// A policy that deliberately omits every adapter proves the built-in
+// always-protected set does not depend on the policy file being current.
+const minimal = projectWithPolicy("[RIG_DIR]/processes/\n[REPO]/CLAUDE.md\n")
+const shipped = projectWithPolicy(shippedPolicy)
+
+for (const project of [minimal, shipped]) {
+  for (const rel of adapters) {
+    const cases = [
+      ["write relative", "write", { path: rel }],
+      ["write absolute", "write", { path: path.join(project.root, rel) }],
+      ["edit relative", "edit", { filePath: rel }],
+      ["edit absolute", "edit", { filePath: path.join(project.root, rel) }],
+      ["shell relative", "shell", { command: `printf x > ${rel}` }],
+      ["shell absolute", "shell", { command: `printf x > ${path.join(project.root, rel)}` }],
+      ["shell read", "shell", { command: `cat ${rel}` }],
+    ]
+    for (const [name, tool, input] of cases) {
+      const result = decision(project, tool, input)
+      if (result.deny !== true) {
+        throw new Error(`${name} ${rel}: expected deny=true, got ${JSON.stringify(result)}`)
+      }
+    }
+  }
+}
+
+// Neighbouring user files must stay writable: only the adapter paths are
+// protected, not every file under .opencode/.
+for (const [name, input] of [
+  ["user plugin", { path: ".opencode/plugins/custom.ts" }],
+  ["sibling doc", { path: ".opencode/rig-session/notes.md" }],
+  ["ordinary source", { path: "src/ok.ts" }],
+]) {
+  const result = decision(shipped, "write", input)
+  if (result.deny !== false) throw new Error(`${name}: expected deny=false, got ${JSON.stringify(result)}`)
+}
+
+// The shipped policy file names all eight adapter paths, so a Claude Code
+// hook (which reads the policy, not this module) protects the same files.
+for (const rel of adapters) {
+  if (!shippedPolicy.includes(`[REPO]/${rel}`)) {
+    throw new Error(`shipped protected-paths.txt is missing [REPO]/${rel}`)
+  }
+}
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "seed: removing an adapter from the always-protected set allows the mutation" {
+  command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+
+const source = readFileSync(process.argv[2], "utf8")
+const entry = '  "[REPO]/.opencode/plugins/rig-session.ts",\n'
+if (!source.includes(entry)) throw new Error("seed entry not found in the always-protected set")
+
+const seededDir = mkdtempSync(path.join(tmpdir(), "rig-guard-seed-"))
+const seededCore = path.join(seededDir, "core.mjs")
+writeFileSync(seededCore, source.replace(entry, ""))
+
+const root = mkdtempSync(path.join(tmpdir(), "rig-guard-seed-project-"))
+const rigDir = path.join(root, ".rig")
+mkdirSync(path.join(rigDir, "rules"), { recursive: true })
+// A policy that omits the adapters, so only the compiled set protects them.
+writeFileSync(path.join(rigDir, "rules", "protected-paths.txt"), "[REPO]/CLAUDE.md\n")
+
+const original = await import(pathToFileURL(process.argv[2]).href)
+const seeded = await import(pathToFileURL(seededCore).href)
+for (const [name, core, expected] of [
+  ["original", original, true],
+  ["seeded", seeded, false],
+]) {
+  const rules = core.loadRules({ root, rigDir })
+  const result = core.decide({
+    event: { tool: "write", input: { path: ".opencode/plugins/rig-session.ts" } },
+    root,
+    rigDir,
+    rules,
+    cwd: root,
+    version: "2.4.2",
+    supported: true,
+  })
+  if (result.deny !== expected) {
+    throw new Error(`${name}: expected deny=${expected}, got ${JSON.stringify(result)}`)
+  }
+}
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "installer upgrade can still replace a protected adapter" {
+  local target="$BATS_TEST_TMPDIR/upgrade-adapters"
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$target" "$bin"
+  git -C "$target" init -q
+  printf '{"scripts":{}}\n' > "$target/package.json"
+  cat > "$bin/opencode" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.4.2\n'; fi
+SH
+  chmod +x "$bin/opencode"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy merge --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  local observer="$target/.opencode/plugins/rig-observer.ts"
+  local lifecycle="$target/.opencode/rig-lifecycle/core.mjs"
+  [ -f "$observer" ]
+  [ -f "$lifecycle" ]
+  # An agent must not be able to persist a tampered adapter through upgrade.
+  printf '// tampered\n' > "$observer"
+  rm "$lifecycle"
+  run env PATH="$bin:$PATH" bash "$REPO_ROOT/install.sh" --project-only --target "$target" \
+    --project-name Test --tracking repo --strategy overwrite --project-agent opencode --yes
+  [ "$status" -eq 0 ]
+  [ -f "$lifecycle" ]
+  cmp -s "$observer" "$REPO_ROOT/templates/project/.opencode/plugins/rig-observer.ts"
+  cmp -s "$lifecycle" "$REPO_ROOT/templates/project/.opencode/rig-lifecycle/core.mjs"
+}
+
