@@ -18,6 +18,22 @@
       ]
     },
     {
+      "id": "global-codex-context",
+      "layer": "global",
+      "agents": ["codex"],
+      "artifacts": [
+        {"path": "rig/global.md", "type": "file", "required": true},
+        {"path": "rig-rules/workflow.md", "type": "file", "required": true}
+      ],
+      "dependencies": ["codex"],
+      "smoke": [
+        {"id": "global-codex-brain", "type": "exists", "target": "rig/global.md", "required": true},
+        {"id": "global-codex-rules", "type": "exists", "target": "rig-rules/workflow.md", "required": true},
+        {"id": "global-codex-pointer", "type": "contains", "target": "AGENTS.md",
+         "root": "instruction", "contains": "<!-- rig:global-brain:start -->", "required": true}
+      ]
+    },
+    {
       "id": "project-rig-core",
       "layer": "project",
       "always": true,
