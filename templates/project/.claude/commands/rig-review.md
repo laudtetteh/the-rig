@@ -318,7 +318,7 @@ Full local suite: **not run** — focused checks above; CI owns the complete sui
 
 ### Repository documentation
 
-- Classification: `repository docs updated: <paths>` | `no repository doc: <reason>`
+- Classification: `repository docs updated: <paths>` | `repository docs already accurate: <paths>` | `no repository doc: <reason>`
 - Provider applicability: PASS / FAIL / N/A — evidence
 
 ### Findings
