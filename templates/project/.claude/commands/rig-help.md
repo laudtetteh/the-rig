@@ -53,7 +53,7 @@ underlying verb. Anything they do not cover is still reachable through `/rig-do`
 
 ### Provider-native aids for concurrent conversations
 
-These controls help you distinguish or find provider conversations. Color and provider titles do not directly name or clear Rig records. For Claude Code and Codex with an installed lifecycle adapter, resuming a conversation can trigger Rig hooks that bind or create a session anchor; `/rig-session-name`, `/rig-wrap`, and `/rig-post-merge` can then manage that record. OpenCode project delivery has no native Rig session record or lifecycle hook.
+These controls help you distinguish or find provider conversations. Color and provider titles do not directly name or clear Rig records. For Claude Code and Codex with an installed lifecycle adapter, resuming a conversation can trigger Rig hooks that bind or create a session anchor; `/rig-session-name`, `/rig-wrap`, and `/rig-post-merge` can then manage that record. OpenCode project delivery binds a native `ses_` session through its adapter and resolves it from `OPENCODE_SESSION_ID`, so the same commands manage the record when `bin/rig session current --json` returns an exact active session; OpenCode has no durable end or compaction injection adapter.
 
 | Provider | When useful | Native control |
 |---|---|---|
