@@ -10,12 +10,12 @@ between sessions:
 
 1. Refreshes `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while preserving other sessions' task handoffs
 2. Ensures `$RIG_DIR/memory/PROGRESS.md` is up to date — expands any auto-stubbed entries
-3. **Trims `$RIG_DIR/memory/PROGRESS.md`** if it has grown beyond 20 entries (see Trim step below)
+3. **Trims `$RIG_DIR/memory/PROGRESS.md`** when it exceeds `progress-keep` entries (default 20, or `off`) (see Trim steps below)
 4. **Prunes stale session-end markers** from `PROGRESS.md` (see Marker prune step below)
 5. Checks `$RIG_DIR/memory/ERRORS.md` — prompts you to log anything unexpected; **checks archive before logging** to prevent duplicate entries (see ERRORS.md logging step below)
 6. Checks for significant architectural, product, or process decisions made this session and logs new ones to `$RIG_DIR/memory/DECISIONS.md` (see DECISIONS.md logging step below)
 7. **Self-improvement check** — scans for Rig workflow gaps and logs them to `$RIG_DIR/memory/RIG_GAPS.md`
-8. **Trims `$RIG_DIR/memory/ERRORS.md`** if it has grown beyond 30 entries (see Trim step below)
+8. **Trims `$RIG_DIR/memory/ERRORS.md`** when it exceeds `errors-keep` entries (default 30, or `off`) (see Trim steps below)
 9. Reports installed active tasks, or that this install omitted task lifecycle
 10. **Reviews session-owned agent artifacts** — reports registered scratch files, scratch directories, worktrees, and branches with their provenance; quarantines only provably session-owned scratch into a recoverable trash directory, and only after confirmation. It also surfaces registered helpers awaiting review and retains one only after an inspected, digest-confirmed copy (see Agent artifact cleanup step below)
 11. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
@@ -226,7 +226,7 @@ do not silently perform a partial wrap.
 
 Gather all findings silently — no output yet:
 
-1. **PROGRESS.md entry count** — note if trim is needed (count > 20) and how many would be archived
+1. **PROGRESS.md entry count** — read `progress-keep` (default 20, or `off`) and note whether trim is needed and how many entries would be archived
 2. **Session-end markers** — count stale markers (all but the most recent)
 3. **"This session" summary** — from conversation context: PRs merged or opened, tasks completed, issues resolved, significant changes made. Conversation context is the primary signal; PROGRESS.md markers are cross-reference only.
 4. **ERRORS.md additions** — infer from session context whether any unexpected behaviors, footguns, or non-obvious pitfalls should be added (see ERRORS.md logging step below)
@@ -259,7 +259,7 @@ Print a single structured report before executing anything:
 - [other work items]
 (omit this section if nothing meaningful shipped this session)
 
-**PROGRESS.md:** [N entries → trimming X to archive (topics: CI setup, stealth mode, ...) | N entries, no trim needed]
+**PROGRESS.md:** [N entries → trimming X to `<archive>` (topics: CI setup, stealth mode, ...) | N entries, no trim at `progress-keep` | disabled by `progress-keep: off`; archive preserved at `<path>`]
 **Session-end markers:** [pruned N stale markers | none to prune]
 **ERRORS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **DECISIONS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
@@ -304,11 +304,11 @@ markers by hand.
 
 After printing the report, **execute all automatic actions without further prompts**:
 
-- Trim PROGRESS.md if count > 20
+- Trim PROGRESS.md when it exceeds `progress-keep` (default 20; `off` disables)
 - Prune stale session-end markers
 - Add inferred ERRORS.md entries (if any)
 - Add inferred DECISIONS.md entries (if any)
-- Trim ERRORS.md if count > 30
+- Trim ERRORS.md when it exceeds `errors-keep` (default 30; `off` disables)
 - Write CONTEXT_SNAPSHOT.md (project state only — no Session name field)
 - Write final session name to session file and move to `sessions/done/` — only if user confirms the suggested name
 
@@ -1707,23 +1707,231 @@ degraded mode if exact recovery is unavailable.
 
 ---
 
-## Trim step — PROGRESS.md
+## Trim steps — PROGRESS.md and ERRORS.md
 
-After updating `$RIG_DIR/memory/PROGRESS.md`, count the number of `## ` entry headers in the file.
+Both entry limits are project settings read through `bin/rig-config`:
 
-**If the count is 20 or fewer:** nothing to do.
+- `progress-keep`: default 20. A positive integer or `off`.
+- `errors-keep`: default 30. A positive integer or `off`.
 
-**If the count exceeds 20:** note in the Wrap report, then execute automatically after the report is printed:
-1. Identify the oldest entries (bottom of the file, since entries are newest-first)
-2. Prepend them to `$RIG_DIR/memory/PROGRESS_archive.md` (create if absent)
-3. Remove them from `$RIG_DIR/memory/PROGRESS.md`, leaving the 20 most recent entries
-4. **Append a trim stub** at the bottom of the trimmed `PROGRESS.md`:
-   ```
-   <!-- archived YYYY-MM-DD: [N] entries moved to PROGRESS_archive.md. Topics: [3–6 word comma-separated summary of what was archived, e.g. "CI setup, manifest tracking, stealth mode, command rename"] -->
-   ```
-   This lets future sessions know what history exists in the archive without loading it.
+`off` disables moving entries for that file; the archive is preserved and its path
+is reported. A missing key keeps the default, so existing installations keep the
+old limits until an owner opts in. `0` is invalid because it cannot distinguish
+"keep nothing" from "keep everything". Any other non-positive or non-integer value
+is refused rather than guessed.
 
-Never delete entries — only move them.
+After updating `$RIG_DIR/memory/PROGRESS.md`, run the block below with
+`MEMORY_TRIM_TARGET=progress`. It counts `## ` entry headers, keeps the newest N,
+prepends the older entries to `PROGRESS_archive.md`, appends the trim stub, and
+prints the complete archive path and entry count; note in the Wrap report whether
+anything moved. The ERRORS trim step later runs
+the same block with `MEMORY_TRIM_TARGET=errors`; `MEMORY_TRIM_TARGET=all` processes
+both files in one pass.
+
+Never delete entries — only move them. A disabled or no-trim result never writes
+the memory file or the archive.
+
+```bash
+# memory-trim:start
+if [ -z "${REPO:-}" ] || [ -z "${RIG_DIR:-}" ]; then
+  echo "Memory trim skipped: REPO and RIG_DIR must be resolved first."
+  exit 0
+fi
+python3 - "$REPO" "$RIG_DIR" <<'PY'
+"""Apply the configured PROGRESS.md and ERRORS.md retention limits.
+
+The limit is read through the shipped bin/rig-config helper, never re-parsed
+here. Entries are newest-first, so the oldest entries at the bottom move to the
+archive. Archives are prepend-only, complete, and never pruned. Disabled mode
+touches neither the memory file nor its archive.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+repo = os.path.normpath(sys.argv[1])
+rig_dir = os.path.normpath(sys.argv[2])
+memory_dir = os.path.join(rig_dir, "memory")
+target = (os.environ.get("MEMORY_TRIM_TARGET") or "all").strip().lower()
+timeout = 60
+ENTRY = re.compile(r"^## ")
+STUB = "<!-- archived "
+
+
+def say(line=""):
+    print(line, flush=True)
+
+
+def setting(key, default):
+    """Return (limit, display, error). limit None means disabled."""
+    helper = os.path.join(repo, "bin", "rig-config")
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return None, "unavailable", "bin/rig-config is unavailable"
+    command = [sys.executable or "python3", helper, "get",
+               os.path.join(repo, "CLAUDE.md"), key, "--default", default]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, "unavailable", "the setting reader could not run: %s" % error
+    if proc.returncode != 0:
+        detail = [line for line in (proc.stderr or "").strip().splitlines() if line]
+        return None, "unavailable", detail[0] if detail else "invalid %s" % key
+    value = (proc.stdout or "").strip().lower()
+    if value == "off":
+        return None, "off", ""
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        return None, value or "empty", (
+            "%s must be a positive integer or off, not %r" % (key, value))
+    return int(value), str(int(value)), ""
+
+
+def archive_for(path):
+    return os.path.splitext(path)[0] + "_archive.md"
+
+
+def entry_count(text):
+    return sum(1 for line in text.splitlines() if line.startswith("## "))
+
+
+def archive_state(path):
+    if os.path.islink(path):
+        return "symlink (not touched)"
+    if os.path.lexists(path) and not os.path.isfile(path):
+        return "not a regular file (not touched)"
+    if not os.path.lexists(path):
+        return "absent"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return "%d entries" % entry_count(handle.read())
+    except OSError:
+        return "unreadable (not touched)"
+
+
+def strip_stub(lines):
+    """Remove a trailing archived stub from the lines that will move."""
+    end = len(lines)
+    while end > 0 and not lines[end - 1].strip():
+        end -= 1
+    if end == 0 or not lines[end - 1].rstrip().endswith("-->"):
+        return lines
+    for index in range(end - 1, -1, -1):
+        if lines[index].lstrip().startswith(STUB):
+            return lines[:index] + lines[end:]
+    return lines
+
+
+def atomic_write(path, text):
+    temporary = path + ".tmp-%d" % os.getpid()
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(temporary, path)
+
+
+def trim_one(label, filename, key, default, limit_display):
+    path = os.path.join(memory_dir, filename)
+    archive = archive_for(path)
+    limit, display, error = setting(key, default)
+    limit_display[key] = display
+    if error:
+        say("- %s: trim skipped: %s; nothing moved." % (label, error))
+        return 2
+    if not os.path.lexists(path):
+        say("- %s: absent; nothing to trim; archive: %s (%s)"
+            % (label, archive, archive_state(archive)))
+        return 0
+    if os.path.islink(path) or not os.path.isfile(path):
+        say("- %s: trim refused: memory file is not a regular file; nothing moved."
+            % label)
+        return 2
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError as exception:
+        say("- %s: trim refused: %s; nothing moved." % (label, exception))
+        return 2
+    lines = text.splitlines(keepends=True)
+    indexes = [index for index, line in enumerate(lines) if line.startswith("## ")]
+    count = len(indexes)
+    if limit is None:
+        say("- %s: %d entries; disabled by %s: off; nothing moved; archive "
+            "preserved at %s (%s)"
+            % (label, count, key, archive, archive_state(archive)))
+        return 0
+    if count <= limit:
+        say("- %s: %d entries; no trim (limit %d); archive: %s (%s)"
+            % (label, count, limit, archive, archive_state(archive)))
+        return 0
+    if os.path.islink(archive) or (
+            os.path.lexists(archive) and not os.path.isfile(archive)):
+        say("- %s: trim refused: archive is not a regular file; nothing moved."
+            % label)
+        return 2
+
+    moved_lines = strip_stub(lines[indexes[limit]:])
+    kept_lines = lines[:indexes[limit]]
+    moved_count = sum(1 for line in moved_lines if line.startswith("## "))
+    moved_text = "".join(moved_lines).rstrip("\n")
+    summary_key = "MEMORY_TRIM_TOPICS" if filename == "PROGRESS.md" \
+        else "MEMORY_TRIM_CATEGORIES"
+    summary = (os.environ.get(summary_key) or "see archive").strip()
+    summary_label = "Topics" if filename == "PROGRESS.md" else "Categories"
+    stub = "%s%s: %d entries moved to %s. %s: %s -->" % (
+        STUB, time.strftime("%Y-%m-%d", time.gmtime()), moved_count,
+        os.path.basename(archive), summary_label, summary)
+    if filename == "ERRORS.md":
+        stub = stub[:-4] + " — NEW ENTRIES GO ABOVE THIS LINE -->"
+
+    if os.path.lexists(archive):
+        with open(archive, encoding="utf-8", errors="replace") as handle:
+            existing = handle.read()
+        archive_text = moved_text + "\n\n" + existing
+    else:
+        archive_text = moved_text + "\n"
+    kept_text = "".join(kept_lines).rstrip("\n") + "\n\n" + stub + "\n"
+
+    try:
+        atomic_write(archive, archive_text)
+        atomic_write(path, kept_text)
+    except OSError as exception:
+        say("- %s: trim failed while writing: %s" % (label, exception))
+        return 2
+    say("- %s: %d entries; kept %d, moved %d -> %s (archive now %s)"
+        % (label, count, limit, moved_count, archive, archive_state(archive)))
+    return 0
+
+
+if target not in ("all", "progress", "errors"):
+    say("Memory trim refused: MEMORY_TRIM_TARGET must be all, progress, or errors.")
+    sys.exit(2)
+
+limits = {}
+say("Memory trim:")
+status = 0
+if target in ("all", "progress"):
+    status |= trim_one("PROGRESS.md", "PROGRESS.md", "progress-keep", "20", limits)
+if target in ("all", "errors"):
+    status |= trim_one("ERRORS.md", "ERRORS.md", "errors-keep", "30", limits)
+say("Limits: progress-keep=%s, errors-keep=%s. Archives are complete and prepend-only; "
+    "nothing was deleted." % (limits.get("progress-keep", "not read"),
+                              limits.get("errors-keep", "not read")))
+sys.exit(status)
+PY
+# memory-trim:end
+```
+
+---
+
+## Trim step — ERRORS.md
+
+After checking `$RIG_DIR/memory/ERRORS.md`, run the same memory-trim block with
+`MEMORY_TRIM_TARGET=errors`. It applies `errors-keep` (default 30) and the same
+no-delete, archive-preserving rules, and appends the ERRORS stub with the
+`NEW ENTRIES GO ABOVE THIS LINE` marker. Never delete entries — only move them.
+ERRORS.md is always newest-first: add new `## ` entries at the **top**, never
+below the archived stub.
 
 ---
 
@@ -1863,31 +2071,6 @@ For each significant adopted decision:
 If no significant adopted decision occurred, report `no new entries` and make no change.
 Do not ask for confirmation and do not turn decision logging into a required gate; it is
 part of the automatic actions that follow the existing Wrap report.
-
----
-
-## Trim step — ERRORS.md
-
-After checking `$RIG_DIR/memory/ERRORS.md`, count the number of `## ` entry headers in the file.
-
-**If the count is 30 or fewer:** nothing to do.
-
-**If the count exceeds 30:** note in the Wrap report, then execute automatically after the report is printed:
-1. Identify the oldest entries (bottom of the file, since entries are newest-first)
-2. Prepend them to `$RIG_DIR/memory/ERRORS_archive.md` (create if absent)
-3. Remove them from `$RIG_DIR/memory/ERRORS.md`, leaving the 30 most recent entries
-4. **Append a trim stub** at the bottom of the trimmed `ERRORS.md`:
-   ```
-   <!-- archived YYYY-MM-DD: [N] entries moved to ERRORS_archive.md. Categories: [3–6 word comma-separated summary, e.g. "bats non-interactive, gitleaks path, Husky sh-e, worktree writes"] — NEW ENTRIES GO ABOVE THIS LINE -->
-   ```
-   This lets the agent grep for a category keyword without loading the archive, and
-   signals to the ERRORS.md logging step that the archive should be checked.
-   The `NEW ENTRIES GO ABOVE THIS LINE` marker is load-bearing: it prevents future
-   sessions from appending entries below the stub (which inverts newest-first order
-   and breaks the next trim's direction detection).
-
-Never delete entries — only move them. ERRORS.md is always newest-first: add new
-`## ` entries at the **top**, never below the archived stub.
 
 ---
 

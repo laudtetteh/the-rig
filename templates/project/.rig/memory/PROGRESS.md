@@ -6,10 +6,13 @@
 > PostToolUse stubs approved visible commits when it sees a matching Git result.
 > Expand auto-stubs during wrap-up.
 >
-> **Trim convention:** keep the 20 most recent entries in this file.
-> When the `rig-wrap` command detects more than 20 entries, it moves the oldest to
-> `memory/PROGRESS_archive.md` (gitignored — disk only, never committed).
-> This keeps session startup cost low while preserving full history locally.
+> **Trim convention:** `progress-keep` in the project `CLAUDE.md` sets how many
+> newest entries stay here (default 20; `off` disables moving entries). When
+> `rig-wrap` moves older entries, it prepends them to
+> `memory/PROGRESS_archive.md` (gitignored — disk only, never committed) and
+> reports the archive path. Archives are complete and prepend-only; `off` never
+> deletes or prunes them. This keeps session startup cost low while preserving
+> full history locally.
 >
 > **Session-end markers:** `<!-- session-end YYYY-MM-DD HH:MM -->` comments are
 > automatically appended by the `stop.sh` hook when the agent finishes a response.

@@ -20,6 +20,8 @@ issue-tracking: github     # github | none | any tracker name
 issue-creator: user        # user (default) | agent — GitHub only: agent drafts and files after approval
 secret-scanner: gitleaks   # gitleaks | none
 commit-cleanup: yes        # yes | no (filter known tool footers; warn on late additions)
+progress-keep: 20          # positive integer | off (newest PROGRESS.md entries kept)
+errors-keep: 30            # positive integer | off (newest ERRORS.md entries kept)
 # pr-labels: on            # on | off; absent keeps type:/area: labels required
 rig-gaps-push-target:      # optional: absolute path to RIG_GAPS.md in the local Rig repo
 ```
@@ -40,6 +42,15 @@ warns and skips an expected label that does not exist instead of blocking;
 leaving the key absent keeps today's stricter behavior, where a missing
 expected label is a finding. A label write still needs approval for that exact
 action.
+
+**`progress-keep:` and `errors-keep:`** control `/rig-wrap` memory retention.
+Defaults are 20 newest `PROGRESS.md` entries and 30 newest `ERRORS.md` entries;
+older entries move to `PROGRESS_archive.md` / `ERRORS_archive.md`. Values are
+positive integers or `off`. `off` stops moving entries for that file but never
+deletes or prunes the archive; wrap reports the archive path. `0` is invalid
+because it cannot distinguish "keep nothing" from "keep everything". Archives
+are complete and prepend-only. Existing installations that lack these keys keep
+the old 20 / 30 limits until an owner adds them.
 
 **`issue-creator: agent`** asks the agent to prepare a GitHub issue when none exists. It is not standing permission to file one: the agent shows the exact target repository, title, body, and labels, then waits for approval of that individual issue creation. The same rule applies to tracker comments, labels, edits, and other tracker writes. Existing installations may retain a user-owned `CLAUDE.md` description that says "auto-creates"; update that description when upgrading. The setting value stays `agent`, but approval is now required for each write.
 
