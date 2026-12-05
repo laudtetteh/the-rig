@@ -1353,12 +1353,16 @@ for arg in "$@"; do
       echo "Interactive (no flags): prompts 'What are you doing?' and guides from there."
       blank
       echo "Layer flags (override the intent menu):"
-      echo "  --global-only         Install only the global layer: the Claude Code instruction layer by default (CLAUDE_CONFIG_DIR, default ~/.claude/), plus Codex personal skills selected with --global-agent"
+      echo "  --global-only         Install only the global layer. The provider is detected when"
+      echo "                        --global-agent is omitted: the recorded selection, then claude"
+      echo "                        if it is on PATH, then codex. A machine with neither CLI"
+      echo "                        still gets a failure that names the working selector."
       echo "  --project-only        Scaffold project layer only"
       echo "                        --global-only and --project-only are mutually exclusive;"
       echo "                        omit both to install both layers."
       echo "  --global-agent <name> Global agent target: claude | codex | both | none"
-      echo "                        Codex's global layer is generated personal skills only;"
+      echo "                        Codex's global layer is personal skills only: no global"
+      echo "                        instruction file and no rig-rules yet;"
       echo "                        OpenCode has no Rig global layer."
       echo "  --project-agent <name> Project agent target: claude | codex | opencode | both | all | comma-separated providers | none"
       echo "                        OpenCode is project-only; global and lifecycle support are unavailable."
@@ -1588,7 +1592,31 @@ case "${_FLAG_GLOBAL_AGENT:-}" in opencode|all|claude,opencode|codex,opencode)
   error "OpenCode global support is unavailable; select OpenCode only for the project layer"
   exit 2 ;;
 esac
-GLOBAL_AGENT="${_FLAG_GLOBAL_AGENT:-claude}"
+# Provider detection for the global layer (#828). An explicit selector always
+# wins; a recorded selection is applied below, once
+# ~/.rig/install-targets.json has been read. When neither exists, prefer a
+# provider that is actually on PATH -- Claude first (the historical default),
+# then Codex -- and fall back to Claude so a machine with neither CLI still
+# fails with a message naming the working flag instead of silently doing
+# nothing. _RIG_TEST_MISSING_COMMANDS keeps the choice deterministic in tests.
+_provider_on_path() {
+  local provider="$1"
+  [[ ",${_RIG_TEST_MISSING_COMMANDS:-}," != *",${provider},"* ]] || return 1
+  command -v "$provider" >/dev/null 2>&1
+}
+
+detect_global_agent() {
+  local provider
+  for provider in claude codex; do
+    if _provider_on_path "$provider"; then
+      printf '%s' "$provider"
+      return 0
+    fi
+  done
+  printf '%s' claude
+}
+
+GLOBAL_AGENT="${_FLAG_GLOBAL_AGENT:-}"
 PROJECT_AGENT="${_FLAG_PROJECT_AGENT:-claude}"
 
 if [[ "$ADOPT_LEGACY_RIG_DIR" == true ]] &&
@@ -1779,6 +1807,42 @@ run_capability_smoke() {
   set -e
   printf '%s' "$result"
   return "$status"
+}
+
+# Global smoke for every selected provider against its own root (#828). A
+# Codex-only selection used to run against the Claude root, which is how a
+# zero-check result could still print "checks passed".
+run_global_capability_smoke() {
+  local selection="$1" agent root
+  local -a docs=()
+  for agent in claude codex; do
+    has_agent "$selection" "$agent" || continue
+    case "$agent" in
+      claude) root="$CLAUDE_CONFIG_ROOT" ;;
+      codex) root="$CODEX_GLOBAL_ROOT" ;;
+      *) continue ;;
+    esac
+    docs[${#docs[@]}]="$(run_capability_smoke global "$agent" "$root")" || return 1
+  done
+  if [[ "${#docs[@]}" -eq 0 ]]; then
+    printf '{"ok":true,"results":[]}'
+    return 0
+  fi
+  if [[ "${#docs[@]}" -eq 1 ]]; then
+    printf '%s' "${docs[0]}"
+    return 0
+  fi
+  python3 - "${docs[@]}" <<'PYEOF'
+import json
+import sys
+
+out = {"ok": True, "results": []}
+for raw in sys.argv[1:]:
+    doc = json.loads(raw)
+    out["results"].extend(doc.get("results") or [])
+    out["ok"] = out["ok"] and bool(doc.get("ok", True))
+print(json.dumps(out, separators=(",", ":")))
+PYEOF
 }
 
 # Upgrade-only run accounting. Keep this separate from per-file output so an
@@ -2657,44 +2721,61 @@ fi
 if [[ "$JSON_OUTPUT" != true ]]; then info "Strategy: ${COLLISION_STRATEGY}"; blank; fi
 
 choose_agent_target() {
-  local layer="$1" choice
+  local layer="$1" default="${2:-claude}" choice
   echo "Agent target for the $layer layer:" >&2
   if [[ "$layer" == project ]]; then
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
     echo "  5) Claude + OpenCode  6) Codex + OpenCode  7) OpenCode  8) All" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: 1): ")" choice || true
-    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo claude,opencode;; 6) echo codex,opencode;; 7) echo opencode;; 8) echo all;; *) error "Invalid target choice"; return 2;; esac
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4/5/6/7/8] (default: ${default}): ")" choice || true
+    [[ -n "$choice" ]] || { printf '%s' "$default"; return 0; }
+    case "$choice" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; 5) echo claude,opencode;; 6) echo codex,opencode;; 7) echo opencode;; 8) echo all;; *) error "Invalid target choice"; return 2;; esac
   else
     echo "  1) Claude  2) Codex  3) Both  4) None" >&2
-    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: 1): ")" choice || true
-    case "${choice:-1}" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
+    read -r -p "$(echo -e "${BOLD}?${RESET} Choose [1/2/3/4] (default: ${default}): ")" choice || true
+    [[ -n "$choice" ]] || { printf '%s' "$default"; return 0; }
+    case "$choice" in 1) echo claude;; 2) echo codex;; 3) echo both;; 4) echo none;; *) error "Invalid target choice"; return 2;; esac
   fi
 }
 _INTERACTIVE_AGENT_CHOICE=false
-# Genuine choice menu: interactive only when the operator did not already
-# decide the run with flags (issue #880). With explicit flags the defaults are
-# already claude, and asking here was the second tty hang.
-if installer_interactive; then
-  [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]] && GLOBAL_AGENT="$(choose_agent_target global)"
-  [[ "$DO_PROJECT" == true && -z "$_FLAG_PROJECT_AGENT" ]] && PROJECT_AGENT="$(choose_agent_target project)"
-  _INTERACTIVE_AGENT_CHOICE=true
-  echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
-  confirm "Continue with this target matrix?" "y" || exit 0
-fi
 
+# Recorded global selection (#833 state file, now consulted for every
+# strategy -- #828). Reading it before the menu keeps an operator who presses
+# Enter on their installed provider instead of flipping layers when PATH
+# changes between runs (shims, cron, CI).
 GLOBAL_TARGET_STATE="$HOME/.rig/install-targets.json"
 _GLOBAL_STATE_FUTURE=false
 _GLOBAL_STATE_ERROR=""
 PREVIOUS_GLOBAL_AGENT=""
-if [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true && -f "$GLOBAL_TARGET_STATE" ]]; then
+_state_status=0
+if [[ "$DO_GLOBAL" == true && -f "$GLOBAL_TARGET_STATE" ]]; then
   _saved_global="$(read_agent_state "$GLOBAL_TARGET_STATE")" || _state_status=$?
   PREVIOUS_GLOBAL_AGENT="${_saved_global:-}"
   if [[ "${_state_status:-0}" -eq 3 ]]; then
     _GLOBAL_STATE_FUTURE=true
     [[ -n "$_FLAG_GLOBAL_AGENT" ]] || _GLOBAL_STATE_ERROR="future global metadata requires explicit selector"
   elif [[ "${_state_status:-0}" -eq 2 ]]; then _GLOBAL_STATE_ERROR="malformed global target metadata"
-  elif [[ -z "$_FLAG_GLOBAL_AGENT" && "$_INTERACTIVE_AGENT_CHOICE" != true ]]; then GLOBAL_AGENT="$_saved_global"
   fi
+fi
+if [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]]; then
+  if [[ -n "$PREVIOUS_GLOBAL_AGENT" && -z "$_GLOBAL_STATE_ERROR" ]]; then
+    GLOBAL_AGENT="$PREVIOUS_GLOBAL_AGENT"
+  else
+    GLOBAL_AGENT="$(detect_global_agent)"
+  fi
+elif [[ "$DO_GLOBAL" != true ]]; then
+  # A disabled layer keeps today's label and never selects a provider.
+  GLOBAL_AGENT=claude
+fi
+
+# Genuine choice menu: interactive only when the operator did not already
+# decide the run with flags (issue #880). With explicit flags the defaults are
+# already resolved, and asking here was the second tty hang.
+if installer_interactive; then
+  [[ "$DO_GLOBAL" == true && -z "$_FLAG_GLOBAL_AGENT" ]] && GLOBAL_AGENT="$(choose_agent_target global "$GLOBAL_AGENT")"
+  [[ "$DO_PROJECT" == true && -z "$_FLAG_PROJECT_AGENT" ]] && PROJECT_AGENT="$(choose_agent_target project "$PROJECT_AGENT")"
+  _INTERACTIVE_AGENT_CHOICE=true
+  echo "Target matrix: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
+  confirm "Continue with this target matrix?" "y" || exit 0
 fi
 [[ "$JSON_OUTPUT" != true ]] && info "Agent targets: global=$(layer_target_label "$DO_GLOBAL" "$GLOBAL_AGENT") project=$(layer_target_label "$DO_PROJECT" "$PROJECT_AGENT")"
 
@@ -2826,6 +2907,12 @@ fi
   _render_project_agent="$PROJECT_AGENT"
   [[ "$DO_PROJECT" == true ]] || _render_project_agent=none
   _render_args=(--manifest "$CAPABILITY_MANIFEST" --version "$INSTALLER_VERSION" --operation "$COLLISION_STRATEGY" --global-agent "$_render_global_agent" --project-agent "$_render_project_agent" --global-destination "$CLAUDE_CONFIG_ROOT" --project-destination "$_preflight_target")
+  # #828: check and report each selected global provider's own root. The map is
+  # additive; without it the renderer keeps the single-destination contract.
+  if [[ "$DO_GLOBAL" == true ]]; then
+    _global_dest_map="$(python3 -c 'import json,sys; print(json.dumps({"claude": sys.argv[1], "codex": sys.argv[2]}))' "$CLAUDE_CONFIG_ROOT" "$CODEX_GLOBAL_ROOT")"
+    _render_args+=(--global-destination-map "$_global_dest_map")
+  fi
   [[ "$DO_GLOBAL" == true ]] && _render_args+=(--global-enabled)
   [[ "$DO_PROJECT" == true ]] && _render_args+=(--project-enabled)
   [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none && -f "$_preflight_target/package.json" ]] && _render_args+=(--project-husky)
@@ -6262,7 +6349,7 @@ if [[ "$DO_GLOBAL" == true ]]; then
   # A plan describes the incoming install while the current install can still
   # lack required artifacts. Smoke the destination only after an actual apply.
   if [[ "$AGENT_DRY_RUN" != true ]]; then
-    _global_smoke="$(run_capability_smoke global "$GLOBAL_AGENT" "$CLAUDE_CONFIG_ROOT")" || { error "Postflight smoke failed: $_global_smoke"; exit 1; }
+    _global_smoke="$(run_global_capability_smoke "$GLOBAL_AGENT")" || { error "Postflight smoke failed: $_global_smoke"; exit 1; }
   fi
   if [[ "$_GLOBAL_STATE_FUTURE" != true ]] && \
      guard_destination_before_write "$HOME" "$GLOBAL_TARGET_STATE" ".rig/install-targets.json"; then
@@ -7978,11 +8065,17 @@ blank
 bold "── Checking dependencies ──"
 blank
 
+# Resolve gitleaks through the same helper the commit hook and preflight use
+# (#915). The hook is executed in resolve-only mode in a subshell: sourcing it
+# would let its own `exit 0` terminate the installer. Running the shared
+# implementation keeps RIG_GITLEAKS_PATH_ONLY and RIG_GITLEAKS_FALLBACK_DIRS
+# authoritative here too, so the final summary cannot disagree with what a
+# commit would actually use.
 GITLEAKS_OK=false
 if [[ ",${_RIG_TEST_MISSING_COMMANDS:-}," != *",gitleaks,"* ]]; then
-  if command -v gitleaks >/dev/null 2>&1; then
-    GITLEAKS_OK=true
-  elif [[ -x "/usr/local/bin/gitleaks" || -x "/opt/homebrew/bin/gitleaks" ]]; then
+  _gitleaks_resolver="$SCRIPT_DIR/templates/project/.husky/pre-commit"
+  if [[ -f "$_gitleaks_resolver" ]] && \
+     [[ -n "$(RIG_GITLEAKS_RESOLVE_ONLY=1 bash "$_gitleaks_resolver" 2>/dev/null)" ]]; then
     GITLEAKS_OK=true
   fi
 fi
@@ -8602,7 +8695,23 @@ fi
 [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" == none ]] && echo "Preserved deselected project agent files (no cleanup performed)."
 [[ -n "${PREVIOUS_GLOBAL_AGENT:-}" && "$PREVIOUS_GLOBAL_AGENT" != "$GLOBAL_AGENT" ]] && echo "Preserved prior global target files: $PREVIOUS_GLOBAL_AGENT."
 [[ -n "${PREVIOUS_PROJECT_AGENT:-}" && "$PREVIOUS_PROJECT_AGENT" != "$PROJECT_AGENT" ]] && echo "Preserved prior project target files: $PREVIOUS_PROJECT_AGENT."
-[[ "$COLLISION_STRATEGY" != upgrade ]] && echo "Postflight smoke results: manifest-derived checks passed."
+if [[ "$COLLISION_STRATEGY" != upgrade ]]; then
+  _smoke_total=0
+  for _smoke_doc in "${_global_smoke:-}" "${_project_smoke:-}"; do
+    [[ -n "$_smoke_doc" ]] || continue
+    _smoke_count="$(python3 -c 'import json,sys
+try:
+    print(len(json.loads(sys.argv[1]).get("results") or []))
+except Exception:
+    print(0)' "$_smoke_doc" 2>/dev/null || echo 0)"
+    _smoke_total=$((_smoke_total + _smoke_count))
+  done
+  if [[ "$_smoke_total" -gt 0 ]]; then
+    echo "Postflight smoke results: manifest-derived checks passed."
+  else
+    echo "Postflight smoke results: no capability checks apply to this selection."
+  fi
+fi
 if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then
   # The fatal refusal is emitted after this block, so claiming a complete
   # install or upgrade here would contradict the exit status (#855).
@@ -8662,6 +8771,7 @@ fi
 
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" codex; then
   echo "  Codex personal skills are installed under $CODEX_GLOBAL_ROOT/skills/."
+  echo "  No global Codex instruction file or rig-rules are written yet."
   blank
 fi
 
