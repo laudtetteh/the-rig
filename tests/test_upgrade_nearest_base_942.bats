@@ -68,6 +68,19 @@ _release() {
 # fixture ignore
 /tmp/
 EOF
+  if [[ "$shape" == renamed ]]; then
+    cat > "$SOURCE/templates/project/.claude/commands/rig-help.md" <<'EOF'
+# Help
+
+Stable body changed.
+EOF
+  else
+    cat > "$SOURCE/templates/project/.claude/commands/rig-help.md" <<'EOF'
+# Help
+
+Stable body.
+EOF
+  fi
 
   case "$shape" in
     old)
@@ -204,6 +217,66 @@ docs = [json.load(open(p)) for p in sys.argv[1:]]
 entry = next(d for d in docs if d["path"] == ".claude/commands/rig-task.md")
 assert entry["base_source"] == "nearest", entry
 assert entry["conflict_count"] == 1, entry
+PY
+}
+
+@test "a resolver refusal keeps its reason and never aborts the merge (#942)" {
+  install_129
+  [ "$status" -eq 0 ]
+
+  # A stable (non-renamed) customization whose recorded hash matches no
+  # released revision and whose installed version is unknown: both bases are
+  # unavailable and the resolver refuses. The merge must still run without a
+  # base and the report must carry the reason, not an empty result.
+  local rel=".claude/commands/rig-help.md"
+  python3 - "$TEST_PROJECT" <<'PY'
+import json
+import sys
+
+project = sys.argv[1]
+rel = ".claude/commands/rig-help.md"
+bogus = "0" * 64
+flat = project + "/.rig/memory/.rig-manifest"
+lines = []
+for line in open(flat):
+    fields = line.rstrip("\n").split(None, 1)
+    if len(fields) == 2 and fields[1] == rel:
+        line = "%s  %s\n" % (bogus, rel)
+    lines.append(line)
+open(flat, "w").writelines(lines)
+meta = flat + ".json"
+doc = json.load(open(meta))
+doc["entries"][rel]["sha256"] = bogus
+json.dump(doc, open(meta, "w"), indent=2, sort_keys=True)
+open(meta, "a").write("\n")
+PY
+  printf '9.9.9\n' > "$TEST_PROJECT/.rig/VERSION"
+  python3 - "$TEST_PROJECT/$rel" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+assert "Stable body.\n" in text, text
+open(path, "w").write(text.replace("Stable body.\n", "Stable body (my edit).\n", 1))
+PY
+
+  upgrade_133
+  [ "$status" -eq 0 ]
+
+  local reports
+  reports="$(conflict_reports)"
+  [ -n "$reports" ]
+  python3 - "$reports" <<'PY'
+import json
+import sys
+
+docs = [json.load(open(p)) for p in sys.argv[1:]]
+entry = next(d for d in docs if d["path"] == ".claude/commands/rig-help.md")
+assert entry["kind"] == "refused", entry
+assert entry["no_base"] is True, entry
+base = next(c for c in entry["conflicts"] if c["path"] == "historical base")
+assert base["current"].strip(), base
+assert "recorded baseline" in base["current"], base
 PY
 }
 

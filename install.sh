@@ -4251,9 +4251,11 @@ PYEOF
 }
 
 # Resolve the trusted historical base for one customized artifact.
-# Echoes a temp file path holding the proven base content (exit 0), or the
-# resolver's refusal reason (exit 1). Called from a command substitution, so
-# like attempt_convergence_merge() it must return everything via stdout.
+# On success prints two lines: the temp file holding the proven base content
+# and the selection source (installed-version, recorded-baseline, worktree, or
+# nearest). On failure prints the resolver's refusal reason. Called from a
+# command substitution, so like attempt_convergence_merge() it must return
+# everything via stdout.
 resolve_historical_base() {
   local rel="$1" manifest_hash="$2" installed_version="${3:-}"
   local out hint status reason
@@ -4301,9 +4303,9 @@ resolve_historical_base() {
   set -e
   if [[ "$status" -eq 0 ]]; then
     trap - RETURN
-    # Two lines: the base file and the resolver's recorded reason for choosing
-    # it (#942). Callers split on the newline; the report carries the reason so
-    # a preserved-customization base choice is auditable.
+    # Two lines: the base file and the resolver's selection source (#942).
+    # Callers split on the newline; the report carries the source so a
+    # preserved-customization base choice is auditable.
     local base_source=""
     base_source="$(python3 -c 'import json,sys
 try:
@@ -4548,13 +4550,19 @@ attempt_convergence_merge() {
   # three-way merge. Failure here is not fatal: the helpers still run without
   # --base and report a conflict rather than guessing.
   base_arg=()
+  base=""
+  base_source=""
   if resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
     base="${resolved%%$'\n'*}"
-    base_source="${resolved#*$'\n'}"
+    if [[ "$resolved" == *$'\n'* ]]; then
+      base_source="${resolved#*$'\n'}"
+    fi
     base_arg=(--base "$base")
     base_failure=""
   else
-    base_failure="$base"
+    # The failure text is the whole command output; `base` is unset on this
+    # path. Reading it here aborted the function under bash 3.2 `set -u`.
+    base_failure="$resolved"
     base=""
   fi
   out="$(mktemp)"

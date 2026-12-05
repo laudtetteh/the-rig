@@ -52,12 +52,12 @@ Usage:
         [--output FILE] [--max-tags N]
 
 `--installed-version` is the version the target was on when this upgrade run
-started (.rig/VERSION before the bump). Supplying it switches resolution to an
-ancestry base: the template at that release, or the nearest earlier release
-where the artifact still existed. That is what rename carry-forward needs
-(#930); it deliberately ignores the recorded hash, which may describe a much
-older baseline than the content on disk. Without the flag, resolution is the
-unchanged content-addressed scan.
+started (.rig/VERSION before the bump). Supplying it adds an ancestry base:
+the template at that release, or the nearest earlier release where the
+artifact still existed. That is what rename carry-forward needs (#930). The
+recorded baseline is still resolved when it is available, and #942 keeps
+whichever of the two is nearer to the file on disk. Without the flag,
+resolution is the unchanged content-addressed scan.
 
 Prints one JSON report line to stdout and exits 0 (resolved, base written to
 --output when given), 1 (refused, with a precise `reason`), or 2 (I/O failure).
