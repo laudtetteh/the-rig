@@ -633,7 +633,16 @@ touched multiple systems (e.g. both install.sh and command files).
 
 - [ ] **Tests pass** — all bats/unit/integration tests green on main after the merge
 - [ ] **CLI help text accurate** — any new behavior is reflected in `--help` output and flag descriptions
-- [ ] **Docs updated** — `README.md`, `<repo>/docs/how-it-works.md`, and feature docs reflect new commands or changed behavior
+- [ ] **Repository docs** — classify the change set's repository documentation. Name
+      the class — repository docs, Rig docs, Rig memory, or shipped template prose;
+      bare "docs" is not a pass. Report exactly one of:
+      `repository docs updated: <paths>` — a user-facing surface changed (command,
+      flag, config key, hook, or visible behaviour) and the repository doc that
+      covers it is updated in this change set; or
+      `no repository doc: <reason>` — internal-only: tests, a refactor with no
+      behaviour change, Rig docs only, or shipped template prose. The reason is
+      required; `no repository doc` alone is not a pass.
+      A changed public surface with no repository doc and no reason is a finding.
 - [ ] **CHANGELOG.md updated** — entries present for all PRs in the batch
 - [ ] **Comments consistent** — inline code comments match what the code actually does (stale comments are technical debt)
 - [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run the `rig-wrap` command to lock in the batch's state before starting the next group
