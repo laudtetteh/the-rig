@@ -42,14 +42,15 @@ def option(name):
 agent, native_id = option("--agent"), option("--native-session-id")
 verbose = "--verbose" in args
 graph_check = "--graph-check" in args
+NATIVE_ENV_VARS = {"codex": "CODEX_THREAD_ID",
+                   "claude": "CLAUDE_CODE_SESSION_ID",
+                   "opencode": "OPENCODE_SESSION_ID"}
 def native_env_name(agent_name):
     # Claude Code, Codex, and OpenCode all expose native session identity through
     # process env vars. OpenCode's `ses_` slug was observed in the pinned V2.4.2
     # runtime (`OPENCODE_SESSION_ID`) even though an earlier contract claimed it
     # was hook-only (#932); the binding adapter remains the source of lineage.
-    return {"codex": "CODEX_THREAD_ID",
-            "claude": "CLAUDE_CODE_SESSION_ID",
-            "opencode": "OPENCODE_SESSION_ID"}.get(agent_name)
+    return NATIVE_ENV_VARS.get(agent_name)
 def project_identity():
     try:
         common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True, stderr=subprocess.DEVNULL).strip()
@@ -371,6 +372,28 @@ if native_id:
         emit(p,d,"exact","native_id"); raise SystemExit(0)
     cross = [(p,d) for p,d in records if d.get("schema_version") == 1 and d.get("agent") == agent and d.get("native", {}).get("session_id") == native_id]
     emit(None, None, "none", "cross_project" if cross else "not_found"); raise SystemExit(3 if cross else 1)
+def other_provider_env_conflict(record_agent):
+    """Classify the ambient IDs that are not this record's own provider.
+
+    - an inherited ID with no matching active record is ignored (a host process
+      can carry another provider's exported ID);
+    - an ID that matches an in-project record is a genuine second identity, so
+      the caller must fail closed rather than guess which one owns the process.
+    Returns "ambiguous" or "".
+    """
+    for agent_name, env_name in NATIVE_ENV_VARS.items():
+        if agent_name == record_agent:
+            continue
+        value = os.environ.get(env_name)
+        if not value:
+            continue
+        if any(record.get("schema_version") == 1 and
+               record.get("project", {}).get("identity") == project_id and
+               record.get("agent") == agent_name and
+               record.get("native", {}).get("session_id") == value
+               for _, record in records):
+            return "ambiguous"
+    return ""
 env_file = os.environ.get("RIG_SESSION_FILE")
 if "RIG_SESSION_FILE" in os.environ:
     p = confined_session_path(env_file)
@@ -400,6 +423,8 @@ if "RIG_SESSION_FILE" in os.environ:
             native_env_id = os.environ.get(env_name) if env_name else None
             if native_env_id and d.get("native", {}).get("session_id") != native_env_id:
                 emit(None, None, "none", "native_conflict"); raise SystemExit(3)
+            if other_provider_env_conflict(d.get("agent")) == "ambiguous":
+                emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
         emit(p, d, "exact", "launcher_file"); raise SystemExit(0)
     # The launcher can keep exporting an ended record's original path. A
     # completed record moves into done/; SessionEnd leaves an inactive record
@@ -427,12 +452,11 @@ if "RIG_SESSION_FILE" in os.environ:
             origin_native_id = origin.get("native", {}).get("session_id")
             if not origin_native_id or origin_agent not in ("claude", "codex", "opencode"):
                 emit(None, None, "none", "invalid_launcher_file"); raise SystemExit(3)
-            native_env_signals = [("codex", os.environ.get("CODEX_THREAD_ID")),
-                                  ("claude", os.environ.get("CLAUDE_CODE_SESSION_ID")),
-                                  ("opencode", os.environ.get("OPENCODE_SESSION_ID"))]
-            if any(value and (env_agent != origin_agent or value != origin_native_id)
-                   for env_agent, value in native_env_signals):
+            origin_env_id = os.environ.get(native_env_name(origin_agent))
+            if origin_env_id and origin_env_id != origin_native_id:
                 emit(None, None, "none", "native_conflict"); raise SystemExit(3)
+            if other_provider_env_conflict(origin_agent) == "ambiguous":
+                emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
             same_native = [(q, record) for q, record in records if record.get("schema_version") == 1 and
                            record.get("agent") == origin_agent and record.get("native", {}).get("session_id") == origin_native_id]
             if any(record.get("project", {}).get("identity") != project_id for _, record in same_native):

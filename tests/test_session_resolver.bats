@@ -378,6 +378,9 @@ json.dump({
   [ "$status" -eq 3 ]; [[ "$output" == *'"reason": "launcher_anchor_conflict"'* ]] || return 1
   run env RIG_SESSION_FILE="$first_file" RIG_SESSION_ANCHOR="$first_anchor" CLAUDE_CODE_SESSION_ID=other-native "$CASE_DIR/bin/rig" session current --json
   [ "$status" -eq 3 ]; [[ "$output" == *'"reason": "native_conflict"'* ]] || return 1
+  # An inherited OpenCode ID with no bound record must not block the continuation.
+  run env RIG_SESSION_FILE="$first_file" RIG_SESSION_ANCHOR="$first_anchor" OPENCODE_SESSION_ID=ses_inherited "$CASE_DIR/bin/rig" session current --json
+  [ "$status" -eq 0 ]; [[ "$output" == *'"reason": "launcher_continuation"'* ]] || return 1
   run env RIG_SESSION_FILE="$first_file" RIG_SESSION_ANCHOR="$first_anchor" CLAUDE_CODE_SESSION_ID=prompt-inactive \
     "$CASE_DIR/bin/rig" session-name set --final --json 'resumed name'
   [ "$status" -eq 0 ]
