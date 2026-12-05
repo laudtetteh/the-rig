@@ -839,6 +839,38 @@ SH
   if grep -rq 'laudtetteh/the-rig' "$TEST_PROJECT"; then return 1; fi
 }
 
+@test "upstream placeholder: the survey reports a pristine converted install up to date" {
+  run_installer --strategy upgrade --contribute
+  [ "$status" -eq 0 ]
+
+  # Execute the shipped survey logic, not a copy: this is the regression that
+  # caught a broken sed delimiter and Claude-only paths in the generated
+  # mirrors.
+  local doc="$TEST_PROJECT/.claude/commands/rig-upgrade.md" slug pattern
+  slug="$(grep -v '^[[:space:]]*#' "$REPO_ROOT/installer/upstream-repo.txt" 2>/dev/null |
+    grep -v '^[[:space:]]*$' | head -1)"
+  [ -n "$slug" ]
+  eval "$(grep -E '^UPSTREAM_SLOT_PATTERN' "$doc")"
+  eval "$(sed -n '/^_tpl_renders_base() {/,/^}/p' "$doc")"
+  eval "$(sed -n '/^_diff_tpl() {/,/^}/p' "$doc")"
+  BASE_BRANCH=main
+  REPO="$TEST_PROJECT"
+  UPSTREAM_REPO="$slug"
+
+  local rel out
+  for rel in .claude/commands/rig-help.md \
+             .claude/commands/rig-upgrade.md \
+             .claude/commands/rig-ship.md \
+             .claude/commands/rig-gaps.md; do
+    [ -f "$TEST_PROJECT/$rel" ] || return 1
+    out="$(_diff_tpl "$rel" "$REPO_ROOT/templates/project/$rel" "$TEST_PROJECT/$rel")"
+    if [[ "$out" != up-to-date:* ]]; then
+      echo "survey mismatch for $rel: $out"
+      return 1
+    fi
+  done
+}
+
 @test "upstream placeholder: a customized v1.34.0 file is preserved on upgrade" {
   local previous="$TEMP_DIR/v1.34.0"
   mkdir -p "$previous"

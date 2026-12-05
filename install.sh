@@ -368,7 +368,9 @@ if "base" in modes:
     content = content.replace("[BASE_BRANCH]", base_branch)
 if "name" in modes:
     content = content.replace("[Project Name]", project_name)
-if "upstream" in modes:
+if "upstream" in modes and upstream_repo:
+    # An unreadable slug source must leave the placeholder visible, not
+    # replace it with an empty string.
     content = content.replace("[UPSTREAM_REPO]", upstream_repo)
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(content)
@@ -1448,7 +1450,7 @@ done
 # --version working on a partial source tree (they exit inside the loop above);
 # a real render without the file warns and leaves the placeholder visible
 # instead of failing the whole run.
-if [[ "$_UPSTREAM_REPO_MISSING" == true ]]; then
+if [[ "$_UPSTREAM_REPO_MISSING" == true && "$DO_PROJECT" == true ]]; then
   # stderr, not warn(): --preflight --json and agent mode own stdout.
   echo -e "${YELLOW}!${RESET} installer/upstream-repo.txt is missing a repository slug; [UPSTREAM_REPO] will not be rendered." >&2
 fi
@@ -7429,7 +7431,7 @@ PYEOF
       *" base "*) sed_inplace "s/\\[BASE_BRANCH\\]/${_BASE_ESC}/g" "$f" ;;
     esac
     case " $modes " in
-      *" upstream "*) sed_inplace "s/\\[UPSTREAM_REPO\\]/${_UPSTREAM_ESC}/g" "$f" ;;
+      *" upstream "*) [[ -n "$UPSTREAM_REPO" ]] && sed_inplace "s/\\[UPSTREAM_REPO\\]/${_UPSTREAM_ESC}/g" "$f" ;;
     esac
     # Refresh the manifest hash for whatever this substitution just changed.
     # A manifest entry recorded earlier in this same run (by copy_file()'s
