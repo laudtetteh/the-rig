@@ -281,7 +281,7 @@ touch "$RIG_DIR/memory/.rig-contribute-enabled"
 
 <!--
   When this sentinel file exists, the `rig-gaps --submit` command can create issues in
-  `laudtetteh/the-rig` via the `gh` CLI. Each entry is reviewed and confirmed
+  `[UPSTREAM_REPO]` via the `gh` CLI. Each entry is reviewed and confirmed
   individually before submission. Requires `gh auth login` with public repo access.
   The file is gitignored — opt-in is per-machine, not per-repo.
 -->

@@ -272,7 +272,7 @@ REWORDED = {
     "When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.":
         "When set, the `rig-gaps --push` command appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.",
     "When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.":
-        "When this sentinel file exists, the `rig-gaps --submit` command can create issues in `laudtetteh/the-rig` via the `gh` CLI.",
+        "When this sentinel file exists, the `rig-gaps --submit` command can create issues in `[UPSTREAM_REPO]` via the `gh` CLI.",
     # #824: the "How to run locally" example is a placeholder with an opt-in
     # Docker hint, so a project without Docker is not told to run a stack.
     "# Full stack":

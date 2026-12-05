@@ -11,12 +11,12 @@
 # on a later upgrade run, but on the very run that wrote it. Confirmed live
 # under --strategy agent-upgrade: 4 of 5 updated files (every one actually
 # containing [BASE_BRANCH]) kept their pre-substitution hash in both
-# manifest files despite fresh on-disk content; the 5th (rig-upgrade.md)
-# has no [BASE_BRANCH] placeholder at all, which is why it was the one file
-# that happened to already work. This bug isn't agent-upgrade-specific --
-# it reproduces on a plain first-time --strategy merge install too, since
-# _subst_base_branch() always runs after the manifest-writing copy loop
-# regardless of strategy.
+# manifest files despite fresh on-disk content. rig-upgrade.md was the fifth
+# candidate but is never base-substituted -- its [BASE_BRANCH] mentions are
+# documentation -- so #887 renders only its [UPSTREAM_REPO] site. This bug
+# isn't agent-upgrade-specific -- it reproduces on a plain first-time
+# --strategy merge install too, since _subst_base_branch() always runs after
+# the manifest-writing copy loop regardless of strategy.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
@@ -214,4 +214,39 @@ entries = {a["path"]: a for a in doc["artifacts"]}
 assert entries[rel]["classification"] == "unmodified-since-install"
 assert rel not in {c["path"] for c in doc["conflicts"]}
 PYEOF
+}
+
+@test "upstream-only command files keep [BASE_BRANCH] documentation and converge without a perpetual update (#887)" {
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --base-branch trunk --tracking repo --strategy merge --contribute
+  [ "$status" -eq 0 ]
+
+  local rel actual manifest
+  for rel in .claude/commands/rig-gaps.md .claude/commands/rig-help.md \
+             .claude/commands/rig-upgrade.md; do
+    [ -f "$TEST_PROJECT/$rel" ]
+    # The slug is rendered; the placeholder is gone.
+    run grep -q '\[UPSTREAM_REPO\]' "$TEST_PROJECT/$rel"
+    [ "$status" -ne 0 ]
+    run grep -q 'laudtetteh/the-rig' "$TEST_PROJECT/$rel"
+    [ "$status" -eq 0 ]
+
+    actual="$(sha256sum "$TEST_PROJECT/$rel" 2>/dev/null | awk '{print $1}' || shasum -a 256 "$TEST_PROJECT/$rel" | awk '{print $1}')"
+    manifest="$(grep "  ${rel}$" "$TEST_PROJECT/.rig/memory/.rig-manifest" 2>/dev/null | awk '{print $1}')"
+    [ -n "$manifest" ]
+    [ "$actual" = "$manifest" ]
+  done
+  # rig-upgrade documents [BASE_BRANCH]; base substitution must not touch it.
+  run grep -q '\[BASE_BRANCH\]' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  [ "$status" -eq 0 ]
+  run grep -q '== "trunk"' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  [ "$status" -ne 0 ]
+
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --base-branch trunk --tracking repo --strategy upgrade --contribute
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Updated: 0"* ]] || return 1
+  [[ "$output" != *"Updated: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" != *"User-modified file: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
 }

@@ -251,6 +251,30 @@ Original body.
   [[ "$output" == *'"base_source":"recorded-hash"'* ]] || return 1
 }
 
+@test "historical base: an upstream-rendered baseline resolves after the placeholder conversion (#887)" {
+  _build_history
+  # A command file that ships the [UPSTREAM_REPO] placeholder. The manifest
+  # records the rendered slug, so the resolver must offer the upstream
+  # rendering as a candidate or every customized converted file refuses.
+  local rel=".claude/commands/rig-help.md"
+  _write_template "$rel" "See https://github.com/[UPSTREAM_REPO]/blob/main/README.md
+"
+  _release "v1.30.0"
+  # Move the checked-out template on, so this exercises the tag scan rather
+  # than the worktree candidate.
+  printf 'worktree moved on\n' > "$SOURCE_REPO/templates/project/$rel"
+
+  local slug baseline
+  slug="$(awk '!/^[[:space:]]*#/ && NF { print $1; exit }' "$REPO_ROOT/installer/upstream-repo.txt")"
+  baseline="$(_sha256_string "See https://github.com/$slug/blob/main/README.md
+")"
+
+  _resolve --rel "$rel" --recorded-hash "$baseline"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.30.0"'* ]] || return 1
+}
+
 # ── Checked-out template candidate ───────────────────────────────────────────
 
 @test "historical base: resolves from the checked-out template before any tag" {

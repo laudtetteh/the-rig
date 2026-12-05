@@ -65,6 +65,22 @@ prompt_context() {
   [[ "$CONTEXT" != *"/rig-post-merge"* && "$CONTEXT" != *"/rig-wrap"* ]] || return 1
 }
 
+@test "OpenCode reminders name /rig-post-merge and /rig-wrap in both hooks (#897)" {
+  write_marker abc123 2026-07-31T10:20:30-07:00
+  touch "$RIG_DIR/memory/.wrap-needed"
+  prompt_context opencode
+  [[ "$CONTEXT" == *"Run /rig-post-merge now"* ]] || return 1
+  [[ "$CONTEXT" == *"without running /rig-wrap."* ]] || return 1
+  [[ "$CONTEXT" != *'$rig-post-merge'* && "$CONTEXT" != *"the rig-post-merge workflow"* ]] || return 1
+
+  # The session-start copy of the shared helper must agree with prompt-submit.
+  run env RIG_AGENT=opencode RIG_SESSION_PID=613613 bash -c 'cd "$1" && printf "%s" "{\"source\":\"startup\"}" | bash .claude/hooks/session-start.sh' _ "$CASE_DIR"
+  [ "$status" -eq 0 ]
+  start_context=$(OUTPUT="$output" python3 -c 'import json,os; print(json.loads(os.environ["OUTPUT"])["hookSpecificOutput"]["additionalContext"])')
+  [[ "$start_context" == *"Run /rig-post-merge now"* ]] || return 1
+  [[ "$start_context" != *'$rig-post-merge'* && "$start_context" != *"the rig-post-merge workflow"* ]] || return 1
+}
+
 @test "an unknown provider gets a neutral workflow name" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   prompt_context other-agent

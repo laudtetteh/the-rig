@@ -236,15 +236,15 @@ def tree_id(source_repo, tag, path):
 def renderings(raw, repo_root, base_branch, project_name):
     """Every rendering of `raw` that could legitimately have landed on disk.
 
-    The installer does not substitute uniformly. [BASE_BRANCH] is rewritten
-    only in an allowlist of files (_subst_base_branch() in install.sh covers
-    CLAUDE.md, rig-ship.md, post-merge.md, and POST_MERGE_WORKFLOW.md),
-    [REPO_ROOT] only in settings.json, and [Project Name] only in CLAUDE.md --
-    while rendered_project_template_hash() renders any file containing a
-    placeholder for *comparison*. Which set applied also varied across the
-    releases this resolver scans.
+    The installer does not substitute uniformly. Which placeholders apply
+    depends on the installed relative path (project_template_placeholders() in
+    install.sh): [BASE_BRANCH] in CLAUDE.md and the ship/post-merge workflows,
+    [UPSTREAM_REPO] in those plus rig-gaps/rig-help/rig-upgrade, [REPO_ROOT]
+    only in settings.json, and [Project Name] only in CLAUDE.md. Templates that
+    merely document a placeholder are copied verbatim. Which set applied also
+    varied across the releases this resolver scans.
 
-    Rather than hard-coding one release's allowlist and silently failing on
+    Rather than hard-coding one release's policy and silently failing on
     the others, produce both the raw and the fully-substituted candidate and
     let hash equality decide. Trying more candidates cannot produce a wrong
     base: every one of them still has to hash to the manifest's recorded
@@ -259,6 +259,7 @@ def renderings(raw, repo_root, base_branch, project_name):
     except UnicodeDecodeError:
         return candidates  # binary artifact: substitution does not apply
     substituted = text
+    upstream = upstream_repo_value()
     # `is not None`, not truthiness: an explicitly empty value is still a
     # substitution the installer performed, and treating it as "not supplied"
     # would leave the placeholder in place and fail to match the baseline.
@@ -268,6 +269,8 @@ def renderings(raw, repo_root, base_branch, project_name):
         substituted = substituted.replace("[BASE_BRANCH]", base_branch)
     if project_name is not None:
         substituted = substituted.replace("[Project Name]", project_name)
+    if upstream is not None:
+        substituted = substituted.replace("[UPSTREAM_REPO]", upstream)
     encoded = substituted.encode("utf-8")
     if encoded != raw:
         candidates.append(encoded)
@@ -385,6 +388,24 @@ def generated_candidate(source_repo, tag, rel, base_branch, seen_commands):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def upstream_repo_value():
+    """Return the current tree's upstream slug, or None when unreadable.
+
+    installer/upstream-repo.txt is the single source of truth (#887). A
+    historical generator is replayed from a temp directory that holds only the
+    .py file, so the value is passed through RIG_UPSTREAM_REPO instead.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "upstream-repo.txt")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            values = [line.strip() for line in handle
+                      if line.strip() and not line.lstrip().startswith("#")]
+    except OSError:
+        return None
+    return values[0] if len(values) == 1 else None
+
+
 def replay_generator(generator_file, commands_dir, name, inner, base_branch):
     """Run one generator over one command tree and return the named artifact."""
     sources = sorted(
@@ -397,10 +418,20 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch):
     output_dir = tempfile.mkdtemp(prefix=".rig-histbase-out.")
     try:
         try:
+            # The historical generator alone has no sibling upstream-repo.txt
+            # (issue #887). Supply the current tree's single-source slug so a
+            # converted template's [UPSTREAM_REPO] renders exactly as the
+            # downstream install did. Generators older than the placeholder
+            # ignore the variable.
+            env = dict(os.environ)
+            upstream = upstream_repo_value()
+            if upstream:
+                env["RIG_UPSTREAM_REPO"] = upstream
             proc = subprocess.run(
                 [sys.executable, generator_file, "--output", output_dir,
                  "--base-branch", base_branch or "[BASE_BRANCH]"] + sources,
                 capture_output=True,
+                env=env,
                 # A historical generator that hangs or reads stdin would
                 # otherwise stall the upgrade, or eat the interactive
                 # installer's input.
