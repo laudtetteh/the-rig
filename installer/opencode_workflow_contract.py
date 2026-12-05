@@ -14,9 +14,11 @@ project-scoped session-binding adapter (native `ses_` identity, plus fork/child
 parentage when the runtime reports it), and resolves an exact session from that
 bound native ID through `OPENCODE_SESSION_ID`, so `/rig-wrap`, `/rig-handoff`,
 and `/rig-session-name` run when `bin/rig session current --json` returns an
-exact active record. It installs no lifecycle-end, compaction, or commit-policy
-adapter; automatic wrap obligations, subagent control, and global delivery
-remain gated, and it makes no global-delivery claim. Claude Code and Codex hook,
+exact active record. It ships observation adapters for prompt/context,
+compaction, and the durable end, but installs no lifecycle or compaction
+injection/enforcement adapter and no commit-policy adapter; automatic wrap
+obligations, subagent control, and global delivery remain gated, and it makes
+no global-delivery claim. Claude Code and Codex hook,
 settings, and native-session instructions below apply only when those providers
 are selected and their adapters are active. Before a step that depends on a
 provider lifecycle end, compaction, commit policy, or enforcement outside the

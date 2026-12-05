@@ -13,7 +13,7 @@
 // Proven runtime facts (tests/fixtures/opencode/):
 //   - The native session ID is a server-generated `ses_` slug exposed to plugin
 //     hooks (`prompt`, `context`, `title`, and `execute.before` each carry a
-//     `sessionID`), not an ambient environment variable
+//     `sessionID`) and to tool shells as `OPENCODE_SESSION_ID`
 //     (session-binding-contract.py).
 //   - `ctx.session.get({ sessionID })` omits parentage for a ROOT session only.
 //     For a derived session it does expose it: a child carries `parentID`, and

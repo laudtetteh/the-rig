@@ -2534,7 +2534,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_session_binding", True,
-              "session binding installed for OpenCode 2.4.2 (root sessions plus native fork/child parentage when the runtime reports it); exact resolution and wrap work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context, durable end, compaction, and subagent control remain unavailable")
+              "session binding installed for OpenCode 2.4.2 (root sessions plus native fork/child parentage when the runtime reports it); exact resolution and wrap work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context and compaction are observed but not injected, durable end is observed but not enforced at, and subagent control remains unavailable")
 
 # Capabilities 3 and 4 of #752 are observation-only: a version-pinned consumer
 # normalizes prompt admission, context snapshots, and compaction events into an

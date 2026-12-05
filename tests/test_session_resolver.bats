@@ -180,8 +180,22 @@ json.dump({
   [[ "$output" == *'"reason": "cross_project"'* ]] || return 1
 }
 
-@test "OpenCode and Claude ambient ids together are ambiguous without an explicit agent" {
+@test "an inherited other-provider ambient id with no record does not block the bound one" {
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-oc-inherited.json" oc-inherited ses_ocInherited active opencode
+  # An OpenCode server launched from a Codex shell carries CODEX_THREAD_ID.
+  run env OPENCODE_SESSION_ID=ses_ocInherited CODEX_THREAD_ID=inherited-codex "$CASE_DIR/bin/rig" session resolve --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"anchor": "oc-inherited"'* && "$output" == *'"reason": "native_id"'* ]] || return 1
+
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-codex-bound.json" codex-bound codex-native active codex
+  run env CODEX_THREAD_ID=codex-native OPENCODE_SESSION_ID=ses_unrelated "$CASE_DIR/bin/rig" session resolve --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"anchor": "codex-bound"'* ]] || return 1
+}
+
+@test "two ambient ids that each have an active record are ambiguous" {
   write_native_session "$CASE_DIR/.rig/memory/sessions/session-oc-ambiguous.json" oc-anchor ses_ocAmbiguous active opencode
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-claude-ambiguous.json" claude-anchor claude-other active claude
   run env OPENCODE_SESSION_ID=ses_ocAmbiguous CLAUDE_CODE_SESSION_ID=claude-other "$CASE_DIR/bin/rig" session resolve --json
   [ "$status" -eq 2 ]
   [[ "$output" == *'"reason": "ambiguous_native_provider"'* ]] || return 1
@@ -190,6 +204,14 @@ json.dump({
     "$CASE_DIR/bin/rig" session resolve --agent opencode --native-session-id ses_ocAmbiguous --json
   [ "$status" -eq 0 ]
   [[ "$output" == *'"anchor": "oc-anchor"'* ]] || return 1
+}
+
+@test "a launcher file wins over an inherited other-provider ambient id" {
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-launcher-codex.json" launcher-codex codex-launcher active codex
+  run env RIG_SESSION_FILE="$CASE_DIR/.rig/memory/sessions/session-launcher-codex.json" \
+    CODEX_THREAD_ID=codex-launcher OPENCODE_SESSION_ID=ses_inherited "$CASE_DIR/bin/rig" session current --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"anchor": "launcher-codex"'* && "$output" == *'"reason": "launcher_file"'* ]] || return 1
 }
 
 @test "OpenCode retrofit binds the ambient session id from the environment" {
