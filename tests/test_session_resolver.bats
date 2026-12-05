@@ -13,7 +13,7 @@ setup() {
   chmod +x "$CASE_DIR/bin/rig" "$CASE_DIR/bin/rig-tab-title-watch"
   git -C "$CASE_DIR" init -q
   git -C "$CASE_DIR" checkout -q -b feat/current
-  unset RIG_SESSION_FILE RIG_SESSION_ANCHOR RIG_SESSION_PID RIG_SESSION_BRANCH CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID
+  unset RIG_SESSION_FILE RIG_SESSION_ANCHOR RIG_SESSION_PID RIG_SESSION_BRANCH CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID OPENCODE_SESSION_ID
 }
 
 @test "macOS Bash 3.2 current without a record reports a reason for JSON and human callers" {
@@ -163,6 +163,43 @@ json.dump({
   run env CODEX_THREAD_ID=codex-thread-id RIG_SESSION_PID=999999 "$CASE_DIR/bin/rig" session resolve --json
   [ "$status" -eq 0 ]
   [[ "$output" == *'"anchor": "codex-anchor"'* && "$output" == *'"agent": "codex"'* && "$output" == *'"reason": "native_id"'* ]] || return 1
+}
+
+@test "resolver binds an ambient OpenCode session id with no launcher file or PID sentinel" {
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-opencode-native.json" opencode-anchor ses_opencodeNative01 active opencode
+  run env OPENCODE_SESSION_ID=ses_opencodeNative01 RIG_SESSION_PID=999999 "$CASE_DIR/bin/rig" session resolve --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"anchor": "opencode-anchor"'* && "$output" == *'"agent": "opencode"'* && "$output" == *'"reason": "native_id"'* && "$output" == *'"confidence": "exact"'* ]] || return 1
+}
+
+@test "OpenCode ambient session id bound to another project fails closed" {
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-opencode-foreign.json" foreign-opencode ses_opencodeForeign active opencode
+  PATH_F="$CASE_DIR/.rig/memory/sessions/session-opencode-foreign.json" python3 -c 'import json,os; p=os.environ["PATH_F"]; d=json.load(open(p)); d["project"]["identity"]="a-different-project"; json.dump(d,open(p,"w"))'
+  run env OPENCODE_SESSION_ID=ses_opencodeForeign "$CASE_DIR/bin/rig" session resolve --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason": "cross_project"'* ]] || return 1
+}
+
+@test "OpenCode and Claude ambient ids together are ambiguous without an explicit agent" {
+  write_native_session "$CASE_DIR/.rig/memory/sessions/session-oc-ambiguous.json" oc-anchor ses_ocAmbiguous active opencode
+  run env OPENCODE_SESSION_ID=ses_ocAmbiguous CLAUDE_CODE_SESSION_ID=claude-other "$CASE_DIR/bin/rig" session resolve --json
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'"reason": "ambiguous_native_provider"'* ]] || return 1
+
+  run env OPENCODE_SESSION_ID=ses_ocAmbiguous CLAUDE_CODE_SESSION_ID=claude-other \
+    "$CASE_DIR/bin/rig" session resolve --agent opencode --native-session-id ses_ocAmbiguous --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"anchor": "oc-anchor"'* ]] || return 1
+}
+
+@test "OpenCode retrofit binds the ambient session id from the environment" {
+  run env -u RIG_SESSION_FILE -u RIG_SESSION_ANCHOR OPENCODE_SESSION_ID=ses_ocRetrofit \
+    "$CASE_DIR/bin/rig" session retrofit --agent opencode --from-env --source resume --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"ok": true'* ]] || return 1
+  run env OPENCODE_SESSION_ID=ses_ocRetrofit RIG_SESSION_PID=999999 "$CASE_DIR/bin/rig" session current --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"agent": "opencode"'* && "$output" == *'"confidence": "exact"'* ]] || return 1
 }
 
 @test "resolver refuses ambiguous raw provider IDs when both native host env vars are present" {

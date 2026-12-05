@@ -60,6 +60,37 @@ if bad:
 PYEOF
 }
 
+@test "the OpenCode boundary never denies an adapter that ships beside it" {
+  python3 - "$REPO_ROOT" <<'PYEOF'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root / "installer"))
+from opencode_workflow_contract import OPEN_CODE_BOUNDARY, guard_body
+
+plugins = {path.stem for path in (root / "templates/project/.opencode/plugins").glob("rig-*.ts")}
+# The boundary said "does not install an OpenCode lifecycle, session ... adapter"
+# for four releases after those adapters shipped, because no test compared the
+# sentence to the directory (#932). Tie each denial to the adapter that disproves it.
+denials = {
+    "does not install an OpenCode lifecycle, session": "rig-session",
+    "no OpenCode session adapter": "rig-session",
+    "does not install an OpenCode lifecycle": "rig-lifecycle",
+}
+for phrase, adapter in denials.items():
+    if adapter in plugins and phrase in OPEN_CODE_BOUNDARY:
+        raise SystemExit(f"boundary denies {adapter}: {phrase}")
+if "rig-session" in plugins and "session-binding adapter" not in OPEN_CODE_BOUNDARY:
+    raise SystemExit("rig-session.ts ships but the boundary does not name the binding adapter")
+# No command-name entry gate: a gate is only honest when the command body itself
+# states the requirement, so the generator must not prepend one.
+body = guard_body("rig-wrap", "# Command: /rig-wrap\n")
+if "Stop before starting" in body or "unavailable in the OpenCode project delivery tier" in body:
+    raise SystemExit("guard_body reintroduced a blanket entry gate")
+PYEOF
+}
+
 @test "every adapter directory carries a core module and a plugin entry" {
   local name
   for name in "$ADAPTERS"/rig-*/; do

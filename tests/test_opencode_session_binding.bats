@@ -138,7 +138,8 @@ checks = {item["name"]: item for item in json.loads(sys.argv[1])["checks"]}
 binding = checks["opencode_session_binding"]
 assert binding["state"] == "pass", binding
 assert "root sessions plus native fork/child parentage" in binding["detail"], binding
-assert "wrap, and subagents remain unavailable" in binding["detail"], binding
+assert "exact resolution and wrap work when OPENCODE_SESSION_ID resolves" in binding["detail"], binding
+assert "subagent control remain unavailable" in binding["detail"], binding
 # The guard check must stay independent: it is not reworded into a parity claim.
 guard = checks["opencode_guard_adapter"]
 assert guard["state"] == "pass", guard
