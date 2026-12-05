@@ -32,9 +32,12 @@ symlink-ancestor escapes (including `..` through a symlink ancestor, resolved
 at the OS destination rather than the lexical parent — see
 `tests/test_opencode_guard_adapter.bats`), multi-target patches containing one
 protected target, unparseable patches, unknown versions, unknown tools, and the
-shipped `protected-paths.txt` itself. The adapter always protects its own two files and
-the `[REPO]/.rigpath` pointer, so an agent cannot repoint governance at a decoy
-directory. Shell protection is conservative string/path detection over the raw
+shipped `protected-paths.txt` itself. The adapter always protects all four
+adapter entry points and their core modules — `rig-guard`, `rig-session`,
+`rig-lifecycle`, and `rig-observer` — regardless of whether the project policy
+file lists them or the manifest is readable, plus the `[REPO]/.rigpath` pointer,
+so an agent cannot disable governance by editing a sibling adapter or repoint it
+at a decoy directory. Shell protection is conservative string/path detection over the raw
 command, so a shell command that only reads a protected path is refused too; no
 parsed authoritative target list is claimed. FIFO/race behavior, commit policy,
 lifecycle, session, compaction, wrap, subagents, global delivery, and an
