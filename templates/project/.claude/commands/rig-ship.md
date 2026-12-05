@@ -302,11 +302,31 @@ Work through the following. Report the result of each check:
 - [ ] Dependency impact checked — generated artifacts, downstream install/upgrade
       paths, <repo>/docs/examples, runtime surfaces, and persistent state contracts are
       updated or explicitly N/A
+- [ ] **Repository docs** — classify the change set's repository documentation. Name
+      the class — repository docs, Rig docs, Rig memory, or shipped template prose;
+      bare "docs" is not a pass. Report exactly one of:
+      `repository docs updated: <paths>` — the change set edits repository docs: a
+      user-facing surface changed and its covering doc is updated in this change
+      set, or a doc-only correction fixes a stale claim;
+      `repository docs already accurate: <paths>` — the change touches documented
+      behaviour and the existing repository doc already describes it correctly, so
+      no edit is needed; or
+      `no repository doc: <reason>` — no repository doc describes this change set:
+      tests only, a behaviour-neutral refactor, Rig docs only, or Rig memory only.
+      The reason is required; `no repository doc` alone is not a pass.
+      Shipped template prose (`<repo>/templates/**`, `install.sh`) is product text,
+      not repository docs: a prose-only change takes no repository-doc update,
+      classify it `no repository doc: shipped template prose only`, and it still
+      gets the provider-applicability check.
+      A changed public surface with no repository doc and no reason is a finding.
 - [ ] If `Dockerfile`, `requirements.txt`, `package.json`, or service layer was
       touched: in-container verification has been run per `$RIG_DIR/rules/verification.md`
 - [ ] `git status --short` checked for untracked files from Docker volume mounts
 
 If any item cannot be confirmed, stop and resolve it before continuing.
+
+Report the repository-docs classification line in the pre-ship summary and copy it
+into the PR body.
 
 ---
 
@@ -737,6 +757,7 @@ If no template exists, use this fallback. The `## Closes` section follows the
 - Downstream install/upgrade:
 - Cross-agent/runtime parity:
 - Docs/examples:
+- Repository docs: `repository docs updated: <paths>` | `repository docs already accurate: <paths>` | `no repository doc: <reason>`
 - Persistent state:
 - Runtime/config dependencies:
 
@@ -770,6 +791,14 @@ Closes #13
 
 Do not combine issue numbers on one `Closes` line. If one issue is only partially
 delivered, list it under `Notes` or a progress section instead of `Closes`.
+
+The PR body must carry the ship classification from Step 4 in the `Repository
+docs:` row under `## Dependency impact`: `repository docs updated: <paths>`,
+`repository docs already accurate: <paths>`, or `no repository doc: <reason>`.
+That row records documentation currency. The older `Docs/examples:` row is
+different: it checks that snippets and examples already changed by the diff match
+the real CLI/API shape. When a PR template is in use, put the same line in its
+dependency-impact section.
 
 Push the committed branch before creating the PR. Stop on push failure; a local
 commit is not a remote PR head:
@@ -932,7 +961,23 @@ After the last PR in a batch of 2+ related changes opens (or merges), run this c
 
 - [ ] Tests pass on main
 - [ ] CLI help text matches new behavior
-- [ ] `README.md` and `<repo>/docs/how-it-works.md` reflect any new commands or behavior
+- [ ] **Repository docs** — classify the change set's repository documentation. Name
+      the class — repository docs, Rig docs, Rig memory, or shipped template prose;
+      bare "docs" is not a pass. Report exactly one of:
+      `repository docs updated: <paths>` — the change set edits repository docs: a
+      user-facing surface changed and its covering doc is updated in this change
+      set, or a doc-only correction fixes a stale claim;
+      `repository docs already accurate: <paths>` — the change touches documented
+      behaviour and the existing repository doc already describes it correctly, so
+      no edit is needed; or
+      `no repository doc: <reason>` — no repository doc describes this change set:
+      tests only, a behaviour-neutral refactor, Rig docs only, or Rig memory only.
+      The reason is required; `no repository doc` alone is not a pass.
+      Shipped template prose (`<repo>/templates/**`, `install.sh`) is product text,
+      not repository docs: a prose-only change takes no repository-doc update,
+      classify it `no repository doc: shipped template prose only`, and it still
+      gets the provider-applicability check.
+      A changed public surface with no repository doc and no reason is a finding.
 - [ ] `CHANGELOG.md` has entries for all PRs in the batch
 - [ ] Inline comments are consistent with what the code actually does
 - [ ] Run `/rig-wrap` to write `CONTEXT_SNAPSHOT.md` before starting the next group

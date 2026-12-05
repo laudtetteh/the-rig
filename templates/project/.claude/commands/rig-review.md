@@ -219,9 +219,44 @@ its real CLI flags over grepping for a keyword.
 
 ---
 
+## Step 4.6 — Repository documentation check
+
+Review whether the change set still describes itself. The target class is
+**repository docs**: tracked, shipped documentation in the project repository
+(`README.md`, `PROJECT_BRIEF.md`, `CHANGELOG.md`, `<repo>/docs/**`,
+`<repo>/docs/features/**`). Rig docs (maintainer artifacts in the `$RIG_DIR`
+docs directory), Rig memory (`$RIG_DIR/memory/**`), and shipped template prose
+(`<repo>/templates/**`, `install.sh`) are different classes. Name the class; a
+bare "docs" is never an answer. The vocabulary is defined in the shipped
+[glossary](https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md).
+
+Apply four checks:
+
+1. **Changed surface named** — every changed command, flag, config key, hook, or
+   user-visible behaviour is named in the repository doc that covers it, or the
+   ship line says why there is none.
+2. **Claim still true** — every documentation claim the diff touches is still true
+   against the code: versions, counts, file paths, command syntax, examples. Read
+   the surrounding paragraph, not only the changed line.
+3. **Provider applicability** — in a multi-provider project, a capability statement
+   names the providers it applies to. A provider-only surface is labelled as such
+   and is never described as the generic path; provider neutrality is not claimed
+   where the code does not deliver it. This applies to repository docs and to
+   shipped template prose.
+4. **Uncovered public surface is a finding** — a changed public surface with no
+   repository doc and no reason is a finding, not a pass. A repository-doc-only
+   change passes unless it touches a stale claim. A Rig-docs-only change never
+   requires a repository-doc update.
+
+Report the classification line exactly as `/rig-ship` states it:
+`repository docs updated: <paths>`, `repository docs already accurate: <paths>`,
+or `no repository doc: <reason>`.
+
+---
+
 ## Step 5 — Structured findings
 
-Analyse the diff and classify findings into five categories. Only surface real issues — do not pad with non-issues. Write "None" for a category with nothing to flag.
+Analyse the diff and classify findings into six categories. Only surface real issues — do not pad with non-issues. Write "None" for a category with nothing to flag.
 
 Each finding carries its reproduction state:
 
@@ -239,6 +274,12 @@ Each finding carries its reproduction state:
 **Dependency impact gaps** — upstream/downstream surfaces, generated artifacts,
 <repo>/docs/examples, or runtime contracts that are affected by the change but were not
 updated or validated.
+
+**Documentation currency** — repository docs that no longer describe a changed
+command, flag, config key, hook, or user-visible behaviour; stale claims about
+versions, counts, paths, or command syntax; a provider-only surface described as
+the generic path, or an unlabelled capability sentence in a multi-provider
+project; a changed public surface with no repository doc and no reason.
 
 **Style and conventions** — deviations from `$RIG_DIR/rules/coding-standards.md`; naming inconsistencies; dead code; commented-out code in committed changes.
 
@@ -275,6 +316,11 @@ Full local suite: **not run** — focused checks above; CI owns the complete sui
 - `surface or artifact` — [validated by command/test | updated | N/A: reason]
 - ...
 
+### Repository documentation
+
+- Classification: `repository docs updated: <paths>` | `no repository doc: <reason>`
+- Provider applicability: PASS / FAIL / N/A — evidence
+
 ### Findings
 
 **Logic errors**
@@ -287,6 +333,9 @@ Full local suite: **not run** — focused checks above; CI owns the complete sui
 - [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None
 
 **Dependency impact gaps**
+- [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None
+
+**Documentation currency**
 - [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None
 
 **Style**

@@ -633,7 +633,23 @@ touched multiple systems (e.g. both install.sh and command files).
 
 - [ ] **Tests pass** — all bats/unit/integration tests green on main after the merge
 - [ ] **CLI help text accurate** — any new behavior is reflected in `--help` output and flag descriptions
-- [ ] **Docs updated** — `README.md`, `<repo>/docs/how-it-works.md`, and feature docs reflect new commands or changed behavior
+- [ ] **Repository docs** — classify the change set's repository documentation. Name
+      the class — repository docs, Rig docs, Rig memory, or shipped template prose;
+      bare "docs" is not a pass. Report exactly one of:
+      `repository docs updated: <paths>` — the change set edits repository docs: a
+      user-facing surface changed and its covering doc is updated in this change
+      set, or a doc-only correction fixes a stale claim;
+      `repository docs already accurate: <paths>` — the change touches documented
+      behaviour and the existing repository doc already describes it correctly, so
+      no edit is needed; or
+      `no repository doc: <reason>` — no repository doc describes this change set:
+      tests only, a behaviour-neutral refactor, Rig docs only, or Rig memory only.
+      The reason is required; `no repository doc` alone is not a pass.
+      Shipped template prose (`<repo>/templates/**`, `install.sh`) is product text,
+      not repository docs: a prose-only change takes no repository-doc update,
+      classify it `no repository doc: shipped template prose only`, and it still
+      gets the provider-applicability check.
+      A changed public surface with no repository doc and no reason is a finding.
 - [ ] **CHANGELOG.md updated** — entries present for all PRs in the batch
 - [ ] **Comments consistent** — inline code comments match what the code actually does (stale comments are technical debt)
 - [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run the `rig-wrap` command to lock in the batch's state before starting the next group
