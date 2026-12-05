@@ -43,10 +43,13 @@ agent, native_id = option("--agent"), option("--native-session-id")
 verbose = "--verbose" in args
 graph_check = "--graph-check" in args
 def native_env_name(agent_name):
-    # Claude and Codex expose native session identity through process env vars.
-    # OpenCode does not: its native session ID is observed from a plugin hook,
-    # not an ambient env var, so there is no `--from-env` source for it.
-    return {"codex": "CODEX_THREAD_ID", "claude": "CLAUDE_CODE_SESSION_ID"}.get(agent_name)
+    # Claude Code, Codex, and OpenCode all expose native session identity through
+    # process env vars. OpenCode's `ses_` slug was observed in the pinned V2.4.2
+    # runtime (`OPENCODE_SESSION_ID`) even though an earlier contract claimed it
+    # was hook-only (#932); the binding adapter remains the source of lineage.
+    return {"codex": "CODEX_THREAD_ID",
+            "claude": "CLAUDE_CODE_SESSION_ID",
+            "opencode": "OPENCODE_SESSION_ID"}.get(agent_name)
 def project_identity():
     try:
         common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True, stderr=subprocess.DEVNULL).strip()
@@ -162,12 +165,14 @@ def emit(path, data, confidence, reason):
             env_name = native_env_name(agent)
             recovery_agent = agent if env_name and os.environ.get(env_name) == native_id else None
         else:
-            recovery_agent = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
+            recovery_agent = ("codex" if os.environ.get("CODEX_THREAD_ID") else
+                              "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else
+                              "opencode" if os.environ.get("OPENCODE_SESSION_ID") else None)
         if recovery_agent:
             out["recovery"] = f"bin/rig session retrofit --agent {recovery_agent} --from-env --source resume --json"
         elif agent == "opencode" and reason == "not_found":
-            # No ambient OpenCode session env exists; recovery names the native
-            # session explicitly rather than inventing an env source.
+            # No ambient ID in this process: name the native session explicitly
+            # rather than inferring one.
             out["recovery"] = f"bin/rig session bind --agent opencode --native-session-id {native_id} --source resume --json"
     if "--json" in sys.argv[1:]:
         print(json.dumps(out))
@@ -377,7 +382,8 @@ if "RIG_SESSION_FILE" in os.environ:
     if d and isinstance(d.get("schema_version"), int) and d["schema_version"] > 1:
         emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
     # A raw child can inherit its parent's launcher path and native ID.
-    if os.environ.get("CODEX_THREAD_ID") and os.environ.get("CLAUDE_CODE_SESSION_ID"):
+    if sum(bool(os.environ.get(name)) for name in
+           ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID")) > 1:
         emit(None, None, "ambiguous", "ambiguous_native_provider"); raise SystemExit(2)
     state = d.get("lifecycle", {}).get("state", d.get("status")) if d else None
     if p and d and state == "active" and "done" not in p.parts:
@@ -389,8 +395,12 @@ if "RIG_SESSION_FILE" in os.environ:
         if d.get("schema_version") == 1 and not d.get("native", {}).get("session_id"):
             emit(None, None, "none", "invalid_native_binding"); raise SystemExit(3)
         if d.get("schema_version") == 1: require_valid_graph([(p, d)])
-        native_agent = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else None
-        native_env_id = os.environ.get("CODEX_THREAD_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+        native_agent = ("codex" if os.environ.get("CODEX_THREAD_ID") else
+                        "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else
+                        "opencode" if os.environ.get("OPENCODE_SESSION_ID") else None)
+        native_env_id = (os.environ.get("CODEX_THREAD_ID") or
+                         os.environ.get("CLAUDE_CODE_SESSION_ID") or
+                         os.environ.get("OPENCODE_SESSION_ID"))
         if native_agent and (d.get("schema_version") != 1 or d.get("project", {}).get("identity") != project_id or
                              d.get("agent") != native_agent or d.get("native", {}).get("session_id") != native_env_id):
             emit(None, None, "none", "native_conflict"); raise SystemExit(3)
@@ -419,10 +429,11 @@ if "RIG_SESSION_FILE" in os.environ:
                 emit(None, None, "none", "cross_project"); raise SystemExit(3)
             origin_agent = origin.get("agent")
             origin_native_id = origin.get("native", {}).get("session_id")
-            if not origin_native_id or origin_agent not in ("claude", "codex"):
+            if not origin_native_id or origin_agent not in ("claude", "codex", "opencode"):
                 emit(None, None, "none", "invalid_launcher_file"); raise SystemExit(3)
             native_env_signals = [("codex", os.environ.get("CODEX_THREAD_ID")),
-                                  ("claude", os.environ.get("CLAUDE_CODE_SESSION_ID"))]
+                                  ("claude", os.environ.get("CLAUDE_CODE_SESSION_ID")),
+                                  ("opencode", os.environ.get("OPENCODE_SESSION_ID"))]
             if any(value and (env_agent != origin_agent or value != origin_native_id)
                    for env_agent, value in native_env_signals):
                 emit(None, None, "none", "native_conflict"); raise SystemExit(3)
@@ -444,8 +455,8 @@ if "RIG_SESSION_FILE" in os.environ:
 if unsupported: emit(None, None, "none", "unsupported_schema"); raise SystemExit(4)
 if malformed: emit(None, None, "none", "malformed_record"); raise SystemExit(4)
 refuse_historical_flat()
-# Claude Code and Codex both expose native session identity through process
-# environment variables, and every subprocess they spawn (hooks, and every
+# Claude Code, Codex, and OpenCode expose native session identity through
+# process environment variables, and every subprocess they spawn (hooks, and every
 # ad-hoc tool-call shell) inherits those values via normal fork/exec — unlike
 # RIG_SESSION_FILE/ANCHOR, which a hook script can only export into its own
 # short-lived process, or the PID-sentinel scheme below, which breaks once a
@@ -462,6 +473,8 @@ if os.environ.get("CODEX_THREAD_ID"):
     native_env_signals.append(("codex", os.environ.get("CODEX_THREAD_ID")))
 if os.environ.get("CLAUDE_CODE_SESSION_ID"):
     native_env_signals.append(("claude", os.environ.get("CLAUDE_CODE_SESSION_ID")))
+if os.environ.get("OPENCODE_SESSION_ID"):
+    native_env_signals.append(("opencode", os.environ.get("OPENCODE_SESSION_ID")))
 # With no exact provider/ID or launcher file, two ambient IDs cannot identify
 # which host owns this process.
 if len(native_env_signals) > 1:

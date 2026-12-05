@@ -2352,7 +2352,7 @@ except (OSError, ValueError):
 state_agents = state_data.get("agents") if isinstance(state_data, dict) else None
 if isinstance(state_agents, list) and "opencode" in state_agents:
     check("opencode_capabilities", True,
-          "OpenCode project target selected; global delivery, wrap, and subagent support are unavailable (pre-write enforcement, session binding, and prompt/context + compaction observation are reported separately)",
+          "OpenCode project target selected; global delivery and subagent control are unavailable (pre-write enforcement, session binding, prompt/context + compaction observation, and exact session resolution are reported separately)",
           state=ADVISORY)
 else:
     check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
@@ -2534,7 +2534,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_session_binding", True,
-              "session binding installed for OpenCode 2.4.2 (root sessions plus native fork/child parentage when the runtime reports it); prompt/context, compaction, wrap, and subagents remain unavailable")
+              "session binding installed for OpenCode 2.4.2 (root sessions plus native fork/child parentage when the runtime reports it); exact resolution and wrap work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context, durable end, compaction, and subagent control remain unavailable")
 
 # Capabilities 3 and 4 of #752 are observation-only: a version-pinned consumer
 # normalizes prompt admission, context snapshots, and compaction events into an
@@ -2565,7 +2565,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_lifecycle_consumer", True,
-              "prompt/context + compaction observation installed for OpenCode 2.4.2; session records, wrap, and end semantics remain unavailable")
+              "prompt/context + compaction observer installed for OpenCode 2.4.2 (records only when RIG_OPENCODE_LIFECYCLE_LOG is set); exact session resolution and wrap come from the session binding adapter, and durable end is observed separately")
 
 # Capabilities 5 and 6 of #752 are observation-only: a version-pinned observer
 # records the durable end signal and subagent lineage. It runs no wrap
@@ -4996,7 +4996,7 @@ session_retrofit() {
     case "$agent" in
       codex) env_name=CODEX_THREAD_ID; native_id="${CODEX_THREAD_ID:-}" ;;
       claude) env_name=CLAUDE_CODE_SESSION_ID; native_id="${CLAUDE_CODE_SESSION_ID:-}" ;;
-      opencode) env_name=; native_id="" ;; # OpenCode has no ambient session env var
+      opencode) env_name=OPENCODE_SESSION_ID; native_id="${OPENCODE_SESSION_ID:-}" ;;
     esac
   else
     [[ -n "$native_arg" ]] || { printf '{"ok":false,"reason":"invalid_input"}\n'; return 3; }
