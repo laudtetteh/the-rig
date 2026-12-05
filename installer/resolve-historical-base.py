@@ -236,15 +236,15 @@ def tree_id(source_repo, tag, path):
 def renderings(raw, repo_root, base_branch, project_name):
     """Every rendering of `raw` that could legitimately have landed on disk.
 
-    The installer does not substitute uniformly. [BASE_BRANCH] is rewritten
-    only in an allowlist of files (_subst_base_branch() in install.sh covers
-    CLAUDE.md, rig-ship.md, post-merge.md, and POST_MERGE_WORKFLOW.md),
-    [REPO_ROOT] only in settings.json, and [Project Name] only in CLAUDE.md --
-    while rendered_project_template_hash() renders any file containing a
-    placeholder for *comparison*. Which set applied also varied across the
-    releases this resolver scans.
+    The installer does not substitute uniformly. Which placeholders apply
+    depends on the installed relative path (project_template_placeholders() in
+    install.sh): [BASE_BRANCH] in CLAUDE.md and the ship/post-merge workflows,
+    [UPSTREAM_REPO] in those plus rig-gaps/rig-help/rig-upgrade, [REPO_ROOT]
+    only in settings.json, and [Project Name] only in CLAUDE.md. Templates that
+    merely document a placeholder are copied verbatim. Which set applied also
+    varied across the releases this resolver scans.
 
-    Rather than hard-coding one release's allowlist and silently failing on
+    Rather than hard-coding one release's policy and silently failing on
     the others, produce both the raw and the fully-substituted candidate and
     let hash equality decide. Trying more candidates cannot produce a wrong
     base: every one of them still has to hash to the manifest's recorded
@@ -259,6 +259,7 @@ def renderings(raw, repo_root, base_branch, project_name):
     except UnicodeDecodeError:
         return candidates  # binary artifact: substitution does not apply
     substituted = text
+    upstream = upstream_repo_value()
     # `is not None`, not truthiness: an explicitly empty value is still a
     # substitution the installer performed, and treating it as "not supplied"
     # would leave the placeholder in place and fail to match the baseline.
@@ -268,6 +269,8 @@ def renderings(raw, repo_root, base_branch, project_name):
         substituted = substituted.replace("[BASE_BRANCH]", base_branch)
     if project_name is not None:
         substituted = substituted.replace("[Project Name]", project_name)
+    if upstream is not None:
+        substituted = substituted.replace("[UPSTREAM_REPO]", upstream)
     encoded = substituted.encode("utf-8")
     if encoded != raw:
         candidates.append(encoded)

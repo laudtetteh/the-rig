@@ -313,61 +313,67 @@ is_project_upgrade_base() {
   return 1
 }
 
+# The placeholder set a project template receives at install time, keyed by
+# installed relative path. Everything else is copied verbatim, even when it
+# mentions a placeholder as documentation (bin/rig and PROJECT_BRIEF.md name
+# [Project Name]; UPGRADE_WORKFLOW.md names [BASE_BRANCH]; rig-upgrade.md
+# documents and compares against [BASE_BRANCH]). Rendering those would rewrite
+# documentation and make the manifest baseline unreachable (#887 review).
+project_template_placeholders() {
+  case "$1" in
+    CLAUDE.md) printf '%s' "base upstream name" ;;
+    .claude/settings.json) printf '%s' "repo_root" ;;
+    .claude/commands/rig-ship.md) printf '%s' "base upstream" ;;
+    .claude/commands/rig-post-merge.md) printf '%s' "base upstream" ;;
+    .rig/processes/SHIP_WORKFLOW.md) printf '%s' "base upstream" ;;
+    .rig/processes/POST_MERGE_WORKFLOW.md) printf '%s' "base upstream" ;;
+    .claude/commands/rig-gaps.md) printf '%s' "upstream" ;;
+    .claude/commands/rig-help.md) printf '%s' "upstream" ;;
+    .claude/commands/rig-upgrade.md) printf '%s' "upstream" ;;
+    *) printf '%s' "" ;;
+  esac
+}
+
 rendered_project_template_hash() {
   local src="$1"
   local base="${2:-}"
   local rel="${3:-}"
 
   is_project_upgrade_base "$base" "$rel" || return 0
+  local modes
+  modes="$(project_template_placeholders "$rel")"
+  [[ -n "$modes" ]] || return 0
   grep -Eq '\[(REPO_ROOT|BASE_BRANCH|Project Name|UPSTREAM_REPO)\]' "$src" 2>/dev/null || return 0
   command -v python3 >/dev/null 2>&1 || return 0
 
   local target_abs rendered_hash rendered_tmp
   target_abs="$(cd "$TARGET" && pwd)"
   rendered_tmp="$(mktemp /tmp/rig-rendered-template-XXXXXX)"
-  python3 - "$src" "$rendered_tmp" "$target_abs" "$BASE_BRANCH" "$PROJECT_NAME" "$UPSTREAM_REPO" <<'PYEOF'
+  python3 - "$src" "$rendered_tmp" "$target_abs" "$BASE_BRANCH" "$PROJECT_NAME" "$UPSTREAM_REPO" "$modes" <<'PYEOF'
 import json
 import shlex
 import sys
 
-source, target, repo_root, base_branch, project_name, upstream_repo = sys.argv[1:]
+source, target, repo_root, base_branch, project_name, upstream_repo, mode = sys.argv[1:]
+modes = set(mode.split())
 with open(source, "r", encoding="utf-8") as fh:
     content = fh.read()
-if source.endswith("/.claude/settings.json"):
+if "repo_root" in modes:
     # The placeholder is inside a JSON command string. Escape once for the
     # shell and once for JSON while retaining the template's exact formatting.
     repo_root = json.dumps(shlex.quote(repo_root), ensure_ascii=False)[1:-1]
-content = content.replace("[REPO_ROOT]", repo_root)
-content = content.replace("[BASE_BRANCH]", base_branch)
-content = content.replace("[Project Name]", project_name)
-content = content.replace("[UPSTREAM_REPO]", upstream_repo)
+    content = content.replace("[REPO_ROOT]", repo_root)
+if "base" in modes:
+    content = content.replace("[BASE_BRANCH]", base_branch)
+if "name" in modes:
+    content = content.replace("[Project Name]", project_name)
+if "upstream" in modes:
+    content = content.replace("[UPSTREAM_REPO]", upstream_repo)
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(content)
 PYEOF
   rendered_hash="$(sha256_file "$rendered_tmp")"
   rm -f "$rendered_tmp"
-  printf '%s\n' "$rendered_hash"
-}
-
-# Hash of a template with only [UPSTREAM_REPO] rendered. Three command files
-# are converted for the slug but must keep their literal [BASE_BRANCH] sites:
-# rig-upgrade.md documents the placeholder and shells out against it, and
-# rig-gaps.md/rig-help.md never receive base-branch substitution. Passing them
-# through the full renderer would rewrite documentation (and, historically,
-# break the doctor parity refusal that depends on [BASE_BRANCH] being present).
-rendered_upstream_template_hash() {
-  local src="$1"
-  local base="${2:-}"
-  local rel="${3:-}"
-
-  is_project_upgrade_base "$base" "$rel" || return 0
-  grep -q '\[UPSTREAM_REPO\]' "$src" 2>/dev/null || return 0
-
-  local tmp rendered_hash
-  tmp="$(mktemp /tmp/rig-rendered-upstream-XXXXXX)"
-  sed "s/\\[UPSTREAM_REPO\\]/$(sed_escape_replacement "$UPSTREAM_REPO")/g" "$src" > "$tmp"
-  rendered_hash="$(sha256_file "$tmp")"
-  rm -f "$tmp"
   printf '%s\n' "$rendered_hash"
 }
 
@@ -4526,22 +4532,19 @@ print(json.dumps(out, separators=(",", ":")))
 
 # The manifest baseline to record after convergence: what Rig itself would
 # install at this path, never the merged result, so the local customization
-# stays detectable on the next upgrade (#636). Only the named workflow files
-# receive post-copy [BASE_BRANCH]/[UPSTREAM_REPO] substitution; other templates
-# may mention placeholders as literal documentation (bin/rig mentions
-# [Project Name]) and are copied verbatim.
+# stays detectable on the next upgrade (#636). Rendering follows
+# project_template_placeholders(), the same per-path policy the install
+# substitution and the upgrade comparison use; files that only mention a
+# placeholder as documentation keep their raw hash.
 converged_manifest_baseline() {
   local src="$1" base="$2" rel="$3" new_hash="$4" baseline
   case "$rel" in
-    .claude/commands/rig-gaps.md|.claude/commands/rig-help.md|.claude/commands/rig-upgrade.md)
-      baseline="$(rendered_upstream_template_hash "$src" "${base:-}" "$rel")"
-      ;;
-    .claude/commands/rig-ship.md|.claude/commands/rig-post-merge.md|.rig/processes/SHIP_WORKFLOW.md|.rig/processes/POST_MERGE_WORKFLOW.md)
+    CLAUDE.md|.claude/commands/*.md|.rig/processes/*.md)
       baseline="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
-      [[ -n "$baseline" ]] || baseline="$new_hash"
       ;;
-    *) baseline="$new_hash" ;;
+    *) baseline="" ;;
   esac
+  [[ -n "$baseline" ]] || baseline="$new_hash"
   printf '%s\n' "$baseline"
 }
 
@@ -4721,15 +4724,11 @@ _copy_upgrade_existing() {
     return
   fi
 
-  if [[ -n "$manifest_hash" && "$dest_hash" != "$manifest_hash" ]] &&
-     grep -Eq '\[(BASE_BRANCH|UPSTREAM_REPO)\]' "$src" 2>/dev/null; then
-    local rendered_src rendered_hash raw_dest raw_dest_hash
-    rendered_src="$(mktemp /tmp/rig-base-branch-rendered-XXXXXX)"
-    sed -e "s/\\[BASE_BRANCH\\]/$(sed_escape_replacement "$BASE_BRANCH")/g" \
-        -e "s/\\[UPSTREAM_REPO\\]/$(sed_escape_replacement "$UPSTREAM_REPO")/g" \
-        "$src" > "$rendered_src"
-    rendered_hash="$(sha256_file "$rendered_src")"
-    rm -f "$rendered_src"
+  local _render_modes
+  _render_modes="$(project_template_placeholders "$rel")"
+  if [[ -n "$manifest_hash" && "$dest_hash" != "$manifest_hash" && -n "$_render_modes" ]]; then
+    local rendered_hash raw_dest raw_dest_hash
+    rendered_hash="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
     if [[ -n "$rendered_hash" && "$dest_hash" == "$rendered_hash" ]]; then
       info "Up to date: ${rel}"
       record_upgrade_result up-to-date "$rel"
@@ -4740,14 +4739,19 @@ _copy_upgrade_existing() {
     fi
 
     raw_dest="$(mktemp /tmp/rig-base-branch-raw-dest-XXXXXX)"
-    python3 - "$dest" "$BASE_BRANCH" "$UPSTREAM_REPO" "$raw_dest" <<'PYEOF'
+    python3 - "$dest" "$BASE_BRANCH" "$UPSTREAM_REPO" "$PROJECT_NAME" "$_render_modes" "$raw_dest" <<'PYEOF'
 import sys
 
-source, base_branch, upstream_repo, target = sys.argv[1:]
+source, base_branch, upstream_repo, project_name, mode, target = sys.argv[1:]
+modes = set(mode.split())
 with open(source, "r", encoding="utf-8") as fh:
     content = fh.read()
-content = content.replace(base_branch, "[BASE_BRANCH]")
-content = content.replace(upstream_repo, "[UPSTREAM_REPO]")
+if "base" in modes:
+    content = content.replace(base_branch, "[BASE_BRANCH]")
+if "upstream" in modes:
+    content = content.replace(upstream_repo, "[UPSTREAM_REPO]")
+if "name" in modes:
+    content = content.replace(project_name, "[Project Name]")
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(content)
 PYEOF
@@ -7389,21 +7393,22 @@ PYEOF
     fi
   fi
 
-  # Substitute [BASE_BRANCH] and [UPSTREAM_REPO] in CLAUDE.md, commands, and
-  # process files. Covers both inline (.claude/commands/) and external
-  # (.rig/processes/) paths. `$2` may be "false" to render only [UPSTREAM_REPO]:
-  # rig-gaps/rig-help/rig-upgrade document [BASE_BRANCH] as a placeholder and
-  # must keep it literal (the doctor parity refusal depends on it).
+  # Render the placeholders project_template_placeholders() assigns to this
+  # path. The call sites below only nominate candidate files; the per-path
+  # policy decides what (if anything) is substituted, so documentation that
+  # names a placeholder is left alone.
   _BASE_ESC="$(sed_escape_replacement "$BASE_BRANCH")"
   _UPSTREAM_ESC="$(sed_escape_replacement "$UPSTREAM_REPO")"
   _subst_base_branch() {
-    local f="$1" substitute_base="${2:-true}" base="$TARGET" rel target_rig_dir="${_TARGET_RIG_DIR:-}"
+    local f="$1" base="$TARGET" rel target_rig_dir="${_TARGET_RIG_DIR:-}" modes
     [[ -f "$f" ]] || return 0
     rel="${f#"$TARGET"/}"
     if [[ -n "$target_rig_dir" && "$f" == "$target_rig_dir/"* ]]; then
       base="$target_rig_dir"
       rel=".rig/${f#"$target_rig_dir"/}"
     fi
+    modes="$(project_template_placeholders "$rel")"
+    [[ -n "$modes" ]] || return 0
     if [[ "$rel" == "CLAUDE.md" && "$PROJECT_CLAUDE_PRESERVED_USER" == true ]]; then
       return 0
     fi
@@ -7414,9 +7419,12 @@ PYEOF
     guard_destination_before_write "$base" "$f" "$rel" || return 0
     # agent-plan: classification only, never substitute placeholders.
     [[ "$AGENT_DRY_RUN" == true ]] && return 0
-    [[ "$substitute_base" == true ]] && \
-      sed_inplace "s/\\[BASE_BRANCH\\]/${_BASE_ESC}/g" "$f"
-    sed_inplace "s/\\[UPSTREAM_REPO\\]/${_UPSTREAM_ESC}/g" "$f"
+    case " $modes " in
+      *" base "*) sed_inplace "s/\\[BASE_BRANCH\\]/${_BASE_ESC}/g" "$f" ;;
+    esac
+    case " $modes " in
+      *" upstream "*) sed_inplace "s/\\[UPSTREAM_REPO\\]/${_UPSTREAM_ESC}/g" "$f" ;;
+    esac
     # Refresh the manifest hash for whatever this substitution just changed.
     # A manifest entry recorded earlier in this same run (by copy_file()'s
     # write_manifest_entry() call, before this substitution ever ran) goes
@@ -7459,11 +7467,10 @@ PYEOF
   # These three command files carry [UPSTREAM_REPO] but no usable
   # [BASE_BRANCH] site (rig-upgrade's are literal documentation). Before #887
   # they were never passed here, so a converted template would ship the raw
-  # placeholder. Base-branch substitution is deliberately disabled so the
-  # installed documentation and the doctor parity refusal keep their contract.
-  _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md" false
-  _subst_base_branch "$TARGET/.claude/commands/rig-help.md" false
-  _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md" false
+  # placeholder. project_template_placeholders() limits them to the slug.
+  _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-help.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md"
   # .rig/processes/ may be in-repo or external
   _TARGET_RIG_DIR="$TARGET/.rig"
   if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then

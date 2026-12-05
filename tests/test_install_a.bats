@@ -798,3 +798,29 @@ SH
   grep -Fq 'laudtetteh/the-rig' "$help"
   if grep -Fq '[UPSTREAM_REPO]' "$help"; then return 1; fi
 }
+
+@test "upstream placeholder: a customized v1.34.0 file is preserved on upgrade" {
+  local previous="$TEMP_DIR/v1.34.0"
+  mkdir -p "$previous"
+  git -C "$REPO_ROOT" archive v1.34.0 | tar -x -C "$previous"
+
+  run bash "$previous/install.sh" --project-only --target "$TEST_PROJECT" \
+    --project-name "TestProject" --tracking repo --strategy merge </dev/null
+  [ "$status" -eq 0 ]
+  # The pre-conversion install carries the literal slug.
+  grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+
+  printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+
+  run_installer --strategy upgrade
+  [ "$status" -eq 0 ]
+  grep -Fq '# local customization' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  if grep -Fq '[UPSTREAM_REPO]' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"; then
+    return 1
+  fi
+  # The customization rides a three-way convergence, not a false-positive
+  # "user-modified" overwrite prompt.
+  [[ "$output" != *"User-modified file: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" == *"Converged: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+}

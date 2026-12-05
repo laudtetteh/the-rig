@@ -1,11 +1,11 @@
 # Single source of truth for The Rig's upstream GitHub repository slug.
 #
-# `tests/lint-portability.py` requires every self-reference under `templates/`
-# to equal this value, and rejects any other `<owner>/the-rig` reference.
-# A fork retargets by changing this one line.
+# `tests/lint-portability.py` requires every literal self-reference under
+# `templates/` to equal this value, and rejects any other `<owner>/the-rig`
+# reference. A fork retargets by changing this one line.
 #
 # Shipped templates carry the `[UPSTREAM_REPO]` placeholder instead of the
-# literal (#887). install.sh reads this file and substitutes the placeholder at
-# install and upgrade time; the Codex/OpenCode generators read it too, so the
-# installed tree never contains an unreplaced placeholder.
+# literal (#887). install.sh reads this file and renders the placeholder per
+# relative path at install and upgrade time; the Codex/OpenCode generators read
+# it too, so the installed tree never contains an unreplaced placeholder.
 laudtetteh/the-rig
