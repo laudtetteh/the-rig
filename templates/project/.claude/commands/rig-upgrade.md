@@ -808,6 +808,15 @@ if [[ "$TRACKING" == "stealth" || "$TRACKING" == "external" ]]; then
 fi
 
 TEMPLATES="$INSTALLER_SRC/templates/project"
+# The repository slug is the other placeholder the installer renders. Reading
+# it from the single source keeps this survey from reporting a pristine
+# converted file as changed (#887). The survey pattern is assembled from two
+# pieces because install.sh replaces every contiguous upstream-repo
+# placeholder in this file; a literal one here would be rewritten into the slug.
+UPSTREAM_REPO=$(awk '!/^[[:space:]]*#/ && NF { print $1; exit }' \
+  "$INSTALLER_SRC/installer/upstream-repo.txt" 2>/dev/null || true)
+UPSTREAM_SLOT_PATTERN='\[UPSTREAM_'
+UPSTREAM_SLOT_PATTERN+='REPO\]'
 # The base branch every workflow file is rendered with. Resolve it with the
 # installer's own precedence (exactly one CLAUDE.md `base-branch:` line, then
 # origin/HEAD, then main) and pass it explicitly to every install.sh call
@@ -895,7 +904,8 @@ resolved per `--conflicts` instead of skipping the file whole. See
 ### 1d — Survey changed files
 
 For each key Rig-owned file, compare the installed version to the template.
-Where the template uses `[BASE_BRANCH]`, substitute `$BASE_BRANCH` before diffing.
+Where the template uses `[BASE_BRANCH]` or the upstream-repository placeholder,
+substitute `$BASE_BRANCH` / `$UPSTREAM_REPO` before diffing.
 
 ```bash
 _diff_tpl() {
@@ -903,7 +913,7 @@ _diff_tpl() {
   if [[ ! -f "$tpl_path" ]]; then echo "NO_TEMPLATE: $rel"; return; fi
   if [[ ! -f "$installed_path" ]]; then echo "MISSING:     $rel"; return; fi
   local tmp; tmp=$(mktemp)
-  sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g" "$tpl_path" > "$tmp"
+  sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g; s/${UPSTREAM_SLOT_PATTERN}/${UPSTREAM_REPO}/g" "$tpl_path" > "$tmp"
   if diff -q "$installed_path" "$tmp" >/dev/null 2>&1; then
     echo "up-to-date:  $rel"
   else
@@ -1328,7 +1338,7 @@ For each file the installer reported as `"Customized file detected:"`:
    above; see the path-resolution note):
    ```bash
    tmp=$(mktemp)
-   sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g" \
+   sed "s/\[BASE_BRANCH\]/${BASE_BRANCH}/g; s|\[REPO_ROOT\]|${REPO}|g; s/${UPSTREAM_SLOT_PATTERN}/${UPSTREAM_REPO}/g" \
      "$TEMPLATES/$rel" > "$tmp"
    if [[ "$rel" == .rig/* ]]; then
      installed_path="$RIG_DIR/${rel#.rig/}"
@@ -1421,10 +1431,10 @@ fi
    CUSTOMIZED_KEPT+=("$rel")
    ```
 
-**Note on `[BASE_BRANCH]` diffs:** If the only differences are `[BASE_BRANCH]` vs the
-actual branch name (e.g. `main`), that is a known false positive — the file content is
-effectively identical. Skip it automatically and say: "Skipped `$rel` — only `[BASE_BRANCH]`
-substitution differs (expected)."
+**Note on placeholder diffs:** If the only differences are `[BASE_BRANCH]` or the
+upstream-repository placeholder vs the actual branch name / repository slug, that is a
+known false positive — the file content is effectively identical. Skip it automatically
+and say: "Skipped `$rel` — only branch/repository substitution differs (expected)."
    ```bash
    SKIPPED_BASE_BRANCH+=("$rel")
    ```

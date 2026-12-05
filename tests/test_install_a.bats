@@ -777,11 +777,10 @@ SH
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
 
-  # A pre-fix install wrote the same rendered bytes this install wrote, so the
-  # on-disk seed already matches. Additionally seed the stale raw-template
-  # manifest shape #498 left behind for a file that has no [BASE_BRANCH] site
-  # (rig-help.md carries only [UPSTREAM_REPO]), which is exactly what the
-  # widened un-render gate must converge.
+  # A pre-fix install wrote the same rendered bytes this install wrote. Seed the
+  # stale raw-template manifest shape #498 left behind for a file that has no
+  # [BASE_BRANCH] site (rig-help.md carries only [UPSTREAM_REPO]); the forward
+  # rendered-template comparison resolves it without the reverse-render path.
   local help="$TEST_PROJECT/.claude/commands/rig-help.md"
   local manifest="$TEST_PROJECT/.rig/memory/.rig-manifest"
   local raw_hash tmp
@@ -797,6 +796,47 @@ SH
   [[ "$output" != *"Customized files requiring manual review:"* ]] || return 1
   grep -Fq 'laudtetteh/the-rig' "$help"
   if grep -Fq '[UPSTREAM_REPO]' "$help"; then return 1; fi
+}
+
+@test "upstream placeholder: a fork retargets the slug through the single source file" {
+  local fork_src="$TEMP_DIR/fork-source"
+  mkdir -p "$fork_src"
+  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$fork_src"
+  python3 - "$fork_src/installer/upstream-repo.txt" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+assert "laudtetteh/the-rig" in text, text
+open(path, "w").write(text.replace("laudtetteh/the-rig", "acme/fork"))
+PY
+
+  local fake_bin="$TEMP_DIR/bin"
+  mkdir -p "$fake_bin"
+  cat > "$fake_bin/opencode" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--version" ]] && printf 'opencode v2.4.2\n'
+SH
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/codex"
+  chmod +x "$fake_bin/opencode" "$fake_bin/codex"
+
+  run env PATH="$fake_bin:$PATH" bash "$fork_src/install.sh" --project-only \
+    --target "$TEST_PROJECT" --project-name "TestProject" --tracking repo \
+    --project-agent all --strategy merge --yes --contribute </dev/null
+  [ "$status" -eq 0 ]
+
+  # Every render site follows the one file, including generated mirrors.
+  for rel in \
+    .claude/commands/rig-help.md \
+    .claude/commands/rig-upgrade.md \
+    CLAUDE.md \
+    .agents/skills/rig-help/references/command.md \
+    .opencode/commands/rig-help.md; do
+    [ -f "$TEST_PROJECT/$rel" ] || return 1
+    grep -Fq 'acme/fork' "$TEST_PROJECT/$rel" || return 1
+    if grep -Fq '[UPSTREAM_REPO]' "$TEST_PROJECT/$rel"; then return 1; fi
+  done
+  if grep -rq 'laudtetteh/the-rig' "$TEST_PROJECT"; then return 1; fi
 }
 
 @test "upstream placeholder: a customized v1.34.0 file is preserved on upgrade" {

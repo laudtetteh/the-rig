@@ -170,7 +170,7 @@ PY
       # Codex runs this hook through its adapter with RIG_AGENT=codex.
       case "${RIG_AGENT:-claude}" in
         codex) wrap_invocation='$rig-wrap' ;;
-        claude) wrap_invocation='/rig-wrap' ;;
+        claude|opencode) wrap_invocation='/rig-wrap' ;;
         *) wrap_invocation='the wrap workflow' ;;
       esac
       {

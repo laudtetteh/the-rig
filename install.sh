@@ -315,8 +315,9 @@ is_project_upgrade_base() {
 
 # The placeholder set a project template receives at install time, keyed by
 # installed relative path. Everything else is copied verbatim, even when it
-# mentions a placeholder as documentation (bin/rig and PROJECT_BRIEF.md name
-# [Project Name]; UPGRADE_WORKFLOW.md names [BASE_BRANCH]; rig-upgrade.md
+# mentions a placeholder as documentation or as its own comparison logic
+# (bin/rig compares against [Project Name]; PROJECT_BRIEF.md's title is filled
+# by the user; UPGRADE_WORKFLOW.md names [BASE_BRANCH]; rig-upgrade.md
 # documents and compares against [BASE_BRANCH]). Rendering those would rewrite
 # documentation and make the manifest baseline unreachable (#887 review).
 project_template_placeholders() {
@@ -1141,14 +1142,12 @@ CAPABILITY_MANIFEST="${_RIG_CAPABILITY_MANIFEST:-$SCRIPT_DIR/installer/capabilit
 # an [UPSTREAM_REPO] placeholder; every render site below reads the value here
 # so a fork retargets installer/upstream-repo.txt and nothing else (#887).
 UPSTREAM_REPO=""
+_UPSTREAM_REPO_MISSING=false
 if [[ -r "$SCRIPT_DIR/installer/upstream-repo.txt" ]]; then
   UPSTREAM_REPO="$(awk '!/^[[:space:]]*#/ && NF { print $1; exit }' \
     "$SCRIPT_DIR/installer/upstream-repo.txt")"
 fi
-if [[ -z "$UPSTREAM_REPO" ]]; then
-  error "installer/upstream-repo.txt is missing a repository slug."
-  exit 1
-fi
+[[ -n "$UPSTREAM_REPO" ]] || _UPSTREAM_REPO_MISSING=true
 _EARLY_PREFLIGHT=false
 _EARLY_PREFLIGHT_JSON=false
 # issue #476: the real AGENT_MODE assignment happens much later, inside the
@@ -1444,6 +1443,15 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+# The slug is needed only when a project template is rendered. Keep --help and
+# --version working on a partial source tree (they exit inside the loop above);
+# a real render without the file warns and leaves the placeholder visible
+# instead of failing the whole run.
+if [[ "$_UPSTREAM_REPO_MISSING" == true ]]; then
+  # stderr, not warn(): --preflight --json and agent mode own stdout.
+  echo -e "${YELLOW}!${RESET} installer/upstream-repo.txt is missing a repository slug; [UPSTREAM_REPO] will not be rendered." >&2
+fi
 
 # Capture two-argument flag values
 args=("$@")
@@ -4727,8 +4735,7 @@ _copy_upgrade_existing() {
   local _render_modes
   _render_modes="$(project_template_placeholders "$rel")"
   if [[ -n "$manifest_hash" && "$dest_hash" != "$manifest_hash" && -n "$_render_modes" ]]; then
-    local rendered_hash raw_dest raw_dest_hash
-    rendered_hash="$(rendered_project_template_hash "$src" "${base:-}" "$rel")"
+    local raw_dest raw_dest_hash
     if [[ -n "$rendered_hash" && "$dest_hash" == "$rendered_hash" ]]; then
       info "Up to date: ${rel}"
       record_upgrade_result up-to-date "$rel"
@@ -4739,19 +4746,18 @@ _copy_upgrade_existing() {
     fi
 
     raw_dest="$(mktemp /tmp/rig-base-branch-raw-dest-XXXXXX)"
-    python3 - "$dest" "$BASE_BRANCH" "$UPSTREAM_REPO" "$PROJECT_NAME" "$_render_modes" "$raw_dest" <<'PYEOF'
+    python3 - "$dest" "$BASE_BRANCH" "$_render_modes" "$raw_dest" <<'PYEOF'
 import sys
 
-source, base_branch, upstream_repo, project_name, mode, target = sys.argv[1:]
+source, base_branch, mode, target = sys.argv[1:]
 modes = set(mode.split())
 with open(source, "r", encoding="utf-8") as fh:
     content = fh.read()
+# Only the base-branch arm is reachable here: [UPSTREAM_REPO] did not exist in
+# any pre-substitution manifest, and CLAUDE.md's [Project Name] path is always
+# preserved as user-owned. The reverse render exists for legacy raw manifests.
 if "base" in modes:
     content = content.replace(base_branch, "[BASE_BRANCH]")
-if "upstream" in modes:
-    content = content.replace(upstream_repo, "[UPSTREAM_REPO]")
-if "name" in modes:
-    content = content.replace(project_name, "[Project Name]")
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(content)
 PYEOF
