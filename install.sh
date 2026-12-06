@@ -330,6 +330,7 @@ project_template_placeholders() {
     .rig/processes/POST_MERGE_WORKFLOW.md) printf '%s' "base upstream" ;;
     .claude/commands/rig-gaps.md) printf '%s' "upstream" ;;
     .claude/commands/rig-help.md) printf '%s' "upstream" ;;
+    .claude/commands/rig-review.md) printf '%s' "upstream" ;;
     .claude/commands/rig-upgrade.md) printf '%s' "upstream" ;;
     *) printf '%s' "" ;;
   esac
