@@ -31,7 +31,7 @@ raw count grows because explanation now lives in comments; only live bytes are
 injected.
 
 This table is frozen at the split; it is not a live measurement of the current
-templates. The shipped global template is now 184 raw lines. The byte ceilings
+templates. The shipped global template is now 187 raw lines. The byte ceilings
 under [What is enforced now](#what-is-enforced-now) are what track the current
 files, and `bin/rig doctor` `brain_volume` reports the live count for an
 installed copy.
@@ -104,9 +104,9 @@ is a deliberate act: the fixture must be regenerated and reviewed.
 | Check | Ceiling |
 |---|---|
 | Global template, raw lines | ≤ 200 |
-| Project template, live lines | ≤ 250 |
+| Project template, live lines | ≤ 255 |
 | Global template, live bytes | ≤ 14,000 |
-| Project template, live bytes | ≤ 13,000 |
+| Project template, live bytes | ≤ 13,900 |
 | On-demand rule files | every shipped file indexed; every indexed file shipped |
 | `@` imports of `rig-rules` | none |
 | Fresh install and v1.32.1 upgrade | files created; row in both global manifests |
@@ -127,6 +127,6 @@ joining lines, and comment growth is invisible to a live-line count.
 - Provider-side stripping is documented, not observed here: Claude Code strips
   block-level HTML comments. A Codex user who mirrors the global brain into
   `AGENTS.md` should confirm that behaviour for their own version.
-- The project template's live byte ceiling (13,000) is pinned close to the
-  measured 12,201 B. Adding a new settings table will need a deliberate ceiling
+- The project template's live byte ceiling (13,900) is pinned close to the
+  measured 13,889 B. Adding a new settings table will need a deliberate ceiling
   update.
