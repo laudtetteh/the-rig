@@ -23,6 +23,21 @@ a failure without surfacing it.
 
 ---
 
+Read the PR host once, before any step that could touch a pull request:
+
+<!-- pr-host-read:start -->
+```bash
+PR_HOST=$(python3 bin/rig-config get CLAUDE.md pr-host --default github --choices github,none) || exit 1
+```
+<!-- pr-host-read:end -->
+
+`PR_HOST` is `github` when the setting is absent. Under `none` this command makes
+**no `gh pr` call at all** — including the existence lookup in Step 9. Skip every
+PR metadata read, label operation, edit, creation, review, and merge step, then
+stop after the push with the manual PR instructions in Step 9.
+
+---
+
 ## Step 1 — Identify the task
 
 Use the inventory result above before listing tasks. If it reports
@@ -111,6 +126,9 @@ PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || 
 }
 ```
 <!-- pr-labels-read:end -->
+
+**If `PR_HOST` is `none`:** skip this step entirely. Do not run `gh label list`,
+propose a label, or plan a label write; continue to Step 3.5.
 
 `PR_LABELS` is empty when the setting is absent. Apply the state:
 
@@ -461,11 +479,13 @@ the task acceptance criteria, changed paths, and runtime surface. Keep lint,
 unit tests, type checks, and static analysis in the Step 3 results; they are not
 live validation.
 
-If the branch has an open PR, read the PR body before finalizing the plan:
+If the branch has an open PR (`PR_HOST` is `github`), read the PR body before finalizing the plan:
 
 ```bash
-CURRENT_BRANCH=$(git branch --show-current)
-PR_JSON=$(gh pr list --head "$CURRENT_BRANCH" --json number,body --limit 1 2>/dev/null || echo "[]")
+if [[ "$PR_HOST" == "github" ]]; then
+  CURRENT_BRANCH=$(git branch --show-current)
+  PR_JSON=$(gh pr list --head "$CURRENT_BRANCH" --json number,body --limit 1 2>/dev/null || echo "[]")
+fi
 ```
 
 Review headings such as `Local verification`, `Validation`, `Test plan`, or
@@ -630,10 +650,12 @@ Report the commit hash on success.
 In this order:
 
 1. **Checkpoint the active task file** with what was built, validation, commit,
-   deviations, and PR status. Leave `**Status**: active` and the file under
+   deviations, and PR status (`PR: none (pr-host: none)` when no PR host is
+   configured). Leave `**Status**: active` and the file under
    `$RIG_DIR/tasks/active/` until the PR merges. Keep `## Approach` as historical
    intent. `/rig-post-merge` alone writes final Done notes and moves it to done.
-2. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR checkpoint,
+2. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR (or
+   branch, under `pr-host: none`) checkpoint,
    not a completed-task entry.
 3. Do not retire this task's active handoff before merge.
 4. Create a unique draft under `$RIG_DIR/memory/` with `mktemp`, write only the
@@ -669,6 +691,40 @@ In this order:
 **The PR body must describe what was actually built — not the original plan.**
 If scope changed during implementation, note it explicitly. Reviewers read the PR
 description to understand what landed, not what was intended.
+
+**If `PR_HOST` is `none`:** do not run any `gh pr` command below — not even the
+existence lookup. Push the branch to its own upstream (never the configured base
+remote), confirm the push succeeded, print the manual block, and stop this
+workflow.
+
+```bash
+BRANCH=$(git branch --show-current)
+[[ -n "$BRANCH" ]] || exit 1
+BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE="${BASE:-main}"
+REMOTE=$(bin/rig base-remote) || exit 1
+PUSH_REMOTE=$(git config --get "branch.$BRANCH.remote" || true)
+PUSH_REMOTE="${PUSH_REMOTE:-origin}"
+git push -u "$PUSH_REMOTE" "$BRANCH" || exit 1
+COUNT=$(git rev-list --count "$REMOTE/$BASE"..HEAD 2>/dev/null || echo 0)
+cat <<EOF
+Branch:       $BRANCH
+Pushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)
+Range:        $REMOTE/$BASE..HEAD
+Base branch:  $BASE
+
+Manual PR checklist (pr-host: none):
+- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.
+- [ ] Title: <type(scope): description> with the configured tracker reference.
+- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.
+- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.
+- [ ] Labels: apply the project's type:/area: conventions when the host supports them.
+- [ ] Request review, then merge through the host's own flow.
+EOF
+git log --oneline "$REMOTE/$BASE"..HEAD
+```
+
+Stop there. There is no PR to label, review, merge, or verify in this workflow.
 
 **First: check if a PR already exists for this branch.**
 
@@ -842,6 +898,10 @@ Report the PR URL.
 
 ## Step 9.5 — Final merge-boundary metadata review
 
+**If `PR_HOST` is `none`:** skip this step entirely. There is no PR metadata to
+fetch, review, edit, or gate a merge on; the workflow ended after the push in
+Step 9.
+
 Run this read-only review once, immediately before any merge command: after the
 last commit is pushed and the user has asked to merge. Do not run it on every
 prompt, and do not edit the PR as part of it.
@@ -937,6 +997,10 @@ project uses). If the head moved after the review, run Step 9.5 again.
 ---
 
 ## Step 10 — Merge verification and branch cleanup
+
+**If `PR_HOST` is `none`:** skip this step entirely. Merge through the hosting
+provider's own flow after reviewing the manual PR checklist; there is no
+`gh pr` state to verify here.
 
 When the user explicitly authorizes merge, remember that
 `gh pr merge --delete-branch` can merge the PR on GitHub but exit non-zero during

@@ -1130,6 +1130,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | `progress-keep:` | `20` | `off` or a positive integer | Newest `PROGRESS.md` entries kept; older entries move to `PROGRESS_archive.md` |
 | `errors-keep:` | `30` | `off` or a positive integer | Newest `ERRORS.md` entries kept; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on` \| `off` | `off` suppresses label proposals and every `--label` flag; `on` warns and skips a missing expected label; unset keeps `type:`/`area:` labels required |
+| `pr-host:` | `github` | `github` \| `none` | `none` makes `/rig-ship` and `SHIP_WORKFLOW.md` skip every `gh pr` call, stop after push, and print a manual PR checklist |
 | `rig-gaps-push-target:` | *(unset)* | Absolute file path | Path to `RIG_GAPS.md` in the local Rig repo on this machine; enables `/rig-gaps --push` to append entries directly. Leave blank if The Rig repo isn't on this machine. |
 | `commit-types:` | `feat,fix,chore,refactor,docs,test,perf,devops,style` | Comma-separated list | Conventional Commit types the commit hook accepts |
 | `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | Comma-separated list | Branch prefixes the commit hook requires; base branches are exempt |

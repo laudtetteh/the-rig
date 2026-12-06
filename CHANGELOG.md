@@ -12,6 +12,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Added `git-remote: origin` for forks that integrate from `upstream`. Base fetches, base-branch detection, and every workflow/doctor read resolve one `bin/rig base-remote` value instead of assuming `origin`; branch pushes keep the branch's own upstream. `bin/rig doctor` now resolves the configured remote and reports a finding with a fix hint when that remote exists but is not GitHub, instead of silently skipping its PR-reference check (#703).
+- Added `pr-host: github | none`. Under `none`, `/rig-ship` and `SHIP_WORKFLOW.md` make no `gh pr` call — including the PR-existence lookup — skip every PR metadata, label, edit, and creation step, stop after push, and print the branch, pushed range, base branch, and a manual PR checklist. `install.sh --no-github-templates` omits `.github/`, and a target that already declares a non-GitHub `issue-tracking:` value omits it by default (#704).
 
 ### Fixed
 

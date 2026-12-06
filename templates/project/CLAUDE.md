@@ -235,6 +235,18 @@ commit-cleanup: yes
 
 `pr-labels:` (`on`/`off`; absent requires `type:`/`area:` labels) governs ship, post-merge, and `pr review-metadata` label actions.
 
+`pr-host:` selects who opens the pull request. It defaults to `github` when the
+line is absent.
+
+```
+pr-host: github
+```
+
+| Value | Behaviour |
+|---|---|
+| `github` | `/rig-ship` and `SHIP_WORKFLOW.md` use the `gh` CLI for the PR existence check, metadata, labels, creation, review, and merge. Default. |
+| `none` | No `gh pr` call is made. The ship flow stops after pushing the branch and prints the branch, pushed range, base branch, and a manual PR checklist. Pair it with a non-GitHub tracker and `install.sh --no-github-templates`. |
+
 <!--
   Transcript pruning is unavailable: no provider exposes a provably
   project-owned transcript location, so there is no retention setting to

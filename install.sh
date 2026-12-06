@@ -1322,6 +1322,7 @@ INSTALL_FEATURE_DOCS=false # set via --feature-docs      (gates doc-feature/feat
 INSTALL_SUBAGENTS=false    # set via --subagents          (gates subagent-start.sh + SubagentStart hook)
 INSTALL_CONTRIBUTE=false   # set via --contribute         (gates rig-gaps.md + rig-propose.md)
 INSTALL_NOTIFICATIONS=false
+_FLAG_NO_GITHUB_TEMPLATES=false # set via --no-github-templates (omit .github/)
 _FLAG_GLOBAL_AGENT=""
 _FLAG_PROJECT_AGENT=""
 PREFLIGHT_ONLY=false
@@ -1351,6 +1352,7 @@ for arg in "$@"; do
     --subagents)        INSTALL_SUBAGENTS=true ;;
     --contribute)       INSTALL_CONTRIBUTE=true ;;
     --notifications)    INSTALL_NOTIFICATIONS=true ;;
+    --no-github-templates) _FLAG_NO_GITHUB_TEMPLATES=true ;;
     --preflight)        PREFLIGHT_ONLY=true ;;
     --recover)          RECOVER_ONLY=true; _FLAG_STRATEGY="upgrade" ;;
     --repair-stale)     REPAIR_STALE=true; _FLAG_STRATEGY="upgrade" ;;
@@ -1463,6 +1465,10 @@ for arg in "$@"; do
       echo "                        Codex: installs \$CODEX_HOME/bin/rig-notify when"
       echo "                        CODEX_HOME is set (default ~/.agents/bin), which the"
       echo "                        project .codex hook adapter invokes. macOS only."
+      echo "  --no-github-templates  Omit .github/ issue and PR templates (for projects"
+      echo "                        tracked outside GitHub). A target CLAUDE.md that"
+      echo "                        already declares a non-GitHub issue-tracking: value"
+      echo "                        omits them by default."
       blank
       echo "Provider configuration roots (issue #706):"
       echo "  CLAUDE_CONFIG_DIR     Relocates the global Claude layer from ~/.claude."
@@ -7111,6 +7117,19 @@ PYEOF
 
   blank
 
+  # Succeeds when CLAUDE.md "$1" already declares issue-tracking: to a value other
+  # than github. An absent line or an absent file counts as github (the shipped
+  # default), so a fresh install and an existing GitHub project keep .github/.
+  target_declares_non_github_tracker() {
+    local claude_md="$1" count value
+    [[ -f "$claude_md" ]] || return 1
+    count="$(grep -c '^issue-tracking:' "$claude_md" 2>/dev/null || true)"
+    [[ "${count:-0}" -eq 1 ]] || return 1
+    value="$(sed -n 's/^issue-tracking:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$claude_md" 2>/dev/null |
+      sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" || true)"
+    [[ -n "$value" && "$value" != "github" ]]
+  }
+
   # ── COMPONENT SELECTION ───────────────────────────────────────────────────
   # Skipped for intents 1–4 and when --target flag is provided.
   # Only shown for Custom (intent 5) when the user hasn't bypassed interactivity.
@@ -7135,8 +7154,15 @@ PYEOF
   INSTALL_CLAUDE_HOOKS=true
   INSTALL_COMMANDS=true
   INSTALL_GIT_HOOKS=true
-  INSTALL_GITHUB=true
   INSTALL_PROJECT_BRIEF=true
+  # GitHub issue/PR templates are opt-out for non-GitHub trackers (#704). An
+  # absent setting, a fresh target, and an existing GitHub project all keep
+  # today's behavior; --no-github-templates wins over the automatic default.
+  _GITHUB_TEMPLATES_DEFAULT="y"
+  if target_declares_non_github_tracker "$TARGET/CLAUDE.md"; then
+    _GITHUB_TEMPLATES_DEFAULT="n"
+  fi
+  [[ "$_GITHUB_TEMPLATES_DEFAULT" == "y" ]] && INSTALL_GITHUB=true || INSTALL_GITHUB=false
 
   if ! has_agent "$PROJECT_AGENT" claude; then
     INSTALL_CLAUDE_HOOKS=false
@@ -7159,9 +7185,17 @@ PYEOF
     confirm "Install Claude Code hooks (.claude/hooks/, settings.json)?" "y" && INSTALL_CLAUDE_HOOKS=true || INSTALL_CLAUDE_HOOKS=false
     confirm "Install slash commands (.claude/commands/)?" "y"      && INSTALL_COMMANDS=true    || INSTALL_COMMANDS=false
     confirm "Install git hooks (.husky/, .gitleaks.toml)?" "y"     && INSTALL_GIT_HOOKS=true   || INSTALL_GIT_HOOKS=false
-    confirm "Install GitHub templates (.github/)?" "y"             && INSTALL_GITHUB=true       || INSTALL_GITHUB=false
+    confirm "Install GitHub templates (.github/)?" "$_GITHUB_TEMPLATES_DEFAULT" && INSTALL_GITHUB=true || INSTALL_GITHUB=false
     confirm "Install PROJECT_BRIEF.md template?" "y"               && INSTALL_PROJECT_BRIEF=true || INSTALL_PROJECT_BRIEF=false
     blank
+  fi
+  # The explicit flag is authoritative in every mode.
+  if [[ "$_FLAG_NO_GITHUB_TEMPLATES" == true ]]; then
+    INSTALL_GITHUB=false
+  fi
+  if [[ "$INSTALL_GITHUB" != true && "$_FLAG_NO_GITHUB_TEMPLATES" != true &&
+        "$_GITHUB_TEMPLATES_DEFAULT" == "n" ]]; then
+    info "GitHub templates: omitted (CLAUDE.md declares a non-GitHub issue-tracking: value; use the interactive answer or install them manually if needed)."
   fi
 
   blank
