@@ -31,7 +31,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `/rig-ship`, `/rig-review`, SHIP_WORKFLOW, and the PR template require one repository-docs classification per change (#898).
 - `transcript-retention-days:` is retired: no provider exposes provably project-owned transcripts, so wrap always skips pruning safely (#823).
 - `CODEX_HOME` relocates the whole Codex global layer; unset, the pointer lives at `~/.codex/AGENTS.md` and the brain/rules under `~/.agents`.
-- Test subprocess budgets scale with `RIG_TEST_TIMEOUT_SCALE` for loaded runners, and the shared guard still kills a real hang; no shipped `bin/rig` timeout changed.
+- Test subprocess budgets scale with `RIG_TEST_TIMEOUT_SCALE` for loaded runners, and the shared guard still kills a real hang; no shipped `bin/rig` timeout changed. (#820)
 - The project brain's injected budget moves to 13,900 B / 255 lines (measured 13,889 B / 253) to carry the intake policy, with the reason recorded in the test (#701).
 
 ### Fixed
