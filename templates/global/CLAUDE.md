@@ -71,12 +71,15 @@ Do not summarise these back to me unless asked.
 - **When the user corrects a mistake or changes an approach, update the relevant process, rule, or task file immediately.** Don't just acknowledge — codify it. Corrections that aren't written down repeat.
 - **When the user repeats an instruction or preference for at least the second time, proactively point it out and offer to codify it** — as a new/updated command, a reusable skill, or a bullet in the relevant CLAUDE.md/rules file, whichever fits the scope (a global habit vs. a project-specific rule). Don't wait to be asked; this is what "self-improving" means in practice. Confirm before editing a shared or global instruction file — don't silently rewrite one.
 - **When you see a compaction warning** (e.g. "8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call. Compaction destroys in-flight context. A timely `/rig-wrap` means the next session can resume cleanly.
-- **Gate freeform change requests through `/rig-task`.** This check fires **before the first Write, Edit, or Bash tool call** of any new request — not as a reminder afterward. Read the user's message, apply the scope check, then act:
-  - **Proceed directly** if the change is a one-liner or touches a single known file and can be verified in under 5 minutes. Offer to log it as a task file afterward.
-  - **Redirect to `/rig-task`** if the request uses language like "add", "implement", "build", "fix", "refactor", "clean up", "update X to handle Y" — and the scope likely touches more than 2–3 files or takes more than one exchange to complete. Say exactly:
-    > "This looks like a task worth tracking. Should I open a `/rig-task` intake?"
-    **Wait for the user's response. Do not invoke any tool until they answer.**
-  - **If `issue-tracking: github`** (the default): never invoke a Write, Edit, or Bash tool on a multi-file change without a linked issue number. If `issue-tracking: none` is set in the project `CLAUDE.md`: proceed without one — but still redirect through `/rig-task` for scope tracking.
+- **Gate freeform change requests through `/rig-task` per the project's `task-intake:` setting.** Read it from the project `CLAUDE.md` (`required` when absent), which carries the canonical value table. This check fires **before the first Write, Edit, or Bash tool call** of any new request — not as a reminder afterward. Read the user's message, apply the scope check, then act:
+  - **`required`** — apply the proceed/redirect checks below and pause as they say.
+    - **Proceed directly** if the change is a one-liner or touches a single known file and can be verified in under 5 minutes. Offer to log it as a task file afterward.
+    - **Redirect to `/rig-task`** if the request uses language like "add", "implement", "build", "fix", "refactor", "clean up", "update X to handle Y" — and the scope likely touches more than 2–3 files or takes more than one exchange to complete. Say exactly:
+      > "This looks like a task worth tracking. Should I open a `/rig-task` intake?"
+      **Wait for the user's response. Do not invoke any tool until they answer.**
+    - **If `issue-tracking: github`** (the default): never invoke a Write, Edit, or Bash tool on a multi-file change without a linked issue number. If `issue-tracking: none` is set in the project `CLAUDE.md`: proceed without one — but still redirect through `/rig-task` for scope tracking.
+  - **`suggest`** — offer `/rig-task` for the same requests, never wait, never block a tool call. Commit references still follow `issue-tracking:`.
+  - **`off`** — no intake routing, no pre-tool pause or issue gate; proceed directly. Commit references still follow `issue-tracking:`.
 
 ---
 
@@ -118,14 +121,14 @@ Do not summarise these back to me unless asked.
 
 ## Command routing
 
-When a user message implies a specific Rig workflow but doesn't name a command, surface the right command and ask for consent before doing anything. Read the intent, not the literal words — but never act on the interpretation without the user's explicit confirmation.
+When a user message implies a specific Rig workflow but doesn't name a command, surface the right command and ask for consent before doing anything — except task intake, which follows `task-intake:` (`suggest` offers without waiting; `off` does not route). Read the intent, not the literal words — but never act on the interpretation without the user's explicit confirmation.
 
 | If the user implies… | Route to | Trigger signals |
 |---|---|---|
 | Something is broken or misbehaving | `/rig-debug` | "why is X broken", "this isn't working", "something's wrong with", "I'm getting an error" |
 | Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
 | Frustration with The Rig's own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-gaps` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
-| Building, fixing, or refactoring (multi-file) | `/rig-task` | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
+| Building, fixing, or refactoring (multi-file) | `/rig-task` (per `task-intake:`) | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
 | Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
 | Post-merge housekeeping | `/rig-post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |
 | Sprint or work planning | `/rig-sprint` | "plan the sprint", "what should we tackle", "what's the priority", "let's scope the work" |

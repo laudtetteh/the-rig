@@ -19,6 +19,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | `issue-ref-pattern:` | *(unset)* | any extended regular expression | Optional full-reference validation for other trackers |
 | `issue-ref-example:` | *(unset)* | any reference example | Example shown in instructions and errors |
 | `issue-creator:` | `user` | `user`, `agent` | GitHub only: whether the agent may draft an issue after per-issue approval |
+| `task-intake:` | `required` | `required`, `suggest`, `off` | Whether multi-file change requests route through `/rig-task` before work starts: `required` offers and waits, `suggest` offers without waiting, `off` removes routing and the pause |
 | `secret-scanner:` | `gitleaks` | `gitleaks`, `none` | Secret scanning on commit |
 | `commit-cleanup:` | `yes` | `yes`, `no` | Strip known tool footers from commit messages |
 | `progress-keep:` | `20` | `off`, or a positive integer | Newest `PROGRESS.md` entries kept by `/rig-wrap`; older entries move to `PROGRESS_archive.md` |
@@ -270,6 +271,41 @@ add them to both places:
 
 1. `pre-tool.sh` → `RIG_PROTECTED` array
 2. `commands/rig-propose.md` → "When to use it" section
+
+---
+
+## Configuring the task-intake gate
+
+`task-intake:` decides whether a freeform, multi-file change request is routed
+through `/rig-task` before the agent starts work. It is stated once in the
+project `CLAUDE.md` and read by every provider; the always-on global guidance
+and the on-demand workflow rule defer to that section.
+
+```markdown
+## Project settings
+
+task-intake: required
+```
+
+| Value | Behaviour |
+|---|---|
+| `required` | (Default; also used when the key is absent) Offer `/rig-task` and wait for the answer before invoking any tool. Proceed directly for a one-liner or a single known file verifiable in under 5 minutes. With `issue-tracking: github`, no multi-file change starts without a linked issue number. |
+| `suggest` | Make the same offer without pausing; no tool call is blocked on the answer. |
+| `off` | No intake routing and no pre-tool pause, and no pre-tool issue-number gate. |
+
+**Migration:** an absent key keeps today's behaviour, so an existing install needs
+no change. The upgrade preserves your user-owned `CLAUDE.md`, so the new
+`task-intake: required` line and its value table are not injected automatically —
+add them to `## Project settings` when you want to record the choice, or copy the
+section from the current template. Set `suggest` or `off` only when you want that
+behaviour explicitly.
+
+An unrecognized value fails safe to `required`, and `bin/rig doctor` reports it
+as the `task_intake_policy` failure instead of letting it pass silently.
+
+Every value changes guidance only. The protected-path guard in
+`.claude/hooks/pre-tool.sh` and secret scanning in `.husky/pre-commit` are
+hook-enforced and keep applying at every value, including `off`.
 
 ---
 
@@ -972,6 +1008,7 @@ runs these current postflight checks:
 | `worktree_bootstrap` | A linked worktree has every copyable stealth artifact present in the primary checkout, including `.gitleaks.toml` when present | Not a linked worktree with a primary `.rigpath` |
 | `rig_directory` | The resolved Rig directory exists and has a readable `memory/` directory | Never; missing Rig state is a failure |
 | `rigpath` | `.rigpath` is a single non-empty line resolving to a usable Rig directory, or local `.rig/` is selected | Never; malformed path state is a failure |
+| `task_intake_policy` | Reads `task-intake:` through `bin/rig-config`; `required`, `suggest`, and `off` pass, an absent key behaves as `required`, and an unrecognized or duplicate value is a failure | No project `CLAUDE.md` or no `bin/rig-config` |
 | `stealth_exclusions` | A stealth install excludes `CLAUDE.md`, `PROJECT_BRIEF.md`, `.claude/`, `.rigpath` and any detected Codex or MCP paths from git; an external install (which tracks `CLAUDE.md` and `.claude/`) excludes `.rigpath` | Project has no `.rigpath` |
 | `install_targets` | Present project target metadata is valid and names only supported agents | Metadata is absent in a legacy install; provider checks infer from files and the manifest |
 | `opencode_capabilities` | When OpenCode is selected, reports the project target and that global delivery and subagent control are unavailable; session binding and exact resolution appear in `opencode_session_binding`, prompt/context and compaction observation in `opencode_lifecycle_consumer`, and durable-end observation, wrap-obligation status, and subagent lineage in `opencode_event_observer`. No doctor check reports commit policy | OpenCode is not selected |

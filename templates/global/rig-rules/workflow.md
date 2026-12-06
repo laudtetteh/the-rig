@@ -15,9 +15,21 @@
 ## Planning discipline
 
 - Before writing any code on a new task, read the task file and confirm the plan.
-- If no task file exists, ask the user to create one before proceeding.
+- If no task file exists, follow the project's `task-intake:` policy: `required` asks the user to create one before proceeding; `suggest` and `off` continue without one.
 - Use Plan Mode for any task with more than 3 moving parts.
 - Write plans into the task file under `## Approach` — not just in chat.
+
+## Task intake
+
+The project brain's `task-intake:` setting decides whether a freeform, multi-file
+change request is routed through the `rig-task` command before work starts. Read it
+from the project `CLAUDE.md` (`required` when absent); that section carries the
+canonical value table and this rule defers to it: `required` offers and waits,
+`suggest` offers without waiting, `off` removes routing and the pause.
+
+An unrecognized value fails safe to `required`. `off` never disables the
+independent protected-path guard or secret scanning; both are hook-enforced and
+outside this policy.
 
 ## Workflow
 
