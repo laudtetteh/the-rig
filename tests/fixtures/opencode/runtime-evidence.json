@@ -106,7 +106,7 @@
         "The session adapter observed the native ses_ ID on prompt/context/title/execute.before, and execute.before matched the prompt identity; the plugin saw a root with no parent. The runtime API separately reported a child session with parentID equal to the root (session-binding-contract.py); this is API lineage, not a plugin-side parentage claim.",
         "The lifecycle adapter recorded prompt admission, context snapshots, and a compaction started/failed pair, with 2 prompt and 2 context hook calls (prompt-compaction-contract.py).",
         "The observer adapter recorded exactly one durable session.deleted end (durableKey <sessionID>:12) and confirmed GET after delete returned 404 (end-observer-contract.py).",
-        "Raw probe payloads are in version-evidence-2.4.5.json."
+        "Recorded probe payloads are in version-evidence-2.4.5.json."
       ],
       "fixture_results": {
         "guard_protected_paths": "verified on 2026-12-06",

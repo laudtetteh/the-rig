@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the shipped Rig lifecycle consumer in the exact V2.4.2 runtime.
+"""Prove the shipped Rig lifecycle consumer in a tested V2.4.2/V2.4.5 runtime.
 
 Capability 3 (prompt/context lifecycle) and Capability 4 (compaction) are
 observation-only: the shipped plugin
@@ -8,8 +8,9 @@ normalizes prompt admission, context snapshots, and compaction events into a
 JSONL observation log, and this fixture drives it end-to-end and checks the
 durable compaction record.
 
-The fixture refuses any binary whose SHA-256 differs from the pinned V2.4.2
-build, runs against disposable HOME/XDG/project roots, and uses a loopback
+The fixture accepts `EXPECTED_VERSION` (default `2.4.2`) and refuses any
+binary whose SHA-256 differs from `OPENCODE_SHA256` (default: the pinned 2.4.2
+build), runs against disposable HOME/XDG/project roots, and uses a loopback
 OpenAI-compatible mock model. No real credentials are used. It prints a JSON
 observation document and exits non-zero when a required observation is absent.
 """

@@ -217,5 +217,17 @@
     "2.4.3 and 2.4.4 remain untested: no fixture was run against them.",
     "Compaction success text was not produced by the mock model; the durable failed record is the observed compaction evidence.",
     "Fork parentage was not re-driven on 2.4.5; the API child parentID is recorded, not a fork record."
-  ]
+  ],
+  "session_binding_is_subset": true,
+  "session_binding_omitted_keys": [
+    "compaction_claim",
+    "end_claim",
+    "lifecycle_claim",
+    "mode",
+    "persistence",
+    "provider",
+    "session_claim",
+    "subagent_claim"
+  ],
+  "session_binding_subset_note": "session_binding is a curated subset of session-binding-contract.py output; plugin_identity is complete. Omitted keys are listed in session_binding_omitted_keys."
 }

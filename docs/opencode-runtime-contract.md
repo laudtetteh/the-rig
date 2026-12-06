@@ -22,7 +22,7 @@ All candidates were exercised on **Darwin 24.4.0 x86_64** with temporary `HOME`,
 |---|---|---|---|
 | V1 `1.18.10` | Default CLI mode; temporary HOME/XDG roots | Exact version; `debug config` exposes `.opencode/command/rig-probe.md` as `command.rig-probe`; `debug skill` lists `.opencode/skills/rig-probe/SKILL.md`. | `AGENTS.md`/`CLAUDE.md` loading and precedence; command invocation/reload/collisions; permissions and shell-block behavior; MCP non-interference; sessions and lifecycle. |
 | V2 `2.4.2` | Background service and `--standalone`; foreground loopback API; TUI through a PTY; temporary HOME/XDG roots | Exact version and binary SHA-256 `7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649`; API config sources include project `opencode.jsonc` and `.opencode`; JSONC parsing; flat, nested, and JSONC commands invoked through the session command API with rendered template and arguments persisted; unknown command returned 404 with no prompt; skill bodies loaded from `.opencode`, `.agents`, and `.claude` roots through the experimental skill API; root/nested `AGENTS.md` loaded once each with same-directory `CLAUDE.md` suppressed, and default `CLAUDE.md` fallback loaded once each when AGENTS files were absent, in exact standalone runs; selected plugin `execute.before` denials; session create/child/fork fields, `session.created` identity, and successful model-backed continuation of a native root in a standalone loopback-mock run; direct-call `deny`, non-interactive `ask`, absolute external-path rules, and config reload; a global config root with global commands, skills, plugins, and `AGENTS.md`; TUI plugin hooks and native `ses_` identity. | Project command/skill list endpoints showed only built-ins despite fixture definitions; no TUI instruction loading, TUI command/skill registration, or model execution of installed Rig workflows; one shell-block write was observed despite declared deny, but general shell-block permission/enforcement behavior remains unproven; skill activation API is experimental; global installation and global instruction precedence are unimplemented; complete mutation-target interception and shell parsing; actual subagent identity; durable end, replay/order/retry, compaction, and MCP non-interference. |
-| V2 `2.4.5` | `--standalone` and foreground loopback API; temporary HOME/XDG roots; loopback mock model | Pinned version and binary SHA-256 `690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1`; guard denials for protected `write`, `edit`, `shell`, external shell, and malformed write; native `ses_` ID on prompt/context/title/`execute.before` with the plugin seeing a root while the API reported a child `parentID`; prompt admission, context snapshots, and a durable `session.compaction.failed` record plus compaction started/failed events; one durable `session.deleted` end with `durableKey` and a 404 after delete. Raw payloads: [`version-evidence-2.4.5.json`](../tests/fixtures/opencode/version-evidence-2.4.5.json). | Fork parentage was not re-driven on `2.4.5`; TUI and global-tier probes were not rerun; compaction success text was not produced by the mock model; compaction injection, wrap obligations, and subagent control remain gated. `2.4.3` and `2.4.4` were not probed. |
+| V2 `2.4.5` | `--standalone` and foreground loopback API; temporary HOME/XDG roots; loopback mock model | Pinned version and binary SHA-256 `690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1`; guard denials for protected `write`, `edit`, `shell`, external shell, and malformed write; native `ses_` ID on prompt/context/title/`execute.before` with the plugin seeing a root while the API reported a child `parentID`; prompt admission, context snapshots, and a durable `session.compaction.failed` record plus compaction started/failed events; one durable `session.deleted` end with `durableKey` and a 404 after delete. Raw payloads: [`version-evidence-2.4.5.json`](../tests/fixtures/opencode/version-evidence-2.4.5.json) (session binding is a labeled subset). | Fork parentage was not re-driven on `2.4.5`; TUI and global-tier probes were not rerun; compaction success text was not produced by the mock model; compaction injection, wrap obligations, and subagent control remain gated. `2.4.3` and `2.4.4` were not probed. |
 
 V2 project configuration discovery is verified through the exact 2.4.2 API: both canonical and lexical project paths list the fixture's `opencode.jsonc` and `.opencode` sources. The command and skill list endpoints show only built-ins despite fixture definitions, so those lists are not reliable project-discovery checks for this version. A separate exact-version invocation fixture proves flat/nested Markdown and JSONC commands persist their rendered markers and arguments through `POST /api/session/{sessionID}/command`; an unknown name returns 404 without adding a prompt. It also proves skill bodies from `.opencode/skills`, `.agents/skills`, and `.claude/skills` persist through `POST /api/experimental/session/{sessionID}/skill`. This verifies API invocation and skill loading only; it does not prove model execution, full TUI behavior, or long-term stability of the experimental skill route.
 
@@ -105,19 +105,19 @@ Each checked-in fixture requires an explicitly selected binary and exact candida
 > The four adapter probes recorded for `2.4.5` were run from the checked-in fixtures with `EXPECTED_VERSION=2.4.5` (and `OPENCODE_SHA256` for the two hash-checked fixtures):
 >
 > ```bash
-> OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.5 \
->   bash tests/fixtures/opencode/guard-contract.sh
-> OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.5 \
+> export OPENCODE_BIN=/path/to/opencode
+> EXPECTED_VERSION=2.4.5 bash tests/fixtures/opencode/guard-contract.sh
+> EXPECTED_VERSION=2.4.5 \
 >   python3 tests/fixtures/opencode/session-binding-contract.py "$OPENCODE_BIN"
-> OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.5 \
+> EXPECTED_VERSION=2.4.5 \
 > OPENCODE_SHA256=690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1 \
 >   python3 tests/fixtures/opencode/prompt-compaction-contract.py "$OPENCODE_BIN"
-> OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.5 \
+> EXPECTED_VERSION=2.4.5 \
 > OPENCODE_SHA256=690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1 \
 >   python3 tests/fixtures/opencode/end-observer-contract.py "$OPENCODE_BIN"
 > ```
 >
-> Raw outputs are in [`version-evidence-2.4.5.json`](../tests/fixtures/opencode/version-evidence-2.4.5.json).
+> Recorded probe outputs are in [`version-evidence-2.4.5.json`](../tests/fixtures/opencode/version-evidence-2.4.5.json); its `session_binding` block is a labeled subset of the fixture output, and the omitted keys are listed there.
 
 ```bash
 OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2 \
