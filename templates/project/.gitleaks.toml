@@ -31,6 +31,23 @@ regexes = [
   "test",
 ]
 
+# ── Agent-config artifacts ────────────────────────────────────────────────────
+# Agent config files are a distinct leak surface: settings.local.json is often
+# gitignored, and MCP server blocks carry bearer tokens. These rules are
+# path-scoped so ordinary source files are unaffected.
+
+[[rules]]
+id = "rig-agent-config-credential"
+description = "Credential-shaped assignment in an agent config file"
+regex = '''(?i)(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password)["']?\s*[:=]\s*["']?[A-Za-z0-9_\-\.]{20,}'''
+path = '''(^|/)(?:\.claude/[^/]+\.json|\.mcp\.json|\.codex/[^/]+\.(?:json|toml)|AGENTS\.md|CLAUDE\.md|GEMINI\.md)$'''
+
+[[rules]]
+id = "rig-mcp-bearer-token"
+description = "Bearer token in MCP server configuration"
+regex = '''(?i)"(?:authorization|api[_-]?key|token)"\s*:\s*"(?:bearer\s+)?[A-Za-z0-9_\-\.]{20,}"'''
+path = '''(^|/)\.mcp\.json$'''
+
 # ── Add project-specific allowlist entries below ──────────────────────────────
 # Example: allowlist a specific known-safe string
 # regexTarget = "match"

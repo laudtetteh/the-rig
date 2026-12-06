@@ -54,7 +54,18 @@ export const DEFAULT_RULES = [
   "[RIG_DIR]/contextual-tips.sh",
   "[REPO]/.husky/",
   "[REPO]/CLAUDE.md",
+  "[REPO]/.rigpath",
   "[REPO]/.claude/hooks/",
+  "[REPO]/.claude/settings.json",
+  "[REPO]/.claude/settings.local.json",
+  "[REPO]/.mcp.json",
+  "[REPO]/AGENTS.md",
+  "[REPO]/GEMINI.md",
+  "[REPO]/.github/workflows/",
+  "[REPO]/.codex/hooks.json",
+  "[REPO]/.codex/hooks/",
+  "[REPO]/.codex/config.toml",
+  "[REPO]/.gitleaks.toml",
   ...ALWAYS_PROTECTED,
 ];
 

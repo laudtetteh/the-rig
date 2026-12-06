@@ -3,6 +3,21 @@
 # One path fragment per line. Blank lines and lines beginning with # are ignored.
 # Every entry must begin with [RIG_DIR]/ or [REPO]/; pre-tool.sh expands those
 # placeholders after resolving the current project's locations.
+#
+# Scope rule: protect the files that grant the agent power — permissions,
+# hooks, MCP servers, instruction files, CI workflows, and the scanners that
+# gate commits. Do not protect ordinary project source; a guard that blocks
+# every edit is a guard people switch off.
+#
+# Provider impact: Claude Code enforces this list in PreToolUse (pre-tool.sh)
+# and the commit gate enforces it for every provider that commits through Git.
+# Codex enforces it for apply_patch through .codex/hooks/rig-adapter.sh.
+# OpenCode enforces it for its mutation tools through .opencode/rig-guard.
+# A provider with no pre-write hook surface gets an advisory rule only.
+#
+# An authorized change to a listed path still has to clear the commit gate:
+#   RIG_PROTECTED_PATH_OVERRIDE=1 git commit ...
+# The override is append-only audit evidence in memory/security-overrides.log.
 [RIG_DIR]/processes/
 [RIG_DIR]/rules/
 [RIG_DIR]/contextual-tips.sh
@@ -10,6 +25,21 @@
 [REPO]/CLAUDE.md
 [REPO]/.rigpath
 [REPO]/.claude/hooks/
+# Permissions and MCP servers: editing these is self-escalation.
+[REPO]/.claude/settings.json
+[REPO]/.claude/settings.local.json
+[REPO]/.mcp.json
+# Instruction files the agent reads as authority.
+[REPO]/AGENTS.md
+[REPO]/GEMINI.md
+# CI workflows decide what runs with repository credentials.
+[REPO]/.github/workflows/
+# Provider configuration the installer owns.
+[REPO]/.codex/hooks.json
+[REPO]/.codex/hooks/
+[REPO]/.codex/config.toml
+# The commit scanner's own configuration: weakening it disables the gate.
+[REPO]/.gitleaks.toml
 # Rig adapter entry points and cores. The OpenCode guard always protects these
 # itself, so protection survives an older policy file or an unreadable manifest.
 [REPO]/.opencode/plugins/rig-guard.ts

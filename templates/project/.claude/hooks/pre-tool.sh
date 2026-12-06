@@ -382,6 +382,254 @@ else:
     prefix = command[:matches[0].start()]
     print(1 if re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", prefix) else 2)
 ') || fail_closed "Bash command could not be inspected for commits."
+
+  # Destructive and posted-output checks only pay for a second interpreter
+  # when the command contains something that could be one. `ls -la` (the
+  # common Bash call) stays at the pre-#973 cost: one interpreter, one Git
+  # query. shopt is scoped so the rest of the hook keeps case-sensitive
+  # matching.
+  NEED_DESTRUCTIVE_SCAN=0
+  if shopt -s nocasematch 2>/dev/null; then
+    case "$BASH_CMD" in
+      *rm\ *|*terraform*|*"drop "*|*truncate*|*aws*|*gcloud*|*kubectl*|*docker*|*psql*|*mysql*|*sqlite3*|*mongosh*|*redis-cli*|*heroku*|*helm*|*flyctl*|*"az "*|*"bash -c"*|*"sh -c"*|*eval\ *|*gh\ *)
+        NEED_DESTRUCTIVE_SCAN=1 ;;
+    esac
+    shopt -u nocasematch
+  else
+    case "$BASH_CMD" in
+      *rm\ *|*terraform*|*DROP\ *|*drop\ *|*TRUNCATE*|*truncate*|*aws*|*gcloud*|*kubectl*|*docker*|*psql*|*mysql*|*sqlite3*|*mongosh*|*redis-cli*|*heroku*|*helm*|*flyctl*|*"az "*|*"bash -c"*|*"sh -c"*|*eval\ *|*gh\ *)
+        NEED_DESTRUCTIVE_SCAN=1 ;;
+    esac
+  fi
+  # Defined only after the cheap hint matched, so the common path never
+  # compiles this body.
+  scan_destructive_command() {
+  RIG_BASH_POLICY=$(printf '%s' "$BASH_CMD" | python3 -c '
+import hashlib, os, re, shlex, sys
+command = sys.stdin.buffer.read().decode("utf-8")
+repo = os.path.realpath(sys.argv[1])
+rig_dir = os.path.realpath(sys.argv[2])
+
+def emit(key, value):
+    sys.stdout.buffer.write((key + "=" + shlex.quote(value) + "\n").encode("utf-8"))
+
+# Destructive commands. Quoted text is removed first so an echo or grep of a
+# dangerous string is not a false positive; a shell wrapper (bash -c, eval)
+# re-enables the raw text because that quoted script does execute.
+DESTRUCTIVE_PATTERNS = (
+    ("terraform destroy", re.compile(r"\bterraform\b[^\n;&|]*\bdestroy\b", re.I)),
+    ("terraform apply", re.compile(r"\bterraform\b[^\n;&|]*\bapply\b", re.I)),
+    ("SQL DROP or TRUNCATE", re.compile(r"\b(?:drop|truncate)\s+(?:table|database|schema|index|view|materialized)\b", re.I)),
+    ("cloud delete", re.compile(r"\baws\b[^\n;&|]*\b(?:delete-[a-z0-9-]+|terminate-instances)\b", re.I)),
+    ("cloud delete", re.compile(r"\baws\b[^\n;&|]*\bs3\s+rm\b[^\n;&|]*--recursive\b", re.I)),
+    ("cloud delete", re.compile(r"\b(?:gcloud|az)\b[^\n;&|]*\bdelete\b", re.I)),
+    ("kubernetes delete", re.compile(r"\bkubectl\b[^\n;&|]*\bdelete\b", re.I)),
+    ("container delete", re.compile(r"\bdocker\s+(?:volume|system|network|image|container)\b[^\n;&|]*\b(?:rm|prune|remove)\b", re.I)),
+    ("database delete", re.compile(r"\b(?:dropDatabase|drop_database|deleteDBCluster|delete-db-instance|volumeDelete|deleteVolume)\b", re.I)),
+)
+
+def strip_quoted(text):
+    out = []
+    quote = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == "\\" and quote == "\"" and index + 1 < len(text):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char == "\"" or char == "\x27":
+            quote = char
+            index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+def load_protected(repo, rig_dir):
+    # Loaded only after a recursive-force rm is seen, so an ordinary Bash call
+    # pays no extra file read.
+    # The repository root is handled by the ancestor check below; listing it
+    # here would mark every path inside the repo as protected.
+    entries = [os.path.join(repo, ".git")]
+    try:
+        with open(os.path.join(rig_dir, "rules", "protected-paths.txt"), encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("[REPO]/"):
+                    entries.append(os.path.join(repo, line[len("[REPO]/"):]))
+                elif line.startswith("[RIG_DIR]/"):
+                    entries.append(os.path.join(rig_dir, line[len("[RIG_DIR]/"):]))
+    except OSError:
+        pass
+    return [os.path.realpath(entry) for entry in entries]
+
+def destructive_rm(text, repo, rig_dir):
+    # "rm -rf on a protected root", not every build-directory cleanup.
+    # A shell wrapper supplies the command in quotes (bash -c "rm -rf .");
+    # allowing any non-word character before rm catches that without matching
+    # the rm inside a word such as perform.
+    commands = []
+    for match in re.finditer(r"(?:^|[^A-Za-z0-9_.-])rm\s+([^\n;&|]*)", text):
+        args = match.group(1)
+        short_recursive = re.search(r"(?:^|\s)-[A-Za-z]*[rR]", args)
+        short_force = re.search(r"(?:^|\s)-[A-Za-z]*[fF]", args)
+        long_recursive = re.search(r"(?:^|\s)--recursive\b", args)
+        long_force = re.search(r"(?:^|\s)--force\b", args)
+        if (short_recursive and short_force) or (long_recursive and long_force):
+            commands.append(args)
+    if not commands:
+        return False
+    protected = load_protected(repo, rig_dir)
+    for args in commands:
+        try:
+            tokens = shlex.split(args, posix=True)
+        except ValueError:
+            # An unparseable recursive-force rm is treated as unsafe.
+            return True
+        targets = [token for token in tokens if not token.startswith("-")]
+        if not targets:
+            return True
+        for target in targets:
+            if "$" in target or "`" in target:
+                return True
+            if target in (".", "./", "..", "../", "/", "/*", "*", "~", "$HOME", "${HOME}", "$PWD"):
+                return True
+            candidate = os.path.realpath(os.path.join(repo, os.path.expanduser(target)))
+            if repo == candidate or repo.startswith(candidate + os.sep):
+                return True
+            for entry in protected:
+                if candidate == entry or candidate.startswith(entry + os.sep) or entry.startswith(candidate + os.sep):
+                    return True
+    return False
+
+# A quoted SQL statement or cloud call is still destructive when a client
+# executes it: psql -c "DROP TABLE users". The executor must be unquoted, so
+# echo "DROP TABLE users" stays a false positive.
+EXECUTOR = re.compile(r"(?<![A-Za-z0-9_.-])(?:psql|mysql|mariadb|sqlite3|clickhouse-client|mongosh|mongo|redis-cli|terraform|aws|gcloud|az|kubectl|docker|helm|flyctl|heroku)\b", re.I)
+
+def destructive_kind(text):
+    scan = strip_quoted(text)
+    for name, regex in DESTRUCTIVE_PATTERNS:
+        if regex.search(scan):
+            return name
+    if destructive_rm(scan, repo, rig_dir):
+        return "recursive delete"
+    if re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|eval)\b", scan) or EXECUTOR.search(scan):
+        for name, regex in DESTRUCTIVE_PATTERNS:
+            if regex.search(text):
+                return name
+        if destructive_rm(text, repo, rig_dir):
+            return "recursive delete"
+    return ""
+
+# Production scope is decided from credential-bearing settings only. A build
+# variable such as NODE_ENV=production is not evidence that this command can
+# reach production, and refusing on it would train people to bypass the gate.
+PROD_MARKER = re.compile(r"(?:^|[^a-z0-9])(?:prod|production|prd)(?:[^a-z0-9]|$)", re.I)
+PROD_KEYS = ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ROLE_ARN",
+             "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GCP_PROJECT",
+             "DATABASE_URL", "PGHOST", "MYSQL_HOST", "REDIS_URL",
+             "KUBECONFIG", "KUBE_CONTEXT", "KUBE_NAMESPACE")
+PROD_ASSIGN = re.compile(r"\b(?:AWS_PROFILE|AWS_DEFAULT_PROFILE|AWS_ROLE_ARN|GOOGLE_CLOUD_PROJECT|GCLOUD_PROJECT|GCP_PROJECT|DATABASE_URL|PGHOST|MYSQL_HOST|REDIS_URL|KUBECONFIG|KUBE_CONTEXT|KUBE_NAMESPACE)=(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|]+)")
+PROD_FLAG = re.compile(r"(?:--profile|--project|--context|--environment|--subscription|-var-file)(?:=|\s+)(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|]+)", re.I)
+
+def production_scope(text):
+    for key in PROD_KEYS:
+        value = os.environ.get(key, "")
+        if isinstance(value, str) and PROD_MARKER.search(value):
+            return key
+    for match in PROD_ASSIGN.finditer(text):
+        if PROD_MARKER.search(match.group(1)):
+            return match.group(0).split("=", 1)[0]
+    match = PROD_FLAG.search(text)
+    if match and PROD_MARKER.search(match.group(1)):
+        return match.group(1).strip("\"\x27")
+    return ""
+
+CONFIRM_PREFIX = re.compile(r"^\s*(?:env\s+)?RIG_DESTRUCTIVE_CONFIRM=(\"[^\"]*\"|\x27[^\x27]*\x27|\S+)\s+")
+
+def confirmation(text):
+    provided = os.environ.get("RIG_DESTRUCTIVE_CONFIRM", "")
+    match = CONFIRM_PREFIX.match(text)
+    if match:
+        provided = match.group(1).strip("\"\x27")
+        text = text[match.end():]
+    token = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:12]
+    return token, ("1" if provided.strip() == token else "0")
+
+# Credential-shaped strings in output the agent is about to post publicly.
+# Prefixes and key headers only: a generic long-string rule would flag commit
+# SHAs and paths.
+SECRET_PATTERNS = (
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
+    ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("OpenAI-style key", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9]{20,}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+)
+PLACEHOLDER = re.compile(r"(?i)example|placeholder|redacted|dummy|fake|xxxx|your[-_]?token")
+
+def posted_output(text):
+    return bool(re.search(r"(?<![A-Za-z0-9_.-])gh\s+(?:pr|issue)\s+(?:comment|review|create|edit)\b", text, re.I)
+                or re.search(r"(?<![A-Za-z0-9_.-])gh\s+api\b[^\n]*(?:--method\s+(?:POST|PATCH)|-X\s+(?:POST|PATCH))\b", text, re.I))
+
+def secret_name(text):
+    for name, regex in SECRET_PATTERNS:
+        for match in regex.finditer(text):
+            if not PLACEHOLDER.search(match.group(0)):
+                return name
+    return ""
+
+kind = destructive_kind(command)
+emit("DESTRUCTIVE_KIND", kind)
+if kind:
+    token, confirmed = confirmation(command)
+    emit("DESTRUCTIVE_TOKEN", token)
+    emit("DESTRUCTIVE_CONFIRMED", confirmed)
+    emit("DESTRUCTIVE_PROD", production_scope(command))
+else:
+    emit("DESTRUCTIVE_TOKEN", "")
+    emit("DESTRUCTIVE_CONFIRMED", "0")
+    emit("DESTRUCTIVE_PROD", "")
+emit("AGENT_OUTPUT_SECRET", secret_name(command) if posted_output(command) else "")
+' "$REPO" "$RIG_DIR") || fail_closed "Bash command could not be inspected for commits."
+  eval "$RIG_BASH_POLICY"
+  : "${VISIBLE_COMMIT:=0}"
+  if [[ -n "${AGENT_OUTPUT_SECRET:-}" ]]; then
+    fail_closed "Refusing to post agent output containing a credential-shaped string ($AGENT_OUTPUT_SECRET). Remove it from the comment or review body before posting."
+  fi
+  if [[ -n "${DESTRUCTIVE_PROD:-}" ]]; then
+    fail_closed "Refusing destructive command ($DESTRUCTIVE_KIND): production-scoped credentials are detectable ($DESTRUCTIVE_PROD). Unset the production profile or credential before retrying; this refusal has no override."
+  fi
+  if [[ -n "${DESTRUCTIVE_KIND:-}" && "${DESTRUCTIVE_CONFIRMED:-0}" != "1" ]]; then
+    fail_closed "destructive command ($DESTRUCTIVE_KIND) requires explicit confirmation.
+Re-run the same command with this prefix: RIG_DESTRUCTIVE_CONFIRM=$DESTRUCTIVE_TOKEN
+The override is recorded in the project security log. Production-scoped credentials refuse with no override."
+  fi
+  if [[ -n "${DESTRUCTIVE_KIND:-}" ]]; then
+    SECURITY_LOG="$RIG_DIR/memory/security-overrides.log"
+    mkdir -p "$RIG_DIR/memory" 2>/dev/null || \
+      fail_closed "destructive override could not be logged."
+    printf '%s\tdestructive:%s\t%s\t%s\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DESTRUCTIVE_KIND" \
+      "$DESTRUCTIVE_TOKEN" "${RIG_AGENT:-claude}" >> "$SECURITY_LOG" || \
+      fail_closed "destructive override could not be logged."
+  fi
+  }
+  if [[ "$NEED_DESTRUCTIVE_SCAN" == 1 ]]; then
+    scan_destructive_command
+  fi
   if [[ "$VISIBLE_COMMIT" == 2 ]]; then
     fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
   fi
@@ -723,6 +971,27 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
   # Uses absolute paths so the block works whether .rig/ is inside the repo
   # or at an external location (see .rigpath / install.sh --rig-dir).
   RIG_PROTECTED=()
+  # Security-critical agent-config paths stay protected even when a customized
+  # or older policy file omits them. The file that grants the agent power is
+  # the last thing a guard should depend on being listed. These mirror the
+  # shipped protected-paths.txt; the policy file remains the place for the
+  # full list, and a missing policy still fails closed below.
+  PROTECTED_ROOTS=("$REPO")
+  [[ "$TARGET_REPO" == "$REPO" ]] || PROTECTED_ROOTS+=("$TARGET_REPO")
+  for protected_root in "${PROTECTED_ROOTS[@]}"; do
+    RIG_PROTECTED+=(
+      "$protected_root/.claude/settings.json"
+      "$protected_root/.claude/settings.local.json"
+      "$protected_root/.mcp.json"
+      "$protected_root/AGENTS.md"
+      "$protected_root/GEMINI.md"
+      "$protected_root/.github/workflows/"
+      "$protected_root/.codex/hooks.json"
+      "$protected_root/.codex/hooks/"
+      "$protected_root/.codex/config.toml"
+      "$protected_root/.gitleaks.toml"
+    )
+  done
   load_protected_path_policy() {
     local policy="$1" policy_repo="$2" policy_rig_dir="$3" mirror_repo="$4" mirror_rig_dir="$5" protected
     local before="${#RIG_PROTECTED[@]}"

@@ -27,6 +27,14 @@ run_hook() {
   run env PATH="$TEST_REPO/test-bin:$PATH" sh -c 'cd "$1" && .husky/pre-commit' _ "$TEST_REPO"
 }
 
+# A test that stages a Rig governance path (.rig/processes/) must clear the
+# protected-path gate explicitly; this suite is about the debug scanner, not
+# the commit policy. The override is logged by the hook.
+run_hook_protected_override() {
+  run env PATH="$TEST_REPO/test-bin:$PATH" RIG_PROTECTED_PATH_OVERRIDE=1 \
+    sh -c 'cd "$1" && .husky/pre-commit' _ "$TEST_REPO"
+}
+
 run_hook_without_stubbed_gitleaks() {
   run env PATH="/usr/bin:/bin" RIG_GITLEAKS_PATH_ONLY=1 sh -c 'cd "$1" && .husky/pre-commit' _ "$TEST_REPO"
 }
@@ -41,7 +49,7 @@ run_hook_without_stubbed_gitleaks() {
   printf 'Python debugging may use breakpoint().\n' > "$TEST_REPO/.rig/processes/DEBUGGING.md" # rig-debug-ok
   git -C "$TEST_REPO" add -f .claude/commands/debug.md .claude/agents/reviewer.md .rig/processes/DEBUGGING.md
 
-  run_hook
+  run_hook_protected_override
 
   [ "$status" -eq 0 ]
 }

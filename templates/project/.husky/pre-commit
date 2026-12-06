@@ -1,14 +1,23 @@
 #!/bin/sh
 # pre-commit
 #
-# Two checks run on every commit:
+# Six checks run on every commit:
 #
-#   1. Secret scanning via gitleaks (requires install: brew install gitleaks),
+#   1. Protected agent-config paths — a commit that changes permissions, hooks,
+#      MCP servers, instruction files, CI, or this scanner needs an explicit
+#      RIG_PROTECTED_PATH_OVERRIDE=1 (logged).
+#   1b. Upgrade backups (#980) — .rig-backup/ and .rig/.rig-backup/ are refused
+#      unconditionally; they hold pre-upgrade customized content.
+#   2. Agent-artifact secret scan — reads .claude/, .codex/, .mcp.json and
+#      instruction files whether or not they are staged.
+#   3. New-dependency provenance — an added package must resolve in a lockfile.
+#      RIG_DEPENDENCY_OVERRIDE=1 allows an intentional addition (logged).
+#   4. Secret scanning via gitleaks (requires install: brew install gitleaks),
 #      unless CLAUDE.md sets `secret-scanner: none`
-#   2. Debug artifact scanning — blocks commits containing leftover debug code
+#   5. Debug artifact scanning — blocks commits containing leftover debug code
 #
-# Both checks scan staged files only.
-# To bypass in an emergency: git commit --no-verify
+# Checks 1-3 and 5 inspect the index or working tree; gitleaks scans staged
+# files. To bypass all Git hooks in an emergency: git commit --no-verify
 #
 # NOTE: Git hooks run with a stripped PATH. Never assume `command -v` will
 # find a binary that works in your interactive shell. Always check known
@@ -51,7 +60,550 @@ if [ "${RIG_GITLEAKS_RESOLVE_ONLY:-0}" = "1" ]; then
   exit 0
 fi
 
-# ── 1. Secret scanning ────────────────────────────────────────────────────────
+# ── 1. Protected agent-config paths ──────────────────────────────────────────
+#
+# The pre-tool hook blocks the agent's direct writes. This gate catches a
+# change that arrived by another path: a shell redirect, a script, a merge, or
+# a provider with no pre-write hook. It runs for every provider that commits
+# through Git.
+#
+# The protected list is the shipped policy plus a built-in minimum, so deleting
+# or customizing the policy file cannot remove the rules that keep the agent
+# from granting itself power. Override an authorized change with:
+#     RIG_PROTECTED_PATH_OVERRIDE=1 git commit ...
+# The override is recorded in .rig/memory/security-overrides.log.
+command -v python3 >/dev/null 2>&1 || {
+  echo "Protected-path check requires python3."
+  exit 1
+}
+
+RIG_PROTECTED_OUTPUT=$(RIG_PROTECTED_OVERRIDE="${RIG_PROTECTED_PATH_OVERRIDE:-}" python3 - <<'RIG_PROTECTED_PY'
+import os
+import subprocess
+import sys
+import time
+
+
+def git(*args):
+    return subprocess.run(["git", *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE)
+
+
+root_result = git("rev-parse", "--show-toplevel")
+if root_result.returncode:
+    sys.stderr.write("Protected-path check could not resolve the repository root.\n")
+    raise SystemExit(2)
+root = os.path.realpath(root_result.stdout.decode("utf-8").strip())
+
+# .rigpath wins; a relative value resolves against the project root.
+rig_dir = os.path.join(root, ".rig")
+try:
+    with open(os.path.join(root, ".rigpath"), encoding="utf-8") as handle:
+        first = handle.readline().strip()
+    if first:
+        rig_dir = first if os.path.isabs(first) else os.path.join(root, first)
+except (OSError, UnicodeError):
+    pass
+rig_dir = os.path.realpath(rig_dir)
+
+# Built-in minimum. Mirrors the security-critical entries in
+# templates/project/.rig/rules/protected-paths.txt.
+builtin = [
+    (root, "CLAUDE.md"),
+    (root, ".rigpath"),
+    (root, ".husky"),
+    (root, ".claude/hooks"),
+    (root, ".claude/settings.json"),
+    (root, ".claude/settings.local.json"),
+    (root, ".mcp.json"),
+    (root, "AGENTS.md"),
+    (root, "GEMINI.md"),
+    (root, ".github/workflows"),
+    (root, ".codex/hooks.json"),
+    (root, ".codex/hooks"),
+    (root, ".codex/config.toml"),
+    (root, ".gitleaks.toml"),
+    (rig_dir, "rules"),
+    (rig_dir, "processes"),
+    (rig_dir, "contextual-tips.sh"),
+]
+protected = [os.path.realpath(os.path.join(base, rel)) for base, rel in builtin]
+policy = os.path.join(rig_dir, "rules", "protected-paths.txt")
+try:
+    with open(policy, encoding="utf-8") as handle:
+        lines = handle.readlines()
+except OSError:
+    lines = []
+for line in lines:
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    if line.startswith("[REPO]/"):
+        protected.append(os.path.realpath(os.path.join(root, line[len("[REPO]/"):])))
+    elif line.startswith("[RIG_DIR]/"):
+        protected.append(os.path.realpath(os.path.join(rig_dir, line[len("[RIG_DIR]/"):])))
+    else:
+        sys.stderr.write("Protected-path policy is malformed: %s\n" % policy)
+        raise SystemExit(2)
+
+staged = git("diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z")
+if staged.returncode:
+    sys.stderr.write("Protected-path check could not read staged paths.\n")
+    raise SystemExit(2)
+
+hits = []
+backups = []
+for raw in staged.stdout.split(b"\0"):
+    if not raw:
+        continue
+    rel = os.fsdecode(raw)
+    # Defense in depth for #980: an upgrade under repo/local tracking writes
+    # .rig-backup/ (and .rig/.rig-backup/ when .rig/ is inside the repo). Those
+    # files hold pre-upgrade customized content. The installer ignore entry is
+    # the root fix and lives in a separate lane; this gate refuses them even
+    # when that entry is missing. It is not an agent-config override, so
+    # RIG_PROTECTED_PATH_OVERRIDE cannot bypass it.
+    if (rel == ".rig-backup" or rel.startswith(".rig-backup/") or
+            rel == ".rig/.rig-backup" or rel.startswith(".rig/.rig-backup/")):
+        backups.append(rel)
+        continue
+    candidate = os.path.realpath(os.path.join(root, rel))
+    for entry in protected:
+        if candidate == entry or candidate.startswith(entry + os.sep):
+            hits.append(rel)
+            break
+
+if backups:
+    print("Upgrade-backup check blocked this commit.")
+    print("The index contains installer backup files with pre-upgrade content:")
+    for rel in backups[:20]:
+        print("  " + rel)
+    if len(backups) > 20:
+        print("  ... and %d more" % (len(backups) - 20))
+    print("")
+    print("These are rollback copies, not project files. Committing them would")
+    print("publish customized content from before the upgrade.")
+    print("Remove them from the index:")
+    print("  git restore --staged .rig-backup .rig/.rig-backup")
+    print("If a backup is genuinely wanted, copy the one file out first.")
+    raise SystemExit(1)
+
+if not hits:
+    raise SystemExit(0)
+
+if os.environ.get("RIG_PROTECTED_OVERRIDE", "") != "1":
+    print("Protected-path check blocked this commit.")
+    print("These staged paths grant the agent power (permissions, hooks, MCP")
+    print("servers, instruction files, CI, or the commit scanner):")
+    for rel in hits[:20]:
+        print("  " + rel)
+    if len(hits) > 20:
+        print("  ... and %d more" % (len(hits) - 20))
+    print("")
+    print("A human must review and apply these changes.")
+    print("For an authorized change, re-run with RIG_PROTECTED_PATH_OVERRIDE=1.")
+    print("The override is recorded in the project security log.")
+    raise SystemExit(1)
+
+log_dir = os.path.join(rig_dir, "memory")
+log_path = os.path.join(log_dir, "security-overrides.log")
+try:
+    os.makedirs(log_dir, exist_ok=True)
+    with open(log_path, "a", encoding="utf-8") as handle:
+        handle.write("%s\tprotected-paths\t%s\t%s\n" % (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            ",".join(hits),
+            os.environ.get("RIG_AGENT", "claude")))
+except OSError:
+    sys.stderr.write("Protected-path override could not be logged.\n")
+    raise SystemExit(2)
+print("Protected-path override recorded for: %s" % ", ".join(hits[:20]))
+raise SystemExit(0)
+RIG_PROTECTED_PY
+)
+RIG_PROTECTED_STATUS=$?
+if [ "$RIG_PROTECTED_STATUS" -eq 1 ]; then
+  printf '%s\n' "$RIG_PROTECTED_OUTPUT" >&2
+  exit 1
+elif [ "$RIG_PROTECTED_STATUS" -ne 0 ]; then
+  exit 1
+fi
+[ -z "$RIG_PROTECTED_OUTPUT" ] || printf '%s\n' "$RIG_PROTECTED_OUTPUT"
+
+# ── 2. Agent-artifact secret scan ────────────────────────────────────────────
+#
+# GitGuardian found 31k secrets in agent config files, a surface ordinary
+# source scanning does not cover. These files are read at commit time whether
+# or not they are staged: settings.local.json is usually gitignored, and a
+# leaked key there is still leaked. Patterns mirror the custom rules in
+# .gitleaks.toml; prefix anchors keep commit SHAs and paths out of the results.
+RIG_AGENT_SECRET_OUTPUT=$(python3 - <<'RIG_AGENT_SECRET_PY'
+import os
+import re
+import subprocess
+import sys
+
+root_result = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+if root_result.returncode:
+    sys.stderr.write("Agent-artifact secret scan could not resolve the repository root.\n")
+    raise SystemExit(2)
+root = root_result.stdout.decode("utf-8").strip()
+
+files = [
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".mcp.json",
+    ".codex/config.toml",
+    ".codex/hooks.json",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "GEMINI.md",
+]
+patterns = (
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
+    ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("OpenAI-style key", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9]{20,}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+)
+placeholder = re.compile(r"(?i)example|placeholder|redacted|dummy|fake|xxxx|your[-_]?token")
+
+findings = []
+for rel in files:
+    path = os.path.join(root, rel)
+    if not os.path.isfile(path):
+        continue
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for number, line in enumerate(handle, 1):
+                for name, regex in patterns:
+                    for match in regex.finditer(line):
+                        if placeholder.search(match.group(0)):
+                            continue
+                        findings.append((rel, number, name))
+    except OSError:
+        sys.stderr.write("Agent-artifact secret scan could not read %s.\n" % rel)
+        raise SystemExit(2)
+
+if findings:
+    print("Agent-artifact secret scan blocked this commit.")
+    for rel, number, name in findings[:20]:
+        print("  %s:%d: %s" % (rel, number, name))
+    print("")
+    print("Remove the credential and replace it with a placeholder.")
+    print("Rotate the key if it was ever valid.")
+    raise SystemExit(1)
+raise SystemExit(0)
+RIG_AGENT_SECRET_PY
+)
+RIG_AGENT_SECRET_STATUS=$?
+if [ "$RIG_AGENT_SECRET_STATUS" -eq 1 ]; then
+  printf '%s\n' "$RIG_AGENT_SECRET_OUTPUT" >&2
+  exit 1
+elif [ "$RIG_AGENT_SECRET_STATUS" -ne 0 ]; then
+  exit 1
+fi
+
+# ── 3. New-dependency provenance ─────────────────────────────────────────────
+#
+# Slopsquatting works because a hallucinated package name is cheap to
+# register. Offline, the reliable check is resolution: a package that is not
+# in the lockfile is not a package this project has agreed to run. Registry
+# age and publisher history need the network and are deliberately not guessed.
+# Override an intentional new dependency with:
+#     RIG_DEPENDENCY_OVERRIDE=1 git commit ...
+RIG_DEPENDENCY_OUTPUT=$(RIG_DEPENDENCY_OVERRIDE="${RIG_DEPENDENCY_OVERRIDE:-}" \
+  python3 - <<'RIG_DEPENDENCY_PY'
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+
+def git(*args):
+    return subprocess.run(["git", *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE)
+
+
+root_result = git("rev-parse", "--show-toplevel")
+if root_result.returncode:
+    sys.stderr.write("Dependency provenance could not resolve the repository root.\n")
+    raise SystemExit(2)
+root = root_result.stdout.decode("utf-8").strip()
+
+
+def staged(rel):
+    result = git("show", ":" + rel)
+    return result.stdout.decode("utf-8", "replace") if result.returncode == 0 else None
+
+
+def committed(rel):
+    result = git("show", "HEAD:" + rel)
+    return result.stdout.decode("utf-8", "replace") if result.returncode == 0 else None
+
+
+def worktree(rel):
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def lockfile(candidates):
+    for rel in candidates:
+        text = staged(rel)
+        if text is None:
+            text = worktree(rel)
+        if text is not None:
+            return rel, text
+    return None, None
+
+
+names = git("diff", "--cached", "--name-only", "--diff-filter=AM", "-z")
+if names.returncode:
+    sys.stderr.write("Dependency provenance could not read staged paths.\n")
+    raise SystemExit(2)
+changed = {os.fsdecode(raw) for raw in names.stdout.split(b"\0") if raw}
+
+violations = []
+warnings = []
+non_registry = re.compile(r"^(?:git\+|github:|gitlab:|bitbucket:|https?://|file:|link:|workspace:)")
+
+
+def added_deps(new, old):
+    return {name: spec for name, spec in new.items()
+            if name not in old or old[name] != spec}
+
+
+def lock_contains(text, name):
+    return re.search(r"(?:^|[\"/\s])" + re.escape(name) + r"(?:[\"/@:]|$)",
+                     text, re.M) is not None
+
+
+# npm -------------------------------------------------------------------------
+if "package.json" in changed:
+    def npm_deps(text):
+        try:
+            data = json.loads(text or "{}")
+        except ValueError:
+            return {}
+        found = {}
+        for section in ("dependencies", "devDependencies",
+                        "optionalDependencies", "peerDependencies"):
+            value = data.get(section)
+            if isinstance(value, dict):
+                for name, spec in value.items():
+                    if isinstance(spec, str):
+                        found[name] = spec
+        return found
+
+    added = added_deps(npm_deps(staged("package.json")),
+                       npm_deps(committed("package.json")))
+    if added:
+        lock_rel, lock_text = lockfile(["package-lock.json", "npm-shrinkwrap.json",
+                                        "pnpm-lock.yaml", "yarn.lock"])
+        for name, spec in sorted(added.items()):
+            if spec.strip() in ("", "*", "latest") or non_registry.match(spec.strip()):
+                violations.append(("package.json", name,
+                                   "unpinned or non-registry spec %r" % spec))
+            elif lock_text is None:
+                warnings.append("package.json adds %s, but no npm lockfile is present to resolve it" % name)
+            elif not lock_contains(lock_text, name):
+                violations.append(("package.json", name,
+                                   "not present in %s" % lock_rel))
+
+# Python requirements ----------------------------------------------------------
+if "requirements.txt" in changed:
+    def python_deps(text):
+        found = {}
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if not line or line.startswith(("#", "-", "git+", "http:", "https:")):
+                continue
+            line = line.split(";", 1)[0].strip()
+            match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+            if not match:
+                continue
+            name = match.group(1)
+            found[name.lower().replace("_", "-")] = line[len(name):].strip()
+        return found
+
+    added = added_deps(python_deps(staged("requirements.txt")),
+                       python_deps(committed("requirements.txt")))
+    if added:
+        lock_rel, lock_text = lockfile(["requirements.lock", "poetry.lock",
+                                        "Pipfile.lock", "uv.lock"])
+        normalized_lock = (lock_text or "").lower().replace("_", "-")
+        for name, spec in sorted(added.items()):
+            if spec in ("", "*") or "latest" in spec.lower():
+                violations.append(("requirements.txt", name,
+                                   "unpinned spec %r" % spec))
+            elif lock_text is None:
+                warnings.append("requirements.txt adds %s, but no Python lockfile is present to resolve it" % name)
+            elif name not in normalized_lock:
+                violations.append(("requirements.txt", name,
+                                   "not present in %s" % lock_rel))
+
+# Go ---------------------------------------------------------------------------
+if "go.mod" in changed:
+    def go_requires(text):
+        found = {}
+        in_block = False
+        for line in (text or "").splitlines():
+            value = line.strip()
+            if value.startswith("require ("):
+                in_block = True
+                continue
+            if in_block and value == ")":
+                in_block = False
+                continue
+            if value.startswith("require "):
+                value = value[len("require "):]
+            elif not in_block:
+                continue
+            parts = value.split()
+            if len(parts) >= 2 and not parts[0].startswith("//"):
+                found[parts[0]] = parts[1]
+        return found
+
+    added = added_deps(go_requires(staged("go.mod")), go_requires(committed("go.mod")))
+    if added:
+        lock_text = staged("go.sum") or worktree("go.sum")
+        for name in sorted(added):
+            if lock_text is None:
+                warnings.append("go.mod adds %s, but go.sum is absent to resolve it" % name)
+            elif not re.search(r"(?m)^" + re.escape(name) + r"\s", lock_text):
+                violations.append(("go.mod", name, "not present in go.sum"))
+
+# Cargo ------------------------------------------------------------------------
+if "Cargo.toml" in changed:
+    def cargo_deps(text):
+        found = {}
+        section = ""
+        for line in (text or "").splitlines():
+            value = line.strip()
+            if value.startswith("[") and value.endswith("]"):
+                section = value.strip("[]").split(".")[0].strip()
+                continue
+            if section not in ("dependencies", "dev-dependencies", "build-dependencies"):
+                continue
+            match = re.match(r"([A-Za-z0-9_-]+)\s*=\s*(.+)", value)
+            if match:
+                found[match.group(1)] = match.group(2)
+        return found
+
+    added = added_deps(cargo_deps(staged("Cargo.toml")), cargo_deps(committed("Cargo.toml")))
+    if added:
+        lock_text = staged("Cargo.lock") or worktree("Cargo.lock")
+        for name in sorted(added):
+            if lock_text is None:
+                warnings.append("Cargo.toml adds %s, but Cargo.lock is absent to resolve it" % name)
+            elif not re.search(r'(?m)^name = "' + re.escape(name) + r'"', lock_text):
+                violations.append(("Cargo.toml", name, "not present in Cargo.lock"))
+
+# Ruby -------------------------------------------------------------------------
+if "Gemfile" in changed:
+    def gem_deps(text):
+        found = {}
+        for match in re.finditer(r"(?m)^\s*gem\s+[\"']([^\"']+)[\"']", text or ""):
+            found[match.group(1)] = ""
+        return found
+
+    added = added_deps(gem_deps(staged("Gemfile")), gem_deps(committed("Gemfile")))
+    if added:
+        lock_text = staged("Gemfile.lock") or worktree("Gemfile.lock")
+        for name in sorted(added):
+            if lock_text is None:
+                warnings.append("Gemfile adds %s, but Gemfile.lock is absent to resolve it" % name)
+            elif not re.search(r"(?m)^\s+" + re.escape(name) + r" \(", lock_text):
+                violations.append(("Gemfile", name, "not present in Gemfile.lock"))
+
+# Composer ---------------------------------------------------------------------
+if "composer.json" in changed:
+    def composer_deps(text):
+        try:
+            data = json.loads(text or "{}")
+        except ValueError:
+            return {}
+        found = {}
+        for section in ("require", "require-dev"):
+            value = data.get(section)
+            if isinstance(value, dict):
+                for name, spec in value.items():
+                    if isinstance(spec, str) and "/" in name:
+                        found[name] = spec
+        return found
+
+    added = added_deps(composer_deps(staged("composer.json")),
+                       composer_deps(committed("composer.json")))
+    if added:
+        lock_text = staged("composer.lock") or worktree("composer.lock")
+        for name in sorted(added):
+            if lock_text is None:
+                warnings.append("composer.json adds %s, but composer.lock is absent to resolve it" % name)
+            elif '"name": "%s"' % name not in lock_text:
+                violations.append(("composer.json", name, "not present in composer.lock"))
+
+for warning in warnings:
+    print("WARNING: " + warning)
+    print("         Add a lockfile entry or set RIG_DEPENDENCY_OVERRIDE=1 after review.")
+
+if not violations:
+    raise SystemExit(0)
+
+if os.environ.get("RIG_DEPENDENCY_OVERRIDE", "") != "1":
+    print("Dependency provenance blocked this commit.")
+    print("Added packages must resolve in a lockfile; an unknown package is a")
+    print("slopsquatting target. Review the package and its publisher first.")
+    for manifest, name, reason in violations[:20]:
+        print("  %s: %s (%s)" % (manifest, name, reason))
+    print("")
+    print("For an intentional new dependency, re-run with RIG_DEPENDENCY_OVERRIDE=1.")
+    print("The override is recorded in the project security log.")
+    raise SystemExit(1)
+
+rig_dir = os.path.join(root, ".rig")
+try:
+    with open(os.path.join(root, ".rigpath"), encoding="utf-8") as handle:
+        first = handle.readline().strip()
+    if first:
+        rig_dir = first if os.path.isabs(first) else os.path.join(root, first)
+except (OSError, UnicodeError):
+    pass
+log_dir = os.path.join(os.path.realpath(rig_dir), "memory")
+try:
+    os.makedirs(log_dir, exist_ok=True)
+    with open(os.path.join(log_dir, "security-overrides.log"), "a", encoding="utf-8") as handle:
+        handle.write("%s\tdependencies\t%s\t%s\n" % (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            ",".join("%s:%s" % (m, n) for m, n, _ in violations),
+            os.environ.get("RIG_AGENT", "claude")))
+except OSError:
+    sys.stderr.write("Dependency override could not be logged.\n")
+    raise SystemExit(2)
+print("Dependency override recorded for: %s" % ", ".join(
+    "%s:%s" % (m, n) for m, n, _ in violations[:20]))
+raise SystemExit(0)
+RIG_DEPENDENCY_PY
+)
+RIG_DEPENDENCY_STATUS=$?
+if [ "$RIG_DEPENDENCY_STATUS" -eq 1 ]; then
+  printf '%s\n' "$RIG_DEPENDENCY_OUTPUT" >&2
+  exit 1
+elif [ "$RIG_DEPENDENCY_STATUS" -ne 0 ]; then
+  exit 1
+fi
+[ -z "$RIG_DEPENDENCY_OUTPUT" ] || printf '%s\n' "$RIG_DEPENDENCY_OUTPUT"
+
+# ── 4. Secret scanning ────────────────────────────────────────────────────────
 #
 # CLAUDE.md `secret-scanner:` selects the scanner. `none` turns scanning off.
 # A missing setting, `gitleaks`, or any other value keeps the gitleaks check,
@@ -124,7 +676,7 @@ else
   echo "Install it to protect yourself: brew install gitleaks"
 fi
 
-# ── 2. Debug artifact scanning ────────────────────────────────────────────────
+# ── 5. Debug artifact scanning ────────────────────────────────────────────────
 #
 # Blocks commits that contain leftover debug code.
 # Scans staged file content only — not the working tree.
