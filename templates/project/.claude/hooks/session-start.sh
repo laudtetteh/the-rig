@@ -20,7 +20,9 @@
 #
 # Output: JSON with hookSpecificOutput.additionalContext and, on a resumed or
 # forked session that carries the provider's resume metadata, a user-visible
-# top-level systemMessage naming that session state.
+# top-level systemMessage naming that session state. When the same payload
+# reports an expired prompt cache or a cache write at or above the threshold,
+# that one line also carries an explicitly estimated cost (#964).
 # Falls through silently (exit 0, no output) on any error or missing files.
 
 REPO=$(git rev-parse --show-toplevel 2>/dev/null)
@@ -121,6 +123,15 @@ rig_wrap_warning() {
 }
 # ── End provider-correct housekeeping reminders ──────────────────────────────
 
+# ── Resume cost thresholds (#964) ─────────────────────────────────────────────
+# Claude Code reports estimated_cache_write_usd on resume/fork. Both values are
+# fixed constants, not environment overrides. 0.50 is a product choice: the
+# #807 research (section 6) flags the missing provider guidance but names no
+# figure. An expired cache fires regardless of the figure. A value above the
+# display ceiling is not a credible cache write, so its figure is omitted.
+RIG_RESUME_CACHE_WRITE_WARN_USD=0.50
+RIG_RESUME_COST_DISPLAY_MAX_USD=1000
+
 INPUT=$(cat)
 
 # Parse source from stdin JSON
@@ -131,9 +142,10 @@ PARENT_NATIVE_SESSION_ID=""
 NATIVE_TITLE=""
 AGENT_ID=""
 HAS_RESUME_METADATA=""
+RESUME_COST_NOTE=""
 if command -v python3 >/dev/null 2>&1; then
-  _identity_input=$(printf '%s' "$INPUT" | python3 -c "
-import json, sys
+  _identity_input=$(printf '%s' "$INPUT" | RIG_RESUME_CACHE_WRITE_WARN_USD="$RIG_RESUME_CACHE_WRITE_WARN_USD" RIG_RESUME_COST_DISPLAY_MAX_USD="$RIG_RESUME_COST_DISPLAY_MAX_USD" python3 -c "
+import json, math, os, sys
 try:
     # Bytes in, UTF-8 decoded explicitly: the payload is not ASCII, and the
     # process locale must not decide how it is read (#813).
@@ -144,13 +156,66 @@ try:
     # must produce exactly today's output (#881).
     resume_fields = ('seconds_since_last_response', 'context_tokens',
                      'prompt_cache_likely_expired', 'estimated_cache_write_usd')
+    def token_text(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return ''
+        try:
+            if not math.isfinite(value) or value <= 0:
+                return ''
+        except OverflowError:
+            return ''
+        return '{:,}'.format(int(value))
+    def usd_value(value):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, str):
+            try:
+                value = float(value)
+            except (ValueError, OverflowError):
+                return None
+        if not isinstance(value, (int, float)):
+            return None
+        try:
+            value = float(value)
+        except (ValueError, OverflowError):
+            return None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        max_usd = float(os.environ.get('RIG_RESUME_COST_DISPLAY_MAX_USD') or 0)
+        if max_usd > 0 and value > max_usd:
+            return None
+        return value
+    # One user-visible line, never unconditional: the cache must be reported
+    # expired, or the estimated write must reach the threshold. The provider
+    # calls the figure an estimate, so the text says so and a missing or
+    # non-finite number is never invented.
+    usd = usd_value(d.get('estimated_cache_write_usd'))
+    expired = d.get('prompt_cache_likely_expired') is True
+    threshold = float(os.environ.get('RIG_RESUME_CACHE_WRITE_WARN_USD') or 0)
+    above = usd is not None and threshold > 0 and usd >= threshold
+    cost = ''
+    if expired or above:
+        parts = []
+        if expired:
+            parts.append('Prompt cache likely expired')
+        if usd is not None:
+            detail = 'estimated \$%.2f cache write' % usd
+            tokens = token_text(d.get('context_tokens'))
+            if tokens:
+                detail += ' for %s context tokens' % tokens
+            parts.append(detail)
+        elif expired:
+            parts.append('the next turn rebuilds it')
+        cost = '; '.join(parts) + '.'
+        cost = cost[:1].upper() + cost[1:]
     print(json.dumps([
         text(d.get('source')), text(d.get('session_id')),
         text(d.get('root_session_id', d.get('rootSessionId'))),
         text(d.get('forked_from_id', d.get('forkedFromId'))
              or d.get('parent_session_id') or d.get('parentSessionId')),
         text(d.get('session_title')), text(d.get('agent_id')),
-        1 if any(field in d for field in resume_fields) else 0
+        1 if any(field in d for field in resume_fields) else 0,
+        cost
     ]))
 except Exception:
     pass
@@ -171,6 +236,7 @@ except (ValueError, IndexError, TypeError):
 ' 2>/dev/null || true)
   AGENT_ID=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[5])' 2>/dev/null || true)
   HAS_RESUME_METADATA=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[6])' 2>/dev/null || true)
+  RESUME_COST_NOTE=$(printf '%s' "$_identity_input" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))[7])' 2>/dev/null || true)
 fi
 
 SNAPSHOT="$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
@@ -375,19 +441,21 @@ checkpoint_staleness_note() {
 # additionalContext would spend the model's context and stay invisible (#881).
 # Resume metadata is the version gate: when every resume-only field is absent,
 # the provider predates them and the hook returns today's output unchanged.
+# The cost note (#964) is appended to that same line only when the payload
+# earned it; an empty note leaves the old text byte-for-byte unchanged.
 session_state_message() {
-  local source="$1" native="$2" parent="$3" metadata="$4"
+  local source="$1" native="$2" parent="$3" metadata="$4" cost="${5:-}"
   [[ "$metadata" == 1 ]] || return 0
   case "$source" in
     resume)
       [[ -n "$native" ]] || return 0
-      printf 'Rig: resumed session %s.' "$native"
+      printf 'Rig: resumed session %s.%s' "$native" "${cost:+ $cost}"
       ;;
     fork)
       if [[ -n "$native" && -n "$parent" ]]; then
-        printf 'Rig: forked session %s from parent %s.' "$native" "$parent"
+        printf 'Rig: forked session %s from parent %s.%s' "$native" "$parent" "${cost:+ $cost}"
       elif [[ -n "$native" ]]; then
-        printf 'Rig: forked session %s.' "$native"
+        printf 'Rig: forked session %s.%s' "$native" "${cost:+ $cost}"
       fi
       ;;
   esac
@@ -505,9 +573,11 @@ case "$SOURCE" in
 
     FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING")
     # Computed only after the snapshot early exit above: a resume/fork notice
-    # must not resurrect a path that deliberately skips the snapshot.
+    # must not resurrect a path that deliberately skips the snapshot. The cost
+    # note shares that suppression for the same reason — a snapshot-less
+    # project gets no session line at all rather than a cost line alone.
     STATE_MESSAGE=$(session_state_message "$SOURCE" "$NATIVE_SESSION_ID" \
-      "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA")
+      "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA" "$RESUME_COST_NOTE")
     if [[ -z "$AGENT_ID" && "${RIG_AGENT:-claude}" == "claude" && -f "$SESSION_FILE" ]]; then
       RIG_PUBLIC_SESSION_TITLE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); n=d.get("names",{}); print(n.get("display_title") or n.get("final") or n.get("tentative") or "")' 2>/dev/null || true)
       export RIG_PUBLIC_SESSION_TITLE
