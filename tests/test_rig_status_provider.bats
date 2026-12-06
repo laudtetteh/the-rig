@@ -339,7 +339,7 @@ PY
   grep -Fq '2.1.333' "$doctor_command"
   grep -Fq '`InstructionsLoaded` is an optional Claude Code debugging hook' "$doctor_command"
   grep -Fq 'does not install it by default' "$doctor_command"
-  grep -Fq 'Never invoke either provider command' "$doctor_command"
+  grep -Fq 'Never invoke `/doctor prompt-audit` or `/context all`' "$doctor_command"
 }
 
 @test "provider hint block never appends its closing sentence without a version-gated hint" {

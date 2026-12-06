@@ -531,8 +531,8 @@ PY
 # provider-hint:end
 ```
 
-Do not invoke either provider command, and install no hook for it, from this
-command. `InstructionsLoaded` is an optional Claude Code debugging hook that
+Do not invoke `/doctor prompt-audit` or `/context all`, and install no hook for
+it, from this command. `InstructionsLoaded` is an optional Claude Code debugging hook that
 reports which memory files loaded; it has no published minimum, The Rig does not
 install it by default, and it enforces nothing. Do not present it as a
 diagnostic step.
