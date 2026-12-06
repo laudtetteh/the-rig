@@ -89,7 +89,7 @@ base_remote() {
     printf 'origin\n'
     return 0
   fi
-  if [[ -L "$config" || ! -f "$config" ]]; then
+  if [[ ! -f "$config" ]]; then
     printf 'ERROR: %s must be a regular file\n' "$config" >&2
     return 2
   fi

@@ -41,7 +41,7 @@ Before any claim exists, fix the target:
 ```bash
 REPO=$(git rev-parse --show-toplevel)
 TARGET_SHA=$(git rev-parse HEAD)
-BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null | head -1)
 BASE="${BASE:-main}"
 REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
 git fetch "$REMOTE" "$BASE" || exit 1
