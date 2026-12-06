@@ -126,7 +126,7 @@ Each row names the probe that would close it. These are planning blockers, not b
 | OpenCode | Whether `2.4.5` preserves the `2.4.2` contract. | Re-run the runtime, guard, identity, and lifecycle fixtures against `@opencode/cli@2.4.5`; diff raw payloads. |
 | Copilot | Whether `.claude` nested hooks are dropped, honoured, or fail closed. | Claude-only install plus a counting hook, one Copilot tool call; then a native `.github/hooks` counter. |
 | Cursor | Whether a documented deny actually blocks on each of the three runtimes. | Deny plus allow control for write and shell on Agents Window, `grok`, and `cursor-agent`; include crash, timeout, and malformed stdout. |
-| Gemini CLI | Whether the stealth shim loads any Rig rule. | `/memory show` in a stealth-style project; count each rule and each raw `@/Users/...` line. |
+| Gemini CLI | Whether the stealth shim loads any Rig rule. | `/memory show` in a stealth-style project; count each rule and each raw absolute `@` import line. |
 | Qwen Code | Whether `session_id` is stable across resume and different on fork. | Capture start, resume, `/branch`, compact, and subagent payloads; assert equality and inequality. |
 | Kiro | Whether timeout and crash block or allow. | Deny, allow, exit 3, sleep past the 60 s timeout, malformed stdout; record the result per case. |
 | Cline | Whether enforcement survives the default bare-prompt mode and `--id` resume. | Mode matrix (`--act`, `--plan`, `-p`, `-i`, bare) with a deny hook; capture `taskId` before and after resume. |
