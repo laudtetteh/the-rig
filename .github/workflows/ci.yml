@@ -6,6 +6,18 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  # One run per branch. A new push cancels the superseded run instead of
+  # queueing a second full copy of the matrix — the queue, not the shard
+  # weight, is what made a 774s shard take 22 minutes (#991).
+  #
+  # The group keys on github.ref, so main's run and a PR's run never share a
+  # group: a PR push cannot cancel a main run, and two branches cannot cancel
+  # each other. Only the same ref supersedes itself, which is what we want —
+  # an old head's result is worth nothing once a newer commit exists.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # Weighted by tests/.ci-shard-weights.json and planned dynamically from the
   # freshly globbed tests/*.bats inventory. Every Bats file must have an
@@ -53,6 +65,12 @@ jobs:
     name: bats test suite (shard ${{ matrix.shard }}, ~${{ matrix.weight }}s)
     runs-on: ubuntu-24.04
     needs: plan-shards
+    # Runaway guard, not a policy cap. A hung shard would otherwise hold one of
+    # the pool's slots for the 6-hour job default and starve every other PR's
+    # matrix (#991). The policy limit stays the 15-minute assertion on planned
+    # weight in tests/test_ci_shard_planner.bats; this only bounds a job that
+    # stopped making progress.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan-shards.outputs.matrix) }}

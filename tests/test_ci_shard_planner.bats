@@ -20,6 +20,36 @@ SHARD_COUNT="$(sed -n 's/^  SHARD_COUNT:[[:space:]]*//p' "$WORKFLOW" | tr -dc '0
   [ "$SHARD_COUNT" -gt 0 ]
 }
 
+# A missing concurrency block is invisible: the workflow still passes, it just
+# races every push against the others for a 20-slot pool (#991). Assert the two
+# properties that fix costs, and keep them from being deleted as noise. Read the
+# keys' own lines, not the block: the comment above them names github.ref too,
+# so a block-wide match would pass even if the group silently keyed on a SHA.
+@test "the workflow cancels superseded runs, keyed per ref" {
+  local group cancel
+  group="$(grep -E '^  group: ' "$WORKFLOW" || true)"
+  cancel="$(grep -E '^  cancel-in-progress: ' "$WORKFLOW" || true)"
+
+  [ -n "$group" ] || {
+    echo "workflow has no concurrency group, so every push queues a full matrix"
+    return 1
+  }
+  case "$group" in
+    *'${{ github.ref }}'*) ;;
+    *)
+      echo "concurrency group is not keyed on github.ref: $group"
+      return 1
+      ;;
+  esac
+  case "$cancel" in
+    *'cancel-in-progress: true'*) ;;
+    *)
+      echo "concurrency does not cancel superseded runs: ${cancel:-<missing>}"
+      return 1
+      ;;
+  esac
+}
+
 @test "weighted CI shard planner assigns every Bats file exactly once" {
   run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
