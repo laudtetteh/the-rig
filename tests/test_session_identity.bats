@@ -209,6 +209,95 @@ with open('$TEST_SESSION_FILE', 'w') as f:
   [ -z "$OUTPUT" ]
 }
 
+# ── Resume cost line (#964) ──────────────────────────────────────────────────
+# The line is user-visible, so it must ride in systemMessage. It is gated on
+# prompt_cache_likely_expired or an explicit dollar threshold, labelled
+# "estimated", and never fabricated when the provider omits the fields.
+
+@test "resume: an expired cache adds one estimated cost line to systemMessage" {
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-1","seconds_since_last_response":7200,"context_tokens":120000,"prompt_cache_likely_expired":true,"estimated_cache_write_usd":0.42}'
+  [ "$?" -eq 0 ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+msg = d.get("systemMessage", "")
+ctx = d["hookSpecificOutput"]["additionalContext"]
+assert msg, "no systemMessage"
+assert "\n" not in msg, msg
+assert "resumed session resume-cost-1" in msg, msg
+assert "Prompt cache likely expired" in msg, msg
+assert "estimated $0.42 cache write for 120,000 context tokens" in msg, msg
+assert "estimated $" not in ctx and "Prompt cache likely expired" not in ctx, ctx
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "resume: a cache write above the dollar threshold fires without an expiry flag" {
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-2","seconds_since_last_response":900,"context_tokens":150000,"prompt_cache_likely_expired":false,"estimated_cache_write_usd":0.80}'
+  [ "$?" -eq 0 ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+msg = d.get("systemMessage", "")
+assert "resumed session resume-cost-2" in msg, msg
+assert "Estimated $0.80 cache write for 150,000 context tokens" in msg, msg
+assert "Prompt cache likely expired" not in msg, msg
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "resume: a cheap, unexpired cache emits the session notice only" {
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-3","seconds_since_last_response":60,"context_tokens":800,"prompt_cache_likely_expired":false,"estimated_cache_write_usd":0.05}'
+  [ "$?" -eq 0 ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+msg = d.get("systemMessage", "")
+assert "resumed session resume-cost-3" in msg, msg
+assert "$" not in msg, msg
+assert "estimated" not in msg.lower(), msg
+assert "Prompt cache likely expired" not in msg, msg
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "resume: an expired cache without a dollar figure never fabricates one" {
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-4","context_tokens":9000,"prompt_cache_likely_expired":true}'
+  [ "$?" -eq 0 ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+msg = d.get("systemMessage", "")
+assert "Prompt cache likely expired; the next turn rebuilds it." in msg, msg
+assert "$" not in msg, msg
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "resume: a Codex payload without the Claude fields stays silent" {
+  export RIG_AGENT=codex
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-5"}'
+  [ "$?" -eq 0 ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+assert "systemMessage" not in d, d
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "resume: a missing snapshot suppresses the cost line with the rest of session start" {
+  rm -f "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-6","context_tokens":120000,"prompt_cache_likely_expired":true,"estimated_cache_write_usd":0.42}'
+  [ "$?" -eq 0 ]
+  [ ! -s "$RUN_OUTPUT_FILE" ]
+}
+
 # ── stop.sh ──────────────────────────────────────────────────────────────────
 
 @test "stop: appends session-end marker with sid:UUID when UUID file present" {
