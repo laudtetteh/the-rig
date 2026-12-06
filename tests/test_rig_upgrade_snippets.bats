@@ -27,6 +27,12 @@ setup() {
   git -C "$PROJECT" init -q
   mkdir -p "$PROJECT/bin"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$PROJECT/bin/rig-path.py"
+  # The snippets resolve the configured base remote through the shipped
+  # dispatcher (`"$REPO/bin/rig" base-remote`), exactly as an installed Rig
+  # project does. Keep the fixture realistic instead of letting the snippet
+  # fall back to a second parser.
+  cp "$REPO_ROOT/templates/project/bin/rig" "$PROJECT/bin/rig"
+  chmod +x "$PROJECT/bin/rig"
 }
 
 teardown() {
@@ -63,6 +69,15 @@ _snippet_script() {
   local file="$1" marker="$2" preamble="$3" out="$TEST_TMP/snippet-$RANDOM.sh"
   { printf 'set -euo pipefail\n%s\n' "$preamble"; _extract_block "$file" "$marker"; } > "$out"
   echo "$out"
+}
+
+# Make the project look like a real Rig install for snippets that read the
+# configured base remote. A linked worktree created mid-test has no bin/ yet.
+_ensure_dispatcher() {
+  local root="$1"
+  mkdir -p "$root/bin"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$root/bin/rig"
+  chmod +x "$root/bin/rig"
 }
 
 _write_manifest_fixture() {
@@ -157,6 +172,7 @@ RIG_WRITTEN_PATHS=()")
 
 _detect_tracking() {
   local script
+  _ensure_dispatcher "$PROJECT"
   script=$(_snippet_script "$RIG_UPGRADE" 'TRACKING_ARGS=(--tracking "$TRACKING")' "REPO='$PROJECT'
 INSTALLER_SRC='$REPO_ROOT'")
   printf 'echo "TRACKING=$TRACKING HOOKS=${HOOKS_DIR#$REPO/} ARGS=${TRACKING_ARGS[*]}"\n' >> "$script"
@@ -225,6 +241,7 @@ RIG_INSTALLER_SRC='$REPO_ROOT'")
 
 _detect_base_branch() {
   local script
+  _ensure_dispatcher "$PROJECT"
   script=$(_snippet_script "$RIG_UPGRADE" 'TRACKING_ARGS=(--tracking "$TRACKING")' "REPO='$PROJECT'
 INSTALLER_SRC='$REPO_ROOT'")
   printf 'echo "BASE=$BASE_BRANCH"\n' >> "$script"
