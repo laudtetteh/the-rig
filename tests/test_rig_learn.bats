@@ -1560,3 +1560,53 @@ SH
   run grep -Fq 'pre-tool.sh` → `RIG_PROTECTED` array' "$doc"
   [ "$status" -ne 0 ]
 }
+
+# ---------------------------------------------------------------------------
+# #982 final re-review
+# ---------------------------------------------------------------------------
+
+@test "#982 final a provenance-only deletion still requires provenance" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo="$TEST_ROOT/repo" \
+    --rig-dir="$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  cmp -s "$target" "$TEST_ROOT/before"
+}
+
+@test "#982 final a duplicate substitution still requires provenance" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '%s\n' '# Conventions' '' '- Rule A' '- Rule B' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '%s\n' '# Conventions' '' '- Rule B' '- Rule B' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo="$TEST_ROOT/repo" \
+    --rig-dir="$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  cmp -s "$target" "$TEST_ROOT/before"
+}
+
+@test "#982 final a distinct Docs directory does not derive docs on a case-sensitive volume" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/Docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+  if [ -d "$repo/Docs" ]; then
+    skip "case-insensitive volume"
+  fi
+  mkdir -p "$repo/Docs"
+  printf '# Guide\n\nA rule without provenance.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 7 ]
+  [ ! -e "$target" ]
+}

@@ -811,8 +811,10 @@ from the target and still refuses. `already present` requires byte-identical
 content, so an edit that reorders, deletes, reindents, or changes only a
 punctuation mark is written instead of being reported as a no-op. That is what
 lets a `merges` or `contradicts` proposal remove the statement it replaces. A
-pure removal from an existing rule adds no new rule, so it does not require new
-provenance; the recorder still logs the change.
+pure removal that deletes rule content, leaves every provenance line intact,
+and adds no replacement requires no new provenance; the recorder still logs the
+change. Deleting a provenance line or substituting a line already present
+elsewhere still has to satisfy the gate.
 
 For a skill target, `skill-creator`'s `quick_validate.py` is discovered at
 `RIG_LEARN_QUICK_VALIDATE` when set, then in the installed skill-creator trees
@@ -853,12 +855,39 @@ DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
                        "rule, or the skill/rule file the lesson belongs to")
 
 
-def under_fold(path, root):
-    # APFS folds case, so `DoCs` is the same directory as `docs`; compare path
-    # components case-insensitively for class derivation.
-    parts = [part.casefold() for part in pathlib.Path(os.path.abspath(str(path))).parts]
-    root_parts = [part.casefold() for part in pathlib.Path(os.path.abspath(str(root))).parts]
+def volume_folds_case(path):
+    # Probe an existing component on the same volume. A case variant resolves
+    # to the same inode only where the filesystem folds case.
+    current = os.path.realpath(str(path))
+    while True:
+        if os.path.exists(current):
+            name = os.path.basename(current)
+            variant = os.path.join(os.path.dirname(current), name.swapcase())
+            if name and variant != current:
+                try:
+                    if os.path.exists(variant) and os.path.samefile(current, variant):
+                        return True
+                except OSError:
+                    pass
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
+
+
+def exact_under(path, root):
+    parts = list(pathlib.Path(os.path.realpath(str(path))).parts)
+    root_parts = list(pathlib.Path(os.path.realpath(str(root))).parts)
     return len(parts) >= len(root_parts) and parts[:len(root_parts)] == root_parts
+
+
+def under_target_root(path, root):
+    # Fold only where the volume folds. Identity handles existing aliases; an
+    # exact comparison keeps a distinct `Docs` distinct on a case-sensitive
+    # volume.
+    if volume_folds_case(path):
+        return within(path, root)
+    return exact_under(path, root)
 
 
 def derive_kind(target, repo, rig_dir):
@@ -868,7 +897,7 @@ def derive_kind(target, repo, rig_dir):
     if target.name.casefold() == "skill.md":
         return "skill"
     for docs_root in (repo / "docs", rig_dir / "docs"):
-        if under_fold(target, docs_root):
+        if under_target_root(target, docs_root):
             return "docs"
     if target.parent.name.casefold() == "commands":
         parts = {part.casefold() for part in target.parts}
@@ -901,6 +930,11 @@ def provenance_problems(text):
     if not value:
         problems.append('quoted evidence (evidence: "...")')
     return problems
+
+
+def is_provenance_line(line):
+    return bool(PROVENANCE.search(line) or TIER.search(line)
+                or EVIDENCE.search(line))
 
 
 def mismatch(problems, label, lines):
@@ -1234,16 +1268,32 @@ if old_bytes is not None and old_bytes == new_text.encode("utf-8"):
 # Compare exact lines for provenance, not a whitespace/punctuation fold. A
 # reorder, deletion, or indentation edit is a real change and must be written;
 # only byte-identical content short-circuits above.
+removed = []
 if old_text is not None:
-    existing = set(old_text.splitlines())
-    added = [line for line in new_text.splitlines()
-             if line.strip() and line not in existing]
+    # Count lines, not set membership: a second copy of a line already present
+    # elsewhere is an addition, not part of a pure deletion.
+    remaining = {}
+    for line in old_text.splitlines():
+        if line.strip():
+            remaining[line] = remaining.get(line, 0) + 1
+    added = []
+    for line in new_text.splitlines():
+        if not line.strip():
+            continue
+        if remaining.get(line, 0):
+            remaining[line] -= 1
+        else:
+            added.append(line)
+    removed = [line for line, count in remaining.items() for _ in range(count)]
 else:
     added = [line for line in new_text.splitlines() if line.strip()]
 
-# A pure removal from an existing rule adds no new rule to provenance. The
-# deletion is approved by the proposal and recorded by the recorder.
-pure_removal = old_text is not None and not added
+# A genuine pure removal deletes rule content, leaves every provenance line
+# intact, and adds no replacement. Deleting a provenance line or repeating a
+# line already present is not a pure removal and must satisfy the gate.
+pure_removal = False
+if old_text is not None and not added and removed:
+    pure_removal = not any(is_provenance_line(line) for line in removed)
 if kind in ("rule", "skill", "command", "opencode-command") \
         and not args.allow_missing_provenance and not pure_removal:
     missing = provenance_problems("\n".join(added))
