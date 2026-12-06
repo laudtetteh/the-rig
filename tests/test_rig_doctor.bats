@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load timeout
+
 setup() {
   export CASE_DIR="$BATS_TEST_TMPDIR/project"
   export FAKE_BIN="$BATS_TEST_TMPDIR/bin"
@@ -119,18 +121,19 @@ make_generated_skill() {
 
 assert_bounded_doctor_rejects() {
   local path="$1"
-  run python3 - "$CASE_DIR" "$path" <<'PY'
-import json, os, signal, subprocess, sys
-project, path = sys.argv[1:]
+  # The base is deliberately generous: a blocked FIFO open never returns, so
+  # any finite budget still catches the hang, while doctor's startup alone has
+  # measured ~3 s on a loaded macOS runner (#726). 30 s keeps the guard without
+  # racing a healthy run; RIG_TEST_TIMEOUT_SCALE lifts it further on slow hosts.
+  run python3 - "$CASE_DIR" "$path" "$BATS_TEST_DIRNAME/.." <<'PY'
+import json, os, subprocess, sys
+project, path, repo = sys.argv[1:]
+sys.path.insert(0, os.path.join(repo, "tests", "lib"))
+from rig_test_timeout import communicate
 process = subprocess.Popen([project + "/bin/rig", "doctor", "--json"], cwd=project,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                            start_new_session=True)
-try:
-    output, error = process.communicate(timeout=4)
-except subprocess.TimeoutExpired:
-    os.killpg(process.pid, signal.SIGKILL)
-    process.communicate()
-    raise AssertionError("doctor blocked on " + path)
+output, error = communicate(process, 30, "doctor blocked on " + path)
 assert process.returncode == 1, (process.returncode, output, error)
 checks = json.loads(output)["checks"]
 unsafe = next(item for item in checks if item["name"] == "content_file_types")
@@ -169,19 +172,20 @@ PY
   make_generated_skill rig-ship
   mv "$CASE_DIR/.agents/skills/rig-task/SKILL.md" "$BATS_TEST_TMPDIR/original-wrapper"
   mkfifo "$CASE_DIR/.agents/skills/rig-task/SKILL.md"
-  run python3 - "$CASE_DIR" <<'PY'
-import json, os, signal, subprocess, sys
-project = sys.argv[1]
+  run python3 - "$CASE_DIR" "$BATS_TEST_DIRNAME/.." <<'PY'
+import json, os, subprocess, sys
+project, repo = sys.argv[1:]
+sys.path.insert(0, os.path.join(repo, "tests", "lib"))
+from rig_test_timeout import communicate
 process = subprocess.Popen([project + "/bin/rig", "doctor", "fix", "--check",
                             "codex_skill_parity", "--json"], cwd=project,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                            start_new_session=True)
-try:
-    output, error = process.communicate(timeout=4)
-except subprocess.TimeoutExpired:
-    os.killpg(process.pid, signal.SIGKILL)
-    process.communicate()
-    raise AssertionError("doctor parity repair blocked on a named pipe")
+# 30 s is the same finite guard as assert_bounded_doctor_rejects (#726); a
+# blocked FIFO open never returns, so a slower host cannot turn this into a
+# product failure. RIG_TEST_TIMEOUT_SCALE lifts it further when needed.
+output, error = communicate(process, 30,
+                            "doctor parity repair blocked on a named pipe")
 result = json.loads(output)
 assert process.returncode == 3 and result["status"] == "refused", (process.returncode, result, error)
 PY
@@ -189,6 +193,75 @@ PY
     printf '%s\n' "$output" >&2
     return 1
   fi
+}
+
+@test "named-pipe refusal returns inside the default harness budget" {
+  # A blocked FIFO open never returns, so the guard is what fails such a
+  # regression. Run with the scale deliberately unset: the default budget must
+  # still be finite and the healthy refusal must land inside it, so a product
+  # that opens the pipe without blocking never looks like a hang.
+  make_generated_skill rig-task
+  mv "$CASE_DIR/.claude/commands/rig-task.md" "$BATS_TEST_TMPDIR/original-command"
+  mkfifo "$CASE_DIR/.claude/commands/rig-task.md"
+  run env -u RIG_TEST_TIMEOUT_SCALE python3 - "$CASE_DIR" "$BATS_TEST_DIRNAME/.." <<'PY'
+import os, subprocess, sys, time
+project, repo = sys.argv[1:]
+sys.path.insert(0, os.path.join(repo, "tests", "lib"))
+import rig_test_timeout as guard
+budget = guard.seconds(30)
+assert budget == 30, budget
+process = subprocess.Popen([project + "/bin/rig", "doctor", "--json"], cwd=project,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           start_new_session=True)
+started = time.monotonic()
+output, error = guard.communicate(process, 30, "doctor blocked on a named pipe")
+elapsed = time.monotonic() - started
+assert process.returncode == 1, (process.returncode, output, error)
+assert '"content_file_types"' in output, output
+# Any blocked read would have been killed at `budget`; a completed refusal is
+# prompt relative to that finite default. Do not assert a tighter wall clock:
+# process startup on a loaded runner is the variable this fix exists to absorb.
+assert elapsed < budget, (elapsed, budget)
+PY
+  if [ "$status" -ne 0 ]; then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+}
+
+@test "the harness timeout scale cannot mask a real hang" {
+  # The override is a multiplier, not an escape hatch: a seeded unbounded
+  # process must still be killed, and an invalid scale must be refused rather
+  # than silently disabling the guard.
+  run env RIG_TEST_TIMEOUT_SCALE=2 python3 - "$BATS_TEST_DIRNAME/.." <<'PY'
+import os, subprocess, sys, time
+repo = sys.argv[1]
+sys.path.insert(0, os.path.join(repo, "tests", "lib"))
+import rig_test_timeout as guard
+assert guard.seconds(4) == 8, guard.seconds(4)
+process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           start_new_session=True)
+started = time.monotonic()
+try:
+    guard.communicate(process, 1, "seeded hang survived the scaled guard")
+except AssertionError as error:
+    assert "seeded hang" in str(error), error
+else:
+    raise SystemExit("scaled guard let a seeded hang finish")
+assert time.monotonic() - started < 10
+PY
+  [ "$status" -eq 0 ]
+
+  run env RIG_TEST_TIMEOUT_SCALE=0 python3 - "$BATS_TEST_DIRNAME/.." <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "tests", "lib"))
+import rig_test_timeout as guard
+guard.seconds(4)
+raise SystemExit("a scale below 1 was accepted")
+PY
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"RIG_TEST_TIMEOUT_SCALE must be a number >= 1"* ]] || return 1
 }
 
 @test "doctor refuses symlinked copied skill directories before reading outside content" {

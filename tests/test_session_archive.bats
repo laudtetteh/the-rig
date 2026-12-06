@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load timeout
+
 setup() {
   export CASE_DIR="$BATS_TEST_TMPDIR/project"
   mkdir -p "$CASE_DIR/bin" "$CASE_DIR/.rig/memory/sessions/done"
@@ -527,8 +529,10 @@ PY
   anchor=$(field "$result" anchor); file=$(field "$result" session_file)
   preview=$("$CASE_DIR/bin/rig" session archive --anchor "$anchor" --acknowledge-active --json)
   token=$(field "$preview" confirmation_token)
-  RIG_CLI="$CASE_DIR/bin/rig" RIG_MEMORY="$CASE_DIR/.rig/memory" ANCHOR="$anchor" TOKEN="$token" python3 - <<'PY'
-import fcntl,os,pathlib,subprocess,time
+  run env RIG_CLI="$CASE_DIR/bin/rig" RIG_MEMORY="$CASE_DIR/.rig/memory" ANCHOR="$anchor" TOKEN="$token" \
+    python3 - "$(rig_test_timeout_seconds 30)" <<'PY'
+import fcntl,os,pathlib,subprocess,sys,time
+guard=float(sys.argv[1])
 memory=pathlib.Path(os.environ['RIG_MEMORY'])
 fd=os.open(memory/'.memory-workflow-gate.lock',os.O_CREAT|os.O_RDWR,0o600)
 fcntl.flock(fd,fcntl.LOCK_EX)
@@ -539,9 +543,10 @@ time.sleep(0.4)
 assert proc.poll() is None, 'apply unexpectedly passed held workflow gate'
 (memory/'.memory-workflow-in-progress').write_text('{}')
 fcntl.flock(fd,fcntl.LOCK_UN); os.close(fd)
-out,err=proc.communicate(timeout=15)
+out,err=proc.communicate(timeout=guard)
 assert proc.returncode==3 and 'workflow_busy' in out,(proc.returncode,out,err)
 PY
+  [ "$status" -eq 0 ]
   [ -f "$file" ]
 }
 
