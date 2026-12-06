@@ -4,7 +4,7 @@
 
 The Rig is a Claude Code, Codex, and project-level OpenCode system. Shared processes, rules, memory, and public contracts are provider-neutral; provider hooks, command/skill syntax, and native lifecycle semantics remain explicitly provider-specific. The global instruction layer is Claude Code only today: Codex receives generated personal skills and OpenCode receives no Rig global layer. **Superseded (2026-12-05, #828):** Codex now has a Rig-owned global brain, mirrored rules, and a managed pointer block; see decision 28. Canonical Claude command sources may generate Codex and OpenCode adapters, which must preserve behavior without being treated as private provider internals.
 
-**Updated (2026-12-04, #900):** this decision was written for two providers. The third provider (OpenCode, project tier only) and the Claude-only boundary of the Rig global layer are now named above; the reasoning is unchanged.
+**Updated (2026-12-04, #900):** this decision was written for two providers. The third provider (OpenCode, project tier only) and the then-current Claude-only boundary of the Rig global layer were named above; the reasoning is unchanged.
 
 Why The Rig is built the way it is. Each entry covers what was decided, what was rejected, and the tradeoff accepted.
 

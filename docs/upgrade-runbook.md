@@ -8,8 +8,9 @@
 > global selection is rejected. This is per-provider capability, not a uniform
 > surface — see [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md).
 >
-> **Basis:** `VERSION` 1.35.0 plus the #963 baseline-render change described in
-> section 7. Where behavior differs before that change, this page says so.
+> **Basis:** `VERSION` 1.35.0. The #963 baseline-render change is still open
+> (PR #971) and is not yet in this tree; section 7 labels that behavior as
+> pending and documents the current fallback beside it.
 
 This is the operator view of an upgrade: what each mode does, where its
 evidence lives, how to read a conflict, how to undo or recover, and what the
@@ -42,11 +43,13 @@ orchestrates the same installer.
    shows the intent menu, whose default is **2) New project** (`merge`), not
    Upgrade. Choose **3) Upgrade** or pass `--strategy upgrade` explicitly.
 
-4. Know which layer you are changing. `--project-only` skips the global layer;
-   `--global-only` skips the project layer; omit both for the combined flow.
-   With `--strategy` present the intent menu is bypassed; any of `--strategy`,
-   `--target`, `--project-only`, or `--global-only` means unanswered
-   confirmation prompts take their documented defaults instead of waiting.
+4. Know which layer you are changing. The installer's layer flags are
+   `--project-only` and `--global-only`; `--scope` is a `/rig-upgrade` wrapper,
+   not an installer flag. Omit both layer flags for the combined flow. Passing
+   `--strategy`, `--target`, `--project-only`, or `--global-only` makes
+   confirmation prompts take their documented defaults, but the intent menu
+   still appears when `--strategy` is omitted, and `--strategy interactive`
+   still prompts per file.
 
 ---
 
@@ -182,12 +185,14 @@ Each report file is JSON with these fields:
 | `path` | The artifact's project-relative path |
 | `kind` | `text-partial`, `structured-partial`, `rename-carried-partial`, or `refused` |
 | `mode` / `fallback` | The effective conflict mode, and any substitution the format forced (`markers` → `ours` on structured files, for example) |
-| `reason` | The merge helper's explanation; when no base resolved, the specific resolver cause |
+| `reason` | The merge helper's explanation. With #963 (pending), it carries the specific resolver cause when no base resolved; before that, it is the generic no-base sentence. |
 | `no_base` / `base_source` | Whether a trusted base was found, and which lifecycle produced it |
 | `conflict_count` | The true number of conflicting hunks or keys |
 | `conflicts[]` | Up to 50 entries with `path`, `lines`, `resolution`, and bounded `base` / `current` / `incoming` snippets (400 characters each) |
 | `truncated` | `true` when more than 50 conflicts existed and `conflicts[]` was bounded |
-| `merged_output` | Present when the helper recorded the merged file or its line ranges |
+
+`merged_output` is reserved by the payload schema but no current call site
+populates it; use `conflicts[].lines` and the file on disk.
 
 `refused` means nothing was merged for that artifact: there was no provable
 base, the helper was unavailable, or a structured document could not be
@@ -254,12 +259,15 @@ records the fallback in the report and resolves those per key instead.
 
 ### 5.3 After a structured partial merge
 
-JSON, TOML, and frontmatter artifacts merge per key. The report and the
-`conflicts[]` entry name the conflicting keys (`conflict_keys` / `details`).
-Under `ours` the conflicting key kept your value and every other upstream key
-applied. Review the named keys, edit them if needed, and re-run. A structured
-document is refused whole only when it cannot be parsed or no trusted base
-exists — never merely because one key conflicted.
+JSON, TOML, and frontmatter artifacts merge per key. In the conflict report, a
+structured conflict is an entry in `conflicts[]` whose `path` is the key path
+(for example `settings.timeout`). In the agent JSON, those key paths appear in
+the `conflicts[].details[]` array; the merge helper's raw `conflict_keys` array
+is not part of the conflict-report file. Under `ours` the conflicting key kept
+your value and every other upstream key applied. Review the named keys, edit
+them if needed, and re-run. A structured document is refused whole only when it
+cannot be parsed or no trusted base exists — never merely because one key
+conflicted.
 
 ### 5.4 When no partial merge was possible
 
@@ -289,18 +297,24 @@ by design.
 
 ## 6. Recovery, rollback, and exit codes
 
-### 6.1 An interrupted upgrade: `--recover`
+### 6.1 An interrupted upgrade: the journal and `--recover`
 
 Use recovery when a run died partway — killed, full disk, permission error.
-The next ordinary upgrade refuses with:
+The crash journal is `<base>/.rig-backup/.in-progress/`, which also holds the
+backups needed to restore it.
 
-```
-An interrupted upgrade transaction exists at <base>/.rig-backup/.in-progress;
-recovery is required.
-```
+The next ordinary upgrade detects a readable `.journal`, prints
+`Interrupted Rig upgrade detected; restoring its last transaction.`, restores
+the recorded backups and removes the files the dead run created (in reverse),
+drops the `.in-progress` directory, and continues the run. Recovery adds no
+failure of its own; the run then reports its normal result. You do not need
+`--recover` for that path.
 
-and exits `1`. That directory holds the crash journal and its backups. Do not
-delete it by hand.
+An unsafe path in the journal or a missing backup stops recovery with exit `2`
+and leaves the journal for inspection. Fix the reported path and retry.
+
+Run `--recover` when you want the restore without applying a new version, or
+when the next run is blocked:
 
 ```bash
 # Project layer. Tracking is auto-detected from .rigpath / the existing .rig/.
@@ -310,15 +324,20 @@ delete it by hand.
 ./install.sh --global-only --recover
 ```
 
-Recovery replays the journal in reverse: a `backup` operation restores the
-recorded file, a `created` operation removes the file the dead run created.
-Paths are re-validated against the base and against symlink traversal; an
-unsafe or missing backup stops recovery with exit `2` and leaves the journal
-for inspection. On success it removes `.in-progress` and exits `0`, and you
-re-run the upgrade.
+It replays the same journal and exits `0`; it does not apply a new version, and
+it exits `0` when there is nothing to restore.
 
-`--recover` also exits `0` when there is nothing to recover. It restores a
-transaction; it does not apply a new version.
+If `.in-progress` exists **without** a readable `.journal`, there is nothing to
+replay. The ordinary upgrade refuses with:
+
+```
+An interrupted upgrade transaction exists at <base>/.rig-backup/.in-progress;
+recovery is required.
+```
+
+and exits `1`. `--recover` cannot clear that: it exits `0` and leaves the
+directory in place. Inspect the directory, preserve anything you need, and move
+it aside before re-running. Do not delete it blindly when a journal is present.
 
 ### 6.2 A completed upgrade: rollback
 
@@ -328,7 +347,7 @@ Use rollback when the upgrade finished and you have decided against it.
 bin/rig upgrade rollback --last --dry-run
 bin/rig upgrade rollback --id <rollback-id> --dry-run
 bin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>
-bin/rig upgrade rollback --last --json
+bin/rig upgrade rollback --last --dry-run --json
 ```
 
 Rollback restores only the paths recorded in that one report — never the whole
@@ -360,8 +379,8 @@ Two limits matter:
 | Code | Meaning |
 |---|---|
 | `0` | Success. A classic upgrade can still have left review work; read `RIG_UPGRADE_REVIEW_REQUIRED` (`1` means review is required) and the conflict reports |
-| `1` | General fatal error: invalid `--tracking`, missing target, unsafe path, backup that could not be written, interrupted transaction without `--recover` |
-| `2` | Malformed or missing target metadata, invalid `--conflicts`, OpenCode global selection, or a failed/unsafe recovery |
+| `1` | General fatal error: invalid `--tracking`, missing target, unsafe path, backup that could not be written, malformed project or global target metadata, or an interrupted transaction directory with no journal |
+| `2` | Invalid `--global-agent`/`--project-agent` value, OpenCode global selection, invalid `--conflicts`, future target metadata that requires an explicit selector, or a failed/unsafe recovery |
 | `3` | `agent-plan` / `agent-upgrade` only: `status: "refused"` — at least one artifact still needs review |
 
 A plain `--strategy upgrade` never exits `3`; it converges, reports, prints
@@ -372,60 +391,108 @@ unless a fatal error or a failed backup occurred.
 
 | Code | Meaning |
 |---|---|
-| `0` | Fully undone |
+| `0` | Fully undone (`--confirm`), or the plan printed (`--dry-run`) |
 | `3` | Some paths refused; the upgrade is not fully reversed |
 | `70` | A restore actually failed |
+
+These codes describe `--confirm`. A `--dry-run` changes nothing and exits `0`
+even when the plan lists refused paths. Usage errors exit `64`, and "no upgrade
+reports found" exits `69`.
 
 ---
 
 ## 7. When the historical baseline cannot be reproduced
 
+> **Status of #963.** The recorded `render` values, tag-slug recovery, and
+> cause-specific refusal described in §7.3 are part of open PR #971 and are
+> **not in this tree**. §7.2 is what today's installer does; §7.5 is the
+> fallback that works before and after #963.
+
 Guarded convergence needs the file's original content, not only its hash. The
-installer proves a base by reproducing the manifest's recorded SHA256 from a
-template revision; it never guesses.
+content-addressed resolver proves a base by reproducing the manifest's recorded
+SHA256 from a template revision. Rename carry-forward is a deliberate ancestry
+exception, described below.
 
-### 7.1 What the resolver tries
+### 7.1 What the resolver proves
 
-1. Today's project values (`--base-branch`, project name, the installer's
-   `installer/upstream-repo.txt` slug).
-2. The substitution values recorded on the manifest entry, when present. Since
-   #963, a substituted path's `.rig-manifest.json` entry carries a `render`
-   object with the `base_branch`, `project_name`, and `upstream_repo` that
-   produced the recorded baseline.
-3. For a legacy entry with no `render` values, each candidate release tag's own
-   `installer/upstream-repo.txt` slug, so a fork that retargeted after install
-   can still recover the install-time slug.
+For an ordinary customized file, the resolver tries today's project values
+(`--base-branch`, project name, and the installer's `installer/upstream-repo.txt`
+slug). The content-addressed scan accepts a base only on exact hash equality;
+extra value sets can widen what is proven, but they do not weaken the proof.
 
-Hash equality still decides. Extra value sets widen what can be proven; they
-do not weaken the proof.
+When the resolver is given the pre-run installed version (rename
+carry-forward), it can hold two candidate bases for the same artifact — the
+installed-version shape and the recorded-baseline shape — and choose the one
+nearer to the current file, recording the choice as `base_source`
+(`installed-version`, `recorded-baseline`, `worktree`, or `nearest`).
 
-### 7.2 The cause-specific refusal
+Rename carry-forward is the deliberate exception. When a customized artifact is
+retired at an old path and merged into its new path, `install.sh` passes the
+project's pre-run version (`UPGRADE_INSTALLED_VERSION`) into the resolver. That
+enables an **ancestry** base: the template at the installed version, walking
+back to the nearest release where the old path still exists. It deliberately
+ignores the recorded hash, because the per-entry baseline can be several
+releases older than the content on disk. The ancestry pick is not a hash proof,
+and a partial merge from it is recorded as `rename-carried-partial`.
 
-If no candidate reproduces the baseline, and the template contains
-`[BASE_BRANCH]` and/or `[UPSTREAM_REPO]`, and the manifest records no render
-values, the refusal names the changed placeholder. For example:
+### 7.2 What you see before #963
+
+When no base can be proven, today's installer preserves the file and reports
+the merge helper's generic sentence:
 
 ```
 Customized file detected: <path>
-  Your version differs from what The Rig originally installed.
-  The new Rig version also modifies this file, and the overlap
-  cannot be merged automatically.
-  the recorded baseline for <path> was rendered with an earlier [BASE_BRANCH] value that this manifest does not record
+  ...
+  no trusted historical base; ...
 ```
 
-The file is preserved and a `refused` conflict report is written. In agent
-mode the same sentence is the `conflicts[].reason`. Installers that predate
-#963 print the merge helper's generic `no trusted historical base` sentence for
-the same condition; the outcome is identical, the diagnosis is not.
+The resolver's specific cause — a changed base branch, a retargeted slug — is
+not surfaced. In agent mode, `conflicts[].reason` is the fixed classification
+string `local content differs from the recorded Rig baseline (customized)`; the
+cause is not exposed there as a distinct field before #963.
 
-This is not a content conflict. It means a project value changed after the
-baseline was recorded — most often `base-branch:` in `CLAUDE.md`, or a fork's
-upstream slug — and a legacy manifest has no record of the old value.
+A `refused` conflict report is written either way. The usual cause is a project
+value changed after the baseline was recorded — most often `base-branch:` in
+`CLAUDE.md`, or a fork's upstream slug — and a legacy manifest has no record of
+the old value.
 
-### 7.3 Recovering when the old value is known
+### 7.3 Pending #963: recorded render values and the cause-specific refusal
 
-Run the upgrade once with the value the file was installed under, then again
-with the current value:
+> **Not in this tree yet (PR #971).** Everything in this subsection describes
+> behavior that lands with #963.
+
+When #963 lands, the resolver will also try:
+
+- the `render` object recorded on the manifest entry. It holds only the subset
+  of `base_branch`, `project_name`, and `upstream_repo` that the path's
+  substitution actually applies — a verbatim copy carries none — and only the
+  project manifest records it;
+- for a legacy entry with no `render` values, each candidate release tag's own
+  `installer/upstream-repo.txt` slug, so a fork that retargeted after install
+  can still recover the install-time slug.
+
+If none match, the manifest recorded no `render` values, and the candidate
+templates contain placeholders, the refusal will name every placeholder it saw,
+not only the one that changed:
+
+```
+the recorded baseline for <path> was rendered with an earlier [BASE_BRANCH] value that this manifest does not record
+```
+
+`[UPSTREAM_REPO]` is named too when that placeholder is present. In agent mode
+the sentence will appear in `conflicts[].details[]` as an entry whose `path` is
+`historical base` and whose `current` holds the text — not in
+`conflicts[].reason`, which stays the fixed classification string.
+
+### 7.4 Recovering when the old value is known
+
+Before #963 there is no persisted way to replay the old value. A run with
+`--base-branch <old>` can converge that file once, but the manifest records no
+`render` values, so the next run with the current value refuses again. Use
+§7.5 instead.
+
+After #963, run the upgrade once with the value the file was installed under,
+then again with the current value:
 
 ```bash
 ./install.sh --project-only --target /path/to/project \
@@ -442,11 +509,12 @@ mode. This is the cleanest repair when the old value is in git history, the
 install log, or the release tag you installed from.
 
 For the upstream slug there is no flag: the value comes from the installer
-checkout. Fetch the release tags so the resolver can try each tag's own slug;
-if you need to render with one specific old slug, run a current checkout whose
-`installer/upstream-repo.txt` holds that value.
+checkout. After #963, fetching the release tags lets the resolver try each
+tag's own slug; if you need to render with one specific old slug, run a current
+checkout whose `installer/upstream-repo.txt` holds that value. Before #963, tag
+fetching only restores the ordinary candidate templates.
 
-### 7.4 Recovering when the old value is unrecoverable
+### 7.5 Recovering when the old value is unrecoverable
 
 The baseline cannot be proven, so an in-place merge is impossible. Rebaseline
 through a supported path, then re-apply your edit:
@@ -464,10 +532,15 @@ through a supported path, then re-apply your edit:
    again.
 
 A manual merge without rebaselining leaves the file correct on disk but the
-baseline unresolved, so the next upgrade refuses it again. Do not merely copy
-the template over the file either: if the bytes already match the incoming
-template, the installer can report `Up to date` and leave the stale baseline in
-place.
+baseline unresolved, so the next upgrade refuses it again.
+
+Do not copy the **raw** template over a substituted file: the raw bytes match
+the incoming template hash, so the installer reports `Up to date` and can leave
+the stale baseline, and the file now contains the literal placeholder. Copying
+the **rendered** incoming template is different — the installer recognizes the
+rendered hash and rewrites the manifest entry — but that only works for a
+substituted path; when a file has no placeholders, raw and rendered are the same
+bytes and the copy shortcut does not repair the baseline.
 
 Do not patch the manifest hash to your customized content. The manifest is the
 provenance record that future three-way merges and `doctor` rely on, and a
@@ -483,8 +556,8 @@ use a full checkout of the version you installed from.
 
 | Provider | Project layer | Global layer | Global upgrade |
 |---|---|---|---|
-| Claude Code | Commands, hooks, skills, processes, rules, manifest | `$CLAUDE_CONFIG_DIR/CLAUDE.md`, `rig-rules/`, `skills/`, `commands/`, `bin/` (default `~/.claude`) | Refreshed when the Claude global layer exists |
-| Codex | Generated `.agents/skills/`, `.codex/` hook adapter, project instruction wiring | Brain at `${CODEX_HOME:-$HOME/.agents}/rig/global.md`, four mirrored `rig-rules/`, six generated personal skills, one managed pointer block in `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Refreshed when the Codex global layer exists |
+| Claude Code | Commands, hooks, skills, processes, rules, manifest | `$CLAUDE_CONFIG_DIR/CLAUDE.md`, `rig-rules/`, `skills/`, `commands/`, `bin/` (default `~/.claude`) | Refreshed when selected; `/rig-upgrade` selects it from the installed manifest |
+| Codex | Generated `.agents/skills/`, `.codex/` hook adapter, project instruction wiring | Brain at `${CODEX_HOME:-$HOME/.agents}/rig/global.md`, four mirrored `rig-rules/`, six generated personal skills, one managed pointer block in `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Refreshed when selected; `/rig-upgrade` selects it from the installed manifest |
 | OpenCode | Generated `.opencode/commands/rig-*` and `.opencode/skills/rig-*`, four project adapters | **None** | Never — `--global-agent opencode` or `all` exits `2` |
 
 Consequences for an upgrade:
@@ -492,16 +565,18 @@ Consequences for an upgrade:
 - **There is no OpenCode global layer to refresh, back up, or roll back.**
   `--global-agent opencode`, `all`, and the mixed OpenCode selections are
   rejected with exit `2`; use the project layer for OpenCode.
-- **An OpenCode-only project skips the global phase** in a combined or
-  project-scoped run, even when the machine has a Claude or Codex global layer
+- **An OpenCode-only project skips the global phase in `/rig-upgrade`'s
+  combined flow**, even when the machine has a Claude or Codex global layer
   installed for another project. Its project files still upgrade and still
-  appear in reports and rollback. An explicit `--scope=global` overrides that
-  skip.
-- **Global refresh is manifest-driven.** The installer refreshes the layers
-  that are actually installed (Claude and/or Codex) when the project selects a
-  provider that owns a global layer, or when `--scope=global` asks explicitly.
-  It does not invent a layer that was never installed, and `--global-agent
-  none` keeps a saved deselection.
+  appear in reports and rollback. `/rig-upgrade --scope=global` overrides that
+  skip, and the command refreshes the layers whose global manifests actually
+  exist.
+- **The raw installer does not infer that skip.** It runs the global layer
+  whenever the run selects it (intent 1 or 3, or `--global-only`) and
+  `--global-agent` is not `none`; with no selector it uses the recorded
+  selection, then a provider on `PATH`, then Claude. Pass `--project-only` for
+  a project-only run. `--scope` belongs to `/rig-upgrade`; the installer's layer
+  flags are `--project-only` and `--global-only`.
 - **Codex's brain is a pointer, not inline text.** `AGENTS.override.md` wins,
   so the Rig brain can be shadowed. The installer owns exactly one marked block
   in `AGENTS.md` and refuses a malformed marker layout rather than rewriting

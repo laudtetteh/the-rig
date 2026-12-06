@@ -713,3 +713,52 @@ PYEOF
       || { echo "missing shipped parity copy: $shipped"; false; }
   done
 }
+
+@test "upgrade runbook links resolve and its examples match real flags" {
+  python3 - "$REPO_ROOT" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+runbook = root / "docs/upgrade-runbook.md"
+if not runbook.is_file():
+    raise SystemExit("docs/upgrade-runbook.md is missing")
+doc = runbook.read_text()
+readme = (root / "README.md").read_text()
+index = (root / "docs/INDEX.md").read_text()
+
+if "docs/upgrade-runbook.md" not in readme:
+    raise SystemExit("README does not link the upgrade runbook")
+if "[`upgrade-runbook.md`](upgrade-runbook.md)" not in index:
+    raise SystemExit("docs/INDEX.md has no upgrade-runbook row")
+
+for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc):
+    if target.startswith(("http://", "https://", "mailto:")):
+        continue
+    if not (runbook.parent / target).resolve().is_file():
+        raise SystemExit(f"runbook link does not resolve: {target}")
+
+for number, line in enumerate(doc.splitlines(), 1):
+    if "upgrade rollback" in line and "--" in line:
+        if "--dry-run" not in line and "--confirm" not in line:
+            raise SystemExit(
+                f"line {number}: rollback example lacks --dry-run/--confirm: {line.strip()}"
+            )
+
+for number, line in enumerate(doc.splitlines(), 1):
+    if "install.sh" in line and "--scope" in line:
+        raise SystemExit(
+            f"line {number}: --scope is a /rig-upgrade flag, not an install.sh flag"
+        )
+
+if not re.search(r"`--strategy interactive`\s+still prompts per file", doc):
+    raise SystemExit("runbook does not document the --strategy interactive exception")
+
+install = (root / "install.sh").read_text()
+pending = "**not in this tree**" in doc
+has_963 = "manifest_render_values()" in install
+if has_963 and pending:
+    raise SystemExit("#963 has merged; drop the pending label from the runbook")
+if not has_963 and not pending:
+    raise SystemExit("runbook presents #963 behavior without the pending label")
+PY
+}
