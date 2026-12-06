@@ -101,6 +101,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `upgrade rollback` | yes | Dry run unless `--confirm ID`. |
 | `codex` | n/a | Launcher. Not executed; see **Launchers**. |
 | `claude` | n/a | Launcher. Not executed; see **Launchers**. |
+| `base-remote` | yes | Prints the configured base remote; `--json` emits `{"remote": "..."}`. |
 | `version` | yes | Accepted even though the CLI help does not document the flag. |
 
 ## Help and unknown verbs

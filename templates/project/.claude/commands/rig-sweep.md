@@ -429,12 +429,13 @@ python3 bin/rig-path.py <repo>                     # only when .rigpath exists
 sed -n 's/^base-branch:[[:space:]]*//p' <repo>/CLAUDE.md
 sed -n 's/^issue-tracking:[[:space:]]*//p' <repo>/CLAUDE.md
 bin/rig session resolve --json
+bin/rig base-remote                               # configured base remote (default origin)
 cat <session-file>                                 # created_at, lifecycle.last_event_at
 git status --porcelain=v1
 git diff --name-only <remote>/<base>...HEAD
 git log --format='%H%x09%s' <remote>/<base>..HEAD
 git log --format='%B' <remote>/<base>..HEAD
-git log "<upstream-remote>/<branch>"..HEAD --oneline  # branch's own upstream; tolerate none
+git log "origin/<branch>"..HEAD --oneline          # branch's own upstream; tolerate none
 git stash list
 git branch --no-merged <remote>/<base>
 git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/<remote>

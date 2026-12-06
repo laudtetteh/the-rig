@@ -204,6 +204,13 @@ PY
   git -C "$project" commit -qm later
   git -C "$project" push -q origin main
   git -C "$project" worktree add -q -b feat/shared "$linked" main
+  # The verification snippet resolves the base remote through the shipped
+  # dispatcher, as an installed project does. Add it before the dirty-state
+  # baseline so the branch/files assertion covers only what the snippet does.
+  mkdir -p "$linked/bin"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$linked/bin/rig"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$linked/bin/rig-path.py"
+  chmod +x "$linked/bin/rig"
   printf 'unrelated\n' > "$linked/local.txt"
   local before
   before="$(git -C "$linked" status --porcelain)"

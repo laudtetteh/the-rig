@@ -72,10 +72,14 @@ rig_dir() {
 # (#703): the remote used for base fetches, base-branch detection and read-only
 # comparisons such as "$REMOTE/$BASE". The default is `origin` when the setting
 # is absent. A branch push keeps the branch's own upstream and never uses this
-# value. Accept one optional config path for callers that read a CLAUDE.md before
-# the project is installed (install.sh uses this).
+# value. Accept `--json` and one optional config path for callers that read a
+# CLAUDE.md before the project is installed (install.sh uses this).
 base_remote() {
-  local config value count
+  local config value count json=false
+  if [[ "${1:-}" == "--json" ]]; then
+    json=true
+    shift
+  fi
   if [[ $# -gt 1 ]]; then
     printf 'ERROR: base-remote accepts at most one config path\n' >&2
     return "$RIG_EXIT_USAGE"
@@ -86,40 +90,44 @@ base_remote() {
     config="$(rig_root)/CLAUDE.md"
   fi
   if [[ ! -e "$config" && ! -L "$config" ]]; then
-    printf 'origin\n'
-    return 0
-  fi
-  if [[ ! -f "$config" ]]; then
-    printf 'ERROR: %s must be a regular file\n' "$config" >&2
-    return 2
-  fi
-  count="$(grep -c '^git-remote:' "$config" 2>/dev/null || true)"
-  if [[ "${count:-0}" -gt 1 ]]; then
-    printf 'ERROR: %s sets git-remote: more than once:\n' "$config" >&2
-    grep -n '^git-remote:' "$config" >&2 || true
-    return 2
-  fi
-  # Match the shared rig-config grammar for one value: an optional `# comment`,
-  # one pair of surrounding matching quotes removed, and no second token.
-  value="$(sed -n 's/^git-remote:[[:space:]]*//p' "$config" 2>/dev/null | head -1)"
-  value="${value%"${value##*[![:space:]]}"}"
-  case "$value" in
-    \"*) value="${value#\"}"; value="${value%%\"*}" ;;
-    \'*) value="${value#\'}"; value="${value%%\'*}" ;;
-    *) value="${value%%#*}"; value="${value%"${value##*[![:space:]]}"}" ;;
-  esac
-  if [[ "$value" == *[[:space:]]* ]]; then
-    printf "ERROR: invalid git-remote value '%s' in %s (one value expected)\n" "$value" "$config" >&2
-    return 2
-  fi
-  value="${value:-origin}"
-  case "$value" in
-    -*|/*|*/|.*|*..*|*[!A-Za-z0-9._/-]*)
-      printf "ERROR: invalid git-remote value '%s' in %s (use a git remote name)\n" "$value" "$config" >&2
+    value="origin"
+  else
+    if [[ ! -f "$config" ]]; then
+      printf 'ERROR: %s must be a regular file\n' "$config" >&2
       return 2
-      ;;
-  esac
-  printf '%s\n' "$value"
+    fi
+    count="$(grep -c '^git-remote:' "$config" 2>/dev/null || true)"
+    if [[ "${count:-0}" -gt 1 ]]; then
+      printf 'ERROR: %s sets git-remote: more than once:\n' "$config" >&2
+      grep -n '^git-remote:' "$config" >&2 || true
+      return 2
+    fi
+    # Match the shared rig-config grammar for one value: an optional `# comment`,
+    # one pair of surrounding matching quotes removed, and no second token.
+    value="$(sed -n 's/^git-remote:[[:space:]]*//p' "$config" 2>/dev/null | head -1)"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in
+      \"*) value="${value#\"}"; value="${value%%\"*}" ;;
+      \'*) value="${value#\'}"; value="${value%%\'*}" ;;
+      *) value="${value%%#*}"; value="${value%"${value##*[![:space:]]}"}" ;;
+    esac
+    if [[ "$value" == *[[:space:]]* ]]; then
+      printf "ERROR: invalid git-remote value '%s' in %s (one value expected)\n" "$value" "$config" >&2
+      return 2
+    fi
+    value="${value:-origin}"
+    case "$value" in
+      -*|/*|*/|.*|*..*|*[!A-Za-z0-9._/-]*)
+        printf "ERROR: invalid git-remote value '%s' in %s (use a git remote name)\n" "$value" "$config" >&2
+        return 2
+        ;;
+    esac
+  fi
+  if [[ "$json" == true ]]; then
+    printf '{"remote":"%s"}\n' "$value"
+  else
+    printf '%s\n' "$value"
+  fi
 }
 rig_common_dir() {
   local root="$1" value
@@ -218,7 +226,7 @@ command_help() {
     doctor) printf 'Usage: rig doctor [--json | --health]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only. --json prints the machine-readable report; --health prints\nonly failing and advisory checks with their fix hints (the /rig-status --health\nview). The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
     connector) printf 'Usage: rig connector preflight --skill ID [--evidence FILE|-] [--refresh] [--json]\n';;
     worktree) printf 'Usage: rig worktree bootstrap\n';;
-    base-remote) printf 'Usage: rig base-remote [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. Exits 2 on a duplicate or invalid setting.\n';;
+    base-remote) printf 'Usage: rig base-remote [--json] [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. --json emits {"remote":"..."}. Exits 2 on a duplicate or invalid\nsetting.\n';;
     upgrade) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
     session) cat <<'EOF'
 Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|obligation|decision> [options]
