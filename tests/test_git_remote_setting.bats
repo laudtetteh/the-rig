@@ -161,12 +161,12 @@ SH
 
   git -C "$CASE_DIR" config user.email test@example.com
   git -C "$CASE_DIR" config user.name Test
+  printf 'base-branch: release\ngit-remote: upstream\n' > "$CASE_DIR/CLAUDE.md"
   git -C "$CASE_DIR" add . && git -C "$CASE_DIR" commit -qm base
   git -C "$CASE_DIR" update-ref refs/remotes/upstream/release HEAD
   git -C "$CASE_DIR" checkout -qb feature
   printf 'one\n' > "$CASE_DIR/one" && git -C "$CASE_DIR" add one && git -C "$CASE_DIR" commit -qm one
   printf 'two\n' > "$CASE_DIR/two" && git -C "$CASE_DIR" add two && git -C "$CASE_DIR" commit -qm two
-  printf 'base-branch: release\ngit-remote: upstream\n' > "$CASE_DIR/CLAUDE.md"
 
   run bash -c 'REPO="$1"; RIG_DIR="$1/.rig"; source "$1/.rig/contextual-tips.sh"; evidence_reviewable_branch' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
