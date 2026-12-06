@@ -861,7 +861,8 @@ SH
   for rel in .claude/commands/rig-help.md \
              .claude/commands/rig-upgrade.md \
              .claude/commands/rig-ship.md \
-             .claude/commands/rig-gaps.md; do
+             .claude/commands/rig-gaps.md \
+             .claude/commands/rig-review.md; do
     [ -f "$TEST_PROJECT/$rel" ] || return 1
     out="$(_diff_tpl "$rel" "$REPO_ROOT/templates/project/$rel" "$TEST_PROJECT/$rel")"
     if [[ "$out" != up-to-date:* ]]; then
