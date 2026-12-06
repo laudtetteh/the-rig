@@ -247,10 +247,24 @@ is_rig_owned() {
     .git/hooks/*|\
     .gitleaks.toml)
       return 0 ;;
-    rig-rules/*)
-      # Global-layer on-demand rule files (#798). Scoped to the global Claude
-      # manifest: a project-root rules/ directory is not a Rig path.
-      [[ -n "${MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "${GLOBAL_MANIFEST_FILE:-}" ]] && return 0
+    rig-rules/*|.agents/rig-rules/*)
+      # Global-layer on-demand rule files (#798). Both global manifests own
+      # them: Claude keeps them beside CLAUDE.md, and a Codex global install
+      # mirrors the same four files under the Codex root (#828 slice 2). A
+      # project-root rules/ directory is not a Rig path. The `.agents/` form is
+      # the default Codex layout; the bare form is the override layout.
+      if [[ -n "${MANIFEST_FILE:-}" ]] && \
+         { [[ "$MANIFEST_FILE" == "${GLOBAL_MANIFEST_FILE:-}" ]] || \
+           [[ "$MANIFEST_FILE" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; }; then
+        return 0
+      fi
+      return 1 ;;
+    rig/*|.agents/rig/*)
+      # The Codex global brain at rig/global.md (#828 slice 2). Scoped to the
+      # Codex global manifest so no project path and no Claude-layer path gains
+      # this classification. The `.agents/` form is the default layout (no
+      # CODEX_HOME override); the bare form is the override layout.
+      [[ -n "${MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]] && return 0
       return 1 ;;
     .claude/rig-rules/*)
       # The same files recorded in the Codex global manifest so a both-agent
@@ -437,6 +451,16 @@ else
   CODEX_GLOBAL_ROOT="$HOME/.agents"
   CODEX_GLOBAL_BASE="$HOME"
   CODEX_GLOBAL_REL_PREFIX=".agents/"
+fi
+
+# Codex's instruction root is $CODEX_HOME (default ~/.codex), not the Rig
+# manifest root above. With CODEX_HOME unset the brain and rules live under
+# ~/.agents while the user-owned AGENTS.md lives under ~/.codex, so the pointer
+# block must carry an absolute brain path (#828 slice 2).
+if [[ -n "$_rig_codex_override" ]]; then
+  CODEX_INSTRUCTION_ROOT="$CODEX_GLOBAL_ROOT"
+else
+  CODEX_INSTRUCTION_ROOT="$HOME/.codex"
 fi
 
 GLOBAL_MANIFEST_FILE="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"  # global layer manifest
@@ -1800,10 +1824,13 @@ PYEOF
 }
 
 run_capability_smoke() {
-  local layer="$1" selection="$2" root="$3" agents result status
+  local layer="$1" selection="$2" root="${3:-}" agents result status
+  shift 3
   agents="$(agent_json "$selection" | tr -d '[]"' | tr -d ' ')"
+  local -a root_args=()
+  [[ -n "$root" ]] && root_args=(--root "$root")
   set +e
-  result="$(python3 "$SCRIPT_DIR/installer/check-capabilities.py" "$CAPABILITY_MANIFEST" --layer "$layer" --agents "$agents" --root "$root")"; status=$?
+  result="$(python3 "$SCRIPT_DIR/installer/check-capabilities.py" "$CAPABILITY_MANIFEST" --layer "$layer" --agents "$agents" "${root_args[@]}" "$@")"; status=$?
   set -e
   printf '%s' "$result"
   return "$status"
@@ -1822,7 +1849,7 @@ run_global_capability_smoke() {
       codex) root="$CODEX_GLOBAL_ROOT" ;;
       *) continue ;;
     esac
-    if ! doc="$(run_capability_smoke global "$agent" "$root")"; then
+    if ! doc="$(run_capability_smoke global "$agent" "$root" --instruction-root "$CODEX_INSTRUCTION_ROOT")"; then
       # Keep the failing document: the caller prints it, and an empty
       # "Postflight smoke failed:" message is not actionable.
       printf '%s' "$doc"
@@ -4934,13 +4961,21 @@ PYEOF
       info "Recorded its current hash; rerun Upgrade after reviewing it."
       record_upgrade_result skipped-customized "$rel"
       write_manifest_entry "$dest_hash" "$rel" "$manifest_file" "$dest"
-    elif [[ "$rel" == rig-rules/* ]]; then
+    elif [[ "$rel" == rig-rules/* || "$rel" == .agents/rig-rules/* ]]; then
       # A user may create or edit an on-demand rule before the first Rig
       # upgrade that ships it (documented in docs/customizing.md). With no
       # manifest entry there is no proof it is ours, so preserve it — and do
       # not record a baseline, which would let the next Upgrade treat it as
       # unmodified and overwrite it (#798 review, D1).
       warn "Preserved user-owned rule file: ${rel}"
+      info "Delete or move it to receive the Rig template version."
+      record_upgrade_result skipped-customized "$rel"
+    elif [[ "$manifest_file" == "$CODEX_GLOBAL_MANIFEST_FILE" && \
+            ( "$rel" == rig/* || "$rel" == .agents/rig/* ) ]]; then
+      # The Codex global brain follows the same no-proof-no-baseline rule as
+      # the on-demand rules above (#828 slice 2). A present brain with no
+      # manifest entry may be a user edit; preserve it and do not claim it.
+      warn "Preserved untracked Codex global brain: ${rel}"
       info "Delete or move it to receive the Rig template version."
       record_upgrade_result skipped-customized "$rel"
     elif [[ "$rig_owned_default" == true ]] || is_rig_owned "$rel"; then
@@ -6253,6 +6288,9 @@ PYEOF
       # No second copy: the instruction files are Claude's, but the global
       # inventory must show them for either provider (#798). Mirror the hash the
       # Claude manifest recorded so a preserved customization is not re-based.
+      # These `.claude/rig-rules/*` rows are preserved compatibility entries for
+      # existing both-agent installs, not a second install: Codex gets its own
+      # `rig-rules/` copies below (#828 slice 2).
       if [[ "$AGENT_DRY_RUN" != true ]] && has_agent "$GLOBAL_AGENT" codex; then
         rule_hash="$(read_manifest_hash "$rule_rel" "$GLOBAL_MANIFEST_FILE")"
         if [[ -n "$rule_hash" && -f "$CLAUDE_DIR/$rule_rel" ]]; then
@@ -6368,6 +6406,78 @@ PYEOF
       fi
       if [[ -x "$_codex_notify_dest" ]]; then
         info "Codex notifications: $_codex_notify_rel is invoked by the project .codex hook adapter."
+      fi
+    fi
+
+    # ── Codex global brain and pointer block (#828 slice 2) ────────────────
+    # The brain and its on-demand rules are Rig-owned files under the Codex
+    # manifest root. AGENTS.md stays user-owned: exactly one managed block is
+    # merged into it and every byte outside that block is preserved. Never
+    # write AGENTS.override.md, config.toml, prompts/, global hooks, or trust
+    # state.
+    _codex_agents_file="$CODEX_INSTRUCTION_ROOT/AGENTS.md"
+    _codex_brain_rel="$(codex_global_rel ".agents/rig/global.md")"
+    _codex_brain_dest="$CODEX_GLOBAL_BASE/$_codex_brain_rel"
+    _codex_rules_rel="$(codex_global_rel ".agents/rig-rules")"
+    _codex_rules_dir="$CODEX_GLOBAL_BASE/$_codex_rules_rel"
+
+    # Validate the user's marker layout before writing anything, so a duplicate
+    # or unbalanced pair refuses the whole layer with the file untouched.
+    if ! python3 "$SCRIPT_DIR/installer/codex-global-brain.py" check --file "$_codex_agents_file" >/dev/null; then
+      error "Refusing to update the Codex global pointer block; $_codex_agents_file was left unchanged."
+      exit 1
+    fi
+
+    _codex_saved_manifest_file="$MANIFEST_FILE"
+    MANIFEST_FILE="$CODEX_GLOBAL_MANIFEST_FILE"
+    if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+      _copy_global_file_upgrade "$GLOBAL_TEMPLATES/rig/global.md" "$_codex_brain_dest" \
+        "$CODEX_GLOBAL_BASE" "$_codex_brain_rel" "$CODEX_GLOBAL_MANIFEST_FILE"
+    else
+      copy_file "$GLOBAL_TEMPLATES/rig/global.md" "$_codex_brain_dest" \
+        "$CODEX_GLOBAL_BASE" "$_codex_brain_rel"
+    fi
+    if compgen -G "$GLOBAL_TEMPLATES/rig-rules/*.md" >/dev/null; then
+      for rule_src in "$GLOBAL_TEMPLATES/rig-rules/"*.md; do
+        rule_name="$(basename "$rule_src")"
+        rule_rel="$(codex_global_rel ".agents/rig-rules/$rule_name")"
+        rule_dest="$CODEX_GLOBAL_BASE/$rule_rel"
+        if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+          _copy_global_file_upgrade "$rule_src" "$rule_dest" "$CODEX_GLOBAL_BASE" \
+            "$rule_rel" "$CODEX_GLOBAL_MANIFEST_FILE"
+        else
+          copy_file "$rule_src" "$rule_dest" "$CODEX_GLOBAL_BASE" "$rule_rel"
+        fi
+      done
+    fi
+    MANIFEST_FILE="$_codex_saved_manifest_file"
+
+    if [[ "$AGENT_DRY_RUN" != true ]]; then
+      [[ -d "$CODEX_INSTRUCTION_ROOT" ]] || mkdir -p "$CODEX_INSTRUCTION_ROOT"
+      _codex_block_tmp="$(mktemp "${_codex_agents_file}.rig-block.XXXXXX")"
+      set +e
+      _codex_block_status="$(python3 "$SCRIPT_DIR/installer/codex-global-brain.py" plan \
+        --file "$_codex_agents_file" --brain "$_codex_brain_dest" \
+        --rules-dir "$_codex_rules_dir" --output "$_codex_block_tmp")"
+      _codex_block_rc=$?
+      set -e
+      if [[ "$_codex_block_rc" -ne 0 ]]; then
+        rm -f "$_codex_block_tmp"
+        error "Refusing to update the Codex global pointer block; $_codex_agents_file was left unchanged."
+        exit "$_codex_block_rc"
+      fi
+      if [[ "$_codex_block_status" == "changed" ]]; then
+        if guard_destination_before_write "$CODEX_GLOBAL_BASE" \
+          "$_codex_agents_file" "AGENTS.md"; then
+          mv "$_codex_block_tmp" "$_codex_agents_file"
+          success "Updated the Rig global brain pointer in $_codex_agents_file"
+        else
+          rm -f "$_codex_block_tmp"
+          warn "Skipped the Rig global brain pointer due to a conflicting destination or a failed backup."
+        fi
+      else
+        rm -f "$_codex_block_tmp"
+        info "Up to date: $_codex_agents_file (Rig global brain pointer)"
       fi
     fi
 
@@ -8824,7 +8934,8 @@ fi
 
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" codex; then
   echo "  Codex personal skills are installed under $CODEX_GLOBAL_ROOT/skills/."
-  echo "  No global Codex instruction file or rig-rules are written yet."
+  echo "  Codex global brain: $CODEX_GLOBAL_ROOT/rig/global.md (on-demand rules: $CODEX_GLOBAL_ROOT/rig-rules/)"
+  echo "  Codex sees the pointer through one Rig-managed block in $CODEX_INSTRUCTION_ROOT/AGENTS.md."
   blank
 fi
 
