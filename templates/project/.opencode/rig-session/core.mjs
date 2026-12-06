@@ -6,9 +6,10 @@
 // implement prompt/context lifecycle, compaction, durable-end, wrap, or
 // subagent handling, and it makes no claim about those capabilities.
 //
-// Version contract: OpenCode 2.4.2 only. `rig-session.ts` reads the runtime
-// version from `ctx.app.version` and passes it here; unknown versions are never
-// reported as supported and are not bound.
+// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
+// previously tested release. `rig-session.ts` reads the runtime version from
+// `ctx.app.version` and passes it here; unknown versions are never reported as
+// supported and are not bound.
 //
 // Proven runtime facts (tests/fixtures/opencode/):
 //   - The native session ID is a server-generated `ses_` slug exposed to plugin
@@ -28,7 +29,14 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export const SUPPORTED_VERSION = "2.4.2";
+export const PINNED_VERSION = "2.4.5";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const SUPPORTED_VERSION = PINNED_VERSION;
+
+/** Whether this runtime release was exercised by the shipped contract probes. */
+export function isTestedVersion(version) {
+  return TESTED_VERSIONS.includes(version);
+}
 
 // A native OpenCode session ID is always a `ses_` slug. Anything else — a PID,
 // branch name, title, or transcript heuristic — is not native identity and must

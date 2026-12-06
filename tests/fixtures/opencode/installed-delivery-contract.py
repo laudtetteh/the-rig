@@ -18,7 +18,7 @@ import urllib.request
 
 PINNED_HASH = "7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649"
 CONTENT_MARKER = "Print a reference table of all Rig slash commands"
-GUARD_MARKER = "OpenCode project delivery boundary (V2.4.2)"
+GUARD_MARKER = "OpenCode project delivery boundary (V2.4.2/V2.4.5)"
 
 
 def request(base, auth, path, method="GET", payload=None, timeout=10):

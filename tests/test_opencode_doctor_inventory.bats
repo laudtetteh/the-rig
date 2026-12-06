@@ -27,6 +27,48 @@ assert "custom.md" not in checks["opencode_commands"]["detail"]
 PY
 }
 
+@test "doctor distinguishes an untested OpenCode runtime from a missing adapter" {
+  fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.3\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "advisory", runtime
+assert "untested runtime" in runtime["detail"], runtime
+assert "missing" not in runtime["detail"].lower(), runtime
+# The adapter checks still report their own absence, independently.
+assert checks["opencode_guard_adapter"]["state"] != "pass" or "recorded" in checks["opencode_guard_adapter"]["detail"]
+PY
+}
+
+@test "doctor passes a tested OpenCode runtime and fails an unsupported one" {
+  fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
+  for version in 2.4.2 2.4.5; do
+    printf '#!/usr/bin/env bash\nprintf "opencode v%s\\n"\n' "$version" > "$fake_bin/opencode"
+    chmod +x "$fake_bin/opencode"
+    run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+    JSON_OUTPUT="$output" VERSION="$version" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "pass", runtime
+assert os.environ["VERSION"] in runtime["detail"], runtime
+PY
+  done
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.5.0\\n"\n' > "$fake_bin/opencode"
+  run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "fail", runtime
+assert "unsupported" in runtime["detail"], runtime
+PY
+}
+
 @test "doctor inventories only exact Rig-owned OpenCode assets" {
   run "$PROJECT/bin/rig" doctor --json
   assert_inventory pass pass

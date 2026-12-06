@@ -1,6 +1,6 @@
 # Agent install guide
 
-> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the pinned V2.4.2 runtime. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no Rig global layer, wrap obligation, or subagent control policy.
+> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the tested V2.4.2/V2.4.5 runtimes. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no Rig global layer, wrap obligation, or subagent control policy.
 
 How to install The Rig non-interactively — exact flag combinations for every scenario.
 
@@ -88,12 +88,12 @@ reports the path and the trust action in its summary. Grant trust by opening
 `trust_level` updated in `$CODEX_HOME/config.toml` instead, because `--trust`
 does not override an explicit untrusted decision.
 
-For an OpenCode project target, the installer checks for the pinned V2.4.2 CLI,
+For an OpenCode project target, the installer checks that the CLI is one of the tested V2.4.2/V2.4.5 releases,
 keeps the transitional project brain in `CLAUDE.md`, and generates Rig commands
 and skills at exact `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` paths. It also installs the project-scoped
 pre-write guard at `.opencode/plugins/rig-guard.ts` and
-`.opencode/rig-guard/core.mjs`. The exact V2.4.2
+`.opencode/rig-guard/core.mjs`. The tested V2.4.2/V2.4.5
 `opencode --standalone run` fixture loaded `CLAUDE.md` without an explicit
 `instructions` setting when no `AGENTS.md` file took precedence. The installer
 does not write `opencode.json`, `opencode.jsonc`, user plugins, or MCP settings.
@@ -166,7 +166,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 
 ---
 
-### OpenCode-only project (pinned V2.4.2)
+### OpenCode-only project (tested V2.4.2/V2.4.5)
 
 ```bash
 ./install.sh --project-only --project-agent opencode \
@@ -188,7 +188,7 @@ OpenCode-only install is not silent:
 
 A mixed selection prints one launch line per selected provider. When the project
 already has an `AGENTS.md`, the same block adds a warning: in the verified
-V2.4.2 CLI that file takes precedence over `CLAUDE.md`, so the Rig brain must be
+V2.4.2/V2.4.5 CLI that file takes precedence over `CLAUDE.md`, so the Rig brain must be
 included there explicitly.
 
 Contextual tips are delivered from the project tier for every provider. On

@@ -2427,6 +2427,70 @@ if isinstance(state_agents, list) and "opencode" in state_agents:
           state=ADVISORY)
 else:
     check("opencode_capabilities", True, "OpenCode is not selected", state=SKIPPED)
+
+# A runtime version and an adapter file are different facts. Doctor must say
+# "untested runtime" when the binary is a release the adapters will not serve,
+# and reserve "missing adapter" for an absent file (#985).
+def opencode_tested_versions():
+    core = root / ".opencode" / "rig-guard" / "core.mjs"
+    try:
+        text = core.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ("2.4.2", "2.4.5")
+    match = re.search(r"TESTED_VERSIONS\s*=\s*Object\.freeze\(\[([^\]]*)\]\)", text)
+    versions = tuple(re.findall(r'"([0-9]+\.[0-9]+\.[0-9]+)"', match.group(1))) if match else ()
+    return versions or ("2.4.2", "2.4.5")
+
+def opencode_runtime_classification(version, tested):
+    if version in tested:
+        return "tested"
+    try:
+        detected = tuple(int(part) for part in version.split("."))
+        minimum = tuple(int(part) for part in tested[0].split("."))
+    except (AttributeError, ValueError):
+        return "unsupported"
+    if len(detected) == 3 and len(minimum) == 3 and detected[:2] == minimum[:2] and detected >= minimum:
+        return "untested"
+    return "unsupported"
+
+if isinstance(state_agents, list) and "opencode" in state_agents:
+    tested_versions = opencode_tested_versions()
+    binary = shutil.which("opencode")
+    if not binary:
+        check("opencode_runtime_version", True,
+              "OpenCode runtime not found on PATH; adapter files were checked but the installed runtime is unverified",
+              state=ADVISORY)
+    else:
+        try:
+            probe = subprocess.run([binary, "--version"], capture_output=True, text=True,
+                                   timeout=5, encoding="utf-8", errors="replace")
+            output = ((probe.stdout or "") + "\n" + (probe.stderr or "")).strip()
+            found = re.fullmatch(r"(?:opencode\s+)?v?([0-9]+\.[0-9]+\.[0-9]+)", output, re.IGNORECASE)
+            version = found.group(1) if found and probe.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError):
+            version = None
+        tested_label = " or ".join(tested_versions)
+        if version is None:
+            check("opencode_runtime_version", False,
+                  "OpenCode runtime version could not be read; adapters accept " + tested_label + " only",
+                  fix="run 'opencode --version' and install a tested release")
+        else:
+            classification = opencode_runtime_classification(version, tested_versions)
+            if classification == "tested":
+                check("opencode_runtime_version", True,
+                      f"OpenCode {version} is a tested runtime ({tested_label})")
+            elif classification == "untested":
+                check("opencode_runtime_version", True,
+                      f"OpenCode {version} is an untested runtime inside the tested {'.'.join(tested_versions[0].split('.')[:2])}.x line; "
+                      f"the adapters accept {tested_label} and will record nothing on {version}",
+                      fix="install a tested OpenCode release", state=ADVISORY)
+            else:
+                check("opencode_runtime_version", False,
+                      f"OpenCode {version} is unsupported; adapters accept {tested_label} and will record nothing",
+                      fix="install a tested OpenCode release")
+else:
+    check("opencode_runtime_version", True, "OpenCode is not selected", state=SKIPPED)
+
 if rigpath.exists():
     raw_text = read(rigpath)
     raw = raw_text.strip()
@@ -2507,11 +2571,11 @@ elif "opencode" not in target_agents:
     check("opencode_project_instructions", True, "OpenCode project target not enabled", state=SKIPPED)
 elif (root / "AGENTS.md").exists() or (root / "AGENTS.md").is_symlink():
     check("opencode_project_instructions", True,
-          "project AGENTS.md may hide the Rig CLAUDE.md brain in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain",
+          "project AGENTS.md may hide the Rig CLAUDE.md brain in the verified OpenCode v2.4.2/v2.4.5 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain",
           state=ADVISORY)
 else:
     check("opencode_project_instructions", True,
-          "no project AGENTS.md precedence conflict in the verified OpenCode v2.4.2 standalone CLI mode")
+          "no project AGENTS.md precedence conflict in the verified OpenCode v2.4.2/v2.4.5 standalone CLI mode")
 
 # Legacy installs can lack target metadata while their manifest still records
 # required Claude settings. Use that evidence before deciding to skip JSON.
@@ -2594,7 +2658,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_guard_adapter", True,
-              "pre-write enforcement installed for OpenCode 2.4.2; session binding is reported separately")
+              "pre-write enforcement installed for OpenCode 2.4.2/2.4.5; session binding is reported separately")
 
 # Capability 2 of #752 binds the native OpenCode session to a Rig session
 # record. It is independent of the pre-write guard: a project can have one
@@ -2682,7 +2746,7 @@ else:
                         if isinstance((opencode_entries or {}).get(rel), dict)
                         and (opencode_entries or {})[rel].get("owner") == "rig"
                         and rel in manifest_paths]
-    binding_detail = ("session binding installed for OpenCode 2.4.2 (root sessions plus native "
+    binding_detail = ("session binding installed for OpenCode 2.4.2/2.4.5 (root sessions plus native "
                       "fork/child parentage when the runtime reports it); exact resolution and wrap "
                       "work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context "
                       "and compaction are observed but not injected, the recorded end is consumed "
@@ -2740,7 +2804,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_lifecycle_consumer", True,
-              "prompt/context + compaction observer installed for OpenCode 2.4.2 (writes $RIG_DIR/memory/opencode-lifecycle.jsonl by default with 1 MiB rotation; RIG_OPENCODE_LIFECYCLE_LOG overrides); exact session resolution and wrap come from the session binding adapter, and durable end is recorded separately")
+              "prompt/context + compaction observer installed for OpenCode 2.4.2/2.4.5 (writes $RIG_DIR/memory/opencode-lifecycle.jsonl by default with 1 MiB rotation; RIG_OPENCODE_LIFECYCLE_LOG overrides); exact session resolution and wrap come from the session binding adapter, and durable end is recorded separately")
 
 # Capabilities 5 and 6 of #752 are observation-only: a version-pinned observer
 # records the durable end signal and subagent lineage. It runs no wrap

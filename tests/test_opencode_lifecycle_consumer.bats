@@ -7,10 +7,10 @@ setup() {
   RECORDS="$REPO_ROOT/tests/fixtures/opencode/prompt-compaction-records.json"
 }
 
-@test "lifecycle consumer pins exactly OpenCode 2.4.2 and registers the proven hooks" {
+@test "lifecycle consumer accepts the tested OpenCode releases and registers the proven hooks" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'SUPPORTED_VERSION = "2.4.2"' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'session.hook("prompt"' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -31,7 +31,7 @@ setup() {
   [ "$status" -eq 0 ]
   run grep -F 'does not persist a Rig session record' "$CORE"
   [ "$status" -eq 0 ]
-  run grep -F 'supported = version === SUPPORTED_VERSION' "$PLUGIN"
+  run grep -F 'supported = isTestedVersion(version)' "$PLUGIN"
   [ "$status" -eq 0 ]
   run grep -F 'if (!supported) return' "$PLUGIN"
   [ "$status" -eq 0 ]

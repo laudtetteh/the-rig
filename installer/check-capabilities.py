@@ -3,11 +3,53 @@
 import argparse
 import json
 import os
+import re
 import sys
 
 ALLOWED_TYPES = {"exists", "executable", "json-key", "command", "contains"}
 ALLOWED_SMOKE_ROOTS = {"manifest", "instruction"}
 ALLOWED_AGENTS = {"claude", "codex", "opencode"}
+OPENCODE_SURFACES = {"Delivery", "Enforcement", "Identity", "Observation"}
+# Every shipped OpenCode plugin is a surface adapter; a new file must be
+# declared by a capability row before it can ship (#985).
+OPENCODE_ADAPTER = re.compile(r"\.opencode/plugins/(rig-[a-z0-9-]+)\.ts$")
+
+
+def _source_templates():
+    """The repository templates directory, when this checker runs from source."""
+    return os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), os.pardir, "templates", "project"))
+
+
+def verify_opencode_surfaces(data):
+    """Require one classed row per surface and a row for every shipped adapter."""
+    surfaces = {}
+    declared = set()
+    for capability in data.get("capabilities", []):
+        if "opencode" not in capability.get("agents", []):
+            continue
+        capability_class = capability.get("class") or capability.get("surface")
+        if capability_class:
+            surfaces.setdefault(capability_class, []).append(capability.get("id", "<unknown>"))
+        for artifact in capability.get("artifacts", []):
+            path = artifact.get("path") if isinstance(artifact, dict) else None
+            match = OPENCODE_ADAPTER.fullmatch(path) if isinstance(path, str) else None
+            if match:
+                declared.add(match.group(1))
+    if not surfaces:
+        # Synthetic manifests in focused tests do not model provider surfaces.
+        return
+    missing_surfaces = sorted(OPENCODE_SURFACES - surfaces.keys())
+    if missing_surfaces:
+        raise ValueError("OpenCode surface(s) have no capability row: " + ", ".join(missing_surfaces))
+    plugins = os.path.join(_source_templates(), ".opencode", "plugins")
+    if not os.path.isdir(plugins):
+        return
+    shipped = {name[:-3] for name in os.listdir(plugins)
+               if name.startswith("rig-") and name.endswith(".ts")}
+    undeclared = sorted(shipped - declared)
+    if undeclared:
+        raise ValueError("OpenCode adapter(s) ship without a manifest row: " + ", ".join(undeclared))
 
 
 def load(path):
@@ -33,6 +75,7 @@ def load(path):
                     raise ValueError(f"contains smoke {smoke.get('id', '<unknown>')} needs a non-empty contains string")
             if smoke.get("root", "manifest") not in ALLOWED_SMOKE_ROOTS:
                 raise ValueError(f"unknown smoke root: {smoke.get('root')}")
+    verify_opencode_surfaces(data)
     return data
 
 

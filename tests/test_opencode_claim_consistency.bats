@@ -469,3 +469,44 @@ payload = json.loads(sys.argv[1])["capabilities"]["opencode"]
 assert payload["lifecycle"] == "partial-observation", payload
 PY
 }
+
+@test "every OpenCode surface has a classed capability row with evidence, and every adapter is declared" {
+  python3 - "$REPO_ROOT/installer/capabilities.v1.json" <<'PY'
+import json
+import pathlib
+import sys
+
+data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+rows = [row for row in data["capabilities"] if "opencode" in row.get("agents", [])]
+surfaces = {}
+for row in rows:
+    capability_class = row.get("class") or row.get("surface")
+    if capability_class:
+        surfaces.setdefault(capability_class, []).append(row)
+        assert row.get("evidence"), row["id"]
+        assert pathlib.Path(sys.argv[1]).resolve().parents[1].joinpath(row["evidence"]).is_file(), row["evidence"]
+for surface in ("Delivery", "Enforcement", "Identity", "Observation"):
+    assert surface in surfaces, (surface, sorted(surfaces))
+declared = {
+    artifact["path"]
+    for row in rows
+    for artifact in row.get("artifacts", [])
+    if isinstance(artifact, dict) and artifact.get("path", "").startswith(".opencode/plugins/")
+}
+for adapter in ("guard", "session", "lifecycle", "observer"):
+    assert f".opencode/plugins/rig-{adapter}.ts" in declared, adapter
+PY
+  run python3 "$REPO_ROOT/installer/check-capabilities.py" "$REPO_ROOT/installer/capabilities.v1.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "check-capabilities fails when an adapter ships without a manifest row" {
+  stage_fixture
+  run python3 "$FIXTURE/installer/check-capabilities.py" "$FIXTURE/installer/capabilities.v1.json"
+  [ "$status" -eq 0 ]
+  # Seed: a new adapter file exists but no capability row declares it.
+  printf 'export default {}\n' > "$FIXTURE/templates/project/.opencode/plugins/rig-extra.ts"
+  run python3 "$FIXTURE/installer/check-capabilities.py" "$FIXTURE/installer/capabilities.v1.json"
+  [ "$status" -eq 2 ]
+  printf '%s' "$output" | grep -Fq "ship without a manifest row: rig-extra"
+}

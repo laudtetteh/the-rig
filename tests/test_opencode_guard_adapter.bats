@@ -6,10 +6,10 @@ setup() {
   CORE="$REPO_ROOT/templates/project/.opencode/rig-guard/core.mjs"
 }
 
-@test "guard adapter pins exactly OpenCode 2.4.2 and registers one execute-before hook" {
+@test "guard adapter accepts the tested OpenCode releases and registers one execute-before hook" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'SUPPORTED_VERSION = "2.4.2"' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'ctx?.tool?.hook' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -30,7 +30,7 @@ setup() {
   [ "$status" -eq 0 ]
   run grep -F 'session' "$PLUGIN"
   [ "$status" -eq 0 ]
-  run grep -F 'supported = version === SUPPORTED_VERSION' "$PLUGIN"
+  run grep -F 'supported = isTestedVersion(version)' "$PLUGIN"
   [ "$status" -eq 0 ]
 }
 
@@ -236,7 +236,7 @@ const rigDir = core.resolveRigDir(root)
 if (rigDir !== external) throw new Error("expected .rigpath to win: " + rigDir)
 const rules = core.loadRules({ root, rigDir })
 const decide = (tool, input, version = "2.4.2") =>
-  core.decide({ event: { tool, input }, root, rigDir, rules, cwd: root, version, supported: version === core.SUPPORTED_VERSION })
+  core.decide({ event: { tool, input }, root, rigDir, rules, cwd: root, version, supported: core.isTestedVersion(version) })
 
 const expectations = [
   ["write protected", decide("write", { path: path.join(root, "CLAUDE.md") }), true],

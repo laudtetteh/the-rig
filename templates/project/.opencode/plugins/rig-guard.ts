@@ -1,6 +1,6 @@
 // The Rig — OpenCode pre-write enforcement (Capability 1).
 //
-// Runtime contract: OpenCode 2.4.2 only. This plugin registers a single
+// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin registers a single
 // `execute.before` hook and throws when a mutation targets a Rig-protected
 // path. It does not implement, imply, or advertise lifecycle events, session
 // binding, compaction, wrap, subagents, global delivery, or protected-path
@@ -8,14 +8,14 @@
 // in ../rig-guard/core.mjs so it can be unit-tested without OpenCode.
 
 import { appendFileSync } from "node:fs"
-import { decide, loadRules, resolveRigDir, SUPPORTED_VERSION } from "../rig-guard/core.mjs"
+import { decide, isTestedVersion, loadRules, resolveRigDir } from "../rig-guard/core.mjs"
 
 export default {
   id: "rig-guard",
   async setup(ctx: any) {
     const root: string = ctx?.location?.directory || process.cwd()
     const version: string = ctx?.app?.version || "unknown"
-    const supported = version === SUPPORTED_VERSION
+    const supported = isTestedVersion(version)
     const rigDir = resolveRigDir(root)
     const rules = loadRules({ root, rigDir })
 

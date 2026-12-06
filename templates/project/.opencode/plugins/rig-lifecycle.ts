@@ -1,7 +1,7 @@
 // The Rig — OpenCode prompt/context and compaction observation (Cap 3 + 4),
 // plus bounded one-tip delivery (#897).
 //
-// Runtime contract: OpenCode 2.4.2 only. This plugin registers the prompt,
+// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin registers the prompt,
 // context, and compaction session hooks plus an event subscription, normalizes
 // their payloads with the pure logic in ../rig-lifecycle/core.mjs, and writes
 // validated observation records (JSONL) to
@@ -30,7 +30,7 @@ import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { dirname } from "node:path"
 import {
-  SUPPORTED_VERSION,
+  isTestedVersion,
   TIP_MAX_CHARS,
   TIP_SOURCE,
   TIP_TIMEOUT_MS,
@@ -62,7 +62,7 @@ export default {
   id: "rig-lifecycle",
   async setup(ctx: any) {
     const version: string = ctx?.app?.version || "unknown"
-    const supported = version === SUPPORTED_VERSION
+    const supported = isTestedVersion(version)
     if (!supported) return
     if (typeof ctx?.session?.hook !== "function") return
     if (typeof ctx?.event?.subscribe !== "function") return
@@ -174,7 +174,7 @@ export default {
     })
 
     await ctx.session.hook("prompt", (event: any) => {
-      const result = normalizePromptAdmission(event)
+      const result = normalizePromptAdmission(event, version)
       if (!result.ok) {
         log({ kind: "error", reason: result.reason, shape: redact(event) })
         return
@@ -184,7 +184,7 @@ export default {
     })
 
     await ctx.session.hook("context", async (event: any) => {
-      const result = normalizeContext(event)
+      const result = normalizeContext(event, version)
       if (!result.ok) {
         log({ kind: "error", reason: result.reason })
         return
@@ -202,7 +202,7 @@ export default {
       // context hook. Normalize it as a context snapshot marked for compaction
       // so a consumer can distinguish the observation point, but rely on the
       // durable `session.compaction.*` events for the authoritative record.
-      const result = normalizeContext(event)
+      const result = normalizeContext(event, version)
       if (!result.ok) {
         log({ kind: "error", reason: result.reason })
         return
@@ -215,7 +215,7 @@ export default {
       try {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           if (typeof event?.type !== "string" || !event.type.startsWith("session.compaction.")) continue
-          const result = normalizeCompactionEvent(event)
+          const result = normalizeCompactionEvent(event, version)
           if (!result.ok) {
             log({ kind: "error", reason: result.reason, type: event?.type, shape: redact(event?.data) })
             continue

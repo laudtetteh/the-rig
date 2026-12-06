@@ -1,6 +1,6 @@
 // The Rig — OpenCode session-binding adapter (Capability 2).
 //
-// Runtime contract: OpenCode 2.4.2 only. This plugin binds the native OpenCode
+// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin binds the native OpenCode
 // session identity to a Rig session record so that `bin/rig session
 // resolve/list/index/archive --agent opencode` can consume it. It observes the
 // session ID from the `prompt` hook (the session-admission boundary) and hands
@@ -23,7 +23,7 @@
 
 import { appendFileSync } from "node:fs"
 import { spawn } from "node:child_process"
-import { bindWithRetry, buildBindArgs, decide, parentageFromSession, resolveRigDir, SUPPORTED_VERSION } from "../rig-session/core.mjs"
+import { bindWithRetry, buildBindArgs, decide, isTestedVersion, parentageFromSession, resolveRigDir } from "../rig-session/core.mjs"
 
 export default {
   id: "rig-session",
@@ -35,7 +35,7 @@ export default {
     const initialRoot: string = ctx?.location?.directory || process.cwd()
     const projectRoot = () => ctx?.location?.directory || initialRoot
     const version: string = ctx?.app?.version || "unknown"
-    const supported = version === SUPPORTED_VERSION
+    const supported = isTestedVersion(version)
 
     const log = (record: unknown) => {
       if (!process.env.RIG_OPENCODE_SESSION_LOG) return
