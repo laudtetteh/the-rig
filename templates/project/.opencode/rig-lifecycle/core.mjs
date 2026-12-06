@@ -265,6 +265,81 @@ function normalizeTokens(tokens) {
 }
 
 
+// ── Contextual tips ─────────────────────────────────────────────────────────
+//
+// OpenCode 2.4.2 delivers no session-start hook that can carry the Rig's
+// deterministic tip. The one verified injection path is the `context` session
+// hook: it receives the request's `system` array (text parts) and `messages`,
+// and a part appended to `system` appears in the model request (#897).
+//
+// The catalog itself is unchanged and provider-neutral: the same
+// `$RIG_DIR/contextual-tips.sh` and the same one-tip/sentinel semantics that
+// Claude Code and Codex use. This module only decides whether the payload is
+// safe to touch and whether the collector output is genuine catalog copy.
+//
+// `TIP_SOURCE` is `startup` because OpenCode does not distinguish a fresh
+// session from a resume at the context hook. `collect_contextual_tip` treats
+// `startup` and `resume` identically, so the choice cannot change which tip is
+// selected.
+export const TIP_SOURCE = "startup";
+export const TIP_TIMEOUT_MS = 2000;
+export const TIP_MAX_CHARS = 2000;
+export const TIP_PREFIX = "Rig tip (";
+export const TIP_CATALOG_NAME = "contextual-tips.sh";
+
+/** The project-local catalog is resolved from the same Rig directory. */
+export function resolveTipCatalogPath(rigDir) {
+  return path.join(rigDir, TIP_CATALOG_NAME);
+}
+
+/**
+ * Decide whether a context payload can carry an injected tip.
+ *
+ * Proven V2.4.2 shape: `{ sessionID, model, system, messages, options, agent,
+ * tools }` where `system` is an array of `{ type: "text", text }` parts. Any
+ * other shape is refused rather than guessed: injecting into a payload the
+ * fixture did not prove would be an unverified delivery claim.
+ */
+export function selectTipContext(event) {
+  if (!isRecord(event)) return { ok: false, reason: "context is not an object" };
+  const sessionID = event.sessionID;
+  if (!isNonEmptyString(sessionID) || !SESSION_ID.test(sessionID)) {
+    return { ok: false, reason: "context has no valid sessionID" };
+  }
+  if (!Array.isArray(event.system)) {
+    return { ok: false, reason: "context has no system array" };
+  }
+  for (const part of event.system) {
+    if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") {
+      return { ok: false, reason: "context system is not text parts" };
+    }
+  }
+  return { ok: true, sessionID };
+}
+
+/** A derived (child or fork) session never receives a tip. */
+export function isDerivedSession(info) {
+  return isRecord(info) && (Boolean(info.parentID) || Boolean(info.fork));
+}
+
+/**
+ * Validate collector output. Only catalog copy that begins with the fixed
+ * prefix is accepted, so stray stdout, a shell error, or a truncated capture
+ * can never become injected context. Returns `null` when nothing is deliverable.
+ */
+export function tipFromOutput(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.replace(/\r\n/g, "\n").trim();
+  if (!text || text.length > TIP_MAX_CHARS) return null;
+  if (!text.startsWith(TIP_PREFIX)) return null;
+  return text;
+}
+
+/** The one part shape the fixture proved for `context.system`. */
+export function tipInjectionPart(text) {
+  return { type: "text", text };
+}
+
 /**
  * A bounded replay guard. `isNew(key)` returns true and records the key the
  * first time it is seen, false afterwards. A `null` key always returns true:

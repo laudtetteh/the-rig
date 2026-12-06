@@ -76,6 +76,63 @@ JS
   [ "$status" -eq 0 ]
 }
 
+@test "lifecycle consumer delivers at most one validated catalog tip through context.system" {
+  command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+
+// The proven V2.4.2 context shape is accepted; anything else is refused so an
+// unverified payload can never become an injection claim.
+const valid = { sessionID: "ses_abc", system: [{ type: "text", text: "x" }] }
+const target = core.selectTipContext(valid)
+if (!target.ok || target.sessionID !== "ses_abc") fail("valid context rejected")
+for (const bad of [
+  null,
+  {},
+  { sessionID: "not-a-session", system: [] },
+  { sessionID: "ses_abc" },
+  { sessionID: "ses_abc", system: ["raw string"] },
+  { sessionID: "ses_abc", system: [{ type: "image", text: "x" }] },
+]) {
+  if (core.selectTipContext(bad).ok) fail("accepted unproven context: " + JSON.stringify(bad))
+}
+
+// Only genuine catalog copy is deliverable.
+if (core.tipFromOutput("  Rig tip (workflow): hi \n") !== "Rig tip (workflow): hi")
+  fail("catalog copy not normalized")
+for (const bad of ["", "error: boom", "Rig tip (" + "x".repeat(core.TIP_MAX_CHARS)]) {
+  if (core.tipFromOutput(bad) !== null) fail("non-catalog output accepted: " + bad.slice(0, 24))
+}
+if (core.TIP_TIMEOUT_MS !== 2000 || core.TIP_MAX_CHARS !== 2000) fail("tip bounds changed")
+
+// Derived sessions are skipped; a root is not.
+if (!core.isDerivedSession({ parentID: "ses_parent" })) fail("child not detected")
+if (!core.isDerivedSession({ fork: { sessionID: "ses_source" } })) fail("fork not detected")
+if (core.isDerivedSession({ sessionID: "ses_root" })) fail("root misdetected as derived")
+
+const part = core.tipInjectionPart("text")
+if (part.type !== "text" || part.text !== "text") fail("injection part shape wrong")
+if (core.resolveTipCatalogPath("/p/.rig") !== "/p/.rig/" + core.TIP_CATALOG_NAME)
+  fail("catalog path wrong")
+JS
+  [ "$status" -eq 0 ]
+
+  # The adapter must use the shared catalog, not a copy of the rules.
+  run grep -F 'collect_contextual_tip' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'TIP_TIMEOUT_MS' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'RIG_TIP_SOURCE: TIP_SOURCE' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'RIG_AGENT: "opencode"' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'isDerivedSession(info)' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'event.system.push(tipInjectionPart(tip))' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
 @test "lifecycle consumer normalizes recorded prompt and context payloads and fails closed" {
   command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
   run node --input-type=module - "$CORE" "$RECORDS" <<'JS'
