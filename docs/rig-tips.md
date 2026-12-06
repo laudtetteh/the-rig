@@ -1,0 +1,145 @@
+# Rig tips
+
+Rig tips are short, deterministic suggestions that teach one workflow at the
+moment its evidence appears. They are product text, not documentation the agent
+reads later: at most one tip is injected per session, and only by the providers
+that inject session-start context.
+
+## Delivery and cadence
+
+- **Claude Code** and **Codex** receive tips through their session-start hook.
+  Invocations render as `/rig-x` and `$rig-x` respectively.
+- **OpenCode** observes the same session lifecycle but injects no context yet,
+  so OpenCode sessions do not receive tips. Its invocation form (`/rig-x`) is
+  already mapped so delivery can be enabled without rewriting the catalog.
+- At most **one** tip is selected per session-start or resume. The current
+  catalog priority decides which one wins; the rest stay eligible.
+- A selected tip writes a one-time sentinel at
+  `$RIG_DIR/memory/tips/.tip-<id>-shown` and is not shown again for 30 days.
+
+Tips use only local evidence: memory files, Git history, task files, the install
+manifest, and provider command files. There are no network calls and no project
+content is evaluated as shell.
+
+## Entry points
+
+Ask for the catalog directly. The script resolves the repository and
+`$RIG_DIR` itself, including external and stealth layouts:
+
+```bash
+bash "$RIG_DIR/contextual-tips.sh" --list
+bash "$RIG_DIR/contextual-tips.sh" --show debug-errors
+bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors   # one tip
+bash "$RIG_DIR/contextual-tips.sh" --reset                # all tips
+```
+
+`--list` prints `id`, category, priority, state, and the provider-rendered copy
+for every tip. State is one of `idle`, `evidenced`, `shown`, or a `+suppressed`
+combination; listing and `--show` never spend a sentinel. `/rig-help` documents
+the same commands.
+
+## Controls
+
+| Control | Effect |
+|---|---|
+| `$RIG_DIR/memory/.rig-tips-disabled` | Disable all tips for this project. Create the file; delete it to re-enable. |
+| `$RIG_DIR/memory/tips/.tip-<id>-shown` | Per-tip one-time sentinel. Remove it to make one tip eligible again. |
+| Remove `$RIG_DIR/memory/tips/` | Reset every tip. |
+| `RIG_TIP_RESET_SECONDS` | Override the 30-day re-eligibility window (tests and debugging). |
+
+## Trigger model
+
+Each catalog row pairs one evidence function with one suppression function:
+
+- **Evidence** is a specific, verifiable local fact, for example "the newest
+  pull-request merge is not recorded in `PROGRESS.md`" or "an active task card
+  has an open review-obligation row". Evidence is never a guessed intent.
+- **Suppression** hides a tip when its command is not installed for any
+  provider, or when the memory files show the command was already invoked.
+- **Sensitivity** is tuned only where a deterministic signal exists. The review
+  tip, for example, now requires at least one committed file change and a clean
+  working tree instead of a fixed two-commit count: two empty commits no longer
+  count as reviewable, and a half-finished dirty tree does not either.
+
+A tip that can fire on a false positive is a bug in the catalog, not noise to
+tolerate. Add evidence only when the statement it makes is literally checkable
+in the project.
+
+## Coverage matrix
+
+Every shipped command has either a tip or a recorded reason it does not. "No
+tip" entries are deliberate: they are either user-initiated with no local
+trigger, network-dependent, or covered by a broader tip.
+
+| Command | Disposition |
+|---|---|
+| `/rig-audit` | No tip: verification follows a claim; no local signal separates audited from unaudited work. Listed in `/rig-help`. |
+| `/rig-connector-preflight` | No tip: needs a declared connector and a network probe. |
+| `/rig-debug` | `debug-errors` — a dated entry exists in `ERRORS.md`. |
+| `/rig-do` | `do-passthrough` — memory shows a direct `bin/rig` invocation. |
+| `/rig-doc-feature` | `feature-docs` — indexed feature docs exist. |
+| `/rig-doc-list` | `feature-docs` — indexed feature docs exist. |
+| `/rig-doctor` | `doctor-settings` — `.claude/settings.json` is not valid JSON. |
+| `/rig-feature-context` | `feature-docs` — indexed feature docs exist. |
+| `/rig-gaps` | `rig-gaps` — a dated entry exists in `RIG_GAPS.md`. |
+| `/rig-handoff` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
+| `/rig-help` | No tip: this is the discovery surface itself. |
+| `/rig-kickoff` | `kickoff-pending` — a brief exists and no work is recorded. |
+| `/rig-learn` | `learn-repeated` — two or more dated entries in `ERRORS.md`. |
+| `/rig-memory` | `memory-markers` — the snapshot lost its Last updated marker. |
+| `/rig-next` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
+| `/rig-post-merge` | `post-merge-recent` — a recent PR merge is absent from `PROGRESS.md`. |
+| `/rig-pre-release-review` | No tip: release-cycle projects only; the release checklist owns that moment. |
+| `/rig-propose` | No tip: opt-in `--contribute`; `/rig-gaps` covers observed friction. |
+| `/rig-recon` | No tip: user-initiated research, with no local event that marks a researchable gap without guessing. |
+| `/rig-redteam` | `redteam-scale` — the branch changes at least 400 lines against its base. |
+| `/rig-refresh-feature-doc` | `feature-docs` — indexed feature docs exist. |
+| `/rig-review` | `code-review` — a non-base branch has committed changes and a clean tree. |
+| `/rig-review-comments` | No tip: needs a PR with review comments (network). `/rig-watch` covers the polling moment. |
+| `/rig-run` | `task-run-ship` — a task file is active. |
+| `/rig-session-name` | `session-name` — the repository has committed work. |
+| `/rig-sessions` | `session-records` — two or more durable session records exist. |
+| `/rig-ship` | `task-run-ship` — a task file is active. |
+| `/rig-skills` | `skills-inventory` — a hand-maintained Codex skill is installed. |
+| `/rig-sprint` | `sprint` — `PROGRESS.md` references three or more distinct issues. |
+| `/rig-status` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
+| `/rig-sweep` | `sweep-done-task` — a task moved to `tasks/done` after the last `PROGRESS.md` write. |
+| `/rig-task` | `task-tracking` — multiple sessions exist with no active task. |
+| `/rig-task-inventory` | No tip: install/upgrade diagnostics; `/rig-doctor` covers the moment. |
+| `/rig-upgrade` | `upgrade-interrupted` — an upgrade left a recovery journal or conflict report. |
+| `/rig-version` | `version-unknown` — the installed `VERSION` file is missing. |
+| `/rig-watch` | `watch-obligation` — an active task has an open review obligation. |
+| `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |
+| `/rig-wrap` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
+
+Two capabilities have tips without owning a single command row:
+
+| Capability | Disposition |
+|---|---|
+| Project docs index | `project-docs-index` — `docs/` exists without `docs/INDEX.md`. |
+| Customization | `customized-rules` — an installed rule file no longer matches its manifest hash. |
+| Feature tips themselves | No tip: `/rig-help` and this document are the entry points. |
+
+## Customization tip
+
+The customization tip fires only when the installer's own signal says a file was
+customized: a shipped `$RIG_DIR/rules/` file no longer matches the SHA256 in
+`$RIG_DIR/memory/.rig-manifest`. It points at
+[`customizing.md`](customizing.md) and states what the installer actually does
+with a customized Rig-owned file: `/rig-upgrade` reports the difference and
+merges it, and a rollback restores only paths the upgrade changed. The tip does
+not claim that every project should customize, and it stays silent when no
+portable SHA256 tool is available rather than guessing.
+
+## Adding a tip
+
+A new or materially changed user-facing capability decides in the same change
+whether it deserves a tip. The change records either:
+
+- `tip added/updated: <id>, trigger <evidence>` — exact invocation for the
+  active provider, specific local evidence, no false-positive case; or
+- `no tip: <reason>` — internal-only, not discoverable, or already covered by a
+  tip the change keeps accurate.
+
+A tip needs focused tests for its evidence, its suppression, and its
+false-positive case. A "no tip" without a reason is not a pass.

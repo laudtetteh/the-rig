@@ -450,15 +450,21 @@ On every user prompt, `prompt-submit.sh` re-checks for pending flag warnings and
 When several conversations are open, Claude Code's `/color` and `/rename` or the Codex CLI `codex resume` picker can help distinguish them. These are provider controls; `/rig-session-name` (Claude Code and OpenCode, when the session resolves to an exact active record) or `$rig-session-name` (Codex) writes The Rig's session name. See `/rig-help` or the Codex `$rig-help` skill for the commands.
 
 Feature tips use only local project signals (such as recorded errors, workflow
-gaps, branch history, sessions, and issue references). A shared deterministic
-catalog selects the highest-priority applicable tip, suppresses commands that
-are unavailable or already used, and records a one-time sentinel under
-`$RIG_DIR/memory/tips/`. Tips are delivered by the Claude Code and Codex
+gaps, branch history, sessions, issue references, and the install manifest). A
+shared deterministic catalog selects the highest-priority applicable tip,
+suppresses commands that are unavailable or already used, and records a one-time
+sentinel under `$RIG_DIR/memory/tips/`. Tips are delivered by the Claude Code and Codex
 session-start hooks; OpenCode's adapters observe the session but inject no
-context, so OpenCode sessions do not receive tips yet. To opt out, create
-`$RIG_DIR/memory/.rig-tips-disabled`.
-To reset one tip, remove its `$RIG_DIR/memory/tips/.tip-<id>-shown` file; remove
-the `tips/` directory to reset all tips.
+context, so OpenCode sessions do not receive tips yet.
+
+List or request the catalog at any time with
+`bash "$RIG_DIR/contextual-tips.sh" --list`; `--show <id>` prints one tip and
+`--reset [id]` clears one-time sentinels. Listing never spends a sentinel.
+[`docs/rig-tips.md`](docs/rig-tips.md) documents every trigger, the controls, and
+the per-command coverage matrix. To opt out, create
+`$RIG_DIR/memory/.rig-tips-disabled`. To reset one tip, remove its
+`$RIG_DIR/memory/tips/.tip-<id>-shown` file; remove the `tips/` directory to reset
+all tips.
 
 **At session end**, Claude Code and Codex hook adapters bind lifecycle work to the
 exact native session record. `stop.sh` maintains the checkpoint and wrap obligation

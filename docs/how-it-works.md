@@ -892,6 +892,23 @@ Claude Code global layer only; Codex gets generated personal skills and no
 [`brain-injection-budget.md`](brain-injection-budget.md) records the measured
 before/after sizes, the sentence-diff proof, and the directive-to-file map.
 
+### Feature tips
+
+Alongside the orientation set, the session-start hook may inject **at most one**
+Rig tip: a one-line suggestion for a workflow whose local evidence is present
+right now, such as an unrecorded pull-request merge or an active task card.
+Claude Code and Codex deliver tips through their hooks; OpenCode observes the
+session but injects no context. The catalog lives at
+`$RIG_DIR/contextual-tips.sh`, keeps one sentinel per tip under
+`$RIG_DIR/memory/tips/`, and re-offers a tip after 30 days unless
+`$RIG_DIR/memory/.rig-tips-disabled` exists.
+
+Tips are selected deterministically: specific local evidence, suppression when
+the command is not installed or was already invoked, and no network calls.
+`bash "$RIG_DIR/contextual-tips.sh" --list` shows the whole catalog, its state,
+and the provider-rendered invocation; `--show <id>` prints one on request.
+[`rig-tips.md`](rig-tips.md) records the trigger for every shipped command.
+
 ### What loads on demand (not at startup)
 
 These are read only when a command is invoked or a workflow is followed:

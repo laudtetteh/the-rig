@@ -37,6 +37,31 @@ No arguments. Output the tables below directly — do not read individual comman
 | `/rig-session-name` | Derive and set a session name from work completed so far. Uses the same tiered format as `/rig-wrap` and `/rig-post-merge` but callable at any time without triggering a full cycle. |
 | `/rig-sessions` | List, search, archive, restore, and check this project's Rig session records. Read-only by default (`--search`, `--stale`, `--doctor`); `--archive`, `--restore`, `--legacy`, and `--repair` preview first and write only on a confirmed content-bound token. Index queries pass `--project current` so another project's bad records cannot make them exit 2; `--all` opts into the machine-wide index. Distinct from `/rig-session-name`, which names the *current* session. |
 
+## Rig tips
+
+One-line workflow suggestions delivered at session start by the Claude Code and
+Codex hooks — at most one per session. OpenCode observes the session but injects
+no context, so it receives no tips yet. Invocations use the active provider's
+form: `/rig-x` in Claude Code and OpenCode, `$rig-x` in Codex. Each tip fires on
+specific local evidence and stays quiet when its command is not installed or was
+already invoked. The full catalog and the per-command coverage matrix are in
+`<repo>/docs/rig-tips.md`.
+
+List or request them directly. The script resolves the repository and `$RIG_DIR`
+itself, including external and stealth layouts:
+
+```bash
+bash "$RIG_DIR/contextual-tips.sh" --list
+bash "$RIG_DIR/contextual-tips.sh" --show debug-errors
+bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors
+bash "$RIG_DIR/contextual-tips.sh" --reset
+```
+
+`--list` prints `id`, category, priority, state, and the rendered copy. Listing
+and `--show` never spend a one-time sentinel; `--reset` clears one tip's sentinel
+or all of them. To disable tips for this project, create
+`$RIG_DIR/memory/.rig-tips-disabled`; delete it to re-enable.
+
 ## CLI access
 
 | Command | What it does |
