@@ -7479,6 +7479,7 @@ PYEOF
   # placeholder. project_template_placeholders() limits them to the slug.
   _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-help.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-review.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md"
   # .rig/processes/ may be in-repo or external
   _TARGET_RIG_DIR="$TARGET/.rig"
