@@ -119,6 +119,15 @@ schema is invalid. The installer never installs external dependencies itself.
 The same preflight evaluation runs automatically before every normal install and
 aborts before the first destination write when a required prerequisite is missing.
 
+gitleaks is resolved once, by the helper in `.husky/pre-commit`; the preflight and
+the installer's final dependency summary run that helper in resolve-only mode, so
+they cannot disagree with a commit about whether secret scanning is available.
+`RIG_GITLEAKS_FALLBACK_DIRS` overrides the directories searched after `PATH`
+(default `/usr/local/bin /opt/homebrew/bin`), and `RIG_GITLEAKS_PATH_ONLY=1`
+restricts the lookup to `PATH`. See
+[troubleshooting](troubleshooting.md#gitleaks-is-installed-but-the-hook-or-installer-says-it-is-missing)
+for the symptoms and the exact commands.
+
 ---
 
 ## Prompts and explicit flags (issue #880)
@@ -168,6 +177,25 @@ Use `--project-agent claude,opencode` or `codex,opencode` for mixed projects;
 `both` remains Claude+Codex. Run `bin/rig doctor --json` from the installed
 project after installation. OpenCode commands and skills are project files;
 there is no Rig-managed OpenCode global install; the project tier installs a native session-binding adapter that records runtime-reported fork/child parentage, while wrap obligations and lifecycle support remain gated.
+
+The final next-step block follows the selected project agent, so an
+OpenCode-only install is not silent:
+
+```
+  2. Open an OpenCode session in your project and run /rig-kickoff or /rig-task
+     Generated commands: .opencode/commands; generated skills: .opencode/skills
+```
+
+A mixed selection prints one launch line per selected provider. When the project
+already has an `AGENTS.md`, the same block adds a warning: in the verified
+V2.4.2 CLI that file takes precedence over `CLAUDE.md`, so the Rig brain must be
+included there explicitly.
+
+Contextual tips are delivered from the project tier for every provider. On
+OpenCode, the project `rig-lifecycle` adapter adds at most one tip at the first
+model request of a user session, reading the same local catalog the Claude Code
+and Codex session-start hooks use; subagent sessions receive none. See
+[Rig tips](rig-tips.md) for the catalog, triggers, and controls.
 
 ---
 

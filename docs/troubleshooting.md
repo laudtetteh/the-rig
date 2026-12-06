@@ -115,6 +115,36 @@ OpenCode has no hook lifecycle in the project tier. The `rig-guard`,
 `rig-session`, `rig-lifecycle`, and `rig-observer` plugins are separate adapters,
 and a missing one is a delivery problem, not a hook-wiring one.
 
+### gitleaks is installed but the hook or installer says it is missing
+
+Git hooks run with a stripped `PATH`, so `command -v gitleaks` inside
+`.husky/pre-commit` can fail even when your interactive shell finds the binary.
+The hook owns one resolver: `PATH` first, then `/usr/local/bin` and
+`/opt/homebrew/bin`. The install preflight and the installer's final dependency
+summary execute that same resolver in resolve-only mode, so a commit, a
+preflight, and an install summary cannot disagree about whether secret scanning
+is available.
+
+Two environment variables adjust the lookup when gitleaks lives somewhere else
+or when you need a controlled search path:
+
+| Variable | Effect |
+|---|---|
+| `RIG_GITLEAKS_FALLBACK_DIRS` | Whitespace-separated directories searched after `PATH`, replacing the default list (`/usr/local/bin /opt/homebrew/bin`). |
+| `RIG_GITLEAKS_PATH_ONLY=1` | Search `PATH` only; skip every fallback directory (tests and containers). |
+
+Pass them in the environment of the process that runs the hook or installer:
+
+```bash
+RIG_GITLEAKS_FALLBACK_DIRS="/opt/tools/bin /snap/bin" git commit -m "..."
+
+RIG_GITLEAKS_PATH_ONLY=1 ./install.sh --project-only --target /path/to/project --preflight
+```
+
+`RIG_GITLEAKS_RESOLVE_ONLY=1` is the internal mode the preflight and the
+installer summary use to ask for the resolved path without scanning. You do not
+need to set it yourself.
+
 ---
 
 ## 3. Commit gate is blocking unexpectedly

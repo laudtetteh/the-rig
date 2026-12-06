@@ -743,6 +743,24 @@ for any scanner that exits non-zero on detection.
 
 Common alternatives: `trufflehog`, `git-secrets`, `detect-secrets`.
 
+### How the shipped resolver finds gitleaks
+
+`.husky/pre-commit` contains the single resolver used by the commit hook, the
+install preflight, and the installer's final dependency summary: `PATH` first,
+then `/usr/local/bin` and `/opt/homebrew/bin`, because Git hooks run with a
+stripped `PATH`. Two environment variables adjust it for a nonstandard install
+location or a controlled environment:
+
+| Variable | Effect |
+|---|---|
+| `RIG_GITLEAKS_FALLBACK_DIRS` | Whitespace-separated directories searched after `PATH`, replacing the default list (`/usr/local/bin /opt/homebrew/bin`). |
+| `RIG_GITLEAKS_PATH_ONLY=1` | Search `PATH` only; skip every fallback directory. |
+
+The preflight and the installer summary run this resolver in
+`RIG_GITLEAKS_RESOLVE_ONLY=1` mode, so neither can report secret scanning as
+available or degraded differently from what a commit would use. If you replace
+the scanner entirely, these variables stop applying.
+
 ---
 
 ## The decisions log
