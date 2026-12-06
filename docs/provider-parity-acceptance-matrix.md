@@ -74,7 +74,7 @@ Pin values are the 2026-12-06 desk snapshot. `Current stable` is the channel a s
 
 ## 4. Version pins and acceptance anchors
 
-Pin the channel, not `latest`. Record the binary SHA-256, OS, and architecture with every probe. For shipped tiers the anchor is the Rig acceptance record; for desk rows it is the spike named in §6.
+Pin the channel, not `latest`. Record the binary SHA-256, OS, and architecture with every probe. For shipped tiers the anchor is the Rig acceptance record; for desk rows it is the maintainer spike report summarised by this page.
 
 | Provider | Pin at 2026-12-06 | Channel note |
 |---|---|---|
@@ -104,15 +104,7 @@ Pin the channel, not `latest`. Record the binary SHA-256, OS, and architecture w
 
 ## 6. Where the evidence lives
 
-This page is derived from the provider and platform spikes plus the prior-art pass. Those are **Rig docs** under `$RIG_DIR/docs/` — maintainer artifacts that are never shipped and are not linkable from this repository:
-
-- `$RIG_DIR/docs/provider-spikes/prior-art-version-matrix-2026-12-06.md` — version provenance, known fixes, and workarounds.
-- `$RIG_DIR/docs/provider-spikes/provider-spike-gap-checklist.md` — the dimensions a first pass misses.
-- `$RIG_DIR/docs/provider-spikes/github-copilot-2026-12-06.md`
-- `$RIG_DIR/docs/provider-spikes/cursor-2026-12-06.md`
-- `$RIG_DIR/docs/provider-spikes/gemini-cli-2026-12-06.md`
-- `$RIG_DIR/docs/provider-spikes/long-tail-2026-12-06.md` — Qwen Code, Kiro, Cline, and the rest of the tail.
-- `$RIG_DIR/docs/platform-spikes/windows-2026-12-06.md`
+This page summarises maintainer provider and platform spike reports. Those reports are Rig docs: maintainer artifacts that are never shipped and are not present in a repository reader's checkout, so they are not linked here. They hold the desk research, version provenance, and probe definitions behind each row; this page is the shipped summary.
 
 Shipped, linkable anchors:
 
@@ -121,7 +113,7 @@ Shipped, linkable anchors:
 - [Provider adaptation runbook](provider-adaptation-runbook.md) — what "supporting a provider" means and the probe-first rule.
 - [Provider-neutral project brain](provider-neutral-project-brain.md) — instruction-file load order and the neutral-brain question.
 
-Vendor records cited by the rows, all read 2026-12-06 unless dated: Claude Code changelog and npm metadata; Codex hooks reference and releases; OpenCode V2 changelog and releases; GitHub Copilot hooks and CLI references; Cursor/Grok hooks and rules docs; Gemini CLI hooks reference and repository source at `v0.72.0`; Qwen Code hooks and settings docs; Kiro hooks, steering, and headless docs; Cline CLI, rules, and plugin docs; Windows and WSL documentation. The exact URLs and dates are in the spikes above.
+Vendor records cited by the rows, all read 2026-12-06 unless dated: Claude Code changelog and npm metadata; Codex hooks reference and releases; OpenCode V2 changelog and releases; GitHub Copilot hooks and CLI references; Cursor/Grok hooks and rules docs; Gemini CLI hooks reference and repository source at `v0.72.0`; Qwen Code hooks and settings docs; Kiro hooks, steering, and headless docs; Cline CLI, rules, and plugin docs; Windows and WSL documentation. The exact URLs and dates are recorded in the maintainer spike reports.
 
 ## 7. Open unknowns that block a claim
 
