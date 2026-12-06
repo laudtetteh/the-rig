@@ -45,9 +45,11 @@ pass. A head that moved after the run makes the block stale; re-run it.
 
 The artifact and its `.md` block are gitignored under `.rig/memory/`. They record
 exit codes and output line counts, never command output, because a check can
-print a credential. A deliberate hooks bypass is refused unless
-`--hooks-override "<reason>"` records it, and then the block says
-`DECLARED BYPASS`.
+print a credential. The basenames `verification-evidence.json` and
+`verification-evidence.md` are reserved: `/rig-verify` excludes them from the
+change set wherever they appear, including a prior `--out` path. A deliberate
+hooks bypass is refused unless `--hooks-override "<reason>"` records it, and
+then the block says `DECLARED BYPASS`.
 
 Never hand-edit the artifact or paste a block from an earlier commit. The
 verdict comes from the command's exit status: 0 verified, 3 not verified.

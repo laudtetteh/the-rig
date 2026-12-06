@@ -564,11 +564,15 @@ def looks_like_path(repo, token):
         return True
     if value.startswith("-"):
         return False
+    # A real filename wins over the description heuristic: `docs/Q3 - report.md`
+    # and `Release - Notes.md` are paths even though they contain a separator.
+    if re.search(r"\.[A-Za-z0-9]{1,10}$", os.path.basename(value)):
+        return True
     if " — " in value or " – " in value or " - " in value or "  " in value or "\t" in value:
         return False
     if "/" in value:
         return True
-    return bool(re.search(r"\.[A-Za-z0-9]{1,10}$", os.path.basename(value)))
+    return False
 
 
 def read_task(resolution, repo):
@@ -597,11 +601,18 @@ def read_task(resolution, repo):
 
     scope = []
     for token in re.findall(r"`([^`]+)`", section("Files likely affected")):
-        # `- `src/a.py — the only declared file`` puts prose inside the ticks;
-        # the path is the part before the separator.
-        candidate = re.split(r"\s+[—–-]\s+", token.strip(), maxsplit=1)[0].strip()
-        if looks_like_path(repo, candidate):
-            scope.append(candidate)
+        # Prefer the whole token: a real filename may contain " - ". Fall back
+        # to the part before a spaced separator when the token is prose such as
+        # `src/a.py — the only declared file`.
+        raw = token.strip()
+        candidates = [raw]
+        parts = re.split(r"\s+[—–-]\s+", raw, maxsplit=1)
+        if len(parts) > 1:
+            candidates.append(parts[0].strip())
+        for candidate in candidates:
+            if looks_like_path(repo, candidate):
+                scope.append(candidate)
+                break
 
     testing = section("Testing")
     match = re.search(r"\*\*Required\*\*:\s*`?(yes|no|optional)`?", testing, re.I)
@@ -1022,7 +1033,8 @@ Exit codes:
 
 Never hand-edit the artifact or the block to change its verdict. Re-run the
 command after fixing the cause. A base that does not resolve, an ambiguous task
-scope, and an unreadable task file all exit 3; none is a clean pass.
+scope, and an unreadable active task file all exit 3; a missing explicit
+`--task` path is bad input and exits 2. None is a clean pass.
 
 ---
 

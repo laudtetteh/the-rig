@@ -234,6 +234,25 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "rig-verify: filenames containing a spaced dash stay in scope" {
+  set_task_paths src/a.py "docs/Q3 - report.md" "Release - Notes.md"
+  mkdir -p "$TEST_REPO/docs"
+  printf 'q3\n' > "$TEST_REPO/docs/Q3 - report.md"
+  printf 'notes\n' > "$TEST_REPO/Release - Notes.md"
+  git -C "$TEST_REPO" add "docs/Q3 - report.md" "Release - Notes.md"
+
+  verify
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"in scope"* ]] || return 1
+  run python3 - "$artifact_json" <<'PY'
+import json, sys
+paths = json.load(open(sys.argv[1]))["diff"]["paths"]
+assert "docs/Q3 - report.md" in paths, paths
+assert "Release - Notes.md" in paths, paths
+PY
+  [ "$status" -eq 0 ]
+}
+
 @test "rig-verify: a declared path with spaces matches" {
   set_task_paths src/a.py "src/my file.md"
   printf 'spaced\n' > "$TEST_REPO/src/my file.md"
@@ -479,6 +498,13 @@ PY
   verify --base origin/main
   [ "$status" -eq 0 ]
   [[ "$output" != *"upstream-only.py"* ]] || return 1
+  run python3 - "$artifact_json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["diff"]["base_requested"] == "origin/main", data["diff"]
+assert len(data["diff"]["base"]) == 40, data["diff"]["base"]
+PY
+  [ "$status" -eq 0 ]
 
   # Local main is behind: without --base the upstream commit leaks in.
   verify
@@ -541,16 +567,46 @@ PY
   [[ "$output" == *"templates/project/CLAUDE.md"* ]] || return 1
 }
 
-@test "rig-ship: the Step 3.9 run passes the fetched base ref" {
+@test "rig-ship: Step 3.9 executes with BASE unset and passes the fetched ref" {
   local ship="$COMMAND_DIR/rig-ship.md"
-  grep -Fq 'REMOTE=$(bin/rig base-remote)' "$ship"
-  grep -Fq 'git fetch "$REMOTE" "$BASE"' "$ship"
-  grep -Fq 'rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR" --base "$REMOTE/$BASE"' "$ship"
+  local block="$BATS_TEST_TMPDIR/ship-verify-block.sh"
+  sed -n '/^# ship-verify-run:start$/,/^# ship-verify-run:end$/p' "$ship" > "$block"
+  [ -s "$block" ]
+
+  mkdir -p "$TEST_REPO/bin"
+  cat > "$TEST_REPO/bin/rig" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "base-remote "*) echo origin ;;
+  "task inventory") printf '{"state":"installed","ok":true,"rig_dir":"%s"}\n' "$PWD/.rig" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$TEST_REPO/bin/rig"
+
+  local remote="$BATS_TEST_TMPDIR/origin.git"
+  git init -q --bare "$remote"
+  git -C "$TEST_REPO" remote add origin "$remote" 2>/dev/null || \
+    git -C "$TEST_REPO" remote set-url origin "$remote"
+  git -C "$TEST_REPO" push -q origin main
+
+  local args="$BATS_TEST_TMPDIR/verify-args.txt"
+  run bash -c '
+    rig_verify_evidence() { printf "%s\n" "$@" > "$ARGS_FILE"; }
+    export ARGS_FILE="$1"
+    cd "$2" || exit 1
+    unset BASE
+    . "$3"
+  ' _ "$args" "$TEST_REPO" "$block"
+  [ "$status" -eq 0 ]
+  grep -qx -- "--base" "$args"
+  grep -qx "origin/main" "$args"
 }
 
 @test "rig-verify: the documented exit codes cover a missing --task file" {
   grep -Fq 'missing `--task` file' "$COMMAND_DIR/rig-verify.md"
   grep -Fq 'missing `--task` file' "$COMMAND_DIR/rig-ship.md"
+  grep -Fq 'is bad input and exits 2' "$COMMAND_DIR/rig-verify.md"
 }
 
 @test "rig-verify: a bad invocation exits 2" {
@@ -582,6 +638,7 @@ PY
   grep -Fq "## Verification evidence is an artifact, not a claim" "$rules"
   grep -Fq "**\`Verified: yes\` requires all three:**" "$rules"
   grep -Fq "never the output itself" "$rules"
+  grep -Fq "excludes them from the" "$rules"
 
   local template="$REPO_ROOT/templates/project/.github/PULL_REQUEST_TEMPLATE.md"
   grep -Fq "## Verification evidence" "$template"

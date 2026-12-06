@@ -322,11 +322,29 @@ file (its `# rig-verify-core:start/end` block) and run it with the arguments
 below. Do not reimplement the core.
 
 ```bash
+# ship-verify-run:start
 REPO=$(git rev-parse --show-toplevel)
+cd "$REPO" || exit 1
+BASE=$(grep "^base-branch:" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
+BASE="${BASE:-main}"
 REMOTE=$(bin/rig base-remote) || exit 1
 git fetch "$REMOTE" "$BASE" || exit 1
+if TASK_INVENTORY_JSON=$("$REPO/bin/rig" task inventory --json); then
+  RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+elif [ -f "$REPO/.rigpath" ]; then
+  RIG_DIR=$(cat "$REPO/.rigpath")
+  case "$RIG_DIR" in /*) ;; *) RIG_DIR="$REPO/$RIG_DIR" ;; esac
+else
+  RIG_DIR="$REPO/.rig"
+fi
 rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR" --base "$REMOTE/$BASE"
+# ship-verify-run:end
 ```
+
+Every value this block uses is derived inside it. Bash tool calls do not share
+variables, so a `BASE` or `RIG_DIR` from Step 3.5 or the flow header is not
+available here. `cd "$REPO"` comes before `bin/rig` so the dispatcher and a
+relative `core.hooksPath` resolve against the worktree root.
 
 The `--base "$REMOTE/$BASE"` is required. Step 3.5 may have rebased onto the
 fetched ref while the local base branch is behind; diffing the local base would
