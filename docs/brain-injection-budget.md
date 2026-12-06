@@ -17,13 +17,13 @@ because the user fills in personal context; the research brief measured one at
 | Template | Raw lines | Live lines | Live bytes | Live `Never`/`Always` |
 |---|---|---|---|---|
 | Global brain, before | 318 | 263 | 16,859 | 31 |
-| Global brain, after | 182 | 114 | 13,185 | 23 |
+| Global brain, after | 184 | 114 | 13,185 | 23 |
 | Project brain, before | 391 | 291 | 16,311 | 8 |
 | Project brain, after | 409 | 240 | 12,512 | 8 |
 
 Totals across both always-on files: **33,170 B → 25,697 B (−23%)**, and
-**554 → 354 live lines (−36%)**. The global template drops 43% of its raw lines
-(318 → 182), which is the line-count target Anthropic publishes: "target under
+**554 → 354 live lines (−36%)**. The global template drops 42% of its raw lines
+(318 → 184), which is the line-count target Anthropic publishes: "target under
 200 lines per CLAUDE.md file. Longer files consume more context and reduce
 adherence" (Claude Code memory docs, read 2026-12-01). The project template's
 raw count grows because explanation now lives in comments; only live bytes are
@@ -104,7 +104,7 @@ is a deliberate act: the fixture must be regenerated and reviewed.
 | `@` imports of `rig-rules` | none |
 | Fresh install and v1.32.1 upgrade | files created; row in both global manifests |
 | `rig doctor` | reports a missing rule file as a failure; a customized or untracked one as advisory; a pre-split core that references none as advisory |
-| `rig doctor` `brain_volume` | reports each brain's raw lines and injected bytes (HTML comments stripped), and marks the global brain advisory above the 200-raw-line target. The 182 lines the split landed at is a reference point, not a rule; the check never fails an install for size |
+| `rig doctor` `brain_volume` | reports each brain's raw lines and injected bytes (HTML comments stripped), and marks the global brain advisory above the 200-raw-line target. The split's resulting line count is a reference point, not a rule; the check never fails an install for size |
 
 The byte ceilings are the anti-gaming guard: a line-only cap can be satisfied by
 joining lines, and comment growth is invisible to a live-line count.

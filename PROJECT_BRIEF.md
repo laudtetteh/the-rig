@@ -61,8 +61,11 @@ The Rig is actively developed; the current release is recorded in [`VERSION`](VE
 ### Global agent layers
 - Claude: `~/.claude/CLAUDE.md`, personal skills, and
   `~/.claude/commands/rig-upgrade.md`
-- Codex: generated personal skills under `~/.agents/skills/`, including the
-  global `$rig-upgrade` bootstrap skill
+- Codex: generated personal skills under the Rig artifact root
+  (`$CODEX_HOME/skills/` when set, `~/.agents/skills/` otherwise), including the
+  global `$rig-upgrade` bootstrap skill, plus a Rig-owned `rig/global.md` brain,
+  mirrored `rig-rules/`, and one managed pointer block in `$CODEX_HOME/AGENTS.md`
+  (the Codex instruction root, default `~/.codex`)
 
 ---
 

@@ -65,7 +65,9 @@ deletes or prunes the archive; wrap reports the archive path. `0` is invalid
 because it cannot distinguish "keep nothing" from "keep everything". An omitted
 key uses the default; a present but empty value is invalid and refused. Archives
 are complete and prepend-only. Existing installations that lack these keys keep
-the old 20 / 30 limits until an owner adds them.
+the old 20 / 30 limits until an owner adds them. The limits are provider-neutral:
+every provider reads the same `$RIG_DIR/memory` files, so one setting applies under
+Claude Code, Codex, and OpenCode.
 
 **`issue-creator: agent`** asks the agent to prepare a GitHub issue when none exists. It is not standing permission to file one: the agent shows the exact target repository, title, body, and labels, then waits for approval of that individual issue creation. The same rule applies to tracker comments, labels, edits, and other tracker writes. Existing installations may retain a user-owned `CLAUDE.md` description that says "auto-creates"; update that description when upgrading. The setting value stays `agent`, but approval is now required for each write.
 
@@ -355,6 +357,12 @@ project's requirements. Common additions:
 - Migration review gate for database changes
 - Performance regression check for hot paths
 - Dependency license check for new packages
+
+Keep the shipped **Repository docs** item. `/rig-ship`, `/rig-review`, and the PR
+template require exactly one classification — `repository docs updated: <paths>`,
+`repository docs already accurate: <paths>`, or `no repository doc: <reason>` — and
+the generated Codex and OpenCode copies inherit the same rule. See
+[how-it-works.md](how-it-works.md#ship_workflow) for the full contract (#898).
 
 ---
 
@@ -719,6 +727,16 @@ while customized flat files remain for review. The upgrade:
 - **Smart-merges** `.claude/settings.json` — new hooks are added without duplicating
   anything already present
 
+### Fork retargeting and the upstream placeholder
+
+Shipped templates do not hardcode The Rig's GitHub slug. They carry a
+`[UPSTREAM_REPO]` placeholder rendered at install and upgrade time from
+`installer/upstream-repo.txt`, and the Codex and OpenCode generators read the same
+file. A fork changes that one line, and every generated command, skill, and
+repository link follows. Upgrades also converge a customized converted file against
+the rendered template instead of reporting a false "user-modified" entry or a
+perpetual "Updated" result (#887, #948).
+
 ### How it works: the manifest
 
 The installer records the SHA256 hash of each Rig-owned file in
@@ -814,6 +832,20 @@ repair guidance; plain `--strategy upgrade` still completes (exit `0`) but
 prints the finding and sets `RIG_UPGRADE_REVIEW_REQUIRED=1` for manual
 review, exactly as it already does for a customized or
 conflicting file.
+
+### Choosing the nearest historical base (#942)
+
+A preserved customization can descend from either of two bases: the template at
+the version the install was on (the shape a prior convergence rebaselined), or the
+older manifest baseline recorded when the file was last written. Rather than
+guessing which lifecycle produced the file, the resolver compares both candidates
+against the file on disk and uses the nearer one, and records the choice as
+`base_source` (`installed-version`, `recorded-baseline`, `worktree`, or `nearest`).
+This keeps upstream text added between the recorded baseline and the installed
+version from being dropped during a later merge. If the current file is unreadable,
+or the two bases are equally distant, the installed-version base wins as the safer
+default. The behaviour is provider-neutral: all three providers share the same
+installer.
 
 ### Manifest-aware customization
 
