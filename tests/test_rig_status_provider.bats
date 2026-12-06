@@ -320,10 +320,12 @@ PY
 @test "rig-status.md: provider-native hints are version-gated and Claude-only" {
   grep -Fq '### 4. Optional provider hint (Claude Code only)' "$COMMAND"
   grep -Fq 'This hint is Claude Code only.' "$COMMAND"
-  grep -Fq 'requires Claude Code 2.1.283+' "$COMMAND"
-  grep -Fq 'verified in Claude Code 2.1.333' "$COMMAND"
+  grep -Fq 'no interactive command equivalent' "$COMMAND"
+  grep -Fq '2.1.283+' "$COMMAND"
+  grep -Fq 'verified in' "$COMMAND"
+  grep -Fq '2.1.333' "$COMMAND"
   grep -Fq '`InstructionsLoaded` is an optional Claude Code debugging hook' "$COMMAND"
-  grep -Fq 'does not install it by' "$COMMAND"
+  grep -Fq 'install it by default' "$COMMAND"
   # The hint must not become an installed hook or an invoked command.
   run grep -Fq 'Install it in `.claude/settings.json`' "$COMMAND"
   [ "$status" -ne 0 ]
@@ -332,12 +334,61 @@ PY
 @test "rig-doctor.md: provider-native hints name Claude and install no hook" {
   local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-doctor.md"
   grep -Fq '## Provider-native diagnostics (Claude Code only)' "$doctor_command"
-  grep -Fq 'Codex and OpenCode have no equivalent surface' "$doctor_command"
+  grep -Fq 'no interactive command equivalent' "$doctor_command"
   grep -Fq '2.1.283' "$doctor_command"
   grep -Fq '2.1.333' "$doctor_command"
   grep -Fq '`InstructionsLoaded` is an optional Claude Code debugging hook' "$doctor_command"
   grep -Fq 'does not install it by default' "$doctor_command"
-  grep -Fq 'Never invoke either command from this command' "$doctor_command"
+  grep -Fq 'Never invoke either provider command' "$doctor_command"
+}
+
+@test "provider hint block never appends its closing sentence without a version-gated hint" {
+  local status_block="$BATS_TEST_TMPDIR/hint-status.sh"
+  local doctor_block="$BATS_TEST_TMPDIR/hint-doctor.sh"
+  local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-doctor.md"
+  sed -n '/^# provider-hint:start$/,/^# provider-hint:end$/p' "$COMMAND" > "$status_block"
+  sed -n '/^# provider-hint:start$/,/^# provider-hint:end$/p' "$doctor_command" > "$doctor_block"
+  [ -s "$status_block" ]
+  [ -s "$doctor_block" ]
+  # One block, duplicated verbatim; a drift means the two reports disagree.
+  diff -q "$status_block" "$doctor_block"
+
+  local fakebin="$BATS_TEST_TMPDIR/fakebin"
+  mkdir -p "$fakebin"
+  seed_hint_version() {
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s (Claude Code)"\n' "$1" > "$fakebin/claude"
+    chmod +x "$fakebin/claude"
+  }
+
+  seed_hint_version "2.1.100"
+  run env PATH="$fakebin:$PATH" bash "$status_block"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | wc -l | tr -d ' ')" -eq 1 ]
+  [[ "$output" == *"No provider-native hint"* ]] || return 1
+  [[ "$output" != *"not a replacement"* ]] || return 1
+  [[ "$output" != *"prompt-audit"* ]] || return 1
+
+  seed_hint_version "2.1.283"
+  run env PATH="$fakebin:$PATH" bash "$status_block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'/doctor prompt-audit'* ]] || return 1
+  [[ "$output" == *"not a replacement"* ]] || return 1
+  [[ "$output" != *'/context all'* ]] || return 1
+
+  seed_hint_version "2.1.333"
+  run env PATH="$fakebin:$PATH" bash "$status_block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'/doctor prompt-audit'* ]] || return 1
+  [[ "$output" == *'/context all'* ]] || return 1
+  [[ "$output" == *"not a replacement"* ]] || return 1
+
+  # A version string with no semver is treated as unknown, not as new enough.
+  printf '#!/usr/bin/env bash\necho "Claude Code (unknown build)"\n' > "$fakebin/claude"
+  chmod +x "$fakebin/claude"
+  run env PATH="$fakebin:$PATH" bash "$status_block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No provider-native hint"* ]] || return 1
+  [[ "$output" != *"not a replacement"* ]] || return 1
 }
 
 @test "provider block: event lists match the shipped Claude and Codex hook manifests" {

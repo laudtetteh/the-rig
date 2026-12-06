@@ -175,6 +175,19 @@ real_codex() {
   chain_field detail | grep -Fq "docs do not state"
 }
 
+@test "Codex global accounting claims in doctor and installer comments stay hedged" {
+  local binary="$REPO_ROOT/templates/project/bin/rig"
+  local installer="$REPO_ROOT/installer/merge-codex-config.py"
+  grep -Fq "Codex's docs do not state" "$binary"
+  grep -Fq "Codex's docs do not state" "$installer"
+  run grep -Fq "always included in full" "$binary"
+  [ "$status" -ne 0 ]
+  run grep -Fq "is not counted against this limit" "$binary"
+  [ "$status" -ne 0 ]
+  run grep -Fq "does not consume the budget" "$installer"
+  [ "$status" -ne 0 ]
+}
+
 @test "a higher-precedence AGENTS.override.md makes the fallback file irrelevant" {
   set_limit 32768
   set_fallbacks '["CLAUDE.md"]'

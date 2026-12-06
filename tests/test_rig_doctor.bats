@@ -1481,9 +1481,9 @@ import json, os
 item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "pass", item
 detail = item["detail"]
-assert "global ~/.claude/CLAUDE.md 3 raw lines / 2 live lines / 19 live bytes (HTML comments stripped)" in detail, detail
+assert "global claude ~/.claude/CLAUDE.md 3 raw lines / 2 live lines / 19 live bytes (HTML comments stripped)" in detail, detail
 assert "197 under the 200-line raw target (Anthropic memory guidance)" in detail, detail
-assert "project CLAUDE.md 2 raw lines / 2 live lines / 34 live bytes (HTML comments stripped)" in detail, detail
+assert "project claude CLAUDE.md 2 raw lines / 2 live lines / 34 live bytes (HTML comments stripped)" in detail, detail
 assert "253 under the 255-line live target (repository drift reference)" in detail, detail
 assert "#798 split landed at 182 global raw lines" in detail, detail
 '
@@ -1503,7 +1503,7 @@ import json, os
 item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "advisory", item
 assert item["ok"] is True, item
-assert "global ~/.claude/CLAUDE.md 201 raw lines" in item["detail"], item
+assert "global claude ~/.claude/CLAUDE.md 201 raw lines" in item["detail"], item
 assert "1 over the 200-line raw target" in item["detail"], item
 assert item.get("fix") and "rig-rules" in item["fix"], item
 '
@@ -1522,8 +1522,41 @@ PY
 import json, os
 item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "pass", item
-assert "project CLAUDE.md 262 raw lines / 261 live lines" in item["detail"], item
+assert "project claude CLAUDE.md 262 raw lines / 261 live lines" in item["detail"], item
 assert "6 over the 255-line live target (repository drift reference)" in item["detail"], item
+assert "fix" not in item, item
+'
+}
+
+@test "doctor: instruction_volume measures a Codex-only project AGENTS.md and the Codex global brain" {
+  unset CODEX_HOME
+  rm -f "$CASE_DIR/CLAUDE.md"
+  python3 - "$CASE_DIR/AGENTS.md" "$HOME/.agents/rig/global.md" <<'PY'
+import pathlib
+import sys
+
+pathlib.Path(sys.argv[1]).write_text(
+    "".join("project codex line %d\n" % n for n in range(300)), encoding="utf-8")
+brain = pathlib.Path(sys.argv[2])
+brain.parent.mkdir(parents=True, exist_ok=True)
+brain.write_text(
+    "".join("global codex line %d\n" % n for n in range(194)), encoding="utf-8")
+PY
+
+  # Removing the project CLAUDE.md also removes the tracker setting, so the
+  # unrelated issue_tracking check fails. instruction_volume must still run.
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
+detail = item["detail"]
+assert item["state"] == "pass", item
+assert "skipped" not in detail, detail
+assert "global codex ~/.agents/rig/global.md 194 raw lines / 194 live lines" in detail, detail
+assert "6 under the 200-line raw target (repository drift reference)" in detail, detail
+assert "project codex AGENTS.md 300 raw lines / 300 live lines" in detail, detail
+assert "45 over the 255-line live target (repository drift reference)" in detail, detail
 assert "fix" not in item, item
 '
 }
@@ -1554,7 +1587,7 @@ import json, os
 report = json.loads(os.environ["JSON_OUTPUT"])
 item = next(c for c in report["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "skipped", item
-assert "no global or project brain file" in item["detail"], item
+assert "no global Claude or Codex brain" in item["detail"], item
 assert not any(c["name"] == "instruction_volume" and c["state"] == "fail" for c in report["checks"])
 '
 }

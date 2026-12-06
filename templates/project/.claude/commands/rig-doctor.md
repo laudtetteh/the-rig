@@ -79,23 +79,51 @@ invent a passing check, and never run `doctor fix` to make a report look clean.
 
 ## Provider-native diagnostics (Claude Code only)
 
-After rendering the report, when the runtime is Claude Code, read
-`claude --version` and append one hint line. This hint is Claude Code only;
-Codex and OpenCode have no equivalent surface, so do not print it for those
-providers.
+After rendering the report, when the runtime is Claude Code, run the block below
+once and append its single output line. This hint is Claude Code only; Codex and
+OpenCode have no interactive command equivalent, so print nothing for those
+providers. The block prints an explicit no-hint line on versions that predate
+the surfaces, so the closing sentence is never appended on its own.
 
-- If the version is 2.1.283 or newer, append:
-  > Claude Code 2.1.283+ has `/doctor prompt-audit` for a prompt-quality audit of `CLAUDE.md`, `AGENTS.md`, rules, skills, and commands.
-- If the version is 2.1.333 or newer, append to the same line:
-  > `/context all` lists the memory files the session loaded (verified in 2.1.333; no published minimum).
-- End the line with:
-  > These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
+```bash
+# provider-hint:start
+# Claude Code only. Prints exactly one hint line, or an explicit no-hint line
+# when the installed version has no version-gated provider surface. Never
+# invokes a provider command and never installs a hook.
+VERSION=""
+if command -v claude >/dev/null 2>&1; then
+  VERSION="$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+fi
+python3 - "$VERSION" <<'PY'
+import re
+import sys
 
-Never invoke either command from this command, and never install a hook for it.
-`InstructionsLoaded` is an optional Claude Code debugging hook that reports which
-memory files loaded; it has no published minimum, enforces nothing, and The Rig
-does not install it by default. Do not add it to `.claude/settings.json` and do
-not present it as a check.
+version = sys.argv[1]
+parts = (tuple(int(part) for part in version.split("."))
+         if re.fullmatch(r"\d+\.\d+\.\d+", version) else None)
+if parts is None:
+    print("No provider-native hint: Claude Code version unknown or not installed.")
+elif parts >= (2, 1, 283):
+    hint = ("For a prompt-quality view from the provider itself, Claude Code "
+            "2.1.283+ has `/doctor prompt-audit`.")
+    if parts >= (2, 1, 333):
+        hint += (" `/context all` lists the memory files it loaded (verified in "
+                 "2.1.333; no published minimum).")
+    hint += (" These are version-gated Claude-only provider surfaces, not a "
+             "replacement for the Rig doctor checks above.")
+    print(hint)
+else:
+    print("No provider-native hint: this Claude Code version predates the "
+          "version-gated provider surfaces.")
+PY
+# provider-hint:end
+```
+
+Never invoke either provider command from this command, and never install a
+hook for it. `InstructionsLoaded` is an optional Claude Code debugging hook that
+reports which memory files loaded; it has no published minimum, enforces
+nothing, and The Rig does not install it by default. Do not add it to
+`.claude/settings.json` and do not present it as a check.
 
 ## Do not
 
