@@ -21,8 +21,8 @@
 # Output: JSON with hookSpecificOutput.additionalContext and, on a resumed or
 # forked session that carries the provider's resume metadata, a user-visible
 # top-level systemMessage naming that session state. When the same payload
-# reports an expired prompt cache or a cache write above the threshold, that
-# one line also carries an explicitly estimated cost (#964).
+# reports an expired prompt cache or a cache write at or above the threshold,
+# that one line also carries an explicitly estimated cost (#964).
 # Falls through silently (exit 0, no output) on any error or missing files.
 
 REPO=$(git rev-parse --show-toplevel 2>/dev/null)
@@ -123,11 +123,14 @@ rig_wrap_warning() {
 }
 # ── End provider-correct housekeeping reminders ──────────────────────────────
 
-# ── Resume cost threshold (#964) ──────────────────────────────────────────────
-# Claude Code reports estimated_cache_write_usd on resume/fork. No provider
-# recommends a dollar threshold; 0.50 is the product choice from the #807
-# research (section 6). An expired cache fires regardless of the figure.
+# ── Resume cost thresholds (#964) ─────────────────────────────────────────────
+# Claude Code reports estimated_cache_write_usd on resume/fork. Both values are
+# fixed constants, not environment overrides. 0.50 is a product choice: the
+# #807 research (section 6) flags the missing provider guidance but names no
+# figure. An expired cache fires regardless of the figure. A value above the
+# display ceiling is not a credible cache write, so its figure is omitted.
 RIG_RESUME_CACHE_WRITE_WARN_USD=0.50
+RIG_RESUME_COST_DISPLAY_MAX_USD=1000
 
 INPUT=$(cat)
 
@@ -141,8 +144,8 @@ AGENT_ID=""
 HAS_RESUME_METADATA=""
 RESUME_COST_NOTE=""
 if command -v python3 >/dev/null 2>&1; then
-  _identity_input=$(printf '%s' "$INPUT" | RIG_RESUME_CACHE_WRITE_WARN_USD="$RIG_RESUME_CACHE_WRITE_WARN_USD" python3 -c "
-import json, os, sys
+  _identity_input=$(printf '%s' "$INPUT" | RIG_RESUME_CACHE_WRITE_WARN_USD="$RIG_RESUME_CACHE_WRITE_WARN_USD" RIG_RESUME_COST_DISPLAY_MAX_USD="$RIG_RESUME_COST_DISPLAY_MAX_USD" python3 -c "
+import json, math, os, sys
 try:
     # Bytes in, UTF-8 decoded explicitly: the payload is not ASCII, and the
     # process locale must not decide how it is read (#813).
@@ -156,7 +159,10 @@ try:
     def token_text(value):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return ''
-        if value <= 0:
+        try:
+            if not math.isfinite(value) or value <= 0:
+                return ''
+        except OverflowError:
             return ''
         return '{:,}'.format(int(value))
     def usd_value(value):
@@ -165,15 +171,24 @@ try:
         if isinstance(value, str):
             try:
                 value = float(value)
-            except ValueError:
+            except (ValueError, OverflowError):
                 return None
-        if not isinstance(value, (int, float)) or value <= 0:
+        if not isinstance(value, (int, float)):
             return None
-        return float(value)
+        try:
+            value = float(value)
+        except (ValueError, OverflowError):
+            return None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        max_usd = float(os.environ.get('RIG_RESUME_COST_DISPLAY_MAX_USD') or 0)
+        if max_usd > 0 and value > max_usd:
+            return None
+        return value
     # One user-visible line, never unconditional: the cache must be reported
-    # expired, or the estimated write must clear the threshold. The provider
-    # calls the figure an estimate, so the text says so and a missing number
-    # is never invented.
+    # expired, or the estimated write must reach the threshold. The provider
+    # calls the figure an estimate, so the text says so and a missing or
+    # non-finite number is never invented.
     usd = usd_value(d.get('estimated_cache_write_usd'))
     expired = d.get('prompt_cache_likely_expired') is True
     threshold = float(os.environ.get('RIG_RESUME_CACHE_WRITE_WARN_USD') or 0)

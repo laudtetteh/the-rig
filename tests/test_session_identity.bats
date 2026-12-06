@@ -278,6 +278,38 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "resume: non-finite context tokens do not blank the hook output" {
+  run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-inf","context_tokens":Infinity,"prompt_cache_likely_expired":true,"estimated_cache_write_usd":0.42}'
+  [ "$?" -eq 0 ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+msg = d.get("systemMessage", "")
+ctx = d["hookSpecificOutput"]["additionalContext"]
+assert "Context Snapshot" in ctx, ctx
+assert "estimated $0.42 cache write" in msg, msg
+assert "context tokens" not in msg, msg
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "resume: non-finite or absurd dollars never render a figure" {
+  for bad in Infinity NaN 1e400 '"nan"' 1e9; do
+    run_hook_exec "session-start.sh" "{\"source\":\"resume\",\"session_id\":\"resume-cost-bad\",\"prompt_cache_likely_expired\":true,\"estimated_cache_write_usd\":$bad}"
+    [ "$?" -eq 0 ]
+    run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+msg = d.get("systemMessage", "")
+assert "Prompt cache likely expired; the next turn rebuilds it." in msg, msg
+assert "$" not in msg, msg
+PY
+    [ "$status" -eq 0 ]
+  done
+}
+
 @test "resume: a Codex payload without the Claude fields stays silent" {
   export RIG_AGENT=codex
   run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-5"}'
