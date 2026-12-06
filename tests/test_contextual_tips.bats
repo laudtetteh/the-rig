@@ -135,52 +135,84 @@ EOF
 
 @test "new context: reviewable feature branch suggests code review" {
   git -C "$REPO" checkout -q -b feature/review-me
+  printf 'one\n' > "$REPO/one.txt"
+  git -C "$REPO" add one.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m one -q
+  printf 'two\n' > "$REPO/two.txt"
+  git -C "$REPO" add two.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m two -q
+
+  run_start
+
+  context | grep -Fq 'committed changes and no edited tracked files'
+  context | grep -Fq 'Run /rig-review'
+}
+
+@test "#722: empty commits alone are not a reviewable branch" {
+  git -C "$REPO" checkout -q -b feature/empty
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m one -q
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m two -q
 
   run_start
 
-  context | grep -Fq 'at least two commits ahead'
-  context | grep -Fq 'Run /rig-review'
+  if context | grep -Fq 'Run /rig-review'; then return 1; fi
+  [ ! -e "$RIG_DIR/memory/tips/.tip-code-review-shown" ]
+}
+
+@test "#722: a dirty working tree is not yet a reviewable branch" {
+  git -C "$REPO" checkout -q -b feature/dirty
+  printf 'one\n' > "$REPO/one.txt"
+  git -C "$REPO" add one.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m one -q
+  printf 'uncommitted\n' > "$REPO/one.txt"
+
+  run_start
+
+  if context | grep -Fq 'Run /rig-review'; then return 1; fi
+  [ ! -e "$RIG_DIR/memory/tips/.tip-code-review-shown" ]
 }
 
 @test "new context: reviewable-branch tip measures against the configured base branch" {
   printf 'base-branch: develop\n' > "$REPO/CLAUDE.md"
   git -C "$REPO" checkout -q -b develop
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m d1 -q
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m d2 -q
+  printf 'develop\n' > "$REPO/develop.txt"
+  git -C "$REPO" add develop.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m d1 -q
 
-  # On the configured base itself: no code-review tip, even though it is two
-  # commits ahead of main.
+  # On the configured base itself: no code-review tip.
   run_start
   run context
   [[ "$output" != *'Run /rig-review'* ]] || return 1
 
-  # One commit ahead of develop (three ahead of main): still not reviewable.
+  # Branched from develop with no commit of its own: zero files differ from
+  # develop even though the branch is one file away from main.
   git -C "$REPO" checkout -q -b feature/on-develop
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m f1 -q
   run_start
   run context
   [[ "$output" != *'Run /rig-review'* ]] || return 1
 
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m f2 -q
+  printf 'feature\n' > "$REPO/feature.txt"
+  git -C "$REPO" add feature.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m f1 -q
   run_start
   context | grep -Fq 'Run /rig-review'
 }
 
 @test "new context: reviewable-branch tip falls back to origin/<base> and accepts a quoted base" {
   printf 'base-branch: "develop"\n' > "$REPO/CLAUDE.md"
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m d1 -q
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m d2 -q
+  printf 'develop\n' > "$REPO/develop.txt"
+  git -C "$REPO" add develop.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m d1 -q
   # Fresh-clone shape: the configured base exists only as origin/develop.
   git -C "$REPO" update-ref refs/remotes/origin/develop HEAD
   git -C "$REPO" checkout -q -b feature/from-clone
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m f1 -q
   run_start
   run context
   [[ "$output" != *'Run /rig-review'* ]] || return 1
 
-  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m f2 -q
+  printf 'feature\n' > "$REPO/feature.txt"
+  git -C "$REPO" add feature.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m f1 -q
   run_start
   context | grep -Fq 'Run /rig-review'
 }
@@ -511,4 +543,559 @@ EOF
     "$BATS_TEST_DIRNAME/../README.md"
   grep -Fq 'OpenCode sessions do not receive tips yet' \
     "$BATS_TEST_DIRNAME/../README.md"
+}
+
+# ── #722: expanded catalog, entry points, and false-positive guards ──────────
+
+# Prints every catalog id, so a test can spend all but one sentinel and prove
+# that a specific tip is the one doing the emitting.
+catalog_ids() {
+  bash -c 'source "$1"; tip_catalog' _ "$RIG_DIR/contextual-tips.sh" | cut -d'|' -f2
+}
+
+# Spends every sentinel except $1 and installs every catalogued command, so only
+# the named tip's evidence decides whether it emits. Without the commands, every
+# suppression would fire first and no tip could be tested in isolation.
+only_tip() {
+  local keep="$1" id name
+  mkdir -p "$RIG_DIR/memory/tips" "$REPO/.claude/commands"
+  bash -c 'source "$1"; tip_catalog' _ "$RIG_DIR/contextual-tips.sh" |
+    grep -oE '\{[a-z][a-z0-9-]*\}' | tr -d '{}' | sort -u |
+    while IFS= read -r name; do
+      [[ -n "$name" ]] && : > "$REPO/.claude/commands/$name.md"
+    done
+  for id in $(catalog_ids); do
+    [[ "$id" == "$keep" ]] || : > "$RIG_DIR/memory/tips/.tip-${id}-shown"
+  done
+  rm -f "$RIG_DIR/memory/tips/.tip-${keep}-shown"
+}
+
+# Moves the test onto an external/stealth layout: .rigpath points outside the
+# repository and every Rig artifact lives under $RIG_DIR.
+use_external_rig() {
+  EXTERNAL_RIG="$TEST_ROOT/external-rig"
+  mkdir -p "$EXTERNAL_RIG/memory/sessions" "$EXTERNAL_RIG/tasks/active" "$EXTERNAL_RIG/rules"
+  cp "$RIG_DIR/contextual-tips.sh" "$EXTERNAL_RIG/"
+  cp "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md" "$EXTERNAL_RIG/memory/"
+  printf '%s\n' "$EXTERNAL_RIG" > "$REPO/.rigpath"
+  RIG_DIR="$EXTERNAL_RIG"
+}
+
+@test "#722: every shipped command has a tip or a documented no-tip reason" {
+  local catalog
+  catalog=$(bash -c 'source "$1"; tip_catalog' _ "$RIG_DIR/contextual-tips.sh")
+  CATALOG="$catalog" \
+    COMMANDS="$BATS_TEST_DIRNAME/../templates/project/.claude/commands" \
+    DOC="$BATS_TEST_DIRNAME/../docs/rig-tips.md" \
+    python3 - <<'PY'
+import os, pathlib, re
+
+commands = sorted(p.stem for p in pathlib.Path(os.environ["COMMANDS"]).glob("*.md"))
+doc = pathlib.Path(os.environ["DOC"]).read_text()
+rows = re.findall(r"(?m)^\| `/(rig-[a-z0-9-]+)` \| (.+) \|$", doc)
+seen = {}
+for name, disposition in rows:
+    if name in seen:
+        raise SystemExit(f"documented twice: {name}")
+    seen[name] = disposition
+
+missing = [c for c in commands if c not in seen]
+unknown = [n for n in seen if n not in commands]
+if missing:
+    raise SystemExit(f"commands missing from docs/rig-tips.md: {missing}")
+if unknown:
+    raise SystemExit(f"docs/rig-tips.md names non-commands: {unknown}")
+
+covered = {n for n, d in seen.items() if not d.startswith("No tip")}
+placeholders = set(re.findall(r"\{([a-z][a-z0-9-]*)\}", os.environ["CATALOG"]))
+if covered != placeholders:
+    raise SystemExit(
+        "catalog/docs coverage drift:"
+        + f" documented-only={sorted(covered - placeholders)}"
+        + f" catalog-only={sorted(placeholders - covered)}"
+    )
+
+no_tip_without_reason = [n for n, d in seen.items() if d.startswith("No tip") and len(d) < 12]
+if no_tip_without_reason:
+    raise SystemExit(f"'No tip' rows without a reason: {no_tip_without_reason}")
+PY
+}
+
+@test "#722: catalog ids are unique and the new workflows are present" {
+  local ids
+  ids=$(catalog_ids)
+  [ "$(printf '%s\n' "$ids" | sort | uniq -d)" = "" ]
+  for id in kickoff-pending task-run-ship post-merge-recent wrap-status \
+    doctor-settings feature-docs session-records skills-inventory \
+    sweep-done-task do-passthrough memory-markers version-unknown \
+    watch-obligation learn-repeated redteam-scale worktree-linked \
+    customized-rules upgrade-interrupted; do
+    printf '%s\n' "$ids" | grep -qx "$id" || {
+      echo "missing catalog id: $id"
+      return 1
+    }
+  done
+}
+
+@test "#722: new evidence functions exist and stay false on a bare project" {
+  local fn
+  for fn in evidence_kickoff_pending evidence_task_active evidence_post_merge_recent \
+    evidence_wrap_due evidence_settings_broken evidence_feature_docs \
+    evidence_session_records evidence_hand_maintained_skills \
+    evidence_sweep_done_task evidence_cli_used_directly evidence_worktree_linked \
+    evidence_customized_rules evidence_large_branch evidence_snapshot_marker_missing \
+    evidence_version_unknown evidence_watch_pending evidence_learn_due \
+    evidence_upgrade_interrupted; do
+    run bash -c 'source "$1"; declare -F "$2" >/dev/null' \
+      _ "$RIG_DIR/contextual-tips.sh" "$fn"
+    [ "$status" -eq 0 ] || {
+      echo "missing evidence function: $fn"
+      return 1
+    }
+    run bash -c 'REPO="$1" RIG_DIR="$2"; source "$3"; "$4"' \
+      _ "$REPO" "$RIG_DIR" "$RIG_DIR/contextual-tips.sh" "$fn"
+    [ "$status" -ne 0 ] || {
+      echo "false positive on a bare project: $fn"
+      return 1
+    }
+  done
+}
+
+@test "#722: kickoff tip fires on a brief with no recorded work only" {
+  only_tip kickoff-pending
+  : > "$REPO/PROJECT_BRIEF.md"
+
+  run_start
+  context | grep -Fq 'PROJECT_BRIEF.md is present and no work is recorded yet'
+  context | grep -Fq 'Run /rig-kickoff'
+
+  printf '## [2026-08-01] — first recorded work\n' > "$RIG_DIR/memory/PROGRESS.md"
+  rm -rf "$RIG_DIR/memory/tips"
+  only_tip kickoff-pending
+  run_start
+  if context | grep -Fq 'Run /rig-kickoff'; then return 1; fi
+}
+
+@test "#722: active task names the run and ship gate" {
+  only_tip task-run-ship
+  : > "$RIG_DIR/tasks/active/TASK_722.md"
+
+  run_start
+  context | grep -Fq 'a task file is active'
+  context | grep -Fq 'Run /rig-run'
+  context | grep -Fq '/rig-ship'
+}
+
+@test "#722: the example task file is not an active task" {
+  only_tip task-run-ship
+  : > "$RIG_DIR/tasks/active/TASK_example.md"
+
+  run_start
+  if context | grep -Fq 'a task file is active'; then return 1; fi
+}
+
+@test "#722: an unrecorded recent PR merge suggests post-merge housekeeping" {
+  printf 'log\n' > "$RIG_DIR/memory/PROGRESS.md"
+  git -C "$REPO" checkout -q -b side
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m side -q
+  git -C "$REPO" checkout -q main
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com \
+    merge --no-ff -m 'Merge pull request #42 from example/side' side -q
+  only_tip post-merge-recent
+
+  run_start
+  context | grep -Fq 'newest pull-request merge is not recorded in PROGRESS.md'
+  context | grep -Fq 'Run /rig-post-merge'
+
+  printf 'Merged PR #42\n' >> "$RIG_DIR/memory/PROGRESS.md"
+  rm -f "$RIG_DIR/memory/tips/.tip-post-merge-recent-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-post-merge'; then return 1; fi
+}
+
+@test "#722: a non-PR merge is not post-merge evidence" {
+  printf 'log\n' > "$RIG_DIR/memory/PROGRESS.md"
+  git -C "$REPO" checkout -q -b side
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit --allow-empty -m side -q
+  git -C "$REPO" checkout -q main
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com \
+    merge --no-ff -m "Merge branch 'side'" side -q
+  only_tip post-merge-recent
+
+  run_start
+  if context | grep -Fq 'Run /rig-post-merge'; then return 1; fi
+}
+
+@test "#722: PROGRESS newer than the snapshot suggests status then wrap" {
+  printf '## [2026-08-01] — work after the snapshot\n' > "$RIG_DIR/memory/PROGRESS.md"
+  only_tip wrap-status
+
+  run_start
+  context | grep -Fq 'PROGRESS.md has entries newer than your context snapshot'
+  context | grep -Fq 'Run /rig-status'
+  context | grep -Fq '/rig-wrap'
+
+  printf '## [2026-07-30] — older than the snapshot\n' > "$RIG_DIR/memory/PROGRESS.md"
+  rm -f "$RIG_DIR/memory/tips/.tip-wrap-status-shown"
+  run_start
+  if context | grep -Fq 'entries newer than your context snapshot'; then return 1; fi
+}
+
+@test "#722: invalid settings JSON suggests the doctor" {
+  printf '{not json\n' > "$REPO/.claude/settings.json"
+  only_tip doctor-settings
+
+  run_start
+  context | grep -Fq '.claude/settings.json is not valid JSON'
+  context | grep -Fq 'Run /rig-doctor'
+
+  printf '{"hooks": {}}\n' > "$REPO/.claude/settings.json"
+  rm -f "$RIG_DIR/memory/tips/.tip-doctor-settings-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-doctor'; then return 1; fi
+}
+
+@test "#722: indexed feature docs suggest the feature-doc workflow" {
+  mkdir -p "$REPO/docs/features"
+  printf '# Docs index\n' > "$REPO/docs/INDEX.md"
+  printf '# Auth\n' > "$REPO/docs/features/auth.md"
+  only_tip feature-docs
+
+  run_start
+  context | grep -Fq 'indexed feature docs exist'
+  context | grep -Fq 'Run /rig-feature-context'
+  context | grep -Fq '/rig-doc-list'
+
+  rm "$REPO/docs/INDEX.md"
+  rm -f "$RIG_DIR/memory/tips/.tip-feature-docs-shown"
+  run_start
+  if context | grep -Fq 'indexed feature docs exist'; then return 1; fi
+}
+
+@test "#722: multiple session records suggest the sessions inventory" {
+  touch "$RIG_DIR/memory/sessions/session-1.json" "$RIG_DIR/memory/sessions/session-2.json"
+  only_tip session-records
+
+  run_start
+  context | grep -Fq 'multiple Rig session records'
+  context | grep -Fq 'Run /rig-sessions'
+
+  rm -f "$RIG_DIR/memory/sessions/"*.json
+  : > "$RIG_DIR/memory/sessions/session-1.json"
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$3"; evidence_session_records' \
+    _ "$REPO" "$RIG_DIR" "$RIG_DIR/contextual-tips.sh"
+  [ "$status" -ne 0 ]
+}
+
+@test "#722: a hand-maintained Codex skill suggests the skills inventory" {
+  mkdir -p "$REPO/.codex/skills/rig-sprint"
+  : > "$REPO/.codex/skills/rig-sprint/SKILL.md"
+  only_tip skills-inventory
+
+  run_start
+  context | grep -Fq 'hand-maintained Codex skill is installed'
+  context | grep -Fq 'Run /rig-skills'
+
+  rm -rf "$REPO/.codex/skills"
+  rm -f "$RIG_DIR/memory/tips/.tip-skills-inventory-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-skills'; then return 1; fi
+}
+
+@test "#722: a task closed after the last PROGRESS write suggests sweep" {
+  mkdir -p "$RIG_DIR/tasks/done"
+  printf 'log\n' > "$RIG_DIR/memory/PROGRESS.md"
+  touch -t 202001010000 "$RIG_DIR/memory/PROGRESS.md"
+  : > "$RIG_DIR/tasks/done/TASK_1.md"
+  only_tip sweep-done-task
+
+  run_start
+  context | grep -Fq 'moved to tasks/done after the last PROGRESS.md write'
+  context | grep -Fq 'Run /rig-sweep'
+
+  touch -t 202001010000 "$RIG_DIR/tasks/done/TASK_1.md"
+  : > "$RIG_DIR/memory/PROGRESS.md"
+  rm -f "$RIG_DIR/memory/tips/.tip-sweep-done-task-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-sweep'; then return 1; fi
+}
+
+@test "#722: a direct bin/rig call suggests the provider passthrough" {
+  printf 'Ran bin/rig session list earlier.\n' > "$RIG_DIR/memory/PROGRESS.md"
+  only_tip do-passthrough
+
+  run_start
+  context | grep -Fq 'this project calls the Rig CLI directly'
+  context | grep -Fq 'Run /rig-do'
+
+  printf 'Ran python3 bin/rig-path.py earlier.\n' > "$RIG_DIR/memory/PROGRESS.md"
+  rm -f "$RIG_DIR/memory/tips/.tip-do-passthrough-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-do'; then return 1; fi
+}
+
+@test "#722: a linked worktree suggests the worktree restore" {
+  git -C "$REPO" worktree add -q -b wt-branch "$TEST_ROOT/wt"
+  # A new worktree has only the fixture's committed tree, so copy the Rig
+  # scaffolding and state the session-start hook needs.
+  cp -a "$REPO/.claude" "$TEST_ROOT/wt/"
+  mkdir -p "$TEST_ROOT/wt/bin" "$TEST_ROOT/wt/.rig/memory/sessions" "$TEST_ROOT/wt/.rig/tasks/active"
+  cp "$REPO/bin/rig-path.py" "$TEST_ROOT/wt/bin/"
+  cp "$RIG_DIR/contextual-tips.sh" "$TEST_ROOT/wt/.rig/"
+  cp "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md" "$TEST_ROOT/wt/.rig/memory/"
+  REPO="$TEST_ROOT/wt"
+  RIG_DIR="$REPO/.rig"
+  only_tip worktree-linked
+
+  run_start
+  context | grep -Fq 'this is a linked Git worktree'
+  context | grep -Fq 'Run /rig-worktree'
+}
+
+@test "#722: a rule file that differs from its manifest hash suggests customization" {
+  mkdir -p "$RIG_DIR/rules"
+  printf 'project conventions\n' > "$RIG_DIR/rules/security.md"
+  hash=$( { sha256sum "$RIG_DIR/rules/security.md" 2>/dev/null ||
+    shasum -a 256 "$RIG_DIR/rules/security.md"; } | awk '{print $1}')
+  {
+    printf '# The Rig manifest\n'
+    printf '%s  .rig/rules/security.md\n' "$hash"
+  } > "$RIG_DIR/memory/.rig-manifest"
+  only_tip customized-rules
+
+  run_start
+  if context | grep -Fq 'differs from its manifest hash'; then return 1; fi
+
+  printf 'local change\n' >> "$RIG_DIR/rules/security.md"
+  rm -rf "$RIG_DIR/memory/tips"
+  only_tip customized-rules
+  run_start
+  context | grep -Fq 'differs from its manifest hash'
+  context | grep -Fq '/rig-upgrade'
+  context | grep -Fq 'docs/customizing.md'
+}
+
+@test "#722: customization resolves rule files from an external RIG_DIR" {
+  use_external_rig
+  printf 'project conventions\n' > "$RIG_DIR/rules/git-conventions.md"
+  hash=$( { sha256sum "$RIG_DIR/rules/git-conventions.md" 2>/dev/null ||
+    shasum -a 256 "$RIG_DIR/rules/git-conventions.md"; } | awk '{print $1}')
+  {
+    printf '# The Rig manifest\n'
+    printf '%s  .rig/rules/git-conventions.md\n' "$hash"
+  } > "$RIG_DIR/memory/.rig-manifest"
+  only_tip customized-rules
+
+  run_start
+  if context | grep -Fq 'differs from its manifest hash'; then return 1; fi
+
+  printf 'local change\n' >> "$RIG_DIR/rules/git-conventions.md"
+  rm -rf "$RIG_DIR/memory/tips"
+  only_tip customized-rules
+  run_start
+  context | grep -Fq 'differs from its manifest hash'
+}
+
+@test "#722: a large branch suggests the adversarial audit" {
+  git -C "$REPO" checkout -q -b feature/large
+  seq 1 401 > "$REPO/big.txt"
+  git -C "$REPO" add big.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m large -q
+  only_tip redteam-scale
+
+  run_start
+  context | grep -Fq 'changes at least 400 lines against its base'
+  context | grep -Fq 'Run /rig-redteam'
+
+  git -C "$REPO" checkout -q main
+  git -C "$REPO" checkout -q -b feature/small
+  seq 1 10 > "$REPO/small.txt"
+  git -C "$REPO" add small.txt
+  git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m small -q
+  rm -f "$RIG_DIR/memory/tips/.tip-redteam-scale-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-redteam'; then return 1; fi
+}
+
+@test "#722: a snapshot that lost its marker suggests memory validation" {
+  printf '# Context snapshot\nno freshness marker here\n' > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  only_tip memory-markers
+
+  run_start
+  context | grep -Fq 'missing its Last updated marker'
+  context | grep -Fq 'Run /rig-memory'
+}
+
+@test "#722: a missing VERSION file suggests version then doctor" {
+  : > "$RIG_DIR/memory/.rig-manifest"
+  only_tip version-unknown
+
+  run_start
+  context | grep -Fq 'installed Rig VERSION file is missing'
+  context | grep -Fq 'Run /rig-version'
+
+  printf '1.2.3\n' > "$RIG_DIR/VERSION"
+  rm -f "$RIG_DIR/memory/tips/.tip-version-unknown-shown"
+  run_start
+  if context | grep -Fq 'installed Rig VERSION file is missing'; then return 1; fi
+}
+
+@test "#722: an open review obligation suggests watch" {
+  cat > "$RIG_DIR/tasks/active/TASK_722.md" <<'EOF'
+# Task: watch
+
+## Review obligation
+
+| PR | Reviewed commit | Independent reviews | Status | Updated |
+|---|---|---|---|---|
+| #12 | — | 0 | pending-checks | 2026-12-01T00:00:00Z |
+EOF
+  only_tip watch-obligation
+
+  run_start
+  context | grep -Fq 'open review obligation'
+  context | grep -Fq '/rig-watch'
+
+  python3 - "$RIG_DIR/tasks/active/TASK_722.md" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+path.write_text(path.read_text().replace('pending-checks', 'merged'))
+PY
+  rm -f "$RIG_DIR/memory/tips/.tip-watch-obligation-shown"
+  run_start
+  if context | grep -Fq '/rig-watch'; then return 1; fi
+}
+
+@test "#722: repeated dated failures suggest learn" {
+  printf '## [2026-08-01] — first failure\n## [2026-08-02] — second failure\n' \
+    > "$RIG_DIR/memory/ERRORS.md"
+  only_tip learn-repeated
+
+  run_start
+  context | grep -Fq 'two or more dated failures'
+  context | grep -Fq 'Run /rig-learn'
+
+  printf '## [2026-08-01] — only one failure\n' > "$RIG_DIR/memory/ERRORS.md"
+  rm -f "$RIG_DIR/memory/tips/.tip-learn-repeated-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-learn'; then return 1; fi
+}
+
+@test "#722: an interrupted upgrade left evidence and suggests upgrade" {
+  mkdir -p "$REPO/.rig-backup/.in-progress"
+  : > "$REPO/.rig-backup/.in-progress/.journal"
+  only_tip upgrade-interrupted
+
+  run_start
+  context | grep -Fq 'recovery journal or conflict report'
+  context | grep -Fq 'Run /rig-upgrade'
+
+  rm -rf "$REPO/.rig-backup"
+  rm -f "$RIG_DIR/memory/tips/.tip-upgrade-interrupted-shown"
+  run_start
+  if context | grep -Fq 'Run /rig-upgrade'; then return 1; fi
+}
+
+@test "#722: an external RIG_DIR upgrade journal is upgrade evidence" {
+  use_external_rig
+  mkdir -p "$RIG_DIR/.rig-backup/.in-progress"
+  : > "$RIG_DIR/.rig-backup/.in-progress/.journal"
+  only_tip upgrade-interrupted
+
+  run_start
+  context | grep -Fq 'recovery journal or conflict report'
+  context | grep -Fq 'Run /rig-upgrade'
+}
+
+@test "#722: many simultaneous signals still emit at most one tip" {
+  : > "$REPO/PROJECT_BRIEF.md"
+  : > "$RIG_DIR/tasks/active/TASK_722.md"
+  touch "$RIG_DIR/memory/sessions/session-1.json" "$RIG_DIR/memory/sessions/session-2.json"
+  mkdir -p "$REPO/.codex/skills/rig-sprint"
+  : > "$REPO/.codex/skills/rig-sprint/SKILL.md"
+  printf '## [2026-08-01] — one\n## [2026-08-02] — two\n' > "$RIG_DIR/memory/ERRORS.md"
+
+  run_start
+  [ "$(tip_count)" -eq 1 ]
+}
+
+# ── #722: person-facing entry points ─────────────────────────────────────────
+
+@test "#722: --list prints every tip and spends no sentinel" {
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --list
+  [ "$status" -eq 0 ]
+  local id
+  for id in $(catalog_ids); do
+    printf '%s\n' "$output" | grep -Eq "^${id}[[:space:]]" || {
+      echo "not listed: $id"
+      return 1
+    }
+  done
+  printf '%s\n' "$output" | grep -Fq 'Rig tip (workflow)'
+  [ ! -d "$RIG_DIR/memory/tips" ]
+}
+
+@test "#722: --show prints one tip on request without spending a sentinel" {
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --show debug-errors
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fq 'ERRORS.md contains a recorded failure'
+  printf '%s\n' "$output" | grep -Fq 'Run /rig-debug'
+  [ ! -d "$RIG_DIR/memory/tips" ]
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --show no-such-tip
+  [ "$status" -eq 4 ]
+}
+
+@test "#722: --reset clears one sentinel or all sentinels" {
+  mkdir -p "$RIG_DIR/memory/tips"
+  : > "$RIG_DIR/memory/tips/.tip-debug-errors-shown"
+  : > "$RIG_DIR/memory/tips/.tip-sprint-shown"
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors
+  [ "$status" -eq 0 ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+  [ -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+
+  # A known id with no sentinel is a no-op success; an unknown id is an error.
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors
+  [ "$status" -eq 0 ]
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset no-such-tip
+  [ "$status" -eq 4 ]
+  [ -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset
+  [ "$status" -eq 0 ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+}
+
+@test "#722: --list rejects catalog rows with a malformed identifier" {
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$3"
+    tip_catalog() { printf "%s\n" "10|BAD ID|evidence|suppression|first" "20|ok-id|evidence|suppression|second"; }
+    contextual_tips_list' _ "$REPO" "$RIG_DIR" "$RIG_DIR/contextual-tips.sh"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -q 'ok-id'
+  if printf '%s\n' "$output" | grep -Fq 'BAD ID'; then return 1; fi
+}
+
+@test "#722: --list renders the active provider's invocation" {
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" RIG_AGENT=codex \
+    bash "$RIG_DIR/contextual-tips.sh" --list
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fq '$rig-debug'
+  if printf '%s\n' "$output" | grep -Fq 'Run /rig-debug'; then return 1; fi
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" RIG_AGENT=opencode \
+    bash "$RIG_DIR/contextual-tips.sh" --list
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fq 'Run /rig-debug'
+}
+
+@test "#722: rig-help and README document the tips entry point" {
+  grep -Fq 'bash "$RIG_DIR/contextual-tips.sh" --list' \
+    "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-help.md"
+  grep -Fq 'docs/rig-tips.md' \
+    "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-help.md"
+  grep -Fq 'contextual-tips.sh" --list' "$BATS_TEST_DIRNAME/../README.md"
+  grep -Fq 'docs/rig-tips.md' "$BATS_TEST_DIRNAME/../README.md"
 }
