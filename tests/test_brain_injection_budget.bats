@@ -34,14 +34,15 @@ GLOBAL_BYTE_CEILING=14000
 PROJECT_BYTE_CEILING=13900
 
 # #966: command and process bodies are agent instructions read in full, and the
-# largest keep growing. Splitting /rig-wrap and /rig-upgrade is deferred (#963),
-# so these ceilings are a regrowth guard, not a target budget. Measured on main
-# a410ddf when this guard landed: the tallest command is rig-wrap.md at
-# 123,331 B and the tallest process is UPGRADE_WORKFLOW.md at 66,608 B. Each
-# ceiling adds ~5% headroom (about one ordinary edit) because the measured
-# growth is real: the 2026-12-03 audit recorded rig-wrap.md at 51,190 B and
-# rig-upgrade.md at 94,016 B. A body that crosses its ceiling must be split —
-# or the ceiling raised deliberately in review — never grown past by appending.
+# largest keep growing. Splitting /rig-wrap and /rig-upgrade is deferred
+# (#807 item 8), so these ceilings are a regrowth guard, not a target budget.
+# Measured on main a410ddf when this guard landed: the tallest command is
+# rig-wrap.md at 123,331 B and the tallest process is UPGRADE_WORKFLOW.md at
+# 66,608 B. Each ceiling adds ~5% headroom (about one ordinary edit) because
+# the measured growth is real: the 2026-12-03 audit recorded rig-wrap.md at
+# 51,190 B and rig-upgrade.md at 94,016 B. A body that crosses its ceiling must
+# be split — or the ceiling raised deliberately in review — never grown past by
+# appending.
 COMMAND_BYTE_CEILING=130000
 PROCESS_BYTE_CEILING=70000
 
