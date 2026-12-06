@@ -639,3 +639,66 @@ shipped launcher is a separate change that must include the installer
 classification, pre-flight snapshot, upgrade provenance, and worktree-bootstrap
 entries together. `/rig-watch` reports that it cannot poll non-GitHub trackers
 rather than pretending the loop ran.
+
+---
+
+## 28. Codex global brain is a Rig-owned file behind one managed pointer block
+
+**Decided (2026-12-05, #828 slice 2):** The Codex global instruction layer is a
+Rig-owned brain at `$CODEX_GLOBAL_ROOT/rig/global.md` (`$CODEX_HOME/rig/global.md`
+when `CODEX_HOME` is set, else `~/.agents/rig/global.md`) plus one managed block
+in the user-owned `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). The
+block carries the resolved absolute brain path, the resolved `rig-rules/`
+directory, a must-read-first line, and a stable brain marker. The four global
+on-demand rule files are mirrored under the Codex root as `rig-rules/` and
+manifest-tracked, so a machine without the Claude config root is not pointed at
+a directory that does not exist.
+
+**Merge contract.** Absent markers append the block with one blank line and
+preserve the file's existing final-newline state and line endings. Exactly one
+balanced pair is replaced inclusively. Duplicate, unbalanced, or out-of-order
+markers refuse the write, leave the bytes untouched, and fail the run. Every
+byte outside the block is preserved; the file is never manifest-tracked as a
+whole. `--global-agent none` leaves the block and brain in place (no-delete
+rule) and doctor reports the stale layer as advisory. `AGENTS.override.md`,
+`config.toml`, `prompts/`, global hooks, and trust state are never written;
+`AGENTS.override.md` is reported as an advisory shadow because it wins.
+
+**Source of truth.** The brain is a provider-neutral copy of the 184-line Claude
+brain (`templates/global/CLAUDE.md`), not a single-sourced artifact yet.
+`tests/test_828_codex_global_brain.bats` requires every section to stay
+word-for-word after normalizing the Codex `$rig-` sigil to Claude's `/rig-`,
+with an explicit allowlist for `## Context profile` and `## On-demand rules` —
+the two sections that name provider-specific file layout. A new provider-specific
+section must be reviewed and added to that allowlist, not drift silently.
+Single-sourcing remains a later change because it would rewrite the file #835
+just migrated and widen this slice into the Claude layer.
+
+**Proof, not file existence.** The live, version-pinned test runs
+`codex debug prompt-input` and requires the pointer block's marker in the
+injected instructions; creating `AGENTS.override.md` with a different marker
+must remove it. This proves the managed block is injected from
+`$CODEX_HOME/AGENTS.md` and that the override shadows the block. The non-live
+install test separately asserts that the block's absolute brain path resolves to
+the installed brain. Neither test proves Codex loaded the brain body — Codex has
+no include directive, so the block instructs the agent to read the brain on
+demand. The live test pins `codex-cli 0.174.0` (the observed release) and skips
+on any other version, including a CI image with a different one; it never
+asserts a newer release's behaviour. Doctor proves file existence, block
+integrity, path resolution, and hash tracking only; it never claims the brain
+was loaded.
+
+**Rejected — an inline brain inside `AGENTS.md`.** It would put 13 KB of
+placeholder text in a file the user personalizes and produce a large diff on
+every brain edit. **Rejected — a second manifest root at the instruction root.**
+It would duplicate orphan, upgrade, rollback, and doctor machinery for one file.
+**Rejected — docs-only.** It does not give a Claude-less Codex user the global
+identity, hard rules, or memory discipline.
+
+**Consequences.** `installer/capabilities.v1.json` gains
+`global-codex-context` with a `contains` smoke on the pointer marker, so the
+postflight is no longer vacuous for a Codex global install. The capability
+checker resolves the Codex manifest root and instruction root separately, and
+install.sh smokes each selected provider against its own root. Doctor adds
+`codex_global_brain` (fail when selected and missing/broken; advisory when
+customized or preserved) and `codex_global_brain_shadowed` (advisory).

@@ -13,7 +13,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 
 | Flag | Values | What it does |
 |---|---|---|
-| `--global-only` | — | Install only the global layer. Without `--global-agent`, selects the recorded layer, then Claude if `claude` is on `PATH`, then Codex if `codex` is; installs the Claude instruction layer when Claude is selected (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) and Codex personal skills only for `codex` or `both` |
+| `--global-only` | — | Install only the global layer. Without `--global-agent`, selects the recorded layer, then Claude if `claude` is on `PATH`, then Codex if `codex` is; installs the Claude instruction layer when Claude is selected (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) and the full Codex global layer (skills, brain, mirrored rules, pointer block) for `codex` or `both` |
 | `--project-only` | — | Install only the project layer (target repo) |
 | `--global-agent` | `claude` \| `codex` \| `both` \| `none` | Select global integrations independently; this explicit choice wins over detection. `opencode` is rejected because OpenCode has no Rig global layer |
 | `--project-agent` | `claude` \| `codex` \| `opencode` \| `both` \| `all` \| comma-separated providers \| `none` | Select project integrations independently; `both` stays Claude+Codex, `all` selects all three |
@@ -185,11 +185,15 @@ The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
 `CLAUDE_CONFIG_DIR/skills/`, and the global bootstrap command at
 `CLAUDE_CONFIG_DIR/commands/rig-upgrade.md` when the selection includes Claude
 (the default when `claude` is on `PATH`). That instruction file and its
-`rig-rules/` are Claude Code only. When the selection includes Codex (`--global-agent
+`rig-rules/` remain Claude Code's own. When the selection includes Codex (`--global-agent
 codex` or `both`), 6 personal skills are generated under `$CODEX_HOME/skills/` when
 `CODEX_HOME` is set, and under `~/.agents/skills/` otherwise, including the matching
-`$rig-upgrade` bootstrap skill. Codex's global tier is personal skills only and gets
-no instruction file or `rig-rules/`. OpenCode has no Rig global layer (its runtime
+`$rig-upgrade` bootstrap skill. The same selection installs a Rig-owned brain at
+`$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), mirrors the four
+on-demand rules beside it, and merges one managed pointer block into
+`$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). The block names the brain
+path; Codex does not inline the brain, and `AGENTS.override.md` takes precedence.
+OpenCode has no Rig global layer (its runtime
 still loads its own global config root), and `--global-agent opencode` is rejected.
 Selecting both agents installs both delivery surfaces while project workflows remain
 shared across all projects on the machine. Run this once per machine, not per project.
