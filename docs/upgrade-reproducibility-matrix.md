@@ -188,11 +188,13 @@ excluded wholesale via `info/exclude`, so `.rig/.rig-backup` cannot be staged
 there, while the project-root `.rig-backup/` still can. `repo` proves nothing
 about it.
 
-The `L` cases are **not** uniformly green. `L` `none` and `L` `overlapping` are
-verified green: a real `v1.27.1` tree converges (one `converged-partial` on the
-first apply, clean second apply, §6.3). `L` `renamed` is red: `#984` reproduces
-on a real `v1.27.1` tree and is a release blocker, so it sits in the
-expected-red job with no promotion path.
+The `L` cases are **not** uniformly green, and they do not share one expected
+outcome. `L` `none` is green with **zero** `converged-partial` (68 updates on the
+first apply, clean second apply). `L` `overlapping` is green with **exactly one**
+`converged-partial` and review required on the first apply, then a clean second
+apply. `L` `renamed` is red: `#984` reproduces on a real `v1.27.1` tree and is a
+release blocker, so it sits in the expected-red job with no promotion path.
+§6.3 has the measured rows.
 
 Total: **35 cases, 37 root-executions** (the two `paths` cases run at two
 roots). Adding a case requires the measured runtime of the job it joins and one
@@ -249,13 +251,15 @@ the apply side:
   `--strategy agent-plan`, and records which one it used in the case record. The
   matrix must not need a rewrite when `#924` merges; it must also not report a
   `#924` regression as "plan probe unavailable".
-- **Accepted `L` outcomes:** the **upgrade under test** of an `L` case
-  legitimately reports one `converged-partial` with review required; the second
-  apply and the classifier must not (§6.3). The first install also leaves
-  `user-owned-preserved`/`user-owned-untracked` rows.
-  Those are passes (§6.3). `no trusted historical base` is **not** an accepted
-  outcome for the fixtures this matrix uses; if it appears, the case fails and
-  names the path.
+- **Accepted `L` outcomes:** the accepted first-apply result depends on the
+  class. `L` `none` reports zero `converged-partial` and zero conflicts; `L`
+  `overlapping` legitimately reports exactly one `converged-partial` with review
+  required; `L` `renamed` is expected-red on `#984` and is not covered by this
+  bullet. In every green `L` case the second apply and the classifier must report
+  zero conflicts (§6.3). The first install also leaves
+  `user-owned-preserved`/`user-owned-untracked` rows; those are passes.
+  `no trusted historical base` is **not** an accepted outcome for the fixtures
+  this matrix uses; if it appears, the case fails and names the path.
 
 ### A2 — Apply is idempotent
 
@@ -464,9 +468,12 @@ tests nothing about drift.
 
 1. `cp install.sh VERSION`, `cp -R installer`, then the tier's template subset.
 2. Write the tag's **fixture shape**, then commit and tag `v<version>`. Every
-   class's fixture must declare a `trigger` in `cases.json`: the path and the
-   delta the class depends on. A class with no trigger fails the builder. The
-   required triggers:
+   **fixture/customization class** (`none`, `non-overlapping`, `overlapping`,
+   `structural`, `renamed`) must declare a `trigger` in `cases.json`: the path
+   and the delta the class depends on. A fixture class with no trigger fails the
+   builder. `paths` and `backup-ignore` have no fixture delta and are exempt;
+   their `trigger` is `null` by definition (they assert tree equality and ignore
+   behavior, not convergence). The required triggers:
    - `none`, `overlapping`, `non-overlapping`: one text artifact whose body
      changes between `A` and `N`, plus one whose body is unchanged.
    - `structural`: a real key change in `.codex/config.toml` (or a command
@@ -617,9 +624,11 @@ Fields that the inventory enforces:
   case, including `backup-ignore` (`backup-ignore/v1.34.1-HEAD/local/claude/a3b`).
   There is no special shape for the backup cases; they are ordinary axes with
   `class: "backup-ignore"`, `variant: "a3b"`, and assertions A3b + A5.
-- `trigger` names the fixture delta the class depends on (§4.2). Missing or
-  unknown trigger fails inventory, because a class with no trigger is the
-  defect the first review caught.
+- `trigger` names the fixture delta a **fixture class** depends on (§4.2).
+  Missing or unknown trigger fails inventory, because a fixture class with no
+  trigger is the defect the first review caught. `paths` and `backup-ignore`
+  cases set `"trigger": null`; inventory rejects a non-null trigger on them and
+  a null trigger on a fixture class.
 - `expect` is `"pass"` or `"red:<issue>"`; `issue` is required for `red`.
 - `expect_detail` is required for `red` and must state **why** it fails: the exit
   code, the classification (or reason string) and the path. The harness compares
@@ -628,9 +637,37 @@ Fields that the inventory enforces:
 - `tests/version-matrix/list-cases.py` prints the table for the job summary and
   fails on duplicate ids, an orphan id, a class with no case, a `red` case
   without an issue or `expect_detail`, a `red` case in a required job, or a
-  triggered class with no trigger. Extending the matrix is a data change plus a
+  fixture class with no trigger. Extending the matrix is a data change plus a
   bats test that consumes it, so the inventory and the executable cases cannot
   drift apart.
+
+`jobs.json` is the second contract file — the minimal shape and the
+expected-red mapping:
+
+```json
+{"schema_version":1,
+ "jobs":{
+  "class:none":            {"file":"class-none.bats","check":"version-matrix (class: none)","required":true},
+  "class:non-overlapping": {"file":"class-non-overlapping.bats","check":"version-matrix (class: non-overlapping)","required":true},
+  "class:overlapping":     {"file":"class-overlapping.bats","check":"version-matrix (class: overlapping)","required":true},
+  "paths":                 {"file":"paths.bats","check":"version-matrix (paths)","required":true},
+  "class:structural":      {"file":"class-structural.bats","check":"version-matrix (class: structural)","required":false},
+  "providers":             {"file":"providers.bats","check":"version-matrix (providers)","required":false},
+  "expected-red":          {"file":"expected-red.bats","check":"version-matrix (expected red)","required":false}
+ }}
+```
+
+- Every `job` in `cases.json` must be a key here, and every `file` must exist.
+  A case's `job` is independent of its `class`: `renamed` cases live in
+  `expected-red.bats` under job `expected-red` because they are expected-red,
+  which is why there is no `class:renamed` job until `#984` closes.
+- `check` is the workflow job's `name:` verbatim. `required` records intent; the
+  branch-protection list is still the authority, and promotion updates both.
+- `matrix-inventory` rejects `required: true` on a job that owns any `red` case,
+  and rejects a `red` case whose `job` is missing or `required`.
+- A workflow-parity test compares `jobs.json`'s `check` values against the
+  workflow's job `name:` lines in both directions. That is the one check that
+  reads the workflow; the cases inventory deliberately does not (N12).
 
 ### 5.3 Runtime and cost
 
@@ -758,19 +795,23 @@ $ git -C project add -A && git diff --cached --name-only | grep -c rig-backup
 
 `templates/project/.rig/.gitignore` ignores `/upgrade-reports/` and
 `/upgrade-conflicts/` (#903, #920) but nothing ignores `.rig-backup/`, and
-`git check-ignore .rig-backup/x` exits 1. The transaction base
-`.rig/.rig-backup` is likewise unignored in repo/local tracking.
+`git check-ignore .rig-backup/x` exits 1. In `repo` tracking the transaction
+base `<TARGET>/.rig/.rig-backup` is unignored too; in `local` tracking
+`.git/info/exclude` covers `.rig/` wholesale, so that base is ignored and the
+only leak is the project-root `<TARGET>/.rig-backup`.
 
-Consequences: one upgrade dirties the user's repo with 110 untracked evidence
-files, and `git add -A` stages them. That is exactly the failure #903 closed for
-reports, still open for backups.
+Consequences: one upgrade dirties the user's repo with untracked evidence files,
+and `git add -A` stages them. The staged count varies with how many files the
+upgrade touched — 110 in the `repo` measurement, 72 in the `local` re-run, 9–11
+in `external` — and every one of them is stageable. That is exactly the failure
+#903 closed for reports, still open for backups.
 
 **Scope correction (reproduced on `main` @ `a410ddf`):** the defect is not limited
 to `repo`. `--tracking external` also leaves `?? .rig-backup/`: all 11 backup
 files staged in the review, 9 in the author's re-run (the count varies with how
 many files the upgrade touched — every one of them is stageable), `git
 check-ignore` exits 1. `--tracking local` leaves `?? .rig-backup/` with 72
-staged paths, and its `.git/info/exclude` entry covers `.rig/` only, so
+staged paths, and its `.git/info/exclude` entry covers `.rig/` wholesale, so
 `git check-ignore .rig/.rig-backup/x` exits 0 while `.rig-backup/x` exits 1.
 Only `stealth` is clean today, because it excludes the project root as well. So
 A3b is red in **repo, local, and external**, and green in stealth; the fix must
