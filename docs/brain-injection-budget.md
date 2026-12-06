@@ -105,7 +105,7 @@ is a deliberate act: the fixture must be regenerated and reviewed.
 |---|---|
 | Global template, raw lines | ≤ 200 |
 | Project template, live lines | ≤ 255 |
-| Global template, live bytes | ≤ 14,000 |
+| Global template, live bytes | ≤ 14,300 |
 | Project template, live bytes | ≤ 13,900 |
 | On-demand rule files | every shipped file indexed; every indexed file shipped |
 | `@` imports of `rig-rules` | none |

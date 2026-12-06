@@ -29,8 +29,11 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # #701 added the task-intake policy and its command-routing deferral; both
 # ceilings were re-measured with that reviewed addition (254 live lines /
 # 13,893 B project; 13,993 B global) and stay a drift guard, not an open
-# budget.
-GLOBAL_BYTE_CEILING=14000
+# budget. #967 re-measured the global brain at 117 live lines / 14,144 B after
+# the compaction instruction was corrected to capture state instead of running
+# a full wrap mid-task; the global ceiling moves to 14,300 B for that reviewed
+# wording and stays a drift guard.
+GLOBAL_BYTE_CEILING=14300
 PROJECT_BYTE_CEILING=13900
 
 @test "always-on brain templates stay inside the injection budget (#798/#799)" {
@@ -335,6 +338,20 @@ REWORDED_GLOBAL = {
     "If no task file exists, ask the user to create one before proceeding.":
         "If no task file exists, follow the project's `task-intake:` policy: `required` asks the user "
         "to create one before proceeding; `suggest` and `off` continue without one.",
+    # #967: a compaction warning mid-task now captures state instead of running a
+    # full wrap, which closes out a live session. Each old sentence maps to its
+    # replacement so the directive cannot disappear silently.
+    '"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.':
+        '"8% until auto-compact"), capture state before the next tool call: update '
+        '`$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` '
+        'entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy.',
+    "Compaction destroys in-flight context.":
+        "Do not run a full `/rig-wrap` mid-task — it closes out a live session.",
+    "A timely `/rig-wrap` means the next session can resume cleanly.":
+        "Run it only when the session is actually ending.",
+    # #967: the same close-out-at-the-limit instruction in memory discipline.
+    "Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.":
+        "Before ending a session, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.",
 }
 
 problems = []
