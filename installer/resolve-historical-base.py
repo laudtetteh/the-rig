@@ -233,7 +233,7 @@ def tree_id(source_repo, tag, path):
 
 # ── rendering ─────────────────────────────────────────────────────────────────
 
-def renderings(raw, values):
+def renderings(raw, values, modes=None):
     """Every rendering of `raw` that could legitimately have landed on disk.
 
     The installer does not substitute uniformly. Which placeholders apply
@@ -244,12 +244,14 @@ def renderings(raw, values):
     merely document a placeholder are copied verbatim. Which set applied also
     varied across the releases this resolver scans.
 
-    Rather than hard-coding one release's policy and silently failing on
-    the others, produce both the raw and the fully-substituted candidate and
-    let hash equality decide. Trying more candidates cannot produce a wrong
-    base: every one of them still has to hash to the manifest's recorded
-    baseline to be accepted. It only widens the set of installs whose base can
-    be *proven* rather than guessed.
+    `modes` is the path's substitution set, passed by install.sh as
+    `--render-modes` (space-separated: repo_root, base, name, upstream). A
+    file can contain a placeholder as documentation while the installer only
+    substitutes another one — `rig-upgrade.md` is upstream-only but documents
+    base and repo root. Substituting the documented ones produces a rendering
+    that never landed on disk and hides the real baseline (#963). When the
+    caller omits `modes`, the historical all-placeholders behaviour is kept
+    for direct resolver invocations.
 
     `values` is (repo_root, base_branch, project_name, upstream). Issue #963:
     callers pass more than one set — today's project values and the values the
@@ -260,6 +262,10 @@ def renderings(raw, values):
     Returned newest-intent-first with duplicates removed.
     """
     repo_root, base_branch, project_name, upstream = values
+    if modes is None:
+        active = {"repo_root", "base", "name", "upstream"}
+    else:
+        active = {mode for mode in modes.split() if mode}
     candidates = [raw]
     try:
         text = raw.decode("utf-8")
@@ -269,13 +275,13 @@ def renderings(raw, values):
     # `is not None`, not truthiness: an explicitly empty value is still a
     # substitution the installer performed, and treating it as "not supplied"
     # would leave the placeholder in place and fail to match the baseline.
-    if repo_root is not None:
+    if "repo_root" in active and repo_root is not None:
         substituted = substituted.replace("[REPO_ROOT]", repo_root)
-    if base_branch is not None:
+    if "base" in active and base_branch is not None:
         substituted = substituted.replace("[BASE_BRANCH]", base_branch)
-    if project_name is not None:
+    if "name" in active and project_name is not None:
         substituted = substituted.replace("[Project Name]", project_name)
-    if upstream is not None:
+    if "upstream" in active and upstream is not None:
         substituted = substituted.replace("[UPSTREAM_REPO]", upstream)
     encoded = substituted.encode("utf-8")
     if encoded != raw:
@@ -393,7 +399,8 @@ def generated_candidate(source_repo, tag, rel, base_branch, seen_commands,
         with open(generator_file, "wb") as handle:
             handle.write(generator)
 
-        return replay_generator(generator_file, commands_dir, name, inner, base_branch)
+        return replay_generator(generator_file, commands_dir, name, inner,
+                                base_branch, upstream)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -503,13 +510,15 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch,
         shutil.rmtree(output_dir, ignore_errors=True)
 
 
-def generated_from_tree(args, generator_file, commands_dir, upstream=None):
+def generated_from_tree(args, generator_file, commands_dir, upstream=None,
+                        base_branch=None):
     """Reproduce a generated skill artifact from on-disk generator + commands."""
     name, inner = skill_command_name(args.rel)
     if not os.path.isfile(os.path.join(commands_dir, "%s.md" % name)):
         return None
     return replay_generator(
-        generator_file, commands_dir, name, inner, args.base_branch, upstream
+        generator_file, commands_dir, name, inner,
+        base_branch or args.base_branch, upstream
     )
 
 
@@ -529,7 +538,11 @@ def worktree_candidate(args, generated):
         commands = os.path.join(args.source_repo, COMMANDS_DIR)
         if not os.path.isfile(generator) or not os.path.isdir(commands):
             return None
-        return generated_from_tree(args, generator, commands)
+        recorded = recorded_render_values(args)
+        return generated_from_tree(
+            args, generator, commands,
+            recorded.get("upstream_repo"), recorded.get("base_branch")
+        )
 
     path = os.path.join(args.source_repo, template_path_for(args.rel))
     if not os.path.isfile(path) or os.path.islink(path):
@@ -558,6 +571,8 @@ def candidate_contents(args, candidates, generated, seen_commands,
     """
     tag_upstreams = tag_upstreams or {}
     if generated:
+        recorded = recorded_render_values(args)
+        generated_base = recorded.get("base_branch", args.base_branch)
         seen = set()
         for tag in candidates:
             generator = tree_id(args.source_repo, tag, GENERATOR_PATH)
@@ -569,7 +584,7 @@ def candidate_contents(args, candidates, generated, seen_commands,
                 continue
             seen.add(key)
             yield tag, generated_candidate(
-                args.source_repo, tag, args.rel, args.base_branch,
+                args.source_repo, tag, args.rel, generated_base,
                 seen_commands, tag_upstreams.get(tag)
             )
         return
@@ -648,8 +663,9 @@ def matches(args, raw, alternate_upstream=None):
     """The rendering of `raw` that equals the recorded baseline, or None."""
     if raw is None:
         return None
+    modes = getattr(args, "render_modes", None)
     for values in render_value_sets(args, alternate_upstream):
-        for rendered in renderings(raw, values):
+        for rendered in renderings(raw, values, modes):
             if sha256(rendered) == args.recorded_hash:
                 return rendered
     return None
@@ -699,8 +715,9 @@ def select_rendering(args, raw):
     """
     candidates = []
     seen = set()
+    modes = getattr(args, "render_modes", None)
     for values in render_value_sets(args):
-        for rendered in renderings(raw, values):
+        for rendered in renderings(raw, values, modes):
             if rendered not in seen:
                 seen.add(rendered)
                 candidates.append(rendered)
@@ -810,6 +827,24 @@ def content_addressed_base(args, generated):
     tag_upstreams = tag_upstream_values(args.source_repo, candidates)
     # #963: which placeholders could explain a baseline that no candidate
     # reproduces. Only meaningful when the manifest predates render recording.
+    # A file that documents a placeholder but never substitutes it must not
+    # claim that placeholder as the cause (rig-upgrade.md documents [BASE_BRANCH]
+    # and [REPO_ROOT] but only receives [UPSTREAM_REPO]).
+    modes = getattr(args, "render_modes", None)
+    if modes is None:
+        wanted = {"[BASE_BRANCH]", "[UPSTREAM_REPO]"}
+    else:
+        active = set(modes.split())
+        wanted = set()
+        if "base" in active:
+            wanted.add("[BASE_BRANCH]")
+        if "upstream" in active:
+            wanted.add("[UPSTREAM_REPO]")
+    generated_command = None
+    if generated:
+        generated_command = "%s/%s.md" % (
+            COMMANDS_DIR, skill_command_name(args.rel)[0]
+        )
     saw_placeholders = set()
     for tag, raw in candidate_contents(
         args, candidates, generated, seen_commands, tag_upstreams
@@ -819,9 +854,15 @@ def content_addressed_base(args, generated):
             continue
         seen_template = True
         if not generated:
-            for placeholder in (b"[BASE_BRANCH]", b"[UPSTREAM_REPO]"):
-                if placeholder in raw:
-                    saw_placeholders.add(placeholder.decode("ascii"))
+            for placeholder in wanted:
+                if placeholder.encode("utf-8") in raw:
+                    saw_placeholders.add(placeholder)
+        elif not recorded_render_values(args) and generated_command:
+            source_command = show(args.source_repo, tag, generated_command)
+            if source_command is not None:
+                for placeholder in wanted:
+                    if placeholder.encode("utf-8") in source_command:
+                        saw_placeholders.add(placeholder)
         rendered = matches(args, raw, tag_upstreams.get(tag))
         if rendered is not None:
             return tag, rendered, scanned, "recorded-baseline"
@@ -985,6 +1026,17 @@ def main():
             "manifest baseline (base_branch/project_name/upstream_repo). "
             "Issue #963: lets a baseline recorded before a base-branch or "
             "upstream-slug change still be reproduced."
+        ),
+    )
+    parser.add_argument(
+        "--render-modes",
+        default=None,
+        help=(
+            "Space-separated placeholder modes this path actually substitutes "
+            "(repo_root, base, name, upstream), from "
+            "project_template_placeholders() in install.sh. Omitted preserves "
+            "the historical all-placeholders behaviour; empty means the file "
+            "is copied verbatim."
         ),
     )
     parser.add_argument("--output")

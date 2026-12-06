@@ -1101,6 +1101,13 @@ PYEOF
 manifest_render_values() {
   local rel="$1" manifest_file="${2:-}" modes
   modes="$(project_template_placeholders "$rel")"
+  # Generated Codex mirrors are rendered by the generator with the base branch
+  # and upstream slug, even though their installed path is not in the copied
+  # template allowlist. Record those values so a later base/slug change can
+  # replay the baseline (#963).
+  case "$rel" in
+    .agents/skills/*|.codex/skills/*) modes="base upstream" ;;
+  esac
   [[ -n "$modes" ]] || return 0
   # The global layer's CLAUDE.md shares the rel name but is installed verbatim.
   [[ "$manifest_file" == "${MANIFEST_FILE:-}" ]] || return 0
@@ -4416,7 +4423,7 @@ PYEOF
 # everything via stdout.
 resolve_historical_base() {
   local rel="$1" manifest_hash="$2" installed_version="${3:-}"
-  local out hint status reason recorded_render
+  local out hint status reason recorded_render render_modes
   local -a version_arg=() render_arg=()
   [[ -n "$manifest_hash" ]] || { echo "no recorded manifest baseline"; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "python3 unavailable"; return 1; }
@@ -4424,6 +4431,15 @@ resolve_historical_base() {
     echo "historical-base resolver not installed"; return 1
   }
   hint="$(read_manifest_base_revision "$rel")"
+  # The placeholders this path actually receives. A file can document a
+  # placeholder without substituting it (rig-upgrade.md documents base/root but
+  # is upstream-only), so the resolver must not render the documented ones
+  # (#963). Generated Codex mirrors are rendered by the generator with base and
+  # upstream even though their path is not in the copied-template allowlist.
+  render_modes="$(project_template_placeholders "$rel")"
+  case "$rel" in
+    .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
+  esac
   # The manifest hash was recorded against the *absolute* target path (see
   # rendered_project_template_hash(), which uses `cd "$TARGET" && pwd`), but
   # $TARGET is stored raw from --target and may be relative. Passing the raw
@@ -4465,6 +4481,7 @@ resolve_historical_base() {
     --repo-root "$repo_root_abs" \
     --base-branch "${BASE_BRANCH:-}" \
     --project-name "${PROJECT_NAME:-}" \
+    --render-modes "$render_modes" \
     --output "$out" 2>/dev/null)"
   status=$?
   set -e
