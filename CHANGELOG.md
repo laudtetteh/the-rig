@@ -7,17 +7,38 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [1.35.0] — 2026-12-06
 
 ### Added
 
-- Added `git-remote: origin` for forks that integrate from `upstream`. Base fetches, base-branch detection, and every workflow/doctor read resolve one `bin/rig base-remote` value instead of assuming `origin`; branch pushes keep the branch's own upstream. `bin/rig doctor` now resolves the configured remote and reports a finding with a fix hint when that remote exists but is not GitHub, instead of silently skipping its PR-reference check (#703).
-- Added `pr-host: github | none`. Under `none`, `/rig-ship` and `SHIP_WORKFLOW.md` make no `gh pr` call — including the PR-existence lookup — skip every PR metadata, label, edit, and creation step, stop after push, and print the branch, pushed range, base branch, and a manual PR checklist. `install.sh --no-github-templates` omits `.github/`, and a target that already declares a non-GitHub `issue-tracking:` value omits it by default (#704).
+- A Codex global instruction layer: a Rig-owned brain at `$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), the four on-demand `rig-rules/` mirrored beside it, and one managed pointer block in `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). Codex points at the brain and opens it on demand; it does not inline it, and `AGENTS.override.md` wins. Doctor gains `codex_global_brain` and `codex_global_brain_shadowed` (#828).
+- A project-settings registry: `installer/settings-registry.tsv` records every key's layer, documented default, consumer kind, consumers, and probe. Eight settings gained behavioural probes (#823).
+- `git-remote:` with one resolver, `bin/rig base-remote`, for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons. Doctor reports a configured-but-non-GitHub remote instead of silently skipping its PR-reference check (#703).
+- `pr-host: github | none`. Under `none`, the ship flow makes no `gh pr` call, stops after push, and prints a manual PR checklist; `--no-github-templates` omits `.github/` and non-GitHub tracker installs omit it by default (#704).
+- `task-intake: required | suggest | off`, a project-level policy for freeform multi-file work. Protected-path and secret safeguards remain hook-enforced (#701).
+- Configurable memory retention: `progress-keep` (20) and `errors-keep` (30), with `off`, for the live PROGRESS and ERRORS files (#700).
+- Reviewed-helper retention: register, preview, and retain a session helper under `$RIG_DIR/docs/helpers/` only after the exact reviewed digest is confirmed, with refusals for unsafe content (#611).
+- Rig Tips grew from 7 to 25 entries and gained `--list`, `--show`, and `--reset`. Listing and requesting never spend a sentinel; the full 38-command coverage matrix is documented (#722).
+- OpenCode tip delivery through the verified `context` hook on V2 2.4.2: at most one tip per native session per process, child/fork sessions skipped, local and bounded, failing closed on an unproven payload (#897).
+- Fork retargeting through `[UPSTREAM_REPO]`: one slug file drives the installer and both generators, including `rig-review`'s glossary link (#887, #948).
+
+### Changed
+
+- Global provider detection: explicit selector, then recorded selection, then Claude if on PATH, then Codex, then a Claude fallback whose error names the working flags. A plain `--global-only` is no longer provider-neutral, and the docs say so (#828).
+- Preserved customizations upgrade against the nearer of the installed-version shape and the recorded baseline, recording `base_source`; upstream text added between releases is no longer dropped (#942).
+- Installer preflight, the commit hook, and the dependency summary share one gitleaks resolver, honouring `RIG_GITLEAKS_PATH_ONLY` and `RIG_GITLEAKS_FALLBACK_DIRS` (#915).
+- `/rig-ship`, `/rig-review`, SHIP_WORKFLOW, and the PR template require one repository-docs classification per change (#898).
+- `transcript-retention-days:` is retired: no provider exposes provably project-owned transcripts, so wrap always skips pruning safely (#823).
+- `CODEX_HOME` relocates the whole Codex global layer; unset, the pointer lives at `~/.codex/AGENTS.md` and the brain/rules under `~/.agents`.
+- The project brain's injected budget moves to 13,900 B / 255 lines (measured 13,859 B / 254) to carry the intake policy, with the reason recorded in the test (#701).
 
 ### Fixed
 
-- Upstream references in shipped templates use one `[UPSTREAM_REPO]` placeholder rendered from `installer/upstream-repo.txt`, so a fork retargets a single file and every converted command plus its generated Codex/OpenCode artifacts follow. Upgrades converge a customized converted file instead of reporting a false "user-modified" or a perpetual "Updated" (#887).
-- An OpenCode-only project install now prints an OpenCode next step naming its generated commands and skills and counts `.opencode` artifacts as installed for tips availability (#897). The global layer no longer assumes Claude: the provider is detected from the explicit selector, the recorded selection, then PATH, and the Codex global layer is reported as personal skills only (#828).
+- Converted files no longer report a false "user-modified" or a perpetual "Updated"; a fork's rendered templates converge against the file on disk (#887).
+- An OpenCode-only project install prints an OpenCode next step naming its generated commands and skills and counts `.opencode` artifacts for tips availability (#897).
+- The global layer no longer assumes Claude: a Codex-only machine is detected and reported as installed, and a missing CLI produces actionable flags instead of "Launch claude" (#828).
+- Codex global-layer docs match the code: the brain is opened from a pointer, not inlined or claimed as loaded (#828, #954).
+- The repository's fork-target test is hermetic: the review glossary link renders from the single source, so `main` no longer carries an upstream literal (#948).
 
 ## [1.34.1] — 2026-12-05
 
