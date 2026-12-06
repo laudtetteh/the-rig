@@ -34,6 +34,21 @@ The result is a partial merge: `(merged_text, conflicts, meta)` with
 not a skip -- it is the difference between "you lost every upstream change
 because one hunk overlapped" and "you have one block to review".
 
+Issue #927 extends the same rule to key-structured documents (JSON, TOML,
+frontmatter) through `merge_dict_partial()`: a conflicting key keeps the
+user's value instead of refusing the whole document, so every non-conflicting
+upstream key is still applied. That is the documented replacement for #923's
+"structured helpers stay whole-file" rule. Structured callers pass their own
+`--conflicts` mode:
+
+  ours (default)  keep the user's value for that key
+  ask             prompt once per key (tty only); falls back to ours and says so
+  markers         not meaningful for a key/value document; treated as ours
+                  with a `fallback` note rather than inventing a marker syntax
+
+A document is only refused whole when it cannot be parsed on one side, or when
+no trusted base is available (the #923 no-base rule is unchanged).
+
 Algorithm (per key, across the union of base/current/incoming keys):
   current == incoming            -> take that value (already converged)
   current == base                -> only incoming changed -> take incoming
@@ -289,7 +304,9 @@ def merge_text_3way(base_text, current_text, incoming_text, label="lines",
         os.rmdir(workdir)
 
 
-def merge_dict(base, current, incoming, path_prefix, conflicts):
+def merge_dict(base, current, incoming, path_prefix, conflicts,
+               keep_current=False, conflicts_mode=DEFAULT_CONFLICT_MODE,
+               interactive=None):
     """Return the merged dict for one base/current/incoming triple.
 
     `base`, `current`, and `incoming` are plain dicts (base may be `{}` when
@@ -298,8 +315,16 @@ def merge_dict(base, current, incoming, path_prefix, conflicts):
     int, bool, None, ...) is treated as an atomic leaf compared by equality.
     Conflicts are appended to `conflicts` as
     `{"path": "a.b.c", "current": <value-or-None>, "incoming": <value-or-None>}`
-    and the key is omitted from the returned dict -- callers must treat any
-    non-empty `conflicts` list as "do not apply this merge".
+    and, by default, the key is omitted from the returned dict -- callers must
+    treat any non-empty `conflicts` list as "do not apply this merge".
+
+    `keep_current=True` is the #927 structured partial rule: a conflicting
+    leaf keeps `current` (the user's value) in the returned dict instead of
+    being omitted, and its conflict record gains `"resolution"`. `ours` keeps
+    the current value, `ask` prompts per key on a tty, and `markers` is not a
+    meaningful syntax for a key/value document so it is handled by the
+    wrapper. With `keep_current` the merged dict is always safe to write; the
+    conflicts list is the review surface, not a refusal.
     """
     merged = {}
     seen = set()
@@ -310,6 +335,10 @@ def merge_dict(base, current, incoming, path_prefix, conflicts):
                 seen.add(key)
                 ordered_keys.append(key)
 
+    ask = keep_current and conflicts_mode == "ask"
+    if ask and interactive is None:
+        interactive = sys.stdin.isatty()
+
     for key in ordered_keys:
         b = base.get(key, MISSING)
         c = current.get(key, MISSING)
@@ -318,7 +347,11 @@ def merge_dict(base, current, incoming, path_prefix, conflicts):
 
         if isinstance(c, dict) and isinstance(i, dict):
             sub_base = b if isinstance(b, dict) else {}
-            merged[key] = merge_dict(sub_base, c, i, child_path, conflicts)
+            merged[key] = merge_dict(
+                sub_base, c, i, child_path, conflicts,
+                keep_current=keep_current, conflicts_mode=conflicts_mode,
+                interactive=interactive,
+            )
             continue
 
         if c == i:
@@ -333,9 +366,93 @@ def merge_dict(base, current, incoming, path_prefix, conflicts):
             if c is not MISSING:
                 merged[key] = c
             continue
-        conflicts.append({
+        record = {
             "path": child_path,
             "current": None if c is MISSING else c,
             "incoming": None if i is MISSING else i,
-        })
+        }
+        if not keep_current:
+            conflicts.append(record)
+            continue
+        decision = "ours"
+        if ask:
+            decision = _prompt_structured_conflict(
+                len(conflicts) + 1, child_path, c, i, sys.stderr
+            )
+        record["resolution"] = decision
+        conflicts.append(record)
+        if decision == "theirs":
+            if i is not MISSING:
+                merged[key] = i
+        elif c is not MISSING:
+            merged[key] = c
     return merged
+
+
+def _describe_missing(value):
+    return "(absent)" if value is MISSING else repr(value)
+
+
+def _prompt_structured_conflict(index, path, current, incoming, stream):
+    """Ask for one conflicting key's resolution on a real terminal.
+
+    Returns "ours" or "theirs". EOF (a closed stdin) takes the documented
+    non-interactive default instead of spinning.
+    """
+    stream.write("\n--- structured key conflict %d: %s ---\n" % (index, path))
+    stream.write("  yours:    %s\n" % _describe_missing(current))
+    stream.write("  incoming: %s\n" % _describe_missing(incoming))
+    while True:
+        stream.write("  keep (m)ine / take (u)pstream: ")
+        stream.flush()
+        answer = sys.stdin.readline()
+        if not answer:
+            return "ours"
+        choice = answer.strip().lower()[:1]
+        if choice == "u":
+            return "theirs"
+        if choice == "m":
+            return "ours"
+
+
+def merge_dict_partial(base, current, incoming, path_prefix, conflicts,
+                       conflicts_mode=DEFAULT_CONFLICT_MODE, interactive=None):
+    """#927 structured partial merge.
+
+    Returns `(merged, meta)` where `merged` always contains every key whose
+    merge can be determined and `conflicts` records each key that kept the
+    user's value. `meta` carries the effective `mode` and a `fallback` note
+    (markers requested, ask without a tty) exactly like `merge_text_3way()`.
+
+    `markers` is deliberately not synthesized for key/value documents: there
+    is no established marker syntax for JSON/TOML/frontmatter, and inventing
+    one would make the file unparseable. It degrades to `ours` and says so.
+    """
+    meta = {"mode": conflicts_mode, "fallback": ""}
+    mode = conflicts_mode
+    if mode == "markers":
+        mode = DEFAULT_CONFLICT_MODE
+        meta["mode"] = mode
+        meta["fallback"] = (
+            "markers are not meaningful for structured files; "
+            "conflicting keys kept yours"
+        )
+    elif mode == "ask":
+        if interactive is None:
+            interactive = sys.stdin.isatty()
+        if not interactive:
+            mode = DEFAULT_CONFLICT_MODE
+            meta["mode"] = mode
+            meta["fallback"] = (
+                "ask requested but stdin is not a tty; "
+                "conflicting keys kept yours (mode=ours)"
+            )
+    elif mode not in CONFLICT_MODES:
+        mode = DEFAULT_CONFLICT_MODE
+        meta["mode"] = mode
+        meta["fallback"] = "unknown conflict mode %r; used ours" % (conflicts_mode,)
+    merged = merge_dict(
+        base, current, incoming, path_prefix, conflicts,
+        keep_current=True, conflicts_mode=mode, interactive=interactive,
+    )
+    return merged, meta

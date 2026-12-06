@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Best-effort section/key-aware TOML merge (issue #444, lane 444-C).
+"""Best-effort section/key-aware TOML merge (issue #444, lane 444-C; #927).
 
 `.gitleaks.toml` is the one real TOML file this project ships, and this
 installer has no third-party dependency budget (Python 3.9 is the floor here
@@ -25,22 +25,35 @@ this is a line-oriented, best-effort merge:
     exactly what happens to .gitleaks.toml's own `[allowlist]` block (its
     `paths`/`regexes` arrays span multiple lines).
   - Merging otherwise follows the exact same three-way rule as
-    installer/merge-json.py (see _convergence_common.py): a block/key
-    customized on one side and untouched on the other is kept; changed
-    identically on both sides converges silently; changed differently on
-    both sides is a conflict.
+    installer/merge-json.py (see _convergence_common.py).
   - A block/key left completely unchanged by the merge is emitted using its
-    original raw text (comments and formatting preserved). A block/key that
-    the merge actually changed is regenerated as plain `key = value` lines
-    (losing any local comment inside that specific block) -- an accepted
-    best-effort tradeoff, called out here rather than silently.
+    original raw text (comments and formatting preserved). A block the merge
+    changed is patched line-by-line from the side whose text is being kept:
+    only the keys whose value actually changed are rewritten, comments and
+    blank lines survive, and only a key with no original line is appended.
+    A block that cannot be patched (it is atomic raw text) is emitted
+    verbatim from whichever side `ours` selected.
+
+Issue #927: a key conflict no longer refuses the whole file. Every
+non-conflicting key is applied and a conflicting key keeps the user's value
+(`ours`), so comments and the unrelated upstream improvements both survive.
+`--conflicts=markers` is not a meaningful syntax for TOML and degrades to
+`ours` with a `fallback` note. The no-base rule is unchanged: without a
+trusted base the file is refused whole, because there is no way to tell which
+side changed a key.
+
+Input that is not valid TOML is refused (exit 2) rather than guessed at, and
+the rendered document is validated again before it is written so a malformed
+result can never reach disk. Validation is the subset this tool understands:
+balanced quotes/brackets across lines and no duplicate `[table]` headers.
 
 Usage:
     merge-toml.py --current <path> --incoming <path> --output <path> \
-        [--base <path>]
+        [--base <path>] [--conflicts ours|markers|ask]
 
 Prints one JSON report line to stdout (same shape as merge-json.py) and
-exits 0 (merged), 1 (conflicts, nothing written), or 2 (I/O failure).
+exits 0 (merged, possibly partial), 1 (no trusted base: nothing written), or
+2 (I/O failure or invalid TOML).
 """
 import argparse
 import json
@@ -50,7 +63,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _convergence_common import merge_dict  # noqa: E402
+from _convergence_common import (  # noqa: E402
+    CONFLICT_MODES,
+    DEFAULT_CONFLICT_MODE,
+    merge_dict,
+    merge_dict_partial,
+)
 
 _HEADER_RE = re.compile(r'^\[(\[?)([^\[\]]+)\]?\]\s*(#.*)?\s*$')
 _KV_RE = re.compile(r'^\s*([A-Za-z0-9_.\-]+)\s*=\s*(.+?)\s*$')
@@ -106,6 +124,85 @@ def parse_simple_fields(body_text):
             return None
         fields[match.group(1)] = match.group(2)
     return fields
+
+
+def scan_shape_error(text):
+    """Return a reason the text cannot be TOML, or "" when it is plausible.
+
+    This is not a full TOML parser. It catches the failure classes a
+    line-oriented editor can actually create or must not paper over:
+    unterminated strings (single, double, and triple-quoted), unbalanced
+    `[]`/`{}` across lines, and stray closing brackets. Comments are skipped
+    so a `#` or bracket inside one is never mistaken for syntax, and bracket
+    characters inside strings are ignored.
+    """
+    index = 0
+    length = len(text)
+    state = None  # None, "'", '"', "'''", '"""'
+    depth = 0
+    while index < length:
+        if state in ("'''", '"""'):
+            if text.startswith(state, index):
+                index += 3
+                state = None
+                continue
+            index += 1
+            continue
+        if state in ("'", '"'):
+            char = text[index]
+            if char == "\\" and state == '"':
+                index += 2
+                continue
+            if char == state:
+                state = None
+            index += 1
+            continue
+        char = text[index]
+        if char == "#":
+            newline = text.find("\n", index)
+            index = length if newline == -1 else newline + 1
+            continue
+        if text.startswith("'''", index) or text.startswith('"""', index):
+            state = text[index:index + 3]
+            index += 3
+            continue
+        if char in "'\"":
+            state = char
+            index += 1
+            continue
+        if char in "[{":
+            depth += 1
+            index += 1
+            continue
+        if char in "]}":
+            depth -= 1
+            if depth < 0:
+                return "unbalanced closing %r" % char
+            index += 1
+            continue
+        index += 1
+    if state:
+        return "unterminated string"
+    if depth:
+        return "unbalanced brackets"
+    return ""
+
+
+def validate_toml(text):
+    """Return a human-readable reason the text is not usable TOML, or ""."""
+    error = scan_shape_error(text)
+    if error:
+        return error
+    seen = set()
+    for line in text.splitlines():
+        match = _HEADER_RE.match(line.rstrip("\r\n"))
+        if not match or match.group(1):
+            continue  # not a header, or an array-table occurrence
+        name = match.group(2).strip()
+        if name in seen:
+            return "duplicate table [%s]" % name
+        seen.add(name)
+    return ""
 
 
 def block_body(raw_text, name):
@@ -172,16 +269,70 @@ def render_block(name, value):
     return "".join(lines)
 
 
+def patch_block(name, raw_text, fields, merged):
+    """Apply a merged dict to one block's original text, line by line.
+
+    Only a key whose value actually changed is rewritten, so comments, blank
+    lines, and the original spacing of every untouched key survive. A key the
+    merge removed is dropped; a key the merge added is appended before the
+    block's trailing blank lines.
+    """
+    body = block_body(raw_text, name)
+    header = raw_text[:len(raw_text) - len(body)]
+    out = []
+    seen = set()
+    for line in body.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and not stripped.startswith("["):
+            match = _KV_RE.match(line.rstrip("\r\n"))
+            if match:
+                key = match.group(1)
+                if key not in merged:
+                    continue  # removed by the merge
+                seen.add(key)
+                if fields.get(key) == merged[key]:
+                    out.append(line)
+                else:
+                    ending = "\r\n" if line.endswith("\r\n") else "\n"
+                    out.append("%s = %s%s" % (key, merged[key], ending))
+                continue
+        out.append(line)
+    missing = [key for key in merged if key not in seen]
+    if missing:
+        insert_at = len(out)
+        while insert_at > 0 and not out[insert_at - 1].strip():
+            insert_at -= 1
+        additions = ["%s = %s\n" % (key, merged[key]) for key in missing]
+        out[insert_at:insert_at] = additions
+    return header + "".join(out)
+
+
 def render_final(name, merged_value, current_blocks, incoming_blocks, current_struct, incoming_struct):
     """Prefer emitting a side's original raw text (comments/formatting
     intact) whenever the merge result for this block is identical to that
-    side's own value -- only a block the merge actually changed by taking
-    fields from both sides gets regenerated from scratch."""
+    side's own value. A dict block the merge changed is always patched onto
+    the current side's text when one exists, so a comment the user added
+    inside that block survives even when every value happens to come from
+    upstream; the incoming side's text is the fallback for a block that is
+    new locally. Only a block with no usable source text is regenerated."""
+    if (isinstance(merged_value, dict)
+            and name in current_struct and isinstance(current_struct[name], dict)
+            and name in current_blocks):
+        return patch_block(name, current_blocks[name], current_struct[name], merged_value)
+    if isinstance(merged_value, dict):
+        if (name in incoming_struct and isinstance(incoming_struct[name], dict)
+                and name in incoming_blocks):
+            return patch_block(name, incoming_blocks[name], incoming_struct[name], merged_value)
     if name in current_struct and current_struct[name] == merged_value and name in current_blocks:
         return current_blocks[name]
     if name in incoming_struct and incoming_struct[name] == merged_value and name in incoming_blocks:
         return incoming_blocks[name]
     return render_block(name, merged_value)
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
 
 
 def main():
@@ -190,38 +341,62 @@ def main():
     parser.add_argument("--current", required=True)
     parser.add_argument("--incoming", required=True)
     parser.add_argument("--output", required=True)
-    # Accepted for interface parity with the text helpers; a TOML table is
-    # never partially rewritten, so a key conflict refuses the whole file.
-    parser.add_argument("--conflicts", default="ours")
+    parser.add_argument("--conflicts", default=DEFAULT_CONFLICT_MODE,
+                        choices=list(CONFLICT_MODES))
     args = parser.parse_args()
 
     try:
-        base_order, base_blocks = load(args.base)
-        with open(args.current, encoding="utf-8") as handle:
-            current_order, current_blocks = parse_blocks(handle.read())
-        with open(args.incoming, encoding="utf-8") as handle:
-            incoming_order, incoming_blocks = parse_blocks(handle.read())
+        base_text = None
+        if args.base and os.path.exists(args.base):
+            base_text = read_text(args.base)
+        current_text = read_text(args.current)
+        incoming_text = read_text(args.incoming)
     except OSError as exc:
         print(json.dumps({"ok": False, "error": str(exc), "conflicts": []}))
         return 2
+
+    for label, text in (("base", base_text), ("current", current_text),
+                        ("incoming", incoming_text)):
+        if text is None:
+            continue
+        error = validate_toml(text)
+        if error:
+            print(json.dumps({
+                "ok": False,
+                "error": "invalid TOML in %s: %s" % (label, error),
+                "conflicts": [],
+            }))
+            return 2
+
+    base_order, base_blocks = ([], {}) if base_text is None else parse_blocks(base_text)
+    current_order, current_blocks = parse_blocks(current_text)
+    incoming_order, incoming_blocks = parse_blocks(incoming_text)
 
     base_struct = struct_for(base_order, base_blocks, [current_blocks, incoming_blocks])
     current_struct = struct_for(current_order, current_blocks, [base_blocks, incoming_blocks])
     incoming_struct = struct_for(incoming_order, incoming_blocks, [base_blocks, current_blocks])
 
+    base_present = base_text is not None
     conflicts = []
-    merged = merge_dict(base_struct, current_struct, incoming_struct, "", conflicts)
+    if base_present:
+        merged, meta = merge_dict_partial(
+            base_struct, current_struct, incoming_struct, "", conflicts,
+            conflicts_mode=args.conflicts,
+        )
+    else:
+        merged = merge_dict(base_struct, current_struct, incoming_struct, "", conflicts)
+        meta = {"mode": "whole-file", "fallback": ""}
 
-    if conflicts:
-        # Issue #920: see merge-json.py -- structured files stay whole-file,
-        # but every conflicting key is named so the caller can report it.
+    if conflicts and not base_present:
+        # Issue #920/#923 no-base rule: every conflicting key is named, but
+        # nothing is written because a partial guess would be unfounded.
         print(json.dumps({
             "ok": False,
             "partial": False,
             "conflicts": conflicts,
             "conflict_keys": [entry["path"] for entry in conflicts],
             "mode": "whole-file",
-            "reason": "key conflict; structured merge refuses partial table edits",
+            "reason": "no trusted historical base; a structured merge without one would be a guess",
         }))
         return 1
 
@@ -234,6 +409,18 @@ def main():
         for name in final_order
     )
 
+    # Never write a document this tool cannot read back. A rendered file that
+    # fails the same shape check as the inputs is a bug, not user content, and
+    # must be refused rather than written.
+    error = validate_toml(rendered)
+    if error:
+        print(json.dumps({
+            "ok": False,
+            "error": "merged TOML failed validation: %s" % error,
+            "conflicts": conflicts,
+        }))
+        return 2
+
     directory = os.path.dirname(os.path.abspath(args.output)) or "."
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".rig-merge-toml.")
     try:
@@ -244,7 +431,20 @@ def main():
         if os.path.exists(tmp):
             os.unlink(tmp)
 
-    print(json.dumps({"ok": True, "conflicts": []}))
+    if conflicts:
+        print(json.dumps({
+            "ok": True,
+            "partial": True,
+            "kind": "structured-partial",
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": meta.get("mode", args.conflicts),
+            "fallback": meta.get("fallback", ""),
+            "reason": "key conflict; kept your value and applied every other incoming change",
+        }))
+        return 0
+
+    print(json.dumps({"ok": True, "partial": False, "conflicts": []}))
     return 0
 
 

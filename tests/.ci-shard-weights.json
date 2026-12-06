@@ -169,5 +169,6 @@
   "tests/test_memory_trim.bats": 5.0,
   "tests/test_828_codex_global_brain.bats": 5.0,
   "tests/test_git_remote_setting.bats": 55.0,
-  "tests/test_pr_host_setting.bats": 90.0
+  "tests/test_pr_host_setting.bats": 90.0,
+  "tests/test_upgrade_structured_partial_927.bats": 5.0
 }

@@ -990,9 +990,14 @@ The conflict modes are supplied with `--conflicts` (accepted by
 
 `ask` never prompts without a terminal; it falls back to `ours` and says so.
 Convergence is partial in every mode — no file is skipped whole just because
-one hunk collided. JSON, TOML, and frontmatter key blocks stay whole-file on
-purpose (a half-merged object is a syntax edit the tool cannot verify), but
-their conflicting keys are reported by name and written to a conflict report.
+one hunk collided. Since issue #927, JSON, TOML, and frontmatter documents
+merge the same way: every non-conflicting key is applied, and a conflicting
+key keeps your value under `ours` (or is prompted per key with `ask`) while
+being reported by name and written to a conflict report. `markers` has no
+established meaning for a key/value document, so it is treated as `ours` with
+a note in the report. A structured file is refused whole only when it cannot
+be parsed, or when no trusted base exists — never merely because one key
+conflicts.
 
 If you want semantic or intelligent convergence driven by a calling agent — a
 single machine-readable result you can act on — use the agent path

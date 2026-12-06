@@ -12,7 +12,8 @@
 #       gains the non-overlapping upstream changes;
 #   (c) a renamed artifact's customization lands on the new path (old file
 #       preserved);
-#   (d) a JSON key conflict is reported per key and the file is preserved whole;
+#   (d) a JSON key conflict keeps the user's value, applies every other
+#       upstream key, and is reported per key (#927 replaced whole-file);
 #   (e) --conflicts=markers leaves resolvable markers in place;
 #   (f) --conflicts=ask prompts per conflict on a pty and falls back to ours
 #       without one.
@@ -169,8 +170,9 @@ Bravo.
 Charlie.
 EOF
     _inject_dispatcher_marker v1.33
-    # One new JSON key upstream, so a user value on the same key is a genuine
-    # per-key conflict rather than a missing-key guess.
+    # Two JSON keys upstream: one collides with a user value, one is a pure
+    # upstream addition. #927's structured partial merge must keep the user's
+    # value on the first and still apply the second.
     python3 - "$SOURCE/templates/project/.codex/hooks.json" <<'PY'
 import json
 import sys
@@ -179,6 +181,7 @@ path = sys.argv[1]
 with open(path) as handle:
     data = json.load(handle)
 data["fixture_920"] = "incoming-value"
+data["fixture_920_upstream"] = "applied"
 with open(path, "w") as handle:
     json.dump(data, handle, indent=2)
     handle.write("\n")
@@ -382,7 +385,7 @@ PY
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
 }
 
-@test "JSON key conflict is reported per key and the file is preserved whole" {
+@test "JSON key conflict keeps the user's value and applies every other upstream key" {
   install_129 both
   [ "$status" -eq 0 ]
   local hooks="$TEST_PROJECT/.codex/hooks.json"
@@ -406,11 +409,12 @@ PY
   upgrade_133 both
   [ "$status" -eq 0 ]
 
-  [[ "$output" == *"Conflicting keys: fixture_920"* ]] || return 1
-  [[ "$output" == *"Converged with conflicts (review required): 0"* ]] || return 1
-  [[ "$output" == *"Skipped customized: 1"* ]] || return 1
-  # Whole-file preservation: the user's value and the rest of the document are
-  # exactly as they were; no partial syntax edit was attempted.
+  # #927: the file is written, not skipped. The conflicting key kept the
+  # user's value, the pure upstream addition landed, and the rest of the
+  # document is intact.
+  [[ "$output" == *"Converged with conflicts (review required): 1"* ]] || return 1
+  [[ "$output" == *"Converged with conflicts: .codex/hooks.json"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   local after
   after="$(python3 -c 'print(sorted(__import__("json").load(open("'"$hooks"'"))["hooks"]))')"
   [ "$before" = "$after" ]
@@ -420,9 +424,10 @@ import sys
 
 data = json.load(open(sys.argv[1]))
 assert data["fixture_920"] == "user-value", data["fixture_920"]
+assert data["fixture_920_upstream"] == "applied", data.get("fixture_920_upstream")
 PY
 
-  # Reported, never a silent skip.
+  # Reported per key, never a silent skip.
   local reports
   reports="$(conflict_reports)"
   [ -n "$reports" ]
@@ -432,8 +437,28 @@ import sys
 
 docs = [json.load(open(p)) for p in sys.argv[1:]]
 entry = next(d for d in docs if d["path"] == ".codex/hooks.json")
-assert entry["kind"] == "refused", entry
+# The helper names its own kind; until the install.sh call-site patch
+# (structured-927.patch) lands, the shared report writer labels every
+# partial as text-partial.
+assert entry["kind"] in ("text-partial", "structured-partial"), entry
+assert entry["conflict_count"] >= 1, entry
 assert any(c["path"] == "fixture_920" for c in entry["conflicts"]), entry
+PY
+
+  # Second upgrade against the same source: the manifest baseline is still the
+  # incoming template, so the kept value converges cleanly instead of being
+  # re-reported as a conflict.
+  upgrade_133 both
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Converged: .codex/hooks.json"* ]] || return 1
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+  python3 - "$hooks" <<'PY'
+import json
+import sys
+
+data = json.load(open(sys.argv[1]))
+assert data["fixture_920"] == "user-value", data["fixture_920"]
+assert data["fixture_920_upstream"] == "applied", data.get("fixture_920_upstream")
 PY
 }
 
