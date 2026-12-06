@@ -19,13 +19,15 @@
 # Global skills
 
 These skill files are loaded when the trigger phrase appears in conversation.
-Install them in the resolved Claude global skills directory
-(`$CLAUDE_CONFIG_DIR/skills/`, default `~/.claude/skills/`).
+Install them in each provider's resolved global skills directory:
+`$CLAUDE_CONFIG_DIR/skills/` (default `~/.claude/skills/`) and
+`$CODEX_HOME/skills/` (when `CODEX_HOME` is set; otherwise `~/.agents/skills/`).
+Codex ships the same skill directory names as Claude.
 
-| Skill | Trigger phrase | File |
-|---|---|---|
-| Refactor | "refactor this to…" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` |
-| Write tests | "write tests for…" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` |
-| Code review | "review this" | `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` |
-| Debug | "why is this broken" | `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` |
-| Explain | "explain this to me" | `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` |
+| Skill | Trigger phrase | Claude file | Codex file |
+|---|---|---|---|
+| Refactor | "refactor this to…" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` | `$CODEX_HOME/skills/rig-refactor-basics/SKILL.md` |
+| Write tests | "write tests for…" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` | `$CODEX_HOME/skills/rig-write-tests-basics/SKILL.md` |
+| Code review | "review this" | `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` | `$CODEX_HOME/skills/rig-review-basics/SKILL.md` |
+| Debug | "why is this broken" | `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` | `$CODEX_HOME/skills/rig-debug-basics/SKILL.md` |
+| Explain | "explain this to me" | `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` | `$CODEX_HOME/skills/rig-explain-basics/SKILL.md` |
