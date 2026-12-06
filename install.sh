@@ -2757,16 +2757,31 @@ if [[ "$DO_GLOBAL" == true && -f "$GLOBAL_TARGET_STATE" ]]; then
   _saved_global="$(read_agent_state "$GLOBAL_TARGET_STATE")" || _state_status=$?
   PREVIOUS_GLOBAL_AGENT="${_saved_global:-}"
   if [[ "${_state_status:-0}" -eq 3 ]]; then
-    _GLOBAL_STATE_FUTURE=true
-    [[ -n "$_FLAG_GLOBAL_AGENT" ]] || _GLOBAL_STATE_ERROR="future global metadata requires explicit selector"
+    if [[ "$COLLISION_STRATEGY" == upgrade ||
+             "$COLLISION_STRATEGY" == agent-plan ||
+             "$COLLISION_STRATEGY" == agent-upgrade ]]; then
+      _GLOBAL_STATE_FUTURE=true
+      [[ -n "$_FLAG_GLOBAL_AGENT" ]] || _GLOBAL_STATE_ERROR="future global metadata requires explicit selector"
+    else
+      # An unrecognized schema on a fresh write is replaced through the
+      # normal backup guard; only an upgrade must fail closed on it.
+      PREVIOUS_GLOBAL_AGENT=""
+    fi
   elif [[ "${_state_status:-0}" -eq 2 ]]; then
     if [[ -n "$_FLAG_GLOBAL_AGENT" ]]; then
       # An explicit selector wins over unreadable state, matching the
       # documented precedence. With no selector the run stops with a message
       # that names both remedies.
       _GLOBAL_STATE_ERROR=""
-    else
+    elif [[ "$COLLISION_STRATEGY" == upgrade ||
+             "$COLLISION_STRATEGY" == agent-plan ||
+             "$COLLISION_STRATEGY" == agent-upgrade ]]; then
       _GLOBAL_STATE_ERROR="malformed global target metadata; repair or remove $GLOBAL_TARGET_STATE, or pass --global-agent"
+    else
+      # A fresh write replaces the file through the normal backup guard.
+      # Only an upgrade needs the recorded provider to be readable.
+      _GLOBAL_STATE_ERROR=""
+      PREVIOUS_GLOBAL_AGENT=""
     fi
   fi
 fi

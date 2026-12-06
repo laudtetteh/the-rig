@@ -132,6 +132,26 @@ assert checks["result"] == "failed", checks
 '
 }
 
+@test "a malformed recorded state blocks an upgrade but not a fresh write (#828)" {
+  mkdir -p "$TEST_HOME/.rig"
+  printf 'not json\n' > "$TEST_HOME/.rig/install-targets.json"
+
+  # An upgrade needs the recorded provider: refuse and name both remedies.
+  run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+    bash "$INSTALLER" --global-only --strategy upgrade </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"malformed global target metadata"* ]] || return 1
+  [[ "$output" == *"--global-agent"* ]] || return 1
+
+  # A fresh merge replaces the file through the normal backup guard.
+  run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+    bash "$INSTALLER" --global-only --global-agent claude --strategy merge </dev/null
+  [ "$status" -eq 0 ]
+  grep -q '"agents"' "$TEST_HOME/.rig/install-targets.json"
+  run grep -rq 'not json' "$TEST_HOME/.rig-backup"
+  [ "$status" -eq 0 ]
+}
+
 @test "a Codex-only preflight reports and checks the Codex destination (#828)" {
   _preflight "$STUB_BIN" claude --json
   [ "$status" -eq 0 ]
