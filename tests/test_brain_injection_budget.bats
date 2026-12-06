@@ -298,25 +298,35 @@ REWORDED = {
 }
 
 # #852 repointed the global skills table and its lead-in at the resolved
-# Claude config root. The units are exact pairs so the pre-split directive
-# cannot disappear: the replacement must be present, the old text must not be.
+# Claude config root. #986 then named the Codex skills root in the same lead-in
+# and added a Codex column to every row (the table header is a unit too). The
+# units are exact pairs so the pre-split directive cannot disappear: the
+# replacement must be present, the old text must not be.
 REWORDED_GLOBAL = {
     "Installed at: `~/.claude/CLAUDE.md` Loaded automatically by Claude Code at the start of every session, in every project.":
         "Installed at: `$CLAUDE_CONFIG_DIR/CLAUDE.md` (default `~/.claude/CLAUDE.md`) "
         "Loaded automatically by Claude Code at the start of every session, in every project.",
     "Install them at `~/.claude/skills/`.":
-        "Install them in the resolved Claude global skills directory "
-        "(`$CLAUDE_CONFIG_DIR/skills/`, default `~/.claude/skills/`).",
+        "Install them in each provider's resolved global skills directory: "
+        "`$CLAUDE_CONFIG_DIR/skills/` (default `~/.claude/skills/`) and "
+        "`$CODEX_HOME/skills/` (when `CODEX_HOME` is set; otherwise `~/.agents/skills/`).",
+    "| Skill | Trigger phrase | File |":
+        "| Skill | Trigger phrase | Claude file | Codex file |",
     "| Code review | \"review this\" | `~/.claude/skills/rig-review-basics/SKILL.md` |":
-        "| Code review | \"review this\" | `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` |",
+        "| Code review | \"review this\" | `$CLAUDE_CONFIG_DIR/skills/rig-review-basics/SKILL.md` "
+        "| `$CODEX_HOME/skills/rig-review-basics/SKILL.md` |",
     "| Debug | \"why is this broken\" | `~/.claude/skills/rig-debug-basics/SKILL.md` |":
-        "| Debug | \"why is this broken\" | `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` |",
+        "| Debug | \"why is this broken\" | `$CLAUDE_CONFIG_DIR/skills/rig-debug-basics/SKILL.md` "
+        "| `$CODEX_HOME/skills/rig-debug-basics/SKILL.md` |",
     "| Explain | \"explain this to me\" | `~/.claude/skills/rig-explain-basics/SKILL.md` |":
-        "| Explain | \"explain this to me\" | `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` |",
+        "| Explain | \"explain this to me\" | `$CLAUDE_CONFIG_DIR/skills/rig-explain-basics/SKILL.md` "
+        "| `$CODEX_HOME/skills/rig-explain-basics/SKILL.md` |",
     "| Refactor | \"refactor this to…\" | `~/.claude/skills/rig-refactor-basics/SKILL.md` |":
-        "| Refactor | \"refactor this to…\" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` |",
+        "| Refactor | \"refactor this to…\" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` "
+        "| `$CODEX_HOME/skills/rig-refactor-basics/SKILL.md` |",
     "| Write tests | \"write tests for…\" | `~/.claude/skills/rig-write-tests-basics/SKILL.md` |":
-        "| Write tests | \"write tests for…\" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` |",
+        "| Write tests | \"write tests for…\" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` "
+        "| `$CODEX_HOME/skills/rig-write-tests-basics/SKILL.md` |",
     # #701 moved the intake gate under the project's `task-intake:` policy. The
     # required path is unchanged; the lead-in now defers to the project brain
     # instead of stating a standalone rule.
