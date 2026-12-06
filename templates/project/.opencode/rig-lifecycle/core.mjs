@@ -286,6 +286,14 @@ export const TIP_TIMEOUT_MS = 2000;
 export const TIP_MAX_CHARS = 2000;
 export const TIP_PREFIX = "Rig tip (";
 export const TIP_CATALOG_NAME = "contextual-tips.sh";
+// A session-identity lookup is bounded; an unbounded await would block the
+// first model request on an unresponsive runtime.
+export const TIP_SESSION_LOOKUP_MS = 1000;
+// The in-process attempt guard is capped so a long-lived server cannot grow it
+// without bound. Clearing it only risks one duplicate attempt in a process that
+// has seen more distinct sessions than this; the catalog sentinel still
+// suppresses the same tip across processes.
+export const TIP_ATTEMPT_LIMIT = 512;
 
 /** The project-local catalog is resolved from the same Rig directory. */
 export function resolveTipCatalogPath(rigDir) {
@@ -338,6 +346,84 @@ export function tipFromOutput(raw) {
 /** The one part shape the fixture proved for `context.system`. */
 export function tipInjectionPart(text) {
   return { type: "text", text };
+}
+
+/**
+ * Resolve a promise with a bound. Returns `{ ok, value }` or
+ * `{ ok: false, reason }` on rejection or timeout; it never rejects.
+ */
+export function within(promise, ms) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, reason: "timeout" });
+    }, ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: true, value });
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: false, reason: String(error) });
+      },
+    );
+  });
+}
+
+/**
+ * Build the one-tip-per-session injector.
+ *
+ * `getSession` must resolve a session's native record; it is bounded by
+ * `lookupMs` and any rejection or timeout fails closed (no tip) because an
+ * unknown identity cannot be proven to be a user session. `collect` returns
+ * catalog output. A fresh injector is a fresh process: the in-memory guard is
+ * per process, and the catalog's own sentinel file is the cross-process guard.
+ */
+export function createTipInjector({
+  getSession,
+  collect,
+  log = () => {},
+  lookupMs = TIP_SESSION_LOOKUP_MS,
+}) {
+  if (typeof collect !== "function") throw new TypeError("collect must be a function");
+  const attempted = new Set();
+
+  return async function handleContext(event) {
+    const target = selectTipContext(event);
+    if (!target.ok) return false;
+    if (attempted.has(target.sessionID)) return false;
+    if (attempted.size >= TIP_ATTEMPT_LIMIT) attempted.clear();
+    attempted.add(target.sessionID);
+
+    if (typeof getSession !== "function") return false;
+    let lookup;
+    try {
+      lookup = await within(getSession(target.sessionID), lookupMs);
+    } catch {
+      // A synchronous throw is the same unknown identity as a rejection.
+      return false;
+    }
+    if (!lookup.ok) return false;
+    if (isDerivedSession(lookup.value)) return false;
+
+    let tip = null;
+    try {
+      tip = tipFromOutput(await collect());
+    } catch {
+      return false;
+    }
+    if (!tip) return false;
+    event.system.push(tipInjectionPart(tip));
+    log({ kind: "tip.injected", sessionID: target.sessionID, chars: tip.length });
+    return true;
+  };
 }
 
 /**

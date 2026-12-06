@@ -439,8 +439,14 @@ def run_tips(layout, with_evidence):
 
     The real shipped adapter and the real project catalog are copied into the
     fixture project, so this measures delivery, not a probe plugin. The mock
-    calls one tool, which forces a second model request; the tip must appear in
-    exactly one request because the adapter attempts once per session.
+    calls one tool, which forces a second model request. The tip appears in
+    exactly one request, and never appears without qualifying local evidence.
+
+    This count proves delivery and non-duplication. It does **not** prove the
+    adapter's in-process once-only guard: the second request's context payload
+    is rejected by the observer's own validation (a tool-result message lacks
+    the proven id/role shape), so the guard is covered by the non-live unit
+    test in tests/test_opencode_lifecycle_consumer.bats.
     """
     for probe in (layout.global_root / "plugins" / "global-probe.ts",
                   layout.global_root / "AGENTS.md",

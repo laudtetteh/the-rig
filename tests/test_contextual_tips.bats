@@ -538,11 +538,55 @@ EOF
   [ "$output" = '$rig-task' ]
 }
 
-@test "#897: README scopes tips to providers that actually inject them" {
-  grep -Fq 'Tips are delivered by the Claude Code and Codex' \
-    "$BATS_TEST_DIRNAME/../README.md"
-  grep -Fq 'OpenCode sessions do not receive tips yet' \
-    "$BATS_TEST_DIRNAME/../README.md"
+@test "#897: README scopes tips to providers and modes with verified delivery" {
+  run python3 - "$BATS_TEST_DIRNAME/../README.md" <<'PY'
+import pathlib
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+start = text.index("Feature tips use")
+end_marker = "the `tips/` directory to reset all tips."
+para = text[start:text.index(end_marker, start) + len(end_marker)]
+
+# The scoped delivery claim.
+assert "Tips are delivered by the Claude Code and Codex" in para, para
+assert "project lifecycle adapter" in para, para
+assert "once per session per process" in para, para
+assert "bounded 2 s call, no network" in para, para
+
+# Surfaces that are not proven may not be claimed here.
+for unproven in ("TUI", "resume", "global"):
+    assert unproven not in para, (unproven, para)
+
+# The pre-#897 blanket negative is gone.
+assert "OpenCode sessions do not receive tips" not in para, para
+print("ok")
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "#897: two collector processes deliver one tip because of the sentinel" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  # Spend the only other eligible tip (this fixture repo has a commit, so
+  # session-name would otherwise fire next) and leave debug-errors as the sole
+  # candidate. Then two processes can differ only by the shared sentinel.
+  mkdir -p "$RIG_DIR/memory/tips"
+  touch "$RIG_DIR/memory/tips/.tip-session-name-shown"
+
+  # Two independent shells are two independent processes, matching the
+  # adapter's per-process attempt guard plus the catalog's cross-process
+  # sentinel. The second must not print the same tip again.
+  local first second
+  first=$(bash -c 'REPO="$1" RIG_DIR="$2" RIG_TIP_SOURCE=startup
+    source "$2/contextual-tips.sh"; collect_contextual_tip' _ "$REPO" "$RIG_DIR")
+  second=$(bash -c 'REPO="$1" RIG_DIR="$2" RIG_TIP_SOURCE=startup
+    source "$2/contextual-tips.sh"; collect_contextual_tip' _ "$REPO" "$RIG_DIR")
+
+  [[ "$first" == "Rig tip ("* ]]
+  [ -z "$second" ]
+  [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
 }
 
 # ── #722: expanded catalog, entry points, and false-positive guards ──────────

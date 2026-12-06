@@ -35,17 +35,15 @@ import {
   TIP_SOURCE,
   TIP_TIMEOUT_MS,
   createDeduplicator,
-  isDerivedSession,
+  createTipInjector,
   normalizeCompactionEvent,
   normalizeContext,
   normalizePromptAdmission,
   resolveLifecycleLogPath,
   resolveRigDir,
   resolveTipCatalogPath,
-  selectTipContext,
   shouldRotateLog,
   tipFromOutput,
-  tipInjectionPart,
 } from "../rig-lifecycle/core.mjs"
 
 function redact(value) {
@@ -95,12 +93,6 @@ export default {
     }
     const dedupe = createDeduplicator()
 
-    // One tip attempt per native session per process. The attempt is recorded
-    // before the work runs, so a slow or failing collector is never retried on
-    // a later model step of the same session. Cross-process suppression is the
-    // catalog's own sentinel file, exactly as for Claude Code and Codex.
-    const tipAttempted = new Set<string>()
-
     // Run the unchanged project-local catalog with a fixed timeout. Resolves to
     // validated catalog copy or null; it never rejects and never writes to the
     // session's stdout/stderr.
@@ -133,6 +125,9 @@ export default {
                 RIG_TIP_SOURCE: TIP_SOURCE,
               },
               stdio: ["ignore", "pipe", "ignore"],
+              // A new process group lets the timeout kill the collector and any
+              // git/grep/find child it spawned, not just the shell.
+              detached: process.platform !== "win32",
             },
           )
         } catch {
@@ -140,7 +135,11 @@ export default {
         }
         const timer = setTimeout(() => {
           try {
-            child.kill("SIGKILL")
+            if (process.platform !== "win32" && child.pid) {
+              process.kill(-child.pid, "SIGKILL")
+            } else {
+              child.kill("SIGKILL")
+            }
           } catch {
             // A process that already exited needs no kill.
           }
@@ -160,35 +159,19 @@ export default {
         })
       })
 
-    // Inject at most one tip for this session. Every failure path is silent:
-    // a tip is a discovery aid, never a reason to disturb the run.
-    const maybeInjectTip = async (event: any) => {
-      const target = selectTipContext(event)
-      if (!target.ok) return
-      if (tipAttempted.has(target.sessionID)) return
-      tipAttempted.add(target.sessionID)
-
-      // A subagent child or fork is not a user session; no tip belongs there.
-      let info: any = null
-      try {
-        if (typeof ctx?.session?.get === "function") {
-          info = await ctx.session.get({ sessionID: target.sessionID })
-        }
-      } catch {
-        info = null
-      }
-      if (isDerivedSession(info)) return
-
-      const root: string = ctx?.location?.directory || initialRoot
-      const rigDir = resolveRigDir(root)
-      const tip = await collectTip(root, rigDir)
-      if (!tip) return
-
-      // `selectTipContext` proved every existing part is a text part; appending
-      // the same shape is the mutation the fixture verified.
-      event.system.push(tipInjectionPart(tip))
-      log({ kind: "tip.injected", sessionID: target.sessionID, chars: tip.length })
-    }
+    // One bounded tip attempt per native session per process, through the
+    // shared catalog. An absent, failing, or unresponsive `session.get` fails
+    // closed: an unproven identity is not a user session.
+    const injectTip = createTipInjector({
+      getSession: typeof ctx?.session?.get === "function"
+        ? (sessionID: string) => ctx.session.get({ sessionID })
+        : undefined,
+      collect: () => {
+        const root: string = ctx?.location?.directory || initialRoot
+        return collectTip(root, resolveRigDir(root))
+      },
+      log,
+    })
 
     await ctx.session.hook("prompt", (event: any) => {
       const result = normalizePromptAdmission(event)
@@ -208,7 +191,7 @@ export default {
       }
       log(result.record)
       try {
-        await maybeInjectTip(event)
+        await injectTip(event)
       } catch {
         // Tip delivery is best-effort and must never abort the model run.
       }
