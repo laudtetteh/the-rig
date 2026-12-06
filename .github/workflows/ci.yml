@@ -11,7 +11,25 @@ env:
   # freshly globbed tests/*.bats inventory. Every Bats file must have an
   # explicit weight entry, so new tests cannot silently inherit the old 5s
   # default and skew the hosted wall-clock target.
-  SHARD_COUNT: 12
+  #
+  # The count is calibrated against observed runner time, not the estimate.
+  # tests/test_ci_shard_planner.bats enforces a 15-minute cap on the *planned*
+  # weight, and the weights have drifted far enough that a shard planned at
+  # 774s finished in 17-22 minutes (#991): six consecutive main runs each had a
+  # slowest shard of 1130-1236s, i.e. 1.46-1.60x its plan, and a PR run hit
+  # 1338s (1.73x). The plan is only as good as the weights, so the count is
+  # sized for the observed multiplier rather than the planned one:
+  #
+  #   9290s of total plan (12 x 774.2) / 18 shards = 516s planned per shard
+  #   516s x 1.73 (worst observed) = 893s = 14.9 min, under the 900s cap
+  #   516s x 1.55 (median of the six main runs) = 800s = 13.3 min
+  #
+  # That is a thin margin at the pessimistic end on purpose: the durable fix
+  # is re-measuring the per-file weights, and the count stays at the minimum
+  # that clears the observed worst case so the thousands of runner minutes
+  # spent on CI do not grow faster than the cap requires. Recheck this number
+  # whenever the weights move materially.
+  SHARD_COUNT: 18
 
 jobs:
   plan-shards:

@@ -2,12 +2,29 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 PLANNER="$REPO_ROOT/tests/plan-ci-shards.py"
+WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
+
+# Single source of truth for the count: the workflow's env block. These tests
+# used to hardcode 12, so bumping SHARD_COUNT in ci.yml left the suite
+# planning a different matrix than CI ran — that is how a shard planned at
+# 774s shipped at 22 minutes (#991). Read the workflow instead of repeating it.
+SHARD_COUNT="$(sed -n 's/^  SHARD_COUNT:[[:space:]]*//p' "$WORKFLOW" | tr -dc '0-9')"
+
+@test "the workflow declares a numeric shard count for the planner" {
+  case "$SHARD_COUNT" in
+    '' | *[!0-9]*)
+      echo "could not read SHARD_COUNT from $WORKFLOW: '$SHARD_COUNT'"
+      return 1
+      ;;
+  esac
+  [ "$SHARD_COUNT" -gt 0 ]
+}
 
 @test "weighted CI shard planner assigns every Bats file exactly once" {
-  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
 
-  JSON_OUTPUT="$output" python3 - "$REPO_ROOT" <<'PYEOF'
+  SHARD_COUNT="$SHARD_COUNT" JSON_OUTPUT="$output" python3 - "$REPO_ROOT" <<'PYEOF'
 import glob
 import json
 import os
@@ -18,7 +35,7 @@ doc = json.loads(os.environ["JSON_OUTPUT"])
 expected = sorted(os.path.relpath(path, repo) for path in glob.glob(os.path.join(repo, "tests/*.bats")))
 actual = sorted(path for shard in doc["include"] for path in shard["files"].split())
 assert actual == expected
-assert len(doc["include"]) == 12
+assert len(doc["include"]) == int(os.environ["SHARD_COUNT"])
 PYEOF
 }
 
@@ -35,14 +52,14 @@ with open(target, "w") as handle:
     json.dump(data, handle)
 PYEOF
 
-  run python3 "$PLANNER" --weights "$weights" --shards 12
+  run python3 "$PLANNER" --weights "$weights" --shards "$SHARD_COUNT"
   [ "$status" -eq 1 ]
   case "$output" in *"missing_weights"*) ;; *) return 1 ;; esac
   case "$output" in *"tests/test_ci_shard_planner.bats"*) ;; *) return 1 ;; esac
 }
 
 @test "weighted CI shard planner separates the heaviest measured files" {
-  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
 
   JSON_OUTPUT="$output" python3 - "$REPO_ROOT" <<'PYEOF'
@@ -71,8 +88,11 @@ assert len({owner[path] for path in heavy}) == len(heavy), {p: owner[p] for p in
 PYEOF
 }
 
+# The cap stays at 15 minutes. Raising it would hide a drifted weight table
+# rather than fix it (#991); the shard count in ci.yml is what absorbs the
+# drift, and a single file that cannot fit is split at the test boundary.
 @test "weighted CI shard plan keeps every shard under the 15-minute target" {
-  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
 
   JSON_OUTPUT="$output" python3 - <<'PYEOF'
