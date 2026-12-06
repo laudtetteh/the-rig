@@ -213,3 +213,95 @@ assert doc["warnings"] == [{
   [[ "$output" == *"sets base-branch: more than once"* ]] || return 1
   [ ! -e "$HOME/.claude" ]
 }
+
+# ── #963: a project value changed after the baseline was recorded ──────────
+
+# Prepend a line so the customization does not sit next to the upstream change
+# being tested; a clean convergence is what the seed needs to prove.
+_prepend_customization() {
+  local file="$1" note="$2"
+  printf '%s\n' "$note" | cat - "$file" > "$file.new"
+  mv "$file.new" "$file"
+}
+
+@test "upgrade converges a customized command after the base branch changes" {
+  install_project repo develop
+  local f="$TEST_PROJECT/.claude/commands/rig-ship.md"
+  _prepend_customization "$f" "<!-- local note: keep -->"
+
+  # Change the configured base branch the way a user does; the upgrade reads it
+  # from CLAUDE.md, so no flag is passed.
+  python3 - "$TEST_PROJECT/CLAUDE.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+text = text.replace("base-branch: develop", "base-branch: main", 1)
+open(path, "w", encoding="utf-8").write(text)
+PY
+  grep -q '^base-branch: main$' "$TEST_PROJECT/CLAUDE.md"
+
+  upgrade_project upgrade
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Converged: .claude/commands/rig-ship.md"* ]] || return 1
+  grep -Fq 'local note: keep' "$f"
+  grep -Fq -- '--base main' "$f"
+  if grep -Fq -- '[BASE_BRANCH]' "$f"; then
+    echo "placeholder leaked into $f"
+    return 1
+  fi
+
+  # Second upgrade: the converged baseline is stable, and the customization is
+  # not re-reported as a user edit.
+  upgrade_project upgrade
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" != *"Customized file detected: .claude/commands/rig-ship.md"* ]] || return 1
+  grep -Fq 'local note: keep' "$f"
+}
+
+@test "upgrade converges a customized command after the upstream slug is retargeted" {
+  local source="$TEMP_DIR/rig-source"
+  git clone -q --no-hardlinks "$REPO_ROOT" "$source"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --project-agent claude --base-branch main \
+    --tracking repo --strategy merge </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+
+  local f="$TEST_PROJECT/.claude/commands/rig-help.md"
+  _prepend_customization "$f" "<!-- local note: keep -->"
+  printf 'someone/fork-rig\n' > "$source/installer/upstream-repo.txt"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Converged: .claude/commands/rig-help.md"* ]] || return 1
+  grep -Fq 'local note: keep' "$f"
+  grep -Fq 'someone/fork-rig' "$f"
+  if grep -Fq -- '[UPSTREAM_REPO]' "$f"; then
+    echo "placeholder leaked into $f"
+    return 1
+  fi
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" != *"Customized file detected: .claude/commands/rig-help.md"* ]] || return 1
+  grep -Fq 'local note: keep' "$f"
+}
+
+@test "an unmodified command adopts a retargeted slug without a customization warning" {
+  local source="$TEMP_DIR/rig-source"
+  git clone -q --no-hardlinks "$REPO_ROOT" "$source"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --project-agent claude --base-branch main \
+    --tracking repo --strategy merge </dev/null
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'someone/fork-rig\n' > "$source/installer/upstream-repo.txt"
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" != *"Customized file detected: .claude/commands/rig-help.md"* ]] || return 1
+  grep -Fq 'someone/fork-rig' "$TEST_PROJECT/.claude/commands/rig-help.md"
+}
