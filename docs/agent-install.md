@@ -13,9 +13,9 @@ The installer is interactive by default; the flags below bypass all prompts.
 
 | Flag | Values | What it does |
 |---|---|---|
-| `--global-only` | — | Install only the global layer: the Claude Code instruction layer by default, plus any Codex personal skills selected with `--global-agent` (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) |
+| `--global-only` | — | Install only the global layer. Without `--global-agent`, selects the recorded layer, then Claude if `claude` is on `PATH`, then Codex if `codex` is; installs the Claude instruction layer when Claude is selected (`CLAUDE_CONFIG_DIR`, default `~/.claude/`) and Codex personal skills only for `codex` or `both` |
 | `--project-only` | — | Install only the project layer (target repo) |
-| `--global-agent` | `claude` \| `codex` \| `both` \| `none` | Select global integrations independently |
+| `--global-agent` | `claude` \| `codex` \| `both` \| `none` | Select global integrations independently; this explicit choice wins over detection. `opencode` is rejected because OpenCode has no Rig global layer |
 | `--project-agent` | `claude` \| `codex` \| `opencode` \| `both` \| `all` \| comma-separated providers \| `none` | Select project integrations independently; `both` stays Claude+Codex, `all` selects all three |
 | `--preflight` | — | Validate the resolved matrix and prerequisites without writing |
 | `--json` | — | With `--preflight`, emit schema-versioned JSON only |
@@ -58,13 +58,20 @@ The installer is interactive by default; the flags below bypass all prompts.
 `--strategy` but never offered in the interactive "What are you doing?" menu, so
 a human user can never land in agent mode by accident.
 
-If agent selectors are omitted, fresh installs retain the historical Claude-only
-default. Upgrades reuse the last successful selection from
-`~/.rig/install-targets.json` and the resolved project `.rig/install-targets.json`.
-Explicit selectors take precedence. Selecting `none` or deselecting an agent never
-removes files from an earlier install.
+If `--global-agent` is omitted, the global layer is detected in this order: an
+earlier run's recorded selection, Claude when `claude` is on `PATH`, Codex when
+`codex` is on `PATH`, then Claude as a fallback. The fallback is not silent: its
+next step names `--global-agent codex|both|none`, so a machine with no Claude CLI
+no longer stops with only "Launch claude". A project-only run on that machine
+names `--project-agent codex|opencode`. Upgrades reuse the last successful
+selection from `~/.rig/install-targets.json` and the resolved project
+`.rig/install-targets.json`; explicit selectors take precedence. Selecting `none`
+or deselecting an agent never removes files from an earlier install.
 When every enabled layer explicitly resolves to `none`, the command is a verified
 no-op: it reports the matrix and writes neither destination files nor target metadata.
+Postflight capability checks run against the selected layer; when no check applies
+to that selection, the installer reports "no capability checks apply" instead of
+describing an empty run as passed.
 
 When the project target includes Codex, the installer preserves `CLAUDE.md` as the
 single project-brain source and adds it to Codex's
@@ -129,7 +136,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 | Notification opt-in | Enable notifications? | `--strategy`/`--target`/layer flags | Global layer: default off, prints `notifications: off (non-interactive, rerun with --notifications)`. `--project-only`: `notifications: off (project-only run installs no notification helper)` — the flag is a documented no-op there |
 | Installer drift check | Update / continue / exit | Any selector, including `--recover`/`--repair-stale` (they imply `--strategy upgrade`), before parsing | Warns and continues with the current version |
 | Intent menu | What are you doing? | Only when `--strategy` is omitted | Still interactive; it selects the strategy, so defaulting it could silently merge instead of upgrade |
-| Agent target menu | Global/project agents | Same flags | Suppressed; defaults stay `claude` (or the explicit selector) |
+| Agent target menu | Global/project agents | Same flags | Suppressed; the global default is detected (recorded selection, then Claude on `PATH`, then Codex on `PATH`), the project default stays `claude`, or the explicit selector is used |
 | Project target path | Target directory? | Same flags (non-tty piped stdin is still read) | Defaults to the current directory on a tty |
 | Project name | Name? | Same flags | Directory basename |
 | Base branch | Branch? | Same flags | Configured value, then `origin/HEAD`, then `main` |
@@ -169,21 +176,23 @@ there is no Rig-managed OpenCode global install; the project tier installs a nat
 ```bash
 cd ~/tools/the-rig
 ./install.sh --global-only --strategy merge
-# Then fill in the "## Stack defaults" and "## Personal context" sections:
+# Claude targets only — fill in the "## Stack defaults" and "## Personal context" sections:
 $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 ```
 
 The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
 `~/.claude/CLAUDE.md`), the on-demand rules under `CLAUDE_CONFIG_DIR/rig-rules/`,
 `CLAUDE_CONFIG_DIR/skills/`, and the global bootstrap command at
-`CLAUDE_CONFIG_DIR/commands/rig-upgrade.md`. That instruction file and its
-`rig-rules/` are Claude Code only. Codex personal skills are generated
-under `$CODEX_HOME/skills/` when `CODEX_HOME` is set, and under `~/.agents/skills/`
-otherwise, including the matching `$rig-upgrade` bootstrap skill; Codex's global
-tier is skills-only and gets no instruction file or `rig-rules/`. OpenCode has no
-Rig global layer (its runtime still loads its own global config root). Selecting
-both agents installs both delivery surfaces while project workflows remain shared
-across all projects on the machine. Run this once per machine, not per project.
+`CLAUDE_CONFIG_DIR/commands/rig-upgrade.md` when the selection includes Claude
+(the default when `claude` is on `PATH`). That instruction file and its
+`rig-rules/` are Claude Code only. When the selection includes Codex (`--global-agent
+codex` or `both`), 6 personal skills are generated under `$CODEX_HOME/skills/` when
+`CODEX_HOME` is set, and under `~/.agents/skills/` otherwise, including the matching
+`$rig-upgrade` bootstrap skill. Codex's global tier is personal skills only and gets
+no instruction file or `rig-rules/`. OpenCode has no Rig global layer (its runtime
+still loads its own global config root), and `--global-agent opencode` is rejected.
+Selecting both agents installs both delivery surfaces while project workflows remain
+shared across all projects on the machine. Run this once per machine, not per project.
 
 #### Provider configuration roots
 
@@ -299,7 +308,8 @@ The upgrade strategy auto-updates Rig-owned files (hooks, commands, processes) w
 unchanged, detects customizations and prompts, and always skips user-owned files
 (`CLAUDE.md`, `rules/`, `memory/`, `.github/`).
 
-The global `CLAUDE.md` is user-owned, with one deterministic exception: when it
+When Claude is the selected global layer, the global `CLAUDE.md` is user-owned,
+with one deterministic exception: when it
 still matches a known shipped pre-split template **exactly**, the upgrade replaces
 it with the current core and the on-demand `rig-rules/` files. Every other brain
 is preserved. A customized (or otherwise unrecognized) brain gets the new core
@@ -317,10 +327,12 @@ When re-cloning a project that already has The Rig installed:
 git clone https://github.com/laudtetteh/the-rig.git ~/tools/the-rig
 
 # 2. Install the global layer
+#    Without --global-agent: recorded selection, then Claude on PATH, then
+#    Codex on PATH. Pass --global-agent claude|codex|both|none to override.
 cd ~/tools/the-rig
 ./install.sh --global-only --strategy merge
 
-# 3. Fill in the "## Stack defaults" and "## Personal context" sections of the global brain
+# 3. Claude targets only: fill in the "## Stack defaults" and "## Personal context" sections of the global brain
 $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 
 # 4. Clone your project

@@ -93,10 +93,11 @@ Three locations work together. The installer repo produces the other two:
 └──────────────────────────┘  └───────────────────────────────────┘
 ```
 
-Claude Code loads its global layer natively. Codex consumes generated personal
-skills and supported instruction files. That global instruction file and its
-`rig-rules/` are Claude Code only: Codex's global layer is skills-only, and
-OpenCode has no Rig global layer. At project scope, all three providers work from
+Claude Code loads its global layer natively. Codex consumes the 6 generated
+personal skills when that layer is selected, plus any supported instruction files
+of its own. That global instruction file and its `rig-rules/` are Claude Code
+only: Codex's global layer is personal skills only, and OpenCode has no Rig global
+layer. At project scope, all three providers work from
 the same `.rig/` memory, rules, and processes on disk: `.claude/` is the Claude adapter,
 `.agents/skills/` contains generated Codex skills, `.codex/` contains the
 Codex hook adapter, and `.opencode/` holds generated OpenCode commands, skills,
@@ -111,9 +112,15 @@ installer does not write the legacy path. See
 ### Switching global agents
 
 The global agent selection is single-valued: `--global-agent claude`, `codex`,
-`both`, or `none`. Switching to a different selection **preserves** the previous
-provider's global files and manifest; it does not deactivate, move, or remove
-them. They simply stop being updated, so re-selecting that provider (or
+`both`, or `none`. OpenCode is not a global target; `--global-agent opencode` is
+rejected. With no selector, the installer detects the global layer instead of
+assuming Claude: an explicit selector wins, then the selection recorded by an
+earlier run, then Claude when `claude` is on `PATH`, then Codex when `codex` is on
+`PATH`. If neither CLI is found, Claude is the fallback and the error names
+`--global-agent codex|both|none`, so a machine without Claude is no longer sent
+straight to "Launch claude". Switching to a different selection **preserves** the
+previous provider's global files and manifest; it does not deactivate, move, or
+remove them. They simply stop being updated, so re-selecting that provider (or
 `both`) resumes managing the same files, and `bin/rig doctor` reports the
 preserved layer as an advisory `global_layer_selection` check. The installer
 also warns at switch time and names both remedies: re-select the provider, or
@@ -879,7 +886,10 @@ Exact delivery differs by provider, but the shared `.rig` contract does not:
 
 **Session-start baseline: ~40 KB across these current template files for a
 Claude Code target.** It is smaller wherever the provider does not load a row:
-Codex has no Rig global instruction file, and OpenCode has no Rig global layer. Installed
+Codex has no Rig global instruction file, and OpenCode has no Rig global layer. A
+machine with no `claude` also omits the global row: detection selects Claude only
+when that CLI is on `PATH` (or when an explicit or recorded selection names it), so
+a missing `claude` no longer selects the Claude layer by default. Installed
 project content and provider load order can change the actual amount read.
 
 The global brain is split: a core of identity, hard rules, command routing, and
@@ -887,8 +897,8 @@ context loading is always on, while workflow, git, code-quality, and skill-trigg
 rules live in `~/.claude/rig-rules/` and are read by instruction only when a task
 needs them (#798). Both brain templates keep explanation and rationale in HTML
 comments, which are stripped before injection (#799). This split applies to the
-Claude Code global layer only; Codex gets generated personal skills and no
-`rig-rules`, and OpenCode gets no Rig global layer.
+Claude Code global layer only; Codex gets 6 generated personal skills only when its
+global layer is selected, with no `rig-rules`, and OpenCode gets no Rig global layer.
 [`brain-injection-budget.md`](brain-injection-budget.md) records the measured
 before/after sizes, the sentence-diff proof, and the directive-to-file map.
 

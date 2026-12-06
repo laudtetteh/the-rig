@@ -116,6 +116,34 @@ assert "secret-scanning" in d["degraded_features"], d["degraded_features"]
   [ "$output" = "$FALLBACK_DIR/gitleaks" ] || return 1
 }
 
+@test "installer summary finds a fallback-only gitleaks (#915)" {
+  stub_gitleaks "$FALLBACK_DIR"
+  # Positive direction: PATH-only is off, so the shared resolver finds the
+  # custom fallback directory. The old hard-coded check only knew the two
+  # Homebrew paths, so this fails on a CI runner without them.
+  run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+    RIG_GITLEAKS_FALLBACK_DIRS="$FALLBACK_DIR" \
+    bash "$INSTALLER" --project-only --project-agent claude \
+    --target "$TEST_PROJECT" --strategy merge </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gitleaks is installed — secret scanning is active"* ]] || return 1
+  [[ "$output" == *"Degraded features: none"* ]] || return 1
+}
+
+@test "installer summary uses the shared resolver and honors RIG_GITLEAKS_PATH_ONLY (#915)" {
+  stub_gitleaks "$FALLBACK_DIR"
+  # The final summary must reflect what a commit would use. With PATH-only,
+  # the fallback copy is invisible to the hook, so the summary must report the
+  # degradation instead of a hard-coded directory check saying "none".
+  run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+    RIG_GITLEAKS_FALLBACK_DIRS="$FALLBACK_DIR" RIG_GITLEAKS_PATH_ONLY=1 \
+    bash "$INSTALLER" --project-only --project-agent claude \
+    --target "$TEST_PROJECT" --strategy merge </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Degraded features: secret-scanning (gitleaks missing)"* ]] || return 1
+  [[ "$output" != *"Degraded features: none"* ]] || return 1
+}
+
 @test "_RIG_TEST_MISSING_COMMANDS still forces preflight to report gitleaks missing" {
   stub_gitleaks "$STUB_BIN"
   run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \

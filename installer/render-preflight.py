@@ -6,6 +6,7 @@ p.add_argument("--manifest", required=True); p.add_argument("--version", require
 p.add_argument("--operation", required=True); p.add_argument("--global-agent", required=True)
 p.add_argument("--project-agent", required=True); p.add_argument("--global-enabled", action="store_true")
 p.add_argument("--project-enabled", action="store_true"); p.add_argument("--global-destination", required=True)
+p.add_argument("--global-destination-map", default=None)
 p.add_argument("--project-husky", action="store_true")
 p.add_argument("--project-destination", required=True); p.add_argument("--state-error", action="append", default=[])
 a = p.parse_args()
@@ -77,22 +78,63 @@ def agents(value):
     if value == "both": return ["claude", "codex"]
     if value == "all": return ["claude", "codex", "opencode"]
     return value.split(",")
+def destination_map(raw):
+    """Parse --global-destination-map into {provider: root}.
+
+    Returns ({}, None) when no map was supplied so callers keep today's single
+    --global-destination behaviour. Unknown providers are an error rather than
+    a silent fallback: a typo must not leave one provider unchecked (#828).
+    """
+    if raw is None or not raw.strip(): return {}, None
+    try: data = json.loads(raw)
+    except ValueError as exc: return {}, f"malformed JSON: {exc}"
+    if not isinstance(data, dict): return {}, "must be a JSON object mapping provider to root"
+    roots = {}
+    for key, value in data.items():
+        if key not in ("claude", "codex", "opencode"): return {}, f"unknown provider: {key}"
+        if not isinstance(value, str) or not value.strip(): return {}, f"destination for {key} must be a non-empty string"
+        roots[key] = value
+    return roots, None
+def global_destination_status(path):
+    """Destination is usable when it, or the parent that would create it, is writable."""
+    parent = path if os.path.isdir(path) else os.path.dirname(path)
+    return "ok" if os.path.isdir(parent) and os.access(parent, os.W_OK) else "missing"
+def selector_hint(agent):
+    """The selector that actually works when the selected provider's CLI is absent."""
+    if not any(available(x) for x in ("claude", "codex") if x != agent):
+        return (f"Install and authenticate the {agent} CLI; selectors: "
+                "--global-agent claude|codex|both|none "
+                "(project: --project-agent claude|codex|opencode).")
+    global_flags = [x for x in ("claude", "codex") if x != agent]
+    project_flags = [x for x in ("claude", "codex", "opencode") if x != agent]
+    return (f"Select a provider you have: --global-agent {'|'.join(global_flags + ['both', 'none'])} "
+            f"(project: --project-agent {'|'.join(project_flags)}).")
+def provider_remediation(agent):
+    global_flags = [x for x in ("claude", "codex") if x != agent]
+    project_flags = [x for x in ("claude", "codex", "opencode") if x != agent]
+    return (f"Install and authenticate the {agent} CLI, or select a provider you have: "
+            f"--global-agent {'|'.join(global_flags + ['both', 'none'])} "
+            f"(project: --project-agent {'|'.join(project_flags)}).")
+OPENCODE_REMEDIATION = "Install OpenCode v2.4.2; other versions are outside the supported project delivery tier"
+global_agents = agents(a.global_agent) if a.global_enabled else []
+global_destinations_root, destination_map_error = destination_map(a.global_destination_map)
+global_destinations = {agent: global_destinations_root.get(agent, a.global_destination) for agent in global_agents}
 deps = [{"id":"bash","classification":"required","scope":"both","agents":[],"status":"ok","required_for":["installer"],"remediation":"Install Bash 3.2 or newer"},
         {"id":"python3","classification":"required","scope":"both","agents":[],"status":"ok" if available("python3") else "missing","required_for":["capability-manifest"],"remediation":"Install Python 3"}]
 selected = (agents(a.global_agent) if a.global_enabled else []) + (agents(a.project_agent) if a.project_enabled else [])
-if a.global_enabled and agents(a.global_agent):
-    parent = a.global_destination if os.path.isdir(a.global_destination) else os.path.dirname(a.global_destination)
-    deps.append({"id":"global-destination","classification":"required","scope":"global","agents":agents(a.global_agent),"status":"ok" if os.path.isdir(parent) and os.access(parent, os.W_OK) else "missing","required_for":["global-install"],"remediation":"Choose a writable HOME/global destination"})
+if global_agents:
+    global_statuses = {agent: global_destination_status(root) for agent, root in global_destinations.items()}
+    deps.append({"id":"global-destination","classification":"required","scope":"global","agents":global_agents,"status":"ok" if all(status == "ok" for status in global_statuses.values()) else "missing","required_for":["global-install"],"remediation":"Choose a writable HOME/global destination","destinations":global_destinations,"destination_status":global_statuses})
 for agent in ("claude", "codex", "opencode"):
     if agent in selected:
         if agent == "opencode":
             present = available("opencode")
             detected = opencode_version() if present else None
             status = "missing" if not present else "ok" if detected == "2.4.2" else "unsupported"
-            remediation = "Install OpenCode v2.4.2; other versions are outside the supported project delivery tier"
+            remediation = OPENCODE_REMEDIATION
             deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-delivery"],"remediation":remediation})
         else:
-            deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":f"Install and authenticate the {agent} CLI"})
+            deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":provider_remediation(agent)})
 if a.project_enabled and agents(a.project_agent):
     project_destination_status, project_destination_detail = destination_status(a.project_destination)
     project_destination_dep = {"id":"project-destination","classification":"project","scope":"project","agents":agents(a.project_agent),"status":project_destination_status,"required_for":["project-install"],"remediation":"Choose an existing writable project directory"}
@@ -110,6 +152,8 @@ if a.project_enabled and agents(a.project_agent):
     if a.project_husky:
         deps.append({"id":"npx","classification":"project","scope":"project","agents":agents(a.project_agent),"status":"ok" if available("npx") else "missing","required_for":["husky-initialization"],"remediation":"Install Node.js/npm to provide npx, or decline Husky initialization"})
 errors = [{"code":"target-metadata-invalid","message":x} for x in a.state_error]
+if destination_map_error:
+    errors.append({"code":"invalid-global-destination-map","message":f"--global-destination-map is invalid: {destination_map_error}"})
 if a.global_enabled and "opencode" in agents(a.global_agent):
     errors.append({"code":"unsupported-opencode-global","message":"OpenCode global support is unavailable; select OpenCode only for the project layer"})
 try:
@@ -138,13 +182,39 @@ if a.project_enabled and "opencode" in agents(a.project_agent) and os.path.lexis
     warnings.append({"code":"opencode-agents-precedence","message":"Project AGENTS.md takes precedence over same-directory CLAUDE.md in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain before relying on its instructions"})
     degraded.append("opencode-project-brain-may-be-hidden")
 operation = "upgrade" if a.operation == "upgrade" else "repair" if a.operation == "overwrite" else "install"
-next_steps = [f"Launch {x}" for x in sorted(set(selected))]
+# Only a selected provider that preflight verified may be launched. A missing
+# CLI gets the selector that actually works instead (#828).
+provider_ready = {dep["id"]: dep["status"] == "ok" for dep in deps if dep["id"] in ("claude", "codex", "opencode")}
+next_steps = []
+for agent in sorted(set(selected)):
+    if provider_ready.get(agent): next_steps.append(f"Launch {agent}")
+    elif agent == "opencode": next_steps.append(OPENCODE_REMEDIATION)
+    else:
+        hint = selector_hint(agent)
+        if hint not in next_steps: next_steps.append(hint)
 if any(w["code"] == "opencode-agents-precedence" for w in warnings):
     next_steps = ["Inspect project AGENTS.md and explicitly include the Rig brain before using OpenCode"] + next_steps
+# Selection-dependent checks (global/project scope). A selection with none must
+# never be reported as a passing capability check (#828). Provider deps carry
+# scope "both", so include any required dep whose agents intersect the
+# selection; otherwise a missing selected CLI would still read "passed".
+_selected_agents = set(selected)
+capability_checks = [
+    dep for dep in deps
+    if dep["scope"] in ("global", "project")
+    or (dep.get("agents") and _selected_agents.intersection(dep["agents"]))
+]
+capability_failures = [dep for dep in capability_checks if dep["classification"] != "optional" and dep["status"] != "ok"]
+capability_check_status = {"count":len(capability_checks),"applicable":bool(capability_checks),"failed":len(capability_failures),
+    "result":"no-checks" if not capability_checks else "failed" if capability_failures else "passed"}
+primary_destination = a.global_destination
+if global_destinations_root:
+    for agent in ("claude", "codex", "opencode"):
+        if agent in global_destinations: primary_destination = global_destinations[agent]; break
 opencode_statuses = opencode_capability_statuses()
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
-"layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":a.global_destination},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
+"layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":primary_destination,"destinations":global_destinations},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
 "capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 CLI instruction loading; TUI instruction loading and global precedence remain unverified; instruction reload is also unverified (only permission reload is proven)","global_delivery":"supported" if opencode_statuses.get("global_delivery") == "delivered" else "unsupported","lifecycle":opencode_lifecycle_state(opencode_statuses)}},
-"dependencies":deps,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
+"dependencies":deps,"capability_checks":capability_check_status,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)
