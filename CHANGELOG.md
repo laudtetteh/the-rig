@@ -20,6 +20,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reviewed-helper retention: register, preview, and retain a session helper under `$RIG_DIR/docs/helpers/` only after the exact reviewed digest is confirmed, with refusals for unsafe content (#611).
 - Rig Tips grew from 7 to 25 entries and gained `--list`, `--show`, and `--reset`. Listing and requesting never spend a sentinel; the full 38-command coverage matrix is documented (#722).
 - OpenCode tip delivery through the verified `context` hook on V2 2.4.2: at most one tip per native session per process, child/fork sessions skipped, local and bounded, failing closed on an unproven payload (#897).
+- Structured-file partial merge for upgrades: JSON keys, TOML tables/keys, and frontmatter keys merge per key. Non-conflicting upstream changes apply, a conflicting key keeps your value and is reported, unparseable input still refuses whole, and a second upgrade stays stable (#927).
 - Fork retargeting through `[UPSTREAM_REPO]`: one slug file drives the installer and both generators, including `rig-review`'s glossary link (#887, #948).
 
 ### Changed
