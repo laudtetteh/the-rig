@@ -330,6 +330,7 @@ project_template_placeholders() {
     .rig/processes/POST_MERGE_WORKFLOW.md) printf '%s' "base upstream" ;;
     .claude/commands/rig-gaps.md) printf '%s' "upstream" ;;
     .claude/commands/rig-help.md) printf '%s' "upstream" ;;
+    .claude/commands/rig-review.md) printf '%s' "upstream" ;;
     .claude/commands/rig-upgrade.md) printf '%s' "upstream" ;;
     *) printf '%s' "" ;;
   esac
@@ -7478,6 +7479,7 @@ PYEOF
   # placeholder. project_template_placeholders() limits them to the slug.
   _subst_base_branch "$TARGET/.claude/commands/rig-gaps.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-help.md"
+  _subst_base_branch "$TARGET/.claude/commands/rig-review.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-upgrade.md"
   # .rig/processes/ may be in-repo or external
   _TARGET_RIG_DIR="$TARGET/.rig"

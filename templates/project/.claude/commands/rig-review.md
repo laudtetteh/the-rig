@@ -228,7 +228,7 @@ Review whether the change set still describes itself. The target class is
 docs directory), Rig memory (`$RIG_DIR/memory/**`), and shipped template prose
 (`<repo>/templates/**`, `install.sh`) are different classes. Name the class; a
 bare "docs" is never an answer. The vocabulary is defined in the shipped
-[glossary](https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md).
+[glossary](https://github.com/[UPSTREAM_REPO]/blob/main/docs/glossary.md).
 
 Apply four checks:
 

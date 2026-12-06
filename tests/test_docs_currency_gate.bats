@@ -377,7 +377,7 @@ if "**Documentation currency**" not in findings:
 if "**Documentation currency**" not in review.split("## Step 5", 1)[1].split("## Step 6", 1)[0]:
     raise SystemExit("findings categories omit Documentation currency")
 
-if "https://github.com/laudtetteh/the-rig/blob/main/docs/glossary.md" not in review:
+if "https://github.com/[UPSTREAM_REPO]/blob/main/docs/glossary.md" not in review:
     raise SystemExit("glossary reference is not the shipped rig-help URL form")
 if "<repo>/docs/glossary.md" in review:
     raise SystemExit("glossary points at a file a fresh install never receives")
