@@ -279,6 +279,18 @@ REWORDED = {
         "# Full stack (optional — e.g. `docker compose up` only if the project ships a compose file)",
     "docker compose up":
         "# Full stack (optional — e.g. `docker compose up` only if the project ships a compose file)",
+    # #823 retired `transcript-retention-days`: no provider exposes a provably
+    # project-owned transcript location, so the setting was removed rather than
+    # left as a documented no-op. The old fenced line and its explanatory
+    # comment units are replaced by one retirement note.
+    "# transcript-retention-days: 14":
+        "Transcript pruning is unavailable: no provider exposes a provably project-owned transcript location, so there is no retention setting to configure.",
+    "Optional retention preference, commented out by default.":
+        "Transcript pruning is unavailable: no provider exposes a provably project-owned transcript location, so there is no retention setting to configure.",
+    "The wrap workflow currently skips automatic transcript pruning even when this is a positive integer: Claude project directory names can collide, and Codex has no documented project-scoped session directory.":
+        "Transcript pruning is unavailable: no provider exposes a provably project-owned transcript location, so there is no retention setting to configure.",
+    "Pruning can resume only after a trustworthy project ownership check is available.":
+        "Transcript pruning is unavailable: no provider exposes a provably project-owned transcript location, so there is no retention setting to configure.",
 }
 
 # #852 repointed the global skills table and its lead-in at the resolved

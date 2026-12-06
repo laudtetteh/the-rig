@@ -1,0 +1,48 @@
+# The Rig project-settings registry (#823).
+#
+# One row per setting the shipped project layer accepts from CLAUDE.md. The
+# regression test for this file is tests/test_settings_registry.bats; it fails
+# when a documented setting has no row, a row is undocumented, a consumer or
+# probe is missing, a documented default disagrees with the scaffold or the
+# consumer, or a documented enum value is absent from every consumer.
+#
+# Columns are tab-separated:
+#   key               setting name as written in CLAUDE.md, without the colon
+#   layer             project (project CLAUDE.md) or global (~/.claude/CLAUDE.md)
+#   documented_default
+#                     the value a new install ships, matching
+#                     templates/project/CLAUDE.md; "-" means the setting ships
+#                     unset and its feature is off until an owner sets it
+#   consumer_kind     code (a shipped program reads and acts on the value) or
+#                     guidance (a command/process instructs the agent; the
+#                     probe asserts the generated guidance carries the value)
+#   consumers         comma-separated repository paths that read the setting;
+#                     not exhaustive, but every listed path must exist and
+#                     name the key. The first entry is the canonical reader.
+#   probe_test        tests/<file>.bats::<exact bats test title> that sets a
+#                     non-default value and asserts a behavioural difference
+#
+# Keep consumers free of line numbers: they rot. Keep probe titles exact:
+# tests/test_settings_registry.bats checks them against the bats file.
+key	layer	documented_default	consumer_kind	consumers	probe_test
+base-branch	project	main	code	templates/project/.claude/hooks/pre-tool.sh,templates/project/.husky/commit-msg,templates/project/.claude/commands/rig-review.md,templates/project/.claude/commands/rig-ship.md,templates/project/.claude/commands/rig-status.md,templates/project/.claude/commands/rig-sweep.md,templates/project/.claude/commands/rig-upgrade.md,templates/project/.rig/contextual-tips.sh,templates/project/.rig/processes/SHIP_WORKFLOW.md	tests/test_commit_policy_runtime.bats::commit-msg protects the configured base branch like main
+housekeeping	project	direct-push	code	templates/project/.claude/hooks/pre-tool.sh,templates/project/.husky/commit-msg,templates/project/.claude/commands/rig-post-merge.md,templates/project/.rig/processes/POST_MERGE_WORKFLOW.md	tests/test_commit_policy_runtime.bats::commit-msg protects the configured base branch like main
+issue-tracking	project	github	code	templates/project/bin/rig-tracker-config.py,templates/project/.husky/commit-msg,templates/project/.rig/rules/git-conventions.md,templates/project/.claude/commands/rig-sweep.md,templates/project/.claude/commands/rig-watch.md	tests/test_commit_policy_runtime.bats::commit-msg accepts a configured tracker and reference pattern
+issue-ref-pattern	project	-	code	templates/project/bin/rig-tracker-config.py	tests/test_commit_policy_runtime.bats::commit-msg accepts a configured tracker and reference pattern
+issue-ref-example	project	-	code	templates/project/bin/rig-tracker-config.py	tests/test_settings_registry.bats::probe issue-ref-example: configured example replaces the tracker preset
+issue-creator	project	user	guidance	templates/project/.claude/commands/rig-kickoff.md,templates/project/.claude/commands/rig-task.md	tests/test_settings_registry.bats::probe issue-creator: agent changes the kickoff guidance mode
+secret-scanner	project	gitleaks	code	templates/project/.husky/pre-commit	tests/test_precommit_skip_list.bats::secret-scanner: none in CLAUDE.md skips gitleaks
+commit-cleanup	project	yes	code	templates/project/.husky/commit-msg,templates/project/.husky/post-commit	tests/test_commit_cleanup.bats::commit-cleanup yes: commit-msg strips a tool footer
+progress-keep	project	20	guidance	templates/project/.claude/commands/rig-wrap.md	tests/test_memory_trim.bats::custom positive limits are honored on shipped templates
+errors-keep	project	30	guidance	templates/project/.claude/commands/rig-wrap.md	tests/test_memory_trim.bats::custom positive limits are honored on shipped templates
+pr-labels	project	-	code	templates/project/bin/rig,templates/project/.claude/commands/rig-ship.md,templates/project/.claude/commands/rig-post-merge.md,templates/project/.claude/commands/rig-wrap.md,templates/project/.claude/commands/rig-watch.md,templates/project/.rig/processes/SHIP_WORKFLOW.md	tests/test_pr_labels_setting.bats::pr-labels on: a missing expected label warns and skips instead of failing
+rig-gaps-push-target	project	-	guidance	templates/project/.claude/commands/rig-gaps.md	tests/test_settings_registry.bats::probe rig-gaps-push-target: a configured target reaches the push guidance
+commit-types	project	feat,fix,chore,refactor,docs,test,perf,devops,style	code	templates/project/.husky/commit-msg	tests/test_commit_policy_runtime.bats::commit-msg accepts project-configured custom commit types
+branch-prefixes	project	feat/,fix/,chore/,refactor/,docs/,devops/	code	templates/project/.husky/commit-msg	tests/test_commit_policy_runtime.bats::commit-msg enforces configured branch prefixes and exempts valid prefixes and base branch
+commit-subject-max-length	project	72	code	templates/project/.husky/commit-msg	tests/test_commit_policy_runtime.bats::commit-msg enforces a configured subject length
+worktree-writes	project	in-place	code	templates/project/.claude/hooks/pre-tool.sh	tests/test_codex_parity.bats::Claude primary-rooted session cannot write into another managed worktree
+test-command	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe test-command: a configured command reaches the generated review guidance
+lint-command	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe lint-command: a configured command reaches the generated review guidance
+testing	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe testing: playwright turns on the generated Playwright guidance
+staging-url	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe staging-url: a configured URL reaches the generated review report
+prod-url	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe prod-url: a configured URL reaches the generated review report

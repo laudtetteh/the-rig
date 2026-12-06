@@ -53,17 +53,28 @@ review and must not be used to authorize a merge.
 
 ## Step 1 — Read config from CLAUDE.md
 
-Extract these fields. A field is **enabled** only when it appears **uncommented** in CLAUDE.md — that is, the line does not begin with `#`. If a field is absent or commented out, skip the corresponding step silently — do not error.
+Read the review settings through the shared config reader; do not re-parse
+CLAUDE.md by hand. A field is **enabled** only when it appears uncommented in
+CLAUDE.md. An absent or commented line yields an empty value and its step is
+skipped; a duplicate or otherwise invalid declaration stops the review instead
+of silently skipping the check.
 
+<!-- rig-review-settings:start -->
 ```bash
-# From CLAUDE.md (uncommented form — lines starting with # are disabled):
-# test-command: <command>    — e.g. "cd <repo> && bats tests/test_<scope>.bats" or "pytest" or "npm test"
-# lint-command: <command>    — e.g. "bash -n install.sh" or "npm run lint"
-# base-branch: <branch>      — default: main
-# testing: playwright        — if present and uncommented, enables Playwright step
-# staging-url: <url>         — included in report if set
-# prod-url: <url>            — included in report if set
+# rig-review-settings:start
+# Exit 3 means "not set"; any other failure (duplicate, invalid value) stops here.
+TEST_COMMAND=$(python3 bin/rig-config get CLAUDE.md test-command --allow-args) || [[ $? -eq 3 ]] || exit 2
+LINT_COMMAND=$(python3 bin/rig-config get CLAUDE.md lint-command --allow-args) || [[ $? -eq 3 ]] || exit 2
+TESTING=$(python3 bin/rig-config get CLAUDE.md testing --choices playwright) || [[ $? -eq 3 ]] || exit 2
+STAGING_URL=$(python3 bin/rig-config get CLAUDE.md staging-url) || [[ $? -eq 3 ]] || exit 2
+PROD_URL=$(python3 bin/rig-config get CLAUDE.md prod-url) || [[ $? -eq 3 ]] || exit 2
+# rig-review-settings:end
 ```
+<!-- rig-review-settings:end -->
+
+`test-command:`, `lint-command:`, `testing:`, `staging-url:`, and `prod-url:`
+are documented in `<repo>/docs/customizing.md` and registered in
+`installer/settings-registry.tsv`.
 
 Also read `$RIG_DIR/rules/coding-standards.md` (if present) to inform the Style findings step.
 
@@ -124,10 +135,10 @@ safety gates as any other command.
 
 ### Tests
 
-If `test-command:` is set:
+If `$TEST_COMMAND` is non-empty:
 
 ```bash
-<test-command> 2>&1
+bash -c "$TEST_COMMAND" 2>&1
 ```
 
 If `test-command:` names the project's complete suite (for example every Bats
@@ -141,17 +152,17 @@ Record: **Pass** / **Fail**. On fail, include the last 30 lines of output in the
 
 ### Lint
 
-If `lint-command:` is set:
+If `$LINT_COMMAND` is non-empty:
 
 ```bash
-<lint-command> 2>&1
+bash -c "$LINT_COMMAND" 2>&1
 ```
 
 Record: **Pass** / **Fail**. On fail, include output.
 
 ### Playwright (opt-in)
 
-If `testing: playwright` appears uncommented in CLAUDE.md (line does not start with `#`):
+If `$TESTING` is `playwright`:
 
 ```bash
 npx playwright test 2>&1 | tail -30
@@ -294,14 +305,14 @@ Output in this format:
 
 **Branch:** <current>  **Base:** <BASE>  **Reviewed commit:** <REVIEWED_SHA>
 **Diff:** <files changed> files, +<insertions>/-<deletions>
-**Staging:** <staging-url or — N/A>  **Prod:** <prod-url or — N/A>
+**Staging:** ${STAGING_URL:-— N/A}  **Prod:** ${PROD_URL:-— N/A}
 
 ### Validation
 
 | Check | Command | Status |
 |---|---|---|
-| Tests | `<test-command>` | ✅ Pass / ❌ Fail / — N/A |
-| Lint | `<lint-command>` | ✅ Pass / ❌ Fail / — N/A |
+| Tests | `${TEST_COMMAND:-—}` | ✅ Pass / ❌ Fail / — N/A |
+| Lint | `${LINT_COMMAND:-—}` | ✅ Pass / ❌ Fail / — N/A |
 | Playwright | — | ✅ Pass / ❌ Fail / — N/A |
 
 Full local suite: **not run** — focused checks above; CI owns the complete suite.

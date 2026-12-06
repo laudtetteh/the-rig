@@ -62,6 +62,40 @@ setup() {
   [[ "$output" == *"must contain one value"* ]] || return 1
 }
 
+@test "rig-config: --allow-args preserves quoting, operators, and strips a comment" {
+  printf '%s\n' 'test-command: bats tests/test_settings_registry.bats' > "$CONFIG"
+  run python3 "$READER" get "$CONFIG" test-command --allow-args
+  [ "$status" -eq 0 ]
+  [ "$output" = "bats tests/test_settings_registry.bats" ]
+
+  printf '%s\n' 'test-command: pytest -k "not slow" tests/  # focused' > "$CONFIG"
+  run python3 "$READER" get "$CONFIG" test-command --allow-args
+  [ "$status" -eq 0 ]
+  [ "$output" = 'pytest -k "not slow" tests/' ]
+
+  printf '%s\n' 'test-command: cd app && bats tests/' > "$CONFIG"
+  run python3 "$READER" get "$CONFIG" test-command --allow-args
+  [ "$status" -eq 0 ]
+  [ "$output" = "cd app && bats tests/" ]
+
+  printf '%s\n' 'test-command: "pytest -k smoke"' > "$CONFIG"
+  run python3 "$READER" get "$CONFIG" test-command --allow-args
+  [ "$status" -eq 0 ]
+  [ "$output" = "pytest -k smoke" ]
+
+  printf 'test-command: pytest\n' > "$CONFIG"
+  run python3 "$READER" get "$CONFIG" test-command
+  [ "$status" -eq 0 ]
+  [ "$output" = pytest ]
+}
+
+@test "rig-config: --allow-args is refused for a non-command setting" {
+  printf 'commit-cleanup: yes\n' > "$CONFIG"
+  run python3 "$READER" get "$CONFIG" commit-cleanup --allow-args
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--allow-args is only valid for: lint-command, test-command"* ]] || return 1
+}
+
 @test "rig-config: commented-out example lines are not declarations" {
   printf '# commit-cleanup: no\n' > "$CONFIG"
   run python3 "$READER" get "$CONFIG" commit-cleanup --default yes --choices yes,no

@@ -221,16 +221,12 @@ commit-cleanup: yes
 
 `pr-labels:` (`on`/`off`; absent requires `type:`/`area:` labels) governs ship, post-merge, and `pr review-metadata` label actions.
 
-```
-# transcript-retention-days: 14
-```
-
 <!--
-  Optional retention preference, commented out by default. The wrap workflow
-  currently skips automatic transcript pruning even when this is a positive
-  integer: Claude project directory names can collide, and Codex has no documented
-  project-scoped session directory. Pruning can resume only after a trustworthy
-  project ownership check is available.
+  Transcript pruning is unavailable: no provider exposes a provably
+  project-owned transcript location, so there is no retention setting to
+  configure. Claude project directory names can collide and Codex has no
+  documented project-scoped session directory; the wrap workflow always skips
+  pruning rather than risk deleting another project's transcripts.
 -->
 
 ```
