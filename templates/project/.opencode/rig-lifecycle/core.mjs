@@ -265,6 +265,167 @@ function normalizeTokens(tokens) {
 }
 
 
+// ── Contextual tips ─────────────────────────────────────────────────────────
+//
+// OpenCode 2.4.2 delivers no session-start hook that can carry the Rig's
+// deterministic tip. The one verified injection path is the `context` session
+// hook: it receives the request's `system` array (text parts) and `messages`,
+// and a part appended to `system` appears in the model request (#897).
+//
+// The catalog itself is unchanged and provider-neutral: the same
+// `$RIG_DIR/contextual-tips.sh` and the same one-tip/sentinel semantics that
+// Claude Code and Codex use. This module only decides whether the payload is
+// safe to touch and whether the collector output is genuine catalog copy.
+//
+// `TIP_SOURCE` is `startup` because OpenCode does not distinguish a fresh
+// session from a resume at the context hook. `collect_contextual_tip` treats
+// `startup` and `resume` identically, so the choice cannot change which tip is
+// selected.
+export const TIP_SOURCE = "startup";
+export const TIP_TIMEOUT_MS = 2000;
+export const TIP_MAX_CHARS = 2000;
+export const TIP_PREFIX = "Rig tip (";
+export const TIP_CATALOG_NAME = "contextual-tips.sh";
+// A session-identity lookup is bounded; an unbounded await would block the
+// first model request on an unresponsive runtime.
+export const TIP_SESSION_LOOKUP_MS = 1000;
+// The in-process attempt guard is capped so a long-lived server cannot grow it
+// without bound. Clearing it only risks one duplicate attempt in a process that
+// has seen more distinct sessions than this; the catalog sentinel still
+// suppresses the same tip across processes.
+export const TIP_ATTEMPT_LIMIT = 512;
+
+/** The project-local catalog is resolved from the same Rig directory. */
+export function resolveTipCatalogPath(rigDir) {
+  return path.join(rigDir, TIP_CATALOG_NAME);
+}
+
+/**
+ * Decide whether a context payload can carry an injected tip.
+ *
+ * Proven V2.4.2 shape: `{ sessionID, model, system, messages, options, agent,
+ * tools }` where `system` is an array of `{ type: "text", text }` parts. Any
+ * other shape is refused rather than guessed: injecting into a payload the
+ * fixture did not prove would be an unverified delivery claim.
+ */
+export function selectTipContext(event) {
+  if (!isRecord(event)) return { ok: false, reason: "context is not an object" };
+  const sessionID = event.sessionID;
+  if (!isNonEmptyString(sessionID) || !SESSION_ID.test(sessionID)) {
+    return { ok: false, reason: "context has no valid sessionID" };
+  }
+  if (!Array.isArray(event.system)) {
+    return { ok: false, reason: "context has no system array" };
+  }
+  for (const part of event.system) {
+    if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") {
+      return { ok: false, reason: "context system is not text parts" };
+    }
+  }
+  return { ok: true, sessionID };
+}
+
+/** A derived (child or fork) session never receives a tip. */
+export function isDerivedSession(info) {
+  return isRecord(info) && (Boolean(info.parentID) || Boolean(info.fork));
+}
+
+/**
+ * Validate collector output. Only catalog copy that begins with the fixed
+ * prefix is accepted, so stray stdout, a shell error, or a truncated capture
+ * can never become injected context. Returns `null` when nothing is deliverable.
+ */
+export function tipFromOutput(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.replace(/\r\n/g, "\n").trim();
+  if (!text || text.length > TIP_MAX_CHARS) return null;
+  if (!text.startsWith(TIP_PREFIX)) return null;
+  return text;
+}
+
+/** The one part shape the fixture proved for `context.system`. */
+export function tipInjectionPart(text) {
+  return { type: "text", text };
+}
+
+/**
+ * Resolve a promise with a bound. Returns `{ ok, value }` or
+ * `{ ok: false, reason }` on rejection or timeout; it never rejects.
+ */
+export function within(promise, ms) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, reason: "timeout" });
+    }, ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: true, value });
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: false, reason: String(error) });
+      },
+    );
+  });
+}
+
+/**
+ * Build the one-tip-per-session injector.
+ *
+ * `getSession` must resolve a session's native record; it is bounded by
+ * `lookupMs` and any rejection or timeout fails closed (no tip) because an
+ * unknown identity cannot be proven to be a user session. `collect` returns
+ * catalog output. A fresh injector is a fresh process: the in-memory guard is
+ * per process, and the catalog's own sentinel file is the cross-process guard.
+ */
+export function createTipInjector({
+  getSession,
+  collect,
+  log = () => {},
+  lookupMs = TIP_SESSION_LOOKUP_MS,
+}) {
+  if (typeof collect !== "function") throw new TypeError("collect must be a function");
+  const attempted = new Set();
+
+  return async function handleContext(event) {
+    const target = selectTipContext(event);
+    if (!target.ok) return false;
+    if (attempted.has(target.sessionID)) return false;
+    if (attempted.size >= TIP_ATTEMPT_LIMIT) attempted.clear();
+    attempted.add(target.sessionID);
+
+    if (typeof getSession !== "function") return false;
+    let lookup;
+    try {
+      lookup = await within(getSession(target.sessionID), lookupMs);
+    } catch {
+      // A synchronous throw is the same unknown identity as a rejection.
+      return false;
+    }
+    if (!lookup.ok) return false;
+    if (isDerivedSession(lookup.value)) return false;
+
+    let tip = null;
+    try {
+      tip = tipFromOutput(await collect());
+    } catch {
+      return false;
+    }
+    if (!tip) return false;
+    event.system.push(tipInjectionPart(tip));
+    log({ kind: "tip.injected", sessionID: target.sessionID, chars: tip.length });
+    return true;
+  };
+}
+
 /**
  * A bounded replay guard. `isNew(key)` returns true and records the key the
  * first time it is seen, false afterwards. A `null` key always returns true:

@@ -2,18 +2,22 @@
 
 Rig tips are short, deterministic suggestions that teach one workflow at the
 moment its evidence appears. They are product text, not documentation the agent
-reads later: at most one tip is injected per session, and only by the providers
-that inject session-start context.
+reads later: at most one tip is injected per session per process, and only by
+the providers with a verified injection path.
 
 ## Delivery and cadence
 
 - **Claude Code** and **Codex** receive tips through their session-start hook.
   Invocations render as `/rig-x` and `$rig-x` respectively.
-- **OpenCode** observes the same session lifecycle but injects no context yet,
-  so OpenCode sessions do not receive tips. Its invocation form (`/rig-x`) is
-  already mapped so delivery can be enabled without rewriting the catalog.
+- **OpenCode** receives tips through the project `rig-lifecycle` adapter at the
+  first model request of a user session, using the verified `context` hook's
+  mutable `system` parts. Invocations render as `/rig-x`. The adapter attempts
+  once per native session per process, skips child and fork sessions, runs the
+  catalog locally with a 2 s bound, and injects only catalog copy.
 - At most **one** tip is selected per session-start or resume. The current
-  catalog priority decides which one wins; the rest stay eligible.
+  catalog priority decides which one wins; the rest stay eligible. The
+  in-process attempt guard is per OpenCode process; the one-time sentinel below
+  is the cross-process guard for every provider.
 - A selected tip writes a one-time sentinel at
   `$RIG_DIR/memory/tips/.tip-<id>-shown` and is not shown again for 30 days.
 
@@ -68,6 +72,12 @@ tolerate. Add evidence only when the statement it makes is literally checkable
 in the project.
 
 ## Coverage matrix
+
+All three providers share this catalog and this matrix: a row's evidence and
+suppression behave identically, and a delivered tip renders with the active
+provider's invocation form. OpenCode applies the matrix at the first model
+request of a user session, once per session per process; subagent sessions are
+skipped.
 
 Every shipped command has either a tip or a recorded reason it does not. "No
 tip" entries are deliberate: they are either user-initiated with no local

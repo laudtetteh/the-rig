@@ -54,7 +54,7 @@
       "status": "delivered",
       "evidence": "templates/project/.opencode/plugins/rig-lifecycle.ts:1",
       "consumer": "doctor opencode_lifecycle_consumer",
-      "reason": "The rig-lifecycle adapter registers the prompt and context hooks and writes normalized prompt-admission and context-snapshot records to RIG_OPENCODE_LIFECYCLE_LOG when it is set. Observation only; nothing is injected into the model context (see compaction_injection).",
+      "reason": "The rig-lifecycle adapter registers the prompt and context hooks and writes normalized prompt-admission and context-snapshot records to RIG_OPENCODE_LIFECYCLE_LOG when it is set. No observation record is injected into the model context (see compaction_injection). The one injection it performs is a bounded contextual tip delivered through the context hook's system parts (#897).",
       "claim_terms": [
         "prompt/context observation",
         "context snapshots",

@@ -40,11 +40,12 @@ No arguments. Output the tables below directly — do not read individual comman
 ## Rig tips
 
 One-line workflow suggestions delivered at session start by the Claude Code and
-Codex hooks — at most one per session. OpenCode observes the session but injects
-no context, so it receives no tips yet. Invocations use the active provider's
-form: `/rig-x` in Claude Code and OpenCode, `$rig-x` in Codex. Each tip fires on
-specific local evidence and stays quiet when its command is not installed or was
-already invoked. The full catalog and the per-command coverage matrix are in
+Codex hooks, and at the first model request of an OpenCode user session by the
+project `rig-lifecycle` adapter — at most one per session per process, with
+subagent sessions skipped. Invocations use the active provider's form: `/rig-x`
+in Claude Code and OpenCode, `$rig-x` in Codex. Each tip fires on specific local
+evidence and stays quiet when its command is not installed or was already
+invoked. The full catalog and the per-command coverage matrix are in
 `<repo>/docs/rig-tips.md`.
 
 List or request them directly. The script resolves the repository and `$RIG_DIR`

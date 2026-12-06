@@ -450,10 +450,10 @@ hooks, memory files, provider wiring, and pending flags in one pass. See
 ## How it works at session start
 
 When you open Claude Code, Codex, or OpenCode in a project using The Rig, Claude
-Code and Codex establish the shared lifecycle through their hooks; OpenCode's
-adapters observe the session without injecting context:
+Code and Codex establish the shared lifecycle through their hooks, and OpenCode's
+project adapters observe it and inject one bounded contextual tip:
 
-1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter observes the prompt but injects no context)
+1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter injects at most one tip at the first model request instead)
 2. Claude Code loads machine/user instructions such as `~/.claude/CLAUDE.md` and
    its on-demand `~/.claude/rig-rules/`; Codex loads
    `${CODEX_HOME:-$HOME/.codex}/AGENTS.override.md` or
@@ -486,8 +486,10 @@ gaps, branch history, sessions, issue references, and the install manifest). A
 shared deterministic catalog selects the highest-priority applicable tip,
 suppresses commands that are unavailable or already used, and records a one-time
 sentinel under `$RIG_DIR/memory/tips/`. Tips are delivered by the Claude Code and Codex
-session-start hooks; OpenCode's adapters observe the session but inject no
-context, so OpenCode sessions do not receive tips yet.
+session-start hooks, and in OpenCode by the project lifecycle adapter, which
+adds at most one tip to the model context once per session per process through
+the verified `context` hook (local catalog, bounded 2 s call, no network;
+subagent sessions receive none).
 
 List or request the catalog at any time with
 `bash "$RIG_DIR/contextual-tips.sh" --list`; `--show <id>` prints one tip and

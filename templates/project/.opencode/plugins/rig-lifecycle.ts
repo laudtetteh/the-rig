@@ -1,4 +1,5 @@
-// The Rig — OpenCode prompt/context and compaction observation (Cap 3 + 4).
+// The Rig — OpenCode prompt/context and compaction observation (Cap 3 + 4),
+// plus bounded one-tip delivery (#897).
 //
 // Runtime contract: OpenCode 2.4.2 only. This plugin registers the prompt,
 // context, and compaction session hooks plus an event subscription, normalizes
@@ -6,6 +7,16 @@
 // validated observation records (JSONL) to
 // `$RIG_DIR/memory/opencode-lifecycle.jsonl` by default; the file rotates at
 // 1 MiB and `RIG_OPENCODE_LIFECYCLE_LOG` overrides the location.
+//
+// Tip delivery rides the same `context` hook because it is the one verified
+// OpenCode 2.4.2 injection path: the hook's `system` array is mutable and a
+// text part appended there reaches the model request. At most one tip is
+// collected per session per process, through the same project-local
+// `.rig/contextual-tips.sh` catalog and one-tip/sentinel rules Claude Code and
+// Codex use. The collector is a local shell call with a fixed timeout; it is
+// never retried within the session and a malformed or unexpected payload
+// yields no tip. No observation record is ever injected.
+//
 // It does not persist a Rig session record, bind session identity, or claim
 // wrap/subagent/end parity.
 //
@@ -16,16 +27,23 @@
 // observer must not abort a model run the way the guard aborts a mutation.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs"
+import { spawn } from "node:child_process"
 import { dirname } from "node:path"
 import {
   SUPPORTED_VERSION,
+  TIP_MAX_CHARS,
+  TIP_SOURCE,
+  TIP_TIMEOUT_MS,
   createDeduplicator,
+  createTipInjector,
   normalizeCompactionEvent,
   normalizeContext,
   normalizePromptAdmission,
   resolveLifecycleLogPath,
   resolveRigDir,
+  resolveTipCatalogPath,
   shouldRotateLog,
+  tipFromOutput,
 } from "../rig-lifecycle/core.mjs"
 
 function redact(value) {
@@ -75,6 +93,86 @@ export default {
     }
     const dedupe = createDeduplicator()
 
+    // Run the unchanged project-local catalog with a fixed timeout. Resolves to
+    // validated catalog copy or null; it never rejects and never writes to the
+    // session's stdout/stderr.
+    const collectTip = (root: string, rigDir: string) =>
+      new Promise<string | null>((resolve) => {
+        const script = resolveTipCatalogPath(rigDir)
+        try {
+          if (!statSync(script).isFile()) return resolve(null)
+        } catch {
+          return resolve(null)
+        }
+        let settled = false
+        const finish = (value: string | null) => {
+          if (settled) return
+          settled = true
+          resolve(value)
+        }
+        let child: any
+        try {
+          child = spawn(
+            "bash",
+            ["-c", 'source "$1" 2>/dev/null || exit 0; collect_contextual_tip', "rig-tips", script],
+            {
+              cwd: root,
+              env: {
+                ...process.env,
+                REPO: root,
+                RIG_DIR: rigDir,
+                RIG_AGENT: "opencode",
+                RIG_TIP_SOURCE: TIP_SOURCE,
+              },
+              stdio: ["ignore", "pipe", "ignore"],
+              // A new process group lets the timeout kill the collector and any
+              // git/grep/find child it spawned, not just the shell.
+              detached: process.platform !== "win32",
+            },
+          )
+        } catch {
+          return finish(null)
+        }
+        const timer = setTimeout(() => {
+          try {
+            if (process.platform !== "win32" && child.pid) {
+              process.kill(-child.pid, "SIGKILL")
+            } else {
+              child.kill("SIGKILL")
+            }
+          } catch {
+            // A process that already exited needs no kill.
+          }
+          finish(null)
+        }, TIP_TIMEOUT_MS)
+        let out = ""
+        child.stdout?.on("data", (chunk: any) => {
+          if (out.length < TIP_MAX_CHARS * 2) out += String(chunk)
+        })
+        child.on("error", () => {
+          clearTimeout(timer)
+          finish(null)
+        })
+        child.on("close", (code: number | null) => {
+          clearTimeout(timer)
+          finish(code === 0 ? tipFromOutput(out) : null)
+        })
+      })
+
+    // One bounded tip attempt per native session per process, through the
+    // shared catalog. An absent, failing, or unresponsive `session.get` fails
+    // closed: an unproven identity is not a user session.
+    const injectTip = createTipInjector({
+      getSession: typeof ctx?.session?.get === "function"
+        ? (sessionID: string) => ctx.session.get({ sessionID })
+        : undefined,
+      collect: () => {
+        const root: string = ctx?.location?.directory || initialRoot
+        return collectTip(root, resolveRigDir(root))
+      },
+      log,
+    })
+
     await ctx.session.hook("prompt", (event: any) => {
       const result = normalizePromptAdmission(event)
       if (!result.ok) {
@@ -85,13 +183,18 @@ export default {
       log(result.record)
     })
 
-    await ctx.session.hook("context", (event: any) => {
+    await ctx.session.hook("context", async (event: any) => {
       const result = normalizeContext(event)
       if (!result.ok) {
         log({ kind: "error", reason: result.reason })
         return
       }
       log(result.record)
+      try {
+        await injectTip(event)
+      } catch {
+        // Tip delivery is best-effort and must never abort the model run.
+      }
     })
 
     await ctx.session.hook("compaction", (event: any) => {

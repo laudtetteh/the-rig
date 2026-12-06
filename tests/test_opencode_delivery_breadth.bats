@@ -20,7 +20,7 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/opencode/delivery-breadth-contract.py"
 }
 
-@test "delivery-breadth fixture pins 2.4.2 and probes global and TUI" {
+@test "delivery-breadth fixture pins 2.4.2 and probes global, TUI, and tips" {
   [ -f "$FIXTURE" ]
   run grep -F 'EXPECTED = "2.4.2"' "$FIXTURE"
   [ "$status" -eq 0 ]
@@ -29,6 +29,8 @@ setup() {
   run grep -F 'def run_global_cli' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F 'def run_tui' "$FIXTURE"
+  [ "$status" -eq 0 ]
+  run grep -F 'def run_tips' "$FIXTURE"
   [ "$status" -eq 0 ]
   # The legacy ~/.claude probe is the evidence for the installer decision.
   run grep -F 'legacy_skill_marker_persisted' "$FIXTURE"
@@ -146,5 +148,24 @@ assert {"prompt", "title", "context"} <= set(tui["hooks_fired"]), tui
 assert tui["execute_before_tool"] == "write", tui
 assert tui["execute_before_matches_prompt"] is True, tui
 assert tui["tool_side_effect_observed"] is True, tui
+
+# #897: the shipped adapter delivers exactly one catalog tip through the
+# mutation-proven context.system part, once per session, and nothing without
+# qualifying local evidence.
+with_evidence = evidence["tips"]["with_evidence"]
+assert with_evidence["exit"] == 0, with_evidence
+assert with_evidence["model_requests"] >= 2, with_evidence
+assert with_evidence["tool_side_effect_observed"] is True, with_evidence
+assert with_evidence["tip_marker_occurrences"] == 1, with_evidence
+assert max(with_evidence["per_request_counts"] or [0]) == 1, with_evidence
+assert with_evidence["tip_injected_records"] == 1, with_evidence
+assert with_evidence["invocation_rendered"] is True, with_evidence
+
+without_evidence = evidence["tips"]["without_evidence"]
+assert without_evidence["exit"] == 0, without_evidence
+assert without_evidence["model_requests"] >= 2, without_evidence
+assert without_evidence["tip_marker_occurrences"] == 0, without_evidence
+assert without_evidence["tip_injected_records"] == 0, without_evidence
+assert without_evidence["invocation_rendered"] is False, without_evidence
 PY
 }

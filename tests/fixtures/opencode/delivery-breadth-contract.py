@@ -50,6 +50,18 @@ EXPECTED = "2.4.2"
 SHA256 = "7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649"
 SES_RE = re.compile(r"^ses_[A-Za-z0-9_-]+$")
 
+# #897 delivery: the shipped lifecycle adapter injects at most one catalog tip
+# through the mutation-proven `context.system` array. The marker is the fixed
+# catalog prefix, so a probe cannot accidentally match unrelated prompt text.
+TIP_MARKER = "Rig tip ("
+TIP_MARKER_INVOCATION = "Run /rig-debug"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+TIP_FILES = (
+    ("templates/project/.opencode/plugins/rig-lifecycle.ts", ".opencode/plugins/rig-lifecycle.ts"),
+    ("templates/project/.opencode/rig-lifecycle/core.mjs", ".opencode/rig-lifecycle/core.mjs"),
+    ("templates/project/.rig/contextual-tips.sh", ".rig/contextual-tips.sh"),
+)
+
 GLOBAL_AGENTS_MARKER = "RIG_GLOBAL_AGENTS_MARKER"
 GLOBAL_COMMAND_MARKER = "RIG_GLOBAL_COMMAND_MARKER"
 GLOBAL_SKILL_MARKER = "RIG_GLOBAL_SKILL_MARKER"
@@ -422,6 +434,76 @@ def run_tui(layout):
     }
 
 
+def run_tips(layout, with_evidence):
+    """#897: one catalog tip reaches the model request through `context.system`.
+
+    The real shipped adapter and the real project catalog are copied into the
+    fixture project, so this measures delivery, not a probe plugin. The mock
+    calls one tool, which forces a second model request. The tip appears in
+    exactly one request, and never appears without qualifying local evidence.
+
+    This count proves delivery and non-duplication. It does **not** prove the
+    adapter's in-process once-only guard: the second request's context payload
+    is rejected by the observer's own validation (a tool-result message lacks
+    the proven id/role shape), so the guard is covered by the non-live unit
+    test in tests/test_opencode_lifecycle_consumer.bats.
+    """
+    for probe in (layout.global_root / "plugins" / "global-probe.ts",
+                  layout.global_root / "AGENTS.md",
+                  layout.global_root / "commands" / "rig-global-cmd.md"):
+        if probe.exists():
+            probe.unlink()
+    for source, relative in TIP_FILES:
+        destination = layout.project / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((REPO_ROOT / source).read_bytes())
+    (layout.project / "opencode.jsonc").write_text(json.dumps({
+        "$schema": "https://opencode.ai/config.json",
+        "model": "local/coder",
+        "permissions": [{"action": "*", "resource": "*", "effect": "allow"}],
+    }, indent=1), encoding="utf-8")
+
+    memory = layout.project / ".rig" / "memory"
+    memory.mkdir(parents=True, exist_ok=True)
+    if with_evidence:
+        # The highest-priority catalog row: a recorded failure in ERRORS.md.
+        (memory / "ERRORS.md").write_text("## [2026-12-05] — fixture failure\n", encoding="utf-8")
+    # Only rig-debug is installed, so every other catalog row is suppressed as
+    # unavailable and the negative case cannot select a different tip.
+    (layout.project / ".opencode" / "commands").mkdir(parents=True, exist_ok=True)
+    (layout.project / ".opencode" / "commands" / "rig-debug.md").write_text(
+        "---\ndescription: tips probe\n---\nprobe\n", encoding="utf-8")
+
+    target = layout.project / "tip-target.txt"
+    layout.target_file.write_text(str(target))
+    if target.exists():
+        target.unlink()
+    if layout.plugin_log.exists():
+        layout.plugin_log.unlink()
+    run = subprocess.run(
+        [str(BINARY), "--standalone", "run", "--auto", "--title", "rig-tips-probe",
+         "--model", "local/coder", "--format", "json", "RIG_TIPS_PROBE"],
+        cwd=str(layout.project), env=layout.env, capture_output=True, text=True,
+        timeout=180, stdin=subprocess.DEVNULL,
+    )
+    bodies = requests_text(layout)
+    per_request = [line.count(TIP_MARKER) for line in bodies.splitlines() if line.strip()]
+    lifecycle = memory / "opencode-lifecycle.jsonl"
+    records = []
+    if lifecycle.exists():
+        records = [json.loads(line) for line in lifecycle.read_text().splitlines() if line.strip()]
+    return {
+        "exit": run.returncode,
+        "model_requests": len(per_request),
+        "tip_marker_occurrences": sum(per_request),
+        "per_request_counts": per_request,
+        "invocation_rendered": TIP_MARKER_INVOCATION in bodies,
+        "tip_injected_records": sum(1 for record in records if record.get("kind") == "tip.injected"),
+        "tool_side_effect_observed": target.exists(),
+        "stderr_tail": re.sub(r"\x1b\[[0-9;]*m", "", run.stderr).strip()[-200:],
+    }
+
+
 def main():
     global BINARY
     if len(sys.argv) != 2 or not Path(sys.argv[1]).is_file():
@@ -448,11 +530,24 @@ def main():
     finally:
         tui_layout.close()
 
+    tips_evidence_layout = Layout(tool_mode=True)
+    try:
+        tips_with_evidence = run_tips(tips_evidence_layout, with_evidence=True)
+    finally:
+        tips_evidence_layout.close()
+
+    tips_control_layout = Layout(tool_mode=True)
+    try:
+        tips_without_evidence = run_tips(tips_control_layout, with_evidence=False)
+    finally:
+        tips_control_layout.close()
+
     print(json.dumps({
         "version": EXPECTED,
         "mode": "isolated global config root + standalone CLI/served API + PTY TUI, loopback mock",
         "global": {"cli": global_cli, "discovery": global_discovery},
         "tui": tui,
+        "tips": {"with_evidence": tips_with_evidence, "without_evidence": tips_without_evidence},
     }, indent=2, sort_keys=True))
 
 

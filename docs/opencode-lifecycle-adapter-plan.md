@@ -8,6 +8,8 @@ observe prompt admission, context snapshots, and compaction (Caps 3 and 4), and
 observe durable end and subagent lineage (Caps 5 and 6) for the exact V2 `2.4.2`
 runtime. No adapter injects compaction into the model context, runs a wrap
 obligation, controls a subagent, or delivers to the global tier. The
+`rig-lifecycle` adapter does deliver at most one bounded contextual tip per
+session through the proven `context` hook (#897). The
 machine-readable status is [`installer/opencode-capabilities.json`](../installer/opencode-capabilities.json).
 
 ## Goal
@@ -28,6 +30,7 @@ implement, advertise, or test capabilities beyond the evidence available.
 | Native session identity (binding) | **Delivered for V2.4.2** | `rig-session.ts`, session-binding-contract.py, identity-lineage-contract.py |
 | Session consumers (exact resolution) | **Delivered for V2.4.2** | bind, exact resolve, end consumption, explicit reap; automatic wrap remains gated |
 | Lifecycle events (prompt/context + compaction observation) | **Delivered** | `rig-lifecycle.ts`, prompt-compaction-contract.py |
+| Contextual tips (one per session) | **Delivered for the tested standalone mode** | `rig-lifecycle.ts`, delivery-breadth-contract.py (#897) |
 | Durable end and lineage observation | **Delivered** | `rig-observer.ts`, end-observer-contract.py |
 | End consumption (record retirement) | **Delivered** | `bin/rig session reconcile` retires the matching bound record |
 | Wrap obligation | Gated | no automatic checkpoint/wrap obligation is installed |

@@ -76,6 +76,126 @@ JS
   [ "$status" -eq 0 ]
 }
 
+@test "lifecycle consumer delivers at most one validated catalog tip through context.system" {
+  command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+const tip = "Rig tip (workflow): test"
+const event = (id) => ({
+  sessionID: "ses_" + id,
+  system: [{ type: "text", text: "system" }],
+  model: { id: "coder", providerID: "local" },
+  messages: [],
+})
+
+// The proven V2.4.2 context shape is accepted; anything else is refused so an
+// unverified payload can never become an injection claim.
+const valid = core.selectTipContext({ sessionID: "ses_abc", system: [{ type: "text", text: "x" }] })
+if (!valid.ok || valid.sessionID !== "ses_abc") fail("valid context rejected")
+for (const bad of [
+  null,
+  {},
+  { sessionID: "not-a-session", system: [] },
+  { sessionID: "ses_abc" },
+  { sessionID: "ses_abc", system: ["raw string"] },
+  { sessionID: "ses_abc", system: [{ type: "image", text: "x" }] },
+]) {
+  if (core.selectTipContext(bad).ok) fail("accepted unproven context: " + JSON.stringify(bad))
+}
+
+// Only genuine catalog copy is deliverable.
+if (core.tipFromOutput("  Rig tip (workflow): hi \n") !== "Rig tip (workflow): hi")
+  fail("catalog copy not normalized")
+for (const bad of ["", "error: boom", "Rig tip (" + "x".repeat(core.TIP_MAX_CHARS)]) {
+  if (core.tipFromOutput(bad) !== null) fail("non-catalog output accepted: " + bad.slice(0, 24))
+}
+if (core.TIP_TIMEOUT_MS !== 2000 || core.TIP_MAX_CHARS !== 2000) fail("tip bounds changed")
+
+// One process, two VALID payloads for the same session: exactly one push.
+let collects = 0
+const sameSession = core.createTipInjector({
+  getSession: async () => ({ sessionID: "ses_one" }),
+  collect: async () => { collects += 1; return tip },
+})
+const first = event("one")
+const second = event("one")
+if (!(await sameSession(first))) fail("first valid context did not deliver")
+if (await sameSession(second)) fail("second valid context re-delivered in one process")
+if (collects !== 1) fail("collector ran more than once: " + collects)
+if (first.system.length !== 2 || second.system.length !== 1) fail("unexpected system pushes")
+
+// Per session, not per process: another session gets its own one attempt.
+if (!(await sameSession(event("two")))) fail("second session did not deliver")
+
+// Derived sessions are skipped without running the collector.
+let derivedCollects = 0
+const derived = core.createTipInjector({
+  getSession: async () => ({ parentID: "ses_parent" }),
+  collect: async () => { derivedCollects += 1; return tip },
+})
+if (await derived(event("child"))) fail("child session delivered a tip")
+if (derivedCollects !== 0) fail("collector ran for a derived session")
+
+// Fail closed on an unknown identity: rejection, timeout, and absence.
+const rejecting = core.createTipInjector({
+  getSession: async () => { throw new Error("lookup failed") },
+  collect: async () => tip,
+})
+if (await rejecting(event("throw"))) fail("delivered after a failed identity lookup")
+const syncThrow = core.createTipInjector({
+  getSession: () => { throw new Error("synchronous lookup failure") },
+  collect: async () => tip,
+})
+if (await syncThrow(event("sync"))) fail("delivered after a synchronous identity throw")
+const hanging = core.createTipInjector({
+  getSession: () => new Promise(() => {}),
+  collect: async () => tip,
+  lookupMs: 10,
+})
+if (await hanging(event("hang"))) fail("delivered after an unresponsive identity lookup")
+const absent = core.createTipInjector({ collect: async () => tip })
+if (await absent(event("absent"))) fail("delivered without an identity lookup")
+
+// The in-memory guard is per process. A fresh process (fresh injector) may
+// attempt again; the catalog sentinel is the cross-process guard, and the
+// shell-level sentinel case lives in test_contextual_tips.bats.
+const processA = core.createTipInjector({ getSession: async () => null, collect: async () => tip })
+const processB = core.createTipInjector({ getSession: async () => null, collect: async () => tip })
+if (!(await processA(event("cross")))) fail("first process did not attempt")
+if (!(await processB(event("cross")))) fail("second process did not attempt")
+
+// Non-catalog output is refused at the injector boundary too.
+const bad = core.createTipInjector({ getSession: async () => null, collect: async () => "error: boom" })
+if (await bad(event("bad"))) fail("non-catalog output delivered")
+
+if (!(core.TIP_ATTEMPT_LIMIT > 0)) fail("in-process attempt guard is unbounded")
+if (core.TIP_SESSION_LOOKUP_MS !== 1000) fail("identity lookup bound changed")
+if (core.resolveTipCatalogPath("/p/.rig") !== "/p/.rig/" + core.TIP_CATALOG_NAME)
+  fail("catalog path wrong")
+const part = core.tipInjectionPart("text")
+if (part.type !== "text" || part.text !== "text") fail("injection part shape wrong")
+JS
+  [ "$status" -eq 0 ]
+
+  # The adapter must use the shared catalog, not a copy of the rules, and must
+  # hand identity lookup and one-tip state to the tested core.
+  run grep -F 'collect_contextual_tip' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'createTipInjector' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'TIP_TIMEOUT_MS' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'RIG_TIP_SOURCE: TIP_SOURCE' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'RIG_AGENT: "opencode"' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'detached: process.platform !== "win32"' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'process.kill(-child.pid, "SIGKILL")' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
 @test "lifecycle consumer normalizes recorded prompt and context payloads and fails closed" {
   command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
   run node --input-type=module - "$CORE" "$RECORDS" <<'JS'
