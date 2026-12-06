@@ -89,3 +89,37 @@ PY
   [ "$status" -ne 0 ]
   [ ! -e "$CASE_DIR/out" ]
 }
+
+@test "OpenCode command renderer enforces the shipped inventory with no flag" {
+  # install.sh does not pass --reserved-names. The refusal must still be real,
+  # so the shipped inventory next to the script is the default source.
+  run python3 - "$RENDERER" <<'PY'
+import importlib.util
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(path.parent))
+spec = importlib.util.spec_from_file_location("renderer", path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.SHIPPED_RESERVED.name == "reserved-command-names.txt", mod.SHIPPED_RESERVED
+reserved = mod.reserved_names(None)
+assert reserved == mod.reserved_names(mod.SHIPPED_RESERVED), "default and explicit inventory disagree"
+for name in ("access", "claude-approvals", "ship:review", "ship:steward", "motion", "whiteboard"):
+    assert name in reserved, name
+assert "claude access" not in reserved, "the provider token leaked into the name set"
+assert "extra-usage" in reserved, "the superset entry must be reserved"
+assert not any(name.startswith("#") for name in reserved)
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "OpenCode command renderer refuses a name from the provider-pair inventory format" {
+  printf 'body\n' > "$CASE_DIR/rig-example.md"
+  printf '# built-in commands\n\nopencode rig-example\n' > "$CASE_DIR/reserved-pairs.txt"
+  run python3 "$RENDERER" --output "$CASE_DIR/out" --base-branch main \
+    --reserved-names "$CASE_DIR/reserved-pairs.txt" "$CASE_DIR/rig-example.md"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CASE_DIR/out" ]
+}

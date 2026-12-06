@@ -10,16 +10,29 @@
 #   claude  https://code.claude.com/docs/en/commands ("All commands" table,
 #           including bundled skills and every alias) and
 #           https://code.claude.com/docs/en/slash-commands ("Resolve skills
-#           that share a name"). Reviewed 2026-11-27 against Claude Code 2.1.332.
-#   codex   codex-rs/tui/src/slash_command.rs at tag rust-v0.172.0
+#           that share a name"). Reviewed 2026-12-06 against Claude Code 2.1.337.
+#           Entries marked "superset" are names Claude Code documents or once
+#           shipped that the current table no longer lists; they stay reserved
+#           so a re-introduced built-in cannot shadow a Rig name.
+#   codex   codex-rs/tui/src/slash_command.rs at tag rust-v0.176.0-alpha.26
 #           (https://github.com/openai/codex). Every SlashCommand variant in
 #           kebab-case plus each strum to_string/serialize alias. This is a
 #           deliberate superset: a variant renamed by to_string keeps its
-#           kebab-case name here too. Reviewed 2026-11-27 against rust-v0.174.0-alpha.8.
+#           kebab-case name here too. All 75 names at alpha.26 are covered.
+#           Reviewed 2026-12-06 against rust-v0.176.0-alpha.26.
+#   opencode (V2) has no reviewed built-in command inventory, so this file has
+#           no "opencode" section. OpenCode V2 does ship TUI built-ins, but a
+#           project command is addressed by its own name: an unknown name
+#           returns 404 and the list endpoint reports only built-ins
+#           (docs/opencode-runtime-contract.md). The OpenCode claim is the
+#           rig- prefix rule for every shipped name plus the command-name gate
+#           in installer/generate-opencode-commands.py, which reads this file
+#           by default.
 #
-# Refresh both lists during The Rig's upstream release audit. Format: one
+# Refresh every section during The Rig's upstream release audit. Format: one
 # "provider name" pair per line; blank lines and # comments are ignored.
 
+claude access
 claude add-dir
 claude advisor
 claude agents
@@ -44,6 +57,7 @@ claude checkpoint
 claude checkup
 claude chrome
 claude claude-api
+claude claude-approvals
 claude claude-in-chrome
 claude clear
 claude code-review
@@ -66,6 +80,8 @@ claude doctor
 claude effort
 claude exit
 claude export
+# superset: historical name; kept so a re-introduced built-in cannot collide
+claude extra-usage
 claude fast
 claude feedback
 claude fewer-permission-prompts
@@ -91,6 +107,7 @@ claude mcp
 claude memory
 claude mobile
 claude model
+claude motion
 claude new
 claude output-style
 claude passes
@@ -132,6 +149,8 @@ claude setup-vertex
 claude share
 claude ship
 claude ship-local
+claude ship:review
+claude ship:steward
 claude simplify
 claude skill-doctor
 claude skills
@@ -162,6 +181,7 @@ claude verify
 claude vim
 claude voice
 claude web-setup
+claude whiteboard
 claude workflow-authoring
 claude workflows
 
