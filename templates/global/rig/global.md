@@ -6,10 +6,10 @@
   this file: the block carries the resolved absolute path and a must-read-first
   line, and the agent opens it on demand (#828).
 
-  This is derived from the Claude global brain at `templates/global/CLAUDE.md`.
+  This is derived from the Claude global brain.
   The invariant sections (identity, hard rules, command routing, memory
   discipline, and the rest of the always-on policy) must stay word-for-word in
-  step with it; `tests/test_828_codex_global_brain.bats` enforces that parity.
+  step with it, and the focused parity test enforces that.
   Only the declared provider-specific sections may differ until the two are
   single-sourced.
 

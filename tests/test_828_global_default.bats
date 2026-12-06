@@ -108,15 +108,16 @@ assert d["next_steps"] == ["Launch codex"], d["next_steps"]
   [ "$(_global_agents "$output")" = "claude" ]
 }
 
-@test "the Codex done summary is truthful about what is not installed (#828)" {
+@test "the Codex done summary names the brain, rules, and pointer (#828)" {
   run env HOME="$TEST_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
     _RIG_TEST_MISSING_COMMANDS=claude \
     bash "$INSTALLER" --global-only --strategy merge </dev/null
   [ "$status" -eq 0 ]
   [[ "$output" == *"Codex personal skills are installed under"* ]] || return 1
-  [[ "$output" == *"No global Codex instruction file or rig-rules are written yet."* ]] || return 1
-  [[ "$output" == *"no capability checks apply to this selection"* ]] || return 1
-  [[ "$output" != *"manifest-derived checks passed"* ]] || return 1
+  [[ "$output" == *"Codex global brain:"* ]] || return 1
+  [[ "$output" == *"on-demand rules:"* ]] || return 1
+  [[ "$output" == *"one Rig-managed block in"* ]] || return 1
+  [[ "$output" == *"manifest-derived checks passed"* ]] || return 1
 }
 
 @test "capability_checks never reports passed while a selected CLI is missing (#828)" {
