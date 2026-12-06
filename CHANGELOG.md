@@ -11,7 +11,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- A Codex global instruction layer: a Rig-owned brain at `$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), the four on-demand `rig-rules/` mirrored beside it, and one managed pointer block in `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). Codex points at the brain and opens it on demand; it does not inline it, and `AGENTS.override.md` wins. Doctor gains `codex_global_brain` and `codex_global_brain_shadowed` (#828).
+- A Codex global instruction layer: a Rig-owned brain at `$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), the four on-demand `rig-rules/` mirrored under the same root, and one managed pointer block in `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). Codex points at the brain and opens it on demand; it does not inline it, and `AGENTS.override.md` wins. Doctor gains `codex_global_brain` and `codex_global_brain_shadowed` (#828).
 - A project-settings registry: `installer/settings-registry.tsv` records every key's layer, documented default, consumer kind, consumers, and probe. Eight settings gained behavioural probes (#823).
 - `git-remote:` with one resolver, `bin/rig base-remote`, for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons. Doctor reports a configured-but-non-GitHub remote instead of silently skipping its PR-reference check (#703).
 - `pr-host: github | none`. Under `none`, the ship flow makes no `gh pr` call, stops after push, and prints a manual PR checklist; `--no-github-templates` omits `.github/` and non-GitHub tracker installs omit it by default (#704).
@@ -30,7 +30,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `/rig-ship`, `/rig-review`, SHIP_WORKFLOW, and the PR template require one repository-docs classification per change (#898).
 - `transcript-retention-days:` is retired: no provider exposes provably project-owned transcripts, so wrap always skips pruning safely (#823).
 - `CODEX_HOME` relocates the whole Codex global layer; unset, the pointer lives at `~/.codex/AGENTS.md` and the brain/rules under `~/.agents`.
-- The project brain's injected budget moves to 13,900 B / 255 lines (measured 13,859 B / 254) to carry the intake policy, with the reason recorded in the test (#701).
+- Test subprocess budgets scale with `RIG_TEST_TIMEOUT_SCALE` for loaded runners, and the shared guard still kills a real hang; no shipped `bin/rig` timeout changed.
+- The project brain's injected budget moves to 13,900 B / 255 lines (measured 13,889 B / 253) to carry the intake policy, with the reason recorded in the test (#701).
 
 ### Fixed
 
