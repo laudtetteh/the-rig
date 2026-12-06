@@ -700,7 +700,7 @@ workflow.
 ```bash
 BRANCH=$(git branch --show-current)
 [[ -n "$BRANCH" ]] || exit 1
-BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null | head -1)
 BASE="${BASE:-main}"
 REMOTE=$(bin/rig base-remote) || exit 1
 PUSH_REMOTE=$(git config --get "branch.$BRANCH.remote" || true)

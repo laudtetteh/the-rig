@@ -244,7 +244,7 @@ pr-host: github
 
 | Value | Behaviour |
 |---|---|
-| `github` | `/rig-ship` and `SHIP_WORKFLOW.md` use the `gh` CLI for the PR existence check, metadata, labels, creation, review, and merge. Default. |
+| `github` | The ship workflow and `SHIP_WORKFLOW.md` use the `gh` CLI for the PR existence check, metadata, labels, creation, review, and merge. Default. |
 | `none` | No `gh pr` call is made. The ship flow stops after pushing the branch and prints the branch, pushed range, base branch, and a manual PR checklist. Pair it with a non-GitHub tracker and `install.sh --no-github-templates`. |
 
 <!--
