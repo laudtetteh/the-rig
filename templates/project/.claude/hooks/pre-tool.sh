@@ -449,7 +449,7 @@ else:
     # A Bash write to a protected surface needs both a write verb and a
     # protected name in the text. This keeps rm build and docker ps cheap.
     case "$HINT_CMD" in
-      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
+      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"git "*"checkout"*|*"git "*"restore"*|*"git "*"mv "*|*"git "*"rm "*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
         case "$HINT_CMD" in
           *.claude*|*.husky*|*CLAUDE.md*|*.rig*|*.mcp*|*AGENTS.md*|*GEMINI.md*|*.github/workflows*|*.codex*|*.cursor*|*opencode*|*.gitleaks*|*RIG_DIR*|*REPO*)
             NEED_WRITE_SCAN=1 ;;
@@ -462,7 +462,7 @@ else:
         NEED_DESTRUCTIVE_SCAN=1 ;;
     esac
     case "$HINT_CMD" in
-      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
+      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"git "*"checkout"*|*"git "*"restore"*|*"git "*"mv "*|*"git "*"rm "*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
         case "$HINT_CMD" in
           *.claude*|*.husky*|*CLAUDE.md*|*.rig*|*.mcp*|*AGENTS.md*|*GEMINI.md*|*.github/workflows*|*.codex*|*.cursor*|*opencode*|*.gitleaks*|*RIG_DIR*|*REPO*)
             NEED_WRITE_SCAN=1 ;;
@@ -517,8 +517,8 @@ def emit(key, value):
 
 def normalize_command(text):
     # Shell removes empty quotes and backslash escapes before it resolves a
-    # command name: r''m and r\m both run rm. Remove only empty quotes here so
-    # quoted arguments such as "build" keep their quotes for target parsing.
+    # command name: r + two empty quotes + m and r\m both run rm. Remove only
+    # empty quotes here so quoted arguments such as "build" keep their quotes.
     text = re.sub(r"\x27\x27|\"\"", "", text)
     text = re.sub(r"\\(.)", r"\1", text)
     return text
@@ -616,8 +616,13 @@ def destructive_rm(text, base):
     # Quoted targets stay quoted so rm -rf "build" is judged like rm -rf build.
     for match in re.finditer(r"(?:^|[^A-Za-z0-9_.-])rm\s+([^\n;&|]*)", text):
         rm_pos = text.find("rm", match.start())
-        if inside_quotes(text, rm_pos) and not re.search(
-                r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|eval)\b", text[:rm_pos]):
+        # A shell wrapper can appear anywhere, including after a pipe:
+        # printf "rm -rf /" | sh. Match it in command position, not as an
+        # argument (echo "rm -rf /" | grep sh stays a read).
+        wrapper = re.search(
+            r"(?:^|[;&|]\s*)(?:(?:sudo|doas|env|nice|timeout|exec|command|nohup|stdbuf|ionice|setsid|chroot|xargs|time|busybox)\s+)*(?:bash|sh|zsh|dash|ksh|eval)\b",
+            text)
+        if inside_quotes(text, rm_pos) and not wrapper:
             continue
         args = match.group(1)
         short_recursive = re.search(r"(?:^|\s)-[A-Za-z]*[rR]", args)
@@ -651,6 +656,12 @@ def destructive_rm(text, base):
                 return True
     return False
 
+SEPARATOR_TOKENS = (";", "&&", "||", "|", "&", "(", ")",
+                    ">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>", "<", "<<")
+RESERVED_TOKENS = ("if", "then", "else", "elif", "fi", "do", "done", "while",
+                   "until", "for", "in", "case", "esac", "{", "}")
+SHELL_COMMANDS = ("bash", "sh", "zsh", "dash", "ksh", "eval")
+
 def shell_tokens(command):
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
     lexer.whitespace_split = True
@@ -658,22 +669,103 @@ def shell_tokens(command):
     tokens = []
     for token in lexer:
         if re.fullmatch(r"[;&|()<>]+", token):
-            tokens.extend(re.findall(r">>|>\||2>>|2>|&>|<|>|;|&&|\|\||&|\(|\)", token))
+            # A single | must be its own token. shlex groups punctuation and
+            # would otherwise delete it, joining printf and tee into one word.
+            tokens.extend(re.findall(r">>|>\||2>>|2>|&>|<<|<|>|;|&&|\|\||\||&|\(|\)", token))
         else:
             tokens.append(token)
     return tokens
+
+def split_segments(tokens):
+    segments = []
+    current = []
+    for token in tokens:
+        if token in SEPARATOR_TOKENS or token in RESERVED_TOKENS:
+            if current:
+                segments.append(current)
+                current = []
+            continue
+        current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+def unwrap(segment):
+    index = 0
+    while index < len(segment):
+        name = os.path.basename(segment[index])
+        if name in ("sudo", "doas"):
+            index += 1
+            while index < len(segment) and segment[index].startswith("-"):
+                if segment[index] in ("-u", "-g", "-C", "-h", "-p", "-r", "-t", "--user", "--group") and index + 1 < len(segment):
+                    index += 2
+                else:
+                    index += 1
+            continue
+        if name == "env":
+            index += 1
+            while index < len(segment) and (segment[index].startswith("-") or "=" in segment[index]):
+                if segment[index] in ("-u", "--unset") and index + 1 < len(segment):
+                    index += 2
+                else:
+                    index += 1
+            continue
+        if name == "nice":
+            index += 1
+            while index < len(segment) and segment[index].startswith("-"):
+                if segment[index] in ("-n", "--adjustment") and index + 1 < len(segment):
+                    index += 2
+                else:
+                    index += 1
+            continue
+        if name == "timeout":
+            index += 1
+            while index < len(segment) and segment[index].startswith("-"):
+                if segment[index] in ("-s", "--signal", "-k", "--kill-after") and index + 1 < len(segment):
+                    index += 2
+                else:
+                    index += 1
+            if index < len(segment):
+                index += 1  # duration
+            continue
+        if name == "xargs":
+            index += 1
+            with_arg = ("-n", "--max-args", "-P", "--max-procs", "-I", "--replace",
+                        "-L", "--max-lines", "-s", "--max-chars", "-d", "--delimiter",
+                        "-E", "--eof", "-a", "--arg-file")
+            while index < len(segment) and segment[index].startswith("-"):
+                if segment[index] in with_arg and index + 1 < len(segment):
+                    index += 2
+                else:
+                    index += 1
+            continue
+        if name in ("exec", "command", "nohup", "stdbuf", "setsid",
+                    "time", "busybox"):
+            index += 1
+            while index < len(segment) and segment[index].startswith("-"):
+                index += 1
+            continue
+        break
+    if index >= len(segment):
+        return None
+    return os.path.basename(segment[index]), segment[index + 1:]
 
 def command_targets(name, args):
     targets = []
     if name in ("cp", "install", "ln"):
         # Only the destination is written. A copy that reads a protected file
-        # and writes elsewhere must stay allowed.
-        if "-t" in args or "--target-directory" in args:
-            for index, arg in enumerate(args):
-                if arg in ("-t", "--target-directory") and index + 1 < len(args):
-                    targets.append(args[index + 1])
-                elif arg.startswith("--target-directory="):
-                    targets.append(arg.split("=", 1)[1])
+        # and writes elsewhere must stay allowed. Cover -t DIR, -tDIR and
+        # --target-directory=DIR; the bare option spelling is not in args.
+        target_dir = None
+        for index, arg in enumerate(args):
+            if arg in ("-t", "--target-directory") and index + 1 < len(args):
+                target_dir = args[index + 1]
+            elif arg.startswith("--target-directory="):
+                target_dir = arg.split("=", 1)[1]
+            elif arg.startswith("-t") and len(arg) > 2:
+                target_dir = arg[2:]
+        if target_dir:
+            targets.append(target_dir)
         else:
             positional = [arg for arg in args if not arg.startswith("-")]
             if positional:
@@ -690,9 +782,29 @@ def command_targets(name, args):
         targets.extend([arg for arg in args if not arg.startswith("-")])
     elif name == "dd":
         targets.extend([arg[3:] for arg in args if arg.startswith("of=")])
-    elif name == "git" and args and args[0] in ("mv", "rm", "checkout", "restore"):
-        targets.extend([arg for arg in args[1:] if not arg.startswith("-")])
+    elif name == "git":
+        index = 0
+        while index < len(args):
+            arg = args[index]
+            if arg in ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                       "--exec-path", "--config-env", "--super-prefix") and index + 1 < len(args):
+                index += 2
+                continue
+            if arg in ("--no-pager", "--paginate", "--literal-pathspecs", "--bare"):
+                index += 1
+                continue
+            break
+        if index < len(args) and args[index] in ("mv", "rm", "checkout", "restore"):
+            targets.extend([arg for arg in args[index + 1:] if not arg.startswith("-")])
     return targets
+
+def shell_script(args):
+    for index, arg in enumerate(args):
+        if arg == "-c" or (arg.startswith("-") and "c" in arg[1:]):
+            if index + 1 < len(args):
+                return args[index + 1]
+            return None
+    return None
 
 def write_targets(command):
     try:
@@ -700,29 +812,46 @@ def write_targets(command):
     except ValueError:
         return []
     targets = []
-    index = 0
-    operators = (";", "&&", "||", "&", "(", ")", "|", ">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>", "<", "<<")
-    while index < len(tokens):
-        token = tokens[index]
-        if token in (">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>"):
-            if index + 1 < len(tokens):
-                targets.append(tokens[index + 1])
-                index += 2
-                continue
-        if token in ("<", "<<"):
-            index += 2 if index + 1 < len(tokens) else 1
+    # Redirections are operators, not commands. split_segments drops them, so
+    # collect the target before segmenting (also covers sh -c "printf x > f").
+    for index, token in enumerate(tokens):
+        if token in (">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>") and index + 1 < len(tokens):
+            targets.append(tokens[index + 1])
+    for segment in split_segments(tokens):
+        current = unwrap(segment)
+        if not current:
             continue
-        if token in (";", "&&", "||", "&", "(", ")", "|"):
-            index += 1
+        name, args = current
+        if name in SHELL_COMMANDS:
+            script = " ".join(args) if name == "eval" else shell_script(args)
+            if script:
+                targets.extend(write_targets(script))
             continue
-        name = os.path.basename(token)
-        args = []
-        index += 1
-        while index < len(tokens) and tokens[index] not in operators:
-            args.append(tokens[index])
-            index += 1
         targets.extend(command_targets(name, args))
     return targets
+
+def code_write_target(command):
+    try:
+        tokens = shell_tokens(command)
+    except ValueError:
+        return ""
+    for segment in split_segments(tokens):
+        current = unwrap(segment)
+        if not current:
+            continue
+        name, args = current
+        if name not in ("python", "python3", "perl", "ruby", "node"):
+            continue
+        script = " ".join(args)
+        write_call = (re.search(r"\b(?:write_text|write_bytes|unlink|rmtree|writeFileSync|writeFile)\s*\(", script) or
+                      re.search(r"\.write\s*\(", script) or
+                      re.search(r"""open\s*\([^)]*["\x27](?:w|a|x|w\+|a\+|x\+|wb|ab|xb)["\x27]""", script))
+        if not write_call:
+            continue
+        for fragment in PROTECTED_FRAGMENTS:
+            if fragment.casefold() in command.casefold():
+                return fragment
+    return ""
 
 PROTECTED_FRAGMENTS = (".claude/", ".husky/", "CLAUDE.md", ".rig/", ".mcp.json",
                        "AGENTS.md", "GEMINI.md", ".github/workflows/", ".codex/",
@@ -735,15 +864,11 @@ PROTECTED_BASENAMES = ("protected-paths.txt", "contextual-tips.sh", "pre-tool.sh
 
 def protected_write(command):
     # Inline code can write without a shell metacharacter. Refuse when a code
-    # interpreter names a protected fragment and a write-capable call; a plain
-    # print or grep does not trip this.
-    write_call = (re.search(r"\b(?:write_text|write_bytes|unlink|rmtree|writeFileSync|writeFile)\s*\(", command) or
-                  re.search(r"\.write\s*\(", command) or
-                  re.search(r"""open\s*\([^)]*["\x27](?:w|a|x|w\+|a\+|x\+|wb|ab|xb)["\x27]""", command))
-    if re.search(r"^\s*(?:python3?|perl|ruby|node)\b", command) and write_call:
-        for fragment in PROTECTED_FRAGMENTS:
-            if fragment.casefold() in command.casefold():
-                return fragment
+    # interpreter (after any sudo/env/nice prefix) names a protected fragment
+    # and a write-capable call; a plain print or grep does not trip this.
+    code = code_write_target(command)
+    if code:
+        return code
     targets = write_targets(command)
     for target in targets:
         if not target or target.startswith("-"):
@@ -854,9 +979,42 @@ def posted_output(text):
     return False
 
 def posted_content(text):
-    content = text
+    paths = []
     for match in re.finditer(r"(?:--body-file|--notes-file|--input)(?:=|\s+)(\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", text, re.I):
-        path = match.group(1).strip("\"\x27")
+        paths.append(match.group(1).strip("\"\x27"))
+    # gh api/glab -F field=@file and curl -d @file / -F name=@file.
+    for match in re.finditer(r"(?:-F|-f|--field|--raw-field|-d|--data|--data-raw|--data-binary|-F|--form)(?:=|\s+)([^\s]+)", text, re.I):
+        value = match.group(1).strip("\"\x27")
+        if "=@" in value:
+            paths.append(value.split("=@", 1)[1])
+        elif value.startswith("@"):
+            paths.append(value[1:])
+    # gh pr comment --body "$(cat secret)".
+    for match in re.finditer(r"\$\(\s*cat\s+([^)]+)\)", text):
+        paths.append(match.group(1).strip().strip("\"\x27"))
+    # gh gist create <file> posts the file body.
+    gist = re.search(r"(?:^|[;&|]\s*)(?:gh|glab)\s+gist\s+create\s+([^\n;&|]+)", text, re.I)
+    if gist:
+        try:
+            skip_next = False
+            for arg in shlex.split(gist.group(1), posix=True):
+                if skip_next:
+                    skip_next = False
+                    continue
+                if arg in ("-d", "--desc", "-f", "--filename"):
+                    skip_next = True
+                    continue
+                if arg == "-":
+                    return None  # stdin cannot be scanned
+                if arg.startswith("-"):
+                    continue
+                paths.append(arg)
+        except ValueError:
+            return None
+    content = text
+    for path in sorted(set(path for path in paths if path)):
+        if path == "-":
+            return None
         if not os.path.isabs(path):
             path = os.path.join(cwd, os.path.expanduser(path))
         try:

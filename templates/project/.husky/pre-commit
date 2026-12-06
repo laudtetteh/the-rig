@@ -190,15 +190,15 @@ while index < len(fields) and fields[index]:
         index += 1
 
 def entry_matches(lexical, candidate, entry, is_directory):
-    # The lexical path catches a symlink inside a protected directory even
-    # when realpath resolves it outside. samefile catches aliases and APFS
-    # case variants for existing files.
-    if is_directory:
-        return (lexical.casefold() == entry.casefold() or
-                lexical.casefold().startswith(entry.casefold() + os.sep) or
-                candidate.casefold() == entry.casefold() or
-                candidate.casefold().startswith(entry.casefold() + os.sep))
-    if lexical.casefold() == entry.casefold() or candidate.casefold() == entry.casefold():
+    # Every entry is both an exact path and a directory ancestor, matching the
+    # pre-tool's substring/identity behavior. That keeps a no-slash policy
+    # entry such as [REPO]/datadir protecting datadir/secret.txt in both
+    # layers. The lexical path catches a symlink inside a protected directory
+    # even when realpath resolves it outside.
+    if (lexical.casefold() == entry.casefold() or
+            candidate.casefold() == entry.casefold() or
+            lexical.casefold().startswith(entry.casefold() + os.sep) or
+            candidate.casefold().startswith(entry.casefold() + os.sep)):
         return True
     try:
         return (os.path.exists(candidate) and os.path.exists(entry) and
@@ -496,7 +496,15 @@ if "requirements.txt" in changed:
         found = {}
         for line in (text or "").splitlines():
             line = line.strip()
-            if not line or line.startswith(("#", "-", "git+", "http:", "https:")):
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith(("-e ", "--editable ")):
+                found["<editable>:" + line[:80]] = ""
+                continue
+            if re.match(r"(?:https?://|git\+|file:)", line):
+                found["<direct-url>:" + line[:80]] = ""
+                continue
+            if line.startswith("-"):
                 continue
             line = line.split(";", 1)[0].strip()
             match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)", line)
@@ -508,11 +516,23 @@ if "requirements.txt" in changed:
 
     added = added_deps(python_deps(staged("requirements.txt")),
                        python_deps(committed("requirements.txt")))
+    new_requirements = staged("requirements.txt") or ""
+    old_requirements = set((committed("requirements.txt") or "").splitlines())
+    for line in new_requirements.splitlines():
+        value = line.strip()
+        if value.startswith(("--index-url", "--extra-index-url", "-i ", "-i=")):
+            if value not in old_requirements:
+                violations.append(("requirements.txt", value.split()[0],
+                                   "custom package index"))
     if added:
         lock_rel, lock_text = lockfile(["requirements.lock", "poetry.lock",
                                         "Pipfile.lock", "uv.lock"])
         normalized_lock = (lock_text or "").lower().replace("_", "-")
         for name, spec in sorted(added.items()):
+            if name.startswith("<direct-url>") or name.startswith("<editable>"):
+                violations.append(("requirements.txt", name,
+                                   "direct URL or editable requirement"))
+                continue
             if spec in ("", "*") or spec.startswith("@") or "latest" in spec.lower():
                 violations.append(("requirements.txt", name,
                                    "unpinned or direct-URL spec %r" % spec))
@@ -573,6 +593,13 @@ if "Cargo.toml" in changed:
                                 found[parts[index + 1]] = "<table>"
                                 section = ""
                             break
+                    continue
+                if parts and parts[0] == "workspace" and len(parts) > 1 and parts[1] in dependency_sections:
+                    # [workspace.dependencies] and [workspace.dependencies.foo].
+                    section = parts[1]
+                    if len(parts) > 2:
+                        found[parts[2]] = "<table>"
+                        section = ""
                     continue
                 if parts and parts[0] in dependency_sections:
                     section = parts[0]
