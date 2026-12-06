@@ -119,6 +119,7 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-task` | `task-tracking` — multiple sessions exist with no active task. |
 | `/rig-task-inventory` | No tip: install/upgrade diagnostics; `/rig-doctor` covers the moment. |
 | `/rig-upgrade` | `upgrade-interrupted` — an upgrade left a recovery journal or conflict report. |
+| `/rig-verify` | No tip: there is no local signal that separates unverified from verified work, and `/rig-ship` already surfaces the ship moment through `task-run-ship`. |
 | `/rig-version` | `version-unknown` — the installed `VERSION` file is missing. |
 | `/rig-watch` | `watch-obligation` — an active task has an open review obligation. |
 | `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |

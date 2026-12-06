@@ -309,6 +309,62 @@ in a single summary line before continuing.
 
 ---
 
+## Step 3.9 — Verification evidence and diff-scope gate
+
+This gate is blocking. Run the `/rig-verify` workflow now against the complete
+change set — committed, staged, unstaged, and untracked files. The change set is
+derived from `git diff`; never describe it from memory.
+
+Claude Code: invoke `/rig-verify`. Codex: invoke `$rig-verify`. OpenCode:
+invoke `/rig-verify`. When the active provider cannot invoke one command from
+inside another, load the evidence core from the installed `rig-verify` command
+file (its `# rig-verify-core:start/end` block) and run it with the arguments
+below. Do not reimplement the core.
+
+```bash
+REPO=$(git rev-parse --show-toplevel)
+rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR"
+```
+
+Act on the exit code:
+
+- **0 — verified.** Retain the block. Continue to Step 4.
+- **3 — not verified.** Stop. Show the block and every reason under
+  `Verified: NO`. Fix the failing or skipped check, restore the hooks, or obtain
+  an explicit scope approval, then re-run. Never copy a `Verified: NO` block
+  forward as if it passed.
+- **2 — bad input.** Fix the invocation and re-run.
+
+The gate refuses `Verified: yes` in three cases. Do not work around them:
+
+1. **Git hooks were bypassed** (`core.hooksPath` disabled or misrouted). Restore
+   the hooks; a commit made while they were bypassed is not verified.
+2. **A required check failed or was skipped.** A skipped check is recorded with
+   its reason and still refuses verification when it is required.
+3. **The change set is outside the task's declared scope** and no override is
+   recorded. Either revert the out-of-scope file or ask the user to approve the
+   extra paths explicitly, then re-run with `--scope-override "<reason>"`. Log
+   the override in the task file under `**Approved scope changes**`.
+
+### Review-budget and risk routing
+
+- **`OVERSIZED`** in the block: the change exceeds 20 files or 600 changed
+  lines. Ask the user to split the change or to approve shipping it as one unit.
+  Record the decision in the PR `## Notes` section. Never ignore the signal.
+- **Risk tier `high`** (security-sensitive paths: hooks, CI workflows, manifests,
+  migrations, auth/security code, `install.sh`, `bin/rig`, project instructions,
+  protected-path policy): Step 4.5 code review is **mandatory**, not optional,
+  and the PR evidence names the risk tier and the paths that set it.
+- **Risk tier `medium`**: the oversized warning above applies; review the changed
+  surface in full.
+- **Risk tier `low`**: Step 4.5 keeps its normal optional behavior.
+
+Retain the block for the Step 5 evidence block, the Step 9 PR body, and the task
+checkpoint. If the head moves after the run, re-run `/rig-verify`; a block for an
+older commit is stale.
+
+---
+
 ## Step 4 — Pre-ship checklist
 
 Work through the following. Report the result of each check:
@@ -349,9 +405,12 @@ into the PR body.
 
 ---
 
-## Step 4.5 — Code review (optional)
+## Step 4.5 — Code review
 
-Ask the user:
+If Step 3.9 reported risk tier `high`, this review is **mandatory**. Ask the user
+who reviews; do not skip and do not substitute the author's self-check.
+
+Otherwise ask the user:
 > "Run the code-reviewer agent on this diff? [yes / skip]"
 
 If they say yes (or "y"): invoke the `code-reviewer` agent with the staged diff
@@ -540,8 +599,10 @@ from results you actually observed in this session:
 ```text
 Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <branch> @ <commit SHA>)
 • Diff: <N> files, +<added>/−<deleted> — <one-line scope>
+• Verification: /rig-verify <verified|NOT VERIFIED> · risk <tier> · review budget <within|OVERSIZED> · scope <in|out+override>   (or NOT RUN + why)
 • Checks: <name> <passed>/<total> ✓ · <name> ✓   (or ✗ with the failing check name)
 • Review: <independent diff review result> — pre-commit on staged diff   (or post-commit @ <SHA>, or not run + why)
+• Review order: human review recorded <yes|no> · AI review is a delta   (or N/A — no human review yet)
 • Live validation: <passed>/<total> PASS · <skipped> skipped (<reason>)
 • Open risk: none   (or one line each, including every skipped check)
 • Approving covers: this commit + push to <branch>
@@ -554,11 +615,17 @@ Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <b
   `git diff HEAD --shortstat` for tracked changes, then
   `git ls-files --others --exclude-standard` for untracked files, and add each
   untracked file to the file count and its lines to the added count.
+- **Verification:** quote the `/rig-verify` result and its risk tier. A block
+  that says `Verified: NO` is never written here as passing. When the gate could
+  not run, say `NOT RUN` and why; that is not a pass.
 - **Checks:** list the required Step 3 checks (lint, unit, static) with pass
   counts. A check that did not run is listed as not run, never as passed.
 - **Review:** label provenance. *Pre-commit* means the review covered the staged
   diff; *post-commit* means it covered a pushed commit, named by SHA. If the diff
   changed after the review, say so and re-run the review or disclose the gap.
+- **Review order:** record whether a human reviewed the diff before the AI pass.
+  When no human has reviewed yet, say so; the AI review is advisory and does not
+  stand in for human review.
 - **Approving covers:** name exactly what the approval authorizes. It never
   covers a merge, tag, or release.
 
@@ -826,6 +893,10 @@ If no template exists, use this fallback. The `## Closes` section follows the
 
 ## Test plan
 
+## Verification evidence
+[Paste the /rig-verify block verbatim — risk tier, review budget, hooks, checks,
+scope, and Verified verdict. Do not summarize it.]
+
 ## Notes
 ```
 
@@ -859,6 +930,11 @@ That row records documentation currency. The older `Docs/examples:` row is
 different: it checks that snippets and examples already changed by the diff match
 the real CLI/API shape. When a PR template is in use, put the same line in its
 dependency-impact section.
+
+The PR body must also carry the Step 3.9 `/rig-verify` block verbatim under
+`## Verification evidence`. When a PR template is in use, that section is part of
+the template; when the fallback body is used, it is the section above. Never
+summarize the block or omit a `Verified: NO` verdict.
 
 Push the committed branch before creating the PR. Stop on push failure; a local
 commit is not a remote PR head:

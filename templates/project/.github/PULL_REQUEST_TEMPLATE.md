@@ -26,5 +26,11 @@
 ## Test plan
 <!-- How was this verified? What did you check? -->
 
+## Verification evidence
+<!-- Paste the /rig-verify block verbatim: change set, risk tier, review budget,
+     hooks, checks with exit codes, scope, and the Verified verdict.
+     A "Verified: NO" block is a blocker, not a summary. Re-run /rig-verify if
+     the head moved after the block was produced. -->
+
 ## Notes
 <!-- Trade-offs, follow-ups, known gaps. Delete if empty. -->

@@ -48,6 +48,11 @@ review and must not be used to authorize a merge.
    checks with counts, review status labeled pre-commit or post-commit with the
    reviewed SHA, skipped checks, open risks, and what the approval covers. Keep
    it to a few scannable lines; the report above it carries the detail.
+6. **Human review comes first; the AI pass is a delta.** Record whether a human
+   reviewed this diff before the AI pass began. AI review shown first narrows
+   attention, adds no high-severity coverage, and is slower (F13), so an AI pass
+   never substitutes for human review. When no human review is recorded, label
+   the AI report `advisory` and say that it cannot by itself authorize a merge.
 
 ---
 
@@ -92,6 +97,29 @@ REVIEWED_SHA=$(git rev-parse HEAD)
 
 Write `REVIEWED_SHA` into the report. Every finding, check, and approval below
 refers to this commit and no other.
+
+### Review order (`HUMAN_REVIEW`)
+
+Establish the order before analysing the diff. Ask the user, or read the task
+file and PR:
+
+> "Has a human reviewed this diff yet? [yes — who and when / no]"
+
+Record:
+
+```bash
+HUMAN_REVIEW=yes   # or no
+HUMAN_REVIEW_AT="<reviewer or 'owner'> @ <SHA or date>"
+```
+
+- **`yes`** — the AI pass runs second and reports a **delta**: what the human
+  review missed, contradicted, or left open, plus anything it confirmed. The
+  report keeps the human findings as the primary record.
+- **`no`** — the AI pass is `advisory`. It still reports findings, but the
+  verdict cannot authorize a merge on its own, and the evidence block says so.
+
+Never reorder this to read the AI output first and treat it as the human
+review's substitute.
 
 ### Delta mode (`--delta <sha>`)
 
@@ -306,6 +334,7 @@ Output in this format:
 
 **Branch:** <current>  **Base:** <BASE>  **Reviewed commit:** <REVIEWED_SHA>
 **Diff:** <files changed> files, +<insertions>/-<deletions>
+**Review order:** human review <recorded at <SHA> by <who> | not yet recorded> · AI pass is <delta | advisory>
 **Staging:** ${STAGING_URL:-— N/A}  **Prod:** ${PROD_URL:-— N/A}
 
 ### Validation
@@ -369,8 +398,10 @@ approval. Keep it to these lines; the report above carries the detail.
 
 - Reviewed commit: <REVIEWED_SHA> (<subject>)
 - Diff: <N> files, +<ins>/−<dels>, scope: <areas>
+- Verification: /rig-verify <verified|NOT VERIFIED> · risk <tier> · review budget <within|OVERSIZED>   (or NOT RUN + why)
 - Checks: <test-command> PASS/FAIL (<n> tests), <lint-command> PASS/FAIL, full local suite not run
-- Review: <independent | author self-check> at <REVIEWED_SHA>, <verdict>
+- Human review: <recorded at <SHA> by <who> | not recorded>
+- Review: <independent | author self-check> at <REVIEWED_SHA>, <verdict>; AI pass is a <delta | advisory> against human review
 - Skipped: <check — reason> or none
 - Open risks: <risk — what would close it> or none
 - Approval covers: merge of <REVIEWED_SHA> to <BASE>, no further commits
