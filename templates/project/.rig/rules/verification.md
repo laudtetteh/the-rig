@@ -19,11 +19,11 @@ This applies to tests you add and tests you edit. A test that passes against bot
 
 ## Verification evidence is an artifact, not a claim
 
-`/rig-verify` is the single verification entry point. It derives the change set
-from `git`, runs the project's declared checks, and writes
+The `rig-verify` command is the single verification entry point. It derives the
+change set from `git`, runs the project's declared checks, and writes
 `$RIG_DIR/memory/verification-evidence.json` plus a pasteable Markdown block.
-`/rig-ship` runs it as a blocking gate and attaches the block to the pull
-request.
+The `rig-ship` command runs it as a blocking gate and attaches the block to the
+pull request.
 
 The artifact records, for the commit it ran on:
 
@@ -43,13 +43,13 @@ or carries an explicit logged override. A caller that records "verified" without
 those is reporting a claim, not evidence. A skipped required check is not a
 pass. A head that moved after the run makes the block stale; re-run it.
 
-The artifact and its `.md` block are gitignored under `.rig/memory/`. They record
-exit codes and output line counts, never command output, because a check can
-print a credential. The basenames `verification-evidence.json` and
-`verification-evidence.md` are reserved: `/rig-verify` excludes them from the
-change set wherever they appear, including a prior `--out` path. A deliberate
-hooks bypass is refused unless `--hooks-override "<reason>"` records it, and
-then the block says `DECLARED BYPASS`.
+The artifact and its `.md` block are gitignored under `$RIG_DIR/memory/`. They
+record exit codes and output line counts, never command output, because a check
+can print a credential. The basenames `verification-evidence.json` and
+`verification-evidence.md` are reserved: the `rig-verify` command excludes them
+from the change set wherever they appear, including a prior `--out` path. A
+deliberate hooks bypass is refused unless `--hooks-override "<reason>"` records
+it, and then the block says `DECLARED BYPASS`.
 
 Never hand-edit the artifact or paste a block from an earlier commit. The
 verdict comes from the command's exit status: 0 verified, 3 not verified.

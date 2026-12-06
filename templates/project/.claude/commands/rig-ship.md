@@ -631,7 +631,7 @@ from results you actually observed in this session:
 ```text
 Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <branch> @ <commit SHA>)
 • Diff: <N> files, +<added>/−<deleted> — <one-line scope>
-• Verification: /rig-verify <verified|NOT VERIFIED> · risk <tier> · review budget <within|OVERSIZED> · scope <in|out+override>   (or NOT RUN + why)
+• Verification: rig-verify <verified|NOT VERIFIED> · risk <tier> · review budget <within|OVERSIZED> · scope <in|out+override>   (or NOT RUN + why)
 • Checks: <name> <passed>/<total> ✓ · <name> ✓   (or ✗ with the failing check name)
 • Review: <independent diff review result> — pre-commit on staged diff   (or post-commit @ <SHA>, or not run + why)
 • Review order: human review recorded <yes|no> · AI review is a delta   (or N/A — no human review yet)

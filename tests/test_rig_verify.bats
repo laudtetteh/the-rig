@@ -638,7 +638,7 @@ SH
   grep -Fq "## Verification evidence is an artifact, not a claim" "$rules"
   grep -Fq "**\`Verified: yes\` requires all three:**" "$rules"
   grep -Fq "never the output itself" "$rules"
-  grep -Fq "excludes them from the" "$rules"
+  grep -Fq "are reserved:" "$rules"
 
   local template="$REPO_ROOT/templates/project/.github/PULL_REQUEST_TEMPLATE.md"
   grep -Fq "## Verification evidence" "$template"
