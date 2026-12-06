@@ -215,7 +215,8 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
   [ "$status" -eq 1 ]
   [ -L "$pointer" ]
   [ "$(cat "$outside_pointer")" = "$rig_ext" ]
-  [[ "$output" == *"Rig directory already belongs to another project"* ]] || return 1
+  [[ "$output" == *"Refusing a symlinked .rigpath pointer"* ]] || return 1
+  [[ "$output" != *"Rig directory already belongs to another project"* ]] || return 1
 }
 
 @test "agent-plan refuses a symlinked .rigpath before planning without following it" {
@@ -231,12 +232,18 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
   rm "$pointer"
   ln -s "$outside_pointer" "$pointer"
 
+  local manifest="$rig_ext/memory/.rig-manifest"
+  local manifest_before; manifest_before="$(_sha256 "$manifest")"
   run_installer --strategy agent-plan --tracking stealth --rig-dir "$rig_ext"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Rig directory already belongs to another project"* ]] || return 1
-  # Zero writes: agent-plan must never mutate the symlink itself.
+  [[ "$output" == *"Refusing a symlinked .rigpath pointer"* ]] || return 1
+  [[ "$output" != *"Rig directory already belongs to another project"* ]] || return 1
+  # Zero writes: agent-plan must never mutate the symlink itself, the Rig
+  # directory, or create a snapshot.
   [ -L "$pointer" ]
   [ "$(cat "$outside_pointer")" = "$rig_ext" ]
+  [ "$(_sha256 "$manifest")" = "$manifest_before" ]
+  [ ! -d "$rig_ext/preflight-snapshots" ]
 }
 
 

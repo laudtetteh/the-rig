@@ -258,7 +258,7 @@ PY
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --tracking stealth --rig-dir "$rig_ext" --strategy upgrade
   [ "$status" -ne 0 ]
-  [[ "$output" == *'Rig directory already belongs to another project'* ]] || return 1
+  [[ "$output" == *'Rig directory ownership could not be verified safely'* ]] || return 1
   [ "$(shasum -a 256 "$rig_ext/install-targets.json")" = "$owner_before" ]
   grep -Fxq '/tmp/some-other-rig-dir-that-does-not-exist' "$TEST_PROJECT/.rigpath"
 }

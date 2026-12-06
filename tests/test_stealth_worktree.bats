@@ -120,7 +120,7 @@ PY
   run bash "$REPO_ROOT/install.sh" --project-only --project-agent claude \
     --target "$first" --project-name app --tracking stealth --strategy merge
   [ "$status" -ne 0 ]
-  [[ "$output" == *'Rig directory already belongs to another project'* ]] || return 1
+  [[ "$output" == *'Rig directory ownership could not be verified safely'* ]] || return 1
 }
 
 @test "nested target refuses parent Git exclude and hooks in install audit and repair" {
@@ -159,7 +159,7 @@ PY
   run bash "$REPO_ROOT/install.sh" --project-only --target "$app" --rig-dir "$rig" \
     --tracking external --strategy merge
   [ "$status" -ne 0 ]
-  [[ "$output" == *'Rig directory already belongs to another project'* ]] || return 1
+  [[ "$output" == *'Rig directory ownership could not be verified safely'* ]] || return 1
   [ ! -e "$app/bin/rig" ]
   [ ! -d "$rig/preflight-snapshots" ]
   [ "$(shasum -a 256 "$outside")" = "$before" ]
@@ -167,7 +167,7 @@ PY
   run bash "$REPO_ROOT/install.sh" --project-only --target "$app" --rig-dir "$rig" \
     --tracking external --strategy merge
   [ "$status" -ne 0 ]
-  [[ "$output" == *'Rig directory already belongs to another project'* ]] || return 1
+  [[ "$output" == *'Rig directory ownership could not be verified safely'* ]] || return 1
   [ ! -e "$app/bin/rig" ]
   rm "$rig/install-targets.json"
   printf '{"schema_version":1,"layer":"project","agents":["claude"],"project_root":"%s"}\n' "$app" > "$rig/install-targets.json"
@@ -176,8 +176,44 @@ PY
   run bash "$REPO_ROOT/install.sh" --project-only --target "$app" --rig-dir "$rig" \
     --tracking external --strategy merge
   [ "$status" -ne 0 ]
-  [[ "$output" == *'Rig directory already belongs to another project'* ]] || return 1
+  [[ "$output" == *'Refusing a symlinked .rigpath pointer'* ]] || return 1
+  [[ "$output" != *'Rig directory already belongs to another project'* ]] || return 1
   [ ! -e "$app/bin/rig" ]
+}
+
+@test "ownership refusal names a symlinked pointer instead of claiming a foreign owner" {
+  local app="$BATS_TEST_TMPDIR/app" other="$BATS_TEST_TMPDIR/other" rig="$HOME/.rig/projects/app"
+  local owner_before manifest_before
+  make_repo "$app"
+  make_repo "$other"
+  run bash "$REPO_ROOT/install.sh" --project-only --project-agent claude \
+    --target "$app" --project-name app --tracking stealth --strategy merge
+  [ "$status" -eq 0 ]
+
+  # Verified foreign owner: the recorded root names the first checkout.
+  run bash "$REPO_ROOT/install.sh" --project-only --project-agent claude \
+    --target "$other" --project-name app --tracking stealth --strategy merge
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Rig directory already belongs to another project: $rig"* ]] || return 1
+  [[ "$output" != *'Refusing a symlinked .rigpath pointer'* ]] || return 1
+
+  # No owner mismatch exists here — only the pointer is a symlink — so the
+  # diagnostic must name the pointer and must not claim a foreign owner.
+  owner_before="$(shasum -a 256 "$rig/install-targets.json")"
+  manifest_before="$(shasum -a 256 "$rig/memory/.rig-manifest")"
+  printf '%s\n' "$rig" > "$BATS_TEST_TMPDIR/pointer"
+  rm "$app/.rigpath"
+  ln -s "$BATS_TEST_TMPDIR/pointer" "$app/.rigpath"
+  run bash "$REPO_ROOT/install.sh" --project-only --project-agent claude \
+    --target "$app" --project-name app --tracking stealth --strategy agent-plan
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Refusing a symlinked .rigpath pointer'* ]] || return 1
+  [[ "$output" != *'Rig directory already belongs to another project'* ]] || return 1
+  # Zero writes: agent-plan keeps the symlink and both ownership records.
+  [ -L "$app/.rigpath" ]
+  [ "$(shasum -a 256 "$rig/install-targets.json")" = "$owner_before" ]
+  [ "$(shasum -a 256 "$rig/memory/.rig-manifest")" = "$manifest_before" ]
+  [ ! -d "$rig/preflight-snapshots" ]
 }
 
 @test "bootstrap and doctor derive all shipped bin paths from the manifest" {
@@ -244,7 +280,7 @@ PY
     run bash "$REPO_ROOT/install.sh" --project-only --target "$app" --rig-dir "$rig" \
       --tracking "$tracking" --strategy upgrade
     [ "$status" -ne 0 ]
-    [[ "$output" == *'Rig directory already belongs to another project'* ]] || return 1
+    [[ "$output" == *'Rig directory ownership could not be verified safely'* ]] || return 1
     [ ! -e "$rig/install-targets.json" ]
 
     run bash "$REPO_ROOT/install.sh" --project-only --target "$app" --rig-dir "$rig" \

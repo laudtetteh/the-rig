@@ -6993,33 +6993,55 @@ PYEOF
        { [[ -f "$EXTERNAL_RIG_DIR/install-targets.json" ]] ||
          [[ -L "$EXTERNAL_RIG_DIR/install-targets.json" ]] ||
          [[ -f "$EXTERNAL_RIG_DIR/memory/.rig-manifest" ]]; }; then
-      if ! python3 - "$TARGET" "$EXTERNAL_RIG_DIR" "$PROJECT_TEMPLATES/bin/rig-path.py" <<'PYEOF'
+      # The helper prints the exact refusal reason on stdout; the messages
+      # below distinguish an unsafe pointer from a verified foreign owner so
+      # the maintainer is not told an owner was found when none was (#713).
+      _owner_refusal_reason=""
+      if ! _owner_refusal_reason="$(python3 - "$TARGET" "$EXTERNAL_RIG_DIR" "$PROJECT_TEMPLATES/bin/rig-path.py" <<'PYEOF'
 import json, os, pathlib, subprocess, sys
 
 target, rig, helper = sys.argv[1:]
 pointer = pathlib.Path(target) / ".rigpath"
 state = pathlib.Path(rig) / "install-targets.json"
 if state.is_symlink() or not state.is_file():
+    print("owner-state")
     raise SystemExit(1)
 try:
     prior = json.loads(state.read_text(encoding="utf-8")).get("project_root")
 except (OSError, ValueError, TypeError):
+    print("owner-state")
     raise SystemExit(1)
 if not isinstance(prior, str) or not prior:
+    print("owner-state")
     raise SystemExit(1)
 if os.path.realpath(prior) != os.path.realpath(target):
+    print("foreign-owner")
     raise SystemExit(1)
 if pointer.is_symlink():
+    print("pointer-symlink")
     raise SystemExit(1)
 elif pointer.is_file():
     resolved = subprocess.run([sys.executable, helper, target],
                               capture_output=True, text=True, check=False)
     if resolved.returncode or os.path.realpath(resolved.stdout.strip()) != os.path.realpath(rig):
+        print("pointer-mismatch")
         raise SystemExit(1)
 PYEOF
-      then
-        error "Rig directory already belongs to another project: $EXTERNAL_RIG_DIR"
-        error "Choose a distinct --rig-dir or project name before installing."
+      )"; then
+        case "$_owner_refusal_reason" in
+          pointer-symlink)
+            error "Refusing a symlinked .rigpath pointer: $TARGET/.rigpath"
+            error "The pointer is not a regular file, so following it could bind this project to an unintended Rig directory. Replace it with a regular file or remove it before installing."
+            ;;
+          foreign-owner)
+            error "Rig directory already belongs to another project: $EXTERNAL_RIG_DIR"
+            error "Choose a distinct --rig-dir or project name before installing."
+            ;;
+          *)
+            error "Rig directory ownership could not be verified safely: $EXTERNAL_RIG_DIR"
+            error "The recorded owner, pointer, or ownership metadata is missing, malformed, or unsafe; refusing before any write."
+            ;;
+        esac
         exit 1
       fi
     fi
