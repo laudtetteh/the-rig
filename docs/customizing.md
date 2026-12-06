@@ -304,11 +304,14 @@ preferred settings.
 ## Configuring protected paths for /rig-propose
 
 The governance gate in `/rig-propose` mirrors the `RIG_PROTECTED` list in `pre-tool.sh`.
-If you add new governance files that should require a proposal before modification,
-add them to both places:
+The OpenCode project pre-write guard and `/rig-learn` read the same governance
+policy from `$RIG_DIR/rules/protected-paths.txt`. If you add new governance files
+that should require a proposal before modification, add them to each surface that
+enforces the boundary:
 
-1. `pre-tool.sh` → `RIG_PROTECTED` array
-2. `commands/rig-propose.md` → "When to use it" section
+1. `pre-tool.sh` → `RIG_PROTECTED` array (Claude Code and Codex hooks)
+2. `$RIG_DIR/rules/protected-paths.txt` (OpenCode pre-write guard and `/rig-learn`)
+3. `commands/rig-propose.md` → "When to use it" section
 
 ---
 

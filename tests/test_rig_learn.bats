@@ -977,3 +977,184 @@ SH
   [ ! -d "$project/.rig" ]
   [ -d "$ext/memory" ]
 }
+
+# ---------------------------------------------------------------------------
+# #982 - validation hardening
+# ---------------------------------------------------------------------------
+
+@test "provenance is required from the target class, not --validate-kind" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '# Conventions\n\n- Existing rule.\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '# Conventions\n\n- Existing rule.\n- A new rule with no provenance.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind docs
+  [ "$status" -eq 7 ]
+  case "$output" in
+    *"missing provenance"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a punctuation-only edit is written, not reported already present" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+  printf 'Always run the linter.\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf 'Always run the linter!\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"already present:"*) return 1 ;;
+    *) ;;
+  esac
+  grep -Fq 'Always run the linter!' "$target"
+  if cmp -s "$target" "$TEST_ROOT/before"; then
+    return 1
+  fi
+}
+
+@test "a configured policy root protects a target before the root exists" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/docs/future/new.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  [ ! -e "$target" ]
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a duplicate id across targets is rejected instead of proposed twice" {
+  write_candidates \
+    "same-id-a	preference	2	project	read	new	/p/project/docs/one.md	always run the linter (turn 2)" \
+    "same-id-a	preference	2	project	read	new	/p/project/docs/two.md	always run the linter (turn 2)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c 'duplicate id')" -eq 2 ]
+}
+
+@test "the recorder refuses a protected target and writes no record" {
+  local rig="$TEST_ROOT/rig" target="$TEST_ROOT/rig/rules/coding-standards.md"
+  mkdir -p "$rig/rules"
+  printf 'governed rule\n' > "$target"
+  run bash "$RECORD" --rig-dir "$rig" --repo "$TEST_ROOT/repo" \
+    --target "$target" --evidence 'always run the linter (turn 2)'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+  [ ! -e "$rig/memory" ]
+}
+
+@test "already present does not short-circuit a protected refusal" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/CLAUDE.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf 'base\n' > "$target"
+  printf 'base\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"already present:"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "a directory target is refused cleanly without a leftover temp file" {
+  local repo="$TEST_ROOT/repo" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$repo/docs" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"not a regular file"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$repo/.docs.rig-learn-tmp" ]
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "an impossible date, empty tier, and empty evidence all fail provenance" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '# Conventions\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+
+  printf '%s\n' '# Conventions' '' '**Convention**: Always run the linter.' \
+    '**Approved**: 2026-13-45' \
+    '<!-- rig-learn: tier: read; evidence: "always run the linter (turn 2)" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  case "$output" in
+    *"not a real calendar date"*) ;;
+    *) return 1 ;;
+  esac
+
+  printf '%s\n' '# Conventions' '' '**Convention**: Always run the linter.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier:; evidence: "always run the linter (turn 2)" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+
+  printf '%s\n' '# Conventions' '' '**Convention**: Always run the linter.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "rig-propose names the OpenCode pre-write guard and treats refusal as delivery" {
+  local propose="$REPO_ROOT/templates/project/.claude/commands/rig-propose.md"
+  grep -Fq '.opencode/plugins/rig-guard.ts' "$propose"
+  grep -Fq 'pre-write guard' "$propose"
+  grep -Fq 'RIG_PROTECTED_PATH_DENIED' "$propose"
+  grep -Fq 'delivery format' "$propose"
+  run grep -Fi 'no provider-side protection' "$propose"
+  [ "$status" -ne 0 ]
+}
