@@ -171,8 +171,9 @@ Claude Code: session-start.sh fires (SessionStart hook)
 Codex:       .codex/hooks/rig-adapter.sh normalizes the event and runs the
              same session-start contract
 OpenCode:    rig-lifecycle observes prompt admission, context snapshots, and
-             compaction; it injects no context (rig-observer separately records
-             durable end and subagent lineage)
+             compaction, and injects at most one contextual tip at the first
+             model request (rig-observer separately records durable end and
+             subagent lineage)
      │  Reads CONTEXT_SNAPSHOT.md + checks .wrap-needed / .post-merge-pending
      │  Injects snapshot content and any warnings as additionalContext
      │  (before the first user turn — no manual file read required)
@@ -931,8 +932,9 @@ before/after sizes, the sentence-diff proof, and the directive-to-file map.
 Alongside the orientation set, the session-start hook may inject **at most one**
 Rig tip: a one-line suggestion for a workflow whose local evidence is present
 right now, such as an unrecorded pull-request merge or an active task card.
-Claude Code and Codex deliver tips through their hooks; OpenCode observes the
-session but injects no context. The catalog lives at
+Claude Code and Codex deliver tips through their hooks; OpenCode's project
+lifecycle adapter delivers one at the first model request of a user session,
+once per session per process, and skips subagent sessions. The catalog lives at
 `$RIG_DIR/contextual-tips.sh`, keeps one sentinel per tip under
 `$RIG_DIR/memory/tips/`, and re-offers a tip after 30 days unless
 `$RIG_DIR/memory/.rig-tips-disabled` exists.

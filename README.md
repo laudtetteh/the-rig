@@ -450,8 +450,8 @@ hooks, memory files, provider wiring, and pending flags in one pass. See
 ## How it works at session start
 
 When you open Claude Code, Codex, or OpenCode in a project using The Rig, Claude
-Code and Codex establish the shared lifecycle through their hooks; OpenCode's
-adapters observe the session without injecting context:
+Code and Codex establish the shared lifecycle through their hooks, and OpenCode's
+project adapters observe it and inject one bounded contextual tip:
 
 1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter injects at most one tip at the first model request instead)
 2. Claude Code loads machine/user instructions such as `~/.claude/CLAUDE.md` and

@@ -545,7 +545,7 @@ import sys
 
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 start = text.index("Feature tips use")
-end_marker = "the `tips/` directory to reset all tips."
+end_marker = "all tips."
 para = text[start:text.index(end_marker, start) + len(end_marker)]
 
 # The scoped delivery claim.
