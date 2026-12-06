@@ -591,3 +591,212 @@ Rules for adapter work:
 | `docs/opencode-parity-acceptance-matrix.md` | Authoritative per-capability status |
 | `docs/opencode-mutation-contract.md` | Guard decision table and limits |
 | `docs/opencode-lifecycle-adapter-plan.md` | Capability plan and observation-log documentation |
+
+---
+
+## 15. Pass 3 — prior art, known fixes, and version provenance
+
+Pass 1 inventories a provider's surfaces. Pass 2 audits the dimensions the first
+pass missed. Pass 3 answers a harder question, and no sprint may schedule provider
+work before it is answered: **does this pain still exist, and is there already a
+fix the Rig should package rather than rebuild?**
+
+The method is desk research with a receipt per row. The 2026-12-06 pass is the
+reference implementation; these five rows show the shape.
+
+| Finding | Primary record | What the record establishes | Disposition |
+|---|---|---|---|
+| Codex loses state at compaction | #5957 and #4106, both open on 0.174.0 | The defect reproduces on the current stable pin | Still live; no fix to package |
+| `AGENTS.md` support in Claude Code | Changelog 2.1.277; #6235 closed completed 2026-08-17 | Reads `AGENTS.md` when no `CLAUDE.md` exists | Solved; render one file, no converter |
+| "Codex has no hook enforcement" | Codex hooks reference: eleven events, `PreToolUse` deny, `PreCompact`/`PostCompact` | Enforcement exists in the provider, not just in Claude Code | Solved in the provider; the gap is adapter coverage |
+| Cline "YOLO disables hooks" | PR #13126, merged 2026-08-10; YOLO removed in 4.1.8 | The finding only reproduces on builds nobody runs | Solved; delete the finding, re-probe on 4.1.8+ |
+| Cursor hook bypass "fixed in 3.22" | Forum thread 167719 (2026-08-07) and one vendor reply (2026-09-22); no release note | A promise, not a shipped fix | Unconfirmed; probe 3.33 before claiming either way |
+
+Rules that make Pass 3 trustworthy:
+
+- **A closed issue is not a fix.** Name the release that carries the behaviour,
+  or say the fix is unconfirmed. "Closed" records the tracker's decision, not
+  what a user's build does: #6235 and #34556 are closed *and* released;
+  Cursor's 3.22 reply is a statement, not a release.
+- **A fix needs two independent sources before a workaround is reliable.** The
+  Cursor bypass is corroborated by the vendor forum thread plus an independent
+  reproduction. A single blog post, a single vendor reply, or a repeated
+  citation of one post is a lead, not a finding.
+- **Label every row** `verified-doc` (a primary record read for the pass:
+  changelog, release, tracker state, npm metadata, CVE), `reported` (credible
+  secondary or a vendor statement about a future build), or `unverified` (a
+  lead). The label describes the record, not the runtime.
+- **Record provenance per finding**: the provider/package name, the version
+  range where it was observed, the version that fixed it, the latest stable
+  verified at pass time, and the exact build or checksum when the claim is
+  runtime-specific. Record the package identity too — `opencode-ai` and
+  `@opencode/cli` are different products, and a claim tested on the wrong one is
+  false, not merely stale.
+- **Distinguish provider version from model version.** A model regression can
+  outlive several provider releases, and a provider fix can land without
+  changing the model. "Fixed in 3.22" says nothing about the model behind it.
+- **Close solved findings instead of carrying them.** The 2026-12-06 pass closed
+  persistent memory (Claude 2.1.59), `AGENTS.md` (2.1.277), Codex lifecycle
+  hooks, Claude's `PreCompact`/`PostCompact` events, cost visibility, AI review
+  availability, the Cline YOLO finding, and secret-scanning engines. Each stayed
+  in scope only for the part the vendor fix does not cover: portability,
+  enforcement, cross-provider consistency, or proof.
+- **Ask what the Rig adds.** If the vendor fix covers it end to end, close it.
+  If the Rig would only repackage it, say so and do not build.
+- **Pass 3 proves nothing at runtime.** No binary ran. Every surviving row is a
+  doc claim until Pass 4 re-runs it, so a Pass 3 verdict is `build`, `build
+  thin`, `package`, `watch`, or `close as solved` — never "supported".
+
+---
+
+## 16. Pass 4 — post-implementation proof
+
+Pass 4 is the only pass that can back a user-facing claim. Re-run the probes
+that produced the report against the **shipped** adapter, then compare the report
+to what happened and record every divergence.
+
+- **Probe the install, not the working tree.** Install into a throwaway project
+  and also upgrade a project installed by the previous release. The upgrade path
+  is where a shipped file goes missing while the source tree looks complete.
+- **Reuse the original probe fixtures**, same isolation, same version pin, same
+  mock model. A new probe written after the implementation tests the
+  implementation's assumptions, not the report's.
+- **Cover every surface you intend to claim.** One pass, four independent
+  results:
+
+| Surface | Re-run | Must include |
+|---|---|---|
+| Delivery | Install, then let the provider discover the generated commands/skills/instructions | The provider actually loads them; a different provider's install writes nothing |
+| Enforcement | Drive a protected mutation through the provider's own tool path | A deny **and** an allow control in the same run; timeout and malformed-payload behaviour |
+| Identity | Bind a root, a child, a fork, and a resumed fork; resolve without PID/branch/title | What the provider exposes, and an explicit statement of what it does not |
+| Observation | Prompt/context, compaction, end, lineage | The durable key, and the live-only or replay limits that constrain it |
+
+- **A unit test passing against a fixture is not Pass 4.** It proves the core's
+  branch; it does not prove the runtime takes it. The failure modes in §1 —
+  a normalizer nobody calls, a payload shape production never emits, a deny with
+  no allow control — all passed their unit tests.
+- **Unknown builds report `unknown`, never `supported`.** The version pin lives
+  in the core and the plugin passes `supported` down (§5), so an unproven build
+  produces no records. Doctor, the capability matrix, and release notes must use
+  the same word: `unknown`. A blank matrix cell means `unknown`; it never means
+  "works". `unknown` is a reportable state, not a failure to hide.
+- **Log divergences, including the embarrassing ones.** Every mismatch between
+  report and reality gets a row: the claim, what the shipped adapter did, the
+  build, and the disposition — fixed, gated with narrower wording, or retracted.
+  The retraction is an artifact; deleting the claim silently is how a matrix
+  keeps saying "delivered" after the code stopped doing it.
+- **Do not publish a provider row before its Pass 4 evidence exists.** A
+  partial row names exactly what is missing (session binding, wrap, subagent
+  control), not a category that is half delivered. No pass creates full parity;
+  each surface ships or stays gated on its own.
+
+---
+
+## 17. Version pins and revalidation
+
+Pin the channel, not `latest`, and record the package, version, and hash. Support
+claims ride stable; canaries ride `latest`/preview and are recorded separately.
+
+| Provider | Pin | Released | Record separately |
+|---|---|---|---|
+| Claude Code | **2.1.332** (`stable`) | 2026-11-24 | `latest`/`next` 2.1.337 (2026-12-04) as canary |
+| Codex CLI | **0.174.0** | 2026-12-04 | alpha 0.176.0-alpha.25 (2026-12-06) |
+| OpenCode | **`@opencode/cli@2.4.5`** (npm), GitHub `v2.4.5` | 2026-12-04 | `opencode-ai@1.19.6` is V1 (2026-11-17) — record the package name in every fixture |
+| Gemini CLI | **0.72.0** | 2026-12-02 | preview 0.73.0-preview.2; nightly |
+| Copilot CLI | **1.0.121** | 2026-12-04 | prerelease 1.0.122-1 |
+| Cursor | desktop **3.33**; record `cursor-agent` and `grok` as separate components | 2026-12-06 | Hook `cursor_version` may differ from the desktop build — never infer one from the other |
+| Cline | **4.1.8+** (YOLO removed) | 2026-08-11 (`reported`; PR #13126 merged 2026-08-10) | Pre-4.1.8 yolo/hook findings are obsolete |
+
+- **One fixture per provider per surface.** Each fixture records provider,
+  package, version, SHA-256, OS/arch, argv, the raw payload verbatim, a negative
+  case, and a positive control. A fixture without a control cannot distinguish
+  "blocked" from "never ran".
+- **The pin is not the measurement.** §13's `/context all` observation was
+  measured on Claude Code 2.1.333, while the stable pin is 2.1.332. Keep a claim
+  at the build that was measured; do not migrate it to the pin without re-probing.
+- **Revalidation date: 2026-12-06.** That is when the Pass 3 matrix was checked
+  against primary records. Every row carries its own next check — a date or a
+  named release trigger; the earliest date is 2027-01-15, review and
+  verification rows land 2027-02-01, the rest within 2027-Q1 or at the next
+  Codex 0.176 / Claude 2.2. A finding older than the current minor release is a
+  lead, not a fact.
+- **Re-probe on drift, not on a calendar alone.** A provider minor release, a
+  changed package name, or a new hook payload field triggers Pass 4 for that
+  surface. A calendar date with no probe is paperwork.
+
+---
+
+## 18. Blind spots
+
+These are the classes a provider spike reliably omits. Mark each `covered`,
+`partial`, `missing`, or `not applicable` with a reason; a missing dimension is a
+gap, not a pass. Status below is the tree as of 2026-12-06.
+
+| Blind spot | What to check | Status |
+|---|---|---|
+| **Legal / ToS / licensing** | Whether the provider permits automated agents and generated mirrors; trademark or licence constraints on generated files | `missing` — no provider ToS or redistribution review is recorded; generated artifacts are Rig-authored but that has not been checked per provider |
+| **Privacy / data residency / telemetry** | What leaves the repo, to which endpoint, under which account; whether the Rig adds telemetry (it must not) | `partial` — the Rig ships no telemetry; no per-provider egress or residency audit exists |
+| **Enterprise policy / MDM / admin controls** | Which surfaces an admin can disable (hooks, skills, extensions, MCP) and what the adapter does when they are disabled | `missing` — no probe of admin-disabled hooks, skills, extensions, or MCP |
+| **Auth / quota / billing** | API key vs subscription vs seat; rate limits; behaviour on quota exhaustion | `partial` — probes use a loopback mock and no credentials, so no key/seat/quota-exhaustion path is exercised |
+| **Model vs provider version** | Whether a finding is tied to the model, the harness, or both | `covered` as a rule — Pass 3 records both; the evidence behind the unverified-patch row is GPT-4o/Claude 3.7-era, so a model regression can outlive a provider fix |
+| **Offline / air-gapped** | Whether install, upgrade, and the adapter need network access; what degrades safely | `partial` — install and upgrade are local; provider install and model calls need network; no air-gapped probe |
+| **Uninstall cleanliness** | What is left behind — config blocks, hooks, generated files, manifests, backups — and whether the user can remove it | `missing` — there is no uninstall command; retired files are only removed during an upgrade, and no per-provider removal check exists |
+| **Support burden / maintenance cost** | Version cadence, breaking-change rate, matrix size, named owner | `partial` — measured CI shard weights and the macOS subset exist; no adapter has a named owner and no support cap is published |
+| **Provider-native fix risk** | Whether the provider is likely to ship the feature natively, making an adapter wasted or conflicting | `covered` — Pass 3's close-as-solved rule; review load collapsed to a diff budget, review bypass to a ruleset recipe, and cost visibility closed as solved rather than built |
+| **Measurement bias / false consensus** | Self-report surveys, small-N studies, one post cited repeatedly, vendor marketing | `partial` — sources are labelled; several rows still rest on `reported` (orchestrator churn, secret-sprawl and slopsquatting figures) |
+| **User segments** | Solo dev vs team vs enterprise vs OSS maintainer; a fix for one can be wrong for another | `missing` — findings are not segmented by user class |
+| **Support-matrix explosion** | Providers × versions × platforms × tiers × provider sets; cap what is supported and say what is not | `partial` — a cap is proposed (first-class Claude/Codex, project-tier OpenCode, next Copilot/Gemini, later Cursor, next wave Qwen/Kiro/Cline, rest watch) but not published; no row until Pass 4 |
+| **Extension / plugin signing** | Whether the provider requires signed or allowlisted extensions, and how a generated adapter is trusted | `partial` — Codex's per-hook trust gating is documented but not probed here; no signing or allowlist check exists for any provider |
+| **Adapter observability** | Whether the user can tell the adapter is installed, loaded, and firing — a doctor check and a canary, not just docs | `partial` — per-surface doctor checks and `/rig-status --health` hook wiring exist (#902); no hook-health canary, so "installed and skipped" still looks healthy |
+| **Data loss / recovery** | Config merge, worktree cleanup, destructive actions, rollback; the failure path is part of the adapter | `partial` — install backups, reports, and the crash journal exist; Cursor's worktree GC remains a live data-loss row on 3.33 |
+| **Provider detection / blocking** | Whether the provider detects or blocks automation, or changes behaviour under a managed account | `missing` — no probe of automation detection or managed-account behaviour |
+| **Cross-provider coexistence** | Duplicate hooks, shared instruction files, conflicting commands, one provider reading another's config | `partial` — docs are provider-labelled and doctor checks are per provider; duplicate-hook and precedence aggregation is not built, and Copilot/Cursor reading `.claude` surfaces is documented rather than probed |
+| **Docs / claims drift** | Whether README and provider pages match the supported matrix | `partial` — `tests/test_docs_drift.bats` asserts specific claims; it has no generic link or `docs/INDEX.md` completeness check (#928 verification) |
+
+The gap checklist also carries accessibility/localization (unaddressed: generated
+prose and commands assume English and a POSIX shell) and revalidation expiry
+(handled by §17's dates and triggers).
+
+---
+
+## 19. Corrections to prior claims
+
+Four claims still circulating in planning docs, tickets, and release prose are
+false or unproven against the current tree and the 2026-12-06 Pass 3 matrix. Use
+the corrected form.
+
+**1. "Codex has no hook enforcement."** False. The installer has shipped Codex
+hooks since 1.28.0 (#530); `.codex/hooks/rig-adapter.sh` fails closed with exit 2
+on `PreToolUse`, with the strict-decode fix from #862 (1.33.0), and the Codex
+hooks reference documents eleven events including `PreToolUse` deny and
+`PreCompact`/`PostCompact`. What is true is narrower: the Rig's *adapter
+coverage* is partial, and enforcement parity is an adapter problem, not a
+provider-capability boundary.
+
+**2. "The Rig global layer is Claude-only."** False since 1.35.0 (#828). Codex
+gets a Rig-owned brain at `$CODEX_HOME/rig/global.md` (default
+`~/.agents/rig/global.md`), the four on-demand `rig-rules/` mirrored under the
+same root, and one managed pointer block in `$CODEX_HOME/AGENTS.md` (default
+`~/.codex/AGENTS.md`); Codex opens the brain from the pointer rather than
+inlining it, and `AGENTS.override.md` still wins. The layer is declared in
+`installer/capabilities.v1.json` as `global-codex-context`, doctor reports
+`codex_global_brain` and `codex_global_brain_shadowed`, and global selection is
+`claude`, `codex`, `both`, or `none`. What remains true: **OpenCode has no Rig
+global layer** — `--global-agent opencode` exits 2, and OpenCode's discovery of
+`~/.claude/skills` reaches skills only, never `~/.claude/CLAUDE.md`
+instructions. Issue #928's provider-limit line still carries the old
+Claude-only wording; the upgrade runbook, when written, must use this
+correction rather than copy the ticket text.
+
+**3. "Cline's YOLO mode disables hooks."** Obsolete. YOLO was removed in
+**4.1.8** (PR #13126, merged 2026-08-10; release 2026-08-11 is `reported`), and
+the SDK path never read it. Any pre-4.1.8 yolo/hook finding is obsolete; re-probe
+on 4.1.8+ before scheduling an adapter. The same rule applies to every finding
+whose affected range ends below the current pin: close it, do not roadmap it.
+
+**4. "Cursor's 3.22 release fixed the hook bypass."** Unconfirmed. The only
+record is a vendor forum reply dated 2026-09-22; no release note names the fix,
+and Cursor publishes no per-release version changelog. The bypass itself is
+corroborated on 3.15.6→3.21.16 by the forum thread and an independent
+reproduction. Treat it as open until a probe on 3.33 passes, and never cite the
+reply as a shipped fix.
