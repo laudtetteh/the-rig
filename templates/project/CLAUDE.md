@@ -165,7 +165,16 @@ task-intake: required   # required | suggest | off
 progress-keep: 20   # positive int | off
 errors-keep: 30     # positive int | off
 git-remote: origin
+pr-host: github
 ```
+
+<!--
+  `git-remote:` (default `origin`) selects the remote for base fetches,
+  base-branch detection, and `$REMOTE/$BASE`; branch pushes keep their own
+  upstream. `pr-host:` (default `github`) selects the PR host; `none` stops the
+  ship workflow after push with a manual PR checklist and no `gh pr` call.
+  Full detail for both is in `<repo>/docs/customizing.md`.
+-->
 
 `commit-types`, `branch-prefixes`, and `commit-subject-max-length` are also
 enforced by the commit hook. They are read through the shared
@@ -173,18 +182,6 @@ enforced by the commit hook. They are read through the shared
 without spaces. Existing projects that lack these settings keep their current
 hook behavior until an owner adds the settings; upgrading preserves their
 user-owned `CLAUDE.md`.
-
-`git-remote:` names the remote used for base fetches, base-branch detection,
-and read-only comparisons such as `$REMOTE/$BASE`. It defaults to `origin` when
-the line is absent. Branch pushes keep the branch's own upstream, so a fork can
-fetch its base from `upstream` while pushing a feature branch to `origin`.
-
-| Value | Behaviour |
-|---|---|
-| A git remote name | That remote is fetched, its `HEAD` can supply the default base branch, and `$REMOTE/$BASE` is the comparison ref. Default: `origin`. |
-| *(absent)* | `origin` is used, preserving existing projects. |
-
-`issue-tracking:` selects the issue tracker:
 
 | Value | Behaviour |
 |---|---|
@@ -234,18 +231,6 @@ commit-cleanup: yes
 | `no` | Footers are kept: `commit-msg` skips footer removal and `post-commit` skips the late-footer check. Commit approval, base-branch and message checks still run. Do not delete the hooks; that disables those checks too. |
 
 `pr-labels:` (`on`/`off`; absent requires `type:`/`area:` labels) governs ship, post-merge, and `pr review-metadata` label actions.
-
-`pr-host:` selects who opens the pull request. It defaults to `github` when the
-line is absent.
-
-```
-pr-host: github
-```
-
-| Value | Behaviour |
-|---|---|
-| `github` | The ship workflow and `SHIP_WORKFLOW.md` use the `gh` CLI for the PR existence check, metadata, labels, creation, review, and merge. Default. |
-| `none` | No `gh pr` call is made. The ship flow stops after pushing the branch and prints the branch, pushed range, base branch, and a manual PR checklist. Pair it with a non-GitHub tracker and `install.sh --no-github-templates`. |
 
 <!--
   Transcript pruning is unavailable: no provider exposes a provably
