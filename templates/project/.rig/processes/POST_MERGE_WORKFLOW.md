@@ -56,8 +56,10 @@ without checking out a branch or changing any working-tree file.
   echo "No exact merge SHA was supplied by the post-merge report." >&2
   exit 1
 }
-git fetch --no-tags origin [BASE_BRANCH] || exit 1
-POST_MERGE_BASE_REF=refs/remotes/origin/[BASE_BRANCH]
+REPO=$(git rev-parse --show-toplevel)
+REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
+git fetch --no-tags "$REMOTE" [BASE_BRANCH] || exit 1
+POST_MERGE_BASE_REF=refs/remotes/$REMOTE/[BASE_BRANCH]
 POST_MERGE_ACK_SHA=""
 for EXPECTED_MERGE_SHA in "${POST_MERGE_EXPECTED_SHAS[@]}"; do
   git cat-file -e "${EXPECTED_MERGE_SHA}^{commit}" 2>/dev/null || {
@@ -65,7 +67,7 @@ for EXPECTED_MERGE_SHA in "${POST_MERGE_EXPECTED_SHAS[@]}"; do
     exit 1
   }
   git merge-base --is-ancestor "$EXPECTED_MERGE_SHA" "$POST_MERGE_BASE_REF" || {
-    echo "Merge commit is not on origin/[BASE_BRANCH]: $EXPECTED_MERGE_SHA" >&2
+    echo "Merge commit is not on $REMOTE/[BASE_BRANCH]: $EXPECTED_MERGE_SHA" >&2
     exit 1
   }
   git show -s --oneline "$EXPECTED_MERGE_SHA"
@@ -75,7 +77,7 @@ done
 
 Use GitHub's merged PR metadata to cross-check each PR number, merge SHA,
 base branch and closed issue list. A later commit at `HEAD` is expected when
-more than one PR has merged; ancestry on `origin/[BASE_BRANCH]` is the gate.
+more than one PR has merged; ancestry on `$REMOTE/[BASE_BRANCH]` is the gate.
 Keep the exact `POST_MERGE_ACK_SHA` from this verified ledger for Step 7;
 reassign it from that value when using a new tool-call shell. Never derive it
 from whichever pending marker happens to exist later.

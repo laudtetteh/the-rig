@@ -1075,6 +1075,10 @@ PY
   local remote="$BATS_TEST_TMPDIR/remote.git" repo="$BATS_TEST_TMPDIR/project"
   git init -q --bare "$remote"
   git init -q "$repo"
+  mkdir -p "$repo/bin"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$repo/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$repo/bin/rig-path.py"
+  chmod +x "$repo/bin/rig"
   git -C "$repo" checkout -qb main
   git -C "$repo" config user.email test@example.com
   git -C "$repo" config user.name Test
@@ -1113,7 +1117,7 @@ SH
   [ "$status" -ne 0 ]
 
   # Both copies of the command must carry the same explicit failure checks.
-  [ "$(grep -Fc 'git diff --name-only "origin/$BASE"...HEAD || exit 1;' "$COMMAND_DIR/rig-ship.md")" -eq 2 ]
+  [ "$(grep -Fc 'git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1;' "$COMMAND_DIR/rig-ship.md")" -eq 2 ]
 }
 
 @test "wrap orphan scan finds active record under external Rig path with apostrophe" {
@@ -1142,7 +1146,7 @@ SH
 import pathlib, sys
 for file in sys.argv[1:]:
     text = pathlib.Path(file).read_text()
-    assert text.index('git push -u origin "$BRANCH"') < text.index('gh pr create')
+    assert text.index('git push -u "$PUSH_REMOTE" "$BRANCH"') < text.index('gh pr create')
     assert 'docs/pull_request_template.md' in text
     assert 'docs/PULL_REQUEST_TEMPLATE.md' in text
 PY
@@ -1167,10 +1171,10 @@ PY
 
 @test "review and workflow docs use remote base, resolved directories, and project CLI" {
   local process="$REPO_ROOT/templates/project/.rig/processes"
-  grep -Fq 'git fetch origin "$BASE" || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'git diff --stat "origin/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'git diff --name-only "origin/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'git diff "origin/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
+  grep -Fq 'git fetch "$REMOTE" "$BASE" || exit 1' "$COMMAND_DIR/rig-review.md"
+  grep -Fq 'git diff --stat "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
+  grep -Fq 'git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
+  grep -Fq 'git diff "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
   grep -Fq 'DOCS_DIR="$REPO/docs"' "$COMMAND_DIR/rig-wrap.md"
   grep -Fq 'DOCS_DIR="$REPO/docs"' "$COMMAND_DIR/rig-post-merge.md"
   grep -Fq 'bin/rig session resolve --json' "$REPO_ROOT/templates/project/.rig/memory/PROGRESS.md"

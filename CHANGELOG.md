@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Added `git-remote: origin` for forks that integrate from `upstream`. Base fetches, base-branch detection, and every workflow/doctor read resolve one `bin/rig base-remote` value instead of assuming `origin`; branch pushes keep the branch's own upstream. `bin/rig doctor` now resolves the configured remote and reports a finding with a fix hint when that remote exists but is not GitHub, instead of silently skipping its PR-reference check (#703).
+
 ### Fixed
 
 - Upstream references in shipped templates use one `[UPSTREAM_REPO]` placeholder rendered from `installer/upstream-repo.txt`, so a fork retargets a single file and every converted command plus its generated Codex/OpenCode artifacts follow. Upgrades converge a customized converted file instead of reporting a false "user-modified" or a perpetual "Updated" (#887).

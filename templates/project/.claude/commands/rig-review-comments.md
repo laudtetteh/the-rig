@@ -86,7 +86,8 @@ Make the pinned commit available locally. `pull/<n>/head` also works for PRs fro
 
 ```bash
 if ! git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null; then
-  git fetch origin "pull/$PR_NUMBER/head" || exit 1
+  REMOTE=$(bin/rig base-remote) || exit 1
+  git fetch "$REMOTE" "pull/$PR_NUMBER/head" || exit 1
 fi
 git cat-file -e "$HEAD_SHA^{commit}" || { echo "Head commit $HEAD_SHA is not available locally"; exit 1; }
 ```

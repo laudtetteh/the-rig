@@ -14,6 +14,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | Setting | Default | Values | What it controls |
 |---|---|---|---|
 | `base-branch:` | `main` | any branch name | Integration branch all PRs target |
+| `git-remote:` | `origin` | any git remote name | Remote used for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons; branch pushes keep the branch's own upstream |
 | `housekeeping:` | `direct-push` | `direct-push`, `pr-required` | How `/rig-post-merge` commits memory updates |
 | `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which tracker is required and the commit reference format |
 | `issue-ref-pattern:` | *(unset)* | any extended regular expression | Optional full-reference validation for other trackers |
@@ -40,6 +41,22 @@ Every row above is registered in `installer/settings-registry.tsv` with the
 code or guidance consumer that reads it and the test that proves a non-default
 value changes behaviour. Adding a setting without a registry row, a consumer,
 and a probe fails CI.
+
+**`git-remote:`** names the remote used for base fetches, base-branch detection,
+and read-only comparisons such as `$REMOTE/$BASE`. It defaults to `origin` when
+absent. Feature-branch pushes keep the branch's own upstream, so a fork can fetch
+its base from `upstream` while pushing work to `origin`:
+
+```
+git-remote: upstream
+```
+
+With that setting, `/rig-ship`, `/rig-review`, `/rig-sweep`, `/rig-upgrade`, and
+the post-merge and new-task workflows compare against `upstream/<base>`. A branch
+with no upstream configured pushes to `origin`; a branch that already tracks a
+remote pushes to that remote. `bin/rig base-remote` prints the resolved value,
+and `bin/rig doctor` reports when the configured remote exists but is not a
+GitHub remote instead of silently skipping its PR-reference check.
 
 **`issue-tracking:`** shapes task intake and commit references. `github`
 requires `[#N]`; `none` skips the ticket requirement. Any other name accepts

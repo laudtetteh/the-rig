@@ -902,8 +902,29 @@ def current_session():
     return anchor, ""
 
 
+def base_remote():
+    rig = os.path.join(repo, "bin", "rig")
+    if not (os.path.isfile(rig) and os.access(rig, os.X_OK)):
+        return "origin"
+    try:
+        proc = subprocess.run(
+            [rig, "base-remote"],
+            cwd=repo, capture_output=True, text=True, timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "origin"
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return "origin"
+
+
 def base_ref():
-    for candidate in ("origin/main", "origin/master", "main", "master"):
+    remote = base_remote()
+    candidates = ["%s/main" % remote, "%s/master" % remote]
+    if remote != "origin":
+        candidates += ["origin/main", "origin/master"]
+    candidates += ["main", "master"]
+    for candidate in candidates:
         proc = git(repo, "rev-parse", "--verify", "--quiet", candidate)
         if proc is not None and proc.returncode == 0 and proc.stdout.strip():
             return candidate

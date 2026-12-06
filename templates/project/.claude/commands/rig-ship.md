@@ -223,19 +223,20 @@ BASE="${BASE:-main}"
 
 **Stale-main check — run before creating a new branch or opening a PR:**
 ```bash
-git fetch origin "$BASE" --quiet 2>/dev/null || true
-AHEAD=$(git rev-list HEAD..origin/"$BASE" --count 2>/dev/null || echo 0)
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" --quiet 2>/dev/null || true
+AHEAD=$(git rev-list HEAD.."$REMOTE/$BASE" --count 2>/dev/null || echo 0)
 ```
 
 If `AHEAD > 0`, the base branch has new commits your branch doesn't have:
 
 - **Low/Medium autonomy:**
-  > "`origin/$BASE` is $AHEAD commit(s) ahead. Rebase before opening the PR? [yes / no]"
-  If yes: `git rebase origin/"$BASE"`. Fix any conflicts before proceeding.
+  > "`$REMOTE/$BASE` is $AHEAD commit(s) ahead. Rebase before opening the PR? [yes / no]"
+  If yes: `git rebase "$REMOTE/$BASE"`. Fix any conflicts before proceeding.
 
 - **High autonomy:** auto-rebase silently:
   ```bash
-  git rebase origin/"$BASE"
+  git rebase "$REMOTE/$BASE"
   ```
   Note the rebase in your next message.
 
@@ -356,8 +357,9 @@ base is not current evidence. Do not use `HEAD~1..HEAD` before the task commit:
 # ship-changed-paths:start
 cd "$REPO" || exit 1
 set -o pipefail
-git fetch origin "$BASE" || exit 1
-{ git diff --name-only "origin/$BASE"...HEAD || exit 1;
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" || exit 1
+{ git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1;
   git diff --cached --name-only || exit 1;
   git diff --name-only || exit 1;
   git ls-files --others --exclude-standard || exit 1; } | sort -u || exit 1
@@ -427,8 +429,9 @@ List the committed, staged, unstaged, and new files with:
 ```bash
 cd "$REPO" || exit 1
 set -o pipefail
-git fetch origin "$BASE" || exit 1
-{ git diff --name-only "origin/$BASE"...HEAD || exit 1;
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" || exit 1
+{ git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1;
   git diff --cached --name-only || exit 1;
   git diff --name-only || exit 1;
   git ls-files --others --exclude-standard || exit 1; } | sort -u || exit 1
@@ -684,7 +687,8 @@ PR_NUMBER=$(echo "$EXISTING_PR" | python3 -c "import json,sys; print(json.load(s
 PR_BODY=$(gh pr view "$PR_NUMBER" --json body -q .body 2>/dev/null || echo "")
 BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 BASE="${BASE:-main}"
-COMMITS=$(git log "origin/${BASE}"..HEAD --format="%s" 2>/dev/null)
+REMOTE=$(bin/rig base-remote) || exit 1
+COMMITS=$(git log "$REMOTE/${BASE}"..HEAD --format="%s" 2>/dev/null)
 ```
 
 For each commit subject (skip housekeeping types: `chore(memory)`, `chore(post-merge)`,
@@ -806,7 +810,9 @@ commit is not a remote PR head:
 ```bash
 BRANCH=$(git branch --show-current)
 [[ -n "$BRANCH" && "$BRANCH" != "$BASE" ]] || exit 1
-git push -u origin "$BRANCH" || exit 1
+PUSH_REMOTE=$(git config --get "branch.$BRANCH.remote" || true)
+PUSH_REMOTE="${PUSH_REMOTE:-origin}"
+git push -u "$PUSH_REMOTE" "$BRANCH" || exit 1
 ```
 
 Then create the PR. The `--label` flags change external label assignments.

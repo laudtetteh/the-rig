@@ -52,6 +52,7 @@ task inventory
 pr review-metadata
 upgrade rollback
 worktree bootstrap
+base-remote
 EOF
 }
 

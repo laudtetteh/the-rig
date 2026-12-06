@@ -46,6 +46,7 @@ BASE=${BASE:-main}
 TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null |
   sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)
 TRACKER=${TRACKER:-github}
+REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
 ```
 
 `$TRACKER` is one of `github`, `linear`, `trello`, `gus`, or `none` (absent means `github`). It decides how far the tracker steps can go: see **Tracker coverage** below. Do not assume GitHub because the repository is hosted there.
@@ -79,8 +80,8 @@ Collect the artifacts this session wrote or changed. Enumerate them from the tre
 
 ```bash
 git status --porcelain=v1
-git diff --name-only "origin/$BASE"...HEAD
-git log --format='%H%x09%s' "origin/$BASE"..HEAD
+git diff --name-only "$REMOTE/$BASE"...HEAD
+git log --format='%H%x09%s' "$REMOTE/$BASE"..HEAD
 gh pr list --state all --limit 20 --json number,title,body,headRefName,updatedAt
 gh issue list --state all --limit 50 --json number,title,body,labels,updatedAt
 ```
@@ -149,8 +150,8 @@ Do not move, rewrite, or archive task files. Report the one-line fix ("move to `
 ```bash
 git status --porcelain=v1
 git stash list
-git branch --no-merged "origin/$BASE"
-git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin
+git branch --no-merged "$REMOTE/$BASE"
+git for-each-ref --format='%(refname:short)' refs/heads "refs/remotes/$REMOTE"
 git worktree list --porcelain
 git worktree prune -n -v
 ```
@@ -167,7 +168,7 @@ Report:
 - **untracked artifacts** that should be ignored, deleted, or committed — name them, do not remove them;
 - **stale worktrees** — prunable entries, worktrees under a temporary directory, and worktrees whose branch is merged into the base with no open PR;
 - **branches with no PR** — local or remote, merged or unmerged, with the branch's age;
-- **unpushed commits** on the current branch (`git log "origin/$BRANCH"..HEAD --oneline`, tolerating a missing upstream).
+- **unpushed commits** on the current branch (`git log "<upstream>/<branch>"..HEAD --oneline`, tolerating a missing upstream). Compare against the branch's own upstream when it has one, because a branch push does not follow the configured base remote.
 
 Never delete a branch or worktree as part of the audit. A stale worktree is a finding with a suggested command, not an action.
 
@@ -322,7 +323,7 @@ Do not modify another project. Do not run its tests, upgrade it, or "clean it up
 Sweep the session's own outputs for work that was named but never ticketed:
 
 ```bash
-git log --format='%B' "origin/$BASE"..HEAD
+git log --format='%B' "$REMOTE/$BASE"..HEAD
 gh pr view "$PR" --json body,comments
 gh pr view "$PR" --comments
 ```
@@ -430,13 +431,13 @@ sed -n 's/^issue-tracking:[[:space:]]*//p' <repo>/CLAUDE.md
 bin/rig session resolve --json
 cat <session-file>                                 # created_at, lifecycle.last_event_at
 git status --porcelain=v1
-git diff --name-only origin/<base>...HEAD
-git log --format='%H%x09%s' origin/<base>..HEAD
-git log --format='%B' origin/<base>..HEAD
-git log "origin/<branch>"..HEAD --oneline          # tolerate a missing upstream
+git diff --name-only <remote>/<base>...HEAD
+git log --format='%H%x09%s' <remote>/<base>..HEAD
+git log --format='%B' <remote>/<base>..HEAD
+git log "<upstream-remote>/<branch>"..HEAD --oneline  # branch's own upstream; tolerate none
 git stash list
-git branch --no-merged origin/<base>
-git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin
+git branch --no-merged <remote>/<base>
+git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/<remote>
 git worktree list --porcelain
 git worktree prune -n -v
 gh issue list --state open --limit 100 --json number,title,labels,assignees,updatedAt

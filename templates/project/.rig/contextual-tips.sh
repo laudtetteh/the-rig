@@ -131,13 +131,19 @@ tip_configured_base_branch() {
 # Prints the ref to compare against HEAD. The configured base wins; a fresh
 # clone may only have the remote-tracking ref. Fails when neither is present.
 tip_base_ref() {
-  local base
+  local base remote
   base=$(tip_configured_base_branch)
+  remote=$("$REPO/bin/rig" base-remote 2>/dev/null || true)
+  remote=${remote:-origin}
   if [[ -n "$base" ]]; then
     if git -C "$REPO" show-ref --verify --quiet "refs/heads/$base"; then
       printf 'refs/heads/%s' "$base"
       return 0
-    elif git -C "$REPO" show-ref --verify --quiet "refs/remotes/origin/$base"; then
+    elif git -C "$REPO" show-ref --verify --quiet "refs/remotes/$remote/$base"; then
+      printf 'refs/remotes/%s/%s' "$remote" "$base"
+      return 0
+    elif [[ "$remote" != "origin" ]] &&
+      git -C "$REPO" show-ref --verify --quiet "refs/remotes/origin/$base"; then
       printf 'refs/remotes/origin/%s' "$base"
       return 0
     fi
@@ -164,11 +170,15 @@ tip_worktree_clean() {
 # fired on empty commits and on half-finished work; a settled real diff is the
 # deterministic moment a review pass is actionable.
 evidence_reviewable_branch() {
-  local branch base changed
+  local branch base changed remote
   branch=$(git -C "$REPO" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
   [[ -n "$branch" ]] || return 1
   base=$(tip_base_ref) || return 1
-  [[ "$branch" != "${base#refs/heads/}" && "$branch" != "${base#refs/remotes/origin/}" ]] || return 1
+  case "$base" in
+    refs/remotes/*/*) remote="${base#refs/remotes/}"; remote="${remote%%/*}" ;;
+    *) remote=origin ;;
+  esac
+  [[ "$branch" != "${base#refs/heads/}" && "$branch" != "${base#refs/remotes/$remote/}" ]] || return 1
   tip_worktree_clean || return 1
   changed=$(git -C "$REPO" diff --name-only "$base...HEAD" 2>/dev/null | wc -l | tr -d ' ')
   [[ "$changed" =~ ^[0-9]+$ ]] && [[ "$changed" -ge 1 ]]

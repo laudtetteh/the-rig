@@ -231,20 +231,21 @@ BASE="${BASE:-main}"
 ### 3b — Stale-main check (run before creating any new branch)
 
 ```bash
-git fetch origin "$BASE" --quiet 2>/dev/null || true
-AHEAD=$(git rev-list HEAD..origin/"$BASE" --count 2>/dev/null || echo 0)
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" --quiet 2>/dev/null || true
+AHEAD=$(git rev-list HEAD.."$REMOTE/$BASE" --count 2>/dev/null || echo 0)
 ```
 
 **If AHEAD > 0:**
 
 - **Low/Medium autonomy** — warn and pause:
-  > "`origin/$BASE` is $AHEAD commit(s) ahead of your current position.
+  > "`$REMOTE/$BASE` is $AHEAD commit(s) ahead of your current position.
   > Rebase onto the latest before branching? [yes / no — branch anyway]"
-  Wait for the user's answer. If yes: `git checkout "$BASE" && git pull`.
+  Wait for the user's answer. If yes: `git checkout "$BASE" && git pull "$REMOTE" "$BASE"`.
 
 - **High autonomy** — auto-update and note it:
   ```bash
-  git checkout "$BASE" && git pull
+  git checkout "$BASE" && git pull "$REMOTE" "$BASE"
   ```
   > "Pulled latest $BASE ($AHEAD new commit(s)) before branching."
 
@@ -496,7 +497,9 @@ a remote PR head:
 ```bash
 BRANCH=$(git branch --show-current)
 [[ -n "$BRANCH" && "$BRANCH" != "$BASE" ]] || exit 1
-git push -u origin "$BRANCH" || exit 1
+PUSH_REMOTE=$(git config --get "branch.$BRANCH.remote" || true)
+PUSH_REMOTE="${PUSH_REMOTE:-origin}"
+git push -u "$PUSH_REMOTE" "$BRANCH" || exit 1
 ```
 
 Then create the PR. The `--label` flags change external label assignments.

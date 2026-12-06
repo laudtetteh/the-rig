@@ -819,10 +819,12 @@ UPSTREAM_SLOT_PATTERN='\[UPSTREAM_'
 UPSTREAM_SLOT_PATTERN+='REPO\]'
 # The base branch every workflow file is rendered with. Resolve it with the
 # installer's own precedence (exactly one CLAUDE.md `base-branch:` line, then
-# origin/HEAD, then main) and pass it explicitly to every install.sh call
-# below, so an upgrade can never substitute a different branch.
+# the configured git-remote's HEAD, then origin/HEAD, then main) and pass it
+# explicitly to every install.sh call below, so an upgrade can never substitute
+# a different branch.
 # On duplicate lines BASE_BRANCH stays empty: `--base-branch ""` counts as no
 # flag, so install.sh itself stops with its ambiguity error.
+REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
 BASE_BRANCH_VALUES=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null |
   sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" || true)
 BASE_BRANCH_COUNT=$(grep -c '^base-branch:' "$REPO/CLAUDE.md" 2>/dev/null || true)
@@ -833,7 +835,10 @@ if [[ "$BASE_BRANCH_COUNT" -gt 1 ]]; then
 else
   BASE_BRANCH="$BASE_BRANCH_VALUES"
   if [[ -z "$BASE_BRANCH" || "$BASE_BRANCH" == "[BASE_BRANCH]" ]]; then
-    BASE_BRANCH=$(git -C "$REPO" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's|^refs/remotes/origin/||' || true)
+    BASE_BRANCH=$(git -C "$REPO" symbolic-ref --quiet "refs/remotes/$REMOTE/HEAD" 2>/dev/null | sed "s|^refs/remotes/$REMOTE/||" || true)
+    if [[ -z "$BASE_BRANCH" && "$REMOTE" != "origin" ]]; then
+      BASE_BRANCH=$(git -C "$REPO" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's|^refs/remotes/origin/||' || true)
+    fi
   fi
   BASE_BRANCH="${BASE_BRANCH:-main}"
 fi

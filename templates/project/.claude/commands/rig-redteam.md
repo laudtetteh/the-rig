@@ -41,7 +41,10 @@ Before any claim exists, fix the target:
 ```bash
 REPO=$(git rev-parse --show-toplevel)
 TARGET_SHA=$(git rev-parse HEAD)
-git fetch origin "$BASE" || exit 1   # BASE from base-branch: in CLAUDE.md, default main
+BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE="${BASE:-main}"
+REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" || exit 1
 ```
 
 With `--pr`, use `gh pr view <N> --json headRefOid --jq '.headRefOid'` and say

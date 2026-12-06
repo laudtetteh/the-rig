@@ -1416,7 +1416,8 @@ for arg in "$@"; do
       echo "  --target <path>       Set target project directory."
       echo "  --project-name <name> Set project name (used in CLAUDE.md substitution)."
       echo "  --base-branch <name>  Set base branch name. Default: the single base-branch:"
-      echo "                        line in the target CLAUDE.md, then origin/HEAD, then main."
+      echo "                        line in the target CLAUDE.md, then the configured"
+      echo "                        git-remote's HEAD, then origin/HEAD, then main."
       echo "                        Substituted into workflow examples and CLAUDE.md."
       echo "  --tracking <mode>     Set .rig/ tracking mode without a prompt."
       echo "                        Values: repo | local | external | stealth"
@@ -2594,6 +2595,25 @@ require_configured_base_branch() {
   fi
   [[ -z "$configured" ]] || require_supported_base_branch "$configured"
   printf '%s' "$configured"
+}
+
+# Prints the base remote configured by `git-remote:` in CLAUDE.md "$1", or
+# `origin` when the setting or the file is absent (#703). Delegates to the
+# shipped resolver (`bin/rig base-remote`) so the installer's base detection
+# and every installed workflow read the value the same way.
+read_configured_git_remote() {
+  local claude_md="$1" resolver="$SCRIPT_DIR/templates/project/bin/rig" value status=0
+  if [[ -f "$resolver" ]]; then
+    value="$(bash "$resolver" base-remote "$claude_md")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+      error "$claude_md has an invalid or duplicate git-remote: setting (resolver exit $status)."
+      error "Keep exactly one git-remote: line naming a git remote, or remove it to use origin."
+      exit 1
+    fi
+    printf '%s' "$value"
+    return 0
+  fi
+  printf 'origin'
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -6665,7 +6685,7 @@ if [[ "$DO_PROJECT" == true ]]; then
   # Precedence: --base-branch, then the `base-branch:` already configured in
   # the target's CLAUDE.md (the file every runtime workflow reads, so an
   # upgrade must never substitute anything else into workflow files -- issue
-  # #659), then origin/HEAD, then main.
+  # #659), then the configured git-remote's HEAD, then origin/HEAD, then main.
   _CONFIGURED_BASE=""
   if [[ -z "$_FLAG_BASE_BRANCH" ]]; then
     # Not in a $(...) subshell: require_configured_base_branch exits the
@@ -6681,11 +6701,16 @@ if [[ "$DO_PROJECT" == true ]]; then
   elif [[ -n "$_CONFIGURED_BASE" ]]; then
     BASE_BRANCH="$_CONFIGURED_BASE"
   else
-    # Try to auto-detect from git
+    # Try to auto-detect from git. The configured base remote wins; origin/HEAD
+    # remains a fallback for an old project that names a remote it never added.
     _DETECTED_BASE=""
     if command -v git >/dev/null 2>&1 && git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; then
+      _BASE_REMOTE="$(read_configured_git_remote "$TARGET/CLAUDE.md")" || exit 1
       # git symbolic-ref exits 128 when there's no remote; pipefail would propagate that.
-      _DETECTED_BASE="$(git -C "$TARGET" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/origin/||')" || true
+      _DETECTED_BASE="$(git -C "$TARGET" symbolic-ref "refs/remotes/$_BASE_REMOTE/HEAD" 2>/dev/null | sed "s|refs/remotes/$_BASE_REMOTE/||")" || true
+      if [[ -z "$_DETECTED_BASE" && "$_BASE_REMOTE" != "origin" ]]; then
+        _DETECTED_BASE="$(git -C "$TARGET" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/origin/||')" || true
+      fi
     fi
     _DEFAULT_BASE="${_DETECTED_BASE:-main}"
     # Only prompt when stdin is a TTY (skip in non-interactive/CI contexts).
