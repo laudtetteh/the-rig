@@ -230,7 +230,9 @@ _prepend_customization() {
   _prepend_customization "$f" "<!-- local note: keep -->"
 
   # Change the configured base branch the way a user does; the upgrade reads it
-  # from CLAUDE.md, so no flag is passed.
+  # from CLAUDE.md, so no --base-branch flag is passed. --tracking is passed so
+  # the run reads the repo manifest this test installed into; omitting it makes
+  # the raw installer prompt for a tracking mode and default to stealth.
   python3 - "$TEST_PROJECT/CLAUDE.md" <<'PY'
 import sys
 path = sys.argv[1]
@@ -240,7 +242,8 @@ open(path, "w", encoding="utf-8").write(text)
 PY
   grep -q '^base-branch: main$' "$TEST_PROJECT/CLAUDE.md"
 
-  upgrade_project upgrade
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
   [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
   [[ "$output" == *"Converged: .claude/commands/rig-ship.md"* ]] || return 1
   grep -Fq 'local note: keep' "$f"
@@ -251,8 +254,9 @@ PY
   fi
 
   # Second upgrade: the converged baseline is stable, and the customization is
-  # not re-reported as a user edit.
-  upgrade_project upgrade
+  # not re-reported as a user edit. --tracking keeps it on the repo manifest.
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
   [ "$status" -eq 0 ] || return 1
   [[ "$output" != *"Customized file detected: .claude/commands/rig-ship.md"* ]] || return 1
   grep -Fq 'local note: keep' "$f"
