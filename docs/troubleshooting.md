@@ -267,7 +267,7 @@ grep -c "^## " "$RIG_DIR/memory/PROGRESS.md"
 `bin/rig doctor` reports `instruction_volume`: provider-labelled rows for the
 global Claude brain (`$CLAUDE_CONFIG_DIR/CLAUDE.md`), the global Codex brain
 (`$CODEX_HOME/rig/global.md`, default `~/.agents/rig/global.md`), the project
-`CLAUDE.md`, and the project `AGENTS.md`/`AGENTS.override.md`, with raw lines,
+`CLAUDE.md`, and the project `AGENTS.override.md` (else `AGENTS.md`), with raw lines,
 live lines, live bytes, and the distance to each line target. The global Claude
 brain is advisory above 200 raw lines (Anthropic's `CLAUDE.md` memory guidance;
 the #798 split landed at 182, a reference point rather than a rule). The project

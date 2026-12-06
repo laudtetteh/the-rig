@@ -92,15 +92,15 @@ the surfaces, so the closing sentence is never appended on its own.
 # invokes a provider command and never installs a hook.
 VERSION=""
 if command -v claude >/dev/null 2>&1; then
-  VERSION="$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+  VERSION="$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
 fi
 python3 - "$VERSION" <<'PY'
 import re
 import sys
 
 version = sys.argv[1]
-parts = (tuple(int(part) for part in version.split("."))
-         if re.fullmatch(r"\d+\.\d+\.\d+", version) else None)
+match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", version)
+parts = tuple(int(part) for part in match.groups(default="0")) if match else None
 if parts is None:
     print("No provider-native hint: Claude Code version unknown or not installed.")
 elif parts >= (2, 1, 283):

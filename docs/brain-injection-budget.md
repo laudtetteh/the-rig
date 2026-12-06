@@ -111,7 +111,7 @@ is a deliberate act: the fixture must be regenerated and reviewed.
 | `@` imports of `rig-rules` | none |
 | Fresh install and v1.32.1 upgrade | files created; row in both global manifests |
 | `rig doctor` | reports a missing rule file as a failure; a customized or untracked one as advisory; a pre-split core that references none as advisory |
-| `rig doctor` `instruction_volume` | reports provider-labelled rows for the global Claude brain, the global Codex brain, and the project `CLAUDE.md` and `AGENTS.md`/`AGENTS.override.md`, with raw lines, live lines, live bytes (HTML comments stripped), and the distance to the relevant line target. The global Claude brain is advisory above the 200-raw-line target; the project files' 255-live-line distance and the global Codex brain's 200-raw distance are informational. The split's resulting line count is a reference point, not a rule; the check never fails an install or upgrade for size |
+| `rig doctor` `instruction_volume` | reports provider-labelled rows for the global Claude brain, the global Codex brain, and the project `CLAUDE.md` and `AGENTS.override.md` (else `AGENTS.md`), with raw lines, live lines, live bytes (HTML comments stripped), and the distance to the relevant line target. The global Claude brain is advisory above the 200-raw-line target; the project files' 255-live-line distance and the global Codex brain's 200-raw distance are informational. The split's resulting line count is a reference point, not a rule; the check never fails an install or upgrade for size |
 
 The byte ceilings are the anti-gaming guard: a line-only cap can be satisfied by
 joining lines, and comment growth is invisible to a live-line count.

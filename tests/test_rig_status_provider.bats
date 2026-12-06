@@ -309,7 +309,7 @@ PY
 
 @test "rig-status.md: health mode prints doctor's instruction_volume line instead of recomputing it" {
   grep -Fq 'Doctor'"'"'s `instruction_volume` line is one of these' "$COMMAND"
-  grep -Fq 'recompute brain sizes or substitute your own' "$COMMAND"
+  grep -Fq 'recompute instruction sizes or substitute your own' "$COMMAND"
   # The line must come from doctor's renderer, not a second measurement.
   run grep -Fq 'instruction_volume' "$COMMAND"
   [ "$status" -eq 0 ]
@@ -376,6 +376,20 @@ PY
   [[ "$output" != *'/context all'* ]] || return 1
 
   seed_hint_version "2.1.333"
+  run env PATH="$fakebin:$PATH" bash "$status_block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'/doctor prompt-audit'* ]] || return 1
+  [[ "$output" == *'/context all'* ]] || return 1
+  [[ "$output" == *"not a replacement"* ]] || return 1
+
+  # Two-component versions are padded, not treated as unknown.
+  seed_hint_version "2.1"
+  run env PATH="$fakebin:$PATH" bash "$status_block"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No provider-native hint"* ]] || return 1
+  [[ "$output" != *"not a replacement"* ]] || return 1
+
+  seed_hint_version "3.0"
   run env PATH="$fakebin:$PATH" bash "$status_block"
   [ "$status" -eq 0 ]
   [[ "$output" == *'/doctor prompt-audit'* ]] || return 1

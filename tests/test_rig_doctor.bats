@@ -28,7 +28,7 @@ setup() {
     printf 'hash bin/%s\n' "${launcher##*/}" >> "$CASE_DIR/.rig/memory/.rig-manifest"
   done
   git -C "$CASE_DIR" init -q
-  unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID
+  unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID CODEX_HOME CLAUDE_CONFIG_DIR
 }
 
 teardown() {
@@ -1558,6 +1558,31 @@ assert "6 under the 200-line raw target (repository drift reference)" in detail,
 assert "project codex AGENTS.md 300 raw lines / 300 live lines" in detail, detail
 assert "45 over the 255-line live target (repository drift reference)" in detail, detail
 assert "fix" not in item, item
+'
+}
+
+@test "doctor: instruction_volume measures AGENTS.override.md instead of AGENTS.md" {
+  unset CODEX_HOME
+  python3 - "$CASE_DIR/AGENTS.md" "$CASE_DIR/AGENTS.override.md" <<'PY'
+import pathlib
+import sys
+
+pathlib.Path(sys.argv[1]).write_text(
+    "".join("fallback line %d\n" % n for n in range(20)), encoding="utf-8")
+pathlib.Path(sys.argv[2]).write_text(
+    "".join("override line %d\n" % n for n in range(5)), encoding="utf-8")
+PY
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
+detail = item["detail"]
+assert item["state"] == "pass", item
+assert "project codex AGENTS.override.md 5 raw lines / 5 live lines" in detail, detail
+assert "project codex AGENTS.md" not in detail, detail
+assert "250 under the 255-line live target" in detail, detail
 '
 }
 
