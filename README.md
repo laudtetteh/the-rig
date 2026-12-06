@@ -455,10 +455,13 @@ adapters observe the session without injecting context:
 
 1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter observes the prompt but injects no context)
 2. Claude Code loads machine/user instructions such as `~/.claude/CLAUDE.md` and
-   its on-demand `~/.claude/rig-rules/`; Codex loads `~/.codex/AGENTS.override.md` or
-   `~/.codex/AGENTS.md` (the Rig-managed pointer block when the Codex global layer
-   was installed), the brain at `${CODEX_HOME:-$HOME/.agents}/rig/global.md` on
-   demand, and its generated personal skills plus mirrored `rig-rules/`;
+   its on-demand `~/.claude/rig-rules/`; Codex loads
+   `${CODEX_HOME:-$HOME/.codex}/AGENTS.override.md` or
+   `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` (the Rig-managed pointer block when the
+   Codex global layer was installed), the brain at
+   `${CODEX_HOME:-$HOME/.agents}/rig/global.md` on demand, and its generated
+   personal skills; its brain is instructed to read the mirrored `rig-rules/`
+   when a trigger applies;
    OpenCode installs no Rig global layer in this tier (the runtime still loads its
    own global config root)
 3. Project instructions load after global instructions: Claude reads project

@@ -7,27 +7,34 @@ what was measured, what changed, and what now enforces it.
 
 Measured 2026-12-01 on the commit that closes both issues. "Live" means HTML
 comments stripped and blank lines ignored, which is what the provider injects;
-"raw" is the file as a human opens it. The numbers below are the **shipped
-templates** — the files these issues change. A real installed copy is larger
-because the user fills in personal context; the research brief measured one at
-21,099 B / 379 lines against the 16,859 B / 318-line template.
+"raw" is the file as a human opens it. The numbers below are the **split-time
+snapshot** of the shipped templates — the files these issues change. A real
+installed copy is larger because the user fills in personal context; the research
+brief measured one at 21,099 B / 379 lines against the 16,859 B / 318-line
+template.
 
 ## Before and after
 
 | Template | Raw lines | Live lines | Live bytes | Live `Never`/`Always` |
 |---|---|---|---|---|
 | Global brain, before | 318 | 263 | 16,859 | 31 |
-| Global brain, after | 184 | 114 | 13,185 | 23 |
+| Global brain, after | 182 | 114 | 13,185 | 23 |
 | Project brain, before | 391 | 291 | 16,311 | 8 |
 | Project brain, after | 409 | 240 | 12,512 | 8 |
 
 Totals across both always-on files: **33,170 B → 25,697 B (−23%)**, and
-**554 → 354 live lines (−36%)**. The global template drops 42% of its raw lines
-(318 → 184), which is the line-count target Anthropic publishes: "target under
+**554 → 354 live lines (−36%)**. The global template drops 43% of its raw lines
+(318 → 182), which is the line-count target Anthropic publishes: "target under
 200 lines per CLAUDE.md file. Longer files consume more context and reduce
 adherence" (Claude Code memory docs, read 2026-12-01). The project template's
 raw count grows because explanation now lives in comments; only live bytes are
 injected.
+
+This table is frozen at the split; it is not a live measurement of the current
+templates. The shipped global template is now 184 raw lines. The byte ceilings
+under [What is enforced now](#what-is-enforced-now) are what track the current
+files, and `bin/rig doctor` `brain_volume` reports the live count for an
+installed copy.
 
 On-demand material moved out of the global core totals 5,043 B across four
 `rig-rules/*.md` files, loaded only when a task needs them. A session that never
