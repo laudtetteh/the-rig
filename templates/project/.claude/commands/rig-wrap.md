@@ -449,8 +449,9 @@ file contents. The retention route is a separate opt-in with three gates:
 3. **Confirm the reviewed digest.** Run again with the same variables plus
    `WRAP_ARTIFACT_RETAIN_DIGEST=<sha256>`. The copy proceeds only when the digest
    still matches. A changed file is refused rather than copied. Exactly those
-   reviewed bytes are written with `O_EXCL`, so an existing different file is never
-   overwritten. The registration is stamped `retained_at`, `retained_path`,
+   reviewed bytes are published by atomic rename after a no-clobber check, so an
+   existing different file is never overwritten. The registration is stamped
+   `retained_at`, `retained_path`,
    `retained_sha256`, `retained_size`, and `retained_session`, and one row is added
    to the managed index block in `$RIG_DIR/docs/helpers/README.md`.
 
@@ -1790,7 +1791,6 @@ rig_dir = os.path.normpath(sys.argv[2])
 memory_dir = os.path.join(rig_dir, "memory")
 target = (os.environ.get("MEMORY_TRIM_TARGET") or "all").strip().lower()
 timeout = 60
-ENTRY = re.compile(r"^## ")
 STUB = "<!-- archived "
 
 
@@ -1826,7 +1826,8 @@ def archive_for(path):
     return os.path.splitext(path)[0] + "_archive.md"
 
 
-ENTRY_HEADING = re.compile(r"^## \[[0-9]{4}-[0-9]{2}-[0-9]{2}\]")
+ENTRY_HEADING = re.compile(
+    r"^## (?:\[[0-9]{4}-[0-9]{2}-[0-9]{2}\]|[0-9]{4}-[0-9]{2}-[0-9]{2}\b)")
 MARKERS = (
     "<!-- Add entries above this line, newest first -->",
     "<!-- Add new entries below this line, newest first -->",
@@ -1949,7 +1950,9 @@ def trim_one(label, filename, key, default, limit_display):
 
     overflow = blocks[limit:]
     moved_text = "".join(
-        "".join(lines[start:end]) for start, end in overflow).rstrip("\n")
+        "".join(lines[start:end]) for start, end in overflow)
+    moved_text = "".join(
+        without_stub(moved_text.splitlines(keepends=True))).rstrip("\n")
     removed = set()
     for start, end in overflow:
         removed.update(range(start, end))

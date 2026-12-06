@@ -55,6 +55,24 @@ open(path, "w", encoding="utf-8").writelines(lines)
 PY
 }
 
+insert_legacy_entries() {
+  local file="$1" count="$2" prefix="$3"
+  python3 - "$file" "$count" "$prefix" <<'PY'
+import sys
+
+path, count, prefix = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+marker = "<!-- Add entries above this line, newest first -->"
+insertion = next(i for i, line in enumerate(lines) if line.strip() == marker)
+block = []
+for number in range(1, count + 1):
+    block.append("## 2026-01-01 — %s %d\n\n- bullet %d\n\n"
+                 % (prefix, number, number))
+lines[insertion:insertion] = block
+open(path, "w", encoding="utf-8").writelines(lines)
+PY
+}
+
 insert_fenced_entry() {
   local file="$1"
   python3 - "$file" <<'PY'
@@ -80,7 +98,7 @@ PY
 }
 
 count_entries() {
-  grep -cE '^## \[[0-9]{4}-[0-9]{2}-[0-9]{2}\]' "$1" || true
+  grep -cE '^## (\[[0-9]{4}-[0-9]{2}-[0-9]{2}\]|[0-9]{4}-[0-9]{2}-[0-9]{2}\b)' "$1" || true
 }
 
 run_trim() {
@@ -260,4 +278,38 @@ expect_output() {
   expect_output "PROGRESS.md: 21 entries; kept 20, moved 1"
   cmp -s "$RIG/memory/ERRORS.md" "$TEST_ROOT/errors-before"
   [ ! -e "$RIG/memory/ERRORS_archive.md" ]
+}
+
+@test "legacy unbracketed dated headings are trimmed and the marker is preserved" {
+  write_settings absent absent
+  insert_legacy_entries "$RIG/memory/PROGRESS.md" 21 legacy
+
+  run_trim progress
+
+  [ "$status" -eq 0 ]
+  expect_output "PROGRESS.md: 21 entries; kept 20, moved 1"
+  [ "$(count_entries "$RIG/memory/PROGRESS.md")" -eq 20 ]
+  [ "$(count_entries "$RIG/memory/PROGRESS_archive.md")" -eq 1 ]
+  grep -Fq 'legacy 21' "$RIG/memory/PROGRESS_archive.md"
+  grep -Fq '<!-- Add entries above this line, newest first -->' "$RIG/memory/PROGRESS.md"
+}
+
+@test "a markerless memory file does not archive its previous trim stub" {
+  write_settings absent absent
+  {
+    printf '# Private log\n\n'
+    for ((index = 1; index <= 21; index++)); do
+      printf '## [2026-01-01] — entry %d\n\n- bullet %d\n\n' "$index" "$index"
+    done
+    printf '<!-- archived 2025-01-01: 1 entries moved to PROGRESS_archive.md. Topics: old -->\n'
+  } > "$RIG/memory/PROGRESS.md"
+
+  run_trim progress
+
+  [ "$status" -eq 0 ]
+  expect_output "PROGRESS.md: 21 entries; kept 20, moved 1"
+  [ "$(count_entries "$RIG/memory/PROGRESS.md")" -eq 20 ]
+  [ "$(count_entries "$RIG/memory/PROGRESS_archive.md")" -eq 1 ]
+  if grep -Fq 'archived 2025-01-01' "$RIG/memory/PROGRESS_archive.md"; then return 1; fi
+  grep -Fq 'archived ' "$RIG/memory/PROGRESS.md"
 }
