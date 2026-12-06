@@ -3824,7 +3824,9 @@ else:
                             if (chain_home / name).is_file()), None)
         if global_file is not None:
             detail += (f"; global {global_file} ({global_file.stat().st_size} bytes) is "
-                       "included in full and is not counted against this limit")
+                       "reported separately from the project chain; Codex's docs do not state "
+                       "whether it counts against project_doc_max_bytes (a codex-cli 0.172.0 "
+                       "probe saw it injected in full)")
         limit_path = limit_source or (chain_home / "config.toml")
         fix = (f"raise project_doc_max_bytes in {limit_path} or split "
                "instructions into nested AGENTS.md files so the files nearest the working "
@@ -4520,23 +4522,33 @@ def read_global(path):
 
 global_core = claude_home / "CLAUDE.md"
 
-# Brain volume (#882): the brains' own size is the cost the #798/#799 split
-# exists to reduce, and nothing reported it. Raw lines are what a human opens;
-# injected bytes are what the provider loads after HTML comments are stripped.
+# Instruction volume (#965, extending #882): the brains' own size is the cost
+# the #798/#799 split exists to reduce. Raw lines are what a human opens; live
+# lines and bytes are what the provider loads after HTML comments are stripped.
 # The 200-raw-line target is Anthropic's CLAUDE.md memory guidance; the split
-# landed at 182, which is a reference point, not a rule. Advisory only: a large
-# legacy brain must never fail an install.
+# landed at 182, which is a reference point, not a rule. The project live-line
+# target is the repository's own drift guard, reported as distance only. Never
+# fail an install or upgrade for size: advisory at most.
 BRAIN_RAW_LINE_TARGET = 200
 BRAIN_SPLIT_REFERENCE_RAW_LINES = 182
+PROJECT_LIVE_LINE_TARGET = 255
 
 def brain_metrics(path):
-    """Dict of raw_lines and injected_bytes for one brain, or (None, error)."""
+    """Dict of raw_lines, live_lines, and live_bytes for one brain, or (None, error)."""
     text, error = read_with_error(path)
     if error is not None:
         return None, error
     injected = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     return {"raw_lines": len(text.splitlines()),
-            "injected_bytes": len(injected.encode("utf-8"))}, None
+            "live_lines": sum(1 for line in injected.splitlines() if line.strip()),
+            "live_bytes": len(injected.encode("utf-8"))}, None
+
+def brain_line_distance(value, target):
+    """Human-readable distance from a line target, e.g. '18 under' or '3 over'."""
+    distance = target - value
+    if distance == 0:
+        return "at"
+    return f"{distance} under" if distance > 0 else f"{-distance} over"
 
 def brain_display(path):
     try:
@@ -4563,7 +4575,7 @@ project_brain = root / "CLAUDE.md"
 if project_brain.exists() or project_brain.is_symlink():
     brain_paths.append(("project", project_brain))
 if not brain_paths:
-    check("brain_volume", True, "skipped: no global or project brain file found", state=SKIPPED)
+    check("instruction_volume", True, "skipped: no global or project brain file found", state=SKIPPED)
 else:
     brain_measurements, brain_unreadable = [], []
     for brain_label, brain_path in brain_paths:
@@ -4580,26 +4592,41 @@ else:
         else:
             brain_measurements.append((brain_label, brain_path, brain_values))
     if brain_unreadable:
-        check("brain_volume", False,
+        check("instruction_volume", False,
               "; ".join(brain_unreadable),
               fix="replace each listed path with a regular file (or restore it from the "
                   "installer template), then rerun doctor")
     else:
-        brain_detail = "; ".join(
-            f"{brain_label} {brain_display(brain_path)} {brain_count(brain_values['raw_lines'], 'raw line')} / "
-            f"{brain_count(brain_values['injected_bytes'], 'injected byte')} (HTML comments stripped)"
-            for brain_label, brain_path, brain_values in brain_measurements)
-        brain_detail += (f"; ceiling {BRAIN_RAW_LINE_TARGET} raw lines for the always-on global brain "
-                         f"(Anthropic memory guidance; the #798 split landed at "
-                         f"{BRAIN_SPLIT_REFERENCE_RAW_LINES}, a reference point, not a rule)")
-        global_brain = next((values for label, _, values in brain_measurements if label == "global"), None)
+        brain_parts = []
+        for brain_label, brain_path, brain_values in brain_measurements:
+            if brain_label == "global":
+                target, measure = BRAIN_RAW_LINE_TARGET, "raw"
+                target_note = "Anthropic memory guidance"
+            else:
+                target, measure = PROJECT_LIVE_LINE_TARGET, "live"
+                target_note = "repository drift reference"
+            value = (brain_values["raw_lines"] if measure == "raw"
+                     else brain_values["live_lines"])
+            brain_parts.append(
+                f"{brain_label} {brain_display(brain_path)} "
+                f"{brain_count(brain_values['raw_lines'], 'raw line')} / "
+                f"{brain_count(brain_values['live_lines'], 'live line')} / "
+                f"{brain_count(brain_values['live_bytes'], 'live byte')} "
+                f"(HTML comments stripped); {brain_line_distance(value, target)} the "
+                f"{target}-line {measure} target ({target_note})")
+        brain_detail = "; ".join(brain_parts)
+        brain_detail += (f"; the #798 split landed at "
+                         f"{BRAIN_SPLIT_REFERENCE_RAW_LINES} global raw lines, a reference "
+                         "point rather than a rule")
+        global_brain = next((values for label, _, values in brain_measurements
+                             if label == "global"), None)
         if global_brain is not None and global_brain["raw_lines"] > BRAIN_RAW_LINE_TARGET:
-            check("brain_volume", True, brain_detail, state=ADVISORY,
+            check("instruction_volume", True, brain_detail, state=ADVISORY,
                   fix=f"move on-demand sections from {brain_display(global_core)} into "
                       f"{claude_home / 'rig-rules'}/*.md (the #798 pattern) and keep the core "
                       f"under {BRAIN_RAW_LINE_TARGET} raw lines")
         else:
-            check("brain_volume", True, brain_detail)
+            check("instruction_volume", True, brain_detail)
 
 global_rules_dir = claude_home / "rig-rules"
 global_hashes = global_manifest_hashes(claude_home / ".rig-global-manifest")
