@@ -897,6 +897,49 @@ Original body.
   [[ "$output" == *"[BASE_BRANCH]"* ]] || return 1
 }
 
+@test "a path's render modes substitute only the placeholders it receives" {
+  _write_template ".claude/commands/upgrade.md" "--base [BASE_BRANCH]
+see https://github.com/[UPSTREAM_REPO]/x
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "mixed template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  # The installer substitutes upstream only on this path; base stays literal.
+  local baseline
+  baseline="$(_sha256_string "--base [BASE_BRANCH]
+see https://github.com/old/rig/x
+")"
+
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/upgrade.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test --render-modes upstream \
+    --recorded-render '{"upstream_repo":"old/rig"}'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_source":"worktree"'* ]] || return 1
+}
+
+@test "a verbatim path does not claim a base-branch cause" {
+  _write_template ".rig/processes/UPGRADE_WORKFLOW.md" "--base [BASE_BRANCH]
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "verbatim template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .rig/processes/UPGRADE_WORKFLOW.md \
+    --recorded-hash "$(_sha256_string 'nothing that was ever released')" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test --render-modes ""
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no historical revision reproduces"* ]] || return 1
+  if [[ "$output" == *"[BASE_BRANCH]"* ]]; then
+    echo "verbatim file wrongly claims a base-branch cause"
+    return 1
+  fi
+}
+
 @test "a legacy baseline recovers the install-time upstream slug from the tag" {
   _write_template ".claude/commands/help.md" "see https://github.com/[UPSTREAM_REPO]/blob/main/docs/glossary.md
 "

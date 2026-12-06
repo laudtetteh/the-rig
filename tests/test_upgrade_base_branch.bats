@@ -272,17 +272,22 @@ PY
   [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
 
   local f="$TEST_PROJECT/.claude/commands/rig-help.md"
+  local g="$TEST_PROJECT/.claude/commands/rig-upgrade.md"
   _prepend_customization "$f" "<!-- local note: keep -->"
+  _prepend_customization "$g" "<!-- local note: keep -->"
   printf 'someone/fork-rig\n' > "$source/installer/upstream-repo.txt"
 
   run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
     --tracking repo --strategy upgrade </dev/null
   [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
   [[ "$output" == *"Converged: .claude/commands/rig-help.md"* ]] || return 1
+  [[ "$output" == *"Converged: .claude/commands/rig-upgrade.md"* ]] || return 1
   grep -Fq 'local note: keep' "$f"
   grep -Fq 'someone/fork-rig' "$f"
-  if grep -Fq -- '[UPSTREAM_REPO]' "$f"; then
-    echo "placeholder leaked into $f"
+  grep -Fq 'local note: keep' "$g"
+  grep -Fq 'someone/fork-rig' "$g"
+  if grep -Fq -- '[UPSTREAM_REPO]' "$f" "$g"; then
+    echo "placeholder leaked into $f or $g"
     return 1
   fi
 
@@ -308,4 +313,49 @@ PY
   [ "$status" -eq 0 ] || return 1
   [[ "$output" != *"Customized file detected: .claude/commands/rig-help.md"* ]] || return 1
   grep -Fq 'someone/fork-rig' "$TEST_PROJECT/.claude/commands/rig-help.md"
+}
+
+@test "upgrade converges a customized generated Codex mirror after the slug is retargeted" {
+  local source="$TEMP_DIR/rig-source"
+  git clone -q --no-hardlinks "$REPO_ROOT" "$source"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --project-agent both --base-branch main \
+    --tracking repo --strategy merge </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+
+  local f="$TEST_PROJECT/.agents/skills/rig-help/references/command.md"
+  _prepend_customization "$f" "<!-- gen note: keep -->"
+  printf 'someone/fork-rig\n' > "$source/installer/upstream-repo.txt"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Converged: .agents/skills/rig-help/references/command.md"* ]] || return 1
+  grep -Fq 'gen note: keep' "$f"
+  grep -Fq 'someone/fork-rig' "$f"
+}
+
+@test "upgrade converges a customized generated Codex mirror after the base branch changes" {
+  local source="$TEMP_DIR/rig-source"
+  git clone -q --no-hardlinks "$REPO_ROOT" "$source"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --project-agent both --base-branch develop \
+    --tracking repo --strategy merge </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+
+  local f="$TEST_PROJECT/.agents/skills/rig-ship/references/command.md"
+  _prepend_customization "$f" "<!-- base note: keep -->"
+
+  run bash "$source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --base-branch main --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Converged: .agents/skills/rig-ship/references/command.md"* ]] || return 1
+  grep -Fq 'base note: keep' "$f"
+  grep -Fq -- '--base main' "$f"
+  if grep -Fq -- '--base develop' "$f"; then
+    echo "old base survived in $f"
+    return 1
+  fi
 }
