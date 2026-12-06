@@ -10,6 +10,14 @@ teardown() {
   rm -rf "$TEST_ROOT"
 }
 
+@test "the repo root bin/ is never tracked (dogfood tooling stays untracked)" {
+  # Root `bin/` is the dogfood copy; the shipped source is
+  # templates/project/bin/. A tracked root file creates two silent copies.
+  run git -C "$REPO_ROOT" ls-files bin
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "template source never ships a generated .rigpath pointer" {
   run find "$REPO_ROOT/templates" -name .rigpath -print
   [ "$status" -eq 0 ]

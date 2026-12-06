@@ -914,7 +914,7 @@ branch placeholder unrendered for them.
 # The converted command files install with only the slug rendered (#887).
 _tpl_renders_base() {
   case "${1##*/}" in
-    rig-gaps.md|rig-help.md|rig-upgrade.md) return 1 ;;
+    rig-gaps.md|rig-help.md|rig-review.md|rig-upgrade.md) return 1 ;;
   esac
   return 0
 }
