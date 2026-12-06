@@ -894,8 +894,8 @@ mode Phase 2 ends up using. What Phase 2 does with that preview depends on
   customized file in Phase 2b. Classic convergence is no weaker than agent
   mode: the same partial merge runs, and `--conflicts=ours|markers|ask`
   selects how a colliding hunk is resolved (default `ours`). Only a file with
-  no possible partial merge (no provable base, structured key conflict)
-  reaches the manual prompt.
+  no possible partial merge (no provable base, or a structured document that
+  cannot be parsed) reaches the manual prompt.
 
 Both modes still route through the same artifact discovery/classification code
 path in `install.sh`, and both run the same guarded merge. Agent mode differs

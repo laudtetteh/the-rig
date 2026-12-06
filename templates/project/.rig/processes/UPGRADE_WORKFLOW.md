@@ -881,14 +881,23 @@ contract, not a merge strategy: it runs the same partial merge, reports it as
 `classification: "converged-partial"`, and exits `3` because review is still
 required.
 
-Structured helpers (JSON, TOML, frontmatter key blocks) stay whole-file — a
-half-merged object or YAML block is a syntax edit the merge tool cannot verify.
-They still report every conflicting key by name (`conflict_keys`) and write a
-conflict report, so a structured conflict is never a silent skip either.
+Structured documents (JSON, TOML, frontmatter key blocks) merge partially too:
+every non-conflicting key is applied, and a conflicting key keeps your value
+(the `ours` default) or is prompted per key with `ask`.
+`markers` is not a meaningful syntax for a key/value document, so it is
+treated as `ours` with a `fallback` note. Each conflicting key is reported by
+name (`conflict_keys`) and in the conflict report. Formatting is preserved
+where the format allows it: JSON is re-emitted as indented JSON, and TOML
+tables and frontmatter blocks are patched line-by-line so comments and blank
+lines survive. A TOML block whose keys span multiple lines (such as
+`.gitleaks.toml`'s `[allowlist]` regex array) remains atomic: on a conflict it
+keeps your whole block and is reported. A structured file is refused whole
+only when a side cannot be parsed, or when no trusted base exists; it is never
+refused merely because one key conflicts.
 
 A file is skipped as `customized` only when no partial merge is possible at
-all: no provable historical base, an unavailable merge helper, or a genuine
-structured key conflict.
+all: no provable historical base, an unavailable merge helper, or a
+structured document that cannot be parsed.
 
 ### Conflict reports
 
@@ -900,12 +909,13 @@ directory for stealth/external tracking, exactly as for upgrade reports:
 - repo/local tracking: `$RIG_DIR/upgrade-conflicts/`
 - stealth/external tracking: `$RIG_DIR/upgrade-conflicts/`
 
-Each file records the path, the outcome kind (`text-partial`, `rename-carried-partial`,
-or `refused`), the effective mode and any fallback, the true conflict count, and
-up to 50 conflicts with base/yours/incoming snippets (400 characters each,
-`"truncated": true` beyond that) plus the merged-output line ranges. A rerun
-writes a new directory; earlier reports are never overwritten. The directory is
-gitignored in repo-tracked projects and named in the upgrade summary.
+Each file records the path, the outcome kind (`text-partial`,
+`structured-partial`, `rename-carried-partial`, or `refused`), the effective
+mode and any fallback, the true conflict count, and up to 50 conflicts with
+base/yours/incoming snippets (400 characters each, `"truncated": true` beyond
+that) plus the merged-output line ranges. A rerun writes a new directory;
+earlier reports are never overwritten. The directory is gitignored in
+repo-tracked projects and named in the upgrade summary.
 
 ### Rename carry-forward
 
@@ -1169,9 +1179,10 @@ because the resolved blocks still need review. `conflict_reports` maps the path
 to its bounded report file.
 
 A file stays `skipped-customized` only when no partial merge is possible — no
-provable base, an unavailable helper, or a structured key conflict. Structured
-helpers refuse whole-file on purpose and name every conflicting key through
-`conflict_keys` and `details`, so even that case is never a silent skip:
+provable base, an unavailable helper, or a structured document that cannot be
+parsed. A parseable structured conflict is applied partially, and its
+conflicting keys are named through `conflict_keys` and `details`, so even the
+refusal case is never a silent skip:
 
 ```json
 {"path":"relative/path","reason":"local content differs from the recorded Rig baseline (customized)","repair_guidance":"Resolve manually and re-run, or restore the file from .rig-backup/ and accept the incoming template on the next upgrade.","details":["settings.timeout","hooks.pre-commit"]}

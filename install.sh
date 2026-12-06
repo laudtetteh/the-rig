@@ -4501,7 +4501,10 @@ suffix = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:8]
 payload = {
     "schema_version": 1,
     "path": rel,
-    "kind": kind,
+    # #927: a helper may name its own partial kind (structured-partial).
+    # Only the generic text label is overridden, so a rename report
+    # keeps "rename-carried-partial" and a refusal keeps "refused".
+    "kind": ((doc.get("kind") if kind == "text-partial" else "") or kind),
     "mode": doc.get("mode", ""),
     "fallback": doc.get("fallback", ""),
     "reason": doc.get("reason", ""),
@@ -4696,6 +4699,7 @@ out = {
     "mode": doc.get("mode", ""),
     "fallback": fallback,
     "reason": doc.get("reason", ""),
+    "kind": doc.get("kind", ""),
     "base_source": sys.argv[4],
 }
 print(json.dumps(out, separators=(",", ":")))
@@ -5083,8 +5087,8 @@ except Exception:
       return
     fi
 
-    # No partial merge was possible: a structured (JSON/TOML/frontmatter) key
-    # conflict, no provable base, or the merge helper is unavailable. Record
+    # No partial merge was possible: no provable base, a structured document
+    # that cannot be parsed, or the merge helper is unavailable. Record
     # the specific conflict anyway -- a silent "customized, skipped" is what
     # #920 exists to remove -- and write the same bounded report.
     _report_path="$(write_conflict_report "$rel" "refused" "$_merge_raw")"

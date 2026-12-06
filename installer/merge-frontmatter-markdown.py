@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Frontmatter + prose three-way merge for command/process Markdown
-(issue #444, lane 444-C).
+(issue #444, lane 444-C; issue #927).
 
 Targets files shaped like `.claude/commands/*.md`, `.claude/agents/*.md`,
 and `.rig/processes/*.md`: an optional leading `---`-delimited flat YAML
@@ -9,29 +9,27 @@ block scalars; this project has no YAML parser in its stdlib-only Python
 dependency budget, see installer/merge-toml.py for the same constraint
 applied to TOML) followed by a Markdown prose body.
 
-Frontmatter keys are merged structurally with the exact same rule as
+Frontmatter keys merge structurally with the exact same rule as
 installer/merge-json.py (see _convergence_common.py): a key customized on
 one side and untouched on the other is kept; a key changed identically on
 both sides converges silently; a key changed differently on both sides is a
-conflict. If either side's frontmatter block does not parse as flat
-`key: value` lines, both sides fall back to a single whole-block text
-comparison so the merge never partially rewrites a block it did not fully
-understand.
+conflict. Issue #927 makes that conflict partial rather than fatal: every
+non-conflicting frontmatter key is applied, and a conflicting key keeps the
+user's value (`ours`, or `--conflicts=ask` per key on a terminal). That
+replaces #923's whole-block rule. The block is refused whole only when it
+cannot be parsed as flat `key: value` lines on a side that has one -- a
+half-merged block this tool did not fully understand would be a guess.
+
+Comments and blank lines inside frontmatter are preserved: the merged block
+is patched onto the current side's raw text, rewriting only keys whose value
+actually changed and appending keys the merge added. An unchanged block is
+emitted verbatim from whichever side it came from.
 
 The prose body is merged line-level when a trusted --base is supplied
 (issue #561, via `git merge-file` -- see merge_text_3way() in
-_convergence_common.py). It used to be treated as one atomic value because
-issue #444 lane 444-B never supplied a base, which made "both sides edited
-this document anywhere" an automatic conflict; on the real downstream install
-that motivated issue #561 that rule alone left 13 of 13 customized command
-files refusing even with a perfect base. Overlapping edits to the same region
-are resolved per --conflicts (ours by default, markers, or interactive ask)
-and reported as a partial merge (issue #920), so the non-overlapping upstream
-prose changes are no longer discarded because one block collided.
-
-The frontmatter block itself is never partially rewritten: a conflicting key
-is reported by name and the file is refused whole. That is deliberate -- a
-half-merged YAML block would be a syntax edit this tool cannot verify.
+_convergence_common.py). Overlapping edits to the same region are resolved
+per --conflicts (ours by default, markers, or interactive ask) and reported
+as a partial merge (issue #920).
 
 Without a trusted base the old behaviour is unchanged: differing bodies are
 reported as a conflict rather than guessed, never semantically merged.
@@ -56,6 +54,7 @@ from _convergence_common import (  # noqa: E402
     CONFLICT_MODES,
     DEFAULT_CONFLICT_MODE,
     merge_dict,
+    merge_dict_partial,
     merge_text_3way,
 )
 
@@ -119,6 +118,57 @@ def build_struct(raw, parsed, body, use_dict):
     return struct
 
 
+def patch_frontmatter(raw, fields, merged):
+    """Apply a merged key dict to the raw frontmatter block, line by line.
+
+    `raw` is the block as stored by frontmatter_parts(): it includes the
+    `---` delimiter lines. Only a key whose parsed value actually changed is
+    rewritten. Comments, blank lines, ordering, and the original spacing of
+    untouched keys are kept. A key the merge removed is dropped; a key the
+    merge added is appended inside the block, before the closing delimiter.
+    """
+    if raw is None:
+        raw = ""
+    fields = fields or {}
+    lines = raw.splitlines(keepends=True)
+    leading = []
+    trailing = []
+    if lines and lines[0].rstrip("\r\n") == "---":
+        leading = [lines[0]]
+        lines = lines[1:]
+        if lines and lines[-1].rstrip("\r\n") == "---":
+            trailing = [lines[-1]]
+            lines = lines[:-1]
+    out = []
+    seen = set()
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and not line[:1].isspace():
+            match = _KV_RE.match(line.rstrip("\r\n"))
+            if match:
+                key = match.group(1)
+                if key not in merged:
+                    continue  # removed by the merge
+                seen.add(key)
+                if fields.get(key) == merged[key]:
+                    out.append(line)
+                else:
+                    ending = "\r\n" if line.endswith("\r\n") else "\n"
+                    out.append("%s: %s%s" % (key, merged[key], ending))
+                continue
+        out.append(line)
+    missing = [key for key in merged if key not in seen]
+    if missing:
+        insert_at = len(out)
+        while insert_at > 0 and not out[insert_at - 1].strip():
+            insert_at -= 1
+        if insert_at > 0 and not out[insert_at - 1].endswith("\n"):
+            out[insert_at - 1] += "\n"
+        additions = ["%s: %s\n" % (key, merged[key]) for key in missing]
+        out[insert_at:insert_at] = additions
+    return "".join(leading + out + trailing)
+
+
 def render(struct):
     parts = []
     if "frontmatter" in struct:
@@ -158,7 +208,8 @@ def main():
     # actually has a frontmatter block parsed cleanly. Otherwise fall back to
     # comparing the whole block verbatim on every side that has one, so a
     # dict never gets recursively merged against a raw string it can't
-    # meaningfully be compared to.
+    # meaningfully be compared to. That fallback is a refusal, not a partial
+    # guess (#927): an unparseable block is not syntax this tool can edit.
     sides_with_frontmatter = [
         (raw, parsed) for raw, parsed in ((base_raw, base_parsed), (cur_raw, cur_parsed), (inc_raw, inc_parsed))
         if raw is not None
@@ -169,8 +220,18 @@ def main():
     current_struct = build_struct(cur_raw, cur_parsed, cur_body, use_dict)
     incoming_struct = build_struct(inc_raw, inc_parsed, inc_body, use_dict)
 
+    base_exists = bool(args.base) and os.path.exists(args.base)
+    partial_ok = base_exists and use_dict
+
     conflicts = []
-    merged = merge_dict(base_struct, current_struct, incoming_struct, "", conflicts)
+    if partial_ok:
+        merged, meta = merge_dict_partial(
+            base_struct, current_struct, incoming_struct, "", conflicts,
+            conflicts_mode=args.conflicts,
+        )
+    else:
+        merged = merge_dict(base_struct, current_struct, incoming_struct, "", conflicts)
+        meta = {"mode": args.conflicts, "fallback": ""}
 
     # merge_dict compares the body as one atomic value, so any concurrent edit
     # to the document lands here as a single "body" conflict. With a trusted
@@ -181,40 +242,79 @@ def main():
     # returns an empty body for a missing path, which would be a fabricated
     # base rather than a trusted one.
     partial = False
-    meta = {"mode": args.conflicts, "fallback": ""}
     body_conflicts = [c for c in conflicts if c["path"] == "body"]
     if body_conflicts and args.base and os.path.exists(args.base):
-        merged_body, hunks, meta = merge_text_3way(
+        merged_body, hunks, body_meta = merge_text_3way(
             base_body, cur_body, inc_body, label="body",
             conflicts_mode=args.conflicts,
         )
+        meta = body_meta
         if merged_body is not None:
             conflicts = [c for c in conflicts if c["path"] != "body"]
             merged["body"] = merged_body
             if hunks:
                 # A partial body merge is success with conflicts, not a skip.
-                # The frontmatter keys (if any) merged cleanly above; the body
-                # is the only partial part, so the file can be written.
                 conflicts = conflicts + hunks
                 partial = True
         elif hunks:
             conflicts = [c for c in conflicts if c["path"] != "body"] + hunks
 
-    if conflicts and not partial:
+    # A prose body that still carries its atomic `body` conflict means the
+    # line-level retry produced nothing usable (no base for the body, or git
+    # merge-file unavailable). Writing the user's whole body and calling that
+    # a successful partial merge would silently drop upstream prose edits, so
+    # this refuses with nothing written.
+    no_base_reason = (
+        "no trusted historical base; a structured merge without one would be a guess"
+    )
+    unparseable_reason = (
+        "structure-aware merge cannot partially edit an unparseable frontmatter block"
+    )
+    if any(entry["path"] == "body" for entry in conflicts):
+        if not base_exists:
+            body_reason = no_base_reason
+        elif not use_dict:
+            body_reason = unparseable_reason
+        else:
+            body_reason = (
+                "prose body conflict remains and no line-level merge was possible "
+                "(git merge-file unavailable); nothing written"
+            )
         print(json.dumps({
             "ok": False,
             "partial": False,
             "conflicts": conflicts,
             "conflict_keys": [entry["path"] for entry in conflicts],
-            "mode": meta.get("mode", args.conflicts),
+            "mode": "whole-file",
             "fallback": meta.get("fallback", ""),
-            "reason": "structure-aware merge cannot partially edit frontmatter keys",
+            "no_base": not base_exists,
+            "reason": body_reason,
         }))
         return 1
-    if partial and any(entry["path"].startswith("frontmatter") for entry in conflicts):
-        # Defensive: a partial body merge must never be written alongside an
-        # unresolved frontmatter conflict -- that would be the syntax edit
-        # this helper refuses to make.
+
+    # Only a real frontmatter key conflict is a structured partial. A prose
+    # body hunk is the text-partial contract (#920) and must keep that label.
+    structured_partial = partial_ok and any(
+        entry["path"].startswith("frontmatter") for entry in conflicts
+    )
+    if conflicts and not partial and not structured_partial:
+        refusal_mode = "whole-file" if not base_exists else meta.get("mode", args.conflicts)
+        print(json.dumps({
+            "ok": False,
+            "partial": False,
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": refusal_mode,
+            "fallback": meta.get("fallback", ""),
+            "no_base": not base_exists,
+            "reason": unparseable_reason if base_exists else no_base_reason,
+        }))
+        return 1
+    if (partial and not partial_ok
+            and any(entry["path"].startswith("frontmatter") for entry in conflicts)):
+        # Defensive: an unresolved frontmatter conflict must never be written
+        # alongside a partial body merge -- that would be a partial write of a
+        # block this tool could not parse.
         print(json.dumps({
             "ok": False,
             "partial": False,
@@ -222,6 +322,7 @@ def main():
             "conflict_keys": [entry["path"] for entry in conflicts],
             "mode": meta.get("mode", args.conflicts),
             "fallback": meta.get("fallback", ""),
+            "no_base": not base_exists,
             "reason": "frontmatter conflict outranks a partial body merge",
         }))
         return 1
@@ -232,16 +333,18 @@ def main():
     # comments that weren't stored in it. Retro-audit finding, PR #452: this
     # was unconditional, on every successful merge, silently discarding any
     # user-added frontmatter comment even when nothing about the actual
-    # field values needed to change on that side. Mirrors merge-toml.py's
-    # own render_final() pattern: when the merged fields turn out to be
-    # exactly one side's original parsed fields, reuse that side's raw text
-    # verbatim (comments, blank lines, and all) instead of resynthesizing
-    # a dict-only reconstruction that can't represent them.
-    if use_dict and "frontmatter" in merged:
+    # field values needed to change on that side. Reuse a side's raw text
+    # verbatim when the merged fields are exactly that side's; otherwise
+    # patch the current side's raw text so unrelated comments survive (#927).
+    if use_dict and "frontmatter" in merged and isinstance(merged["frontmatter"], dict):
         if cur_parsed is not None and merged["frontmatter"] == cur_parsed and cur_raw is not None:
             merged["frontmatter"] = cur_raw
         elif inc_parsed is not None and merged["frontmatter"] == inc_parsed and inc_raw is not None:
             merged["frontmatter"] = inc_raw
+        else:
+            merged["frontmatter"] = patch_frontmatter(
+                cur_raw, cur_parsed, merged["frontmatter"]
+            )
 
     directory = os.path.dirname(os.path.abspath(args.output)) or "."
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".rig-merge-md.")
@@ -255,11 +358,15 @@ def main():
 
     report = {
         "ok": True,
-        "partial": partial,
-        "conflicts": conflicts if partial else [],
+        "partial": partial or structured_partial,
+        "conflicts": conflicts if (partial or structured_partial) else [],
         "mode": meta.get("mode", args.conflicts),
         "fallback": meta.get("fallback", ""),
     }
+    if structured_partial:
+        report["kind"] = "structured-partial"
+        report["conflict_keys"] = [entry["path"] for entry in conflicts]
+        report["reason"] = "key conflict; kept your value and applied every other incoming change"
     print(json.dumps(report))
     return 0
 
