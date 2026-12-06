@@ -920,10 +920,15 @@ project security log."
       fail_closed "destructive override could not be logged."
     # The writer is append-only; the file itself is not immutable. Create it
     # private so a log line cannot leak paths or command classes through a
-    # world-readable mode.
+    # world-readable mode. Strip tabs and newlines from the only
+    # caller-controlled field so it cannot forge a second log line.
+    AGENT_NAME="${RIG_AGENT:-claude}"
+    AGENT_NAME="${AGENT_NAME//$'\t'/ }"
+    AGENT_NAME="${AGENT_NAME//$'\n'/ }"
+    AGENT_NAME="${AGENT_NAME//$'\r'/ }"
     (umask 077; printf '%s\tdestructive:%s\t%s\t%s\n' \
       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DESTRUCTIVE_KIND" \
-      "$DESTRUCTIVE_TOKEN" "${RIG_AGENT:-claude}" >> "$SECURITY_LOG") || \
+      "$DESTRUCTIVE_TOKEN" "$AGENT_NAME" >> "$SECURITY_LOG") || \
       fail_closed "destructive override could not be logged."
     chmod 600 "$SECURITY_LOG" 2>/dev/null || \
       fail_closed "destructive override log permissions could not be secured."
