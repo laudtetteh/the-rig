@@ -94,9 +94,13 @@ override. Never invent a declared scope from the task's prose.
 
 The core diffs against the merge base of the local `base-branch:` value by
 default. When the local base is stale and only the fetched ref is current, pass
-`--base "$REMOTE/$BASE"`; the evidence names that ref. If the configured base
-does not resolve, or has no merge base with HEAD, the result is `Verified: NO` —
-the core does not fall back to a clean empty change set.
+`--base "$REMOTE/$BASE"`; `/rig-ship` always does this after Step 3.5. The block
+names the requested base and its merge base, so a stale local ref is visible. If
+the configured base does not resolve, or has no merge base with HEAD, the result
+is `Verified: NO` — the core does not fall back to a clean empty change set.
+Any file whose basename is `verification-evidence.json` or
+`verification-evidence.md` is excluded from the change set, so a previous
+`--out` path cannot pollute the next run.
 
 ---
 
@@ -194,6 +198,10 @@ SCOPE_EXEMPT_PREFIXES = (
     ".rig/tasks/",
     ".rig/sessions/",
 )
+
+# Reserved artifact names. Exclude them wherever they appear so a previous
+# `--out` path cannot become part of the next change set.
+ARTIFACT_BASENAMES = frozenset({"verification-evidence.json", "verification-evidence.md"})
 
 CONFIG_ALLOW_ARGS_KEYS = frozenset({"test-command", "lint-command"})
 CONFIG_KEY_PATTERN = re.compile(r"[a-z][a-z0-9-]*")
@@ -386,6 +394,10 @@ def change_set(repo, merge_base, exclude_paths):
     `merge_base` makes this the three-dot semantics: committed, staged, and
     unstaged work are measured against where the branch left the base, so a
     base that moved on its own never appears as the branch's change.
+
+    Renames are detected (`-M`) so a pure move contributes 0/0 to the line
+    budget, while both the source and destination paths stay visible to the
+    scope assertion.
     """
     paths = set()
     added = 0
@@ -394,10 +406,16 @@ def change_set(repo, merge_base, exclude_paths):
 
     def collect(diff_args):
         nonlocal added, deleted, binary
-        rc, names = git(repo, "diff", "--no-renames", "--name-only", *diff_args)
+        rc, statuses = git(repo, "diff", "-M", "--name-status", *diff_args)
         if rc == 0:
-            paths.update(line for line in names.splitlines() if line)
-        rc, numstat = git(repo, "diff", "--no-renames", "--numstat", *diff_args)
+            for line in statuses.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 3 and parts[0][:1] in ("R", "C"):
+                    paths.add(parts[1])
+                    paths.add(parts[-1])
+                elif len(parts) >= 2:
+                    paths.add(parts[-1])
+        rc, numstat = git(repo, "diff", "-M", "--numstat", *diff_args)
         if rc == 0:
             for line in numstat.splitlines():
                 parts = line.split("\t")
@@ -420,8 +438,12 @@ def change_set(repo, merge_base, exclude_paths):
     rc, untracked = git(repo, "ls-files", "--others", "--exclude-standard")
     untracked_paths = [line for line in untracked.splitlines() if line] if rc == 0 else []
     untracked_count = 0
+
+    def is_artifact(rel):
+        return rel in exclude_paths or os.path.basename(rel) in ARTIFACT_BASENAMES
+
     for rel in untracked_paths:
-        if rel in exclude_paths:
+        if is_artifact(rel):
             continue
         paths.add(rel)
         untracked_count += 1
@@ -436,7 +458,7 @@ def change_set(repo, merge_base, exclude_paths):
             pass
 
     for rel in list(paths):
-        if rel in exclude_paths:
+        if is_artifact(rel):
             paths.discard(rel)
     return {
         "paths": sorted(paths),
@@ -531,7 +553,25 @@ def find_task(repo_rig_dir, explicit):
     return {"path": os.path.join(active, names[0]), "state": "single", "reason": "", "count": 1}
 
 
-def read_task(resolution):
+def looks_like_path(repo, token):
+    """Distinguish a declared path from a backticked prose description."""
+    value = token.strip()
+    if not value or value.startswith("[") or "\n" in value:
+        return False
+    if os.path.exists(os.path.join(repo, value)):
+        return True
+    if any(character in value for character in "*?["):
+        return True
+    if value.startswith("-"):
+        return False
+    if " — " in value or " – " in value or " - " in value or "  " in value or "\t" in value:
+        return False
+    if "/" in value:
+        return True
+    return bool(re.search(r"\.[A-Za-z0-9]{1,10}$", os.path.basename(value)))
+
+
+def read_task(resolution, repo):
     path = resolution["path"]
     text = ""
     if path and os.path.isfile(path):
@@ -557,10 +597,11 @@ def read_task(resolution):
 
     scope = []
     for token in re.findall(r"`([^`]+)`", section("Files likely affected")):
-        token = token.strip()
-        if not token or token.startswith("[") or "\n" in token:
-            continue
-        scope.append(token)
+        # `- `src/a.py — the only declared file`` puts prose inside the ticks;
+        # the path is the part before the separator.
+        candidate = re.split(r"\s+[—–-]\s+", token.strip(), maxsplit=1)[0].strip()
+        if looks_like_path(repo, candidate):
+            scope.append(candidate)
 
     testing = section("Testing")
     match = re.search(r"\*\*Required\*\*:\s*`?(yes|no|optional)`?", testing, re.I)
@@ -674,7 +715,12 @@ def render_block(result):
     else:
         verified_line = "NO - " + "; ".join(result["blocked_reasons"])
 
-    base_label = diff["base"] or ("unresolved: " + diff["base_requested"] if diff["base_requested"] else "HEAD")
+    if diff["base_error"]:
+        base_label = "unresolved: " + diff["base_requested"]
+    elif diff["base"]:
+        base_label = f"{diff['base_requested']} (merge base {diff['base'][:12]})"
+    else:
+        base_label = "HEAD"
     commit = result["commit"]
     dirty_label = "dirty" if commit["dirty"] else "clean"
     return "\n".join([
@@ -747,7 +793,7 @@ def main(argv):
     if resolution["state"] == "unreadable":
         print(f"[rig-verify] {resolution['reason']}", file=sys.stderr)
         return 2
-    task = read_task(resolution)
+    task = read_task(resolution, repo)
 
     merge_base, base_error = resolve_base(repo, configured_base)
     diff = change_set(repo, merge_base, exclude_paths)
@@ -884,7 +930,7 @@ def main(argv):
         },
         "diff": {
             "base": merge_base,
-            "base_requested": configured_base if base_error or not merge_base else "",
+            "base_requested": configured_base,
             "base_error": base_error,
             "files": len(diff["paths"]),
             "added": diff["added"],
@@ -972,7 +1018,7 @@ Exit codes:
   check, restore the hooks, or obtain an explicit scope approval before
   re-running. Do not soften the block into a passing summary.
 - **2 — bad input.** Fix the invocation (unknown flag, malformed
-  `NAME=COMMAND`, not a git repository) and re-run.
+  `NAME=COMMAND`, not a git repository, missing `--task` file) and re-run.
 
 Never hand-edit the artifact or the block to change its verdict. Re-run the
 command after fixing the cause. A base that does not resolve, an ambiguous task

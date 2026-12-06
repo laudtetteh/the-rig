@@ -384,11 +384,106 @@ PY
 }
 
 @test "rig-verify: a rename exposes the source path to the scope check" {
-  set_task_paths src/a.py
+  git -C "$TEST_REPO" add src/a.py
+  git -C "$TEST_REPO" commit -qm "source file"
+  set_task_paths src/b.py
   git -C "$TEST_REPO" mv src/a.py src/b.py
+  verify --base HEAD --scope-override "rename fixture"
+  [ "$status" -eq 0 ]
+  run python3 - "$artifact_json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert "src/a.py" in data["scope"]["out_of_scope"], (data["scope"], data["diff"]["paths"])
+assert "src/b.py" in data["diff"]["paths"], data["diff"]["paths"]
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "rig-verify: a pure rename does not consume the line budget" {
+  python3 - "$TEST_REPO/src/a.py" <<'PY'
+import sys
+open(sys.argv[1], "w").write("\n".join(f"line {i}" for i in range(400)) + "\n")
+PY
+  git -C "$TEST_REPO" add src/a.py
+  git -C "$TEST_REPO" commit -qm "large file"
+  set_task_paths src/b.py
+  git -C "$TEST_REPO" mv src/a.py src/b.py
+
+  verify --base HEAD --max-lines 100 --scope-override "rename fixture"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"OVERSIZED"* ]] || return 1
+  run python3 - "$artifact_json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["review_budget"]["changed_lines"] < 100, data["review_budget"]
+assert data["review_budget"]["oversized"] is False, data["review_budget"]
+assert "src/a.py" in data["scope"]["out_of_scope"], data["scope"]
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "rig-verify: a backticked description does not become a scope pattern" {
+  cat > "$TEST_REPO/$TASK_FILE_REL" <<'MD'
+# Task: verify
+
+## Files likely affected
+
+- `src/a.py — the only declared file`
+
+## Testing
+
+**Required**: yes
+MD
+  verify
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"in scope"* ]] || return 1
+}
+
+@test "rig-verify: a missing --task file is bad input (exit 2)" {
+  verify --task "$BATS_TEST_TMPDIR/does-not-exist.md"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--task"* ]] || [[ "$output" == *"does not exist"* ]] || return 1
+}
+
+@test "rig-verify: a prior artifact is excluded even without --out" {
+  mkdir -p "$TEST_REPO/docs"
+  printf '{"old": true}\n' > "$TEST_REPO/docs/verification-evidence.json"
+  verify
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"in scope"* ]] || return 1
+  run python3 - "$artifact_json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert "docs/verification-evidence.json" not in data["diff"]["paths"], data["diff"]["paths"]
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "rig-verify: origin/main ahead of a behind local main is the merge base" {
+  git -C "$TEST_REPO" add src/a.py
+  git -C "$TEST_REPO" commit -qm "branch work"
+  local initial
+  initial=$(git -C "$TEST_REPO" rev-parse main)
+
+  git -C "$TEST_REPO" checkout -q main
+  mkdir -p "$TEST_REPO/src"
+  printf 'upstream\n' > "$TEST_REPO/src/upstream-only.py"
+  git -C "$TEST_REPO" add src/upstream-only.py
+  git -C "$TEST_REPO" commit -qm "upstream moves"
+  git -C "$TEST_REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$TEST_REPO" checkout -q feat/verify
+  git -C "$TEST_REPO" rebase -q origin/main
+  git -C "$TEST_REPO" branch -f main "$initial"
+
+  # The wired command must pass the fetched base ref.
+  verify --base origin/main
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"upstream-only.py"* ]] || return 1
+
+  # Local main is behind: without --base the upstream commit leaks in.
   verify
   [ "$status" -eq 3 ]
-  [[ "$output" == *"src/b.py"* ]] || return 1
+  [[ "$output" == *"upstream-only.py"* ]] || return 1
 }
 
 @test "rig-verify: multiple active tasks refuse instead of disabling scope" {
@@ -435,14 +530,27 @@ PY
 }
 
 @test "rig-verify: shipped guard rails raise the risk tier" {
-  mkdir -p "$TEST_REPO/templates/project/.rig/rules"
-  printf '# rules\n' > "$TEST_REPO/templates/project/.rig/rules/verification.md"
-  git -C "$TEST_REPO" add templates/project/.rig/rules/verification.md
-  append_task_paths templates/project/.rig/rules/verification.md
+  mkdir -p "$TEST_REPO/templates/project/.husky"
+  printf '#!/bin/sh\nexit 0\n' > "$TEST_REPO/templates/project/.husky/pre-commit"
+  printf '# brain\n' > "$TEST_REPO/templates/project/CLAUDE.md"
+  git -C "$TEST_REPO" add templates/project/.husky/pre-commit templates/project/CLAUDE.md
+  append_task_paths templates/project/.husky/pre-commit templates/project/CLAUDE.md
   verify
   [ "$status" -eq 0 ]
   [[ "$output" == *"Risk tier: high"* ]] || return 1
-  [[ "$output" == *"templates/project/.rig/rules/verification.md"* ]] || return 1
+  [[ "$output" == *"templates/project/CLAUDE.md"* ]] || return 1
+}
+
+@test "rig-ship: the Step 3.9 run passes the fetched base ref" {
+  local ship="$COMMAND_DIR/rig-ship.md"
+  grep -Fq 'REMOTE=$(bin/rig base-remote)' "$ship"
+  grep -Fq 'git fetch "$REMOTE" "$BASE"' "$ship"
+  grep -Fq 'rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR" --base "$REMOTE/$BASE"' "$ship"
+}
+
+@test "rig-verify: the documented exit codes cover a missing --task file" {
+  grep -Fq 'missing `--task` file' "$COMMAND_DIR/rig-verify.md"
+  grep -Fq 'missing `--task` file' "$COMMAND_DIR/rig-ship.md"
 }
 
 @test "rig-verify: a bad invocation exits 2" {
@@ -452,10 +560,12 @@ PY
 
 @test "rig-ship: gates the PR on the post-commit verification block" {
   grep -Fq "## Step 3.9 — Verification evidence and diff-scope gate" "$COMMAND_DIR/rig-ship.md"
-  grep -Fq "The block produced here is **provisional**" "$COMMAND_DIR/rig-ship.md"
+  grep -Fq "It is
+**provisional**" "$COMMAND_DIR/rig-ship.md"
+  grep -Fq "Only the post-commit block is authoritative" "$COMMAND_DIR/rig-ship.md"
   grep -Fq "Re-run \`/rig-verify\` against the commit you just created" "$COMMAND_DIR/rig-ship.md"
   grep -Fq "The PR body must carry the **post-commit**" "$COMMAND_DIR/rig-ship.md"
-  grep -Fq 'git rev-parse HEAD^{tree}' "$COMMAND_DIR/rig-ship.md"
+  grep -Fq 'git rev-parse --short=12 HEAD^{tree}' "$COMMAND_DIR/rig-ship.md"
   grep -Fq "Step 4.5 code review is **mandatory**" "$COMMAND_DIR/rig-ship.md"
 }
 

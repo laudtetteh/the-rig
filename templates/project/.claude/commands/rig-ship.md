@@ -323,8 +323,15 @@ below. Do not reimplement the core.
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
-rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR"
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" || exit 1
+rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR" --base "$REMOTE/$BASE"
 ```
+
+The `--base "$REMOTE/$BASE"` is required. Step 3.5 may have rebased onto the
+fetched ref while the local base branch is behind; diffing the local base would
+report upstream-only commits as this branch's changes. Pass the same fetched ref
+the branch was rebased onto.
 
 Act on the exit code:
 
@@ -333,7 +340,9 @@ Act on the exit code:
   `Verified: NO`. Fix the failing or skipped check, restore the hooks, or obtain
   an explicit scope approval, then re-run. Never copy a `Verified: NO` block
   forward as if it passed.
-- **2 — bad input.** Fix the invocation and re-run.
+- **2 — bad input.** Fix the invocation and re-run. This includes an unreadable
+  CLAUDE.md setting, a malformed `NAME=COMMAND`, a non-repository path, and a
+  missing `--task` file.
 
 The gate refuses `Verified: yes` in three cases. Do not work around them:
 
@@ -362,13 +371,11 @@ The gate refuses `Verified: yes` in three cases. Do not work around them:
   surface in full.
 - **Risk tier `low`**: Step 4.5 keeps its normal optional behavior.
 
-Retain the block for the Step 5 evidence block, the Step 9 PR body, and the task
-checkpoint. The block produced here is **provisional**: it records the parent
-`HEAD` before Step 7 creates the commit. Step 8 re-runs `/rig-verify` against the
-new commit, and Step 9 gates on that block. A block whose `Verification
-evidence` heading names a different commit than `git rev-parse HEAD` is stale;
-re-run before writing the PR body. The shipping block must identify the commit
-and tree it approves, and say whether the working tree is clean.
+Retain this block for the Step 5 commit-gate evidence only. It is
+**provisional**: it records the parent `HEAD` before Step 7 creates the commit.
+Step 8 re-runs `/rig-verify` against the new commit, and Step 9 attaches that
+post-commit block to the PR. Only the post-commit block is authoritative for the
+shipping commit; the provisional block never goes in the PR body.
 
 ---
 
@@ -725,10 +732,10 @@ In this order:
 
 1. **Re-run `/rig-verify` against the commit you just created.** The Step 3.9
    block was provisional (it named the parent `HEAD`). Require exit 0, a
-   `Verification evidence` heading whose commit equals `git rev-parse HEAD`, and
-   a working tree that is clean at this point. If it refuses, fix the cause and
-   create a follow-up commit, then re-run. This post-commit block is the one
-   Step 9 attaches.
+   `Verification evidence` heading whose 12-character commit prefix equals
+   `git rev-parse --short=12 HEAD`, and a working tree that is clean at this
+   point. If it refuses, fix the cause and create a follow-up commit, then
+   re-run. This post-commit block is the one Step 9 attaches.
 2. **Checkpoint the active task file** with what was built, validation, commit,
    deviations, and PR status (`PR: none (pr-host: none)` when no PR host is
    configured). Leave `**Status**: active` and the file under
@@ -946,11 +953,11 @@ dependency-impact section.
 
 The PR body must carry the **post-commit** `/rig-verify` block from Step 8
 verbatim under `## Verification evidence`. Before writing the body, require that
-block's commit to equal `git rev-parse HEAD` and its tree to equal
-`git rev-parse HEAD^{tree}`; if either differs, re-run `/rig-verify` and replace
-the block. When a PR template is in use, that section is part of the template;
-when the fallback body is used, it is the section above. Never summarize the
-block or omit a `Verified: NO` verdict.
+block's 12-character commit prefix to equal `git rev-parse --short=12 HEAD` and
+its tree prefix to equal `git rev-parse --short=12 HEAD^{tree}`; if either
+differs, re-run `/rig-verify` and replace the block. When a PR template is in
+use, that section is part of the template; when the fallback body is used, it is
+the section above. Never summarize the block or omit a `Verified: NO` verdict.
 
 Push the committed branch before creating the PR. Stop on push failure; a local
 commit is not a remote PR head:
