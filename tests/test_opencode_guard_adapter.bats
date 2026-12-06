@@ -451,6 +451,83 @@ JS
   [ "$status" -eq 0 ]
 }
 
+@test "guard denies Cursor hooks and OpenCode config, allows commands and Cursor rules" {
+  command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
+  run node --input-type=module - "$CORE" "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" <<'JS'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+
+const core = await import(pathToFileURL(process.argv[2]).href)
+const shippedPolicy = readFileSync(process.argv[3], "utf8")
+
+function projectWithPolicy(policyText) {
+  const root = mkdtempSync(path.join(tmpdir(), "rig-guard-cursor-"))
+  const rigDir = path.join(root, ".rig")
+  mkdirSync(path.join(rigDir, "rules"), { recursive: true })
+  if (policyText !== null) {
+    writeFileSync(path.join(rigDir, "rules", "protected-paths.txt"), policyText)
+  }
+  return { root, rigDir, rules: core.loadRules({ root, rigDir }) }
+}
+
+function decision(project, tool, input) {
+  return core.decide({
+    event: { tool, input },
+    root: project.root,
+    rigDir: project.rigDir,
+    rules: project.rules,
+    cwd: project.root,
+    version: "2.4.2",
+    supported: true,
+  })
+}
+
+// An OpenCode-only install has no policy file, so the bare project proves the
+// built-in DEFAULT_RULES cover the new surfaces. The shipped project proves the
+// policy a Claude/Codex install receives protects the same paths.
+const projects = [
+  ["bare", projectWithPolicy(null)],
+  ["old-policy", projectWithPolicy("[REPO]/CLAUDE.md\n")],
+  ["shipped", projectWithPolicy(shippedPolicy)],
+]
+const denied = [
+  ".cursor/hooks/guard.sh",
+  ".cursor/mcp.json",
+  ".cursor/permissions.json",
+  ".cursor/hooks.json",
+  "opencode.json",
+  "opencode.jsonc",
+]
+const allowed = [
+  ".cursor/rules/style.mdc",
+  ".cursor/agents/reviewer.md",
+  ".cursor/skills/review/SKILL.md",
+  ".opencode/commands/rig-status.md",
+  ".opencode/plugins/custom.ts",
+]
+for (const [name, project] of projects) {
+  for (const rel of denied) {
+    const result = decision(project, "write", { path: rel })
+    if (result.deny !== true) {
+      throw new Error(`${name} ${rel}: expected deny=true, got ${JSON.stringify(result)}`)
+    }
+  }
+  for (const rel of allowed) {
+    const result = decision(project, "write", { path: rel })
+    if (result.deny !== false) {
+      throw new Error(`${name} ${rel}: expected deny=false, got ${JSON.stringify(result)}`)
+    }
+  }
+}
+JS
+  [ "$status" -eq 0 ] || {
+    echo "node output: $output"
+    return 1
+  }
+}
+
 @test "seed: removing an adapter from the always-protected set allows the mutation" {
   command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
   run node --input-type=module - "$CORE" <<'JS'

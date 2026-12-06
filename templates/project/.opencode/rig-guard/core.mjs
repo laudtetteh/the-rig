@@ -65,6 +65,13 @@ export const DEFAULT_RULES = [
   "[REPO]/.codex/hooks.json",
   "[REPO]/.codex/hooks/",
   "[REPO]/.codex/config.toml",
+  "[REPO]/.cursor/hooks/",
+  "[REPO]/.cursor/hooks.json",
+  "[REPO]/.cursor/mcp.json",
+  "[REPO]/.cursor/permissions.json",
+  "[REPO]/opencode.json",
+  "[REPO]/opencode.jsonc",
+  "[REPO]/.opencode/rig-guard/",
   "[REPO]/.gitleaks.toml",
   ...ALWAYS_PROTECTED,
 ];
@@ -111,8 +118,17 @@ export function loadRules({ root, rigDir, readFile = readFileSync }) {
   const rulesFile = path.join(rigDir, "rules", "protected-paths.txt");
   const text = readText(rulesFile, readFile);
   const parsed = text === null ? [] : parseRules(text, { root, rigDir });
-  const rules = (parsed.length ? parsed : parseRules(DEFAULT_RULES.join("\n"), { root, rigDir }))
-    .map((rule) => ({ ...rule, absolute: canonicalPath(rule.absolute) }));
+  // The built-in minimum is always unioned, not only used when the policy is
+  // absent: an old customized policy must not un-protect the surfaces this
+  // version knows about.
+  const merged = [...parsed, ...parseRules(DEFAULT_RULES.join("\n"), { root, rigDir })];
+  const rules = [];
+  for (const rule of merged) {
+    const absolute = canonicalPath(rule.absolute);
+    if (!rules.some((existing) => existing.absolute === absolute && existing.directory === rule.directory)) {
+      rules.push({ ...rule, absolute });
+    }
+  }
   // Every adapter entry/core file and the .rigpath pointer are always
   // protected, even if a project rule file omits them or the manifest is
   // unreadable. An agent must not be able to disable governance by editing a

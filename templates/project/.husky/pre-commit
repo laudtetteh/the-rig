@@ -89,6 +89,12 @@ def git(*args):
                           stderr=subprocess.PIPE)
 
 
+def audit_value(value):
+    """One log field: no tabs or newlines can forge a second line."""
+    return (str(value).replace("\\", "\\\\").replace("\t", "\\t")
+            .replace("\n", "\\n").replace("\r", "\\r"))
+
+
 root_result = git("rev-parse", "--show-toplevel")
 if root_result.returncode:
     sys.stderr.write("Protected-path check could not resolve the repository root.\n")
@@ -111,23 +117,35 @@ rig_dir = os.path.realpath(rig_dir)
 builtin = [
     (root, "CLAUDE.md"),
     (root, ".rigpath"),
-    (root, ".husky"),
-    (root, ".claude/hooks"),
+    (root, ".husky/"),
+    (root, ".claude/hooks/"),
     (root, ".claude/settings.json"),
     (root, ".claude/settings.local.json"),
     (root, ".mcp.json"),
     (root, "AGENTS.md"),
     (root, "GEMINI.md"),
-    (root, ".github/workflows"),
+    (root, ".github/workflows/"),
     (root, ".codex/hooks.json"),
-    (root, ".codex/hooks"),
+    (root, ".codex/hooks/"),
     (root, ".codex/config.toml"),
+    (root, ".cursor/hooks/"),
+    (root, ".cursor/hooks.json"),
+    (root, ".cursor/mcp.json"),
+    (root, ".cursor/permissions.json"),
+    (root, "opencode.json"),
+    (root, "opencode.jsonc"),
+    (root, ".opencode/rig-guard/"),
+    (root, ".opencode/plugins/rig-guard.ts"),
+    (root, ".opencode/plugins/rig-session.ts"),
+    (root, ".opencode/plugins/rig-lifecycle.ts"),
+    (root, ".opencode/plugins/rig-observer.ts"),
     (root, ".gitleaks.toml"),
-    (rig_dir, "rules"),
-    (rig_dir, "processes"),
+    (rig_dir, "rules/"),
+    (rig_dir, "processes/"),
     (rig_dir, "contextual-tips.sh"),
 ]
-protected = [os.path.realpath(os.path.join(base, rel)) for base, rel in builtin]
+protected = [(os.path.realpath(os.path.join(base, rel)), rel.endswith("/"))
+             for base, rel in builtin]
 policy = os.path.join(rig_dir, "rules", "protected-paths.txt")
 try:
     with open(policy, encoding="utf-8") as handle:
@@ -135,41 +153,77 @@ try:
 except OSError:
     lines = []
 for line in lines:
+    # strip() removes a CRLF checkout's \r as well as surrounding spaces.
     line = line.strip()
     if not line or line.startswith("#"):
         continue
     if line.startswith("[REPO]/"):
-        protected.append(os.path.realpath(os.path.join(root, line[len("[REPO]/"):])))
+        rel = line[len("[REPO]/"):]
+        protected.append((os.path.realpath(os.path.join(root, rel)), rel.endswith("/")))
     elif line.startswith("[RIG_DIR]/"):
-        protected.append(os.path.realpath(os.path.join(rig_dir, line[len("[RIG_DIR]/"):])))
+        rel = line[len("[RIG_DIR]/"):]
+        protected.append((os.path.realpath(os.path.join(rig_dir, rel)), rel.endswith("/")))
     else:
         sys.stderr.write("Protected-path policy is malformed: %s\n" % policy)
         raise SystemExit(2)
 
-staged = git("diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z")
+# --name-only collapses a rename to one path; --name-status carries both sides,
+# and T catches a file replaced by a symlink. A case variant is the same inode
+# on APFS, so compare folded names and samefile, not raw strings.
+staged = git("diff", "--cached", "--name-status", "--diff-filter=ACMRDT", "-z")
 if staged.returncode:
     sys.stderr.write("Protected-path check could not read staged paths.\n")
     raise SystemExit(2)
 
+staged_paths = []
+fields = staged.stdout.split(b"\0")
+index = 0
+while index < len(fields) and fields[index]:
+    status = os.fsdecode(fields[index])
+    index += 1
+    if index >= len(fields):
+        break
+    staged_paths.append(os.fsdecode(fields[index]))
+    index += 1
+    if status[:1] in ("R", "C") and index < len(fields):
+        staged_paths.append(os.fsdecode(fields[index]))
+        index += 1
+
+def entry_matches(lexical, candidate, entry, is_directory):
+    # The lexical path catches a symlink inside a protected directory even
+    # when realpath resolves it outside. samefile catches aliases and APFS
+    # case variants for existing files.
+    if is_directory:
+        return (lexical.casefold() == entry.casefold() or
+                lexical.casefold().startswith(entry.casefold() + os.sep) or
+                candidate.casefold() == entry.casefold() or
+                candidate.casefold().startswith(entry.casefold() + os.sep))
+    if lexical.casefold() == entry.casefold() or candidate.casefold() == entry.casefold():
+        return True
+    try:
+        return (os.path.exists(candidate) and os.path.exists(entry) and
+                os.path.samefile(candidate, entry))
+    except OSError:
+        return False
+
 hits = []
 backups = []
-for raw in staged.stdout.split(b"\0"):
-    if not raw:
-        continue
-    rel = os.fsdecode(raw)
+for rel in staged_paths:
+    folded = rel.casefold()
     # Defense in depth for #980: an upgrade under repo/local tracking writes
     # .rig-backup/ (and .rig/.rig-backup/ when .rig/ is inside the repo). Those
     # files hold pre-upgrade customized content. The installer ignore entry is
     # the root fix and lives in a separate lane; this gate refuses them even
     # when that entry is missing. It is not an agent-config override, so
     # RIG_PROTECTED_PATH_OVERRIDE cannot bypass it.
-    if (rel == ".rig-backup" or rel.startswith(".rig-backup/") or
-            rel == ".rig/.rig-backup" or rel.startswith(".rig/.rig-backup/")):
+    if (folded == ".rig-backup" or folded.startswith(".rig-backup/") or
+            folded == ".rig/.rig-backup" or folded.startswith(".rig/.rig-backup/")):
         backups.append(rel)
         continue
-    candidate = os.path.realpath(os.path.join(root, rel))
-    for entry in protected:
-        if candidate == entry or candidate.startswith(entry + os.sep):
+    lexical = os.path.abspath(os.path.join(root, rel))
+    candidate = os.path.realpath(lexical)
+    for entry, is_directory in protected:
+        if entry_matches(lexical, candidate, entry, is_directory):
             hits.append(rel)
             break
 
@@ -209,13 +263,17 @@ log_dir = os.path.join(rig_dir, "memory")
 log_path = os.path.join(log_dir, "security-overrides.log")
 try:
     os.makedirs(log_dir, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as handle:
+    # 0600 on creation, then enforce it for an older file. The writer appends;
+    # the file itself is not immutable.
+    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
         handle.write("%s\tprotected-paths\t%s\t%s\n" % (
             time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            ",".join(hits),
-            os.environ.get("RIG_AGENT", "claude")))
+            audit_value(",".join(hits)),
+            audit_value(os.environ.get("RIG_AGENT", "claude"))))
+    os.chmod(log_path, 0o600)
 except OSError:
-    sys.stderr.write("Protected-path override could not be logged.\n")
+    sys.stderr.write("Protected-path override could not be logged privately.\n")
     raise SystemExit(2)
 print("Protected-path override recorded for: %s" % ", ".join(hits[:20]))
 raise SystemExit(0)
@@ -411,12 +469,24 @@ if "package.json" in changed:
         lock_rel, lock_text = lockfile(["package-lock.json", "npm-shrinkwrap.json",
                                         "pnpm-lock.yaml", "yarn.lock"])
         for name, spec in sorted(added.items()):
-            if spec.strip() in ("", "*", "latest") or non_registry.match(spec.strip()):
+            stripped = spec.strip()
+            if stripped in ("", "*", "latest") or non_registry.match(stripped):
                 violations.append(("package.json", name,
                                    "unpinned or non-registry spec %r" % spec))
-            elif lock_text is None:
+                continue
+            # npm:name@range is an alias. The lockfile may key the target
+            # package rather than the alias, so accept either name.
+            names = [name]
+            if stripped.startswith("npm:"):
+                target = stripped[4:]
+                if target.startswith("@"):
+                    target = "@" + target[1:]
+                if "@" in target[1:]:
+                    target = target.rsplit("@", 1)[0]
+                names.append(target)
+            if lock_text is None:
                 warnings.append("package.json adds %s, but no npm lockfile is present to resolve it" % name)
-            elif not lock_contains(lock_text, name):
+            elif not any(lock_contains(lock_text, candidate) for candidate in names):
                 violations.append(("package.json", name,
                                    "not present in %s" % lock_rel))
 
@@ -443,12 +513,12 @@ if "requirements.txt" in changed:
                                         "Pipfile.lock", "uv.lock"])
         normalized_lock = (lock_text or "").lower().replace("_", "-")
         for name, spec in sorted(added.items()):
-            if spec in ("", "*") or "latest" in spec.lower():
+            if spec in ("", "*") or spec.startswith("@") or "latest" in spec.lower():
                 violations.append(("requirements.txt", name,
-                                   "unpinned spec %r" % spec))
+                                   "unpinned or direct-URL spec %r" % spec))
             elif lock_text is None:
                 warnings.append("requirements.txt adds %s, but no Python lockfile is present to resolve it" % name)
-            elif name not in normalized_lock:
+            elif not re.search(r"(?m)(?:^|[\s\"'])" + re.escape(name) + r"(?:[\s\"'=]|$)", normalized_lock):
                 violations.append(("requirements.txt", name,
                                    "not present in %s" % lock_rel))
 
@@ -488,12 +558,29 @@ if "Cargo.toml" in changed:
     def cargo_deps(text):
         found = {}
         section = ""
+        dependency_sections = ("dependencies", "dev-dependencies", "build-dependencies")
         for line in (text or "").splitlines():
             value = line.strip()
             if value.startswith("[") and value.endswith("]"):
-                section = value.strip("[]").split(".")[0].strip()
+                parts = [part.strip() for part in value.strip("[]").split(".")]
+                section = ""
+                if parts and parts[0] == "target":
+                    # [target.'cfg(...)'.dependencies] and its .crate form.
+                    for index, part in enumerate(parts):
+                        if part in dependency_sections:
+                            section = part
+                            if index + 1 < len(parts):
+                                found[parts[index + 1]] = "<table>"
+                                section = ""
+                            break
+                    continue
+                if parts and parts[0] in dependency_sections:
+                    section = parts[0]
+                    if len(parts) > 1:
+                        found[parts[1]] = "<table>"
+                        section = ""
                 continue
-            if section not in ("dependencies", "dev-dependencies", "build-dependencies"):
+            if section not in dependency_sections:
                 continue
             match = re.match(r"([A-Za-z0-9_-]+)\s*=\s*(.+)", value)
             if match:
@@ -579,15 +666,22 @@ try:
 except (OSError, UnicodeError):
     pass
 log_dir = os.path.join(os.path.realpath(rig_dir), "memory")
+log_path = os.path.join(log_dir, "security-overrides.log")
 try:
     os.makedirs(log_dir, exist_ok=True)
-    with open(os.path.join(log_dir, "security-overrides.log"), "a", encoding="utf-8") as handle:
+    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+        detail = ",".join("%s:%s" % (m, n) for m, n, _ in violations)
+        detail = detail.replace("\\", "\\\\").replace("\t", "\\t") \
+                       .replace("\n", "\\n").replace("\r", "\\r")
+        agent = os.environ.get("RIG_AGENT", "claude")
+        agent = agent.replace("\\", "\\\\").replace("\t", "\\t") \
+                     .replace("\n", "\\n").replace("\r", "\\r")
         handle.write("%s\tdependencies\t%s\t%s\n" % (
-            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            ",".join("%s:%s" % (m, n) for m, n, _ in violations),
-            os.environ.get("RIG_AGENT", "claude")))
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), detail, agent))
+    os.chmod(log_path, 0o600)
 except OSError:
-    sys.stderr.write("Dependency override could not be logged.\n")
+    sys.stderr.write("Dependency override could not be logged privately.\n")
     raise SystemExit(2)
 print("Dependency override recorded for: %s" % ", ".join(
     "%s:%s" % (m, n) for m, n, _ in violations[:20]))

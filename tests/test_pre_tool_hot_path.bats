@@ -160,6 +160,34 @@ elif kind == "legacy":
   [ "$(spawn_count git)" -eq 1 ]
 }
 
+@test "hot path: docker ps and a plain rm do not add a security interpreter" {
+  run_pretool "$(payload bash "docker ps")"
+  [ "$status" -eq 0 ]
+  # Event pass + commit inspection; no security pass.
+  [ "$(spawn_count python3)" -eq 2 ]
+
+  : > "$SPAWN_LOG"
+  run_pretool "$(payload bash "rm notes.txt")"
+  [ "$status" -eq 0 ]
+  [ "$(spawn_count python3)" -eq 2 ]
+}
+
+@test "hot path: a recursive cleanup adds exactly one security interpreter" {
+  run_pretool "$(payload bash "rm -rf build")"
+  [ "$status" -eq 0 ]
+  # Event pass + commit inspection + security pass.
+  [ "$(spawn_count python3)" -eq 3 ]
+}
+
+@test "hot path: a recursive cleanup of a protected path is refused by the security scan" {
+  run_pretool "$(payload bash "rm -rf .claude/hooks")"
+  [ "$status" -eq 2 ] || {
+    echo "expected deny, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"protected path"* ]] || return 1
+}
+
 @test "hot path: a malformed payload still fails closed with the same refusal" {
   run_pretool '{"hook_event_name":"PreToolUse"}'
   [ "$status" -eq 2 ]

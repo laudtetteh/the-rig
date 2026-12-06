@@ -32,6 +32,55 @@ fail_closed() {
 
 command -v python3 >/dev/null 2>&1 || fail_closed "python3 is required to inspect PreToolUse payloads."
 
+# ── Critical protected roots ─────────────────────────────────────────────────
+# These stay protected even when the policy file is missing, older, customized,
+# or overwritten through a Bash redirect. Directories end with /; files do not.
+# The write guard and the Bash write scanner share this one list.
+RIG_CRITICAL_RELATIVE=(
+  ".claude/hooks/"
+  ".claude/settings.json"
+  ".claude/settings.local.json"
+  ".mcp.json"
+  "AGENTS.md"
+  "GEMINI.md"
+  ".github/workflows/"
+  ".codex/hooks.json"
+  ".codex/hooks/"
+  ".codex/config.toml"
+  ".cursor/hooks/"
+  ".cursor/hooks.json"
+  ".cursor/mcp.json"
+  ".cursor/permissions.json"
+  "opencode.json"
+  "opencode.jsonc"
+  ".opencode/rig-guard/"
+  ".opencode/plugins/rig-guard.ts"
+  ".opencode/plugins/rig-session.ts"
+  ".opencode/plugins/rig-lifecycle.ts"
+  ".opencode/plugins/rig-observer.ts"
+  ".gitleaks.toml"
+  ".husky/"
+  "CLAUDE.md"
+  ".rigpath"
+)
+RIG_CRITICAL_RIG_RELATIVE=(
+  "rules/"
+  "processes/"
+  "contextual-tips.sh"
+)
+add_critical_protected() {
+  local root="$1" rel
+  for rel in "${RIG_CRITICAL_RELATIVE[@]}"; do
+    RIG_PROTECTED+=("$root/$rel")
+  done
+}
+add_rig_critical_protected() {
+  local rig="$1" rel
+  for rel in "${RIG_CRITICAL_RIG_RELATIVE[@]}"; do
+    RIG_PROTECTED+=("$rig/$rel")
+  done
+}
+
 # ── Physical paths ───────────────────────────────────────────────────────────
 # These resolve on every tool call, so they use the shell's own resolver rather
 # than spawning an interpreter. `pwd -P` is the shell's realpath: it walks the
@@ -383,35 +432,96 @@ else:
     print(1 if re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", prefix) else 2)
 ') || fail_closed "Bash command could not be inspected for commits."
 
-  # Destructive and posted-output checks only pay for a second interpreter
-  # when the command contains something that could be one. `ls -la` (the
-  # common Bash call) stays at the pre-#973 cost: one interpreter, one Git
-  # query. shopt is scoped so the rest of the hook keeps case-sensitive
-  # matching.
+  # A cheap text hint decides whether the second interpreter runs. Empty
+  # quotes and backslashes are removed first so r''m and r\m still look like
+  # rm. shopt is scoped so the rest of the hook keeps case-sensitive matching.
+  HINT_CMD="$BASH_CMD"
+  HINT_CMD="${HINT_CMD//\'/}"
+  HINT_CMD="${HINT_CMD//\"/}"
+  HINT_CMD="${HINT_CMD//\\/}"
   NEED_DESTRUCTIVE_SCAN=0
+  NEED_WRITE_SCAN=0
   if shopt -s nocasematch 2>/dev/null; then
-    case "$BASH_CMD" in
-      *rm\ *|*terraform*|*"drop "*|*truncate*|*aws*|*gcloud*|*kubectl*|*docker*|*psql*|*mysql*|*sqlite3*|*mongosh*|*redis-cli*|*heroku*|*helm*|*flyctl*|*"az "*|*"bash -c"*|*"sh -c"*|*eval\ *|*gh\ *)
+    case "$HINT_CMD" in
+      *rm[[:space:]]-*|*terraform*|*"bash -c"*|*"sh -c"*|*eval[[:space:]]*|*"gh "*|*"glab "*|*api.github.com*|*psql*drop*|*psql*truncate*|*mysql*drop*|*mysql*truncate*|*sqlite3*drop*|*mongosh*drop*|*redis-cli*|*kubectl*delete*|*"aws "*delete*|*"aws "*terminate*|*"aws "*"s3 "*rm*|*gcloud*delete*|*"az "*delete*|*docker*rm*|*docker*prune*|*docker*volume*|*docker*system*)
         NEED_DESTRUCTIVE_SCAN=1 ;;
+    esac
+    # A Bash write to a protected surface needs both a write verb and a
+    # protected name in the text. This keeps rm build and docker ps cheap.
+    case "$HINT_CMD" in
+      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
+        case "$HINT_CMD" in
+          *.claude*|*.husky*|*CLAUDE.md*|*.rig*|*.mcp*|*AGENTS.md*|*GEMINI.md*|*.github/workflows*|*.codex*|*.cursor*|*opencode*|*.gitleaks*|*RIG_DIR*|*REPO*)
+            NEED_WRITE_SCAN=1 ;;
+        esac ;;
     esac
     shopt -u nocasematch
   else
-    case "$BASH_CMD" in
-      *rm\ *|*terraform*|*DROP\ *|*drop\ *|*TRUNCATE*|*truncate*|*aws*|*gcloud*|*kubectl*|*docker*|*psql*|*mysql*|*sqlite3*|*mongosh*|*redis-cli*|*heroku*|*helm*|*flyctl*|*"az "*|*"bash -c"*|*"sh -c"*|*eval\ *|*gh\ *)
+    case "$HINT_CMD" in
+      *rm[[:space:]]-*|*terraform*|*"bash -c"*|*"sh -c"*|*eval[[:space:]]*|*"gh "*|*"glab "*|*api.github.com*|*psql*drop*|*psql*truncate*|*mysql*drop*|*mysql*truncate*|*sqlite3*drop*|*mongosh*drop*|*redis-cli*|*kubectl*delete*|*"aws "*delete*|*"aws "*terminate*|*"aws "*"s3 "*rm*|*gcloud*delete*|*"az "*delete*|*docker*rm*|*docker*prune*|*docker*volume*|*docker*system*)
         NEED_DESTRUCTIVE_SCAN=1 ;;
     esac
+    case "$HINT_CMD" in
+      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
+        case "$HINT_CMD" in
+          *.claude*|*.husky*|*CLAUDE.md*|*.rig*|*.mcp*|*AGENTS.md*|*GEMINI.md*|*.github/workflows*|*.codex*|*.cursor*|*opencode*|*.gitleaks*|*RIG_DIR*|*REPO*)
+            NEED_WRITE_SCAN=1 ;;
+        esac ;;
+    esac
+  fi
+  NEED_SECURITY_SCAN=$((NEED_DESTRUCTIVE_SCAN + NEED_WRITE_SCAN))
+  if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
+    # The common case is a command in the installed project itself. Resolve a
+    # different worktree only when the event cwd actually points elsewhere, so
+    # an ordinary guarded command pays no extra interpreter.
+    BASH_REPO="$REPO"
+    if [[ -n "${EVENT_CWD:-}" && "$(physical_path "$EVENT_CWD")" != "$REPO" ]]; then
+      BASH_REPO=$(same_project_root_for_path "${EVENT_CWD}/.") || BASH_REPO="$REPO"
+    fi
+    BASH_RIG_DIR="$RIG_DIR"
+    [[ "$BASH_REPO" == "$REPO" ]] || \
+      BASH_RIG_DIR=$(rig_dir_for_root "$BASH_REPO" 2>/dev/null) || BASH_RIG_DIR="$RIG_DIR"
+    RIG_PROTECTED=()
+    add_critical_protected "$REPO"
+    [[ "$BASH_REPO" == "$REPO" ]] || add_critical_protected "$BASH_REPO"
+    add_rig_critical_protected "$RIG_DIR"
+    [[ "$BASH_RIG_DIR" == "$RIG_DIR" ]] || add_rig_critical_protected "$BASH_RIG_DIR"
+    # The Git directory is not project content, but rm -rf .git is a
+    # destructive operation on the repository itself.
+    RIG_PROTECTED+=("$BASH_REPO/.git")
+    BASH_POLICY="$BASH_RIG_DIR/rules/protected-paths.txt"
+    if [[ -r "$BASH_POLICY" ]]; then
+      while IFS= read -r protected_entry || [[ -n "$protected_entry" ]]; do
+        protected_entry="${protected_entry%$'\r'}"
+        [[ "$protected_entry" =~ ^[[:space:]]*$ || "$protected_entry" =~ ^[[:space:]]*# ]] && continue
+        case "$protected_entry" in
+          '[REPO]/'*) RIG_PROTECTED+=("$BASH_REPO/${protected_entry#\[REPO\]/}") ;;
+          '[RIG_DIR]/'*) RIG_PROTECTED+=("$BASH_RIG_DIR/${protected_entry#\[RIG_DIR\]/}") ;;
+        esac
+      done < "$BASH_POLICY"
+    fi
   fi
   # Defined only after the cheap hint matched, so the common path never
   # compiles this body.
-  scan_destructive_command() {
+  scan_bash_command() {
   RIG_BASH_POLICY=$(printf '%s' "$BASH_CMD" | python3 -c '
 import hashlib, os, re, shlex, sys
 command = sys.stdin.buffer.read().decode("utf-8")
 repo = os.path.realpath(sys.argv[1])
-rig_dir = os.path.realpath(sys.argv[2])
+cwd = os.path.realpath(sys.argv[2])
+rig_dir = os.path.realpath(sys.argv[3])
+protected_paths = [value for value in sys.argv[4:] if value]
 
 def emit(key, value):
     sys.stdout.buffer.write((key + "=" + shlex.quote(value) + "\n").encode("utf-8"))
+
+def normalize_command(text):
+    # Shell removes empty quotes and backslash escapes before it resolves a
+    # command name: r''m and r\m both run rm. Remove only empty quotes here so
+    # quoted arguments such as "build" keep their quotes for target parsing.
+    text = re.sub(r"\x27\x27|\"\"", "", text)
+    text = re.sub(r"\\(.)", r"\1", text)
+    return text
 
 # Destructive commands. Quoted text is removed first so an echo or grep of a
 # dangerous string is not a false positive; a shell wrapper (bash -c, eval)
@@ -450,49 +560,82 @@ def strip_quoted(text):
         index += 1
     return "".join(out)
 
-def load_protected(repo, rig_dir):
-    # Loaded only after a recursive-force rm is seen, so an ordinary Bash call
-    # pays no extra file read.
-    # The repository root is handled by the ancestor check below; listing it
-    # here would mark every path inside the repo as protected.
-    entries = [os.path.join(repo, ".git")]
+def is_dir_entry(raw):
+    return raw.endswith(os.sep) or raw.endswith("/")
+
+def same_path(candidate, entry):
+    candidate = os.path.realpath(candidate)
+    entry = os.path.realpath(entry)
     try:
-        with open(os.path.join(rig_dir, "rules", "protected-paths.txt"), encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if line.startswith("[REPO]/"):
-                    entries.append(os.path.join(repo, line[len("[REPO]/"):]))
-                elif line.startswith("[RIG_DIR]/"):
-                    entries.append(os.path.join(rig_dir, line[len("[RIG_DIR]/"):]))
+        if os.path.exists(candidate) and os.path.exists(entry) and os.path.samefile(candidate, entry):
+            return True
     except OSError:
         pass
-    return [os.path.realpath(entry) for entry in entries]
+    return candidate.casefold() == entry.casefold()
 
-def destructive_rm(text, repo, rig_dir):
+def protected_match(target, include_ancestors=False):
+    lexical = os.path.abspath(target)
+    candidate = os.path.realpath(lexical)
+    for raw in protected_paths:
+        entry = os.path.realpath(raw)
+        # Directory rules protect everything below them. The lexical path
+        # catches a symlink inside a protected directory that realpath would
+        # resolve somewhere else.
+        if is_dir_entry(raw):
+            if (lexical.casefold() == entry.casefold() or
+                    lexical.casefold().startswith(entry.casefold() + os.sep) or
+                    candidate.casefold() == entry.casefold() or
+                    candidate.casefold().startswith(entry.casefold() + os.sep)):
+                return raw
+        if lexical.casefold() == entry.casefold() or same_path(candidate, entry):
+            return raw
+        if include_ancestors and (
+                entry.casefold().startswith(lexical.casefold() + os.sep) or
+                entry.casefold().startswith(candidate.casefold() + os.sep)):
+            return raw
+    return ""
+
+def inside_quotes(text, position):
+    quote = None
+    index = 0
+    while index < position:
+        char = text[index]
+        if quote is not None:
+            if char == "\\" and quote == "\"" and index + 1 < len(text):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in ("\"", "\x27"):
+            quote = char
+        index += 1
+    return quote is not None
+
+def destructive_rm(text, base):
     # "rm -rf on a protected root", not every build-directory cleanup.
-    # A shell wrapper supplies the command in quotes (bash -c "rm -rf .");
-    # allowing any non-word character before rm catches that without matching
-    # the rm inside a word such as perform.
-    commands = []
+    # Quoted targets stay quoted so rm -rf "build" is judged like rm -rf build.
     for match in re.finditer(r"(?:^|[^A-Za-z0-9_.-])rm\s+([^\n;&|]*)", text):
+        rm_pos = text.find("rm", match.start())
+        if inside_quotes(text, rm_pos) and not re.search(
+                r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|eval)\b", text[:rm_pos]):
+            continue
         args = match.group(1)
         short_recursive = re.search(r"(?:^|\s)-[A-Za-z]*[rR]", args)
         short_force = re.search(r"(?:^|\s)-[A-Za-z]*[fF]", args)
         long_recursive = re.search(r"(?:^|\s)--recursive\b", args)
         long_force = re.search(r"(?:^|\s)--force\b", args)
-        if (short_recursive and short_force) or (long_recursive and long_force):
-            commands.append(args)
-    if not commands:
-        return False
-    protected = load_protected(repo, rig_dir)
-    for args in commands:
+        if not ((short_recursive and short_force) or (long_recursive and long_force)):
+            continue
         try:
             tokens = shlex.split(args, posix=True)
         except ValueError:
-            # An unparseable recursive-force rm is treated as unsafe.
-            return True
+            # A wrapper script leaves its closing quote in the segment:
+            # bash -c "rm -rf /". Retry without unmatched trailing quotes.
+            try:
+                tokens = shlex.split(args.rstrip("\"\\\x27"), posix=True)
+            except ValueError:
+                # An unparseable recursive-force rm is treated as unsafe.
+                return True
         targets = [token for token in tokens if not token.startswith("-")]
         if not targets:
             return True
@@ -501,13 +644,129 @@ def destructive_rm(text, repo, rig_dir):
                 return True
             if target in (".", "./", "..", "../", "/", "/*", "*", "~", "$HOME", "${HOME}", "$PWD"):
                 return True
-            candidate = os.path.realpath(os.path.join(repo, os.path.expanduser(target)))
+            candidate = os.path.realpath(os.path.join(base, os.path.expanduser(target)))
             if repo == candidate or repo.startswith(candidate + os.sep):
                 return True
-            for entry in protected:
-                if candidate == entry or candidate.startswith(entry + os.sep) or entry.startswith(candidate + os.sep):
-                    return True
+            if protected_match(candidate, include_ancestors=True):
+                return True
     return False
+
+def shell_tokens(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    tokens = []
+    for token in lexer:
+        if re.fullmatch(r"[;&|()<>]+", token):
+            tokens.extend(re.findall(r">>|>\||2>>|2>|&>|<|>|;|&&|\|\||&|\(|\)", token))
+        else:
+            tokens.append(token)
+    return tokens
+
+def command_targets(name, args):
+    targets = []
+    if name in ("cp", "install", "ln"):
+        # Only the destination is written. A copy that reads a protected file
+        # and writes elsewhere must stay allowed.
+        if "-t" in args or "--target-directory" in args:
+            for index, arg in enumerate(args):
+                if arg in ("-t", "--target-directory") and index + 1 < len(args):
+                    targets.append(args[index + 1])
+                elif arg.startswith("--target-directory="):
+                    targets.append(arg.split("=", 1)[1])
+        else:
+            positional = [arg for arg in args if not arg.startswith("-")]
+            if positional:
+                targets.append(positional[-1])
+    elif name == "mv":
+        # The source is removed as well as the destination written.
+        targets.extend([arg for arg in args if not arg.startswith("-")])
+    elif name in ("rm", "chmod", "chown", "tee", "truncate", "shred"):
+        targets.extend([arg for arg in args if not arg.startswith("-")])
+    elif name == "sed":
+        if any(arg.startswith("-i") or arg == "--in-place" or arg.startswith("--in-place=") for arg in args):
+            targets.extend([arg for arg in args if not arg.startswith("-")])
+    elif name in ("perl", "ruby") and any(arg.startswith("-i") for arg in args):
+        targets.extend([arg for arg in args if not arg.startswith("-")])
+    elif name == "dd":
+        targets.extend([arg[3:] for arg in args if arg.startswith("of=")])
+    elif name == "git" and args and args[0] in ("mv", "rm", "checkout", "restore"):
+        targets.extend([arg for arg in args[1:] if not arg.startswith("-")])
+    return targets
+
+def write_targets(command):
+    try:
+        tokens = shell_tokens(command)
+    except ValueError:
+        return []
+    targets = []
+    index = 0
+    operators = (";", "&&", "||", "&", "(", ")", "|", ">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>", "<", "<<")
+    while index < len(tokens):
+        token = tokens[index]
+        if token in (">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>"):
+            if index + 1 < len(tokens):
+                targets.append(tokens[index + 1])
+                index += 2
+                continue
+        if token in ("<", "<<"):
+            index += 2 if index + 1 < len(tokens) else 1
+            continue
+        if token in (";", "&&", "||", "&", "(", ")", "|"):
+            index += 1
+            continue
+        name = os.path.basename(token)
+        args = []
+        index += 1
+        while index < len(tokens) and tokens[index] not in operators:
+            args.append(tokens[index])
+            index += 1
+        targets.extend(command_targets(name, args))
+    return targets
+
+PROTECTED_FRAGMENTS = (".claude/", ".husky/", "CLAUDE.md", ".rig/", ".mcp.json",
+                       "AGENTS.md", "GEMINI.md", ".github/workflows/", ".codex/",
+                       ".cursor/", "opencode", ".opencode/", ".gitleaks", ".rigpath")
+PROTECTED_BASENAMES = ("protected-paths.txt", "contextual-tips.sh", "pre-tool.sh",
+                       "pre-commit", "commit-msg", "settings.json", "settings.local.json",
+                       "hooks.json", "config.toml", "permissions.json", "mcp.json",
+                       "CLAUDE.md", "AGENTS.md", "GEMINI.md", "opencode.json",
+                       "opencode.jsonc", "gitleaks.toml", "rigpath")
+
+def protected_write(command):
+    # Inline code can write without a shell metacharacter. Refuse when a code
+    # interpreter names a protected fragment and a write-capable call; a plain
+    # print or grep does not trip this.
+    write_call = (re.search(r"\b(?:write_text|write_bytes|unlink|rmtree|writeFileSync|writeFile)\s*\(", command) or
+                  re.search(r"\.write\s*\(", command) or
+                  re.search(r"""open\s*\([^)]*["\x27](?:w|a|x|w\+|a\+|x\+|wb|ab|xb)["\x27]""", command))
+    if re.search(r"^\s*(?:python3?|perl|ruby|node)\b", command) and write_call:
+        for fragment in PROTECTED_FRAGMENTS:
+            if fragment.casefold() in command.casefold():
+                return fragment
+    targets = write_targets(command)
+    for target in targets:
+        if not target or target.startswith("-"):
+            continue
+        expanded = os.path.expanduser(target)
+        expanded = expanded.replace("${REPO}", repo).replace("$REPO", repo)
+        expanded = expanded.replace("${RIG_DIR}", rig_dir).replace("$RIG_DIR", rig_dir)
+        expanded = expanded.replace("${PWD}", cwd).replace("$PWD", cwd)
+        if not os.path.isabs(expanded):
+            expanded = os.path.join(cwd, expanded)
+        if protected_match(expanded, include_ancestors=True):
+            return target
+    # After a cd, a bare basename resolves against the new directory, which
+    # this parser does not track. Refuse an exact protected basename in that
+    # shape rather than resolve it against the wrong directory.
+    if re.search(r"(?:^|[;&|]\s*)cd\s", command):
+        for target in targets:
+            if "/" in target or os.sep in target:
+                continue
+            for name in PROTECTED_BASENAMES:
+                if target.casefold() == name.casefold():
+                    return target
+    return ""
 
 # A quoted SQL statement or cloud call is still destructive when a client
 # executes it: psql -c "DROP TABLE users". The executor must be unquoted, so
@@ -515,17 +774,18 @@ def destructive_rm(text, repo, rig_dir):
 EXECUTOR = re.compile(r"(?<![A-Za-z0-9_.-])(?:psql|mysql|mariadb|sqlite3|clickhouse-client|mongosh|mongo|redis-cli|terraform|aws|gcloud|az|kubectl|docker|helm|flyctl|heroku)\b", re.I)
 
 def destructive_kind(text):
-    scan = strip_quoted(text)
+    normalized = normalize_command(text)
+    scan = strip_quoted(normalized)
     for name, regex in DESTRUCTIVE_PATTERNS:
         if regex.search(scan):
             return name
-    if destructive_rm(scan, repo, rig_dir):
+    if destructive_rm(normalized, cwd):
         return "recursive delete"
     if re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|eval)\b", scan) or EXECUTOR.search(scan):
         for name, regex in DESTRUCTIVE_PATTERNS:
-            if regex.search(text):
+            if regex.search(normalized):
                 return name
-        if destructive_rm(text, repo, rig_dir):
+        if destructive_rm(normalized, cwd):
             return "recursive delete"
     return ""
 
@@ -572,7 +832,7 @@ SECRET_PATTERNS = (
     ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
     ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
     ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("OpenAI-style key", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9]{20,}\b")),
+    ("OpenAI-style key", re.compile(r"\bsk-(?:ant-|proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
     ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
@@ -581,8 +841,30 @@ SECRET_PATTERNS = (
 PLACEHOLDER = re.compile(r"(?i)example|placeholder|redacted|dummy|fake|xxxx|your[-_]?token")
 
 def posted_output(text):
-    return bool(re.search(r"(?<![A-Za-z0-9_.-])gh\s+(?:pr|issue)\s+(?:comment|review|create|edit)\b", text, re.I)
-                or re.search(r"(?<![A-Za-z0-9_.-])gh\s+api\b[^\n]*(?:--method\s+(?:POST|PATCH)|-X\s+(?:POST|PATCH))\b", text, re.I))
+    if re.search(r"(?<![A-Za-z0-9_.-])(?:gh|glab)\s+(?:pr|mr|issue|release|gist)\s+(?:comment|review|create|edit|note)\b", text, re.I):
+        return True
+    if re.search(r"(?<![A-Za-z0-9_.-])(?:gh|glab)\s+api\b", text, re.I) and re.search(
+            r"(?:--method(?:=|\s+)(?:POST|PATCH|PUT)|-X\s*(?:POST|PATCH|PUT)|(?:^|\s)(?:-f|--field|-F|--raw-field|--input|--body-file|--notes-file)\b)",
+            text, re.I):
+        return True
+    if re.search(r"(?<![A-Za-z0-9_.-])curl\b[^\n]*(?:api\.github\.com|api\.gitlab\.com)", text, re.I) and re.search(
+            r"(?:-d|--data|--data-raw|--data-binary|-F|--form|-X\s*(?:POST|PATCH|PUT)|--request\s+(?:POST|PATCH|PUT))",
+            text, re.I):
+        return True
+    return False
+
+def posted_content(text):
+    content = text
+    for match in re.finditer(r"(?:--body-file|--notes-file|--input)(?:=|\s+)(\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", text, re.I):
+        path = match.group(1).strip("\"\x27")
+        if not os.path.isabs(path):
+            path = os.path.join(cwd, os.path.expanduser(path))
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                content += "\n" + handle.read(65536)
+        except OSError:
+            return None
+    return content
 
 def secret_name(text):
     for name, regex in SECRET_PATTERNS:
@@ -591,7 +873,9 @@ def secret_name(text):
                 return name
     return ""
 
-kind = destructive_kind(command)
+normalized = normalize_command(command)
+emit("PROTECTED_WRITE", protected_write(normalized))
+kind = destructive_kind(normalized)
 emit("DESTRUCTIVE_KIND", kind)
 if kind:
     token, confirmed = confirmation(command)
@@ -602,11 +886,22 @@ else:
     emit("DESTRUCTIVE_TOKEN", "")
     emit("DESTRUCTIVE_CONFIRMED", "0")
     emit("DESTRUCTIVE_PROD", "")
-emit("AGENT_OUTPUT_SECRET", secret_name(command) if posted_output(command) else "")
-' "$REPO" "$RIG_DIR") || fail_closed "Bash command could not be inspected for commits."
+if posted_output(normalized):
+    content = posted_content(normalized)
+    emit("AGENT_OUTPUT_SECRET", "unreadable-body-file" if content is None else secret_name(content))
+else:
+    emit("AGENT_OUTPUT_SECRET", "")
+' "$BASH_REPO" "${EVENT_CWD:-$REPO}" "$BASH_RIG_DIR" "${RIG_PROTECTED[@]}") || \
+    fail_closed "Bash command could not be inspected for commits."
   eval "$RIG_BASH_POLICY"
   : "${VISIBLE_COMMIT:=0}"
+  if [[ -n "${PROTECTED_WRITE:-}" ]]; then
+    fail_closed "Refusing Bash write to protected path '$PROTECTED_WRITE'. Use /rig-propose or ask a human to apply the change."
+  fi
   if [[ -n "${AGENT_OUTPUT_SECRET:-}" ]]; then
+    if [[ "$AGENT_OUTPUT_SECRET" == "unreadable-body-file" ]]; then
+      fail_closed "Refusing to post agent output: the body or notes file could not be read for secret scanning."
+    fi
     fail_closed "Refusing to post agent output containing a credential-shaped string ($AGENT_OUTPUT_SECRET). Remove it from the comment or review body before posting."
   fi
   if [[ -n "${DESTRUCTIVE_PROD:-}" ]]; then
@@ -615,20 +910,27 @@ emit("AGENT_OUTPUT_SECRET", secret_name(command) if posted_output(command) else 
   if [[ -n "${DESTRUCTIVE_KIND:-}" && "${DESTRUCTIVE_CONFIRMED:-0}" != "1" ]]; then
     fail_closed "destructive command ($DESTRUCTIVE_KIND) requires explicit confirmation.
 Re-run the same command with this prefix: RIG_DESTRUCTIVE_CONFIRM=$DESTRUCTIVE_TOKEN
-The override is recorded in the project security log. Production-scoped credentials refuse with no override."
+The token is a deterministic speed bump, not a human-identity check; the
+production-scope refusal is the hard control. The override is appended to the
+project security log."
   fi
   if [[ -n "${DESTRUCTIVE_KIND:-}" ]]; then
     SECURITY_LOG="$RIG_DIR/memory/security-overrides.log"
     mkdir -p "$RIG_DIR/memory" 2>/dev/null || \
       fail_closed "destructive override could not be logged."
-    printf '%s\tdestructive:%s\t%s\t%s\n' \
+    # The writer is append-only; the file itself is not immutable. Create it
+    # private so a log line cannot leak paths or command classes through a
+    # world-readable mode.
+    (umask 077; printf '%s\tdestructive:%s\t%s\t%s\n' \
       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DESTRUCTIVE_KIND" \
-      "$DESTRUCTIVE_TOKEN" "${RIG_AGENT:-claude}" >> "$SECURITY_LOG" || \
+      "$DESTRUCTIVE_TOKEN" "${RIG_AGENT:-claude}" >> "$SECURITY_LOG") || \
       fail_closed "destructive override could not be logged."
+    chmod 600 "$SECURITY_LOG" 2>/dev/null || \
+      fail_closed "destructive override log permissions could not be secured."
   fi
   }
-  if [[ "$NEED_DESTRUCTIVE_SCAN" == 1 ]]; then
-    scan_destructive_command
+  if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
+    scan_bash_command
   fi
   if [[ "$VISIBLE_COMMIT" == 2 ]]; then
     fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
@@ -979,19 +1281,10 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
   PROTECTED_ROOTS=("$REPO")
   [[ "$TARGET_REPO" == "$REPO" ]] || PROTECTED_ROOTS+=("$TARGET_REPO")
   for protected_root in "${PROTECTED_ROOTS[@]}"; do
-    RIG_PROTECTED+=(
-      "$protected_root/.claude/settings.json"
-      "$protected_root/.claude/settings.local.json"
-      "$protected_root/.mcp.json"
-      "$protected_root/AGENTS.md"
-      "$protected_root/GEMINI.md"
-      "$protected_root/.github/workflows/"
-      "$protected_root/.codex/hooks.json"
-      "$protected_root/.codex/hooks/"
-      "$protected_root/.codex/config.toml"
-      "$protected_root/.gitleaks.toml"
-    )
+    add_critical_protected "$protected_root"
   done
+  add_rig_critical_protected "$RIG_DIR"
+  [[ "$TARGET_RIG_DIR" == "$RIG_DIR" ]] || add_rig_critical_protected "$TARGET_RIG_DIR"
   load_protected_path_policy() {
     local policy="$1" policy_repo="$2" policy_rig_dir="$3" mirror_repo="$4" mirror_rig_dir="$5" protected
     local before="${#RIG_PROTECTED[@]}"
@@ -1003,6 +1296,8 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
     fi
 
     while IFS= read -r protected || [[ -n "$protected" ]]; do
+      # A CRLF checkout leaves \r on the last entry; it is not part of the path.
+      protected="${protected%$'\r'}"
       # Allow comments and whitespace-only lines, but keep path fragments literal.
       [[ "$protected" =~ ^[[:space:]]*$ || "$protected" =~ ^[[:space:]]*# ]] && continue
       case "$protected" in

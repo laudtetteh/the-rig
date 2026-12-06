@@ -13,7 +13,9 @@
 # and the commit gate enforces it for every provider that commits through Git.
 # Codex enforces it for apply_patch through .codex/hooks/rig-adapter.sh.
 # OpenCode enforces it for its mutation tools through .opencode/rig-guard.
-# A provider with no pre-write hook surface gets an advisory rule only.
+# Cursor has no Rig pre-write hook in this lane: its agent writes are advisory,
+# and the commit gate catches the staged change. A provider with no pre-write
+# hook surface gets an advisory rule only.
 #
 # An authorized change to a listed path still has to clear the commit gate:
 #   RIG_PROTECTED_PATH_OVERRIDE=1 git commit ...
@@ -38,6 +40,17 @@
 [REPO]/.codex/hooks.json
 [REPO]/.codex/hooks/
 [REPO]/.codex/config.toml
+# Cursor hooks and the config files that grant execution. Rule, skill, and
+# agent markdown stays writable: it shapes behavior but does not execute.
+[REPO]/.cursor/hooks/
+[REPO]/.cursor/hooks.json
+[REPO]/.cursor/mcp.json
+[REPO]/.cursor/permissions.json
+# OpenCode project config can change permissions and load plugins. Commands
+# (.opencode/commands/rig-*.md) and user plugins stay writable.
+[REPO]/opencode.json
+[REPO]/opencode.jsonc
+[REPO]/.opencode/rig-guard/
 # The commit scanner's own configuration: weakening it disables the gate.
 [REPO]/.gitleaks.toml
 # Rig adapter entry points and cores. The OpenCode guard always protects these
