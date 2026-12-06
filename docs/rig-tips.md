@@ -114,7 +114,8 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |
 | `/rig-wrap` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 
-Three capabilities have tips without owning a single command row:
+Two capabilities have tips without owning a single command row, and one more
+row records why the tips themselves have none:
 
 | Capability | Disposition |
 |---|---|
