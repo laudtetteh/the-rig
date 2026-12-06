@@ -259,16 +259,55 @@ def main():
         elif hunks:
             conflicts = [c for c in conflicts if c["path"] != "body"] + hunks
 
-    structured_partial = bool(conflicts) and partial_ok
-    if conflicts and not partial and not structured_partial:
+    # A prose body that still carries its atomic `body` conflict means the
+    # line-level retry produced nothing usable (no base for the body, or git
+    # merge-file unavailable). Writing the user's whole body and calling that
+    # a successful partial merge would silently drop upstream prose edits, so
+    # this refuses with nothing written.
+    no_base_reason = (
+        "no trusted historical base; a structured merge without one would be a guess"
+    )
+    unparseable_reason = (
+        "structure-aware merge cannot partially edit an unparseable frontmatter block"
+    )
+    if any(entry["path"] == "body" for entry in conflicts):
+        if not base_exists:
+            body_reason = no_base_reason
+        elif not use_dict:
+            body_reason = unparseable_reason
+        else:
+            body_reason = (
+                "prose body conflict remains and no line-level merge was possible "
+                "(git merge-file unavailable); nothing written"
+            )
         print(json.dumps({
             "ok": False,
             "partial": False,
             "conflicts": conflicts,
             "conflict_keys": [entry["path"] for entry in conflicts],
-            "mode": meta.get("mode", args.conflicts),
+            "mode": "whole-file",
             "fallback": meta.get("fallback", ""),
-            "reason": "structure-aware merge cannot partially edit an unparseable frontmatter block",
+            "no_base": not base_exists,
+            "reason": body_reason,
+        }))
+        return 1
+
+    # Only a real frontmatter key conflict is a structured partial. A prose
+    # body hunk is the text-partial contract (#920) and must keep that label.
+    structured_partial = partial_ok and any(
+        entry["path"].startswith("frontmatter") for entry in conflicts
+    )
+    if conflicts and not partial and not structured_partial:
+        refusal_mode = "whole-file" if not base_exists else meta.get("mode", args.conflicts)
+        print(json.dumps({
+            "ok": False,
+            "partial": False,
+            "conflicts": conflicts,
+            "conflict_keys": [entry["path"] for entry in conflicts],
+            "mode": refusal_mode,
+            "fallback": meta.get("fallback", ""),
+            "no_base": not base_exists,
+            "reason": unparseable_reason if base_exists else no_base_reason,
         }))
         return 1
     if (partial and not partial_ok
@@ -283,6 +322,7 @@ def main():
             "conflict_keys": [entry["path"] for entry in conflicts],
             "mode": meta.get("mode", args.conflicts),
             "fallback": meta.get("fallback", ""),
+            "no_base": not base_exists,
             "reason": "frontmatter conflict outranks a partial body merge",
         }))
         return 1

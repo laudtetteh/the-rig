@@ -889,9 +889,11 @@ treated as `ours` with a `fallback` note. Each conflicting key is reported by
 name (`conflict_keys`) and in the conflict report. Formatting is preserved
 where the format allows it: JSON is re-emitted as indented JSON, and TOML
 tables and frontmatter blocks are patched line-by-line so comments and blank
-lines survive. A structured file is refused whole only when a side cannot be
-parsed, or when no trusted base exists; it is never refused merely because
-one key conflicts.
+lines survive. A TOML block whose keys span multiple lines (such as
+`.gitleaks.toml`'s `[allowlist]` regex array) remains atomic: on a conflict it
+keeps your whole block and is reported. A structured file is refused whole
+only when a side cannot be parsed, or when no trusted base exists; it is never
+refused merely because one key conflicts.
 
 A file is skipped as `customized` only when no partial merge is possible at
 all: no provable historical base, an unavailable merge helper, or a

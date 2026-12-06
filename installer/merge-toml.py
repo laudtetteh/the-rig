@@ -17,6 +17,10 @@ this is a line-oriented, best-effort merge:
   - `[[array-table]]` blocks are always treated as a single atomic value --
     merging array-of-tables entries by identity is out of scope for a
     best-effort tool and risky to get wrong silently.
+  - A `[table]` block whose keys span multiple lines (the shipped
+    .gitleaks.toml `[allowlist]` regex array is the canonical example) is
+    likewise atomic: it is emitted whole from whichever side `ours` selected
+    and never split mid-array.
   - The root block and each `[table]` block are parsed as flat `key = value`
     lines when EVERY non-blank/non-comment line matches that shape. A
     multi-line array or string breaks this (continuation lines don't match
@@ -81,7 +85,13 @@ def parse_blocks(text):
     `raw_text` for a named block includes its own header line, so it can be
     emitted verbatim with no extra bookkeeping. Array-table occurrences are
     disambiguated as `name#0`, `name#1`, ...
+
+    A line that starts with `[` while inside a multi-line string is string
+    data, not a header: `.gitleaks.toml`-style regex arrays legitimately
+    contain one. `analyze_toml()` identifies those lines so this splitter
+    does not create a phantom block from them.
     """
+    _error, inside = analyze_toml(text)
     order = []
     blocks = {}
     array_counts = {}
@@ -92,8 +102,8 @@ def parse_blocks(text):
         blocks[current_name] = "".join(current_lines)
         order.append(current_name)
 
-    for line in text.splitlines(keepends=True):
-        if line.startswith("["):
+    for number, line in enumerate(text.splitlines(keepends=True)):
+        if line.startswith("[") and number not in inside:
             match = _HEADER_RE.match(line.rstrip("\n"))
             if match:
                 flush()
@@ -126,26 +136,44 @@ def parse_simple_fields(body_text):
     return fields
 
 
-def scan_shape_error(text):
-    """Return a reason the text cannot be TOML, or "" when it is plausible.
+def analyze_toml(text):
+    """Return `(error, multiline_string_lines)` for a best-effort TOML scan.
 
-    This is not a full TOML parser. It catches the failure classes a
-    line-oriented editor can actually create or must not paper over:
-    unterminated strings (single, double, and triple-quoted), unbalanced
-    `[]`/`{}` across lines, and stray closing brackets. Comments are skipped
-    so a `#` or bracket inside one is never mistaken for syntax, and bracket
-    characters inside strings are ignored.
+    `error` is a reason the text cannot be TOML, or "". This is not a full
+    TOML parser. It catches the failure classes a line-oriented editor can
+    actually create or must not paper over: unterminated strings (single,
+    double, and triple-quoted), unbalanced `[]`/`{}` across lines, and stray
+    closing brackets. Comments are skipped so a `#` or bracket inside one is
+    never mistaken for syntax, and bracket characters inside strings are
+    ignored.
+
+    `multiline_string_lines` is the set of zero-based line numbers whose line
+    *starts* inside a `'''`/`\"\"\"` block. Both the duplicate-table check and
+    the block splitter need it: a TOML regex or literal string can legally
+    contain a line that starts with `[name]` (the shipped .gitleaks.toml regex
+    fixture does exactly that), and treating it as a real header would either
+    refuse a valid file or split one block into two.
     """
     index = 0
     length = len(text)
     state = None  # None, "'", '"', "'''", '"""'
     depth = 0
+    line = 0
+    at_line_start = True
+    inside = set()
     while index < length:
+        if at_line_start:
+            if state in ("'''", '"""'):
+                inside.add(line)
+            at_line_start = False
         if state in ("'''", '"""'):
             if text.startswith(state, index):
                 index += 3
                 state = None
                 continue
+            if text[index] == "\n":
+                line += 1
+                at_line_start = True
             index += 1
             continue
         if state in ("'", '"'):
@@ -155,12 +183,20 @@ def scan_shape_error(text):
                 continue
             if char == state:
                 state = None
+            elif char == "\n":
+                line += 1
+                at_line_start = True
             index += 1
             continue
         char = text[index]
         if char == "#":
             newline = text.find("\n", index)
-            index = length if newline == -1 else newline + 1
+            if newline == -1:
+                index = length
+            else:
+                line += 1
+                at_line_start = True
+                index = newline + 1
             continue
         if text.startswith("'''", index) or text.startswith('"""', index):
             state = text[index:index + 3]
@@ -177,24 +213,31 @@ def scan_shape_error(text):
         if char in "]}":
             depth -= 1
             if depth < 0:
-                return "unbalanced closing %r" % char
+                return "unbalanced closing %r" % char, inside
+            index += 1
+            continue
+        if char == "\n":
+            line += 1
+            at_line_start = True
             index += 1
             continue
         index += 1
     if state:
-        return "unterminated string"
+        return "unterminated string", inside
     if depth:
-        return "unbalanced brackets"
-    return ""
+        return "unbalanced brackets", inside
+    return "", inside
 
 
 def validate_toml(text):
     """Return a human-readable reason the text is not usable TOML, or ""."""
-    error = scan_shape_error(text)
+    error, inside = analyze_toml(text)
     if error:
         return error
     seen = set()
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines()):
+        if number in inside:
+            continue  # a `[name]` line inside a multi-line string is data
         match = _HEADER_RE.match(line.rstrip("\r\n"))
         if not match or match.group(1):
             continue  # not a header, or an array-table occurrence
@@ -302,6 +345,14 @@ def patch_block(name, raw_text, fields, merged):
         insert_at = len(out)
         while insert_at > 0 and not out[insert_at - 1].strip():
             insert_at -= 1
+        # A block whose last line has no trailing newline (a hand-edited file
+        # or a fixture) would otherwise concatenate the new key onto it:
+        # `title = "x"other = 1`. Terminate the previous line first -- including
+        # the header when the block body is empty.
+        if insert_at == 0 and header and not header.endswith("\n"):
+            header += "\n"
+        if insert_at > 0 and not out[insert_at - 1].endswith("\n"):
+            out[insert_at - 1] += "\n"
         additions = ["%s = %s\n" % (key, merged[key]) for key in missing]
         out[insert_at:insert_at] = additions
     return header + "".join(out)

@@ -77,7 +77,7 @@ PY
     --conflicts ask </dev/null
   [ "$status" -eq 0 ]
   [ "$(report_field "$output" "d['mode']")" = "ours" ]
-  [[ "$(report_field "$output" "d['fallback']")" == *"not a tty"* ]]
+  [[ "$(report_field "$output" "d['fallback']")" == *"not a tty"* ]] || return 1
   grep -q '"name": "mine"' "$WORK/ask.json"
 
   # The #923 no-base refusal is unchanged: without a trusted base nothing is
@@ -90,7 +90,7 @@ PY
   [ "$(report_field "$output" "d['ok']")" = "False" ]
   [ "$(report_field "$output" "d['partial']")" = "False" ]
   [ "$(report_field "$output" "d['mode']")" = "whole-file" ]
-  [[ "$(report_field "$output" "sorted(d['conflict_keys'])")" == *"nested.b"* ]]
+  [[ "$(report_field "$output" "sorted(d['conflict_keys'])")" == *"nested.b"* ]] || return 1
   [ ! -e "$WORK/no-base.json" ]
 }
 
@@ -193,7 +193,7 @@ PY
     --incoming "$WORK/incoming.toml" --output "$WORK/out.toml"
   [ "$status" -eq 2 ]
   [ "$(report_field "$output" "d['ok']")" = "False" ]
-  [[ "$(report_field "$output" "d['error']")" == *"invalid TOML in current"* ]]
+  [[ "$(report_field "$output" "d['error']")" == *"invalid TOML in current"* ]] || return 1
   [ ! -e "$WORK/out.toml" ]
 }
 
@@ -299,4 +299,192 @@ PY
     [ "$(report_field "$output" "d['conflicts']")" = "[]" ]
     cmp -s "$WORK/merged.$format" "$WORK/merged2.$format"
   done
+}
+
+@test "TOML no trailing newline never concatenates an appended key onto the last line" {
+  # Root block: current's last line has no newline.
+  printf 'title = "base"' > "$WORK/base-root.toml"
+  printf 'title = "mine"' > "$WORK/current-root.toml"
+  printf 'title = "theirs"\nextra = 1\n' > "$WORK/incoming-root.toml"
+  run python3 "$REPO_ROOT/installer/merge-toml.py" \
+    --base "$WORK/base-root.toml" --current "$WORK/current-root.toml" \
+    --incoming "$WORK/incoming-root.toml" --output "$WORK/out-root.toml"
+  [ "$status" -eq 0 ]
+  [ "$(report_field "$output" "d['kind']")" = "structured-partial" ]
+  [ "$(report_field "$output" "d['conflict_keys']")" = "['__root__.title']" ]
+  grep -q '^extra = 1$' "$WORK/out-root.toml"
+  run grep -q 'mine"extra' "$WORK/out-root.toml"
+  [ "$status" -ne 0 ]
+  run python3 - "$REPO_ROOT" "$WORK/out-root.toml" <<'PY'
+import importlib.util
+import sys
+
+repo, path = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location(
+    "merge_toml", repo + "/installer/merge-toml.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+text = open(path).read()
+assert module.validate_toml(text) == "", text
+assert 'title = "mine"\nextra = 1\n' in text, repr(text)
+PY
+  [ "$status" -eq 0 ]
+
+  # Named table: current's last line has no newline.
+  printf '[t]\ntitle = "base"' > "$WORK/base-table.toml"
+  printf '[t]\ntitle = "mine"' > "$WORK/current-table.toml"
+  printf '[t]\ntitle = "theirs"\nextra = 1\n' > "$WORK/incoming-table.toml"
+  run python3 "$REPO_ROOT/installer/merge-toml.py" \
+    --base "$WORK/base-table.toml" --current "$WORK/current-table.toml" \
+    --incoming "$WORK/incoming-table.toml" --output "$WORK/out-table.toml"
+  [ "$status" -eq 0 ]
+  [ "$(report_field "$output" "d['kind']")" = "structured-partial" ]
+  run python3 - "$REPO_ROOT" "$WORK/out-table.toml" <<'PY'
+import importlib.util
+import sys
+
+repo, path = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location(
+    "merge_toml", repo + "/installer/merge-toml.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+text = open(path).read()
+assert module.validate_toml(text) == "", text
+assert '[t]\ntitle = "mine"\nextra = 1\n' in text, repr(text)
+PY
+  [ "$status" -eq 0 ]
+
+  # Header-only block with no trailing newline: the appended key must start on
+  # its own line after the header.
+  printf '[t]\n' > "$WORK/base-header.toml"
+  printf '[t]' > "$WORK/current-header.toml"
+  printf '[t]\nextra = 1\n' > "$WORK/incoming-header.toml"
+  run python3 "$REPO_ROOT/installer/merge-toml.py" \
+    --base "$WORK/base-header.toml" --current "$WORK/current-header.toml" \
+    --incoming "$WORK/incoming-header.toml" --output "$WORK/out-header.toml"
+  [ "$status" -eq 0 ]
+  run python3 - "$REPO_ROOT" "$WORK/out-header.toml" <<'PY'
+import importlib.util
+import sys
+
+repo, path = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location(
+    "merge_toml", repo + "/installer/merge-toml.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+text = open(path).read()
+assert module.validate_toml(text) == "", text
+assert text == "[t]\nextra = 1\n", repr(text)
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "TOML multi-line string may contain a table-like line (gitleaks regex fixture)" {
+  # The shipped .gitleaks.toml puts regexes in a multi-line array; a pattern
+  # can legally be written as a line that starts with `[name]`. It is string
+  # data, not a duplicate [allowlist] table.
+  cat > "$WORK/base-gitleaks.toml" <<'EOF'
+[extend]
+useDefault = true
+
+[allowlist]
+regexes = ["""
+[allowlist]
+[A-Z0-9]{20}
+"""]
+EOF
+  cat > "$WORK/current-gitleaks.toml" <<'EOF'
+[extend]
+useDefault = false
+
+[allowlist]
+regexes = ["""
+[allowlist]
+[A-Z0-9]{20}
+"""]
+EOF
+  cat > "$WORK/incoming-gitleaks.toml" <<'EOF'
+[extend]
+useDefault = false
+extra = 1
+
+[allowlist]
+regexes = ["""
+[allowlist]
+[A-Z0-9]{20}
+"""]
+EOF
+  run python3 "$REPO_ROOT/installer/merge-toml.py" \
+    --base "$WORK/base-gitleaks.toml" --current "$WORK/current-gitleaks.toml" \
+    --incoming "$WORK/incoming-gitleaks.toml" --output "$WORK/out-gitleaks.toml"
+  [ "$status" -eq 0 ]
+  [ "$(report_field "$output" "d['ok']")" = "True" ]
+  grep -q '^\[allowlist\]$' "$WORK/out-gitleaks.toml"
+  grep -q '^\[A-Z0-9\]{20}$' "$WORK/out-gitleaks.toml"
+  grep -q '^extra = 1$' "$WORK/out-gitleaks.toml"
+  run python3 - "$REPO_ROOT" "$WORK/out-gitleaks.toml" <<'PY'
+import importlib.util
+import sys
+
+repo, path = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location(
+    "merge_toml", repo + "/installer/merge-toml.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+text = open(path).read()
+assert module.validate_toml(text) == "", text
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "a prose body hunk is text-partial, not structured-partial" {
+  printf -- '---\nname: x\n---\none\ntwo\n' > "$WORK/base-body.md"
+  printf -- '---\nname: x\n---\none\nMINE\n' > "$WORK/current-body.md"
+  printf -- '---\nname: x\n---\none\nUPSTREAM\n' > "$WORK/incoming-body.md"
+
+  run python3 "$REPO_ROOT/installer/merge-frontmatter-markdown.py" \
+    --base "$WORK/base-body.md" --current "$WORK/current-body.md" \
+    --incoming "$WORK/incoming-body.md" --output "$WORK/out-body.md"
+  [ "$status" -eq 0 ]
+  [ "$(report_field "$output" "d['partial']")" = "True" ]
+  # No structured key conflicted, so the helper must not claim the
+  # structured-partial kind; install.sh labels this text-partial.
+  [ "$(report_field "$output" "d.get('kind')")" = "None" ]
+  [ "$(report_field "$output" "d['conflicts'][0]['path']")" = "body hunk 1" ]
+  grep -q '^MINE$' "$WORK/out-body.md"
+}
+
+@test "an atomic body conflict is refused, nothing written, even with a frontmatter conflict" {
+  printf -- '---\nname: x\ndescription: base\n---\none\ntwo\n' > "$WORK/base-atomic.md"
+  printf -- '---\nname: x\ndescription: mine\n---\none\nMINE\n' > "$WORK/current-atomic.md"
+  printf -- '---\nname: x\ndescription: theirs\n---\none\nUPSTREAM\n' > "$WORK/incoming-atomic.md"
+
+  local py empty
+  py="$(command -v python3)"
+  empty="$WORK/empty-bin"
+  mkdir -p "$empty"
+  rm -f "$WORK/out-atomic.md"
+  run env PATH="$empty" "$py" "$REPO_ROOT/installer/merge-frontmatter-markdown.py" \
+    --base "$WORK/base-atomic.md" --current "$WORK/current-atomic.md" \
+    --incoming "$WORK/incoming-atomic.md" --output "$WORK/out-atomic.md"
+  [ "$status" -eq 1 ]
+  [ "$(report_field "$output" "d['ok']")" = "False" ]
+  [ "$(report_field "$output" "d['mode']")" = "whole-file" ]
+  [[ "$(report_field "$output" "d['reason']")" == *"no line-level merge"* ]] || return 1
+  [ ! -e "$WORK/out-atomic.md" ]
+}
+
+@test "frontmatter no-base refusal names the missing base, not an unparseable block" {
+  printf -- '---\nname: x\ndescription: mine\n---\nBody.\n' > "$WORK/current-nobase.md"
+  printf -- '---\nname: x\ndescription: theirs\n---\nBody.\n' > "$WORK/incoming-nobase.md"
+
+  run python3 "$REPO_ROOT/installer/merge-frontmatter-markdown.py" \
+    --current "$WORK/current-nobase.md" \
+    --incoming "$WORK/incoming-nobase.md" --output "$WORK/out-nobase.md"
+  [ "$status" -eq 1 ]
+  [ "$(report_field "$output" "d['ok']")" = "False" ]
+  [ "$(report_field "$output" "d['mode']")" = "whole-file" ]
+  [ "$(report_field "$output" "d['no_base']")" = "True" ]
+  [[ "$(report_field "$output" "d['reason']")" == *"no trusted historical base"* ]] || return 1
+  [ ! -e "$WORK/out-nobase.md" ]
 }

@@ -437,10 +437,9 @@ import sys
 
 docs = [json.load(open(p)) for p in sys.argv[1:]]
 entry = next(d for d in docs if d["path"] == ".codex/hooks.json")
-# The helper names its own kind; until the install.sh call-site patch
-# (structured-927.patch) lands, the shared report writer labels every
-# partial as text-partial.
-assert entry["kind"] in ("text-partial", "structured-partial"), entry
+# The install.sh call site forwards the helper's kind, so a structured
+# partial is labelled distinctly from a text partial.
+assert entry["kind"] == "structured-partial", entry
 assert entry["conflict_count"] >= 1, entry
 assert any(c["path"] == "fixture_920" for c in entry["conflicts"]), entry
 PY
