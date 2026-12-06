@@ -7621,7 +7621,7 @@ PYEOF
   _subst_base_branch "$TARGET/CLAUDE.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-ship.md"
   _subst_base_branch "$TARGET/.claude/commands/rig-post-merge.md"
-  # These three command files carry [UPSTREAM_REPO] but no usable
+  # These four command files carry [UPSTREAM_REPO] but no usable
   # [BASE_BRANCH] site (rig-upgrade's are literal documentation). Before #887
   # they were never passed here, so a converted template would ship the raw
   # placeholder. project_template_placeholders() limits them to the slug.
