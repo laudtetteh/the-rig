@@ -31,7 +31,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 | `--feature-docs` | — | Install optional feature documentation helpers |
 | `--subagents` | — | Install optional subagent hook support |
 | `--contribute` | — | Enable opt-in contribution helpers |
-| `--notifications` | — | Install optional notification support. Global layer only: Claude gets `$CLAUDE_CONFIG_DIR/bin/rig-notify` (default `~/.claude/bin`) plus settings hooks; Codex gets `$CODEX_HOME/bin/rig-notify` when `CODEX_HOME` is set (default `~/.agents/bin`), invoked by the project `.codex` hook adapter |
+| `--notifications` | — | Install optional notification support. Global layer only: Claude gets `$CLAUDE_CONFIG_DIR/bin/rig-notify` (default `~/.claude/bin`) plus settings hooks; Codex gets `$CODEX_HOME/bin/rig-notify` when `CODEX_HOME` is set, and `~/.agents/bin/rig-notify` otherwise, invoked by the project `.codex` hook adapter |
 
 **Tracking modes:**
 
@@ -184,14 +184,17 @@ The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
 `~/.claude/CLAUDE.md`), the on-demand rules under `CLAUDE_CONFIG_DIR/rig-rules/`,
 `CLAUDE_CONFIG_DIR/skills/`, and the global bootstrap command at
 `CLAUDE_CONFIG_DIR/commands/rig-upgrade.md` when the selection includes Claude
-(the default when `claude` is on `PATH`). That instruction file and its
+(selected when `claude` is on `PATH` with no explicit selector and no earlier
+recorded selection). That instruction file and its
 `rig-rules/` remain Claude Code's own. When the selection includes Codex (`--global-agent
 codex` or `both`), 6 personal skills are generated under `$CODEX_HOME/skills/` when
 `CODEX_HOME` is set, and under `~/.agents/skills/` otherwise, including the matching
 `$rig-upgrade` bootstrap skill. The same selection installs a Rig-owned brain at
-`$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), mirrors the four
+`$CODEX_HOME/rig/global.md` (`~/.agents/rig/global.md` when `CODEX_HOME` is unset),
+mirrors the four
 on-demand rules beside it, and merges one managed pointer block into
-`$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). The block names the brain
+`$CODEX_HOME/AGENTS.md` (the Codex instruction root; `~/.codex/AGENTS.md` when
+`CODEX_HOME` is unset). The block names the brain
 path; Codex does not inline the brain, and `AGENTS.override.md` takes precedence.
 OpenCode has no Rig global layer (its runtime
 still loads its own global config root), and `--global-agent opencode` is rejected.
@@ -206,7 +209,7 @@ destination, the global manifest, the upgrade comparison, and `rig doctor`:
 | Provider | Environment override | Default |
 |---|---|---|
 | Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` |
-| Codex | `CODEX_HOME` | `~/.codex` for Codex config reads; `~/.agents` for Rig's user skills and notification helper when unset |
+| Codex | `CODEX_HOME` | Two roots when `CODEX_HOME` is unset: `~/.codex` is the instruction root (`AGENTS.md`, `config.toml`), and `~/.agents` is the Rig artifact root (brain at `rig/global.md`, mirrored `rig-rules/`, generated skills, notification helper, and manifest). When set, `CODEX_HOME` is both roots |
 
 When an override is set, the installer never writes the legacy path. An
 upgrade with a relocated root reads the existing `~/.claude` or `~/.agents`

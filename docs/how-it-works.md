@@ -105,8 +105,12 @@ and plugins. The installer repo runs only during install or upgrade.
 
 The global paths shown above are the defaults. Set `CLAUDE_CONFIG_DIR` to
 relocate the Claude layer (including its manifest) and `CODEX_HOME` to relocate
-the global Codex skills, notification helper, and manifest; with either set the
-installer does not write the legacy path. See
+the Codex brain, mirrored rules, generated skills, notification helper, and
+manifest. Codex's instruction root is `$CODEX_HOME` too (default `~/.codex`), so
+with `CODEX_HOME` unset the pointer block lives at `~/.codex/AGENTS.md` while the
+brain and rules live under `~/.agents`; setting `CLAUDE_CONFIG_DIR` stops writes
+to the legacy Claude path, and setting `CODEX_HOME` stops writes to the legacy
+Codex paths. See
 [agent-install.md](agent-install.md#provider-configuration-roots).
 
 ### Switching global agents
@@ -124,8 +128,9 @@ remove them. They simply stop being updated, so re-selecting that provider (or
 `both`) resumes managing the same files, and `bin/rig doctor` reports the
 preserved layer as an advisory `global_layer_selection` check. The installer
 also warns at switch time and names both remedies: re-select the provider, or
-remove its root (`~/.claude` or `CLAUDE_CONFIG_DIR`; `~/.agents` or
-`CODEX_HOME`) yourself.
+remove its root (`~/.claude` or `CLAUDE_CONFIG_DIR`; for Codex, `~/.agents` or
+`CODEX_HOME` plus the pointer block in `~/.codex/AGENTS.md` when `CODEX_HOME` is
+unset) yourself.
 
 `--global-agent none` is a recorded deselection, not an absence of a decision.
 It writes an empty `agents` list to `~/.rig/install-targets.json`, keeps every
@@ -177,7 +182,8 @@ Global instructions
      │  ~/.claude/CLAUDE.md: identity, hard rules, routing, context loading
      │  Longer rules load on demand from ~/.claude/rig-rules/
      │  Codex: ~/.codex/AGENTS.md (or CODEX_HOME) carries one Rig-managed
-     │  pointer block to ~/.agents/rig/global.md and ~/.agents/rig-rules/.
+     │  pointer block to the Rig artifact root (`$CODEX_HOME` when set, else
+     │  ~/.agents): rig/global.md and rig-rules/.
      │  The block is a pointer, not inline text; AGENTS.override.md wins.
      │  OpenCode has no Rig global layer in the project tier; it starts at the
      │  project brain below.
@@ -404,6 +410,22 @@ Step 6:   Open PR (body describes what was actually built; read template; labels
 Step 7:   Housekeeping commit (if needed)
 Step 8:   Review PR metadata at the merge boundary
 ```
+
+Every change set also gets a **repository-docs currency** classification in Step 1,
+and the same dimension appears in `/rig-review`. Name the class — repository docs,
+Rig docs, Rig memory, or shipped template prose — and report exactly one of
+`repository docs updated: <paths>` (the covering doc is updated here, or a doc-only
+correction fixes a stale claim), `repository docs already accurate: <paths>` (the
+existing doc already describes the changed behaviour), or `no repository doc:
+<reason>` (tests only, a behaviour-neutral refactor, Rig docs only, or Rig memory
+only). A bare `no repository doc` without a reason is a finding. Shipped template
+prose (`templates/**`, `install.sh`) is product text, so a prose-only change is
+`no repository doc: shipped template prose only` and still gets the
+provider-applicability check. The gate is a shared project-layer contract: the
+canonical command bodies carry no provider marker, so the generated Codex
+`$rig-ship`/`$rig-review` skills and OpenCode `rig-ship`/`rig-review` commands
+inherit it, and it uses `git`/`bin/rig` rather than `gh`, so it does not depend on
+GitHub API access.
 
 ### DEBUG_WORKFLOW
 ```
@@ -887,10 +909,10 @@ Exact delivery differs by provider, but the shared `.rig` contract does not:
 **Session-start baseline: ~40 KB across these current template files for a
 Claude Code target.** It is smaller wherever the provider does not load a row:
 Codex loads only a small pointer block from `$CODEX_HOME/AGENTS.md` (the brain
-body is read on demand), and OpenCode has no Rig global layer. A
-machine with no `claude` also omits the global row: detection selects Claude only
-when that CLI is on `PATH` (or when an explicit or recorded selection names it), so
-a missing `claude` no longer selects the Claude layer by default. Installed
+body is opened on demand), and OpenCode has no Rig global layer. A machine with
+no `claude` drops the Claude global row; detection then selects Codex when
+`codex` is on `PATH`, and only a machine with neither CLI falls back to Claude.
+An explicit selector or a recorded selection always wins. Installed
 project content and provider load order can change the actual amount read.
 
 The global brain is split: a core of identity, hard rules, command routing, and
@@ -932,8 +954,16 @@ ending a session is the single most effective way to keep future sessions lean.*
 
 `PROGRESS.md` and `ERRORS.md` grow over time. The wrap workflow enforces limits:
 
-- `PROGRESS.md` → trimmed to 20 entries; older entries moved to `PROGRESS_archive.md`
-- `ERRORS.md` → trimmed to 30 entries; older entries moved to `ERRORS_archive.md`
+- `PROGRESS.md` → trimmed to `progress-keep` entries; older entries moved to `PROGRESS_archive.md`
+- `ERRORS.md` → trimmed to `errors-keep` entries; older entries moved to `ERRORS_archive.md`
+
+The defaults are 20 and 30. Set `progress-keep:` / `errors-keep:` in the project
+`CLAUDE.md` to a positive integer or `off`; `off` stops moving entries for that
+file and leaves the archive intact. The limits are provider-neutral because every
+provider shares the same `$RIG_DIR/memory` files, so one value applies under Claude
+Code, Codex, and OpenCode. See
+[customizing.md](customizing.md#project-settings-quick-reference) for the full
+contract.
 
 Archive files are gitignored (history preserved locally, not loaded at session start).
 
@@ -1032,10 +1062,16 @@ table. The OpenCode guard, session, and observation adapters are described above
 | `/rig-learn` | Session self-improvement | Sweeps the live session (or one named `ERRORS.md`/`RIG_GAPS.md` entry) for corrections, repeated preferences, decisions, and repeated parameter choices; rejects single-task facts, empty evidence, relative targets, and one-occurrence flags; proposes one atomic change per finding to the narrowest skill, rule, or command with the evidence quoted. Each proposal names an enforcement tier (canonical file read at session start, mechanical check, or rejected; reading-only is stated as the weak tier) and is checked for contradiction (`contradicts <file>` → reconciliation; a cross-file contradiction is draft-only so only one side is never written) and near-duplicates (`merges <rule>` → edit the existing rule and say which it replaces). Transient targets such as `CONTEXT_SNAPSHOT.md`, `ERRORS.md`, and `RIG_GAPS.md` are refused with the durable alternative. Protected and shared targets are draft-only, symlinked targets are refused, and policy roots are resolved through symlinks so a link cannot redirect a write into a governed file. Writes only after approval of that exact target, validates the result (`skill-creator`'s validator for a skill), restores a target that fails, requires the approving date, tier, and quoted evidence per rule by default, marks the source entry only after validation, and keeps a revertable provenance entry. `--dry-run` writes nothing. |
 | `/rig-session-name` | Session naming | Derives a name from current conversation/session evidence only; unrelated snapshots, markers, session records, and project history are rejected |
 | `/rig-sessions` | Session records | Lists this project's Rig session records with no argument; `--search <term>` and `--stale [--older-than <days>]` query the cross-project index scoped to the current project (`--project current`), which reports coverage and ambiguity; `--all` runs the same query machine-wide; `--doctor`, `--legacy`, and `--repair` cover integrity, quarantine, and orphan repair; `--archive [--older-than <days>]` and `--restore` preview before writing. A thin adapter over `bin/rig session ... --json` — it never scans transcripts itself, and every write needs an explicitly confirmed content-bound token. An index exit 2 means the query completed and found bad records in a named scope, not that it crashed. |
-| `/rig-wrap` | Session-end sequence | Refreshes the snapshot header and owned task handoffs, preserves other sessions' handoffs, updates PROGRESS, trims PROGRESS/ERRORS to the configured `progress-keep` / `errors-keep` limits (defaults 20 / 30, `off` disables moving entries and preserves archives), reviews registered session-owned artifacts and pending helpers, suggests session name, and surfaces next priority. The owner-aware writer protects snapshot updates. Artifact review is report-only by default: registered scratch files and directories move to `$RIG_DIR/memory/artifacts-trash/` only after confirmation, and registered worktrees or branches are printed with an exact `git worktree remove` / `git branch -d` command instead of being removed. A registered helper is copied to `$RIG_DIR/docs/helpers/` only after the user confirms the reviewed digest. A worktree holding ignored files, a directory whose per-file manifest changed, and a declined candidate are always retained. |
+| `/rig-wrap` | Session-end sequence | Refreshes the snapshot header and owned task handoffs, preserves other sessions' handoffs, updates PROGRESS, trims PROGRESS/ERRORS to the configured `progress-keep` / `errors-keep` limits (defaults 20 / 30, `off` disables moving entries and preserves archives), reviews registered session-owned artifacts and pending helpers, suggests session name, and surfaces next priority. The owner-aware writer protects snapshot updates. Artifact review is report-only by default: registered scratch files and directories move to `$RIG_DIR/memory/artifacts-trash/` only after confirmation, and registered worktrees or branches are printed with an exact `git worktree remove` / `git branch -d` command instead of being removed. A registered helper is copied to `$RIG_DIR/docs/helpers/` only after the user confirms the reviewed digest, using `--register-helper <path>`, then `--retain-helper <path>` for a dry preview, then `--retain-helper <path> --digest <sha256>` to publish exactly the reviewed bytes. Registration records ownership, not consent to keep the contents; a changed file, a symlink, a credential-shaped name, a common data-dump extension at any size, a file larger than 1 MiB at any extension, binary content, or any secret-scanner hit is refused. A worktree holding ignored files, a directory whose per-file manifest changed, and a declined candidate are always retained. |
 | `/rig-gaps` | Self-improvement | _(Rig contributors)_ Compiles unsubmitted `RIG_GAPS.md` entries + cross-checks `ERRORS.md`; formats report for review and optional submission. `--push` appends directly to the local Rig repo (requires `rig-gaps-push-target:` in `CLAUDE.md`); `--submit` creates public GitHub issues in `laudtetteh/the-rig` (opt-in; requires `.rig-contribute-enabled` sentinel + `gh` auth) |
 | `/rig-sweep` / `$rig-sweep` | Post-work omission audit | Enumerates this session's claims, tracker and task-file state, repo and worktree state, related-project installs and session records, and named-but-unfiled work; ranks findings by blast radius and names what could not be determined. Read-only until a separately approved filing step. Distinct from `/rig-gaps` (workflow friction for contributors) and `/rig-audit` (whether claimed fixes are real). |
 | `/rig-upgrade` | Upgrade workflow | Uses a global-first bootstrap when available: refresh the preferred installer checkout, then follow the latest upgrade command from that checkout. Survey phase always runs `--strategy agent-plan` as a read-only JSON preview. `--mode=agent` (also the non-interactive default) runs `install.sh --strategy agent-upgrade`, presents any `conflicts[]` with repair guidance, then runs `bin/rig doctor --json` as a post-upgrade gate. `--mode=classic` runs plain `install.sh --strategy upgrade`, the original per-file interactive review flow. `--version` prints project and global installed layers, preferred installer checkout state, and the latest tagged release from GitHub (via `gh`), warning if any are out of sync. `--scope=project\|global\|both` limits which layers are upgraded. |
+
+The wrap retention flags are shared command text: the generated Codex `$rig-wrap`
+skill and OpenCode `/rig-wrap` command carry the same `--register-helper`,
+`--retain-helper`, and `--digest` forms and act on the shared `$RIG_DIR/memory` and
+`$RIG_DIR/docs/helpers/` paths. OpenCode has no automatic wrap obligation, so its
+helper review starts only when you run the command.
 
 ---
 

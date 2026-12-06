@@ -7,10 +7,11 @@ what was measured, what changed, and what now enforces it.
 
 Measured 2026-12-01 on the commit that closes both issues. "Live" means HTML
 comments stripped and blank lines ignored, which is what the provider injects;
-"raw" is the file as a human opens it. The numbers below are the **shipped
-templates** — the files these issues change. A real installed copy is larger
-because the user fills in personal context; the research brief measured one at
-21,099 B / 379 lines against the 16,859 B / 318-line template.
+"raw" is the file as a human opens it. The numbers below are the **split-time
+snapshot** of the shipped templates — the files these issues change. A real
+installed copy is larger because the user fills in personal context; the research
+brief measured one at 21,099 B / 379 lines against the 16,859 B / 318-line
+template.
 
 ## Before and after
 
@@ -28,6 +29,12 @@ Totals across both always-on files: **33,170 B → 25,697 B (−23%)**, and
 adherence" (Claude Code memory docs, read 2026-12-01). The project template's
 raw count grows because explanation now lives in comments; only live bytes are
 injected.
+
+This table is frozen at the split; it is not a live measurement of the current
+templates. The shipped global template is now 184 raw lines. The byte ceilings
+under [What is enforced now](#what-is-enforced-now) are what track the current
+files, and `bin/rig doctor` `brain_volume` reports the live count for an
+installed copy.
 
 On-demand material moved out of the global core totals 5,043 B across four
 `rig-rules/*.md` files, loaded only when a task needs them. A session that never
@@ -104,7 +111,7 @@ is a deliberate act: the fixture must be regenerated and reviewed.
 | `@` imports of `rig-rules` | none |
 | Fresh install and v1.32.1 upgrade | files created; row in both global manifests |
 | `rig doctor` | reports a missing rule file as a failure; a customized or untracked one as advisory; a pre-split core that references none as advisory |
-| `rig doctor` `brain_volume` | reports each brain's raw lines and injected bytes (HTML comments stripped), and marks the global brain advisory above the 200-raw-line target. The 182 lines the split landed at is a reference point, not a rule; the check never fails an install for size |
+| `rig doctor` `brain_volume` | reports each brain's raw lines and injected bytes (HTML comments stripped), and marks the global brain advisory above the 200-raw-line target. The split's resulting line count is a reference point, not a rule; the check never fails an install for size |
 
 The byte ceilings are the anti-gaming guard: a line-only cap can be satisfied by
 joining lines, and comment growth is invisible to a live-line count.

@@ -60,15 +60,16 @@ rather than aborting the install.
   `rig/global.md` for Codex; `## Stack defaults` and `## Personal context`), a
   `## Project settings` block per project, and a task intake per task. Codex
   additionally installs 6 generated personal skills, mirrors the on-demand rules,
-  and reads its brain through one managed pointer block in `AGENTS.md`; OpenCode
-  has no Rig global layer. The command
+  and points its instruction file at the brain through one managed pointer block
+  in `AGENTS.md`; the brain itself is opened on demand, and `AGENTS.override.md`
+  wins when present. OpenCode has no Rig global layer. The command
   set below is the daily surface; everything else runs inside those workflows.
 - **Files and review.** An install writes the files listed under
   [What's included](#whats-included); every project-layer Rig-owned file is hashed
   in `$RIG_DIR/memory/.rig-manifest`, which is how an upgrade tells your edit from
-  an incoming change. The global layer keeps its own manifest under the resolved
-  Claude and Codex artifact roots (`CLAUDE_CONFIG_DIR`, default `~/.claude/`;
-  Codex via `CODEX_HOME`, default `~/.agents/`). Upgrades can rewrite hooks and commands, so an upgrade that
+  an incoming change. The global layer keeps its own manifest under each provider's
+  Rig artifact root (`CLAUDE_CONFIG_DIR`, default `~/.claude/`; `${CODEX_HOME:-$HOME/.agents}`
+  for Codex). Upgrades can rewrite hooks and commands, so an upgrade that
   touches more than three files is treated as branch-and-PR work.
 
 ---
@@ -100,7 +101,7 @@ The Rig has two layers that load at session start when the provider supplies the
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  GLOBAL LAYER  (Claude Code; plus selected Codex skills)        │
+│  GLOBAL LAYER  (Claude Code; plus selected Codex brain)         │
 │  Installed once. Applies to every project on the machine.       │
 │                                                                 │
 │  CLAUDE.md          ← identity, hard rules, working style,      │
@@ -135,8 +136,8 @@ The Rig has two layers that load at session start when the provider supplies the
 
 | Component | Location | What it does |
 |---|---|---|
-| Global identity | `templates/global/CLAUDE.md`, `templates/global/rig/global.md` | Installed when the global selection includes the provider. Claude Code gets the 184-line core at `~/.claude/CLAUDE.md`; Codex gets a provider-neutral copy at its global root (`rig/global.md`) and one managed pointer block in `AGENTS.md`. Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex also gets 6 generated personal skills when its global layer is selected; its block is a pointer, not inline brain text, and `AGENTS.override.md` wins. OpenCode gets no Rig global layer |
-| On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed to `~/.claude/rig-rules/` and read by explicit instruction only when a task needs them |
+| Global identity | `templates/global/CLAUDE.md`, `templates/global/rig/global.md` | Installed when the global selection includes the provider. Claude Code gets the 184-line core at `~/.claude/CLAUDE.md`; Codex gets a provider-neutral copy under the Rig artifact root (`${CODEX_HOME:-$HOME/.agents}/rig/global.md`) and one managed pointer block in its instruction file (`$CODEX_HOME/AGENTS.md`, default `~/.codex/AGENTS.md`). Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex also gets 6 generated personal skills when its global layer is selected; its block is a pointer, not inline brain text, and `AGENTS.override.md` wins. OpenCode gets no Rig global layer |
+| On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed under the Claude config root (`CLAUDE_CONFIG_DIR`, default `~/.claude`) and mirrored beside the Codex brain (`${CODEX_HOME:-$HOME/.agents}/rig-rules/`); read by explicit instruction only when a task needs them |
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
 | Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
 | Project brain | `templates/project/CLAUDE.md` | Project-specific identity, stack, conventions, off-limits paths |
@@ -184,11 +185,12 @@ provider-neutral: on a machine with Claude installed it installs the Claude
 instruction layer (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default
 `~/.claude/CLAUDE.md`, plus personal skills and `commands/rig-upgrade.md`).
 Codex personal skills (6) are generated only for `--global-agent codex` or
-`both`, under the resolved Codex root (`$CODEX_HOME/skills/` when set, default
-`~/.agents/skills/`). That selection also installs a Rig-owned brain at
-`$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), mirrors the four
+`both`, under the Codex Rig artifact root (`$CODEX_HOME/skills/` when set,
+`~/.agents/skills/` otherwise). That selection also installs a Rig-owned brain at
+`$CODEX_HOME/rig/global.md` (`~/.agents/rig/global.md` otherwise), mirrors the four
 on-demand rules beside it, and merges one pointer block into
-`$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). The block names the brain
+`$CODEX_HOME/AGENTS.md` (the Codex instruction root; `~/.codex/AGENTS.md` when
+`CODEX_HOME` is unset). The block names the brain
 path; Codex does not inline the brain, and `AGENTS.override.md` takes precedence
 when present. The Claude instruction file and its `rig-rules/` remain Claude
 Code's own. OpenCode has no Rig global layer and
@@ -347,12 +349,15 @@ menu still appears when `--strategy` is omitted, and `--tracking` is still neede
 pick a tracking mode other than the menu default (stealth). `--strategy interactive`
 always asks per file. The scope flag also applies when you choose **First install**
 or **Upgrade** in the menu. A `--global-only` run without `--global-agent` installs
-the detected or recorded global layer — Claude when `claude` is on `PATH` — so pass
+the detected or recorded global layer — the recorded selection, then Claude when
+`claude` is on `PATH`, then Codex when `codex` is on `PATH`, then Claude as the
+fallback — so pass
 `--global-agent claude|codex|both|none` when Claude is installed but not the layer
 you want. Global Claude skills, when selected, live at
 `$CLAUDE_CONFIG_DIR/skills/<name>/SKILL.md` (`~/.claude/skills/<name>/SKILL.md` by
 default); the 6 Codex personal skills are generated only for `--global-agent codex`
-or `both`, under `$CODEX_HOME/skills/`, and OpenCode has no Rig global layer.
+or `both`, under the Codex Rig artifact root (`$CODEX_HOME/skills/` when set,
+`~/.agents/skills/` otherwise), and OpenCode has no Rig global layer.
 
 Use the agent upgrade path when you want semantic convergence with a
 machine-readable result from an upgrade. Plain `--strategy upgrade` is the
@@ -450,9 +455,13 @@ adapters observe the session without injecting context:
 
 1. **`session-start.sh`** injects `CONTEXT_SNAPSHOT.md`, pending flag warnings, and at most one applicable feature tip as hook context — before the first user turn (Claude Code natively; Codex through `.codex/hooks/rig-adapter.sh`; OpenCode's `rig-lifecycle` adapter observes the prompt but injects no context)
 2. Claude Code loads machine/user instructions such as `~/.claude/CLAUDE.md` and
-   `~/.claude/rules/`; Codex loads `~/.codex/AGENTS.override.md` or
-   `~/.codex/AGENTS.md` plus supported user config, and its generated personal
-   skills when the Codex global layer was installed;
+   its on-demand `~/.claude/rig-rules/`; Codex loads
+   `${CODEX_HOME:-$HOME/.codex}/AGENTS.override.md` or
+   `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` (the Rig-managed pointer block when the
+   Codex global layer was installed), the brain at
+   `${CODEX_HOME:-$HOME/.agents}/rig/global.md` on demand, and its generated
+   personal skills; its brain is instructed to read the mirrored `rig-rules/`
+   when a trigger applies;
    OpenCode installs no Rig global layer in this tier (the runtime still loads its
    own global config root)
 3. Project instructions load after global instructions: Claude reads project
@@ -519,12 +528,12 @@ rather than blocking the whole command.
 
 **Ship and debug**
 ```
-/rig-review   →  review current diff for bugs, regressions, risk, and missing tests; reproduces findings, pins the reviewed commit, never runs the full local suite
+/rig-review   →  review current diff for bugs, regressions, risk, missing tests, and repository-docs currency; reproduces findings, pins the reviewed commit, never runs the full local suite
 /rig-watch    →  hold a PR review obligation open: portable gh poller, restart on push, re-review a moved head, merge only a reviewed commit with two independent reviews
 /rig-redteam  →  adversarial audit: claims with reproducers, blind corroboration, only confirmed defects filed
 /rig-review-comments → assess PR review comments at the pinned head SHA: blockers, nits, pushbacks, each with evidence
 /rig-connector-preflight → verify connector readiness before MCP/app-dependent work
-/rig-ship         →  pre-commit cleanup + checklist + commit + PR; review metadata and verify merge when authorized
+/rig-ship         →  pre-commit cleanup + checklist (including the repository-docs classification) + commit + PR; review metadata and verify merge when authorized
 /rig-debug        →  hypothesis-first diagnosis, mandatory ERRORS.md entry
 /rig-next         → read-only view of this session's open work, repo next actions, and one recommendation
 /rig-audit        → accuracy and completeness review; use --full for the full Rig surface
@@ -570,7 +579,7 @@ Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 /rig-task-inventory →  classify the task lifecycle as installed, omitted, or uncertain from the install manifest
 /rig-propose       →  submit a change to governance files for human approval before anything is touched
 /rig-session-name      →  derive a name strictly from the current conversation/session and present it as a suggestion
-/rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, trim memory to progress-keep/errors-keep, review session-owned artifacts and pending helpers
+/rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, trim memory to progress-keep/errors-keep, review session-owned artifacts and pending helpers (`--register-helper`, `--retain-helper [--digest <sha256>]`)
 /rig-gaps          →  compile workflow friction from RIG_GAPS.md + ERRORS.md; format for submission
 /rig-gaps --push   →  append unsubmitted entries to local Rig repo (requires rig-gaps-push-target: in CLAUDE.md)
 /rig-gaps --submit →  create public GitHub issues in laudtetteh/the-rig (opt-in; requires .rig-contribute-enabled + gh auth)
