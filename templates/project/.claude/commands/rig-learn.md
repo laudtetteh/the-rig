@@ -144,8 +144,10 @@ walk a new target's nearest existing ancestor. A target that is itself a symlink
 is refused outright: writing it would follow the link or replace it and destroy
 the link. A dangling symlink in the target's parent chain is refused the same
 way, not reported as a crash. A configured root that does not exist yet is still
-protected: classification falls back to the nearest existing ancestor's path
-components, so the first write that creates the directory is caught.
+protected: existing ancestors are compared by device and inode, and only the
+not-yet-created components are case-folded. A case variant above an existing
+directory matches on APFS, while a distinct directory on a case-sensitive
+volume does not.
 
 The global layer is also governed: `~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, and every file under `~/.claude/skills/`,
@@ -574,46 +576,38 @@ def same_identity(path, other):
         return False
 
 
-def existing_parts(path):
-    # Resolve the nearest existing ancestor through symlinks, then keep the
-    # not-yet-created tail in order. This lets an absent policy root still
-    # contain a target without mistaking /var for /private/var.
-    path = pathlib.Path(os.path.abspath(str(path)))
-    tail = []
-    current = path
-    while not os.path.exists(str(current)):
-        # Components that do not exist yet are compared case-insensitively,
-        # matching pre-tool.sh: APFS folds `DoCs` onto `docs`, so the first
-        # write into a case variant must still be protected.
-        tail.append(current.name.casefold())
-        parent = current.parent
-        if parent == current:
+def identity_key(path):
+    # Match pre-tool.sh: compare the nearest existing ancestor by filesystem
+    # identity and fold the case of components that do not exist yet. This
+    # catches `DoCs` when `docs` exists (same inode) without equating a
+    # distinct `Docs` directory on a case-sensitive volume.
+    path = os.path.realpath(str(path))
+    missing = []
+    while not os.path.exists(path):
+        parent, name = os.path.split(path)
+        if parent == path:
             break
-        current = parent
-    base = pathlib.Path(os.path.realpath(str(current)))
-    return list(base.parts) + list(reversed(tail))
+        missing.insert(0, name.casefold())
+        path = parent
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, tuple(missing))
 
 
 def within(path, root):
-    # An existing target or an existing ancestor is contained when it shares
-    # an inode with the root. A new file is contained through its nearest
-    # existing ancestor.
-    current = pathlib.Path(path)
+    root_key = identity_key(root)
+    if root_key is None:
+        return False
+    current = pathlib.Path(os.path.realpath(str(path)))
     while True:
-        if same_identity(current, root):
+        if identity_key(current) == root_key:
             return True
         parent = current.parent
         if parent == current:
-            break
+            return False
         current = parent
-    # samefile needs both paths to exist. A policy root may be configured
-    # before the first write creates it; compare components from the nearest
-    # existing ancestor so the creating write is still protected.
-    if root.exists():
-        return False
-    root_parts = existing_parts(root)
-    path_parts = existing_parts(path)
-    return len(path_parts) >= len(root_parts) and path_parts[:len(root_parts)] == root_parts
 
 
 def dangling_component(path):
@@ -627,6 +621,17 @@ def dangling_component(path):
         current = parent
 
 
+def blocked_ancestor(path):
+    current = path.parent
+    while True:
+        if os.path.lexists(str(current)):
+            return None if os.path.isdir(str(current)) else current
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
+
+
 if args.target.rstrip().endswith("/"):
     print("target: " + str(target))
     print("policy: " + source)
@@ -634,7 +639,7 @@ if args.target.rstrip().endswith("/"):
     print("decision: refuse")
     print("reason: target is directory-shaped; name the exact file the rule "
           "belongs in")
-    raise SystemExit(3)
+    raise SystemExit(9)
 
 if os.path.islink(str(target)):
     print("target: " + str(target))
@@ -653,6 +658,15 @@ if dangling is not None:
     print("decision: refuse")
     print("reason: dangling symlink in target path: " + str(dangling))
     raise SystemExit(3)
+
+blocked = blocked_ancestor(target)
+if blocked is not None:
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: invalid")
+    print("decision: refuse")
+    print("reason: an ancestor of the target is not a directory: " + str(blocked))
+    raise SystemExit(9)
 
 if target.exists() and not target.is_file():
     print("target: " + str(target))
@@ -796,7 +810,9 @@ The class comes from the target path, so passing `--validate-kind docs` for
 from the target and still refuses. `already present` requires byte-identical
 content, so an edit that reorders, deletes, reindents, or changes only a
 punctuation mark is written instead of being reported as a no-op. That is what
-lets a `merges` or `contradicts` proposal remove the statement it replaces.
+lets a `merges` or `contradicts` proposal remove the statement it replaces. A
+pure removal from an existing rule adds no new rule, so it does not require new
+provenance; the recorder still logs the change.
 
 For a skill target, `skill-creator`'s `quick_validate.py` is discovered at
 `RIG_LEARN_QUICK_VALIDATE` when set, then in the installed skill-creator trees
@@ -1035,43 +1051,38 @@ def same_identity(path, other):
         return False
 
 
-def existing_parts(path):
-    # Resolve the nearest existing ancestor through symlinks, then keep the
-    # not-yet-created tail in order. This lets an absent policy root still
-    # contain a target without mistaking /var for /private/var.
-    path = pathlib.Path(os.path.abspath(str(path)))
-    tail = []
-    current = path
-    while not os.path.exists(str(current)):
-        # Components that do not exist yet are compared case-insensitively,
-        # matching pre-tool.sh: APFS folds `DoCs` onto `docs`, so the first
-        # write into a case variant must still be protected.
-        tail.append(current.name.casefold())
-        parent = current.parent
-        if parent == current:
+def identity_key(path):
+    # Match pre-tool.sh: compare the nearest existing ancestor by filesystem
+    # identity and fold the case of components that do not exist yet. This
+    # catches `DoCs` when `docs` exists (same inode) without equating a
+    # distinct `Docs` directory on a case-sensitive volume.
+    path = os.path.realpath(str(path))
+    missing = []
+    while not os.path.exists(path):
+        parent, name = os.path.split(path)
+        if parent == path:
             break
-        current = parent
-    base = pathlib.Path(os.path.realpath(str(current)))
-    return list(base.parts) + list(reversed(tail))
+        missing.insert(0, name.casefold())
+        path = parent
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, tuple(missing))
 
 
 def within(path, root):
-    current = pathlib.Path(path)
+    root_key = identity_key(root)
+    if root_key is None:
+        return False
+    current = pathlib.Path(os.path.realpath(str(path)))
     while True:
-        if same_identity(current, root):
+        if identity_key(current) == root_key:
             return True
         parent = current.parent
         if parent == current:
-            break
+            return False
         current = parent
-    # samefile needs both paths to exist. A policy root may be configured
-    # before the first write creates it; compare components from the nearest
-    # existing ancestor so the creating write is still protected.
-    if root.exists():
-        return False
-    root_parts = existing_parts(root)
-    path_parts = existing_parts(path)
-    return len(path_parts) >= len(root_parts) and path_parts[:len(root_parts)] == root_parts
 
 
 def dangling_component(path):
@@ -1216,7 +1227,7 @@ except OSError as error:
 old_bytes = target.read_bytes() if target.is_file() else None
 old_text = old_bytes.decode("utf-8", "replace") if old_bytes is not None else None
 
-if old_text is not None and new_text == old_text:
+if old_bytes is not None and old_bytes == new_text.encode("utf-8"):
     print("already present: " + str(target))
     raise SystemExit(0)
 
@@ -1230,8 +1241,11 @@ if old_text is not None:
 else:
     added = [line for line in new_text.splitlines() if line.strip()]
 
+# A pure removal from an existing rule adds no new rule to provenance. The
+# deletion is approved by the proposal and recorded by the recorder.
+pure_removal = old_text is not None and not added
 if kind in ("rule", "skill", "command", "opencode-command") \
-        and not args.allow_missing_provenance:
+        and not args.allow_missing_provenance and not pure_removal:
     missing = provenance_problems("\n".join(added))
     if missing:
         print("refused: missing provenance in " + str(target))
@@ -1363,38 +1377,34 @@ def same_identity(path, other):
         return False
 
 
-def existing_parts(path):
-    path = pathlib.Path(os.path.abspath(str(path)))
-    tail = []
-    current = path
-    while not os.path.exists(str(current)):
-        # Components that do not exist yet are compared case-insensitively,
-        # matching pre-tool.sh: APFS folds `DoCs` onto `docs`, so the first
-        # write into a case variant must still be protected.
-        tail.append(current.name.casefold())
-        parent = current.parent
-        if parent == current:
+def identity_key(path):
+    path = os.path.realpath(str(path))
+    missing = []
+    while not os.path.exists(path):
+        parent, name = os.path.split(path)
+        if parent == path:
             break
-        current = parent
-    base = pathlib.Path(os.path.realpath(str(current)))
-    return list(base.parts) + list(reversed(tail))
+        missing.insert(0, name.casefold())
+        path = parent
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, tuple(missing))
 
 
 def within(path, root):
-    current = pathlib.Path(path)
+    root_key = identity_key(root)
+    if root_key is None:
+        return False
+    current = pathlib.Path(os.path.realpath(str(path)))
     while True:
-        if same_identity(current, root):
+        if identity_key(current) == root_key:
             return True
         parent = current.parent
         if parent == current:
-            break
+            return False
         current = parent
-    if root.exists():
-        return False
-    root_parts = existing_parts(root)
-    path_parts = existing_parts(path)
-    return len(path_parts) >= len(root_parts) \
-        and path_parts[:len(root_parts)] == root_parts
 
 
 def sensitivity_of(target, rig_dir, repo, home):

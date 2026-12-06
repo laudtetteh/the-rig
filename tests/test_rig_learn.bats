@@ -1413,3 +1413,150 @@ SH
     *) return 1 ;;
   esac
 }
+
+# ---------------------------------------------------------------------------
+# #982 re-review R1-R5
+# ---------------------------------------------------------------------------
+
+@test "#982 R1 a pre-created ancestor does not defeat case-fold protection" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/DoCs/future/new.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  if [ ! -d "$repo/DoCs" ]; then
+    skip "case-sensitive volume"
+  fi
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+
+  run bash "$RECORD" --rig-dir "$rig" --repo "$repo" \
+    --target "$target" --evidence 'x'
+  [ "$status" -eq 6 ]
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+}
+
+@test "#982 R1 the policy root's own casing folds above an existing ancestor" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/docs/future/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  if [ ! -d "$repo/Docs" ]; then
+    skip "case-sensitive volume"
+  fi
+  printf '[REPO]/Docs/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 R2 a distinct Docs directory on a case-sensitive volume is not docs" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/Docs/future/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  if [ -d "$repo/Docs" ]; then
+    skip "case-insensitive volume"
+  fi
+  mkdir -p "$repo/Docs"
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: project"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: allow"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 R3 the guard refuses a regular-file ancestor and a directory shape" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo" "$rig"
+  printf 'not a directory\n' > "$repo/notes.txt"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$repo/notes.txt/child.md" --approved "$repo/notes.txt/child.md"
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"decision: refuse"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"not a directory"*) ;;
+    *) return 1 ;;
+  esac
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$repo/newdir/" --approved "$repo/newdir/"
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"directory-shaped"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 R4 already present compares bytes and permits a pure removal" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+
+  printf 'A\r\nB\r\n' > "$target"
+  printf 'A\nB\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  cmp -s "$target" "$content"
+
+  target="$TEST_ROOT/repo/docs/invalid.md"
+  printf '\377\n' > "$target"
+  printf '\357\277\275\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  cmp -s "$target" "$content"
+
+  target="$TEST_ROOT/PROJECT_CONVENTIONS.md"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' '- Remove this rule.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$target"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 0 ]
+  run grep -F 'Remove this rule' "$target"
+  [ "$status" -ne 0 ]
+}
+
+@test "#982 R5 customizing points at the policy file and adapter protection" {
+  local doc="$REPO_ROOT/docs/customizing.md"
+  grep -Fq 'from `$RIG_DIR/rules/protected-paths.txt`' "$doc"
+  grep -Fq 'always protects its own adapter entry points and cores' "$doc"
+  run grep -Fq 'pre-tool.sh` → `RIG_PROTECTED` array' "$doc"
+  [ "$status" -ne 0 ]
+}
