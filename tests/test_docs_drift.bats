@@ -676,3 +676,36 @@ for number, line in enumerate(pathlib.Path(sys.argv[1]).read_text().splitlines()
         seen.add(line)
 PYEOF
 }
+
+@test "global rig rule headers name both provider install roots" {
+  # The same template ships to two roots (install.sh mirrors rig-rules to the
+  # Codex global root). A header that names only the Claude root is accurate
+  # for one provider and wrong for the other (#986).
+  for rule in "$REPO_ROOT"/templates/global/rig-rules/*.md; do
+    grep -Fq '$CLAUDE_CONFIG_DIR/rig-rules/' "$rule" \
+      || { echo "missing Claude rule root in $rule"; false; }
+    grep -Fq '$CODEX_HOME/rig-rules/' "$rule" \
+      || { echo "missing Codex rule root in $rule"; false; }
+    grep -Fq 'installer/capabilities.v1.json' "$rule" \
+      || { echo "missing capability declaration in $rule"; false; }
+  done
+}
+
+@test "provider issue templates carry the verification.md provider evidence fields" {
+  # The templates must ask for the evidence "Provider claims" requires, so a
+  # provider ticket cannot be filed with a version-free description (#986).
+  for template in "$REPO_ROOT"/.github/ISSUE_TEMPLATE/bug.md \
+                  "$REPO_ROOT"/.github/ISSUE_TEMPLATE/chore.md \
+                  "$REPO_ROOT"/.github/ISSUE_TEMPLATE/feature.md; do
+    for field in "Provider and surface" "Observed version range" "Fixed-in version" \
+                 "Current stable" "Prior art" "Coexistence" "Probe"; do
+      grep -Fq "**$field**" "$template" \
+        || { echo "missing provider field '$field' in $template"; false; }
+    done
+    grep -Fq 'rules/verification.md' "$template" \
+      || { echo "missing Provider claims reference in $template"; false; }
+    [ -f "$REPO_ROOT/templates/project/.github/ISSUE_TEMPLATE/$(basename "$template")" ]
+    cmp -s "$template" "$REPO_ROOT/templates/project/.github/ISSUE_TEMPLATE/$(basename "$template")" \
+      || { echo "template parity drift for $template"; false; }
+  done
+}
