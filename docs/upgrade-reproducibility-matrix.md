@@ -40,8 +40,8 @@ say "the upgrade failed" ([§5.5](#55-failure-reporting)).
 
 | Claim | Assertion | Passes on `main` today? | Blocked by |
 |---|---|---|---|
-| Converges | A1 | As "no byte-changing action remains": yes (§6.4). As "the classifier reports nothing": no, and that spelling is vacuous | `#924` only for the `rig plan` spelling |
-| Idempotent | A2 | Yes for the covered paths; not asserted across the axis product | — |
+| Converges | A1 | As "no byte-changing action remains": yes for `none`/`overlapping`; `renamed` is red on `#984` (§6.3). As "the classifier reports nothing": no, and that spelling is vacuous | `#924` only for the `rig plan` spelling |
+| Idempotent | A2 | Yes for `none`/`overlapping`; `renamed` fails on `#984` | — |
 | No evidence stageable | A3 | Reports yes; **backups no** in repo/local/external (§6.1) | backup ignore defect |
 | Path independent | A4 | Normalization designed and reproduced; unproven until the first case | `#924` for the plan hash half |
 | Failure names the case | A5 | Not applicable until the matrix exists | — |
@@ -105,7 +105,7 @@ an oversight.
 | Value | Distinct path it covers | Sampled on |
 |---|---|---|
 | `repo` | `.rig/` tracked; reports under `.rig/`; backups at project root | every class |
-| `local` | `.rig/` via `.git/info/exclude`; same roots, different git visibility | `none`, `structural`, a `paths` pair |
+| `local` | `.rig/` via `.git/info/exclude`; same roots, different git visibility | `none`, `structural`, a `paths` pair, `backup-ignore` |
 | `stealth` | RIG_DIR outside the checkout; ignored adapter paths; `.rigpath` written | `none`, `non-overlapping`, `overlapping`, a `paths` pair |
 | `external` | explicit `--rig-dir` outside; `.rigpath` written; different backup base | `backup-ignore` on PR; every class nightly |
 
@@ -140,7 +140,7 @@ failure most needs to name.
 | `none` | Fresh install, no user edit. The control. |
 | `non-overlapping` | User added lines to a text artifact at a location the incoming release does not touch. Must converge with no conflict. |
 | `overlapping` | User edited a line the incoming release also changes. Must apply every non-conflicting hunk, keep the user's side on the overlap, and report exactly that conflict. |
-| `structural` | User changed one key in a structured file (`settings.json`, `.codex/config.toml`, command frontmatter) where the release changes other keys. Must apply every other key. |
+| `structural` | User changed one key in a structured file (`.codex/config.toml`, command frontmatter) where the release changes other keys. Must apply every other key. `settings.json` is not a structural fixture: it is merged by `merge_settings_json`, which `#927` deliberately leaves outside the convergence engine. |
 | `renamed` | User customized an artifact whose path the release renames: one table rename (`/task` → `/rig-task`) and one unmatched-content rename carried by lineage. Must land on the successor and preserve the old path. |
 
 ### 2.6 The PR case set
@@ -159,38 +159,50 @@ fail ([§5.1](#51-workflow)):
 | `class:overlapping` | 7 | `L`,`A`,`N` × `repo`; `A` × `stealth`; `A`×`repo` `--conflicts=markers`; `A`×`repo` `T1`; `A`×`repo` `T2` |
 | `paths` | 2 | A4 pairs at two absolute roots: `repo` and `stealth`, `A` → `HEAD`, `non-overlapping` |
 
-**Promotion-pending cases — build now, required after one hosted green (12)**
+**Promotion-pending cases — build now, required after one hosted green (9)**
 
 | Job | Cases | Composition |
 |---|---|---|
 | `class:structural` | 5 | `A` × `repo`,`local`; `N` × `repo`; `A`×`repo` `T1`; `A`×`repo` `codex` |
-| `class:renamed` | 3 | `L`,`A` × `repo`; `A`×`repo` `T1` |
 | `providers` | 4 | `A`×`repo`×`codex`,`opencode`,`all` (`none` class); `all`×`structural` |
 
-**Expected-red cases — advisory job, one named issue each (3)**
+**Expected-red cases — advisory job, one named issue each (7)**
 
-| Case | Why it fails today | Issue |
+| Case id | Why it fails today | Issue |
 |---|---|---|
-| `non-overlapping/A/repo/claude/retarget` | slug/base-branch retarget does not converge (§6.2) | `#963` |
-| `backup-ignore/repo` | `.rig-backup/` is stageable (A3b, §6.1) | TBD, filed before the job lands |
-| `backup-ignore/external` | same, `external` mode (A3b, §6.1) | TBD, filed before the job lands |
+| `renamed/v1.27.1-HEAD/repo/claude/default` | rename carry-forward is not stable: apply 2 rewrites the successor, the classifier exits 3 (`updated:1`, `skipped_customized:1`, one conflict), and deleting the old path loses the customization on apply 3 | `#984` |
+| `renamed/v1.34.1-HEAD/repo/claude/default` | same mechanism on the adjacent baseline | `#984` |
+| `renamed/v1.34.1-HEAD/repo/claude/full-tree` | same, full template set | `#984` |
+| `non-overlapping/v1.34.1-HEAD/repo/claude/retarget` | slug/base-branch retarget does not converge (§6.2) | `#963` |
+| `backup-ignore/v1.34.1-HEAD/repo/claude/a3b` | `.rig-backup/` is stageable (A3b, §6.1) | TBD, filed before the job lands |
+| `backup-ignore/v1.34.1-HEAD/local/claude/a3b` | same, `local` mode; `repo` does not cover it | TBD |
+| `backup-ignore/v1.34.1-HEAD/external/claude/a3b` | same, `external` mode | TBD |
 
 A3b is *not* asserted inside the class jobs. It fails today in `repo`, `local`,
 and `external`, so asserting it per-case would make every required job red on
-day one; it lives only in the two dedicated `backup-ignore` cases until the
-ignore fix lands, then joins the class jobs. The L cases are expected-green:
-reproduced against a real `v1.27.1` tree, one customization converges with
-`converged-partial`/review on the first apply and a clean second apply (§6.3).
+day one; it lives only in the three dedicated `backup-ignore` cases until the
+ignore fix lands, then joins the class jobs.
 
-Total: **34 cases, 36 root-executions** (the two `paths` cases run at two
-roots). Adding a case
-requires the measured runtime of the job it joins and one sentence naming the
-code path it covers that no existing case covers. Deleting one requires the same,
-inverted — a case is the only evidence for its claim.
+`local` gets its own case because it is a different code path: `.rig/` is
+excluded wholesale via `info/exclude`, so `.rig/.rig-backup` cannot be staged
+there, while the project-root `.rig-backup/` still can. `repo` proves nothing
+about it.
+
+The `L` cases are **not** uniformly green. `L` `none` and `L` `overlapping` are
+verified green: a real `v1.27.1` tree converges (one `converged-partial` on the
+first apply, clean second apply, §6.3). `L` `renamed` is red: `#984` reproduces
+on a real `v1.27.1` tree and is a release blocker, so it sits in the
+expected-red job with no promotion path.
+
+Total: **35 cases, 37 root-executions** (the two `paths` cases run at two
+roots). Adding a case requires the measured runtime of the job it joins and one
+sentence naming the code path it covers that no existing case covers. Deleting
+one requires the same, inverted — a case is the only evidence for its claim.
 
 The nightly run adds: `L`,`N` → `tag` real-tag cases for every class;
-`external` across all classes; `opencode`/`all` across all classes; the
-`--no-tags` LTS variant once `#925` lands; and `none` provider. Nightly is where
+`external` across all classes; `opencode`/`all` across all classes; and `none`
+provider. It also adds the `--no-tags` LTS migration case **once `#925` lands**;
+until then that case does not exist and is not in `cases.json`. Nightly is where
 coverage grows; the PR set stays fixed so its cost stays predictable.
 
 ---
@@ -276,30 +288,40 @@ intersection is non-empty and verified for the current pair — `rig-gaps.md`,
 `v1.27.1` and `HEAD`.
 
 **Evidence discovery.** Do not hardcode the backup roots either; they differ by
-tracking mode (reproduced on `main` @ `a410ddf`):
+tracking mode and by layer, and the observed set is not the whole set. Observed
+on `main` @ `a410ddf` (`find <target> <rig-dir> -type d -name .rig-backup`):
 
-| Mode | Transaction journal while running | Finalized backups | Preflight snapshots |
-|---|---|---|---|
-| `repo`, `local` | `<TARGET>/.rig/.rig-backup/.in-progress` | `<TARGET>/.rig-backup/<ts>_<pid>` | `<TARGET>/.rig-backup/preflight-snapshots/<ts>` |
-| `stealth`, `external` | `<TARGET>/.git/.rig-backup/.in-progress` | `<RIG_DIR>/.rig-backup/<ts>_<pid>` | `<RIG_DIR>/preflight-snapshots/<ts>` |
+| Mode | Observed roots |
+|---|---|
+| `repo` | `<TARGET>/.rig-backup` (finalized backups + `preflight-snapshots/`), `<TARGET>/.rig/.rig-backup` (transaction base) |
+| `local` | `<TARGET>/.rig-backup` (finalized), `<TARGET>/.rig/.rig-backup`, `<TARGET>/.git/.rig-backup` |
+| `stealth` | `<TARGET>/.git/.rig-backup` (transaction), `<TARGET>/.rig-backup` (project-layer), `<RIG_DIR>/.rig-backup` (finalized), `<RIG_DIR>/preflight-snapshots` |
+| `external` | `<TARGET>/.git/.rig-backup` (transaction), `<TARGET>/.rig-backup` (project-layer), `<RIG_DIR>/.rig-backup` (finalized), `<RIG_DIR>/preflight-snapshots` |
 
-The harness therefore enumerates every directory named `.rig-backup` under the
-target (including inside `.git/`), under `$RIG_DIR`, and under the external root,
-and applies the same assertion to each. A mode that gains a new root is covered
-without a doc change.
+This table is a regression aid, not the source of truth: `local` already shows
+three roots, so the harness enumerates every directory named `.rig-backup` under
+the target (including inside `.git/`), under `$RIG_DIR`, and under the external
+root, and applies the same assertion to each. A mode or layer that gains a new
+root is covered without a doc change.
+
+The `.git/info/exclude` entry in `local` covers `.rig/` wholesale, so
+`<TARGET>/.rig/.rig-backup` cannot be staged there; the project-root
+`<TARGET>/.rig-backup` is the one that leaks. That distinction is why the
+assertion is per-root rather than per-mode.
 
 **Journal lifecycle.** A successful upgrade *renames* `.in-progress` to
 `<ts>_<pid>`; after a passing run there is no `.in-progress` left. So:
 
-- assert `git check-ignore -q <base>/.rig-backup/.in-progress/x` for every
-  discovered base that lives inside the worktree but outside `.git/` (Git never
-  stages paths under `.git/`, so a `stealth`/`external` journal there is exempt by
+- assert `git check-ignore -q <base>/.in-progress/x` for every discovered backup
+  base that lives inside the worktree but outside `.git/` (Git never stages paths
+  under `.git/`, so a `stealth`/`external` journal there is exempt by
   construction, not by ignore rule);
 - assert no `.in-progress` directory remains after a successful run;
 - leave "a *failed* run leaves `.in-progress` and it must never be pruned" to
   `#926` and retention — this matrix never injects a failure.
 
-Then, in the target repository:
+Then, in the target repository, for every cell whose report/conflict directory is
+inside the worktree (`repo`, `local`):
 
 ```bash
 git -C "$target" add -A
@@ -348,6 +370,15 @@ two roots today differs in exactly two files (reproduced on `main` @ `a410ddf`):
 | `.claude/settings.json` | every hook command embeds the absolute target | normalized: `<TARGET>` in the digest |
 | `.rig/install-targets.json` | `project_root` is absolute | normalized: `<TARGET>` in the digest |
 | `.rigpath` (stealth/external) | records the absolute RIG_DIR | normalized: `<RIG_DIR>` in the digest |
+
+**Literal and physical roots both substitute.** The installer records the path it
+was given, but some writers resolve symlinks: on macOS a target under
+`/tmp/...` appears as `/private/tmp/...` in the transaction log (reproduced), and
+`realpath` of the two roots differs whenever the parent is a symlink. The digest
+therefore substitutes, longest string first, the literal target root *and* its
+physical (`realpath -P`) form with `<TARGET>`, and the same two forms of `RIG_DIR`
+with `<RIG_DIR>`. Both forms are recorded in `case.json`, so a future
+substitution miss is diagnosable rather than invisible.
 
 Normalizing is deliberate: allowlisting `settings.json` would hide a real
 content difference in the most security-relevant file in the tree. After
@@ -432,20 +463,43 @@ tests nothing about drift.
 ### 4.2 Tag construction
 
 1. `cp install.sh VERSION`, `cp -R installer`, then the tier's template subset.
-2. Write the tag's **fixture shape**, then commit and tag `v<version>`. At
-   minimum the builder must model, per tag: the command name set (`task.md` for
-   `L`; `rig-task.md` for `A`/`N`/`HEAD`), one text artifact whose body changes
-   between `A` and `N`, and the pre-split global brain artifact `#925` migrates.
-   A tag that differs only in `VERSION` is a builder bug, and the fixture
+2. Write the tag's **fixture shape**, then commit and tag `v<version>`. Every
+   class's fixture must declare a `trigger` in `cases.json`: the path and the
+   delta the class depends on. A class with no trigger fails the builder. The
+   required triggers:
+   - `none`, `overlapping`, `non-overlapping`: one text artifact whose body
+     changes between `A` and `N`, plus one whose body is unchanged.
+   - `structural`: a real key change in `.codex/config.toml` (or a command
+     frontmatter block) where the user's key and the upstream key are
+     different keys. `A`/`N` have **no** frontmatter key change in their delta
+     either, so those cases use a synthetic key change and declare it in
+     `trigger`. `settings.json` is **not** a structural trigger — `#927`
+     deliberately keeps it in the `merge` action, outside the convergence
+     engine, so a `settings.json` case would test `merge_settings_json`, not
+     `structural`.
+   - `renamed`: an old path present in the baseline and its successor in the
+     target. `L` uses the real `task.md` → `rig-task.md` rename. `A`/`N` have
+     **no** real rename in their delta (`v1.34.1` → `HEAD` ships zero), so the
+     fixture declares a synthetic rename and says so in `trigger`; the case
+     tests the rename machinery, not a shipped rename, and it is expected-red
+     on `#984` regardless.
+3. The `T0` `L` subset must include at least one command path **shared with
+   `HEAD`** (for the current pair: `rig-gaps.md`, `rig-help.md`,
+   `rig-propose.md`, `rig-status.md`, `rig-upgrade.md`) in addition to the
+   renamed `task.md`. Without it, A3's forcing step has nothing that survives
+   both the baseline and the target, and the `L` `none`/`overlapping` cases
+   exercise a file set nobody ships. It must also carry the pre-split global
+   brain artifact that `#925`'s first migration moves.
+4. A tag that differs only in `VERSION` is a builder bug; the fixture
    self-check in §4.3 fails it.
-3. The baseline install runs `--strategy merge` against the baseline tag — a
+5. The baseline install runs `--strategy merge` against the baseline tag — a
    fresh install, never an upgrade. `write_upgrade_report` refuses to write for a
    run with no prior manifest, so a merge baseline cannot satisfy A3 by accident;
    the upgrade under test is always the second run.
-4. The `HEAD` target is the working tree under test — no tag, no commit needed.
+6. The `HEAD` target is the working tree under test — no tag, no commit needed.
    The case id uses `VERSION+shortsha` computed from the checkout, so two PRs a
    day apart produce distinguishable ids.
-5. Tags must be local-only: `git init`, no remote, no `git fetch`.
+7. Tags must be local-only: `git init`, no remote, no `git fetch`.
 
 ### 4.3 Fixture drift guards
 
@@ -458,10 +512,11 @@ cheap:
    `git ls-files installer/` exists byte-identically (`sha256`) in every
    synthetic tag. A new `installer/*.py` that the fixture omitted fails here
    instead of turning a case red for the wrong reason.
-2. **Tag non-identity.** Every baseline pair must differ in at least one fixture
-   artifact's bytes and in the command-name set. A tag set that differs only in
-   `VERSION` fails, which is exactly the defect a "rewrite VERSION" builder
-   produces.
+2. **Tag non-identity.** Every pair of tags must differ in fixture bytes **or**
+   in the command-name set. `A`/`N` share a name set by construction, so
+   requiring both would fail a correct pair; what must fail is a pair that
+   differs only in `VERSION`. The builder asserts at least one pair differs in
+   command names and every pair differs in at least one artifact's bytes.
 3. **Installed-set containment.** The paths the `T0` install records in
    `.rig-manifest` must be a subset of the `T1` manifest. A template the
    minimal fixture forgot shows up as a missing row.
@@ -502,11 +557,15 @@ check cannot contain a case that is expected to fail and §5.4 forbids
 | `version-matrix (class: overlapping)` | 7 | yes |
 | `version-matrix (paths)` | 2 (4 runs) | yes |
 | `version-matrix (class: structural)` | 5 | advisory until first hosted green |
-| `version-matrix (class: renamed)` | 3 | advisory until first hosted green |
 | `version-matrix (providers)` | 4 | advisory until first hosted green |
-| `version-matrix (expected red)` | 3 | never required while an issue is open |
+| `version-matrix (expected red)` | 7 | never required while an issue is open |
 
-The four advisory checks are separate jobs, not one merged job, so a failure
+There is no `version-matrix (class: renamed)` job: every `renamed` case is
+expected-red on `#984`, and a class whose every case is expected-red belongs in
+the expected-red job. The class job is added when `#984` closes and its cases
+move out.
+
+The three advisory checks are separate jobs, not one merged job, so a failure
 still names the class in the check name and a promotion is a workflow edit that
 moves the job's cases into the required group (or renames the job) rather than a
 flag flip. `version-matrix (expected red)` is one job because every case in it is
@@ -523,28 +582,55 @@ shard planner globs `tests/*.bats` and requires an explicit weight per file; a
 10–13-minute class file would either blow the 15-minute shard cap or distort the
 plan for every unrelated file. The tradeoff is explicit: files in the
 subdirectory are outside `plan-ci-shards.py`'s completeness check, so
-`matrix-inventory` replaces that check for them and the job matrix is static —
-renaming a class file without updating the workflow fails the inventory job.
-This is a deliberate deviation from the epic's named
-`.github/workflows/ci.yml` + `tests/ci-version-matrix.bats`; see §7.1.
+`matrix-inventory` replaces that check for them. `matrix-inventory` validates
+`cases.json` against `tests/version-matrix/jobs.json` (case → file → job) and
+asserts every referenced file exists; it does not parse the workflow. So
+renaming a class file fails in one of two visible ways: without a `cases.json`
+update, `matrix-inventory` fails on the missing file; with a `cases.json` update
+but no workflow update, the job runs `bats <missing path>` and fails. Neither
+failure is silent, but only the first is inventory's. This is a deliberate
+deviation from the epic's named `.github/workflows/ci.yml` +
+`tests/ci-version-matrix.bats`; see §7.1.
 
 ### 5.2 Case inventory
 
 `tests/version-matrix/cases.json` is the single source of the case list:
 
 ```json
-{"id":"overlapping/v1.34.1-HEAD/repo/claude/default",
- "class":"overlapping","install":"v1.34.1","target":"HEAD",
- "tracking":"repo","providers":"claude","tier":"T0","file":"class-overlapping.bats",
- "job":"class:overlapping","expect":"pass","issue":null}
+{"id":"renamed/v1.34.1-HEAD/repo/claude/default",
+ "class":"renamed","install":"v1.34.1","target":"HEAD",
+ "tracking":"repo","providers":"claude","variant":"default","tier":"T0",
+ "file":"expected-red.bats","job":"expected-red",
+ "trigger":{"kind":"rename","from":".claude/commands/task.md",
+            "to":".claude/commands/rig-task.md","synthetic":true},
+ "expect":"red:#984",
+ "expect_detail":{"exit":3,"classification":"customized",
+                  "path":".claude/commands/task.md","conflicts":1},
+ "issue":"#984"}
 ```
 
-`expect` is `"pass"` or `"red:<issue>"`; `issue` is required for `red` and for
-any case the inventory cannot yet classify. `tests/version-matrix/list-cases.py`
-prints the table for the job summary and fails on duplicate ids, an orphan id, a
-class with no case, a `red` case without an issue, or a `red` case sitting in a
-required job. Extending the matrix is a data change plus a bats test that
-consumes it, so the inventory and the executable cases cannot drift apart.
+Fields that the inventory enforces:
+
+- `job` is the key in `tests/version-matrix/jobs.json`; the check name adds the
+  `version-matrix (...)` prefix (`expected-red` → `version-matrix (expected red)`).
+- `id` is `<class>/<install>-<target>/<tracking>/<providers>/<variant>` for every
+  case, including `backup-ignore` (`backup-ignore/v1.34.1-HEAD/local/claude/a3b`).
+  There is no special shape for the backup cases; they are ordinary axes with
+  `class: "backup-ignore"`, `variant: "a3b"`, and assertions A3b + A5.
+- `trigger` names the fixture delta the class depends on (§4.2). Missing or
+  unknown trigger fails inventory, because a class with no trigger is the
+  defect the first review caught.
+- `expect` is `"pass"` or `"red:<issue>"`; `issue` is required for `red`.
+- `expect_detail` is required for `red` and must state **why** it fails: the exit
+  code, the classification (or reason string) and the path. The harness compares
+  it, so a case that fails for an unrelated reason — or a *different* case that
+  starts failing — does not count as the expected red (N9).
+- `tests/version-matrix/list-cases.py` prints the table for the job summary and
+  fails on duplicate ids, an orphan id, a class with no case, a `red` case
+  without an issue or `expect_detail`, a `red` case in a required job, or a
+  triggered class with no trigger. Extending the matrix is a data change plus a
+  bats test that consumes it, so the inventory and the executable cases cannot
+  drift apart.
 
 ### 5.3 Runtime and cost
 
@@ -570,10 +656,9 @@ the earlier draft assumed).
 | `class: non-overlapping` | 2 `T0` + `T1` | ~6.5 min |
 | `class: overlapping` | 5 `T0` + `T1` + `T2` | ~13 min |
 | `class: structural` | 4 `T0` + `T1` | ~7.5 min |
-| `class: renamed` | 2 `T0` + `T1` | ~6 min |
 | `providers` | 4 `T0` | ~2.5 min |
 | `paths` | 2 cases / 4 runs | ~2.5 min |
-| `expected red` | 3 `T0` | ~2 min |
+| `expected red` | 7 `T0` | ~4 min |
 
 Worst case is ~13 minutes against the 15-minute design target, which is
 deliberate headroom for the hosted `T1`/`T2` cost being higher than local. If a
@@ -600,9 +685,9 @@ a job's exit status is the check's status.
 | Required at introduction | Advisory, with a promotion path |
 |---|---|
 | `matrix-inventory` | `version-matrix (class: structural)` — after first hosted green |
-| `version-matrix (class: none)` | `version-matrix (class: renamed)` — after first hosted green |
-| `version-matrix (class: non-overlapping)` | `version-matrix (providers)` — after first hosted green |
-| `version-matrix (class: overlapping)` | `version-matrix (expected red)` — until `#963` and the backup-ignore issue close |
+| `version-matrix (class: none)` | `version-matrix (providers)` — after first hosted green |
+| `version-matrix (class: non-overlapping)` | `version-matrix (expected red)` — until `#984`, `#963`, and the backup-ignore issue close; the `renamed` cases have **no** promotion path until `#984` is fixed |
+| `version-matrix (class: overlapping)` | |
 | `version-matrix (paths)` | |
 
 Rules:
@@ -610,10 +695,14 @@ Rules:
 - **Advisory is not silent.** The advisory job exits non-zero like any other; it
   is simply not in the required list, and the summary prints an `expect` column.
   `continue-on-error: true` is forbidden — it erases the signal.
-- **Expected red is bidirectional.** A case declaring `expect: "red:<issue>"`
-  must fail; if it passes, the case fails with "unexpectedly green — close
-  <issue> and promote", so a fix cannot land silently and leave a dead
-  expectation. This is the only way an expected-red case can be wrong.
+- **Expected red asserts a reason, not just a failure.** A case declaring
+  `expect: "red:<issue>"` must fail with the exit code, classification/reason,
+  and path in `expect_detail` (§5.2). A failure for any other reason fails the
+  case as "wrong reason", because an expected-red that accepts any failure will
+  absorb the next regression.
+- **Expected red is bidirectional.** If a `red` case passes, the case fails with
+  "unexpectedly green — close <issue> and promote", so a fix cannot land silently
+  and leave a dead expectation.
 - **Promotion:** one green hosted run on `main`, one on a PR, a measured weight
   in `cases.json`, and the class owner's sign-off. Move the case into the
   required job's file and add the check to branch protection in the same PR.
@@ -634,7 +723,9 @@ Four layers, all naming the same id:
    `actions/upload-artifact` (`if: failure()`, 14-day retention).
 4. **Summary** — a `$GITHUB_STEP_SUMMARY` table, one row per case: id, status,
    which assertion failed, plan artifacts that were not `up-to-date`, and the
-   report path.
+   report path. For `red` cases it prints expected vs observed (exit,
+   classification, path), so "wrong reason" and "unexpectedly green" are
+   distinguishable at a glance.
 
 The rule that makes this work: the harness never reports a class-level result.
 Only cases report, and every case is its own bats `@test`.
@@ -675,17 +766,22 @@ files, and `git add -A` stages them. That is exactly the failure #903 closed for
 reports, still open for backups.
 
 **Scope correction (reproduced on `main` @ `a410ddf`):** the defect is not limited
-to `repo`/`local`. `--tracking external` also leaves `?? .rig-backup/`
-(9 files staged, `git check-ignore` exits 1). Only `stealth` is clean today,
-because it adds the path to `.git/info/exclude`. So A3b is red in **repo,
-local, and external**, and green in stealth; the fix must therefore cover every
-mode whose backup base is inside the worktree, not just the tracked ones.
+to `repo`. `--tracking external` also leaves `?? .rig-backup/`: all 11 backup
+files staged in the review, 9 in the author's re-run (the count varies with how
+many files the upgrade touched — every one of them is stageable), `git
+check-ignore` exits 1. `--tracking local` leaves `?? .rig-backup/` with 72
+staged paths, and its `.git/info/exclude` entry covers `.rig/` only, so
+`git check-ignore .rig/.rig-backup/x` exits 0 while `.rig-backup/x` exits 1.
+Only `stealth` is clean today, because it excludes the project root as well. So
+A3b is red in **repo, local, and external**, and green in stealth; the fix must
+cover every mode whose backup base is inside the worktree, and `repo` does not
+prove anything about `local` or `external`.
 
 This slice does not fix it: the fix is a product change (an ignore entry, and a
 decision about whether `.rig-backup/` belongs in `.rig/.gitignore`, the project
 root `.gitignore` if one is Rig-owned, or `info/exclude`). Recommendation: file
 it as its own issue, link it from `cases.json` as `expect: "red:<issue>"` on the
-two `backup-ignore` cases so the matrix is honest from day one, and move those
+three `backup-ignore` cases so the matrix is honest from day one, and move those
 cases into the class jobs when it closes.
 
 ### 6.2 Retarget refusal (`#963`)
@@ -693,42 +789,42 @@ cases into the class jobs when it closes.
 A customized *converted* file does not converge after `installer/upstream-repo.txt`
 or the base branch changes: the resolver renders the historical template with
 the current slug, so the recorded hash never matches and the file is preserved
-whole. The `non-overlapping/retarget` case reproduces this in one upgrade. It is
-advisory with `expect: "red:#963"` until that lands.
+whole. The `non-overlapping/v1.34.1-HEAD/repo/claude/retarget` case reproduces
+this in one upgrade. It is advisory with `expect: "red:#963"` until that lands.
 
 ### 6.3 What an `L` (v1.27.1) case actually does
 
 Two fixtures were run against a **real** `v1.27.1` tree (`git archive v1.27.1`,
 its own installer), then upgraded with `HEAD`:
 
-| Fixture | First apply | Second apply | Exit |
-|---|---|---|---|
-| append a line to `.rig/processes/NEW_TASK_WORKFLOW.md` | `converged-partial`, `kind: text-partial`, 1 conflict, `RIG_UPGRADE_REVIEW_REQUIRED=1` | conflicts 0, review 0, `converged: 1` | 0 / 0 |
-| append a line to `.claude/commands/task.md` | table rename carried into `rig-task.md`, old file preserved, review 0 | clean | 0 / 0 |
+| Fixture | First apply | Second apply | Third apply | Verdict |
+|---|---|---|---|---|
+| append a line to `.rig/processes/NEW_TASK_WORKFLOW.md` | `Updated: 67`, then `converged-partial`, `kind: text-partial`, 1 conflict, review 1 | conflicts 0, review 0, `converged: 1` | stable | **green** |
+| append a line to `.claude/commands/task.md` | carried into `rig-task.md`, review 0 | writes `.claude/commands/rig-task.md` again; classifier **exits 3** with `updated: 1`, `skipped_customized: 1`, one conflict on `task.md` | after deleting `task.md`, `Updated: 1`, review 1, **the user's line is gone** | **red — [#984](https://github.com/laudtetteh/the-rig/issues/984)** |
 
-Neither fixture produces `no trusted historical base`. That refusal exists, but
-it is not what a real 1.27.1 baseline does for these paths, so the first draft's
-"named refusal" expected-red was wrong: an `L` case is **green**, with an
-accepted-outcome list rather than a failure:
+So `L` is **not** uniformly green:
 
-- the upgrade under test may report exactly one `converged-partial` with review
-  required — that is the correct partial-merge behaviour for a four-release drift;
-- the second apply must report zero conflicts and zero review, and the classifier
-  must report zero conflicts;
-- `user-owned-preserved` and `user-owned-untracked` rows are expected on an
-  `L` install (v1.27.1 created project-owned files that later releases never
-  managed). They are not A1 failures; `skipped-customized` and `skipped-conflict`
-  are.
+- `L` `none` and `L` `overlapping` are green. Their accepted outcomes are: the
+  upgrade under test may report exactly one `converged-partial` with review
+  required; the second apply must report zero conflicts and zero review; the
+  classifier must report zero conflicts; `user-owned-preserved` and
+  `user-owned-untracked` rows are expected on a v1.27.1 install.
+  `skipped-customized` and `skipped-conflict` are not accepted. The same first
+  apply updated 67 managed files with no conflict outside the customized path,
+  which is the `none`-class shape.
+- `L` `renamed` is red and is a **release blocker** under `#984`. The second
+  apply rewrites the successor, the classifier refuses (`updated: 1`,
+  `skipped_customized: 1`, one conflict), and the old path cannot be deleted
+  without losing the customization. There is no promotion path for the
+  `renamed` cases until `#984` is fixed; they live in the expected-red job with
+  `expect_detail` naming exit 3, `customized`, and `.claude/commands/task.md`.
 
-So `L` coverage waits for `#925` only in the **`--no-tags` migration case**,
-which proves the chain replaces the resolver. Until then that one case is
-expected-red. If an `L` case ever reports a different classification than the
-list above, the fixture is wrong or the resolver regressed — the case fails and
-names which.
+If any `L` case reports a classification outside its table row, the fixture is
+wrong or the resolver regressed — the case fails and names which.
 
-Because the PR's `L` case is `T0` (modeled shapes), the nightly `T2-L` case is
-what validates the model. A `T0`/`T2` disagreement at `L` demotes the `L` cases
-to advisory with an issue; it does not silently stay green.
+Because the PR's `L` cases are `T0` (modeled shapes), the nightly `T2-L` cases
+are what validate the model. A `T0`/`T2` disagreement at `L` demotes the
+affected `L` cases to advisory with an issue; it does not silently stay green.
 
 ### 6.4 A customized file is re-converged and re-reported forever
 
@@ -775,24 +871,26 @@ criterion is unreachable for any customized project.
 |---|---|---|---|
 | `T0` fixtures + A1 (agent-plan spelling), A2, A3a, A4, A5, A6 | this slice | Yes | — |
 | A1 `rig plan` spelling, plan-hash half of A4, A7 | `#924` | Shim falls back to `agent-plan` | `#924` |
-| `L` cases (green today, §6.3) and the `--no-tags` migration case | `#925` | `L` cases; the `--no-tags` case is expected-red | `#925` chain |
+| `L` `none`/`overlapping` cases (green today, §6.3) | — | Yes | — |
+| `L` `renamed` case | `#984` (release blocker) | Expected-red with a named reason | `#984` |
+| `--no-tags` migration case (nightly, not in `cases.json` yet) | `#925` | No; the case does not exist until `#925` lands | `#925` chain |
 | Journal-level idempotence (op-level, not tree-level) and recovery cases at the four kill points | `#926` | Tree-level A2 only; `.in-progress` ignore assertion only | `#926` injection points |
 | `structural` TOML/frontmatter cases | `#927` — **shipped in v1.35.0** | Build now; promote after first green | — |
-| `renamed` general-lineage case | `#927` — **shipped in v1.35.0** | Build now; promote after first green | — |
+| `renamed` general-lineage support | `#927` — **shipped in v1.35.0**; unstable per `#984` | No | `#984` |
 | Provider capability manifest | `#933` — **closed; `installer/opencode-capabilities.json` exists** | Read it now; no wait | — |
 | `retarget` case green | `#963` | Expected-red | `#963` |
-| Backup ignore (A3b green) | new issue | Expected-red | backup ignore fix |
+| Backup ignore (A3b green), `repo`/`local`/`external` | new issue | Expected-red | backup ignore fix |
 | Required-check list in `docs/release-verification.md` | docs | No | first promotion |
 | `docs/INDEX.md` row | index lane | No | index lane |
 
 **Land now, in this order:** `cases.json` + inventory job; `T0` fixture builder
 with the four drift guards; the required class jobs (`none`, `overlapping`,
-`non-overlapping`) and `paths`; A5 reporting; then the advisory class jobs
-(`structural`, `renamed`, `providers`) and the expected-red job. Promote each per
-§5.4.
+`non-overlapping`) and `paths`; A5 reporting; then the advisory jobs
+(`structural`, `providers`) and the expected-red job. Promote each per §5.4.
 
-**Do not land now:** the nightly full-product expansion; a `--conflicts=ask`
-case (needs a pty, and agent mode never prompts); downgrade cases.
+**Do not land now:** any `renamed` case as required (blocked by `#984`); the
+nightly full-product expansion; a `--conflicts=ask` case (needs a pty, and agent
+mode never prompts); downgrade cases.
 
 ### 7.1 Deviations from the epic plan
 
@@ -841,7 +939,11 @@ assertion, so it does not depend on that file's merge order.
 | Blocking on an unimplemented feature | Matrix red on every PR; disabled within a week | Advisory/blocking table §5.4; promotion rule | Required-check list diff |
 | Provider list duplicated in the matrix | Matrix stops covering a new provider, or covers a removed one | Read `installer/opencode-capabilities.json` (#933, shipped) and the selector grammar | `test_opencode_claim_consistency.bats` |
 | A required job contains an expected-red case | Permanent red on the required check, disabled within a week | Cases grouped by expected outcome; inventory fails a `red` case in a required job | `matrix-inventory` |
+| An expected-red case fails for the wrong reason | The case absorbs the next real regression | `expect_detail` (exit, classification, path) is compared; a mismatch fails as "wrong reason" |
 | An expected-red case quietly starts passing | Dead expectation hides a fixed bug | Expected-red is bidirectional: passing a `red` case fails it | Case failure "unexpectedly green" |
+| A class fixture has no trigger | The case exercises a file the class never changes, and passes for the wrong reason | `trigger` required per class; inventory fails a missing/unknown trigger | `matrix-inventory`, `T0` vs `T1` disagreement |
+| Rename carry-forward instability (`#984`) ships unproven | Customization lost on the next upgrade; release blocker | `renamed` cases expected-red with a named reason and no promotion path until fixed | Expected-red job |
+| Literal vs physical root substitution miss (macOS `/tmp` → `/private/tmp`) | A4 fails on a non-bug, or normalizes only half the occurrences | Substitute both the literal root and `realpath -P`, longest first; record both forms in `case.json` | A4 names the file and both digests |
 | A4 normalizes too much (a real absolute-path bug is masked) | The digest hides a genuine portability defect | Normalize only `<TARGET>`/`<RIG_DIR>` occurrences, name the file on any other difference, and keep `settings.json` in the digest | A4 names the differing file |
 | Mode differences pass A4 | Executable-bit drift across roots unnoticed | Digest includes `mode & 0777` | A4 record mismatch |
 | A default-branch rename or tag rewrite breaks `T2` | Real-tag cases fail for a reason unrelated to the change | `T2` pins tags by name and asserts the tag list it expected | `T2` failure names the missing tag |
@@ -904,6 +1006,13 @@ assertion, so it does not depend on that file's merge order.
     it. This is a `#924` decision, not a matrix decision — the matrix only
     requires that one of the two answers be written down, because A1 cannot be
     specified without it.
+11. **Should the `renamed` `A`/`N` cases exist while their delta ships no
+    rename?** The real `v1.34.1` → `HEAD` delta has zero renames, so those cases
+    need a synthetic trigger. *Recommendation:* keep exactly one synthetic
+    rename (`A`) to exercise the machinery against the adjacent code, label it
+    `synthetic: true`, and do not add `N` — a synthetic rename across the same
+    code as `A` adds cost without a second path. Re-evaluate when `#984` closes
+    and a real rename returns to a release.
 
 ---
 
@@ -912,24 +1021,27 @@ assertion, so it does not depend on that file's merge order.
 The follow-up lane is done when:
 
 - [ ] `tests/version-matrix/cases.json` exists and `matrix-inventory` enforces
-      uniqueness, class coverage, file/job ownership, issue-tagged `red` cases,
-      and "no `red` case in a required job".
+      uniqueness, class coverage, file/job ownership, issue-tagged `red` cases
+      with `expect_detail`, a `trigger` per class, and "no `red` case in a
+      required job".
 - [ ] `T0`, `T1`, `T2` builders exist with all four drift guards (helper
       completeness, tag non-identity, installed-set containment, `T2`
-      disagreement), and a test proves each guard fails when its invariant is
-      broken.
+      disagreement), the per-class triggers, and the `L` subset's shared command
+      path and pre-split brain artifact.
 - [ ] A1–A6 are implemented as separate assertions, each with a case that fails
       when the assertion is inverted (`T2` or a fault-injected `T0` case).
+- [ ] A4 substitutes both the literal and physical forms of `<TARGET>` and
+      `<RIG_DIR>`, longest first, and records both in `case.json`.
 - [ ] The required jobs (`matrix-inventory`, `class: none`,
       `class: non-overlapping`, `class: overlapping`, `paths`) are green on
       `main` and in branch protection; the advisory jobs (`class: structural`,
-      `class: renamed`, `providers`, `expected red`) fail visibly without being
-      required, and each `red` case names its open issue.
-- [ ] A passing expected-red case fails the job with "unexpectedly green".
-- [ ] A4 passes on its first case: the digest normalizes `<TARGET>`/`<RIG_DIR>`
-      and includes the mode, with no per-file allowlist.
-- [ ] A3b's discovery covers `repo`, `local`, `external`, and `stealth`, and its
-      red state is recorded against an open issue.
+      `providers`, `expected red`) fail visibly without being required.
+- [ ] `renamed` cases are expected-red on `#984` with exit/classification/path in
+      `expect_detail` and no promotion path.
+- [ ] `backup-ignore` cases cover `repo`, `local`, and `external` and each names
+      its open issue.
+- [ ] An expected-red case that passes fails with "unexpectedly green"; one that
+      fails for another reason fails with "wrong reason".
 - [ ] A failing run names the case id in the test title, the annotation, the
       artifact, and the summary; a deliberately broken case demonstrates it.
 - [ ] Hosted per-job runtimes are recorded in `cases.json` and quoted in the PR
