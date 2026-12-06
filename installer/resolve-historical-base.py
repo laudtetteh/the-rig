@@ -49,7 +49,7 @@ Usage:
         --recorded-hash SHA256 [--hint-revision X.Y.Z] \
         [--installed-version X.Y.Z] [--current PATH] \
         [--repo-root PATH] [--base-branch BRANCH] [--project-name NAME] \
-        [--output FILE] [--max-tags N]
+        [--recorded-render JSON] [--output FILE] [--max-tags N]
 
 `--installed-version` is the version the target was on when this upgrade run
 started (.rig/VERSION before the bump). Supplying it adds an ancestry base:
@@ -233,7 +233,7 @@ def tree_id(source_repo, tag, path):
 
 # ── rendering ─────────────────────────────────────────────────────────────────
 
-def renderings(raw, repo_root, base_branch, project_name):
+def renderings(raw, values):
     """Every rendering of `raw` that could legitimately have landed on disk.
 
     The installer does not substitute uniformly. Which placeholders apply
@@ -251,15 +251,21 @@ def renderings(raw, repo_root, base_branch, project_name):
     baseline to be accepted. It only widens the set of installs whose base can
     be *proven* rather than guessed.
 
+    `values` is (repo_root, base_branch, project_name, upstream). Issue #963:
+    callers pass more than one set — today's project values and the values the
+    manifest recorded when the baseline was written — because a base-branch or
+    upstream-slug change after install otherwise makes the historical template
+    unhashable.
+
     Returned newest-intent-first with duplicates removed.
     """
+    repo_root, base_branch, project_name, upstream = values
     candidates = [raw]
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return candidates  # binary artifact: substitution does not apply
     substituted = text
-    upstream = upstream_repo_value()
     # `is not None`, not truthiness: an explicitly empty value is still a
     # substitution the installer performed, and treating it as "not supplied"
     # would leave the placeholder in place and fail to match the baseline.
@@ -336,7 +342,8 @@ def copied_candidate(source_repo, tag, rel):
     return show(source_repo, tag, template_path_for(rel))
 
 
-def generated_candidate(source_repo, tag, rel, base_branch, seen_commands):
+def generated_candidate(source_repo, tag, rel, base_branch, seen_commands,
+                        upstream=None):
     """Reproduce one generated Codex skill artifact at `tag`.
 
     Replays the historical generator over the historical command tree. Both
@@ -345,6 +352,9 @@ def generated_candidate(source_repo, tag, rel, base_branch, seen_commands):
     Appends `tag` to `seen_commands` when the canonical Claude command existed
     at that revision, so the caller can tell "no revision ever had this
     command" from "this particular revision did not".
+
+    `upstream` is the slug installer/upstream-repo.txt held at that tag, used
+    when the baseline predates render-value recording (#963).
     """
     name, inner = skill_command_name(rel)
 
@@ -388,6 +398,19 @@ def generated_candidate(source_repo, tag, rel, base_branch, seen_commands):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def parse_upstream_values(text):
+    """The single slug in an upstream-repo.txt body, or None.
+
+    install.sh accepts the first non-comment field; the resolver has always
+    required exactly one value line, which is what the shipped file contains.
+    Keeping that rule means a malformed file degrades to "no historical slug",
+    never to a guessed one.
+    """
+    values = [line.strip() for line in text.splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
+    return values[0] if len(values) == 1 else None
+
+
 def upstream_repo_value():
     """Return the current tree's upstream slug, or None when unreadable.
 
@@ -399,14 +422,42 @@ def upstream_repo_value():
                         "upstream-repo.txt")
     try:
         with open(path, encoding="utf-8") as handle:
-            values = [line.strip() for line in handle
-                      if line.strip() and not line.lstrip().startswith("#")]
+            return parse_upstream_values(handle.read())
     except OSError:
         return None
-    return values[0] if len(values) == 1 else None
 
 
-def replay_generator(generator_file, commands_dir, name, inner, base_branch):
+def tag_upstream_values(source_repo, tags):
+    """Map each release tag to the slug installer/upstream-repo.txt had there.
+
+    Issue #963 (legacy manifests). A baseline recorded before render values
+    were recorded on the entry still carries the slug of the install that
+    produced it. For a fork that retargeted after install, the tag the file was
+    installed from is the only surviving copy of that value. Blob ids are
+    resolved in one `cat-file --batch-check`, so the historical scan reads each
+    distinct slug file once rather than once per tag.
+    """
+    if not tags:
+        return {}
+    revs = ["%s:installer/upstream-repo.txt" % tag for tag in tags]
+    oids = object_ids(source_repo, revs)
+    by_oid = {}
+    values = {}
+    for tag, oid in zip(tags, oids):
+        if oid is None:
+            continue
+        if oid not in by_oid:
+            blob = read_object(source_repo, oid)
+            by_oid[oid] = parse_upstream_values(
+                blob.decode("utf-8", "replace")
+            ) if blob is not None else None
+        if by_oid[oid] is not None:
+            values[tag] = by_oid[oid]
+    return values
+
+
+def replay_generator(generator_file, commands_dir, name, inner, base_branch,
+                     upstream=None):
     """Run one generator over one command tree and return the named artifact."""
     sources = sorted(
         os.path.join(commands_dir, filename)
@@ -419,14 +470,15 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch):
     try:
         try:
             # The historical generator alone has no sibling upstream-repo.txt
-            # (issue #887). Supply the current tree's single-source slug so a
-            # converted template's [UPSTREAM_REPO] renders exactly as the
-            # downstream install did. Generators older than the placeholder
-            # ignore the variable.
+            # (issue #887). Supply the slug the install used so a converted
+            # template's [UPSTREAM_REPO] renders exactly as the downstream
+            # install did: the tag's own value when replaying history (#963),
+            # otherwise the current tree's single source. Generators older
+            # than the placeholder ignore the variable.
             env = dict(os.environ)
-            upstream = upstream_repo_value()
-            if upstream:
-                env["RIG_UPSTREAM_REPO"] = upstream
+            rendered_upstream = upstream if upstream is not None else upstream_repo_value()
+            if rendered_upstream:
+                env["RIG_UPSTREAM_REPO"] = rendered_upstream
             proc = subprocess.run(
                 [sys.executable, generator_file, "--output", output_dir,
                  "--base-branch", base_branch or "[BASE_BRANCH]"] + sources,
@@ -451,13 +503,13 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch):
         shutil.rmtree(output_dir, ignore_errors=True)
 
 
-def generated_from_tree(args, generator_file, commands_dir):
+def generated_from_tree(args, generator_file, commands_dir, upstream=None):
     """Reproduce a generated skill artifact from on-disk generator + commands."""
     name, inner = skill_command_name(args.rel)
     if not os.path.isfile(os.path.join(commands_dir, "%s.md" % name)):
         return None
     return replay_generator(
-        generator_file, commands_dir, name, inner, args.base_branch
+        generator_file, commands_dir, name, inner, args.base_branch, upstream
     )
 
 
@@ -489,7 +541,8 @@ def worktree_candidate(args, generated):
         return None
 
 
-def candidate_contents(args, candidates, generated, seen_commands):
+def candidate_contents(args, candidates, generated, seen_commands,
+                       tag_upstreams=None):
     """Yield (tag, raw-bytes-or-None) for each candidate, skipping repeats.
 
     Deduplication is what keeps this affordable. A template that never changed
@@ -498,7 +551,12 @@ def candidate_contents(args, candidates, generated, seen_commands):
     than once per tag. Tags whose revision was already tried are skipped
     entirely, so `tags_scanned` reports distinct tag revisions examined — the
     number that actually reflects the historical search.
+
+    The historical upstream slug joins the dedup key (#963): an unchanged
+    template that was installed under two different slugs must still be tried
+    under both, or a retargeted fork's baseline is unprovable.
     """
+    tag_upstreams = tag_upstreams or {}
     if generated:
         seen = set()
         for tag in candidates:
@@ -506,12 +564,13 @@ def candidate_contents(args, candidates, generated, seen_commands):
             commands = tree_id(args.source_repo, tag, COMMANDS_DIR)
             if generator is None or commands is None:
                 continue
-            key = (generator, commands)
+            key = (generator, commands, tag_upstreams.get(tag))
             if key in seen:
                 continue
             seen.add(key)
             yield tag, generated_candidate(
-                args.source_repo, tag, args.rel, args.base_branch, seen_commands
+                args.source_repo, tag, args.rel, args.base_branch,
+                seen_commands, tag_upstreams.get(tag)
             )
         return
 
@@ -521,23 +580,78 @@ def candidate_contents(args, candidates, generated, seen_commands):
     )
     seen = set()
     for tag, oid in zip(candidates, oids):
-        if oid is None or oid in seen:
+        key = (oid, tag_upstreams.get(tag))
+        if oid is None or key in seen:
             continue
-        seen.add(oid)
+        seen.add(key)
         yield tag, read_object(args.source_repo, oid)
 
 
 # ── resolution ────────────────────────────────────────────────────────────────
 
-def matches(args, raw):
+def recorded_render_values(args):
+    """The substitution values the manifest recorded with the baseline.
+
+    Issue #963. Older manifests have no such field; an empty dict leaves the
+    resolver on the pre-existing behaviour. Only known keys are accepted so a
+    hand-edited manifest cannot inject arbitrary replacement text.
+    """
+    doc = getattr(args, "recorded_render", None)
+    if not isinstance(doc, dict):
+        return {}
+    return {
+        key: doc[key]
+        for key in ("base_branch", "project_name", "upstream_repo")
+        if isinstance(doc.get(key), str)
+    }
+
+
+def render_value_sets(args, alternate_upstream=None):
+    """The value sets a baseline could have been rendered with, in order.
+
+    Today's project values first (the common case), then the values recorded
+    on the manifest entry, then one historical upstream slug when the caller
+    is testing a template from a release. Every set still has to hash to the
+    recorded baseline, so extra sets widen proof without weakening it.
+    """
+    current_upstream = upstream_repo_value()
+    current = (args.repo_root, args.base_branch, args.project_name,
+               current_upstream)
+    recorded = recorded_render_values(args)
+    seen = set()
+
+    def first(values):
+        if values in seen:
+            return False
+        seen.add(values)
+        return True
+
+    if first(current):
+        yield current
+    if recorded:
+        alternate = (
+            args.repo_root,
+            recorded.get("base_branch", args.base_branch),
+            recorded.get("project_name", args.project_name),
+            recorded.get("upstream_repo", current_upstream),
+        )
+        if first(alternate):
+            yield alternate
+    if alternate_upstream is not None:
+        historical = (args.repo_root, args.base_branch, args.project_name,
+                      alternate_upstream)
+        if first(historical):
+            yield historical
+
+
+def matches(args, raw, alternate_upstream=None):
     """The rendering of `raw` that equals the recorded baseline, or None."""
     if raw is None:
         return None
-    for rendered in renderings(
-        raw, args.repo_root, args.base_branch, args.project_name
-    ):
-        if sha256(rendered) == args.recorded_hash:
-            return rendered
+    for values in render_value_sets(args, alternate_upstream):
+        for rendered in renderings(raw, values):
+            if sha256(rendered) == args.recorded_hash:
+                return rendered
     return None
 
 
@@ -583,9 +697,15 @@ def select_rendering(args, raw):
     current file (a resolver-only invocation), the fully substituted form is
     the best guess because that is what the installer writes.
     """
-    candidates = renderings(
-        raw, args.repo_root, args.base_branch, args.project_name
-    )
+    candidates = []
+    seen = set()
+    for values in render_value_sets(args):
+        for rendered in renderings(raw, values):
+            if rendered not in seen:
+                seen.add(rendered)
+                candidates.append(rendered)
+    if not candidates:
+        candidates = [raw]
     if args.current:
         try:
             with open(args.current, encoding="utf-8", newline="") as handle:
@@ -639,7 +759,10 @@ def version_anchored_base(args):
     generated = is_generated_skill(args.rel)
     seen_commands = []
     scanned = 0
-    for tag, raw in candidate_contents(args, candidates, generated, seen_commands):
+    tag_upstreams = tag_upstream_values(args.source_repo, candidates)
+    for tag, raw in candidate_contents(
+        args, candidates, generated, seen_commands, tag_upstreams
+    ):
         scanned += 1
         if raw is None:
             continue
@@ -684,12 +807,22 @@ def content_addressed_base(args, generated):
     if args.max_tags and args.max_tags > 0:
         candidates = candidates[: args.max_tags]
 
-    for tag, raw in candidate_contents(args, candidates, generated, seen_commands):
+    tag_upstreams = tag_upstream_values(args.source_repo, candidates)
+    # #963: which placeholders could explain a baseline that no candidate
+    # reproduces. Only meaningful when the manifest predates render recording.
+    saw_placeholders = set()
+    for tag, raw in candidate_contents(
+        args, candidates, generated, seen_commands, tag_upstreams
+    ):
         scanned += 1
         if raw is None:
             continue
         seen_template = True
-        rendered = matches(args, raw)
+        if not generated:
+            for placeholder in (b"[BASE_BRANCH]", b"[UPSTREAM_REPO]"):
+                if placeholder in raw:
+                    saw_placeholders.add(placeholder.decode("ascii"))
+        rendered = matches(args, raw, tag_upstreams.get(tag))
         if rendered is not None:
             return tag, rendered, scanned, "recorded-baseline"
 
@@ -713,6 +846,25 @@ def content_addressed_base(args, generated):
                 "merging against a guessed base."
             ),
             tags_scanned=scanned,
+        )
+    if saw_placeholders and not recorded_render_values(args):
+        # #963: name the cause instead of the generic "no trusted base". A
+        # base-branch or upstream-repo change after install is the common
+        # reason a legacy manifest's baseline stops matching; without the
+        # recorded value there is nothing safe left to try.
+        names = " and ".join(sorted(saw_placeholders))
+        raise Refusal(
+            "the recorded baseline for %s was rendered with an earlier %s "
+            "value that this manifest does not record" % (args.rel, names),
+            repair_guidance=(
+                "the base branch or installer/upstream-repo.txt changed after "
+                "this baseline was recorded. The file is preserved; accept the "
+                "incoming template or merge manually. Upgrades that record "
+                "render values converge without this step."
+            ),
+            tags_scanned=scanned,
+            recorded_hash=args.recorded_hash,
+            placeholders=sorted(saw_placeholders),
         )
     raise Refusal(
         "no historical revision reproduces the recorded baseline for %s" % args.rel,
@@ -826,9 +978,26 @@ def main():
     parser.add_argument("--repo-root")
     parser.add_argument("--base-branch")
     parser.add_argument("--project-name")
+    parser.add_argument(
+        "--recorded-render",
+        help=(
+            "JSON object of the substitution values recorded with the "
+            "manifest baseline (base_branch/project_name/upstream_repo). "
+            "Issue #963: lets a baseline recorded before a base-branch or "
+            "upstream-slug change still be reproduced."
+        ),
+    )
     parser.add_argument("--output")
     parser.add_argument("--max-tags", type=int, default=0)
     args = parser.parse_args()
+    if args.recorded_render:
+        try:
+            parsed = json.loads(args.recorded_render)
+        except ValueError:
+            parsed = None
+        args.recorded_render = parsed if isinstance(parsed, dict) else None
+    else:
+        args.recorded_render = None
 
     if not re.fullmatch(r"[0-9a-f]{64}", args.recorded_hash or ""):
         print(json.dumps({

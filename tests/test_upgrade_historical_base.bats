@@ -851,3 +851,73 @@ Original body.
   [ "$(git -C "$SOURCE_REPO" status --porcelain)" = "$before" ]
   [ "$(git -C "$SOURCE_REPO" rev-parse HEAD)" = "$(git -C "$SOURCE_REPO" rev-parse v1.29.0)" ]
 }
+
+# ── #963: a baseline recorded before a project value changed ───────────────
+
+@test "recorded render values reproduce a baseline after a base-branch change" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  local baseline
+  baseline="$(_sha256_string "--base develop
+")"
+
+  # The manifest recorded the values this baseline was rendered with. Today's
+  # project value is main, so only the recorded set can reproduce it.
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test --recorded-render '{"base_branch":"develop"}'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_source":"worktree"'* ]] || return 1
+}
+
+@test "a legacy baseline with a changed base branch names the cause" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  local baseline
+  baseline="$(_sha256_string "--base develop
+")"
+
+  # No recorded render values: the old value is unrecoverable, so the refusal
+  # must name [BASE_BRANCH] instead of the generic no-historical-base text.
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not record"* ]] || return 1
+  [[ "$output" == *"[BASE_BRANCH]"* ]] || return 1
+}
+
+@test "a legacy baseline recovers the install-time upstream slug from the tag" {
+  _write_template ".claude/commands/help.md" "see https://github.com/[UPSTREAM_REPO]/blob/main/docs/glossary.md
+"
+  mkdir -p "$SOURCE_REPO/installer"
+  printf 'old/rig\n' > "$SOURCE_REPO/installer/upstream-repo.txt"
+  _release v1.0.0
+
+  # The source retargets after the install; the template is unchanged, so only
+  # the tag's own slug can reproduce the baseline.
+  printf 'new/rig\n' > "$SOURCE_REPO/installer/upstream-repo.txt"
+  _release v1.1.0
+
+  local baseline
+  baseline="$(_sha256_string "see https://github.com/old/rig/blob/main/docs/glossary.md
+")"
+
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/help.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.0.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"recorded-baseline"'* ]] || return 1
+}
