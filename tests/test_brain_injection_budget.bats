@@ -33,6 +33,18 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 GLOBAL_BYTE_CEILING=14000
 PROJECT_BYTE_CEILING=13900
 
+# #966: command and process bodies are agent instructions read in full, and the
+# largest keep growing. Splitting /rig-wrap and /rig-upgrade is deferred (#963),
+# so these ceilings are a regrowth guard, not a target budget. Measured on main
+# a410ddf when this guard landed: the tallest command is rig-wrap.md at
+# 123,331 B and the tallest process is UPGRADE_WORKFLOW.md at 66,608 B. Each
+# ceiling adds ~5% headroom (about one ordinary edit) because the measured
+# growth is real: the 2026-12-03 audit recorded rig-wrap.md at 51,190 B and
+# rig-upgrade.md at 94,016 B. A body that crosses its ceiling must be split —
+# or the ceiling raised deliberately in review — never grown past by appending.
+COMMAND_BYTE_CEILING=130000
+PROCESS_BYTE_CEILING=70000
+
 @test "always-on brain templates stay inside the injection budget (#798/#799)" {
   run python3 - "$GLOBAL_BRAIN" "$GLOBAL_BYTE_CEILING" "$PROJECT_BRAIN" "$PROJECT_BYTE_CEILING" <<'PYEOF'
 import re
@@ -74,6 +86,36 @@ if problems:
     raise SystemExit(1)
 PYEOF
   [ "$status" -eq 0 ]
+}
+
+@test "command and process bodies stay inside the measured size ceiling (#966)" {
+  run python3 - "$REPO_ROOT" "$COMMAND_BYTE_CEILING" "$PROCESS_BYTE_CEILING" <<'PYEOF'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+limits = (
+    ("templates/project/.claude/commands", int(sys.argv[2])),
+    ("templates/project/.rig/processes", int(sys.argv[3])),
+)
+
+problems = []
+for relative, ceiling in limits:
+    bodies = sorted((root / relative).glob("*.md"))
+    if not bodies:
+        problems.append("%s holds no bodies to measure" % relative)
+    for path in bodies:
+        size = path.stat().st_size
+        if size > ceiling:
+            problems.append(
+                "%s is %d B, over the %d B ceiling" % (path.relative_to(root), size, ceiling)
+            )
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PYEOF
+  [ "$status" -eq 0 ] || { printf 'size ceiling check failed:\n%s\n' "$output" >&3; return 1; }
 }
 
 @test "on-demand rules are reached by instruction, never by @ import (#798)" {
