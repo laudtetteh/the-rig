@@ -27,9 +27,10 @@ request.
 
 The artifact records, for the commit it ran on:
 
-- the change set (base, files, added/deleted lines, untracked count) — from
-  `git`, never from the transcript or the model's memory;
-- every configured check with its command, exit code, duration, and output tail;
+- the change set (merge base, files, added/deleted lines, untracked count) —
+  from `git`, never from the transcript or the model's memory;
+- every configured check with its command, exit code, duration, and output line
+  count — never the output itself, which may contain secrets;
 - checks that did not run, each with the reason;
 - the risk tier and the security-sensitive paths that set it;
 - the review-budget result (oversized change sets are split or explicitly
@@ -41,6 +42,12 @@ required check ran and passed, and the change set is inside the declared scope
 or carries an explicit logged override. A caller that records "verified" without
 those is reporting a claim, not evidence. A skipped required check is not a
 pass. A head that moved after the run makes the block stale; re-run it.
+
+The artifact and its `.md` block are gitignored under `.rig/memory/`. They record
+exit codes and output line counts, never command output, because a check can
+print a credential. A deliberate hooks bypass is refused unless
+`--hooks-override "<reason>"` records it, and then the block says
+`DECLARED BYPASS`.
 
 Never hand-edit the artifact or paste a block from an earlier commit. The
 verdict comes from the command's exit status: 0 verified, 3 not verified.

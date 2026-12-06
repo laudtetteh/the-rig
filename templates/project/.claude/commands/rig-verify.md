@@ -16,6 +16,7 @@ real commands; it is never summarized or invented by the model.
 /rig-verify --check "tests=bats tests/test_scope.bats" --check "lint=bash -n install.sh"
 /rig-verify --skip "playwright=browser unavailable on this machine"
 /rig-verify --scope-override "extra file approved in PR review"
+/rig-verify --hooks-override "hooks are wired by the release job"
 /rig-verify --json
 ```
 
@@ -26,9 +27,11 @@ real commands; it is never summarized or invented by the model.
 These are not optional style points. Evidence that breaks one of them is not
 evidence and must not be attached to a pull request.
 
-1. **The change set comes from git, never from the transcript.** Use
-   `git diff` against the configured base plus untracked files. Do not describe
-   what you remember changing; report what the tree actually changed.
+1. **The change set comes from git, never from the transcript.** Measure the
+   merge base, not the base tip: `git merge-base <base> HEAD`, then diff the
+   working tree against that commit. A base branch that moved on its own must
+   not appear as this branch's change. Do not describe what you remember
+   changing; report what the tree actually changed.
 2. **Only real command results are recorded.** A check is `PASS` only when the
    command exited 0 in this run. Never write an exit code you did not observe,
    and never mark a check `PASS` because it passed earlier.
@@ -36,14 +39,25 @@ evidence and must not be attached to a pull request.
    required check ran and passed, and the change set is inside the task's
    declared scope or carries an explicit logged override. Any one failure makes
    the result `Verified: NO` with exit code 3. Bypass detection is
-   configuration-level (`core.hooksPath` and the effective hooks directory); it
-   cannot prove a past commit did not use `--no-verify`.
+   configuration-level (`core.hooksPath` and the effective hooks directory,
+   including hook scripts that exist but are not wired); it cannot prove a past
+   commit did not use `--no-verify`. A deliberate bypass must be recorded with
+   `--hooks-override "<reason>"` and appears in the block as `DECLARED BYPASS`.
 4. **Skipped is not passed.** Every skipped check is recorded with the reason it
-   did not run. A skipped required check refuses verification.
+   did not run. A skipped required check refuses verification. `Required:
+   optional` and `Required: no` in the task file keep a failing test
+   non-blocking, matching `/rig-ship`; a configured command or an explicit
+   `--check` override is otherwise required.
 5. **Never run the project's full local suite.** When `test-command:` names the
    complete suite, pass the focused files for this surface with
    `--check "tests=<focused command>"` and record the rest as skipped with the
    reason. CI owns the complete suite.
+6. **The configured base must resolve.** If `base-branch:` (or `--base`) has no
+   commit or no merge base with HEAD, the result is `Verified: NO`. Never report
+   an empty change set as clean.
+7. **A task scope that cannot be resolved is not a pass.** More than one active
+   task without `--task`, or an unreadable task file, refuses verification
+   instead of silently disabling the scope check.
 
 ---
 
@@ -51,38 +65,50 @@ evidence and must not be attached to a pull request.
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
-TASK_INVENTORY_JSON=$("$REPO/bin/rig" task inventory --json) || {
-  printf '%s\n' "$TASK_INVENTORY_JSON" >&2
-  exit 1
-}
-RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+if ! TASK_INVENTORY_JSON=$("$REPO/bin/rig" task inventory --json); then
+  # A fresh clone may not have the dispatcher installed. Resolve directly.
+  if [ -f "$REPO/.rigpath" ]; then
+    RIG_DIR=$(cat "$REPO/.rigpath")
+    case "$RIG_DIR" in /*) ;; *) RIG_DIR="$REPO/$RIG_DIR" ;; esac
+  else
+    RIG_DIR="$REPO/.rig"
+  fi
+else
+  RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+fi
 ```
 
 Read `test-command:` and `lint-command:` from `CLAUDE.md` through
-`bin/rig-config` (`python3 bin/rig-config get CLAUDE.md test-command --allow-args`).
-Absent values are not failures; the evidence records them as not configured.
+`bin/rig-config` when it is installed; the core calls it directly and falls
+back to an exact mirror of its grammar in a minimal checkout. Indented keys,
+duplicate keys, and a `#` inside quotes behave the same either way. Absent
+values are not failures; the evidence records them as not configured. Invalid
+configuration is exit 2, never a silent skip.
 
 Read the active task file if there is exactly one under
 `$RIG_DIR/tasks/active/` (ignore `.gitkeep`). Its `## Files likely affected`
-section defines declared scope, `## Testing` sets whether tests are required,
-and `**Approved scope changes**` under `## Work checkpoint` supplies a standing
+section defines declared scope — paths with spaces included — `## Testing` sets
+whether tests are required (`yes`, `no`, or `optional`), and
+`**Approved scope changes**` under `## Work checkpoint` supplies a standing
 override. Never invent a declared scope from the task's prose.
 
-The core diffs against the local `base-branch:` value by default. When the local
-base is stale and only the fetched ref is current, pass
-`--base "$REMOTE/$BASE"`; the evidence then names that ref as its base. If no
-base ref resolves, the core falls back to `HEAD` and reports it, which covers
-uncommitted work only.
+The core diffs against the merge base of the local `base-branch:` value by
+default. When the local base is stale and only the fetched ref is current, pass
+`--base "$REMOTE/$BASE"`; the evidence names that ref. If the configured base
+does not resolve, or has no merge base with HEAD, the result is `Verified: NO` —
+the core does not fall back to a clean empty change set.
 
 ---
 
 ## Step 2 — Run the evidence core
 
 Load the function and run it with the flags for this change set. Add
-`--task` when more than one task is active, `--check NAME=COMMAND` to override a
-configured command with the focused form, `--skip NAME=REASON` for a check that
-cannot run, and `--scope-override REASON` only after the user has explicitly
-approved the extra paths.
+`--task` when more than one task is active (omitting it refuses verification,
+because the scope is ambiguous), `--check NAME=COMMAND` to override a configured
+command with the focused form, `--skip NAME=REASON` for a check that cannot run,
+`--hooks-override REASON` only for a deliberate, recorded hook bypass, and
+`--scope-override REASON` only after the user has explicitly approved the extra
+paths.
 
 ```bash
 # rig-verify-core:start
@@ -103,20 +129,23 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_MAX_FILES = 20
 DEFAULT_MAX_LINES = 600
-OUTPUT_TAIL_LINES = 30
 
-# Paths whose change routes the review to the stricter tier. Keep this list
-# explicit and local: guessing by keyword would produce silent false negatives.
+# Paths whose change routes the review to the stricter tier. Both the installed
+# project paths and the repository template copies are listed: anchoring on the
+# project root alone misses The Rig's own shipped guard rails.
 SECURITY_PATTERNS = [
     ".husky/*",
+    "hooks/pre-commit",
+    "hooks/commit-msg",
     ".claude/hooks/*",
     ".claude/settings.json",
     ".codex/hooks/*",
@@ -128,12 +157,19 @@ SECURITY_PATTERNS = [
     "install.sh",
     "bin/rig",
     "bin/rig-*",
+    "templates/*/.husky/*",
+    "templates/*/.claude/hooks/*",
+    "templates/*/.claude/settings.json",
+    "templates/*/.codex/hooks/*",
+    "templates/*/.codex/hooks.json",
+    "templates/*/.github/workflows/*",
+    "templates/*/.rig/rules/*",
+    "templates/*/.rig/processes/*",
+    "templates/project/CLAUDE.md",
+    "templates/global/CLAUDE.md",
     "templates/project/bin/*",
-    "templates/project/.claude/settings.json",
-    "templates/project/.claude/hooks/*",
-    "templates/project/.codex/hooks/*",
-    "templates/project/.rig/rules/*",
-    "templates/project/.rig/processes/*",
+    "templates/project/.claude/commands/rig-verify.md",
+    ".claude/commands/rig-verify.md",
     "CLAUDE.md",
     "AGENTS.md",
     ".rig/rules/*",
@@ -158,6 +194,14 @@ SCOPE_EXEMPT_PREFIXES = (
     ".rig/tasks/",
     ".rig/sessions/",
 )
+
+CONFIG_ALLOW_ARGS_KEYS = frozenset({"test-command", "lint-command"})
+CONFIG_KEY_PATTERN = re.compile(r"[a-z][a-z0-9-]*")
+CONFIG_LINE_PATTERN = re.compile(r"^\s*([a-z][a-z0-9-]*):\s*(.*?)\s*$", re.I)
+
+
+class ConfigError(Exception):
+    """CLAUDE.md exists but the setting is duplicate or malformed."""
 
 
 def run(cmd, cwd, timeout=None):
@@ -185,10 +229,10 @@ def run(cmd, cwd, timeout=None):
 
 
 def git(repo, *args):
-    """Run one git command and return (returncode, stdout with no trailing newline)."""
+    """Run one git command with stable path quoting; return (rc, stdout stripped)."""
     try:
         proc = subprocess.run(
-            ["git", "-C", repo, *args],
+            ["git", "-C", repo, "-c", "core.quotePath=false", *args],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -199,19 +243,97 @@ def git(repo, *args):
         return 127, ""
 
 
-def read_config(repo, key):
-    """Read one uncommented CLAUDE.md key without trusting the transcript."""
-    path = os.path.join(repo, "CLAUDE.md")
+def _strip_inline_comment(raw):
+    """Mirror bin/rig-config: remove only an unquoted `# comment` suffix."""
+    quote = None
+    escaped = False
+    for index, character in enumerate(raw):
+        if escaped:
+            escaped = False
+            continue
+        if character == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote:
+            if character == quote:
+                quote = None
+            continue
+        if character in ("'", '"'):
+            quote = character
+            continue
+        if character == "#" and (index == 0 or raw[index - 1].isspace()):
+            return raw[:index].rstrip()
+    return raw.rstrip()
+
+
+def _read_config_mirror(path, key, allow_args):
+    """Fallback parser that mirrors templates/project/bin/rig-config exactly."""
     try:
         with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                match = re.match(r"^" + re.escape(key) + r":[ \t]*(.*)$", line.rstrip("\n"))
-                if match:
-                    value = match.group(1).split(" #", 1)[0].strip()
-                    return value
-    except OSError:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
         return ""
-    return ""
+    except OSError as exc:
+        raise ConfigError(str(exc))
+
+    declarations = []
+    for number, line in enumerate(lines, 1):
+        match = CONFIG_LINE_PATTERN.match(line)
+        if match and match.group(1).lower() == key:
+            declarations.append((number, match.group(2)))
+    if not declarations:
+        return ""
+    if len(declarations) > 1:
+        lines_text = ", ".join(str(number) for number, _ in declarations)
+        raise ConfigError(f"duplicate {key} setting at lines {lines_text}")
+    number, raw = declarations[0]
+    raw = _strip_inline_comment(raw)
+    try:
+        tokens = shlex.split(raw)
+    except ValueError as exc:
+        raise ConfigError(f"invalid {key} setting at line {number}: {exc}")
+    if len(tokens) > 1 and not allow_args:
+        raise ConfigError(f"{key} must contain one value at line {number}")
+    if allow_args:
+        if not tokens:
+            return ""
+        return tokens[0] if len(tokens) == 1 else raw
+    return tokens[0] if tokens else ""
+
+
+def read_config(repo, key):
+    """Read one CLAUDE.md setting through bin/rig-config when it is installed.
+
+    Falls back to an exact mirror of that grammar so a minimal checkout and an
+    installed project agree on indentation, duplicates, and quoted comments.
+    Exit 3 (unset) becomes an empty string; any other failure is a ConfigError.
+    """
+    key = key.lower()
+    if not CONFIG_KEY_PATTERN.fullmatch(key):
+        raise ConfigError(f"invalid setting name: {key}")
+    allow_args = key in CONFIG_ALLOW_ARGS_KEYS
+    helper = os.path.join(repo, "bin", "rig-config")
+    if os.path.isfile(helper):
+        command = [sys.executable, helper, "get", "CLAUDE.md", key]
+        if allow_args:
+            command.append("--allow-args")
+        try:
+            proc = subprocess.run(
+                command,
+                cwd=repo,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+            )
+        except OSError as exc:
+            raise ConfigError(str(exc))
+        if proc.returncode == 0:
+            return proc.stdout.rstrip("\n")
+        if proc.returncode == 3:
+            return ""
+        raise ConfigError(proc.stderr.strip() or f"invalid {key} configuration")
+    return _read_config_mirror(os.path.join(repo, "CLAUDE.md"), key, allow_args)
 
 
 def resolve_rig_dir(repo, explicit):
@@ -229,66 +351,114 @@ def resolve_rig_dir(repo, explicit):
     return os.path.join(repo, ".rig")
 
 
-def change_set(repo, base):
-    """Return (paths, added, deleted, untracked_count, base_used) from git."""
-    base_used = ""
-    if base:
-        rc, _ = git(repo, "rev-parse", "--verify", "--quiet", base + "^{commit}")
-        if rc == 0:
-            base_used = base
+def repo_relative(repo, path):
+    absolute = os.path.abspath(path)
+    relative = os.path.relpath(absolute, repo)
+    if relative == ".." or relative.startswith(".." + os.sep):
+        return ""
+    return relative.replace(os.sep, "/")
+
+
+def resolve_base(repo, base):
+    """Return (merge-base SHA, error). A configured base must resolve."""
+    if not base:
+        return "", ""
+    rc, _ = git(repo, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+    if rc != 0:
+        return "", f"configured base does not resolve: {base}"
+    rc, merge_base = git(repo, "merge-base", base, "HEAD")
+    if rc != 0 or not merge_base:
+        return "", f"no merge base between {base} and HEAD"
+    return merge_base, ""
+
+
+def is_binary(path):
+    try:
+        with open(path, "rb") as fh:
+            return b"\0" in fh.read(8192)
+    except OSError:
+        return False
+
+
+def change_set(repo, merge_base, exclude_paths):
+    """Return the change set from git, excluding the evidence artifact itself.
+
+    `merge_base` makes this the three-dot semantics: committed, staged, and
+    unstaged work are measured against where the branch left the base, so a
+    base that moved on its own never appears as the branch's change.
+    """
     paths = set()
     added = 0
     deleted = 0
+    binary = 0
 
     def collect(diff_args):
-        nonlocal added, deleted
-        rc, names = git(repo, "diff", "--name-only", *diff_args)
+        nonlocal added, deleted, binary
+        rc, names = git(repo, "diff", "--no-renames", "--name-only", *diff_args)
         if rc == 0:
             paths.update(line for line in names.splitlines() if line)
-        rc, numstat = git(repo, "diff", "--numstat", *diff_args)
+        rc, numstat = git(repo, "diff", "--no-renames", "--numstat", *diff_args)
         if rc == 0:
             for line in numstat.splitlines():
                 parts = line.split("\t")
                 if len(parts) != 3:
                     continue
-                plus, minus = parts[0], parts[1]
-                added += int(plus) if plus.isdigit() else 0
-                deleted += int(minus) if minus.isdigit() else 0
+                plus, minus, _path = parts
+                if plus == "-" or minus == "-":
+                    binary += 1
+                    continue
+                if plus.isdigit():
+                    added += int(plus)
+                if minus.isdigit():
+                    deleted += int(minus)
 
-    if base_used:
-        # Two-dot diff: working tree against the merge base target, so committed,
-        # staged, and unstaged work are all included exactly once.
-        collect([base_used])
-    else:
+    if merge_base:
+        collect([merge_base])
+    elif git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")[0] == 0:
         collect(["HEAD"])
 
     rc, untracked = git(repo, "ls-files", "--others", "--exclude-standard")
     untracked_paths = [line for line in untracked.splitlines() if line] if rc == 0 else []
-    artifact_names = {"verification-evidence.json", "verification-evidence.md"}
+    untracked_count = 0
     for rel in untracked_paths:
-        # The evidence artifact itself is not part of the change under review.
-        if rel.startswith(".rig/memory/") and os.path.basename(rel) in artifact_names:
+        if rel in exclude_paths:
             continue
         paths.add(rel)
+        untracked_count += 1
         full = os.path.join(repo, rel)
+        if is_binary(full):
+            binary += 1
+            continue
         try:
             with open(full, "rb") as fh:
                 added += sum(1 for _ in fh)
         except OSError:
             pass
-    return sorted(paths), added, deleted, len(untracked_paths), base_used
+
+    for rel in list(paths):
+        if rel in exclude_paths:
+            paths.discard(rel)
+    return {
+        "paths": sorted(paths),
+        "added": added,
+        "deleted": deleted,
+        "untracked": untracked_count,
+        "binary": binary,
+    }
 
 
-def hook_health(repo, base_repo):
+def hook_health(repo):
     """Classify git hooks as healthy, not-installed, or bypassed.
 
-    Bypassed is a refusal condition. Not-installed is recorded but does not by
-    itself block verification: a project may legitimately run without Rig hooks.
+    Bypassed is a refusal condition unless the caller records an explicit
+    hooks override. Not-installed is recorded but does not block: a project may
+    run without Rig hooks. A repository that ships hook scripts (`.husky/`)
+    without wiring `core.hooksPath` is bypassed, not merely absent.
     """
     rc, configured = git(repo, "config", "--get", "core.hooksPath")
     configured_set = rc == 0
     value = configured.strip()
-    husky = os.path.isdir(os.path.join(base_repo, ".husky"))
+    scripts_present = os.path.isdir(os.path.join(repo, ".husky"))
 
     if configured_set and (value == "" or value == "/dev/null"):
         return {
@@ -298,7 +468,7 @@ def hook_health(repo, base_repo):
         }
 
     if configured_set:
-        directory = value if os.path.isabs(value) else os.path.join(base_repo, value)
+        directory = value if os.path.isabs(value) else os.path.join(repo, value)
         if not os.path.isdir(directory):
             return {
                 "status": "bypassed",
@@ -314,15 +484,15 @@ def hook_health(repo, base_repo):
             }
         return {"status": "healthy", "reason": "core.hooksPath configured", "path": value}
 
-    if husky:
+    if scripts_present:
         return {
-            "status": "not-installed",
-            "reason": "hook scripts present but core.hooksPath is not set",
-            "path": "husky",
+            "status": "bypassed",
+            "reason": "hook scripts are present but core.hooksPath is not set",
+            "path": ".husky",
         }
 
     rc, hooks_path = git(repo, "rev-parse", "--git-path", "hooks")
-    directory = hooks_path if os.path.isabs(hooks_path) else os.path.join(base_repo, hooks_path)
+    directory = hooks_path if os.path.isabs(hooks_path) else os.path.join(repo, hooks_path)
     if rc == 0 and (os.path.exists(os.path.join(directory, "pre-commit"))
                     or os.path.exists(os.path.join(directory, "commit-msg"))):
         return {"status": "healthy", "reason": "default hooks directory populated", "path": directory}
@@ -334,8 +504,13 @@ def hook_health(repo, base_repo):
 
 
 def find_task(repo_rig_dir, explicit):
+    """Return the task file and an explicit resolution state."""
     if explicit:
-        return os.path.abspath(explicit)
+        path = os.path.abspath(explicit)
+        if not os.path.isfile(path):
+            return {"path": path, "state": "unreadable",
+                    "reason": f"task file does not exist: {explicit}", "count": 1}
+        return {"path": path, "state": "explicit", "reason": "", "count": 1}
     active = os.path.join(repo_rig_dir, "tasks", "active")
     try:
         names = sorted(
@@ -343,17 +518,34 @@ def find_task(repo_rig_dir, explicit):
             if name.endswith(".md") and name != ".gitkeep"
         )
     except OSError:
-        return ""
-    if len(names) == 1:
-        return os.path.join(active, names[0])
-    return ""
+        return {"path": "", "state": "none", "reason": "no active task directory", "count": 0}
+    if not names:
+        return {"path": "", "state": "none", "reason": "no active task file", "count": 0}
+    if len(names) > 1:
+        return {
+            "path": "",
+            "state": "ambiguous",
+            "reason": f"{len(names)} active task files; pass --task to assert one",
+            "count": len(names),
+        }
+    return {"path": os.path.join(active, names[0]), "state": "single", "reason": "", "count": 1}
 
 
-def read_task(path):
-    if not path or not os.path.isfile(path):
-        return {"path": "", "text": "", "scope": [], "testing_required": "", "override": ""}
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
+def read_task(resolution):
+    path = resolution["path"]
+    text = ""
+    if path and os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError as exc:
+            return {
+                "path": path,
+                "scope": [],
+                "testing_required": "",
+                "override": "",
+                "error": f"cannot read task file: {exc}",
+            }
 
     def section(title):
         match = re.search(r"^##\s+" + re.escape(title) + r"\s*$", text, re.M)
@@ -366,7 +558,7 @@ def read_task(path):
     scope = []
     for token in re.findall(r"`([^`]+)`", section("Files likely affected")):
         token = token.strip()
-        if not token or " " in token or token.startswith("["):
+        if not token or token.startswith("[") or "\n" in token:
             continue
         scope.append(token)
 
@@ -383,10 +575,10 @@ def read_task(path):
 
     return {
         "path": path,
-        "text": text,
         "scope": scope,
         "testing_required": required,
         "override": override,
+        "error": "",
     }
 
 
@@ -403,13 +595,16 @@ def match_scope(path, declared):
             continue
         if p.endswith("/**"):
             prefix = p[:-3].rstrip("/")
-            if path.startswith(prefix + "/"):
+            if path == prefix or path.startswith(prefix + "/"):
                 return True
         if fnmatch.fnmatch(path, p):
             return True
+        if not any(character in p for character in "*?["):
+            # A declared directory or file path matches its descendants, with or
+            # without a trailing slash.
+            if path.startswith(p.rstrip("/") + "/"):
+                return True
         if "/" not in p and fnmatch.fnmatch(os.path.basename(path), p):
-            return True
-        if "/" not in p and path.startswith(p + "/"):
             return True
     return False
 
@@ -418,16 +613,15 @@ def is_security_sensitive(path):
     return any(fnmatch.fnmatch(path, pattern) for pattern in SECURITY_PATTERNS)
 
 
-def tail(text, lines=OUTPUT_TAIL_LINES):
-    rows = text.strip("\n").splitlines()
-    return "\n".join(rows[-lines:])
-
-
 def render_block(result):
     diff = result["diff"]
     scope = result["scope"]
-    if not scope["declared"]:
-        scope_line = "undeclared (task file names no files; advisory only)"
+    if scope["state"] == "ambiguous":
+        scope_line = "NOT ASSERTED - " + scope["reason"]
+    elif scope["state"] == "unreadable":
+        scope_line = "NOT ASSERTED - " + scope["reason"]
+    elif not scope["declared"]:
+        scope_line = "not asserted (task file names no files; advisory only)"
     elif scope["out_of_scope"]:
         listed = ", ".join(scope["out_of_scope"][:5])
         if len(scope["out_of_scope"]) > 5:
@@ -453,6 +647,8 @@ def render_block(result):
     hooks = result["hooks"]
     if hooks["status"] == "healthy":
         hooks_line = "healthy"
+    elif hooks["status"] == "declared-bypass":
+        hooks_line = "DECLARED BYPASS - " + hooks.get("override", hooks["reason"])
     elif hooks["status"] == "bypassed":
         hooks_line = "BYPASSED - " + hooks["reason"]
     else:
@@ -478,10 +674,14 @@ def render_block(result):
     else:
         verified_line = "NO - " + "; ".join(result["blocked_reasons"])
 
+    base_label = diff["base"] or ("unresolved: " + diff["base_requested"] if diff["base_requested"] else "HEAD")
+    commit = result["commit"]
+    dirty_label = "dirty" if commit["dirty"] else "clean"
     return "\n".join([
-        f"Verification evidence - {result['branch']} @ {result['head'][:12]}",
-        f"- Change set: {diff['files']} files, +{diff['added']}/-{diff['deleted']} vs {diff['base'] or 'HEAD'}"
-        f" ({diff['untracked']} untracked)",
+        f"Verification evidence - {result['branch']} @ {result['head'][:12]}"
+        f" (tree {commit['tree'][:12]}, working tree {dirty_label})",
+        f"- Change set: {diff['files']} files, +{diff['added']}/-{diff['deleted']} vs {base_label}"
+        f" ({diff['untracked']} untracked, {diff['binary']} binary)",
         f"- Risk tier: {result['risk_tier']} - {result['risk_reason']}",
         f"- Review budget: {budget_line}",
         f"- Hooks: {hooks_line}",
@@ -497,13 +697,14 @@ def main(argv):
         prog="rig-verify-core",
         description="Generate deterministic verification evidence for a change set.",
     )
-    parser.add_argument("--repo", default=os.getcwd())
+    parser.add_argument("--repo", default="")
     parser.add_argument("--rig-dir", default="")
     parser.add_argument("--base", default="")
     parser.add_argument("--task", default="")
     parser.add_argument("--check", action="append", default=[], metavar="NAME=COMMAND")
     parser.add_argument("--skip", action="append", default=[], metavar="NAME=REASON")
     parser.add_argument("--scope-override", default="")
+    parser.add_argument("--hooks-override", default="")
     parser.add_argument("--max-files", type=int, default=DEFAULT_MAX_FILES)
     parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
     parser.add_argument("--timeout", type=float, default=None)
@@ -512,27 +713,45 @@ def main(argv):
     parser.add_argument("--no-write", action="store_true")
     args = parser.parse_args(argv)
 
-    repo = os.path.abspath(args.repo)
-    if not os.path.isdir(os.path.join(repo, ".git")) and git(repo, "rev-parse", "--git-dir")[0] != 0:
+    if args.repo:
+        repo = os.path.abspath(args.repo)
+    else:
+        rc, toplevel = git(os.getcwd(), "rev-parse", "--show-toplevel")
+        repo = toplevel if rc == 0 and toplevel else os.getcwd()
+    if git(repo, "rev-parse", "--git-dir")[0] != 0:
         print("[rig-verify] not a git repository: " + repo, file=sys.stderr)
         return 2
 
     rig_dir = resolve_rig_dir(repo, args.rig_dir)
-    base = args.base or read_config(repo, "base-branch") or "main"
-    task = read_task(find_task(rig_dir, args.task))
 
-    paths, added, deleted, untracked_count, base_used = change_set(repo, base)
-    artifact_names = {"verification-evidence.json", "verification-evidence.md"}
-    paths = [
-        path for path in paths
-        if not (path.startswith(".rig/memory/") and os.path.basename(path) in artifact_names)
-    ]
-
-    # Checks: configured values, then explicit overrides.
-    configured = {
-        "tests": read_config(repo, "test-command"),
-        "lint": read_config(repo, "lint-command"),
+    # Resolve the artifact paths before the diff so the evidence never counts
+    # itself as changed, and an --out inside the repo cannot pollute run two.
+    out = args.out or os.path.join(rig_dir, "memory", "verification-evidence.json")
+    markdown_out = os.path.splitext(out)[0] + ".md"
+    exclude_paths = {
+        relative for relative in (repo_relative(repo, out), repo_relative(repo, markdown_out))
+        if relative
     }
+
+    try:
+        configured_base = args.base or read_config(repo, "base-branch") or "main"
+        configured = {
+            "tests": read_config(repo, "test-command"),
+            "lint": read_config(repo, "lint-command"),
+        }
+    except ConfigError as exc:
+        print(f"[rig-verify] invalid configuration: {exc}", file=sys.stderr)
+        return 2
+
+    resolution = find_task(rig_dir, args.task)
+    if resolution["state"] == "unreadable":
+        print(f"[rig-verify] {resolution['reason']}", file=sys.stderr)
+        return 2
+    task = read_task(resolution)
+
+    merge_base, base_error = resolve_base(repo, configured_base)
+    diff = change_set(repo, merge_base, exclude_paths)
+
     checks_spec = {}
     for key, command in configured.items():
         if command:
@@ -552,31 +771,35 @@ def main(argv):
         name, reason = entry.split("=", 1)
         skip_reasons[name.strip()] = reason.strip() or "no reason recorded"
 
-    # Requiredness: lint is required when configured. Tests are required when
-    # the task says so; a task that is silent makes a configured test command
-    # required, because "configured but unrun" is the failure this gate exists
-    # to catch.
+    # Requiredness follows the task grammar that /rig-ship uses: `no` and
+    # `optional` do not block. A configured command, or an explicit --check
+    # override, is otherwise required so the documented focused run is never
+    # silently advisory.
+    optional_tests = task["testing_required"] in ("no", "optional")
     required_names = set()
-    if configured.get("lint"):
+    if "lint" in checks_spec:
         required_names.add("lint")
-    if configured.get("tests") and task["testing_required"] != "no":
+    if "tests" in checks_spec and not optional_tests:
         required_names.add("tests")
 
     checks = []
     blocked = []
-    for name in sorted(checks_spec):
-        command = checks_spec[name]
+    if base_error:
+        blocked.append(base_error)
+    for name in sorted(set(checks_spec) | set(skip_reasons)):
+        command = checks_spec.get(name, "")
         required = name in required_names
         if name in skip_reasons:
             checks.append({
                 "name": name,
                 "command": command,
+                "configured": bool(command),
                 "required": required,
                 "status": "skipped",
                 "exit_code": None,
                 "duration_seconds": 0,
                 "reason": skip_reasons[name],
-                "output_tail": "",
+                "output_lines": 0,
             })
             if required:
                 blocked.append(f"required check skipped: {name} ({skip_reasons[name]})")
@@ -585,40 +808,53 @@ def main(argv):
         checks.append({
             "name": name,
             "command": command,
+            "configured": bool(configured.get(name)),
             "required": required,
             "status": "ran",
             "exit_code": exit_code,
             "duration_seconds": round(seconds, 2),
             "reason": "",
-            "output_tail": tail(output),
+            # The artifact is local runtime state that may leave the machine;
+            # keep a count, never the output. A check can print secrets.
+            "output_lines": len(output.splitlines()),
         })
         if required and exit_code != 0:
             blocked.append(f"required check failed: {name} (exit {exit_code})")
 
-    hooks = hook_health(repo, repo)
+    hooks = hook_health(repo)
     if hooks["status"] == "bypassed":
-        blocked.append("git hooks bypassed: " + hooks["reason"])
+        if args.hooks_override.strip():
+            hooks = {
+                "status": "declared-bypass",
+                "reason": hooks["reason"],
+                "path": hooks["path"],
+                "override": args.hooks_override.strip(),
+            }
+        else:
+            blocked.append("git hooks bypassed: " + hooks["reason"])
 
-    # Scope assertion. Runtime state and the evidence artifact are exempt.
     scope_paths = [
-        path for path in paths
-        if not path.startswith(SCOPE_EXEMPT_PREFIXES)
-        and os.path.basename(path) not in artifact_names
+        path for path in diff["paths"]
+        if not path.startswith(SCOPE_EXEMPT_PREFIXES) and path not in exclude_paths
     ]
     override = args.scope_override.strip() or task["override"]
     out_of_scope = []
-    if task["scope"]:
+    if resolution["state"] == "ambiguous":
+        blocked.append("task scope ambiguous: " + resolution["reason"])
+    elif task["error"]:
+        blocked.append(task["error"])
+    elif task["scope"]:
         out_of_scope = [path for path in scope_paths if not match_scope(path, task["scope"])]
-    if out_of_scope and not override:
-        blocked.append(
-            "out of declared scope: " + ", ".join(out_of_scope[:5])
-            + (f" and {len(out_of_scope) - 5} more" if len(out_of_scope) > 5 else "")
-        )
+        if out_of_scope and not override:
+            blocked.append(
+                "out of declared scope: " + ", ".join(out_of_scope[:5])
+                + (f" and {len(out_of_scope) - 5} more" if len(out_of_scope) > 5 else "")
+            )
 
-    changed_lines = added + deleted
-    oversized = len(paths) > args.max_files or changed_lines > args.max_lines
+    changed_lines = diff["added"] + diff["deleted"]
+    oversized = len(diff["paths"]) > args.max_files or changed_lines > args.max_lines
 
-    security_hits = [path for path in paths if is_security_sensitive(path)]
+    security_hits = [path for path in diff["paths"] if is_security_sensitive(path)]
     if security_hits:
         risk_tier = "high"
         risk_reason = "security-sensitive path(s): " + ", ".join(security_hits[:3])
@@ -633,19 +869,29 @@ def main(argv):
 
     rc, branch = git(repo, "branch", "--show-current")
     rc, head = git(repo, "rev-parse", "HEAD")
+    rc, tree = git(repo, "rev-parse", "HEAD^{tree}")
+    rc, status = git(repo, "status", "--porcelain")
     result = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repo": repo,
         "branch": branch or "(detached HEAD)",
         "head": head,
+        "commit": {
+            "head": head,
+            "tree": tree,
+            "dirty": bool(status.strip()),
+        },
         "diff": {
-            "base": base_used,
-            "files": len(paths),
-            "added": added,
-            "deleted": deleted,
-            "untracked": untracked_count,
-            "paths": paths,
+            "base": merge_base,
+            "base_requested": configured_base if base_error or not merge_base else "",
+            "base_error": base_error,
+            "files": len(diff["paths"]),
+            "added": diff["added"],
+            "deleted": diff["deleted"],
+            "untracked": diff["untracked"],
+            "binary": diff["binary"],
+            "paths": diff["paths"],
         },
         "risk_tier": risk_tier,
         "risk_reason": risk_reason,
@@ -660,6 +906,8 @@ def main(argv):
         "checks": checks,
         "scope": {
             "task": task["path"],
+            "state": resolution["state"],
+            "reason": resolution["reason"],
             "declared": task["scope"],
             "out_of_scope": out_of_scope,
             "override": override,
@@ -670,7 +918,6 @@ def main(argv):
     result["block"] = render_block(result)
 
     if not args.no_write:
-        out = args.out or os.path.join(rig_dir, "memory", "verification-evidence.json")
         try:
             directory = os.path.dirname(out)
             if directory:
@@ -678,7 +925,7 @@ def main(argv):
             with open(out, "w", encoding="utf-8") as fh:
                 json.dump(result, fh, indent=2, sort_keys=True)
                 fh.write("\n")
-            with open(os.path.splitext(out)[0] + ".md", "w", encoding="utf-8") as fh:
+            with open(markdown_out, "w", encoding="utf-8") as fh:
                 fh.write(result["block"] + "\n")
         except OSError as exc:
             print(f"[rig-verify] cannot write evidence artifact: {exc}", file=sys.stderr)
@@ -704,10 +951,15 @@ Run it:
 rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR"
 ```
 
+`--repo` defaults to the worktree root, so running from a subdirectory still
+finds `CLAUDE.md` and resolves a relative `core.hooksPath` against the root.
+
 The core writes `$RIG_DIR/memory/verification-evidence.json` and a matching
-`.md` block by default. Use `--out <path>` to write elsewhere, `--no-write` to
-print without writing, and `--json` to print the JSON artifact instead of the
-block.
+`.md` block by default. Both are gitignored runtime state. The artifact records
+command names, exit codes, durations, and output line counts — never the command
+output itself, which may contain secrets. Use `--out <path>` to write elsewhere,
+`--no-write` to print without writing, and `--json` to print the JSON artifact
+instead of the block.
 
 ---
 
@@ -723,7 +975,8 @@ Exit codes:
   `NAME=COMMAND`, not a git repository) and re-run.
 
 Never hand-edit the artifact or the block to change its verdict. Re-run the
-command after fixing the cause.
+command after fixing the cause. A base that does not resolve, an ambiguous task
+scope, and an unreadable task file all exit 3; none is a clean pass.
 
 ---
 

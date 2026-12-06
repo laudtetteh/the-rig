@@ -337,8 +337,11 @@ Act on the exit code:
 
 The gate refuses `Verified: yes` in three cases. Do not work around them:
 
-1. **Git hooks were bypassed** (`core.hooksPath` disabled or misrouted). Restore
-   the hooks; a commit made while they were bypassed is not verified.
+1. **Git hooks were bypassed** (`core.hooksPath` disabled, misrouted, or hook
+   scripts present but unwired). Restore the hooks; a commit made while they
+   were bypassed is not verified. If the project deliberately does not wire
+   them, record `--hooks-override "<reason>"` and the block will say
+   `DECLARED BYPASS`; never call that a healthy hook setup.
 2. **A required check failed or was skipped.** A skipped check is recorded with
    its reason and still refuses verification when it is required.
 3. **The change set is outside the task's declared scope** and no override is
@@ -360,8 +363,12 @@ The gate refuses `Verified: yes` in three cases. Do not work around them:
 - **Risk tier `low`**: Step 4.5 keeps its normal optional behavior.
 
 Retain the block for the Step 5 evidence block, the Step 9 PR body, and the task
-checkpoint. If the head moves after the run, re-run `/rig-verify`; a block for an
-older commit is stale.
+checkpoint. The block produced here is **provisional**: it records the parent
+`HEAD` before Step 7 creates the commit. Step 8 re-runs `/rig-verify` against the
+new commit, and Step 9 gates on that block. A block whose `Verification
+evidence` heading names a different commit than `git rev-parse HEAD` is stale;
+re-run before writing the PR body. The shipping block must identify the commit
+and tree it approves, and say whether the working tree is clean.
 
 ---
 
@@ -716,25 +723,31 @@ Report the commit hash on success.
 
 In this order:
 
-1. **Checkpoint the active task file** with what was built, validation, commit,
+1. **Re-run `/rig-verify` against the commit you just created.** The Step 3.9
+   block was provisional (it named the parent `HEAD`). Require exit 0, a
+   `Verification evidence` heading whose commit equals `git rev-parse HEAD`, and
+   a working tree that is clean at this point. If it refuses, fix the cause and
+   create a follow-up commit, then re-run. This post-commit block is the one
+   Step 9 attaches.
+2. **Checkpoint the active task file** with what was built, validation, commit,
    deviations, and PR status (`PR: none (pr-host: none)` when no PR host is
    configured). Leave `**Status**: active` and the file under
    `$RIG_DIR/tasks/active/` until the PR merges. Keep `## Approach` as historical
    intent. `/rig-post-merge` alone writes final Done notes and moves it to done.
-2. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR (or
+3. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR (or
    branch, under `pr-host: none`) checkpoint,
    not a completed-task entry.
-3. Do not retire this task's active handoff before merge.
-4. Create a unique draft under `$RIG_DIR/memory/` with `mktemp`, write only the
+4. Do not retire this task's active handoff before merge.
+5. Create a unique draft under `$RIG_DIR/memory/` with `mktemp`, write only the
    current shared project header to it, and in the same shell call
    `bin/rig memory write-snapshot --file "$DRAFT" --shared-only --json` with
    `DRAFT` set to that draft's path. Do not append `--retire-task` for the
    still-active task; `/rig-post-merge` retires the handoff after the done move.
    Remove the draft after a successful write. Keep other sessions' active
    handoffs; do not edit `CONTEXT_SNAPSHOT.md` directly.
-5. If anything surprised you, log it in `$RIG_DIR/memory/ERRORS.md`
-6. If anything about The Rig's workflow was missing or felt wrong, log it in `$RIG_DIR/memory/RIG_GAPS.md`
-7. **Post a progress comment on the GitHub Issue:** First show the exact issue
+6. If anything surprised you, log it in `$RIG_DIR/memory/ERRORS.md`
+7. If anything about The Rig's workflow was missing or felt wrong, log it in `$RIG_DIR/memory/RIG_GAPS.md`
+8. **Post a progress comment on the GitHub Issue:** First show the exact issue
    number, target repository, and complete comment body below. **Exact tracker
    write approval:** wait for the user's approval of this one comment
    immediately before posting. A merge or ship approval does not cover it.
@@ -931,10 +944,13 @@ different: it checks that snippets and examples already changed by the diff matc
 the real CLI/API shape. When a PR template is in use, put the same line in its
 dependency-impact section.
 
-The PR body must also carry the Step 3.9 `/rig-verify` block verbatim under
-`## Verification evidence`. When a PR template is in use, that section is part of
-the template; when the fallback body is used, it is the section above. Never
-summarize the block or omit a `Verified: NO` verdict.
+The PR body must carry the **post-commit** `/rig-verify` block from Step 8
+verbatim under `## Verification evidence`. Before writing the body, require that
+block's commit to equal `git rev-parse HEAD` and its tree to equal
+`git rev-parse HEAD^{tree}`; if either differs, re-run `/rig-verify` and replace
+the block. When a PR template is in use, that section is part of the template;
+when the fallback body is used, it is the section above. Never summarize the
+block or omit a `Verified: NO` verdict.
 
 Push the committed branch before creating the PR. Stop on push failure; a local
 commit is not a remote PR head:
