@@ -794,24 +794,26 @@ this in one upgrade. It is advisory with `expect: "red:#963"` until that lands.
 
 ### 6.3 What an `L` (v1.27.1) case actually does
 
-Two fixtures were run against a **real** `v1.27.1` tree (`git archive v1.27.1`,
+Three fixtures were run against a **real** `v1.27.1` tree (`git archive v1.27.1`,
 its own installer), then upgraded with `HEAD`:
 
 | Fixture | First apply | Second apply | Third apply | Verdict |
 |---|---|---|---|---|
+| fresh `v1.27.1`, no edit (`none` class) | `Updated: 68`, `Converged: 0`, review 0 | `Updated: 0`, `Converged: 0`, review 0 | stable | **green** |
 | append a line to `.rig/processes/NEW_TASK_WORKFLOW.md` | `Updated: 67`, then `converged-partial`, `kind: text-partial`, 1 conflict, review 1 | conflicts 0, review 0, `converged: 1` | stable | **green** |
 | append a line to `.claude/commands/task.md` | carried into `rig-task.md`, review 0 | writes `.claude/commands/rig-task.md` again; classifier **exits 3** with `updated: 1`, `skipped_customized: 1`, one conflict on `task.md` | after deleting `task.md`, `Updated: 1`, review 1, **the user's line is gone** | **red — [#984](https://github.com/laudtetteh/the-rig/issues/984)** |
 
 So `L` is **not** uniformly green:
 
-- `L` `none` and `L` `overlapping` are green. Their accepted outcomes are: the
-  upgrade under test may report exactly one `converged-partial` with review
-  required; the second apply must report zero conflicts and zero review; the
-  classifier must report zero conflicts; `user-owned-preserved` and
+- `L` `none` and `L` `overlapping` are green. Their accepted outcomes are: for
+  `overlapping`, the upgrade under test may report exactly one
+  `converged-partial` with review required; for `none`, zero conflicts and zero
+  review; in both, the second apply must report zero conflicts and zero review
+  and the classifier must report zero conflicts; `user-owned-preserved` and
   `user-owned-untracked` rows are expected on a v1.27.1 install.
-  `skipped-customized` and `skipped-conflict` are not accepted. The same first
-  apply updated 67 managed files with no conflict outside the customized path,
-  which is the `none`-class shape.
+  `skipped-customized` and `skipped-conflict` are not accepted. The measured
+  no-edit run is the `none` shape: 68 updates, zero conflicts, and an empty plan
+  after the second apply.
 - `L` `renamed` is red and is a **release blocker** under `#984`. The second
   apply rewrites the successor, the classifier refuses (`updated: 1`,
   `skipped_customized: 1`, one conflict), and the old path cannot be deleted
