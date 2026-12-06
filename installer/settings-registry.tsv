@@ -46,3 +46,4 @@ lint-command	project	-	guidance	templates/project/.claude/commands/rig-review.md
 testing	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe testing: playwright turns on the generated Playwright guidance
 staging-url	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe staging-url: a configured URL reaches the generated review report
 prod-url	project	-	guidance	templates/project/.claude/commands/rig-review.md	tests/test_settings_registry.bats::probe prod-url: a configured URL reaches the generated review report
+task-intake	project	required	code	templates/project/bin/rig,templates/project/CLAUDE.md,templates/global/CLAUDE.md,templates/global/rig/global.md,templates/global/rig-rules/workflow.md	tests/test_task_intake_policy.bats::doctor validates task-intake and an unrecognized value fails safe to required

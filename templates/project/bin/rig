@@ -2371,6 +2371,28 @@ else:
     check("rigpath", rig == root / ".rig", "using local .rig" if rig == root / ".rig" else f"no .rigpath, but Rig directory resolved to {rig}",
           fix=f"inspect {root / '.rig'} and the RIG_DIR environment variable")
 
+# `task-intake:` is guidance-only, so doctor is the reachable consumer that
+# validates it (#701). The shared reader owns the grammar and enum; an absent
+# key behaves as `required`, and an unrecognized or ambiguous value fails safe
+# to `required` but is reported instead of silently ignored.
+task_intake_reader = root / "bin" / "rig-config"
+task_intake_config = root / "CLAUDE.md"
+if not task_intake_reader.is_file() or not task_intake_config.is_file():
+    check("task_intake_policy", True, "no project settings reader or no project CLAUDE.md", state=SKIPPED)
+else:
+    task_intake = run([sys.executable, str(task_intake_reader), "get", str(task_intake_config),
+                       "task-intake", "--default", "required", "--choices", "required,suggest,off"])
+    task_intake_value = task_intake.stdout.strip() if task_intake is not None else ""
+    if task_intake is None:
+        check("task_intake_policy", False, f"could not read task-intake: {RUN_ERROR}",
+              fix="inspect bin/rig-config and the project CLAUDE.md")
+    elif task_intake.returncode == 0 and task_intake_value in ("required", "suggest", "off"):
+        check("task_intake_policy", True, f"task-intake: {task_intake_value}")
+    else:
+        detail = task_intake.stderr.strip() or task_intake_value or f"reader exited {task_intake.returncode}"
+        check("task_intake_policy", False, detail,
+              fix="set task-intake to required, suggest, or off in the project CLAUDE.md; an absent key behaves as required")
+
 # Stealth exclusions are required only for stealth installs. Future Codex paths
 # become required when the corresponding integration is detectable.
 if rigpath.exists():

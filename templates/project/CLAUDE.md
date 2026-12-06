@@ -161,6 +161,7 @@ commit-types: feat,fix,chore,refactor,docs,test,perf,devops,style
 branch-prefixes: feat/,fix/,chore/,refactor/,docs/,devops/
 commit-subject-max-length: 72
 issue-tracking: github
+task-intake: required   # required | suggest | off
 progress-keep: 20   # positive int | off
 errors-keep: 30     # positive int | off
 ```
@@ -283,6 +284,20 @@ touch "$RIG_DIR/memory/.rig-contribute-enabled"
   individually before submission. Requires `gh auth login` with public repo access.
   The file is gitignored — opt-in is per-machine, not per-repo.
 -->
+
+### Task intake
+
+`task-intake:` decides whether a freeform, multi-file request is routed through
+`rig-task` before work starts. This is the canonical policy for all providers;
+the global core and the workflow rule defer.
+
+| Value | Behaviour |
+|---|---|
+| `required` | (Default; also used when the key is absent) Offer `rig-task` and wait for the answer before any tool call on a multi-file change. Proceed directly for a one-liner or a single known file verifiable in 5 minutes. With `issue-tracking: github`, no multi-file change starts without a linked issue. |
+| `suggest` | Same offer, never wait, never block a tool call. |
+| `off` | No intake routing and no pre-tool pause; no issue gate either. |
+
+An unrecognized value fails safe to `required` and `rig doctor` reports it; protected paths and secret scanning stay hook-enforced at every value.
 
 ---
 

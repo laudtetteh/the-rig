@@ -26,8 +26,12 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 
 # Measured on the split commit. Ceilings sit just above the measured injected
 # size and far below the pre-split 16,859 B (global) and 16,311 B (project).
+# #701 added the task-intake policy and its command-routing deferral; both
+# ceilings were re-measured with that reviewed addition (254 live lines /
+# 13,893 B project; 13,993 B global) and stay a drift guard, not an open
+# budget.
 GLOBAL_BYTE_CEILING=14000
-PROJECT_BYTE_CEILING=13000
+PROJECT_BYTE_CEILING=13900
 
 @test "always-on brain templates stay inside the injection budget (#798/#799)" {
   run python3 - "$GLOBAL_BRAIN" "$GLOBAL_BYTE_CEILING" "$PROJECT_BRAIN" "$PROJECT_BYTE_CEILING" <<'PYEOF'
@@ -57,7 +61,7 @@ for path, ceiling in ((global_path, int(global_bytes)), (project_path, int(proje
         problems.append("%s is %d raw lines, over the 200-line ceiling" % (path, raw_lines))
     # The project brain keeps much more prose in comments, so only its
     # injected text is capped (measured 236 lines at the split).
-    project_line_ceiling = 250
+    project_line_ceiling = 255
     if path == project_path and live_lines > project_line_ceiling:
         problems.append("%s injects %d lines, over the %d-line ceiling" % (path, live_lines, project_line_ceiling))
     # Bytes are the real injected cost; a line-only cap can be gamed by joining
@@ -313,6 +317,24 @@ REWORDED_GLOBAL = {
         "| Refactor | \"refactor this to…\" | `$CLAUDE_CONFIG_DIR/skills/rig-refactor-basics/SKILL.md` |",
     "| Write tests | \"write tests for…\" | `~/.claude/skills/rig-write-tests-basics/SKILL.md` |":
         "| Write tests | \"write tests for…\" | `$CLAUDE_CONFIG_DIR/skills/rig-write-tests-basics/SKILL.md` |",
+    # #701 moved the intake gate under the project's `task-intake:` policy. The
+    # required path is unchanged; the lead-in now defers to the project brain
+    # instead of stating a standalone rule.
+    "**Gate freeform change requests through `/rig-task`.** This check fires **before the first Write, Edit, or Bash tool call** of any new request — not as a reminder afterward.":
+        "**Gate freeform change requests through `/rig-task` per the project's `task-intake:` setting.** "
+        "Read it from the project `CLAUDE.md` (`required` when absent), which carries the canonical value table.",
+    # #701 also scoped the two statements that contradicted `suggest`/`off`:
+    # the routing consent rule and the planning-discipline task-file rule.
+    "When a user message implies a specific Rig workflow but doesn't name a command, surface the right command and ask for consent before doing anything.":
+        "When a user message implies a specific Rig workflow but doesn't name a command, surface the "
+        "right command and ask for consent before doing anything — except task intake, which follows "
+        "`task-intake:` (`suggest` offers without waiting; `off` does not route).",
+    "| Building, fixing, or refactoring (multi-file) | `/rig-task` | \"implement\", \"add\", \"build\", \"fix\", \"refactor\", \"clean up\" — scope > 2–3 files |":
+        "| Building, fixing, or refactoring (multi-file) | `/rig-task` (per `task-intake:`) | "
+        "\"implement\", \"add\", \"build\", \"fix\", \"refactor\", \"clean up\" — scope > 2–3 files |",
+    "If no task file exists, ask the user to create one before proceeding.":
+        "If no task file exists, follow the project's `task-intake:` policy: `required` asks the user "
+        "to create one before proceeding; `suggest` and `off` continue without one.",
 }
 
 problems = []
