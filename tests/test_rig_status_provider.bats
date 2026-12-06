@@ -307,6 +307,39 @@ PY
   grep -Fq '# provider-health:start' "$generated/opencode/rig-status.md"
 }
 
+@test "rig-status.md: health mode prints doctor's instruction_volume line instead of recomputing it" {
+  grep -Fq 'Doctor'"'"'s `instruction_volume` line is one of these' "$COMMAND"
+  grep -Fq 'recompute brain sizes or substitute your own' "$COMMAND"
+  # The line must come from doctor's renderer, not a second measurement.
+  run grep -Fq 'instruction_volume' "$COMMAND"
+  [ "$status" -eq 0 ]
+  run grep -Fq 'brain_volume' "$COMMAND"
+  [ "$status" -ne 0 ]
+}
+
+@test "rig-status.md: provider-native hints are version-gated and Claude-only" {
+  grep -Fq '### 4. Optional provider hint (Claude Code only)' "$COMMAND"
+  grep -Fq 'This hint is Claude Code only.' "$COMMAND"
+  grep -Fq 'requires Claude Code 2.1.283+' "$COMMAND"
+  grep -Fq 'verified in Claude Code 2.1.333' "$COMMAND"
+  grep -Fq '`InstructionsLoaded` is an optional Claude Code debugging hook' "$COMMAND"
+  grep -Fq 'does not install it by' "$COMMAND"
+  # The hint must not become an installed hook or an invoked command.
+  run grep -Fq 'Install it in `.claude/settings.json`' "$COMMAND"
+  [ "$status" -ne 0 ]
+}
+
+@test "rig-doctor.md: provider-native hints name Claude and install no hook" {
+  local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-doctor.md"
+  grep -Fq '## Provider-native diagnostics (Claude Code only)' "$doctor_command"
+  grep -Fq 'Codex and OpenCode have no equivalent surface' "$doctor_command"
+  grep -Fq '2.1.283' "$doctor_command"
+  grep -Fq '2.1.333' "$doctor_command"
+  grep -Fq '`InstructionsLoaded` is an optional Claude Code debugging hook' "$doctor_command"
+  grep -Fq 'does not install it by default' "$doctor_command"
+  grep -Fq 'Never invoke either command from this command' "$doctor_command"
+}
+
 @test "provider block: event lists match the shipped Claude and Codex hook manifests" {
   run python3 - "$COMMAND" \
     "$REPO_ROOT/templates/project/.codex/hooks.json" \

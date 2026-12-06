@@ -177,6 +177,10 @@ Then print the renderer's output verbatim under `**Doctor checks:**`. Keep every
 `FAIL` and `ADVISORY` line and its `fix:` hint exactly as doctor printed them. Do
 not add checks, reorder them, recompute counts, or write your own repair steps:
 if a line seems missing, rerun the renderer instead of reconstructing it.
+Doctor's `instruction_volume` line is one of these: it comes from the same
+checks list as `doctor --json` and already carries live lines, live bytes, raw
+lines, and the distance to the line target for both brains. Print it; never
+recompute brain sizes or substitute your own measurement.
 
 Doctor's first line is its own verdict, `Rig health: ...`. When `PROVIDER_FAILS`
 is greater than 0 and that verdict says healthy, replace only that line with
@@ -484,6 +488,10 @@ Rules for this section:
 
 ### 4. Optional provider hint (Claude Code only)
 
+This hint is Claude Code only. Codex and OpenCode have no equivalent provider
+surface; do not print it for another provider, and do not imply it applies
+there.
+
 `/doctor prompt-audit` requires Claude Code 2.1.283+. `/context all` has no
 published minimum; it is verified in Claude Code 2.1.333, so do not advertise it
 below that version.
@@ -496,6 +504,9 @@ below that version.
   > These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
 
 Do not invoke either command, and install no hook for it, from this command.
+`InstructionsLoaded` is an optional Claude Code debugging hook that reports which
+memory files loaded; it has no published minimum, The Rig does not install it by
+default, and it enforces nothing. Do not present it as a diagnostic step.
 
 ---
 

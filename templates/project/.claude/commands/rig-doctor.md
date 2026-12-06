@@ -77,6 +77,26 @@ Exit 0 is healthy or applied. Exit 3 means a refusal, invalid input, or a repair
 that is not applicable — report the CLI's reason rather than a crash. Never
 invent a passing check, and never run `doctor fix` to make a report look clean.
 
+## Provider-native diagnostics (Claude Code only)
+
+After rendering the report, when the runtime is Claude Code, read
+`claude --version` and append one hint line. This hint is Claude Code only;
+Codex and OpenCode have no equivalent surface, so do not print it for those
+providers.
+
+- If the version is 2.1.283 or newer, append:
+  > Claude Code 2.1.283+ has `/doctor prompt-audit` for a prompt-quality audit of `CLAUDE.md`, `AGENTS.md`, rules, skills, and commands.
+- If the version is 2.1.333 or newer, append to the same line:
+  > `/context all` lists the memory files the session loaded (verified in 2.1.333; no published minimum).
+- End the line with:
+  > These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
+
+Never invoke either command from this command, and never install a hook for it.
+`InstructionsLoaded` is an optional Claude Code debugging hook that reports which
+memory files loaded; it has no published minimum, enforces nothing, and The Rig
+does not install it by default. Do not add it to `.claude/settings.json` and do
+not present it as a check.
+
 ## Do not
 
 - Do not edit `.claude/settings.json`, hooks, hooks wiring, or memory files by
