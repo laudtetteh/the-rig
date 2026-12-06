@@ -584,7 +584,7 @@ EOF
   second=$(bash -c 'REPO="$1" RIG_DIR="$2" RIG_TIP_SOURCE=startup
     source "$2/contextual-tips.sh"; collect_contextual_tip' _ "$REPO" "$RIG_DIR")
 
-  [[ "$first" == "Rig tip ("* ]]
+  [[ "$first" == "Rig tip ("* ]] || return 1
   [ -z "$second" ]
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
 }
