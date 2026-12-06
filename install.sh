@@ -1385,8 +1385,10 @@ for arg in "$@"; do
       echo "                        --global-only and --project-only are mutually exclusive;"
       echo "                        omit both to install both layers."
       echo "  --global-agent <name> Global agent target: claude | codex | both | none"
-      echo "                        Codex's global layer is personal skills only: no global"
-      echo "                        instruction file and no rig-rules yet;"
+      echo "                        Codex's global layer installs 6 personal skills, a Rig-owned"
+      echo "                        brain at CODEX_HOME/rig/global.md (default ~/.agents) with"
+      echo "                        mirrored rig-rules, and one pointer block in CODEX_HOME/AGENTS.md."
+      echo "                        The block points at the brain; AGENTS.override.md wins."
       echo "                        OpenCode has no Rig global layer."
       echo "  --project-agent <name> Project agent target: claude | codex | opencode | both | all | comma-separated providers | none"
       echo "                        OpenCode is project-only; global and lifecycle support are unavailable."
@@ -6183,6 +6185,18 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
   # free (it never writes at all); this gives agent-upgrade the same view.
   report_future_manifest_revisions "${GLOBAL_MANIFEST_FILE}.json" global
 
+  # #828 slice 2 review: validate the Codex pointer layout before ANY global
+  # write. A duplicate, unbalanced, or out-of-order marker pair must refuse the
+  # layer without leaving skills, rules, or manifest entries under the Codex
+  # root. The pointer write itself still takes its own backup below.
+  if has_agent "$GLOBAL_AGENT" codex; then
+    _codex_agents_file="$CODEX_INSTRUCTION_ROOT/AGENTS.md"
+    if ! python3 "$SCRIPT_DIR/installer/codex-global-brain.py" check --file "$_codex_agents_file" >/dev/null; then
+      error "Refusing to update the Codex global pointer block; $_codex_agents_file was left unchanged."
+      exit 1
+    fi
+  fi
+
   if has_agent "$GLOBAL_AGENT" claude; then
   if upgrade_prepare_directory "$CLAUDE_ROOT_PARENT" "$CLAUDE_DIR" ".claude"; then
     # agent-plan: classification only, never create the global Claude root.
@@ -6414,19 +6428,11 @@ PYEOF
     # manifest root. AGENTS.md stays user-owned: exactly one managed block is
     # merged into it and every byte outside that block is preserved. Never
     # write AGENTS.override.md, config.toml, prompts/, global hooks, or trust
-    # state.
-    _codex_agents_file="$CODEX_INSTRUCTION_ROOT/AGENTS.md"
+    # state. The marker layout was validated before any global write above.
     _codex_brain_rel="$(codex_global_rel ".agents/rig/global.md")"
     _codex_brain_dest="$CODEX_GLOBAL_BASE/$_codex_brain_rel"
     _codex_rules_rel="$(codex_global_rel ".agents/rig-rules")"
     _codex_rules_dir="$CODEX_GLOBAL_BASE/$_codex_rules_rel"
-
-    # Validate the user's marker layout before writing anything, so a duplicate
-    # or unbalanced pair refuses the whole layer with the file untouched.
-    if ! python3 "$SCRIPT_DIR/installer/codex-global-brain.py" check --file "$_codex_agents_file" >/dev/null; then
-      error "Refusing to update the Codex global pointer block; $_codex_agents_file was left unchanged."
-      exit 1
-    fi
 
     _codex_saved_manifest_file="$MANIFEST_FILE"
     MANIFEST_FILE="$CODEX_GLOBAL_MANIFEST_FILE"
@@ -8935,7 +8941,11 @@ fi
 if [[ "$DO_GLOBAL" == true ]] && has_agent "$GLOBAL_AGENT" codex; then
   echo "  Codex personal skills are installed under $CODEX_GLOBAL_ROOT/skills/."
   echo "  Codex global brain: $CODEX_GLOBAL_ROOT/rig/global.md (on-demand rules: $CODEX_GLOBAL_ROOT/rig-rules/)"
-  echo "  Codex sees the pointer through one Rig-managed block in $CODEX_INSTRUCTION_ROOT/AGENTS.md."
+  if [[ -f "$CODEX_INSTRUCTION_ROOT/AGENTS.override.md" ]]; then
+    echo "  Codex: $CODEX_INSTRUCTION_ROOT/AGENTS.override.md takes precedence, so the Rig pointer is not loaded."
+  else
+    echo "  Codex sees the pointer through one Rig-managed block in $CODEX_INSTRUCTION_ROOT/AGENTS.md."
+  fi
   blank
 fi
 

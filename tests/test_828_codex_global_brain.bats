@@ -11,11 +11,12 @@
 #
 # The final test is the live proof, gated on the pinned Codex CLI. It proves
 # the managed block is injected into ~/.codex/AGENTS.md (its marker reaches the
-# model input), that the block's brain path resolves, and that
-# AGENTS.override.md shadows the block. It does not claim Codex loaded the brain
-# body: Codex has no include directive, so the block names the path and the
-# agent reads the brain on demand. Pinned to codex-cli 0.174.0; any other
-# version skips, including CI images that carry a different release.
+# model input) and that AGENTS.override.md shadows the block. The non-live
+# install test separately asserts that the block's absolute brain path resolves
+# to the installed brain. It does not claim Codex loaded the brain body: Codex
+# has no include directive, so the block names the path and the agent reads the
+# brain on demand. Pinned to codex-cli 0.174.0; any other version skips,
+# including CI images that carry a different release.
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
@@ -183,7 +184,10 @@ PY
   cmp "$TEST_ROOT/agents.before" "$TEST_HOME/.codex/AGENTS.md"
   [[ "$output" == *"exactly one balanced"* ]] || return 1
   [[ "$output" == *"was left unchanged"* ]] || return 1
-  [ ! -e "$TEST_HOME/.agents/rig/global.md" ]
+  # The layout is validated before any Codex global write, so a refusal leaves
+  # the whole Codex root untouched — not just the pointer file.
+  [ ! -e "$TEST_HOME/.agents" ]
+  [ ! -e "$TEST_HOME/.rig/install-targets.json" ]
 }
 
 @test "an unbalanced marker pair refuses the write and leaves the file byte-identical" {
@@ -275,6 +279,36 @@ PY
   printf 'override\n' > "$TEST_HOME/.codex/AGENTS.override.md"
   doctor_json
   doctor_check codex_global_brain_shadowed advisory | grep -q 'takes precedence'
+
+  # An override with no installed block must not be described as "no override".
+  python3 - "$TEST_HOME/.codex/AGENTS.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+start = text.index("<!-- rig:global-brain:start -->")
+end = text.index("<!-- rig:global-brain:end -->") + len("<!-- rig:global-brain:end -->")
+open(path, "w", encoding="utf-8").write(text[:start] + text[end:])
+PY
+  doctor_json
+  doctor_check codex_global_brain_shadowed advisory | grep -q 'no Rig pointer block is installed'
+}
+
+@test "an install summary qualifies the pointer when an override takes precedence" {
+  mkdir -p "$TEST_HOME/.codex"
+  printf 'override\n' > "$TEST_HOME/.codex/AGENTS.override.md"
+
+  install_codex_global --strategy merge
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"takes precedence, so the Rig pointer is not loaded"* ]] || return 1
+  [[ "$output" != *"Codex sees the pointer through"* ]] || return 1
+}
+
+@test "install help names the Codex brain and pointer, not skills only" {
+  run bash "$INSTALLER" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CODEX_HOME/rig/global.md"* ]] || return 1
+  [[ "$output" == *"pointer block"* ]] || return 1
+  [[ "$output" != *"personal skills only"* ]] || return 1
 }
 
 @test "capability smoke fails when the brain or pointer block is removed" {
@@ -309,6 +343,16 @@ PY
   smoke
   [ "$status" -eq 1 ]
   [[ "$output" == *'"id":"global-codex-pointer","type":"contains","target":"AGENTS.md","required":true,"status":"fail"'* ]] || return 1
+}
+
+@test "capability smoke refuses a missing instruction root without a traceback" {
+  run python3 "$CHECKER" "$CAPABILITIES" --layer global --agents codex \
+    --root "$TEST_HOME/.agents" --root-for "codex=$TEST_HOME/.agents"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'"id":"global-codex-pointer"'* ]] || return 1
+  [[ "$output" == *'"status":"fail"'* ]] || return 1
+  [[ "$output" == *"no root supplied for this smoke check"* ]] || return 1
+  [[ "$output" != *"Traceback"* ]] || return 1
 }
 
 @test "CODEX_HOME moves the brain, rules, and pointer into that root" {

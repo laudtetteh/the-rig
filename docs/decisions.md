@@ -678,13 +678,15 @@ just migrated and widen this slice into the Claude layer.
 `codex debug prompt-input` and requires the pointer block's marker in the
 injected instructions; creating `AGENTS.override.md` with a different marker
 must remove it. This proves the managed block is injected from
-`$CODEX_HOME/AGENTS.md`, that the brain path resolves, and that the override
-shadows the block. It does **not** prove Codex loaded the brain body — Codex has
+`$CODEX_HOME/AGENTS.md` and that the override shadows the block. The non-live
+install test separately asserts that the block's absolute brain path resolves to
+the installed brain. Neither test proves Codex loaded the brain body — Codex has
 no include directive, so the block instructs the agent to read the brain on
-demand. The test pins `codex-cli 0.174.0` (the observed release) and skips on any
-other version, including a CI image with a different one; it never asserts a
-newer release's behaviour. Doctor proves file existence, block integrity, path
-resolution, and hash tracking only; it never claims the brain was loaded.
+demand. The live test pins `codex-cli 0.174.0` (the observed release) and skips
+on any other version, including a CI image with a different one; it never
+asserts a newer release's behaviour. Doctor proves file existence, block
+integrity, path resolution, and hash tracking only; it never claims the brain
+was loaded.
 
 **Rejected — an inline brain inside `AGENTS.md`.** It would put 13 KB of
 placeholder text in a file the user personalizes and produce a large diff on

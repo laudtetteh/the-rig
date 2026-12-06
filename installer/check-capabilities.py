@@ -60,6 +60,15 @@ def smoke(data, layer, agents, root, roots_by_agent=None, instruction_root=None)
         capability_base = capability_root(capability, root, roots_by_agent)
         for check in capability.get("smoke", []):
             base = instruction_root if check.get("root", "manifest") == "instruction" else capability_base
+            if not base:
+                # A root: instruction check needs --instruction-root; a missing
+                # manifest root needs --root/--root-for. Fail the check with a
+                # reason instead of crashing on os.path.join(None, ...).
+                results.append({"id": check["id"], "type": check["type"],
+                                "target": check["target"],
+                                "required": bool(check.get("required")), "status": "fail",
+                                "detail": "no root supplied for this smoke check"})
+                continue
             target = os.path.join(base, check["target"])
             kind = check["type"]
             if kind == "exists":

@@ -56,11 +56,12 @@ rather than aborting the install.
   when that snapshot is absent or stale; `ERRORS.md` loads whenever a task needs
   the pitfall log, and `PROJECT_CONVENTIONS.md` always loads. The per-session
   overhead tracks the snapshot you keep, not the size of memory.
-- **Setup effort.** Two small edits in the global brain's `CLAUDE.md` (`## Stack defaults`
-  and `## Personal context`; Claude Code only — Codex installs 6 generated personal
-  skills only when its global layer is selected, with no equivalent instruction
-  file, and OpenCode has no Rig global layer), a
-  `## Project settings` block per project, and a task intake per task. The command
+- **Setup effort.** Two small edits in the global brain (`CLAUDE.md` for Claude Code,
+  `rig/global.md` for Codex; `## Stack defaults` and `## Personal context`), a
+  `## Project settings` block per project, and a task intake per task. Codex
+  additionally installs 6 generated personal skills, mirrors the on-demand rules,
+  and reads its brain through one managed pointer block in `AGENTS.md`; OpenCode
+  has no Rig global layer. The command
   set below is the daily surface; everything else runs inside those workflows.
 - **Files and review.** An install writes the files listed under
   [What's included](#whats-included); every project-layer Rig-owned file is hashed
@@ -134,7 +135,7 @@ The Rig has two layers that load at session start when the provider supplies the
 
 | Component | Location | What it does |
 |---|---|---|
-| Global identity | `templates/global/CLAUDE.md` | Claude Code only; installed when the global selection includes Claude (the default when `claude` is on `PATH`). Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex gets 6 generated personal skills only when its global layer is selected, and no global instruction file; OpenCode gets no Rig global layer |
+| Global identity | `templates/global/CLAUDE.md`, `templates/global/rig/global.md` | Installed when the global selection includes the provider. Claude Code gets the 184-line core at `~/.claude/CLAUDE.md`; Codex gets a provider-neutral copy at its global root (`rig/global.md`) and one managed pointer block in `AGENTS.md`. Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex also gets 6 generated personal skills when its global layer is selected; its block is a pointer, not inline brain text, and `AGENTS.override.md` wins. OpenCode gets no Rig global layer |
 | On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed to `~/.claude/rig-rules/` and read by explicit instruction only when a task needs them |
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
 | Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
@@ -184,9 +185,13 @@ instruction layer (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default
 `~/.claude/CLAUDE.md`, plus personal skills and `commands/rig-upgrade.md`).
 Codex personal skills (6) are generated only for `--global-agent codex` or
 `both`, under the resolved Codex root (`$CODEX_HOME/skills/` when set, default
-`~/.agents/skills/`). The Claude instruction file and `rig-rules/` are Claude
-Code only; Codex's global layer is personal skills only and has no instruction
-file or `rig-rules/`. OpenCode has no Rig global layer and
+`~/.agents/skills/`). That selection also installs a Rig-owned brain at
+`$CODEX_HOME/rig/global.md` (default `~/.agents/rig/global.md`), mirrors the four
+on-demand rules beside it, and merges one pointer block into
+`$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`). The block names the brain
+path; Codex does not inline the brain, and `AGENTS.override.md` takes precedence
+when present. The Claude instruction file and its `rig-rules/` remain Claude
+Code's own. OpenCode has no Rig global layer and
 `--global-agent opencode` is rejected, though its runtime still discovers its
 own global config root. A machine with no Claude CLI no longer stops with only
 "Launch claude": when neither CLI is found, the next step names

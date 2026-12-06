@@ -93,11 +93,11 @@ Three locations work together. The installer repo produces the other two:
 └──────────────────────────┘  └───────────────────────────────────┘
 ```
 
-Claude Code loads its global layer natively. Codex consumes the 6 generated
-personal skills when that layer is selected, plus any supported instruction files
-of its own. That global instruction file and its `rig-rules/` are Claude Code
-only: Codex's global layer is personal skills only, and OpenCode has no Rig global
-layer. At project scope, all three providers work from
+Claude Code loads its global layer natively. Codex consumes 6 generated
+personal skills plus its own Rig-owned brain at `rig/global.md`; one managed
+pointer block in `AGENTS.md` names that brain and its mirrored `rig-rules/`. The
+block is a pointer, not inline brain text, and `AGENTS.override.md` wins when
+present. OpenCode has no Rig global layer. At project scope, all three providers work from
 the same `.rig/` memory, rules, and processes on disk: `.claude/` is the Claude adapter,
 `.agents/skills/` contains generated Codex skills, `.codex/` contains the
 Codex hook adapter, and `.opencode/` holds generated OpenCode commands, skills,
@@ -173,12 +173,12 @@ OpenCode:    rig-lifecycle observes prompt admission, context snapshots, and
      │  (before the first user turn — no manual file read required)
      │
      ▼
-Global instructions — Claude Code only
+Global instructions
      │  ~/.claude/CLAUDE.md: identity, hard rules, routing, context loading
      │  Longer rules load on demand from ~/.claude/rig-rules/
-     │  Codex has no Rig global instruction file: it loads its own
-     │  ~/.codex/AGENTS.override.md or AGENTS.md plus generated personal
-     │  skills, and receives no rig-rules.
+     │  Codex: ~/.codex/AGENTS.md (or CODEX_HOME) carries one Rig-managed
+     │  pointer block to ~/.agents/rig/global.md and ~/.agents/rig-rules/.
+     │  The block is a pointer, not inline text; AGENTS.override.md wins.
      │  OpenCode has no Rig global layer in the project tier; it starts at the
      │  project brain below.
      │
@@ -886,7 +886,8 @@ Exact delivery differs by provider, but the shared `.rig` contract does not:
 
 **Session-start baseline: ~40 KB across these current template files for a
 Claude Code target.** It is smaller wherever the provider does not load a row:
-Codex has no Rig global instruction file, and OpenCode has no Rig global layer. A
+Codex loads only a small pointer block from `$CODEX_HOME/AGENTS.md` (the brain
+body is read on demand), and OpenCode has no Rig global layer. A
 machine with no `claude` also omits the global row: detection selects Claude only
 when that CLI is on `PATH` (or when an explicit or recorded selection names it), so
 a missing `claude` no longer selects the Claude layer by default. Installed
@@ -897,8 +898,9 @@ context loading is always on, while workflow, git, code-quality, and skill-trigg
 rules live in `~/.claude/rig-rules/` and are read by instruction only when a task
 needs them (#798). Both brain templates keep explanation and rationale in HTML
 comments, which are stripped before injection (#799). This split applies to the
-Claude Code global layer only; Codex gets 6 generated personal skills only when its
-global layer is selected, with no `rig-rules`, and OpenCode gets no Rig global layer.
+Claude Code global layer only; Codex gets its own compact brain plus the same
+four mirrored `rig-rules/` files and 6 generated personal skills when its global
+layer is selected. OpenCode gets no Rig global layer.
 [`brain-injection-budget.md`](brain-injection-budget.md) records the measured
 before/after sizes, the sentence-diff proof, and the directive-to-file map.
 

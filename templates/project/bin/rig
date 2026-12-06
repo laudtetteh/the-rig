@@ -4796,15 +4796,22 @@ else:
             detail += "; Codex is not in the recorded global selection (preserved layer)"
         check("codex_global_brain", True, detail)
 
-if codex_block_present and codex_override.exists():
-    check("codex_global_brain_shadowed", True,
-          f"{codex_override} exists and takes precedence over {codex_pointer}; "
-          "Codex will not see the Rig pointer block while the override is present",
-          fix="remove AGENTS.override.md, or merge the Rig block into it and stop managing the pointer",
-          state=ADVISORY)
+if codex_override.exists():
+    if codex_block_present:
+        check("codex_global_brain_shadowed", True,
+              f"{codex_override} exists and takes precedence over {codex_pointer}; "
+              "Codex will not see the Rig pointer block while the override is present",
+              fix="remove AGENTS.override.md, or merge the Rig block into it and stop managing the pointer",
+              state=ADVISORY)
+    else:
+        check("codex_global_brain_shadowed", True,
+              f"{codex_override} exists, but no Rig pointer block is installed in {codex_pointer}; "
+              "nothing is shadowed until the Codex global layer is installed",
+              fix="install the Codex global layer, or keep the override and stop managing the pointer",
+              state=ADVISORY)
 else:
     check("codex_global_brain_shadowed", True,
-          "no AGENTS.override.md shadows the Rig pointer block", state=SKIPPED)
+          "no AGENTS.override.md is present at " + str(codex_override), state=SKIPPED)
 
 # Idempotence gate: doctor is a read-only diagnostic and deliberately never
 # re-invokes the installer against a live project tree (there is no safe way
