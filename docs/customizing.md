@@ -816,6 +816,11 @@ while customized flat files remain for review. The upgrade:
   `.rig/tasks/`, `.github/`) — your customizations are always preserved
 - **Smart-merges** `.claude/settings.json` — new hooks are added without duplicating
   anything already present
+- **Carries** a customization across a Rig rename (a command, skill, or other
+  artifact that moved to a new path). That includes a rename the built-in table
+  does not name when the old file's recorded baseline is byte-identical to
+  exactly one installed template. If no successor can be proven, or two could,
+  the old file is preserved and the run names it rather than guessing.
 
 ### Fork retargeting and the upstream placeholder
 

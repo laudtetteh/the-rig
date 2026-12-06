@@ -940,6 +940,16 @@ path stays `carried-forward`. Delete the preserved old file once the successor
 has been reviewed. A replacement that Rig did not install is reported as
 `replacement-missing` — never as a type/symlink conflict.
 
+A rename the built-in table does not name is matched by template provenance,
+not by guessing: when a retired Rig-owned path has a customized copy and its
+recorded baseline is byte-identical, after placeholder rendering, to exactly one
+installed template, that template is its successor and the same carry applies.
+Two byte-identical candidates, or none, are refused loudly — the old file and
+its customization are preserved, and the summary names the path (and every
+candidate when ambiguous). A rename that also rewrote the body has no provable
+successor and is reported the same way; add a row to the rename table (or a
+versioned migration) for that case.
+
 ### Trusted merge bases
 
 Guarded convergence needs to know which side actually changed a customized
