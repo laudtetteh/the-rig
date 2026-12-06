@@ -5,6 +5,8 @@
 # backs up every replaced file, never deletes extra or user-owned files, and
 # refuses what it cannot generate safely.
 
+load timeout
+
 setup_file() {
   export INSTALLED="$BATS_FILE_TMPDIR/installed"
   mkdir -p "$INSTALLED"
@@ -149,9 +151,11 @@ if os.environ.get("DOCTOR_FIX_CONFIRM") == "true":
         return original_open(path, flags, mode, dir_fd=dir_fd)
     os.open = open_file
 PY
-  run python3 - "$PROJECT" "$BATS_TEST_TMPDIR/race-hook" <<'PY'
-import json, os, signal, stat, subprocess, sys
-project, hook = sys.argv[1:]
+  run python3 - "$PROJECT" "$BATS_TEST_TMPDIR/race-hook" "$BATS_TEST_DIRNAME/.." <<'PY'
+import json, os, stat, subprocess, sys
+project, hook, repo = sys.argv[1:]
+sys.path.insert(0, os.path.join(repo, "tests", "lib"))
+from rig_test_timeout import communicate
 target = project + "/.agents/skills/copied/SKILL.md"
 environment = os.environ.copy()
 environment.update(PYTHONPATH=hook, RACE_TARGET=target)
@@ -162,12 +166,8 @@ process = subprocess.Popen([project + "/bin/rig", "doctor", "fix", "--check",
 # A blocked FIFO open never returns, so any finite budget still catches the
 # hang. Doctor's own startup takes ~3 s on a loaded macOS runner, which made a
 # 4 s budget fail spuriously (#726); 30 s keeps the guard without that race.
-try:
-    output, error = process.communicate(timeout=30)
-except subprocess.TimeoutExpired:
-    os.killpg(process.pid, signal.SIGKILL)
-    process.communicate()
-    raise AssertionError("parity repair blocked on a raced FIFO")
+# RIG_TEST_TIMEOUT_SCALE lifts it further on a slow host.
+output, error = communicate(process, 30, "parity repair blocked on a raced FIFO")
 result = json.loads(output)
 assert process.returncode == 3 and result["status"] == "partial", (process.returncode, result, error)
 assert any(item["path"] == ".agents/skills/copied/SKILL.md" for item in result["refusals"]), result

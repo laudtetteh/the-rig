@@ -23,6 +23,8 @@
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
 
+load timeout
+
 setup() {
   TEMP_DIR="$(mktemp -d)"
   TEST_PROJECT="$TEMP_DIR/project"
@@ -119,10 +121,11 @@ teardown() { rm -rf "$TEMP_DIR"; }
   # test harness itself, not a real product hang (confirmed by comparing
   # against `expect`, which drains as it goes and never showed the false
   # hang for anything other than the two real, since-fixed bugs).
-  run python3 - "$INSTALLER" "$TEST_PROJECT" "$DRIFT_REPO" <<'PY'
-import os, pty, select, subprocess, sys, time
+  run python3 - "$INSTALLER" "$TEST_PROJECT" "$DRIFT_REPO" "$(rig_test_timeout_seconds 300)" <<'PY'
+import os, pty, select, signal, subprocess, sys, time
 
-installer, target, drift_repo = sys.argv[1:4]
+installer, target, drift_repo, budget = sys.argv[1:5]
+budget = float(budget)
 env = dict(os.environ)
 env["_RIG_DRIFT_DIR"] = drift_repo
 
@@ -131,33 +134,47 @@ proc = subprocess.Popen(
     ["bash", installer, "--project-only", "--target", target,
      "--project-name", "Test", "--tracking", "repo", "--strategy", "agent-plan"],
     stdin=slave_fd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+    start_new_session=True,
 )
 os.close(slave_fd)
 
 stdout_fd = proc.stdout.fileno()
 out_chunks = []
-deadline = time.time() + 25
-while True:
-    if proc.poll() is not None:
-        break
-    if time.time() > deadline:
-        proc.kill()
-        proc.wait()
-        os.close(master_fd)
-        sys.stderr.write("HUNG: process did not exit within timeout\n")
-        sys.exit(1)
-    ready, _, _ = select.select([stdout_fd], [], [], 0.1)
-    if stdout_fd in ready:
-        chunk = os.read(stdout_fd, 65536)
-        if chunk:
-            out_chunks.append(chunk)
+deadline = time.time() + budget
+try:
+    while proc.poll() is None:
+        if time.time() > deadline:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.wait()
+            sys.stderr.write("HUNG: process did not exit within %gs\n" % budget)
+            sys.exit(1)
+        ready, _, _ = select.select([stdout_fd], [], [], 0.1)
+        if stdout_fd in ready:
+            chunk = os.read(stdout_fd, 65536)
+            if chunk:
+                out_chunks.append(chunk)
 
-while True:
-    chunk = os.read(stdout_fd, 65536)
-    if not chunk:
-        break
-    out_chunks.append(chunk)
-os.close(master_fd)
+    # Bound the post-exit drain too: an orphaned grandchild can hold the write
+    # end of the pipe open forever even after the installer itself exited.
+    try:
+        tail, _ = proc.communicate(timeout=max(1.0, deadline - time.time()))
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        sys.stderr.write("HUNG: output pipe stayed open past %gs\n" % budget)
+        sys.exit(1)
+    out_chunks.append(tail)
+finally:
+    # The pty is the point of the test: stdin stays a real TTY (no EOF) while
+    # the installer runs, so a blocking read is reachable. Closing the master
+    # here is the deterministic EOF on every exit path, including a hang.
+    os.close(master_fd)
 
 sys.stdout.buffer.write(b"".join(out_chunks))
 sys.exit(proc.returncode)
@@ -194,42 +211,52 @@ PY
     --project-name Test --tracking repo --strategy upgrade
   [ "$status" -eq 0 ]
 
-  run python3 - "$INSTALLER" "$TEST_PROJECT" <<'PY'
-import os, pty, select, subprocess, sys, time
+  run python3 - "$INSTALLER" "$TEST_PROJECT" "$(rig_test_timeout_seconds 300)" <<'PY'
+import os, pty, select, signal, subprocess, sys, time
 
-installer, target = sys.argv[1:3]
+installer, target, budget = sys.argv[1:4]
+budget = float(budget)
 
 master_fd, slave_fd = pty.openpty()
 proc = subprocess.Popen(
     ["bash", installer, "--project-only", "--strategy", "agent-plan"],
     stdin=slave_fd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=target,
+    start_new_session=True,
 )
 os.close(slave_fd)
 
 stdout_fd = proc.stdout.fileno()
 out_chunks = []
-deadline = time.time() + 25
-while True:
-    if proc.poll() is not None:
-        break
-    if time.time() > deadline:
-        proc.kill()
-        proc.wait()
-        os.close(master_fd)
-        sys.stderr.write("HUNG: process did not exit within timeout\n")
-        sys.exit(1)
-    ready, _, _ = select.select([stdout_fd], [], [], 0.1)
-    if stdout_fd in ready:
-        chunk = os.read(stdout_fd, 65536)
-        if chunk:
-            out_chunks.append(chunk)
+deadline = time.time() + budget
+try:
+    while proc.poll() is None:
+        if time.time() > deadline:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.wait()
+            sys.stderr.write("HUNG: process did not exit within %gs\n" % budget)
+            sys.exit(1)
+        ready, _, _ = select.select([stdout_fd], [], [], 0.1)
+        if stdout_fd in ready:
+            chunk = os.read(stdout_fd, 65536)
+            if chunk:
+                out_chunks.append(chunk)
 
-while True:
-    chunk = os.read(stdout_fd, 65536)
-    if not chunk:
-        break
-    out_chunks.append(chunk)
-os.close(master_fd)
+    try:
+        tail, _ = proc.communicate(timeout=max(1.0, deadline - time.time()))
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        sys.stderr.write("HUNG: output pipe stayed open past %gs\n" % budget)
+        sys.exit(1)
+    out_chunks.append(tail)
+finally:
+    os.close(master_fd)
 
 sys.stdout.buffer.write(b"".join(out_chunks))
 sys.exit(proc.returncode)

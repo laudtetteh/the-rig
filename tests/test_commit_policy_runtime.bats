@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+load timeout
+
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   TEST_PROJECT="$BATS_TEST_TMPDIR/project"
@@ -97,10 +99,12 @@ install_hooks() {
 
 @test "tracker helper refuses a nonregular project configuration" {
   mkfifo "$BATS_TEST_TMPDIR/config-pipe"
-  run python3 - "$TEST_PROJECT/bin/rig-tracker-config.py" "$BATS_TEST_TMPDIR/config-pipe" <<'PY'
+  local guard
+  guard="$(rig_test_timeout_seconds 10)"
+  run python3 - "$TEST_PROJECT/bin/rig-tracker-config.py" "$BATS_TEST_TMPDIR/config-pipe" "$guard" <<'PY'
 import subprocess, sys
 result = subprocess.run([sys.executable, sys.argv[1], "show", sys.argv[2]],
-                        capture_output=True, text=True, timeout=3)
+                        capture_output=True, text=True, timeout=float(sys.argv[3]))
 print(result.stderr)
 raise SystemExit(result.returncode)
 PY

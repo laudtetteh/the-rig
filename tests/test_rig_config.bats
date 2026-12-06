@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # Shared single-value CLAUDE.md setting reader (bin/rig-config, issue #698).
 
+load timeout
+
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   READER="$REPO_ROOT/templates/project/bin/rig-config"
@@ -105,10 +107,12 @@ setup() {
 
 @test "rig-config: a nonregular CLAUDE.md is refused without blocking" {
   mkfifo "$BATS_TEST_TMPDIR/config-pipe"
-  run python3 - "$READER" "$BATS_TEST_TMPDIR/config-pipe" <<'PY'
+  local guard
+  guard="$(rig_test_timeout_seconds 10)"
+  run python3 - "$READER" "$BATS_TEST_TMPDIR/config-pipe" "$guard" <<'PY'
 import subprocess, sys
 result = subprocess.run([sys.executable, sys.argv[1], "get", sys.argv[2], "commit-cleanup"],
-                        capture_output=True, text=True, timeout=5)
+                        capture_output=True, text=True, timeout=float(sys.argv[3]))
 print(result.stderr)
 raise SystemExit(result.returncode)
 PY

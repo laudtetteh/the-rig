@@ -66,6 +66,35 @@ SH
   [[ "$output" == *"positive integer"* ]] || return 1
 }
 
+@test "the harness budget scales but keeps a finite default and rejects a disabling value" {
+  run bash -c 'source "$1/tests/timeout.bash"; rig_test_timeout_seconds 4' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ "$output" = 4 ]
+
+  run env RIG_TEST_TIMEOUT_SCALE=2.5 bash -c \
+    'source "$1/tests/timeout.bash"; rig_test_timeout_seconds 4' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ "$output" = 10 ]
+
+  run env RIG_TEST_TIMEOUT_SCALE=0 bash -c \
+    'source "$1/tests/timeout.bash"; rig_test_timeout_seconds 4' _ "$REPO_ROOT"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"must be a number >= 1"* ]] || return 1
+
+  run env RIG_TEST_TIMEOUT_SCALE=banana bash -c \
+    'source "$1/tests/timeout.bash"; rig_test_timeout_seconds 4' _ "$REPO_ROOT"
+  [ "$status" -eq 2 ]
+}
+
+@test "the scale override raises the bound without masking a seeded hang" {
+  local start="$SECONDS"
+  run bash -c 'source "$1/tests/timeout.bash"; RIG_TEST_TIMEOUT_SCALE=2 rig_timeout 1 sleep 60' _ "$REPO_ROOT"
+  local elapsed=$((SECONDS - start))
+  echo "# scaled rig_timeout 1 sleep 60 -> status ${status} after ${elapsed}s"
+  [ "$status" -ne 0 ]
+  [ "$elapsed" -le 15 ] || { echo "scaled guard let the seeded hang run ${elapsed}s"; return 1; }
+}
+
 @test "a successful guarded command returns at once, not at its timeout" {
   # The watchdog must not hold the caller's pipe open: bats `run` waits on
   # that pipe, so an unreaped watchdog would make every passing call cost its

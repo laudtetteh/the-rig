@@ -9,9 +9,18 @@
 #   run rig_timeout 60 bash "$INSTALLER" --project-only ...
 #
 # The default is 60 seconds; override per call or via
-# RIG_TEST_TIMEOUT_SECONDS. On a timeout the guarded command dies from
-# SIGALRM (exit status 142), which fails the calling test instead of
-# hanging it.
+# RIG_TEST_TIMEOUT_SECONDS (both are the *base* before any scale). On a
+# timeout the guarded command dies from SIGALRM (exit status 142), which
+# fails the calling test instead of hanging it.
+#
+# Every bound is a *harness convenience budget*, never a product timeout.
+# A loaded developer machine or a slow CI runner can legitimately need many
+# times the local wall clock, so RIG_TEST_TIMEOUT_SCALE multiplies each
+# selected bound (for example RIG_TEST_TIMEOUT_SCALE=4). It cannot disable
+# the guard: the scaled value is still finite, and values below 1 are
+# refused so a typo cannot silently tighten a test into flakiness.
+# rig_test_timeout_seconds exposes the same maths to tests that pass their
+# budget into a Python subprocess guard.
 #
 # Without perl the helper falls back to a watchdog that keeps the command's
 # stdin, escalates TERM to KILL, and reaps itself. RIG_TEST_NO_PERL=1 forces
@@ -19,6 +28,37 @@
 #
 # Load from a Bats file with:
 #   load timeout
+
+# Print the effective harness budget for a base number of seconds.
+# RIG_TEST_TIMEOUT_SCALE is a multiplier (integer or decimal, >= 1).
+rig_test_timeout_seconds() {
+  local base="${1:-60}" scale="${RIG_TEST_TIMEOUT_SCALE:-1}"
+  case "$base" in
+    ''|*[!0-9]*|0)
+      echo "rig_test_timeout_seconds: timeout must be a positive integer, got '$base'" >&2
+      return 2
+      ;;
+  esac
+  # Round up so a decimal scale never shrinks a one-second budget. awk is
+  # available on macOS and every CI image; bash 3.2 has no floating point and
+  # its case globbing cannot reliably match `[0-9]*.[0-9]*` (2.5 fails while
+  # 10.5 matches), so validation and maths live in awk.
+  local awk_status
+  awk -v base="$base" -v scale="$scale" 'BEGIN {
+    if (scale !~ /^[0-9]+([.][0-9]+)?$/) exit 2
+    if (scale + 0 < 1) exit 2
+    value = base * scale
+    whole = int(value)
+    if (value > whole) whole++
+    if (whole < 1) whole = 1
+    printf "%d\n", whole
+  }'
+  awk_status=$?
+  if [ "$awk_status" -ne 0 ]; then
+    echo "rig_test_timeout_seconds: RIG_TEST_TIMEOUT_SCALE must be a number >= 1, got '$scale'" >&2
+    return 2
+  fi
+}
 
 rig_timeout() {
   local seconds="${1:-}"
@@ -28,17 +68,7 @@ rig_timeout() {
   if [ -z "$seconds" ]; then
     seconds="${RIG_TEST_TIMEOUT_SECONDS:-60}"
   fi
-
-  case "$seconds" in
-    ''|*[!0-9]*)
-      echo "rig_timeout: timeout must be a positive integer, got '$seconds'" >&2
-      return 2
-      ;;
-  esac
-  if [ "$seconds" -lt 1 ]; then
-    echo "rig_timeout: timeout must be at least 1 second" >&2
-    return 2
-  fi
+  seconds="$(rig_test_timeout_seconds "$seconds")" || return 2
 
   if [ "${RIG_TEST_NO_PERL:-}" != 1 ] && command -v perl >/dev/null 2>&1; then
     perl -e 'alarm shift; exec @ARGV or die "exec failed: $!\n"' -- "$seconds" "$@"
