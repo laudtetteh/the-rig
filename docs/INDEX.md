@@ -21,6 +21,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`brain-injection-budget.md`](brain-injection-budget.md) | Always-on brain budget: before/after injected sizes, the core/on-demand split, and the checks that enforce it (#798/#799) |
 | [`glossary.md`](glossary.md) | Short definitions of Rig storage, identity, manifest, checkpoint, obligation, provider adapter, and documentation-class terms |
 | [`customizing.md`](customizing.md) | Configuring and extending The Rig: hooks, commands, rules, settings, tracking modes |
+| [`upgrade-runbook.md`](upgrade-runbook.md) | Operator runbook for upgrades: strategies and defaults, report/backup locations, conflict reports and `ours`/`markers`, recovery, rollback, exit codes, #963 refusal causes, and provider limits (#928) |
 | [`rig-tips.md`](rig-tips.md) | Rig tips: delivery providers, the `--list`/`--show`/`--reset` entry points, controls, the trigger model, and the per-command coverage matrix (#722) |
 | [`command-prefix-audit.md`](command-prefix-audit.md) | Per-reference decisions for the #715 public command and skill prefix migration |
 | [`rig-dir-path-audit.md`](rig-dir-path-audit.md) | Line-level root decisions for unambiguous paths in shipped guidance (#720) |
