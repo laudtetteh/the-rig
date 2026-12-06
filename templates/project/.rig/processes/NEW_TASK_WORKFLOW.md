@@ -127,8 +127,9 @@ Before creating a new branch for this task, verify the configured base branch
 ```bash
 BASE=$(grep "^base-branch:" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
 BASE="${BASE:-main}"
-git fetch origin "$BASE" --quiet 2>/dev/null || true
-AHEAD=$(git rev-list HEAD..origin/"$BASE" --count 2>/dev/null || echo 0)
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" --quiet 2>/dev/null || true
+AHEAD=$(git rev-list HEAD.."$REMOTE/$BASE" --count 2>/dev/null || echo 0)
 ```
 
 **If AHEAD > 0:** `$BASE` has new commits. Pull before branching — otherwise the new branch

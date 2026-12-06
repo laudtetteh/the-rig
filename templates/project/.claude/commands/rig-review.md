@@ -105,7 +105,7 @@ git diff "<sha>"..HEAD || exit 1
 
 Rules for a delta review:
 
-- Scope is `<sha>..HEAD`, not `origin/$BASE...HEAD`. Do not repeat the whole
+- Scope is `<sha>..HEAD`, not `$REMOTE/$BASE...HEAD`. Do not repeat the whole
   diff, but do re-read every earlier finding whose code still exists at HEAD.
 - Re-check dependency surfaces the delta touches, including generated artifacts
   and docs describing the changed behavior.
@@ -187,10 +187,11 @@ findings phase with validation marked failed.
 ## Step 4 — Diff analysis
 
 ```bash
-git fetch origin "$BASE" || exit 1
-git diff --stat "origin/$BASE"...HEAD || exit 1
-git diff --name-only "origin/$BASE"...HEAD || exit 1
-git diff "origin/$BASE"...HEAD || exit 1
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" || exit 1
+git diff --stat "$REMOTE/$BASE"...HEAD || exit 1
+git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1
+git diff "$REMOTE/$BASE"...HEAD || exit 1
 ```
 
 For each changed file, produce a one-line summary of what changed and why (infer from the diff context).

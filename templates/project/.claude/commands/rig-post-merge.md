@@ -115,7 +115,7 @@ Report briefly:
 Report the current branch and uncommitted paths. Preserve both. A dirty or
 shared feature checkout can verify a merged PR without switching branches:
 POST_MERGE_WORKFLOW Step 1 fetches `[BASE_BRANCH]` and checks each exact merge
-SHA for ancestry on `origin/[BASE_BRANCH]`. A later `HEAD` is normal when two
+SHA for ancestry on the configured base remote's `[BASE_BRANCH]` (`git-remote:`, default `origin`). A later `HEAD` is normal when two
 PRs merged. Set `POST_MERGE_EXPECTED_SHAS` from the report's full-SHA batch
 ledger, oldest first, and retain the last verified SHA as
 `POST_MERGE_ACK_SHA` in the working context.
@@ -191,7 +191,7 @@ If `/rig-post-merge` is skipped, print instead:
 ```
 ## Post-merge report — skipped — [date]
 
-**Reason:** [no merged PR | expected SHA not on origin/[BASE_BRANCH] | tracked Rig housekeeping needs a clean base checkout | other concrete reason]
+**Reason:** [no merged PR | expected SHA not on the base remote's [BASE_BRANCH] | tracked Rig housekeeping needs a clean base checkout | other concrete reason]
 **Next action:** [merge a PR first | use a clean base checkout without changing this worktree | run /rig-wrap only | other concrete action]
 ```
 

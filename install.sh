@@ -1322,6 +1322,7 @@ INSTALL_FEATURE_DOCS=false # set via --feature-docs      (gates doc-feature/feat
 INSTALL_SUBAGENTS=false    # set via --subagents          (gates subagent-start.sh + SubagentStart hook)
 INSTALL_CONTRIBUTE=false   # set via --contribute         (gates rig-gaps.md + rig-propose.md)
 INSTALL_NOTIFICATIONS=false
+_FLAG_NO_GITHUB_TEMPLATES=false # set via --no-github-templates (omit .github/)
 _FLAG_GLOBAL_AGENT=""
 _FLAG_PROJECT_AGENT=""
 PREFLIGHT_ONLY=false
@@ -1351,6 +1352,7 @@ for arg in "$@"; do
     --subagents)        INSTALL_SUBAGENTS=true ;;
     --contribute)       INSTALL_CONTRIBUTE=true ;;
     --notifications)    INSTALL_NOTIFICATIONS=true ;;
+    --no-github-templates) _FLAG_NO_GITHUB_TEMPLATES=true ;;
     --preflight)        PREFLIGHT_ONLY=true ;;
     --recover)          RECOVER_ONLY=true; _FLAG_STRATEGY="upgrade" ;;
     --repair-stale)     REPAIR_STALE=true; _FLAG_STRATEGY="upgrade" ;;
@@ -1416,7 +1418,8 @@ for arg in "$@"; do
       echo "  --target <path>       Set target project directory."
       echo "  --project-name <name> Set project name (used in CLAUDE.md substitution)."
       echo "  --base-branch <name>  Set base branch name. Default: the single base-branch:"
-      echo "                        line in the target CLAUDE.md, then origin/HEAD, then main."
+      echo "                        line in the target CLAUDE.md, then the configured"
+      echo "                        git-remote's HEAD, then origin/HEAD, then main."
       echo "                        Substituted into workflow examples and CLAUDE.md."
       echo "  --tracking <mode>     Set .rig/ tracking mode without a prompt."
       echo "                        Values: repo | local | external | stealth"
@@ -1462,6 +1465,10 @@ for arg in "$@"; do
       echo "                        Codex: installs \$CODEX_HOME/bin/rig-notify when"
       echo "                        CODEX_HOME is set (default ~/.agents/bin), which the"
       echo "                        project .codex hook adapter invokes. macOS only."
+      echo "  --no-github-templates  Omit .github/ issue and PR templates (for projects"
+      echo "                        tracked outside GitHub). A target CLAUDE.md that"
+      echo "                        already declares a non-GitHub issue-tracking: value"
+      echo "                        omits them by default."
       blank
       echo "Provider configuration roots (issue #706):"
       echo "  CLAUDE_CONFIG_DIR     Relocates the global Claude layer from ~/.claude."
@@ -2594,6 +2601,25 @@ require_configured_base_branch() {
   fi
   [[ -z "$configured" ]] || require_supported_base_branch "$configured"
   printf '%s' "$configured"
+}
+
+# Prints the base remote configured by `git-remote:` in CLAUDE.md "$1", or
+# `origin` when the setting or the file is absent (#703). Delegates to the
+# shipped resolver (`bin/rig base-remote`) so the installer's base detection
+# and every installed workflow read the value the same way.
+read_configured_git_remote() {
+  local claude_md="$1" resolver="$SCRIPT_DIR/templates/project/bin/rig" value status=0
+  if [[ -f "$resolver" ]]; then
+    value="$(bash "$resolver" base-remote "$claude_md")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+      error "$claude_md has an invalid or duplicate git-remote: setting (resolver exit $status)."
+      error "Keep exactly one git-remote: line naming a git remote, or remove it to use origin."
+      exit 1
+    fi
+    printf '%s' "$value"
+    return 0
+  fi
+  printf 'origin'
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -6665,7 +6691,7 @@ if [[ "$DO_PROJECT" == true ]]; then
   # Precedence: --base-branch, then the `base-branch:` already configured in
   # the target's CLAUDE.md (the file every runtime workflow reads, so an
   # upgrade must never substitute anything else into workflow files -- issue
-  # #659), then origin/HEAD, then main.
+  # #659), then the configured git-remote's HEAD, then origin/HEAD, then main.
   _CONFIGURED_BASE=""
   if [[ -z "$_FLAG_BASE_BRANCH" ]]; then
     # Not in a $(...) subshell: require_configured_base_branch exits the
@@ -6681,11 +6707,16 @@ if [[ "$DO_PROJECT" == true ]]; then
   elif [[ -n "$_CONFIGURED_BASE" ]]; then
     BASE_BRANCH="$_CONFIGURED_BASE"
   else
-    # Try to auto-detect from git
+    # Try to auto-detect from git. The configured base remote wins; origin/HEAD
+    # remains a fallback for an old project that names a remote it never added.
     _DETECTED_BASE=""
     if command -v git >/dev/null 2>&1 && git -C "$TARGET" rev-parse --git-dir >/dev/null 2>&1; then
+      _BASE_REMOTE="$(read_configured_git_remote "$TARGET/CLAUDE.md")" || exit 1
       # git symbolic-ref exits 128 when there's no remote; pipefail would propagate that.
-      _DETECTED_BASE="$(git -C "$TARGET" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/origin/||')" || true
+      _DETECTED_BASE="$(git -C "$TARGET" symbolic-ref "refs/remotes/$_BASE_REMOTE/HEAD" 2>/dev/null | sed "s|refs/remotes/$_BASE_REMOTE/||")" || true
+      if [[ -z "$_DETECTED_BASE" && "$_BASE_REMOTE" != "origin" ]]; then
+        _DETECTED_BASE="$(git -C "$TARGET" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/origin/||')" || true
+      fi
     fi
     _DEFAULT_BASE="${_DETECTED_BASE:-main}"
     # Only prompt when stdin is a TTY (skip in non-interactive/CI contexts).
@@ -7086,6 +7117,19 @@ PYEOF
 
   blank
 
+  # Succeeds when CLAUDE.md "$1" already declares issue-tracking: to a value other
+  # than github. An absent line or an absent file counts as github (the shipped
+  # default), so a fresh install and an existing GitHub project keep .github/.
+  target_declares_non_github_tracker() {
+    local claude_md="$1" count value
+    [[ -f "$claude_md" ]] || return 1
+    count="$(grep -c '^issue-tracking:' "$claude_md" 2>/dev/null || true)"
+    [[ "${count:-0}" -eq 1 ]] || return 1
+    value="$(sed -n 's/^issue-tracking:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$claude_md" 2>/dev/null |
+      sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" || true)"
+    [[ -n "$value" && "$value" != "github" ]]
+  }
+
   # ── COMPONENT SELECTION ───────────────────────────────────────────────────
   # Skipped for intents 1–4 and when --target flag is provided.
   # Only shown for Custom (intent 5) when the user hasn't bypassed interactivity.
@@ -7110,8 +7154,15 @@ PYEOF
   INSTALL_CLAUDE_HOOKS=true
   INSTALL_COMMANDS=true
   INSTALL_GIT_HOOKS=true
-  INSTALL_GITHUB=true
   INSTALL_PROJECT_BRIEF=true
+  # GitHub issue/PR templates are opt-out for non-GitHub trackers (#704). An
+  # absent setting, a fresh target, and an existing GitHub project all keep
+  # today's behavior; --no-github-templates wins over the automatic default.
+  _GITHUB_TEMPLATES_DEFAULT="y"
+  if target_declares_non_github_tracker "$TARGET/CLAUDE.md"; then
+    _GITHUB_TEMPLATES_DEFAULT="n"
+  fi
+  [[ "$_GITHUB_TEMPLATES_DEFAULT" == "y" ]] && INSTALL_GITHUB=true || INSTALL_GITHUB=false
 
   if ! has_agent "$PROJECT_AGENT" claude; then
     INSTALL_CLAUDE_HOOKS=false
@@ -7134,9 +7185,17 @@ PYEOF
     confirm "Install Claude Code hooks (.claude/hooks/, settings.json)?" "y" && INSTALL_CLAUDE_HOOKS=true || INSTALL_CLAUDE_HOOKS=false
     confirm "Install slash commands (.claude/commands/)?" "y"      && INSTALL_COMMANDS=true    || INSTALL_COMMANDS=false
     confirm "Install git hooks (.husky/, .gitleaks.toml)?" "y"     && INSTALL_GIT_HOOKS=true   || INSTALL_GIT_HOOKS=false
-    confirm "Install GitHub templates (.github/)?" "y"             && INSTALL_GITHUB=true       || INSTALL_GITHUB=false
+    confirm "Install GitHub templates (.github/)?" "$_GITHUB_TEMPLATES_DEFAULT" && INSTALL_GITHUB=true || INSTALL_GITHUB=false
     confirm "Install PROJECT_BRIEF.md template?" "y"               && INSTALL_PROJECT_BRIEF=true || INSTALL_PROJECT_BRIEF=false
     blank
+  fi
+  # The explicit flag is authoritative in every mode.
+  if [[ "$_FLAG_NO_GITHUB_TEMPLATES" == true ]]; then
+    INSTALL_GITHUB=false
+  fi
+  if [[ "$INSTALL_GITHUB" != true && "$_FLAG_NO_GITHUB_TEMPLATES" != true &&
+        "$_GITHUB_TEMPLATES_DEFAULT" == "n" ]]; then
+    info "GitHub templates: omitted (CLAUDE.md declares a non-GitHub issue-tracking: value; use the interactive answer or install them manually if needed)."
   fi
 
   blank

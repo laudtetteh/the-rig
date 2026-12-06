@@ -14,6 +14,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | Setting | Default | Values | What it controls |
 |---|---|---|---|
 | `base-branch:` | `main` | any branch name | Integration branch all PRs target |
+| `git-remote:` | `origin` | any git remote name | Remote used for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons; branch pushes keep the branch's own upstream |
 | `housekeeping:` | `direct-push` | `direct-push`, `pr-required` | How `/rig-post-merge` commits memory updates |
 | `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which tracker is required and the commit reference format |
 | `issue-ref-pattern:` | *(unset)* | any extended regular expression | Optional full-reference validation for other trackers |
@@ -25,6 +26,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | `progress-keep:` | `20` | `off`, or a positive integer | Newest `PROGRESS.md` entries kept by `/rig-wrap`; older entries move to `PROGRESS_archive.md` |
 | `errors-keep:` | `30` | `off`, or a positive integer | Newest `ERRORS.md` entries kept by `/rig-wrap`; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on`, `off` | `type:`/`area:` label handling in ship, post-merge, watch, wrap, and PR review |
+| `pr-host:` | `github` | `github`, `none` | Whether `/rig-ship` stops after push with a manual PR checklist instead of using the GitHub CLI |
 | `rig-gaps-push-target:` | *(unset)* | absolute file path | Enables `/rig-gaps --push` for maintainers of The Rig |
 | `commit-types:` | `feat,fix,chore,refactor,docs,test,perf,devops,style` | any comma-separated list | Conventional Commit types the hook accepts |
 | `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | any comma-separated list | Branch prefixes the hook requires; base branches are exempt |
@@ -41,6 +43,22 @@ code or guidance consumer that reads it and the test that proves a non-default
 value changes behaviour. Adding a setting without a registry row, a consumer,
 and a probe fails CI.
 
+**`git-remote:`** names the remote used for base fetches, base-branch detection,
+and read-only comparisons such as `$REMOTE/$BASE`. It defaults to `origin` when
+absent. Feature-branch pushes keep the branch's own upstream, so a fork can fetch
+its base from `upstream` while pushing work to `origin`:
+
+```
+git-remote: upstream
+```
+
+With that setting, `/rig-ship`, `/rig-review`, `/rig-sweep`, `/rig-upgrade`, and
+the post-merge and new-task workflows compare against `upstream/<base>`. A branch
+with no upstream configured pushes to `origin`; a branch that already tracks a
+remote pushes to that remote. `bin/rig base-remote` prints the resolved value,
+and `bin/rig doctor` reports when the configured remote exists but is not a
+GitHub remote instead of silently skipping its PR-reference check.
+
 **`issue-tracking:`** shapes task intake and commit references. `github`
 requires `[#N]`; `none` skips the ticket requirement. Any other name accepts
 a user-supplied existing reference in brackets. Set `issue-ref-pattern:` to
@@ -48,6 +66,24 @@ an extended regular expression matched against the full reference, and
 `issue-ref-example:` to the example shown in instructions. Without a pattern,
 any nonempty bracketed reference is accepted. `linear`, `trello`, and `gus`
 retain their existing preset patterns and examples, which can be overridden.
+
+**`pr-host:`** selects who opens the pull request. The default is `github`, which
+uses the `gh` CLI for the existence check, metadata, labels, creation, review,
+and merge. Set `none` for a host with no `gh` support (or no PR host at all):
+`/rig-ship` and `SHIP_WORKFLOW.md` then make **no `gh pr` call**, skip every PR
+metadata, label, edit, and creation step, and stop after pushing the branch with
+the branch name, pushed range, base branch, and a manual PR checklist. Pair it
+with a non-GitHub tracker, for example:
+
+```
+issue-tracking: jira
+pr-host: none
+```
+
+`install.sh --no-github-templates` omits `.github/` for that kind of project. A
+target `CLAUDE.md` that already declares a non-GitHub `issue-tracking:` value
+omits `.github/` by default; a fresh target and an existing GitHub project keep
+today's behavior.
 
 **`pr-labels:`** controls `type:`/`area:` label handling in `/rig-ship`,
 `/rig-post-merge`, `/rig-watch`, `/rig-wrap` (PR freshness step), and

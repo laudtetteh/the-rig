@@ -164,7 +164,17 @@ issue-tracking: github
 task-intake: required   # required | suggest | off
 progress-keep: 20   # positive int | off
 errors-keep: 30     # positive int | off
+git-remote: origin
+pr-host: github
 ```
+
+<!--
+  `git-remote:` (default `origin`) selects the remote for base fetches,
+  base-branch detection, and `$REMOTE/$BASE`; branch pushes keep their own
+  upstream. `pr-host:` (default `github`) selects the PR host; `none` stops the
+  ship workflow after push with a manual PR checklist and no `gh pr` call.
+  Full detail for both is in `<repo>/docs/customizing.md`.
+-->
 
 `commit-types`, `branch-prefixes`, and `commit-subject-max-length` are also
 enforced by the commit hook. They are read through the shared

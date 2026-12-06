@@ -435,8 +435,12 @@ fi
 # ambiguity error instead of this step guessing a value.
 BASE_BRANCH=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null |
   sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" | head -1 || true)
+REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
 if [[ -z "$BASE_BRANCH" || "$BASE_BRANCH" == "[BASE_BRANCH]" ]]; then
-  BASE_BRANCH=$(git -C "$REPO" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's|^refs/remotes/origin/||' || true)
+  BASE_BRANCH=$(git -C "$REPO" symbolic-ref --quiet "refs/remotes/$REMOTE/HEAD" 2>/dev/null | sed "s|^refs/remotes/$REMOTE/||" || true)
+  if [[ -z "$BASE_BRANCH" && "$REMOTE" != "origin" ]]; then
+    BASE_BRANCH=$(git -C "$REPO" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's|^refs/remotes/origin/||' || true)
+  fi
 fi
 BASE_BRANCH="${BASE_BRANCH:-main}"
 if [[ "$(grep -c '^base-branch:' "$REPO/CLAUDE.md" 2>/dev/null || true)" -gt 1 ]]; then

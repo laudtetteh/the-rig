@@ -45,6 +45,7 @@ Commands:
   rig upgrade rollback      Undo one completed Rig upgrade
   rig codex                 Launch Codex with Rig context
   rig claude                Launch Claude Code with Rig context
+  rig base-remote           Print the configured base remote (default origin)
   rig version               Print the installed Rig version
 EOF
 }
@@ -66,6 +67,67 @@ rig_root() {
 rig_dir() {
   local root; root="$(rig_root)"
   python3 "$(dirname "${BASH_SOURCE[0]}")/rig-path.py" "$root"
+}
+# Print the base remote configured by `git-remote:` in the project CLAUDE.md
+# (#703): the remote used for base fetches, base-branch detection and read-only
+# comparisons such as "$REMOTE/$BASE". The default is `origin` when the setting
+# is absent. A branch push keeps the branch's own upstream and never uses this
+# value. Accept `--json` and one optional config path for callers that read a
+# CLAUDE.md before the project is installed (install.sh uses this).
+base_remote() {
+  local config value count json=false
+  if [[ "${1:-}" == "--json" ]]; then
+    json=true
+    shift
+  fi
+  if [[ $# -gt 1 ]]; then
+    printf 'ERROR: base-remote accepts at most one config path\n' >&2
+    return "$RIG_EXIT_USAGE"
+  fi
+  if [[ $# -eq 1 ]]; then
+    config="$1"
+  else
+    config="$(rig_root)/CLAUDE.md"
+  fi
+  if [[ ! -e "$config" && ! -L "$config" ]]; then
+    value="origin"
+  else
+    if [[ ! -f "$config" ]]; then
+      printf 'ERROR: %s must be a regular file\n' "$config" >&2
+      return 2
+    fi
+    count="$(grep -c '^git-remote:' "$config" 2>/dev/null || true)"
+    if [[ "${count:-0}" -gt 1 ]]; then
+      printf 'ERROR: %s sets git-remote: more than once:\n' "$config" >&2
+      grep -n '^git-remote:' "$config" >&2 || true
+      return 2
+    fi
+    # Match the shared rig-config grammar for one value: an optional `# comment`,
+    # one pair of surrounding matching quotes removed, and no second token.
+    value="$(sed -n 's/^git-remote:[[:space:]]*//p' "$config" 2>/dev/null | head -1)"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in
+      \"*) value="${value#\"}"; value="${value%%\"*}" ;;
+      \'*) value="${value#\'}"; value="${value%%\'*}" ;;
+      *) value="${value%%#*}"; value="${value%"${value##*[![:space:]]}"}" ;;
+    esac
+    if [[ "$value" == *[[:space:]]* ]]; then
+      printf "ERROR: invalid git-remote value '%s' in %s (one value expected)\n" "$value" "$config" >&2
+      return 2
+    fi
+    value="${value:-origin}"
+    case "$value" in
+      -*|/*|*/|.*|*..*|*[!A-Za-z0-9._/-]*)
+        printf "ERROR: invalid git-remote value '%s' in %s (use a git remote name)\n" "$value" "$config" >&2
+        return 2
+        ;;
+    esac
+  fi
+  if [[ "$json" == true ]]; then
+    printf '{"remote":"%s"}\n' "$value"
+  else
+    printf '%s\n' "$value"
+  fi
 }
 rig_common_dir() {
   local root="$1" value
@@ -164,6 +226,7 @@ command_help() {
     doctor) printf 'Usage: rig doctor [--json | --health]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only. --json prints the machine-readable report; --health prints\nonly failing and advisory checks with their fix hints (the /rig-status --health\nview). The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
     connector) printf 'Usage: rig connector preflight --skill ID [--evidence FILE|-] [--refresh] [--json]\n';;
     worktree) printf 'Usage: rig worktree bootstrap\n';;
+    base-remote) printf 'Usage: rig base-remote [--json] [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. --json emits {"remote":"..."}. Exits 2 on a duplicate or invalid\nsetting.\n';;
     upgrade) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
     session) cat <<'EOF'
 Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|obligation|decision> [options]
@@ -1784,12 +1847,15 @@ doctor() {
     usage_error "doctor options --json and --health are mutually exclusive" "$@"
     return
   fi
-  local _doctor_root _doctor_common _doctor_primary _doctor_paths
+  local _doctor_root _doctor_common _doctor_primary _doctor_paths _doctor_base_remote _doctor_remote_status=0
   _doctor_root="$(rig_root)"
   _doctor_common="$(rig_common_dir "$_doctor_root" || true)"
   _doctor_primary="$(dirname "${_doctor_common:-$_doctor_root/.git}")"
   _doctor_paths="$(rig_bootstrap_paths "$_doctor_primary" 2>/dev/null || printf '%s' "$RIG_WORKTREE_BOOTSTRAP_PATHS")"
-  RIG_ROOT="$_doctor_root" RIG_DIR="$(rig_dir)" RIG_BOOTSTRAP_PATHS="$_doctor_paths" python3 - "$@" <<'PY'
+  _doctor_base_remote="$(base_remote "$_doctor_root/CLAUDE.md")" || _doctor_remote_status=$?
+  RIG_ROOT="$_doctor_root" RIG_DIR="$(rig_dir)" RIG_BOOTSTRAP_PATHS="$_doctor_paths" \
+    RIG_BASE_REMOTE="$_doctor_base_remote" RIG_BASE_REMOTE_STATUS="$_doctor_remote_status" \
+    python3 - "$@" <<'PY'
 import hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys, tempfile, uuid
 sys.dont_write_bytecode = True
 
@@ -4055,40 +4121,58 @@ else:
 
 # Query PRs only when this is a GitHub-backed checkout and auth already passed;
 # this avoids surprising network activity in ordinary local/non-GitHub projects.
-remote = run(["git", "remote", "get-url", "origin"])
-remote_url = remote.stdout.strip() if remote is not None and remote.returncode == 0 else ""
-if tracker_valid and tracker == "github" and "github.com" in remote_url and authenticated:
-    prs = run(["gh", "pr", "list", "--state", "all", "--limit", "20", "--json", "title,body"])
-    try:
-        pr_data = json.loads(prs.stdout) if prs is not None and prs.returncode == 0 else None
-    except (TypeError, ValueError):
-        pr_data = None
-    if pr_data is None:
-        check("recent_pr_references", False, "unable to inspect GitHub PRs",
-              fix="gh pr list --state all --limit 20 --json title,body")
+# The configured base remote (#703) decides which remote is checked. A remote
+# that exists but is not GitHub is a reported finding, never a silent skip:
+# before #703, a fork whose GitHub repo was named `upstream` lost this check.
+base_remote_name = os.environ.get("RIG_BASE_REMOTE", "origin") or "origin"
+base_remote_status = os.environ.get("RIG_BASE_REMOTE_STATUS", "0")
+remote = run(["git", "remote", "get-url", base_remote_name])
+remote_exists = remote is not None and remote.returncode == 0
+remote_url = remote.stdout.strip() if remote_exists else ""
+if tracker_valid and tracker == "github":
+    if base_remote_status not in ("", "0"):
+        check("recent_pr_references", True,
+              "cannot resolve the git-remote setting the PR check reads",
+              state=SKIPPED)
+    elif not remote_exists:
+        check("recent_pr_references", True,
+              f"configured git-remote '{base_remote_name}' does not exist in this repository",
+              state=SKIPPED)
+    elif "github.com" not in remote_url:
+        check("recent_pr_references", False,
+              f"configured git-remote '{base_remote_name}' is not a GitHub remote ({remote_url or 'no URL'}); "
+              "recent PR references cannot be checked",
+              fix="set git-remote: to the GitHub remote in CLAUDE.md, or add that GitHub remote under the configured name")
+    elif not authenticated:
+        check("recent_pr_references", True, "GitHub authentication unavailable", state=SKIPPED)
     else:
-        # The helper owns the one # no-issue definition shared with the
-        # commit-msg hook, so an explicitly unlinked release PR is not drift
-        # while an ordinary unlinked PR still fails (#931).
-        unlinked = []
-        for pull_request in pr_data:
-            result = run([sys.executable, str(tracker_helper), "validate-pr",
-                          str(root / "CLAUDE.md")],
-                         input_text=json.dumps(pull_request))
-            if result is None or result.returncode != 0:
-                unlinked.append(pull_request.get("title", ""))
-        check("recent_pr_references", not unlinked,
-              f"{len(pr_data)-len(unlinked)}/{len(pr_data)} linked; first drift: {unlinked[0]}" if unlinked else f"{len(pr_data)}/{len(pr_data)} linked",
-              fix="gh pr list --state all --limit 20 --json title,body")
+        prs = run(["gh", "pr", "list", "--state", "all", "--limit", "20", "--json", "title,body"])
+        try:
+            pr_data = json.loads(prs.stdout) if prs is not None and prs.returncode == 0 else None
+        except (TypeError, ValueError):
+            pr_data = None
+        if pr_data is None:
+            check("recent_pr_references", False, "unable to inspect GitHub PRs",
+                  fix="gh pr list --state all --limit 20 --json title,body")
+        else:
+            # The helper owns the one # no-issue definition shared with the
+            # commit-msg hook, so an explicitly unlinked release PR is not drift
+            # while an ordinary unlinked PR still fails (#931).
+            unlinked = []
+            for pull_request in pr_data:
+                result = run([sys.executable, str(tracker_helper), "validate-pr",
+                              str(root / "CLAUDE.md")],
+                             input_text=json.dumps(pull_request))
+                if result is None or result.returncode != 0:
+                    unlinked.append(pull_request.get("title", ""))
+            check("recent_pr_references", not unlinked,
+                  f"{len(pr_data)-len(unlinked)}/{len(pr_data)} linked; first drift: {unlinked[0]}" if unlinked else f"{len(pr_data)}/{len(pr_data)} linked",
+                  fix="gh pr list --state all --limit 20 --json title,body")
 else:
     if not tracker_valid:
         reason = "requires a valid issue-tracking setting"
-    elif tracker != "github":
-        reason = f"not required for {tracker}"
-    elif "github.com" not in remote_url:
-        reason = "not a GitHub remote"
     else:
-        reason = "GitHub authentication unavailable"
+        reason = f"not required for {tracker}"
     check("recent_pr_references", True, reason, state=SKIPPED)
 
 # Connector declarations are local configuration only. Doctor validates the
@@ -7114,7 +7198,7 @@ main() {
   # Stop commands that can use Rig storage before a malformed .rigpath reaches
   # unchecked command substitutions. Task inventory has its own read-only
   # diagnostic contract for malformed pointers, so let it report ambiguity.
-  if [[ -n "$command" && "$command" != -h && "$command" != --help && "$command" != task ]]; then
+  if [[ -n "$command" && "$command" != -h && "$command" != --help && "$command" != task && "$command" != base-remote ]]; then
     local project_root
     project_root="$(rig_root)" || return 3
     python3 "$(dirname "${BASH_SOURCE[0]}")/rig-path.py" "$project_root" >/dev/null || return 3
@@ -7122,6 +7206,7 @@ main() {
   case "$command" in
     ""|-h|--help) usage;;
     -v|--version|version) [[ "$command" == version ]] && shift; version "$@";;
+    base-remote) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help base-remote; else base_remote "$@"; fi;;
     claude) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help claude; else launch_claude "$@"; fi;;
     codex) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help codex; else launch_codex "$@"; fi;;
     doctor) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help doctor; else doctor "$@"; fi;;

@@ -238,7 +238,7 @@ the delta rather than repeating the whole diff:
 
 Rules for that pass:
 
-- Review commits `reviewed-sha..HEAD`, not `origin/<base>...HEAD` again.
+- Review commits `reviewed-sha..HEAD`, not the configured base remote's `<base>...HEAD` again.
 - Re-open any earlier finding whose code is still present at the new head.
 - Re-check any surface the delta touches, including generated artifacts and
   docs that describe the changed behavior.

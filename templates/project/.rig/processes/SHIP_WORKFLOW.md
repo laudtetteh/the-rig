@@ -50,6 +50,23 @@ A label write always needs approval for that exact action.
 
 ---
 
+## PR host setting
+
+Read the PR-host setting once from the project root:
+
+<!-- pr-host-read:start -->
+```bash
+PR_HOST=$(python3 bin/rig-config get CLAUDE.md pr-host --default github --choices github,none) || exit 1
+```
+<!-- pr-host-read:end -->
+
+`PR_HOST` is `github` when the setting is absent. Under `none`, make no `gh pr`
+call in this workflow — including the PR-existence lookup — and skip every PR
+metadata, label, edit, creation, review, and merge step. Push the branch to its
+own upstream, print the manual PR block in Step 6, and stop.
+
+---
+
 ## Step 0 — Confirm the configured tracker reference
 
 From the project root, run
@@ -231,20 +248,21 @@ BASE="${BASE:-main}"
 ### 3b — Stale-main check (run before creating any new branch)
 
 ```bash
-git fetch origin "$BASE" --quiet 2>/dev/null || true
-AHEAD=$(git rev-list HEAD..origin/"$BASE" --count 2>/dev/null || echo 0)
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" --quiet 2>/dev/null || true
+AHEAD=$(git rev-list HEAD.."$REMOTE/$BASE" --count 2>/dev/null || echo 0)
 ```
 
 **If AHEAD > 0:**
 
 - **Low/Medium autonomy** — warn and pause:
-  > "`origin/$BASE` is $AHEAD commit(s) ahead of your current position.
+  > "`$REMOTE/$BASE` is $AHEAD commit(s) ahead of your current position.
   > Rebase onto the latest before branching? [yes / no — branch anyway]"
-  Wait for the user's answer. If yes: `git checkout "$BASE" && git pull`.
+  Wait for the user's answer. If yes: `git checkout "$BASE" && git pull "$REMOTE" "$BASE"`.
 
 - **High autonomy** — auto-update and note it:
   ```bash
-  git checkout "$BASE" && git pull
+  git checkout "$BASE" && git pull "$REMOTE" "$BASE"
   ```
   > "Pulled latest $BASE ($AHEAD new commit(s)) before branching."
 
@@ -434,6 +452,39 @@ In this order:
 
 ## Step 6 — Open the PR
 
+**If `PR_HOST` is `none`:** do not run any `gh pr` command in this step — no
+existence lookup, template detection, label proposal, or creation. Push the
+branch to its own upstream (never the configured base remote), print the manual
+block, and stop. Step 7's optional housekeeping commit still applies because it
+is a git commit on the branch, not a PR write.
+
+```bash
+BRANCH=$(git branch --show-current)
+[[ -n "$BRANCH" ]] || exit 1
+BASE=$(grep "^base-branch:" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')
+BASE="${BASE:-main}"
+REMOTE=$(bin/rig base-remote) || exit 1
+PUSH_REMOTE=$(git config --get "branch.$BRANCH.remote" || true)
+PUSH_REMOTE="${PUSH_REMOTE:-origin}"
+git push -u "$PUSH_REMOTE" "$BRANCH" || exit 1
+COUNT=$(git rev-list --count "$REMOTE/$BASE"..HEAD 2>/dev/null || echo 0)
+cat <<EOF
+Branch:       $BRANCH
+Pushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)
+Range:        $REMOTE/$BASE..HEAD
+Base branch:  $BASE
+
+Manual PR checklist (pr-host: none):
+- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.
+- [ ] Title: <type(scope): description> with the configured tracker reference.
+- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.
+- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.
+- [ ] Labels: apply the project's type:/area: conventions when the host supports them.
+- [ ] Request review, then merge through the host's own flow.
+EOF
+git log --oneline "$REMOTE/$BASE"..HEAD
+```
+
 **The PR body must describe what was actually built — not the original plan.**
 If scope changed during implementation, the PR body should note it explicitly. Reviewers
 read the PR description to understand what landed, not what was intended.
@@ -496,7 +547,9 @@ a remote PR head:
 ```bash
 BRANCH=$(git branch --show-current)
 [[ -n "$BRANCH" && "$BRANCH" != "$BASE" ]] || exit 1
-git push -u origin "$BRANCH" || exit 1
+PUSH_REMOTE=$(git config --get "branch.$BRANCH.remote" || true)
+PUSH_REMOTE="${PUSH_REMOTE:-origin}"
+git push -u "$PUSH_REMOTE" "$BRANCH" || exit 1
 ```
 
 Then create the PR. The `--label` flags change external label assignments.
@@ -548,11 +601,14 @@ else
 fi
 ```
 
-When made, this commit goes on the same PR branch before the PR is merged.
+When made, this commit goes on the same branch before it is merged or handed off.
 
 ---
 
 ## Step 8 — Review PR metadata at the merge boundary
+
+**If `PR_HOST` is `none`:** skip this step entirely. There is no PR metadata to
+fetch, review, edit, or gate a merge on; the workflow stopped after the push.
 
 After the last commit is pushed and the user asks to merge, fetch the PR's
 `number,state,isDraft,headRefOid,title,body,labels,commits` with

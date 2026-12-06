@@ -50,7 +50,7 @@ PY
 
 @test "review-comments: evidence is pinned to the PR head SHA and re-checked before reporting" {
   grep -Fq 'headRefOid' "$COMMAND"
-  grep -Fq 'git fetch origin "pull/$PR_NUMBER/head"' "$COMMAND"
+  grep -Fq 'git fetch "$REMOTE" "pull/$PR_NUMBER/head"' "$COMMAND"
   grep -Fq 'git show "$HEAD_SHA:<path>"' "$COMMAND"
   grep -Fq 'git worktree add --detach "$REVIEW_TREE" "$HEAD_SHA"' "$COMMAND"
   grep -Fq 'PR head moved during the assessment' "$COMMAND"

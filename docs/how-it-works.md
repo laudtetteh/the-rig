@@ -1121,6 +1121,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | Field | Default | Options | What it controls |
 |---|---|---|---|
 | `base-branch:` | `main` | Any branch name | The integration branch all PRs target |
+| `git-remote:` | `origin` | Any git remote name | Remote used for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons; branch pushes keep the branch's own upstream |
 | `housekeeping:` | `direct-push` | `direct-push` \| `pr-required` | How `/rig-post-merge` handles memory-update commits |
 | `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which issue tracker is required; shapes ref format in commit messages and intake wizard |
 | `issue-creator:` | `user` | `user` \| `agent` | GitHub only: `agent` drafts the exact issue and files it after separate approval; `user` waits for the user to provide a number |
@@ -1129,6 +1130,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | `progress-keep:` | `20` | `off` or a positive integer | Newest `PROGRESS.md` entries kept; older entries move to `PROGRESS_archive.md` |
 | `errors-keep:` | `30` | `off` or a positive integer | Newest `ERRORS.md` entries kept; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on` \| `off` | `off` suppresses label proposals and every `--label` flag; `on` warns and skips a missing expected label; unset keeps `type:`/`area:` labels required |
+| `pr-host:` | `github` | `github` \| `none` | `none` makes `/rig-ship` and `SHIP_WORKFLOW.md` skip every `gh pr` call, stop after push, and print a manual PR checklist |
 | `rig-gaps-push-target:` | *(unset)* | Absolute file path | Path to `RIG_GAPS.md` in the local Rig repo on this machine; enables `/rig-gaps --push` to append entries directly. Leave blank if The Rig repo isn't on this machine. |
 | `commit-types:` | `feat,fix,chore,refactor,docs,test,perf,devops,style` | Comma-separated list | Conventional Commit types the commit hook accepts |
 | `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | Comma-separated list | Branch prefixes the commit hook requires; base branches are exempt |
