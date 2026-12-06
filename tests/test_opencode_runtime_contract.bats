@@ -114,7 +114,7 @@ assert set(candidates) == {"1.18.10", "2.4.2", "2.4.5"}
 assert candidates["1.18.10"]["channel"] == "V1"
 assert candidates["2.4.2"]["channel"] == "V2"
 assert candidates["2.4.5"]["channel"] == "V2"
-assert candidates["2.4.5"]["support_claim"] is True
+assert candidates["2.4.5"]["support_claim"] is False
 assert candidates["2.4.5"]["fixture_results"]["guard_protected_paths"] == "verified on 2026-12-06"
 assert candidates["2.4.5"]["fixture_results"]["native_session_binding"] == "verified on 2026-12-06"
 assert candidates["2.4.5"]["fixture_results"]["prompt_context_and_compaction_observation"] == "verified on 2026-12-06"

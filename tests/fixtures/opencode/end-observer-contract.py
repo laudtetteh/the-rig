@@ -35,8 +35,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-EXPECTED = "2.4.2"
-SHA256 = "7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649"
+EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")
+SHA256 = os.environ.get("OPENCODE_SHA256", "7dd5099bc1ed60b0da5be4043c9f1a7573b81532b8c87e8347972d45a7261649")
 
 
 def free_port():

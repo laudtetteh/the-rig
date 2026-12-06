@@ -25,9 +25,11 @@ def verify_opencode_surfaces(data):
     """Require one classed row per surface and a row for every shipped adapter."""
     surfaces = {}
     declared = set()
-    for capability in data.get("capabilities", []):
-        if "opencode" not in capability.get("agents", []):
-            continue
+    opencode_rows = [capability for capability in data.get("capabilities", [])
+                     if "opencode" in capability.get("agents", [])]
+    if not opencode_rows:
+        return
+    for capability in opencode_rows:
         capability_class = capability.get("class") or capability.get("surface")
         if capability_class:
             surfaces.setdefault(capability_class, []).append(capability.get("id", "<unknown>"))
@@ -36,12 +38,12 @@ def verify_opencode_surfaces(data):
             match = OPENCODE_ADAPTER.fullmatch(path) if isinstance(path, str) else None
             if match:
                 declared.add(match.group(1))
-    if not surfaces:
-        # Synthetic manifests in focused tests do not model provider surfaces.
-        return
-    missing_surfaces = sorted(OPENCODE_SURFACES - surfaces.keys())
-    if missing_surfaces:
-        raise ValueError("OpenCode surface(s) have no capability row: " + ", ".join(missing_surfaces))
+    # The surface requirement is skipped for a manifest that does not model
+    # classes, but adapter coverage still runs: a shipped adapter must have a row.
+    if surfaces:
+        missing_surfaces = sorted(OPENCODE_SURFACES - surfaces.keys())
+        if missing_surfaces:
+            raise ValueError("OpenCode surface(s) have no capability row: " + ", ".join(missing_surfaces))
     plugins = os.path.join(_source_templates(), ".opencode", "plugins")
     if not os.path.isdir(plugins):
         return

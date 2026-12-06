@@ -98,12 +98,12 @@
       "channel": "V2",
       "source": "@opencode/cli-darwin-x64@2.4.5 from npm (https://www.npmjs.com/package/@opencode/cli-darwin-x64/v/2.4.5)",
       "binary_sha256": "690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1",
-      "mode": "isolated --standalone and foreground loopback API with a loopback mock model; temporary HOME/XDG/project roots",
-      "support_claim": true,
+      "mode": "checked-in fixtures with EXPECTED_VERSION=2.4.5 and OPENCODE_SHA256 set; isolated --standalone and foreground loopback API with a loopback mock model; temporary HOME/XDG/project roots",
+      "support_claim": false,
       "observed": [
         "opencode --version returned v2.4.5",
-        "The shipped guard adapter denied protected write, edit, shell, external shell, and malformed-write cases and allowed the permitted write (guard-contract.sh, 6 cases, 5 denials).",
-        "The session adapter observed the native ses_ ID on prompt/context/title/execute.before, matched execute.before to the prompt identity, and bound a root with no parent; a child reported parentID (session-binding-contract.py).",
+        "The shipped guard adapter denied protected write, edit, shell, external shell, and malformed-write cases and allowed the permitted write (guard-contract.sh, 6 cases, 5 denials, allowed write reports mutation_prevented null and postcondition_met true).",
+        "The session adapter observed the native ses_ ID on prompt/context/title/execute.before, and execute.before matched the prompt identity; the plugin saw a root with no parent. The runtime API separately reported a child session with parentID equal to the root (session-binding-contract.py); this is API lineage, not a plugin-side parentage claim.",
         "The lifecycle adapter recorded prompt admission, context snapshots, and a compaction started/failed pair, with 2 prompt and 2 context hook calls (prompt-compaction-contract.py).",
         "The observer adapter recorded exactly one durable session.deleted end (durableKey <sessionID>:12) and confirmed GET after delete returned 404 (end-observer-contract.py).",
         "Raw probe payloads are in version-evidence-2.4.5.json."

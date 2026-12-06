@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-EXPECTED = "2.4.2"
+EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")
 SES_RE = re.compile(r"^ses_[A-Za-z0-9_-]+$")
 
 

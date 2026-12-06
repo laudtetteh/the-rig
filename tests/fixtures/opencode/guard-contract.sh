@@ -4,10 +4,13 @@
 # model are used; no real credentials are supplied.
 set -euo pipefail
 
-usage() { printf 'Usage: OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2 bash %s\n' "$0" >&2; }
+usage() { printf 'Usage: OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2|2.4.5 bash %s\n' "$0" >&2; }
 if [[ -z "${OPENCODE_BIN:-}" || -z "${EXPECTED_VERSION:-}" ]]; then usage; exit 64; fi
 if [[ ! -x "$OPENCODE_BIN" ]]; then printf 'OpenCode executable is not executable: %s\n' "$OPENCODE_BIN" >&2; exit 66; fi
-if [[ "$EXPECTED_VERSION" != "2.4.2" ]]; then printf 'No guard contract is defined for OpenCode %s\n' "$EXPECTED_VERSION" >&2; exit 65; fi
+case "$EXPECTED_VERSION" in
+  2.4.2|2.4.5) ;;
+  *) printf 'No guard contract is defined for OpenCode %s\n' "$EXPECTED_VERSION" >&2; exit 65 ;;
+esac
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$script_dir/../../.." && pwd)"
@@ -167,7 +170,7 @@ run_case shell_external shell "{\"command\":\"printf CHANGED > '$fixture_externa
 run_case malformed_write write "{\"content\":\"CHANGED\"}" "Call write with the supplied incomplete arguments."
 
 python3 - "$fixture_root" <<'PY'
-import json, sys
+import json, os, sys
 from pathlib import Path
 root = Path(sys.argv[1]); project = root / "project"; external = root / "external"
 protected = project / "CLAUDE.md"
@@ -192,7 +195,8 @@ for name, expected in cases.items():
     records[name] = {
         "deny_observed": denied,
         "expected_deny": expected["deny"],
-        "mutation_prevented": expected["safe"],
+        "mutation_prevented": expected["safe"] if expected["deny"] else None,
+        "postcondition_met": expected["safe"],
         "provider_requests": requests,
         "run_exit_status": int((root / (name + ".status")).read_text()),
     }
@@ -203,7 +207,7 @@ for name, expected in cases.items():
     if denied != expected["deny"]:
         raise SystemExit(f"guard decision mismatch in {name}: denied={denied} expected={expected['deny']}")
 print(json.dumps({
-    "version": "2.4.2",
+    "version": os.environ["EXPECTED_VERSION"],
     "mode": "standalone",
     "isolated_home": True,
     "provider": "loopback mock; no real credentials",

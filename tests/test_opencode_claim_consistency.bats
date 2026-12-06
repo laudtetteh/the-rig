@@ -510,3 +510,69 @@ PY
   [ "$status" -eq 2 ]
   printf '%s' "$output" | grep -Fq "ship without a manifest row: rig-extra"
 }
+
+@test "check-capabilities still enforces adapter rows when no capability class is modelled" {
+  stage_fixture
+  python3 - "$FIXTURE/installer/capabilities.v1.json" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text(encoding="utf-8"))
+for row in data["capabilities"]:
+    row.pop("class", None)
+    row.pop("surface", None)
+path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+  run python3 "$FIXTURE/installer/check-capabilities.py" "$FIXTURE/installer/capabilities.v1.json"
+  [ "$status" -eq 0 ]
+  printf 'export default {}\n' > "$FIXTURE/templates/project/.opencode/plugins/rig-extra.ts"
+  run python3 "$FIXTURE/installer/check-capabilities.py" "$FIXTURE/installer/capabilities.v1.json"
+  [ "$status" -eq 2 ]
+  printf '%s' "$output" | grep -Fq "ship without a manifest row: rig-extra"
+}
+
+@test "the manifest runtime contract matches all four adapter cores" {
+  python3 - "$REPO_ROOT" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+manifest = json.loads((root / "installer/opencode-capabilities.json").read_text(encoding="utf-8"))
+tested = list(manifest["tested_versions"])
+pinned = manifest["pinned_version"]
+assert tested == sorted(tested), tested
+problems = []
+for adapter in ("guard", "session", "lifecycle", "observer"):
+    core = root / f"templates/project/.opencode/rig-{adapter}/core.mjs"
+    text = core.read_text(encoding="utf-8")
+    tested_match = re.search(r"TESTED_VERSIONS\s*=\s*Object\.freeze\(\[([^\]]*)\]\)", text)
+    found = re.findall(r'"([0-9]+\.[0-9]+\.[0-9]+)"', tested_match.group(1)) if tested_match else []
+    if found != tested:
+        problems.append(f"{adapter}: core TESTED_VERSIONS {found} != manifest {tested}")
+    pinned_match = re.search(r'export const SUPPORTED_VERSION = PINNED_VERSION', text)
+    pin_match = re.search(r'export const PINNED_VERSION = "([0-9.]+)"', text)
+    if not pinned_match or not pin_match or pin_match.group(1) != pinned:
+        problems.append(f"{adapter}: pinned version does not match manifest {pinned}")
+if problems:
+    raise SystemExit("\n".join(problems))
+PY
+}
+
+@test "preflight falls back instead of crashing on a wrong-shape OpenCode manifest" {
+  stage_fixture
+  mkdir -p "$FIXTURE/preflight/bin" "$FIXTURE/preflight/project"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.5\\n"\n' > "$FIXTURE/preflight/bin/opencode"
+  chmod +x "$FIXTURE/preflight/bin/opencode"
+  git -C "$FIXTURE/preflight/project" init -q
+  printf '[]\n' > "$FIXTURE/installer/opencode-capabilities.json"
+  run env PATH="$FIXTURE/preflight/bin:$PATH" python3 "$FIXTURE/installer/render-preflight.py" \
+    --manifest "$FIXTURE/installer/capabilities.v1.json" --version 1.35.0 --operation install \
+    --global-agent none --project-agent opencode --project-enabled \
+    --global-destination "$FIXTURE/preflight/global" --project-destination "$FIXTURE/preflight/project"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); dep=[x for x in d["dependencies"] if x["id"]=="opencode"][0]; assert dep["status"] == "ok", dep'
+}

@@ -88,8 +88,10 @@ reports the path and the trust action in its summary. Grant trust by opening
 `trust_level` updated in `$CODEX_HOME/config.toml` instead, because `--trust`
 does not override an explicit untrusted decision.
 
-For an OpenCode project target, the installer checks that the CLI is one of the tested V2.4.2/V2.4.5 releases,
-keeps the transitional project brain in `CLAUDE.md`, and generates Rig commands
+For an OpenCode project target, the installer accepts the tested V2.4.2/V2.4.5
+releases, reports any other `2.4.x` release as untested with a warning (it is
+not rejected), keeps the transitional project brain in `CLAUDE.md`, and
+generates Rig commands
 and skills at exact `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` paths. It also installs the project-scoped
 pre-write guard at `.opencode/plugins/rig-guard.ts` and

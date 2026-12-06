@@ -49,7 +49,9 @@ setup() {
 
 @test "guard live fixture is pinned and makes no lifecycle or parity claim" {
   FIXTURE="$REPO_ROOT/tests/fixtures/opencode/guard-contract.sh"
-  run grep -F 'EXPECTED_VERSION" != "2.4.2"' "$FIXTURE"
+  run grep -F '2.4.2|2.4.5)' "$FIXTURE"
+  [ "$status" -eq 0 ]
+  run grep -F '"version": os.environ["EXPECTED_VERSION"]' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F '"lifecycle_claim": False' "$FIXTURE"
   [ "$status" -eq 0 ]
@@ -77,7 +79,8 @@ for name in ("write_protected", "edit_protected", "shell_protected", "shell_exte
     assert case["mutation_prevented"] is True, (name, case)
     assert case["provider_requests"] > 0, (name, case)
 allowed = evidence["cases"]["write_allowed"]
-assert allowed["deny_observed"] is False and allowed["mutation_prevented"] is True, allowed
+assert allowed["deny_observed"] is False, allowed
+assert allowed["mutation_prevented"] is None and allowed["postcondition_met"] is True, allowed
 assert evidence["denial_log_entries"] == 5, evidence
 PY
 }

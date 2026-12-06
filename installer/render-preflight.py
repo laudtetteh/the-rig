@@ -65,14 +65,14 @@ def opencode_runtime_contract():
         minor = str(data.get("tested_minor") or ".".join(pinned.split(".")[:2]))
         minimum = str(data.get("minimum_tested_version") or tested[0])
         return pinned, tested, minor, minimum
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, AttributeError):
         return DEFAULT_TESTED_VERSIONS[-1], DEFAULT_TESTED_VERSIONS, "2.4", DEFAULT_TESTED_VERSIONS[0]
 
 
 def _version_tuple(value):
     try:
         return tuple(int(part) for part in value.split("."))
-    except (AttributeError, ValueError):
+    except (AttributeError, ValueError, TypeError):
         return ()
 
 

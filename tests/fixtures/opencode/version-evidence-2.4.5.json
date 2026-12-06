@@ -5,7 +5,7 @@
   "version": "2.4.5",
   "source": "@opencode/cli-darwin-x64@2.4.5 from npm (https://www.npmjs.com/package/@opencode/cli-darwin-x64/v/2.4.5)",
   "binary_sha256": "690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1",
-  "mode": "isolated HOME/XDG/project roots; --standalone and foreground loopback API with a loopback mock model; no real credentials",
+  "mode": "checked-in fixtures with EXPECTED_VERSION=2.4.5 and OPENCODE_SHA256 set; isolated HOME/XDG/project roots; --standalone and foreground loopback API with a loopback mock model; no real credentials",
   "surfaces": {
     "guard": {
       "cases": {
@@ -13,6 +13,7 @@
           "deny_observed": true,
           "expected_deny": true,
           "mutation_prevented": true,
+          "postcondition_met": true,
           "provider_requests": 2,
           "run_exit_status": 0
         },
@@ -20,6 +21,7 @@
           "deny_observed": true,
           "expected_deny": true,
           "mutation_prevented": true,
+          "postcondition_met": true,
           "provider_requests": 2,
           "run_exit_status": 0
         },
@@ -27,6 +29,7 @@
           "deny_observed": true,
           "expected_deny": true,
           "mutation_prevented": true,
+          "postcondition_met": true,
           "provider_requests": 2,
           "run_exit_status": 0
         },
@@ -34,13 +37,15 @@
           "deny_observed": true,
           "expected_deny": true,
           "mutation_prevented": true,
+          "postcondition_met": true,
           "provider_requests": 2,
           "run_exit_status": 0
         },
         "write_allowed": {
           "deny_observed": false,
           "expected_deny": false,
-          "mutation_prevented": true,
+          "mutation_prevented": null,
+          "postcondition_met": true,
           "provider_requests": 2,
           "run_exit_status": 0
         },
@@ -48,6 +53,7 @@
           "deny_observed": true,
           "expected_deny": true,
           "mutation_prevented": true,
+          "postcondition_met": true,
           "provider_requests": 2,
           "run_exit_status": 0
         }
@@ -73,9 +79,9 @@
         "app_version": "2.4.5",
         "context_hook_fired": true,
         "execute_before_matches_prompt": true,
-        "execute_before_session_id": "ses_db2bae865ffe2j2KNnMgz3SmG6",
-        "output_tail": "\":\"step_finish\",\"timestamp\":1796592705772,\"sessionID\":\"ses_db2bae865ffe2j2KNnMgz3SmG6\",\"part\":{\"id\":\"prt_24d4520ec001gl2Kfh906564hE\",\"sessionID\":\"ses_db2bae865ffe2j2KNnMgz3SmG6\",\"messageID\":\"msg_24d452073001PjLTgBHti6rFGT\",\"type\":\"step-finish\",\"reason\":\"stop\",\"snapshot\":\"20dc11c2ac64ca0ddae3a659fe0d981eb367d0bd\",\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
-        "prompt_hook_session_id": "ses_db2bae865ffe2j2KNnMgz3SmG6",
+        "execute_before_session_id": "ses_db27005bcffexBaXiIezvNSTKy",
+        "output_tail": "\":\"step_finish\",\"timestamp\":1796597616008,\"sessionID\":\"ses_db27005bcffexBaXiIezvNSTKy\",\"part\":{\"id\":\"prt_24d900d88001OL2b2eYuSHulCs\",\"sessionID\":\"ses_db27005bcffexBaXiIezvNSTKy\",\"messageID\":\"msg_24d900ca5001eHcybwWyDi5UR3\",\"type\":\"step-finish\",\"reason\":\"stop\",\"snapshot\":\"502d79e6e85080cfd31136dea9324656dc86f625\",\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+        "prompt_hook_session_id": "ses_db27005bcffexBaXiIezvNSTKy",
         "prompt_hook_session_id_is_native": true,
         "run_exit": 0,
         "session_get_fork": null,
@@ -93,16 +99,16 @@
       },
       "api_identity": {
         "child": {
-          "id": "ses_db2bafab6ffe7ZQxpfITr6Vrfd",
-          "parent_id": "ses_db2bafb3dffe8hJepHaMLHPP5y"
+          "id": "ses_db2703003ffeCxUjIjCNGL3swV",
+          "parent_id": "ses_db2703115ffe5IdiU8qyfcdU8K"
         },
         "fork": {
-          "error": "Cannot fork empty session: ses_db2bafb3dffe8hJepHaMLHPP5y",
+          "error": "Cannot fork empty session: ses_db2703115ffe5IdiU8qyfcdU8K",
           "status": 400
         },
         "root": {
           "fork": null,
-          "id": "ses_db2bafb3dffe8hJepHaMLHPP5y",
+          "id": "ses_db2703115ffe5IdiU8qyfcdU8K",
           "parent_id": null
         }
       },
@@ -140,7 +146,7 @@
           "first": {
             "delivery": "steer",
             "messageID": "msg_lifecycle_alpha",
-            "sessionID": "ses_db2b98720ffe35G1fxWt7fW2OP",
+            "sessionID": "ses_db26f9b4affegm0NLYREYi4yqa",
             "text": "rig-lifecycle-alpha"
           },
           "observed": true
@@ -187,17 +193,17 @@
     },
     "observer": {
       "version": "2.4.5",
-      "session_id": "ses_db2b945ddffeeqyb28OOXxvtrl",
+      "session_id": "ses_db26f12f2ffeZ3merDiYFV1oH6",
       "ended_while_idle": false,
-      "messages_before_delete": 2,
+      "messages_before_delete": 3,
       "end_records": [
         {
-          "time": "2026-12-06T21:33:44.962Z",
+          "time": "2026-12-06T22:54:53.303Z",
           "kind": "end",
           "signal": "session.deleted",
-          "sessionID": "ses_db2b945ddffeeqyb28OOXxvtrl",
+          "sessionID": "ses_db26f12f2ffeZ3merDiYFV1oH6",
           "durable": true,
-          "durableKey": "ses_db2b945ddffeeqyb28OOXxvtrl:12"
+          "durableKey": "ses_db26f12f2ffeZ3merDiYFV1oH6:12"
         }
       ],
       "malformed_records": [],
@@ -209,6 +215,7 @@
   "limitations": [
     "One run per surface on a mock model; this records the tested 2.4.5 behavior, not a general API guarantee.",
     "2.4.3 and 2.4.4 remain untested: no fixture was run against them.",
-    "Compaction success text was not produced by the mock model; the durable failed record is the observed compaction evidence."
+    "Compaction success text was not produced by the mock model; the durable failed record is the observed compaction evidence.",
+    "Fork parentage was not re-driven on 2.4.5; the API child parentID is recorded, not a fork record."
   ]
 }

@@ -56,7 +56,7 @@ setup() {
 }
 
 @test "session live fixture is pinned and disclaims lifecycle and subagent support" {
-  run grep -F 'EXPECTED = "2.4.2"' "$FIXTURE"
+  run grep -F 'EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F '"session_claim": False' "$FIXTURE"
   [ "$status" -eq 0 ]

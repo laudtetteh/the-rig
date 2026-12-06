@@ -134,7 +134,7 @@ JS
 }
 
 @test "observer live fixture is pinned and disclaims wrap and subagent control" {
-  run grep -F 'EXPECTED = "2.4.2"' "$FIXTURE"
+  run grep -F 'EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F '"wrap_claim": False' "$FIXTURE"
   [ "$status" -eq 0 ]
