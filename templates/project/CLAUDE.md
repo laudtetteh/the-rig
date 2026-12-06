@@ -161,6 +161,8 @@ commit-types: feat,fix,chore,refactor,docs,test,perf,devops,style
 branch-prefixes: feat/,fix/,chore/,refactor/,docs/,devops/
 commit-subject-max-length: 72
 issue-tracking: github
+progress-keep: 20   # positive int | off
+errors-keep: 30     # positive int | off
 ```
 
 `commit-types`, `branch-prefixes`, and `commit-subject-max-length` are also
