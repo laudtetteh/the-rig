@@ -570,6 +570,17 @@ only_tip() {
   rm -f "$RIG_DIR/memory/tips/.tip-${keep}-shown"
 }
 
+# Moves the test onto an external/stealth layout: .rigpath points outside the
+# repository and every Rig artifact lives under $RIG_DIR.
+use_external_rig() {
+  EXTERNAL_RIG="$TEST_ROOT/external-rig"
+  mkdir -p "$EXTERNAL_RIG/memory/sessions" "$EXTERNAL_RIG/tasks/active" "$EXTERNAL_RIG/rules"
+  cp "$RIG_DIR/contextual-tips.sh" "$EXTERNAL_RIG/"
+  cp "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md" "$EXTERNAL_RIG/memory/"
+  printf '%s\n' "$EXTERNAL_RIG" > "$REPO/.rigpath"
+  RIG_DIR="$EXTERNAL_RIG"
+}
+
 @test "#722: every shipped command has a tip or a documented no-tip reason" {
   local catalog
   catalog=$(bash -c 'source "$1"; tip_catalog' _ "$RIG_DIR/contextual-tips.sh")
@@ -842,26 +853,47 @@ PY
 }
 
 @test "#722: a rule file that differs from its manifest hash suggests customization" {
-  mkdir -p "$REPO/.rig/rules"
-  printf 'project conventions\n' > "$REPO/.rig/rules/coding-standards.md"
-  hash=$( { sha256sum "$REPO/.rig/rules/coding-standards.md" 2>/dev/null ||
-    shasum -a 256 "$REPO/.rig/rules/coding-standards.md"; } | awk '{print $1}')
+  mkdir -p "$RIG_DIR/rules"
+  printf 'project conventions\n' > "$RIG_DIR/rules/security.md"
+  hash=$( { sha256sum "$RIG_DIR/rules/security.md" 2>/dev/null ||
+    shasum -a 256 "$RIG_DIR/rules/security.md"; } | awk '{print $1}')
   {
     printf '# The Rig manifest\n'
-    printf '%s  .rig/rules/coding-standards.md\n' "$hash"
+    printf '%s  .rig/rules/security.md\n' "$hash"
   } > "$RIG_DIR/memory/.rig-manifest"
   only_tip customized-rules
 
   run_start
   if context | grep -Fq 'differs from its manifest hash'; then return 1; fi
 
-  printf 'local change\n' >> "$REPO/.rig/rules/coding-standards.md"
+  printf 'local change\n' >> "$RIG_DIR/rules/security.md"
   rm -rf "$RIG_DIR/memory/tips"
   only_tip customized-rules
   run_start
   context | grep -Fq 'differs from its manifest hash'
   context | grep -Fq '/rig-upgrade'
   context | grep -Fq 'docs/customizing.md'
+}
+
+@test "#722: customization resolves rule files from an external RIG_DIR" {
+  use_external_rig
+  printf 'project conventions\n' > "$RIG_DIR/rules/git-conventions.md"
+  hash=$( { sha256sum "$RIG_DIR/rules/git-conventions.md" 2>/dev/null ||
+    shasum -a 256 "$RIG_DIR/rules/git-conventions.md"; } | awk '{print $1}')
+  {
+    printf '# The Rig manifest\n'
+    printf '%s  .rig/rules/git-conventions.md\n' "$hash"
+  } > "$RIG_DIR/memory/.rig-manifest"
+  only_tip customized-rules
+
+  run_start
+  if context | grep -Fq 'differs from its manifest hash'; then return 1; fi
+
+  printf 'local change\n' >> "$RIG_DIR/rules/git-conventions.md"
+  rm -rf "$RIG_DIR/memory/tips"
+  only_tip customized-rules
+  run_start
+  context | grep -Fq 'differs from its manifest hash'
 }
 
 @test "#722: a large branch suggests the adversarial audit" {
@@ -964,6 +996,17 @@ PY
   if context | grep -Fq 'Run /rig-upgrade'; then return 1; fi
 }
 
+@test "#722: an external RIG_DIR upgrade journal is upgrade evidence" {
+  use_external_rig
+  mkdir -p "$RIG_DIR/.rig-backup/.in-progress"
+  : > "$RIG_DIR/.rig-backup/.in-progress/.journal"
+  only_tip upgrade-interrupted
+
+  run_start
+  context | grep -Fq 'recovery journal or conflict report'
+  context | grep -Fq 'Run /rig-upgrade'
+}
+
 @test "#722: many simultaneous signals still emit at most one tip" {
   : > "$REPO/PROJECT_BRIEF.md"
   : > "$RIG_DIR/tasks/active/TASK_722.md"
@@ -1013,9 +1056,26 @@ PY
   [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
   [ -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
 
+  # A known id with no sentinel is a no-op success; an unknown id is an error.
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors
+  [ "$status" -eq 0 ]
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset no-such-tip
+  [ "$status" -eq 4 ]
+  [ -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+
   run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --reset
   [ "$status" -eq 0 ]
   [ ! -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+}
+
+@test "#722: --list rejects catalog rows with a malformed identifier" {
+  run bash -c 'REPO="$1" RIG_DIR="$2"; source "$3"
+    tip_catalog() { printf "%s\n" "10|BAD ID|evidence|suppression|first" "20|ok-id|evidence|suppression|second"; }
+    contextual_tips_list' _ "$REPO" "$RIG_DIR" "$RIG_DIR/contextual-tips.sh"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -q 'ok-id'
+  if printf '%s\n' "$output" | grep -Fq 'BAD ID'; then return 1; fi
 }
 
 @test "#722: --list renders the active provider's invocation" {

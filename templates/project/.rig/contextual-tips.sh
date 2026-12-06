@@ -336,15 +336,18 @@ suppress_worktree() { ! tip_command_available rig-worktree || tip_command_alread
 
 # An installed rules file no longer matches its manifest hash. That is the
 # installer's own definition of a customization; if hashing is unavailable the
-# tip stays silent rather than guessing.
+# tip stays silent rather than guessing. Rules live under $RIG_DIR/rules/ in
+# every tracking mode, including external and stealth where that directory is
+# outside the repository.
 evidence_customized_rules() {
-  local manifest="$RIG_DIR/memory/.rig-manifest" rel recorded current
+  local manifest="$RIG_DIR/memory/.rig-manifest" rule rel recorded current
   [[ -f "$manifest" ]] || return 1
-  for rel in ".rig/rules/coding-standards.md" ".rig/rules/security.md"; do
-    [[ -f "$REPO/$rel" ]] || continue
+  for rule in "$RIG_DIR"/rules/*; do
+    [[ -f "$rule" ]] || continue
+    rel=".rig/rules/${rule##*/}"
     recorded=$(awk -v r="$rel" '$2 == r {print $1; exit}' "$manifest" 2>/dev/null)
     [[ -n "$recorded" ]] || continue
-    current=$(tip_file_sha256 "$REPO/$rel") || return 1
+    current=$(tip_file_sha256 "$rule") || return 1
     [[ -n "$current" && "$current" != "$recorded" ]] && return 0
   done
   return 1
@@ -401,10 +404,13 @@ evidence_learn_due() {
 suppress_learn() { ! tip_command_available rig-learn || tip_command_already_used rig-learn; }
 
 # An upgrade left a recovery journal or a conflict report. The actions differ
-# from a normal upgrade: recover or roll back, then converge again.
+# from a normal upgrade: recover or roll back, then converge again. Repo
+# tracking writes the journal under the repository root; external and stealth
+# tracking write it under $RIG_DIR.
 evidence_upgrade_interrupted() {
   local found
   [[ -f "$REPO/.rig-backup/.in-progress/.journal" ]] && return 0
+  [[ -f "$RIG_DIR/.rig-backup/.in-progress/.journal" ]] && return 0
   found=$(find "$RIG_DIR/upgrade-conflicts" -mindepth 2 -maxdepth 2 -type f 2>/dev/null)
   [[ -n "$found" ]]
 }
@@ -452,13 +458,15 @@ Usage: contextual-tips.sh --list
 --list   Print every tip as id, category, priority, state, and copy.
 --show   Print one tip by id, regardless of its evidence or sentinel.
 --reset  Clear one tip's sentinel, or all sentinels when no id is given.
+         --show and --reset exit 4 when the id is not in the catalog.
 USAGE
 }
 
 contextual_tips_list() {
   local priority id evidence suppression copy category state
   while IFS='|' read -r priority id evidence suppression copy; do
-    [[ "$priority" =~ ^[0-9]+$ && -n "$id" ]] || continue
+    [[ "$priority" =~ ^[0-9]+$ && "$id" =~ ^[a-z][a-z0-9-]*$ &&
+      "$evidence" =~ ^[a-z_]+$ && "$suppression" =~ ^[a-z_]+$ ]] || continue
     category=$(printf '%s' "$copy" | sed -n 's/^Rig tip (\([a-z]*\)):.*/\1/p')
     if tip_recently_shown "$RIG_DIR/memory/tips/.tip-${id}-shown"; then
       state="shown"
@@ -471,6 +479,14 @@ contextual_tips_list() {
     printf '%s\t%s\t%s\t%s\t%s\n' \
       "$id" "${category:-workflow}" "$priority" "$state" "$(tip_render_copy "$copy")"
   done < <(tip_catalog)
+}
+
+contextual_tips_known_id() {
+  local wanted="$1" priority id evidence suppression copy
+  while IFS='|' read -r priority id evidence suppression copy; do
+    [[ "$id" == "$wanted" ]] && return 0
+  done < <(tip_catalog)
+  return 1
 }
 
 contextual_tips_show() {
@@ -489,6 +505,10 @@ contextual_tips_show() {
 contextual_tips_reset() {
   local wanted="${1:-}" removed=0 sentinel
   if [[ -n "$wanted" ]]; then
+    if ! contextual_tips_known_id "$wanted"; then
+      printf 'contextual-tips.sh: unknown tip id: %s\n' "$wanted" >&2
+      return 4
+    fi
     sentinel="$RIG_DIR/memory/tips/.tip-${wanted}-shown"
     if [[ -f "$sentinel" ]]; then
       rm -f "$sentinel" && removed=1

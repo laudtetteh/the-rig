@@ -35,7 +35,9 @@ bash "$RIG_DIR/contextual-tips.sh" --reset                # all tips
 
 `--list` prints `id`, category, priority, state, and the provider-rendered copy
 for every tip. State is one of `idle`, `evidenced`, `shown`, or a `+suppressed`
-combination; listing and `--show` never spend a sentinel. `/rig-help` documents
+combination; listing and `--show` never spend a sentinel. `--show` and
+`--reset <id>` exit `4` when the id is not in the catalog, and a known id whose
+sentinel is already absent resets nothing and exits `0`. `/rig-help` documents
 the same commands.
 
 ## Controls
@@ -112,7 +114,7 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |
 | `/rig-wrap` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 
-Two capabilities have tips without owning a single command row:
+Three capabilities have tips without owning a single command row:
 
 | Capability | Disposition |
 |---|---|
