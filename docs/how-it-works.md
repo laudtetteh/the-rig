@@ -1071,8 +1071,19 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | `issue-creator:` | `user` | `user` \| `agent` | GitHub only: `agent` drafts the exact issue and files it after separate approval; `user` waits for the user to provide a number |
 | `secret-scanner:` | `gitleaks` | `gitleaks` \| `none` | Secret scanning on commit; `none` makes `.husky/pre-commit` skip it, and any other value runs gitleaks |
 | `commit-cleanup:` | `yes` | `yes` \| `no` | Whether auto-injected tool footers are stripped from commit messages |
+| `progress-keep:` | `20` | `off` or a positive integer | Newest `PROGRESS.md` entries kept; older entries move to `PROGRESS_archive.md` |
+| `errors-keep:` | `30` | `off` or a positive integer | Newest `ERRORS.md` entries kept; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on` \| `off` | `off` suppresses label proposals and every `--label` flag; `on` warns and skips a missing expected label; unset keeps `type:`/`area:` labels required |
 | `rig-gaps-push-target:` | *(unset)* | Absolute file path | Path to `RIG_GAPS.md` in the local Rig repo on this machine; enables `/rig-gaps --push` to append entries directly. Leave blank if The Rig repo isn't on this machine. |
+| `commit-types:` | `feat,fix,chore,refactor,docs,test,perf,devops,style` | Comma-separated list | Conventional Commit types the commit hook accepts |
+| `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | Comma-separated list | Branch prefixes the commit hook requires; base branches are exempt |
+| `commit-subject-max-length:` | `72` | Positive integer | Maximum commit subject length the hook enforces |
+| `worktree-writes:` | `in-place` | `in-place` \| `primary` | Whether writes aimed at Claude-managed worktrees stay in place or redirect to the primary checkout |
+| `test-command:` | *(unset)* | Any shell command | Validation command `/rig-review` runs |
+| `lint-command:` | *(unset)* | Any shell command | Lint command `/rig-review` runs |
+| `testing:` | *(unset)* | `playwright` | Enables the Playwright validation step in `/rig-review` |
+| `staging-url:` | *(unset)* | Any URL | Environment link included in `/rig-review` reports |
+| `prod-url:` | *(unset)* | Any URL | Environment link included in `/rig-review` reports |
 
 The `issue-tracking:` setting shapes the entire task intake and commit workflow.
 `github` uses `[#N]`; `none` skips references. Any other tracker name uses

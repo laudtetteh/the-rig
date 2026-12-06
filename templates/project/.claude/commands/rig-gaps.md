@@ -379,7 +379,9 @@ when The Rig's own repo is accessible on disk.
 Read `rig-gaps-push-target:` from `CLAUDE.md`:
 
 ```bash
-PUSH_TARGET=$(grep "^rig-gaps-push-target:" "$REPO/CLAUDE.md" | awk '{print $(2)}' | head -1)
+# rig-gaps-push-target-read-start
+PUSH_TARGET=$(python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" rig-gaps-push-target) || PUSH_TARGET=""
+# rig-gaps-push-target-read-end
 ```
 
 If the field is absent or empty, fail gracefully:

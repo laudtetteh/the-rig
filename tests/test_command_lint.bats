@@ -1022,8 +1022,8 @@ PY
   grep -Fq '`rig-feature-context`' "$brain"
   if grep -Fq '/feature-doc`' "$brain"; then return 1; fi
   if grep -Fq '$RIG_DIR/docs/features/' "$brain"; then return 1; fi
-  grep -Fq 'currently skips automatic transcript pruning' "$brain"
-  grep -Fq 'project ownership check' "$brain"
+  grep -Fq 'Transcript pruning is unavailable' "$brain"
+  grep -Fq 'no retention setting' "$brain"
   grep -Fq 'automatic transcript scanning and permission promotion are disabled' "$COMMAND_DIR/rig-wrap.md"
 }
 
@@ -1041,8 +1041,9 @@ PY
   grep -Fq "coverage, dependency impact, documentation currency, style" "$COMMAND_DIR/rig-help.md"
 }
 
-@test "wrap.md: transcript pruning skips ambiguous provider paths" {
-  grep -q "transcript-retention-days" "$COMMAND_DIR/rig-wrap.md"
+@test "wrap.md: transcript pruning reads no retention setting and skips ambiguous paths" {
+  run grep -q "transcript-retention-days" "$COMMAND_DIR/rig-wrap.md"
+  [ "$status" -ne 0 ]
   run grep -Fq '$HOME/.claude/projects' "$COMMAND_DIR/rig-wrap.md"
   [ "$status" -ne 0 ]
   grep -Fq 'Codex has no documented project-scoped transcript directory' "$COMMAND_DIR/rig-wrap.md"

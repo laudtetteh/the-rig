@@ -11,20 +11,34 @@ How to adapt The Rig for your stack, team size, and workflow preferences.
 The fastest way to configure The Rig for a project is the `## Project settings` block
 in the project `CLAUDE.md`. Set these once and every session inherits them:
 
-```
-base-branch: main          # integration branch all PRs target
-housekeeping: direct-push  # direct-push | pr-required (how /rig-post-merge commits)
-issue-tracking: github     # github | none | any tracker name
-# issue-ref-pattern: '[A-Z]+-[0-9]+'  # optional full-reference ERE for other trackers
-# issue-ref-example: APP-123          # optional example shown in instructions
-issue-creator: user        # user (default) | agent — GitHub only: agent drafts and files after approval
-secret-scanner: gitleaks   # gitleaks | none
-commit-cleanup: yes        # yes | no (filter known tool footers; warn on late additions)
-progress-keep: 20          # positive integer | off (newest PROGRESS.md entries kept)
-errors-keep: 30            # positive integer | off (newest ERRORS.md entries kept)
-# pr-labels: on            # on | off; absent keeps type:/area: labels required
-rig-gaps-push-target:      # optional: absolute path to RIG_GAPS.md in the local Rig repo
-```
+| Setting | Default | Values | What it controls |
+|---|---|---|---|
+| `base-branch:` | `main` | any branch name | Integration branch all PRs target |
+| `housekeeping:` | `direct-push` | `direct-push`, `pr-required` | How `/rig-post-merge` commits memory updates |
+| `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which tracker is required and the commit reference format |
+| `issue-ref-pattern:` | *(unset)* | any extended regular expression | Optional full-reference validation for other trackers |
+| `issue-ref-example:` | *(unset)* | any reference example | Example shown in instructions and errors |
+| `issue-creator:` | `user` | `user`, `agent` | GitHub only: whether the agent may draft an issue after per-issue approval |
+| `secret-scanner:` | `gitleaks` | `gitleaks`, `none` | Secret scanning on commit |
+| `commit-cleanup:` | `yes` | `yes`, `no` | Strip known tool footers from commit messages |
+| `progress-keep:` | `20` | `off`, or a positive integer | Newest `PROGRESS.md` entries kept by `/rig-wrap`; older entries move to `PROGRESS_archive.md` |
+| `errors-keep:` | `30` | `off`, or a positive integer | Newest `ERRORS.md` entries kept by `/rig-wrap`; older entries move to `ERRORS_archive.md` |
+| `pr-labels:` | *(unset)* | `on`, `off` | `type:`/`area:` label handling in ship, post-merge, watch, wrap, and PR review |
+| `rig-gaps-push-target:` | *(unset)* | absolute file path | Enables `/rig-gaps --push` for maintainers of The Rig |
+| `commit-types:` | `feat,fix,chore,refactor,docs,test,perf,devops,style` | any comma-separated list | Conventional Commit types the hook accepts |
+| `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | any comma-separated list | Branch prefixes the hook requires; base branches are exempt |
+| `commit-subject-max-length:` | `72` | positive integer | Maximum commit subject length |
+| `worktree-writes:` | `in-place` | `in-place`, `primary` | Whether writes aimed at Claude-managed worktrees stay in place or redirect to the primary checkout |
+| `test-command:` | *(unset)* | any shell command | Validation command `/rig-review` runs |
+| `lint-command:` | *(unset)* | any shell command | Lint command `/rig-review` runs |
+| `testing:` | *(unset)* | `playwright` | Enables the Playwright validation step in `/rig-review` |
+| `staging-url:` | *(unset)* | any URL | Environment link included in `/rig-review` reports |
+| `prod-url:` | *(unset)* | any URL | Environment link included in `/rig-review` reports |
+
+Every row above is registered in `installer/settings-registry.tsv` with the
+code or guidance consumer that reads it and the test that proves a non-default
+value changes behaviour. Adding a setting without a registry row, a consumer,
+and a probe fails CI.
 
 **`issue-tracking:`** shapes task intake and commit references. `github`
 requires `[#N]`; `none` skips the ticket requirement. Any other name accepts
@@ -62,6 +76,27 @@ rig-gaps-push-target: /Users/you/.rig/projects/the-rig/memory/RIG_GAPS.md
 ```
 
 Leave blank (or omit the line) if The Rig repo isn't on this machine.
+
+**`commit-types:`, `branch-prefixes:`, `commit-subject-max-length:`** are
+enforced by the `commit-msg` hook. Keep comma-separated lists without spaces.
+`commit-subject-max-length` applies to the subject line only. When a setting is
+missing, the hook keeps its legacy behaviour: the default type list, no branch
+prefix check, and no length limit.
+
+**`worktree-writes:`** controls writes aimed at a Claude Code managed worktree
+(`.claude/worktrees/<session>/`). `in-place` (default) keeps the write in the
+session's own checkout and blocks a write from a different checkout; `primary`
+restores the legacy redirect to the primary checkout.
+
+**`test-command:`, `lint-command:`, `testing:`, `staging-url:`, `prod-url:`**
+shape `/rig-review`. The command reads each value through
+`python3 bin/rig-config get CLAUDE.md KEY`; `test-command` and `lint-command`
+run as written, `testing: playwright` adds the Playwright step, and the two URLs
+appear in the report header. Leave them unset to skip those steps.
+
+**`transcript-retention-days:` was retired** (#823). No provider exposes a
+provably project-owned transcript location, so the wrap workflow always skips
+pruning instead of deleting another project's transcripts.
 
 **Contribute mode — opt-in GitHub issue submission via `/rig-gaps --submit`:**
 

@@ -125,17 +125,24 @@ claude_project_dir() {
   [[ "$output" == *"Claude project directory mapping can collide"* ]] || return 1
 }
 
-@test "disabled persistence retention skips cleanly without touching transcripts" {
+@test "retired retention setting has no effect on the safe skip" {
   dir="$(claude_project_dir)"
   mkdir -p "$dir"
   printf 'keep\n' > "$dir/old.jsonl"
   age_files "$dir/old.jsonl"
+  printf 'transcript-retention-days: 30\n' > "$TEST_REPO/CLAUDE.md"
 
   run_pruner claude
-
+  local with_setting="$output"
   [ "$status" -eq 0 ]
   [ -e "$dir/old.jsonl" ]
-  [[ "$output" == *"transcript persistence retention is disabled"* ]] || return 1
+  [[ "$output" == *"Claude project directory mapping can collide"* ]] || return 1
+  [[ "$output" != *"persistence retention"* ]] || return 1
+
+  rm "$TEST_REPO/CLAUDE.md"
+  run_pruner claude
+  [ "$status" -eq 0 ]
+  [ "$output" = "$with_setting" ]
 }
 
 @test "Codex home shell metacharacters cannot trigger deletion or shell execution" {

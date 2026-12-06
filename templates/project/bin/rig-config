@@ -8,13 +8,18 @@ counted before values are parsed, so a blank duplicate is still a duplicate
 (#682). A missing CLAUDE.md or a missing key yields the caller's default.
 
 Usage:
-  rig-config get CLAUDE.md KEY [--default VALUE] [--choices a,b,...]
+  rig-config get CLAUDE.md KEY [--default VALUE] [--choices a,b,...] [--allow-args]
 
 Exit status:
   0  value (or default) printed on stdout
   2  invalid configuration (duplicate, several values, value outside --choices,
      unreadable or non-regular CLAUDE.md); message on stderr
   3  key not set and no --default given
+
+--allow-args is for command-valued settings (test-command, lint-command):
+the value is returned as written, with an unquoted inline comment removed, so
+quoting and shell operators survive to execution. Every other setting still
+accepts exactly one value and rejects the flag.
 """
 
 import argparse
@@ -27,6 +32,10 @@ from pathlib import Path
 
 KEY_PATTERN = re.compile(r"[a-z][a-z0-9-]*")
 LINE_PATTERN = re.compile(r"^\s*([a-z][a-z0-9-]*):\s*(.*?)\s*$", re.I)
+# Command-valued settings are the only ones where several words are legitimate.
+# Keeping the flag scoped stops a caller from silently accepting a multi-value
+# enum or path setting just because it passed --allow-args.
+ALLOW_ARGS_KEYS = frozenset({"test-command", "lint-command"})
 
 
 def read_lines(path):
@@ -42,7 +51,35 @@ def read_lines(path):
         return handle.read().splitlines()
 
 
-def lookup(lines, key):
+def strip_inline_comment(raw):
+    """Return raw with an unquoted trailing `# comment` removed.
+
+    shlex.split validates quoting and comments for single-value settings, but
+    command-valued settings must keep their original quoting and shell
+    operators. This scanner removes only a `#` that starts a comment.
+    """
+    quote = None
+    escaped = False
+    for index, character in enumerate(raw):
+        if escaped:
+            escaped = False
+            continue
+        if character == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote:
+            if character == quote:
+                quote = None
+            continue
+        if character in ("'", '"'):
+            quote = character
+            continue
+        if character == "#" and (index == 0 or raw[index - 1].isspace()):
+            return raw[:index].rstrip()
+    return raw.rstrip()
+
+
+def lookup(lines, key, allow_args=False):
     """Return the single declared value for key, or None when it is not declared."""
     declarations = [(number, match.group(2))
                     for number, line in enumerate(lines, 1)
@@ -53,12 +90,21 @@ def lookup(lines, key):
         lines_text = ", ".join(str(number) for number, _ in declarations)
         raise ValueError(f"duplicate {key} setting at lines {lines_text}")
     number, raw = declarations[0]
+    raw = strip_inline_comment(raw)
     try:
-        tokens = shlex.split(raw, comments=True)
+        tokens = shlex.split(raw)
     except ValueError as exc:
         raise ValueError(f"invalid {key} setting at line {number}: {exc}") from exc
-    if len(tokens) > 1:
+    if len(tokens) > 1 and not allow_args:
         raise ValueError(f"{key} must contain one value at line {number}")
+    if allow_args:
+        if not tokens:
+            return ""
+        # A fully quoted command is one shlex token; return it unquoted so
+        # `bash -c "$value"` runs the command rather than a program whose name
+        # contains spaces. Several tokens come back exactly as written so
+        # quoting and shell operators survive.
+        return tokens[0] if len(tokens) == 1 else raw
     return tokens[0] if tokens else ""
 
 
@@ -69,13 +115,18 @@ def main():
     parser.add_argument("key")
     parser.add_argument("--default")
     parser.add_argument("--choices")
+    parser.add_argument("--allow-args", action="store_true")
     args = parser.parse_args()
     key = args.key.lower()
     if not KEY_PATTERN.fullmatch(key):
         print(f"ERROR: invalid setting name: {args.key}", file=sys.stderr)
         return 2
+    if args.allow_args and key not in ALLOW_ARGS_KEYS:
+        print(f"ERROR: --allow-args is only valid for: "
+              f"{', '.join(sorted(ALLOW_ARGS_KEYS))}", file=sys.stderr)
+        return 2
     try:
-        value = lookup(read_lines(args.config), key)
+        value = lookup(read_lines(args.config), key, args.allow_args)
     except (OSError, ValueError, UnicodeError) as exc:
         print(f"ERROR: invalid {key} configuration: {exc}", file=sys.stderr)
         return 2

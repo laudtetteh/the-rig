@@ -2547,23 +2547,20 @@ second detector based on installed files, processes, or transcript contents. Rep
 `CURRENT_AGENT` below with the literal `claude` or `codex` for that identity, then run
 the block.
 
-The `transcript-retention-days:` field in `$REPO/CLAUDE.md` enables age-based pruning
-only when a provider offers a provably project-owned transcript location. Claude's
-slash-to-hyphen project directory mapping can collide for distinct repository paths;
-Codex stores sessions under a shared directory without a documented project-specific
-path. Skip Claude, Codex, and OpenCode until a safe ownership check is available;
-OpenCode's project tier exposes no project-owned transcript path to prune either. Never read
-provider-private rollout contents to infer ownership. A retention setting in one
-project must never delete another project's transcripts.
+The former retention setting was retired (#823). No provider offers a
+provably project-owned transcript location: Claude's slash-to-hyphen project
+directory mapping can collide for distinct repository paths, Codex stores
+sessions under a shared directory without a documented project-specific path,
+and OpenCode's project tier exposes no project-owned transcript path. The block
+below therefore always reports a safe skip and reads no retention setting.
+Never read provider-private rollout contents to infer ownership, and never let
+one project's retention preference delete another project's transcripts.
 
 ```bash
 # transcript-pruning:start
 TRANSCRIPT_AGENT="CURRENT_AGENT"
-RETENTION_DAYS=$(grep "^transcript-retention-days:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
 
-if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
-  echo "Transcript pruning skipped: transcript persistence retention is disabled."
-elif [[ "$TRANSCRIPT_AGENT" == "claude" ]]; then
+if [[ "$TRANSCRIPT_AGENT" == "claude" ]]; then
   echo "Transcript pruning skipped: Claude project directory mapping can collide between repositories."
 elif [[ "$TRANSCRIPT_AGENT" == "codex" ]]; then
   echo "Transcript pruning skipped: Codex has no documented project-scoped transcript directory."
@@ -2573,7 +2570,6 @@ fi
 # transcript-pruning:end
 ```
 
-Absent, zero, or invalid retention settings skip cleanly with an explicit note.
 No transcript contents or provider-private rollout data are inspected.
 
 ---

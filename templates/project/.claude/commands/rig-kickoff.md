@@ -215,16 +215,16 @@ keep the commands between them executable:
 REPO=$(git rev-parse --show-toplevel)
 TRACKER_JSON=$(python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md") || exit 1
 TRACKING=$(printf '%s' "$TRACKER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tracker"])') || exit 1
-CREATOR=$(grep "^issue-creator:" "$REPO/CLAUDE.md" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
+CREATOR=$(python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" issue-creator --default user --choices user,agent) || exit 1
 printf 'tracking=%s creator=%s\n' "$TRACKING" "${CREATOR:-user}"
 # kickoff-tracker-probe-end
 ```
 
 Pick the tracker mode from the printed values:
 - `tracking=github creator=agent` → mode `github-agent`
-- `tracking=github` with any other creator value → mode `github-user`
-  (`issue-creator: user` is the default, and any creator other than `agent`
-  falls back to `user`, as in `/rig-task`)
+- `tracking=github creator=user` → mode `github-user`
+  (`user` is the default when the field is absent; the shared reader rejects
+  any value other than `user` or `agent`)
 - `tracking=none` → mode `none`
 - Any other `tracking=` value → mode `tracker-user`. This includes the `linear`,
   `trello`, and `gus` presets. `issue-creator:` applies only to GitHub.
