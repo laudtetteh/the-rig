@@ -5555,7 +5555,7 @@ retire_style() {
   fi
 }
 
-# ── RENAME CARRY-FORWARD (#920) ──────────────────────────────────────────────
+# ── RENAME CARRY-FORWARD (#920, #927) ────────────────────────────────────────
 # A renamed Rig artifact whose user copy is customized used to be preserved
 # with the advice "move your changes there and delete the old file". That
 # leaves the customization only on the retired path, where the new Rig never
@@ -5568,19 +5568,46 @@ retire_style() {
 # recorded manifest hash, proven by the historical-base resolver. Returns 0
 # only when a merge result was applied; otherwise the caller keeps its
 # previous preserve-and-warn behaviour untouched.
+#
+# Project-layer paths are not all rooted at $TARGET. Under external/stealth
+# tracking .rig/* lives at $EXTERNAL_RIG_DIR without its .rig/ prefix, while
+# every other artifact stays under $TARGET. These two helpers are the single
+# place that mapping is expressed, so the mapped rows and the general pass
+# resolve the same file.
+project_layer_manifest_base() {
+  local rel="$1"
+  if [[ "$rel" == .rig/* &&
+        ( "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ) &&
+        -n "${EXTERNAL_RIG_DIR:-}" ]]; then
+    printf '%s\n' "$EXTERNAL_RIG_DIR"
+  else
+    printf '%s\n' "$TARGET"
+  fi
+}
+
+project_layer_rel_path() {
+  local rel="$1"
+  if [[ "$rel" == .rig/* &&
+        ( "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ) &&
+        -n "${EXTERNAL_RIG_DIR:-}" ]]; then
+    printf '%s/%s\n' "$EXTERNAL_RIG_DIR" "${rel#.rig/}"
+  else
+    printf '%s/%s\n' "$TARGET" "$rel"
+  fi
+}
+
 carry_forward_renamed_customization() {
   local layer="$1" old_rel="$2" new_rel="$3" manifest_file="$4"
-  local root base old_path new_path old_hash new_hash raw report_path
+  local base old_path new_path old_hash new_hash raw report_path
   [[ "$AGENT_DRY_RUN" != true ]] || return 1
   # Project layer only: the historical-base resolver is keyed to
   # templates/project, so a global skill path has no provable base and this
   # function must not guess one.
   [[ "$layer" == project ]] || return 1
-  root="$(retire_layer_root "$layer")"
-  base="${root%%|*}"
-  [[ -n "$base" ]] || return 1
-  old_path="$base/$old_rel"
-  new_path="$base/$new_rel"
+  [[ -n "${TARGET:-}" ]] || return 1
+  old_path="$(project_layer_rel_path "$old_rel")"
+  new_path="$(project_layer_rel_path "$new_rel")"
+  base="$(project_layer_manifest_base "$new_rel")"
   [[ -f "$old_path" && ! -L "$old_path" ]] || return 1
   [[ -f "$new_path" && ! -L "$new_path" ]] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
@@ -5632,6 +5659,183 @@ except Exception:
     record_upgrade_result converged "$new_rel"
   fi
   record_upgrade_result carried-forward "$old_rel"
+  return 0
+}
+
+# True when a project-layer path is a regular, non-symlinked file Rig owns in
+# the manifest — intact (content still matches the recorded baseline) or
+# converged/carried (Rig-owned entry, different bytes). Mirrors
+# rig_installed_successor() but resolves the external .rig/* layout too.
+project_layer_successor_ready() {
+  local rel="$1" disk state recorded owner
+  disk="$(project_layer_rel_path "$rel")"
+  state="$(upgrade_destination_state "$(project_layer_manifest_base "$rel")" "$disk")"
+  [[ "$state" == regular-file ]] || return 1
+  recorded="$(read_manifest_hash "$rel" "$MANIFEST_FILE")"
+  [[ -n "$recorded" ]] || return 1
+  [[ "$(sha256_file "$disk")" == "$recorded" ]] && return 0
+  owner="$(read_manifest_owner "$rel" "$MANIFEST_FILE")"
+  [[ "$owner" == rig ]]
+}
+
+# Print every currently shipped project template path that could be the
+# successor of `old_rel`, one per line, sorted. A candidate proves lineage
+# only when the old path's recorded baseline is byte-identical to its template
+# after rendering; every other difference is left for a human. The template's
+# raw hash settles every artifact without placeholders; only the handful that
+# carry a substituted placeholder need the historical-base resolver to render
+# them, and only its worktree (current-release) answer is accepted, never a
+# historical coincidence.
+general_rename_successors() {
+  local old_rel="$1" old_hash="$2" rel template raw resolved base_file
+  while IFS= read -r rel; do
+    [[ -n "$rel" && "$rel" != "$old_rel" ]] || continue
+    template="$PROJECT_TEMPLATES/$rel"
+    [[ -f "$template" && ! -L "$template" ]] || continue
+    project_layer_successor_ready "$rel" || continue
+    raw="$(sha256_file "$template")"
+    if [[ "$raw" == "$old_hash" ]]; then
+      printf '%s\n' "$rel"
+      continue
+    fi
+    # Substitution is the only way a different raw template can land as the
+    # old baseline on disk. No placeholder, no proof.
+    grep -qE '\[(REPO_ROOT|BASE_BRANCH|Project Name|UPSTREAM_REPO)\]' "$template" || continue
+    if resolved="$(resolve_historical_base "$rel" "$old_hash")"; then
+      base_file="${resolved%%$'\n'*}"
+      [[ -n "$base_file" ]] && rm -f "$base_file"
+      [[ "${resolved#*$'\n'}" == "worktree" ]] && printf '%s\n' "$rel"
+    fi
+  done < <(cd "$PROJECT_TEMPLATES" && find . -type f \
+             ! -path '*__pycache__*' ! -name '*.pyc' -print |
+             sed 's#^\./##' | LC_ALL=C sort)
+}
+
+# Print "rel<TAB>recorded-baseline" for every Rig-owned manifest entry. The
+# flat manifest carries the baseline hash; the JSON companion carries the
+# owner. Both are required: a path with no proven owner is never treated as a
+# Rig artifact here, and a path with no recorded baseline has nothing to match
+# a successor against.
+general_retired_manifest_entries() {
+  local manifest_file="$1" metadata_file="${1}.json"
+  python3 - "$manifest_file" "$metadata_file" <<'PYEOF' 2>/dev/null || true
+import json
+import sys
+
+manifest, metadata = sys.argv[1:3]
+flat = {}
+try:
+    with open(manifest, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.rstrip("\n")
+            if not line or line.lstrip().startswith("#"):
+                continue
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            digest, rel = parts
+            if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+                flat[rel] = digest
+except OSError:
+    pass
+try:
+    with open(metadata, encoding="utf-8") as handle:
+        entries = (json.load(handle) or {}).get("entries") or {}
+except (OSError, ValueError):
+    entries = {}
+if not isinstance(entries, dict):
+    entries = {}
+for rel, entry in entries.items():
+    if not isinstance(rel, str) or not isinstance(entry, dict):
+        continue
+    if entry.get("owner") != "rig":
+        continue
+    digest = flat.get(rel) or entry.get("sha256")
+    if isinstance(digest, str) and len(digest) == 64:
+        sys.stdout.write(rel + "\t" + digest + "\n")
+PYEOF
+}
+
+# ── GENERAL RENAME CARRY-FORWARD (#927) ──────────────────────────────────────
+# RENAMED_RIG_ARTIFACTS lists the renames we already know. This pass covers a
+# rename the table does not: a Rig-owned manifest entry the current release no
+# longer ships whose on-disk copy is customized, when exactly one installed
+# path is proven to be its successor by template provenance (the recorded
+# baseline is byte-identical to that path's template, after rendering).
+#
+# Provenance, not similarity: a rename that also rewrote the body cannot be
+# proven from bytes, so it stays a loud failure here (and needs a table row or
+# the versioned migrations in #925). Zero candidates (no successor) and more
+# than one (byte-identical duplicates) are refused, the old file is preserved,
+# and no customization is guessed onto an unrelated file. This is the
+# fail-closed rule #920 established, extended to paths the table never named.
+carry_forward_unmapped_renames() {
+  [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
+  [[ "$AGENT_DRY_RUN" != true ]] || return 0
+  [[ -n "${TARGET:-}" && -n "${MANIFEST_FILE:-}" && -n "${PROJECT_TEMPLATES:-}" ]] || return 0
+
+  local expected handled entry layer old_rel new_rel builtin reason rel recorded disk
+  local successors count
+  expected=$'\n'
+  while IFS= read -r rel; do
+    expected+="$rel"$'\n'
+  done < <(cd "$PROJECT_TEMPLATES" && find . -type f \
+             ! -path '*__pycache__*' ! -name '*.pyc' -print |
+             sed 's#^\./##')
+  # Paths a table already owns are never reconsidered here: a mapped rename
+  # that carried successfully leaves its old file in place by contract, and a
+  # second classification of the same path would double-count the run.
+  handled=$'\n'
+  for entry in "${RENAMED_RIG_ARTIFACTS[@]}"; do
+    IFS='|' read -r layer old_rel new_rel builtin <<< "$entry"
+    if [[ "$layer" == project ]]; then handled+="$old_rel"$'\n'; fi
+  done
+  for entry in "${RETIRED_RIG_ARTIFACTS[@]}"; do
+    IFS='|' read -r layer old_rel reason <<< "$entry"
+    if [[ "$layer" == project ]]; then handled+="$old_rel"$'\n'; fi
+  done
+
+  while IFS=$'\t' read -r rel recorded; do
+    [[ -n "$rel" && -n "$recorded" ]] || continue
+    # Generated trees are rebuilt every run from the canonical source; their
+    # old/new names are the generator's business, not a manifest entry's.
+    case "$rel" in
+      .agents/*|.codex/skills/*|.opencode/*|.git/hooks/*) continue ;;
+    esac
+    [[ "$expected" == *$'\n'"$rel"$'\n'* ]] && continue
+    [[ "$handled" == *$'\n'"$rel"$'\n'* ]] && continue
+    disk="$(project_layer_rel_path "$rel")"
+    [[ -f "$disk" && ! -L "$disk" ]] || continue
+    # Only a genuine customization needs carrying. An unchanged retired file
+    # has nothing to move and is left for the normal stale-entry reporting.
+    [[ "$(sha256_file "$disk")" != "$recorded" ]] || continue
+
+    successors="$(general_rename_successors "$rel" "$recorded")"
+    if [[ -z "$successors" ]]; then
+      warn "Preserved retired Rig artifact with a customization and no provable successor: $rel"
+      info "  Rig no longer ships this path, and no installed template reproduces its recorded baseline."
+      info "  Your changes stay in $rel; merge them manually or add a rename row before deleting it."
+      record_upgrade_result skipped-customized "$rel"
+      continue
+    fi
+    count="$(printf '%s\n' "$successors" | wc -l | tr -d ' ')"
+    if [[ "$count" -gt 1 ]]; then
+      warn "Preserved retired Rig artifact with an ambiguous successor: $rel"
+      info "  Several installed templates reproduce its recorded baseline, so Rig will not guess:"
+      while IFS= read -r new_rel; do
+        [[ -n "$new_rel" ]] && info "    candidate: $new_rel"
+      done <<< "$successors"
+      info "  Your changes stay in $rel; resolve the successor by hand and delete the old file."
+      record_upgrade_result skipped-customized "$rel"
+      continue
+    fi
+    if carry_forward_renamed_customization project "$rel" "$successors" "$MANIFEST_FILE"; then
+      continue
+    fi
+    warn "Preserved retired Rig artifact whose customization could not be carried: $rel -> $successors"
+    info "  The merge was refused (no provable base or an unparseable document); your changes stay in $rel."
+    record_upgrade_result skipped-customized "$rel"
+  done < <(general_retired_manifest_entries "$MANIFEST_FILE" | LC_ALL=C sort)
   return 0
 }
 
@@ -7820,6 +8024,9 @@ PYEOF
   # Renamed commands are retired only after the replacements are installed and
   # [BASE_BRANCH]-substituted, so the manifest proves each replacement intact.
   retire_rig_artifacts project || exit 1
+  # #927: renames the table never named are matched by template provenance and
+  # carried the same way; an unproven successor is preserved and reported.
+  carry_forward_unmapped_renames || exit 1
   retire_obsolete_opencode_artifacts || exit 1
   # Bytecode rows an earlier install recorded from an unclean template tree
   # (#791 stopped writing new ones, #795 cleans up the existing leftovers).
