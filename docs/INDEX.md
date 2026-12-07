@@ -28,7 +28,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`decisions.md`](decisions.md) | Key design decisions with rationale and tradeoffs — read before changing core behaviour |
 | [`lessons-learned.md`](lessons-learned.md) | Real incidents and the changes they drove — append-only historical record |
 | [`troubleshooting.md`](troubleshooting.md) | Symptoms, causes, and fixes for common issues |
-| [`agent-install.md`](agent-install.md) | Non-interactive and scripted installation patterns |
+| [`agent-install.md`](agent-install.md) | Non-interactive and scripted installation patterns for Claude Code, Codex, and OpenCode |
 | [`provider-neutral-project-brain.md`](provider-neutral-project-brain.md) | Spike for moving provider-neutral project context away from a Claude-named canonical file |
 | [`provider-adaptation-runbook.md`](provider-adaptation-runbook.md) | How The Rig was adapted to a new provider: runtime surface map, probing playbook, installer/doctor checklists, gotcha catalogue, a porting checklist for the plug-and-play project, and a reviewer's checklist for provider work |
 | [`opencode-runtime-contract.md`](opencode-runtime-contract.md) | What the pinned OpenCode V2 `2.4.2` runtime actually does: process, config, plugin API, identity, events, permissions — version by version |
