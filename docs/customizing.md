@@ -828,7 +828,12 @@ while customized flat files remain for review. The upgrade:
   artifact that moved to a new path). That includes a rename the built-in table
   does not name when the old file's recorded baseline is byte-identical to
   exactly one installed template. If no successor can be proven, or two could,
-  the old file is preserved and the run names it rather than guessing.
+  the old file is preserved and the run names it rather than guessing. The
+  carry happens once: the successor's recorded baseline stays the template, so
+  your merged copy is still reported as customized, a second upgrade is a
+  no-op, and deleting the preserved old file after review is safe and
+  review-free. Editing the preserved old file again carries the new content
+  too.
 
 ### Fork retargeting and the upstream placeholder
 

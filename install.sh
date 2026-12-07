@@ -898,6 +898,9 @@ try:
         data = json.load(fh)
 except (OSError, ValueError):
     raise SystemExit(0)
+carried = data.get("carried_renames")
+if not isinstance(carried, dict):
+    carried = {}
 for rel in sorted(data.get("entries", {})):
     if not isinstance(rel, str) or rel.startswith("/") or ".." in rel.split("/"):
         continue
@@ -906,6 +909,12 @@ for rel in sorted(data.get("entries", {})):
     path = resolve(rel)
 
     if not os.path.lexists(path):
+        # Issue #984: an old path that was carried into a successor and then
+        # deleted on purpose is not a stale entry. The marker is the record of
+        # that move; it stays as an inert audit trail.
+        marker = carried.get(rel)
+        if isinstance(marker, dict) and marker.get("to"):
+            continue
         print(f"missing\t{rel}")
         continue
 
@@ -1187,6 +1196,97 @@ write_manifest_entry() {
   mv "$tmp" "$manifest_file"
   write_manifest_metadata "$hash" "$rel" "$manifest_file" "$artifact_path" \
     "$(manifest_render_values "$rel" "$manifest_file")"
+}
+
+# The one-shot carry marker for a renamed path (issue #984): the successor it
+# was carried into, the old file's content hash at that moment, the successor
+# bytes written, and the template baseline recorded for it. Tab-joined; empty
+# when the path was never carried. Stored at the top level of the metadata
+# sidecar because write_manifest_metadata() replaces entries[rel] wholesale,
+# and validate-manifest-provenance.py ignores keys outside "entries".
+read_manifest_carry_marker() {
+  local old_rel="$1" manifest_file="${2:-$MANIFEST_FILE}"
+  local metadata_file="${manifest_file}.json"
+  [[ -f "$metadata_file" ]] || { echo ""; return 0; }
+  python3 - "$metadata_file" "$old_rel" <<'PYEOF' || true
+import json
+import sys
+
+path, rel = sys.argv[1:]
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    raise SystemExit(0)
+marker = (data.get("carried_renames") or {}).get(rel)
+if not isinstance(marker, dict):
+    raise SystemExit(0)
+fields = [marker.get(key) for key in
+          ("to", "source_sha256", "carried_sha256", "template_sha256")]
+if not all(isinstance(value, str) and value for value in fields):
+    raise SystemExit(0)
+print("\t".join(fields))
+PYEOF
+}
+
+# Record that `old_rel` was carried into `to`, keyed by the content hash the old
+# file had at that moment (issue #984). A later run with the same content is a
+# no-op; an edit changes source_sha256 and the carry may run again. Additive
+# schema v1 metadata: no schema bump, and a legacy install with no sidecar
+# simply has no marker.
+write_manifest_carry_marker() {
+  local old_rel="$1" to="$2" source_sha="$3" carried_sha="$4" template_sha="$5"
+  local manifest_file="${6:-$MANIFEST_FILE}" metadata_file
+  [[ -n "$old_rel" && -n "$to" && -n "$manifest_file" ]] || return 0
+  [[ "$AGENT_DRY_RUN" == true ]] && return 0
+  upgrade_manifest_mutation_allowed "$manifest_file" "$to" || return 0
+  snapshot_upgrade_metadata
+  metadata_file="${manifest_file}.json"
+  mkdir -p "$(dirname "$metadata_file")"
+  python3 - "$metadata_file" "$old_rel" "$to" "$source_sha" "$carried_sha" \
+    "$template_sha" "$INSTALLER_VERSION" <<'PYEOF'
+import json, os, sys, tempfile
+
+(path, old_rel, to, source_sha, carried_sha,
+ template_sha, version) = sys.argv[1:]
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+except FileNotFoundError:
+    data = {
+        "schema": "https://the-rig.dev/schemas/manifest/v1",
+        "schema_version": 1,
+        "entries": {},
+    }
+except (OSError, ValueError):
+    # An unreadable sidecar is the manifest writer's problem, not a reason to
+    # abort a carry that already landed. Leave it for that writer to report.
+    sys.exit(0)
+if not isinstance(data, dict) or data.get("schema_version") != 1:
+    sys.exit(0)
+carried = data.get("carried_renames")
+if not isinstance(carried, dict):
+    carried = {}
+carried[old_rel] = {
+    "to": to,
+    "source_sha256": source_sha,
+    "carried_sha256": carried_sha,
+    "template_sha256": template_sha,
+    "version": version or None,
+}
+data["carried_renames"] = carried
+
+directory = os.path.dirname(path) or "."
+fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYEOF
 }
 
 # Record which installer version last completed a run over one installed
@@ -5685,7 +5785,7 @@ retire_style() {
   fi
 }
 
-# ── RENAME CARRY-FORWARD (#920, #927) ────────────────────────────────────────
+# ── RENAME CARRY-FORWARD (#920, #927, #984) ──────────────────────────────────
 # A renamed Rig artifact whose user copy is customized used to be preserved
 # with the advice "move your changes there and delete the old file". That
 # leaves the customization only on the retired path, where the new Rig never
@@ -5694,10 +5794,15 @@ retire_style() {
 #
 # The incoming side is the new path's freshly installed content: the caller
 # already proved it is intact Rig content (retire_replacement_ready), so it is
-# the template this release ships at the new name. The base is the old path's
-# recorded manifest hash, proven by the historical-base resolver. Returns 0
-# only when a merge result was applied; otherwise the caller keeps its
-# previous preserve-and-warn behaviour untouched.
+# the template this release ships at the new name. After a first carry the
+# successor holds that template plus the carried content, so a later carry of
+# newly edited old content merges against the pristine template instead (see
+# the marker block in carry_forward_renamed_customization). The base is the old
+# path's recorded manifest hash, proven by the historical-base resolver. The
+# successor's manifest baseline is always the template, never the merged bytes
+# (#984). Returns 0 when a merge result was applied, 2 when the old content was
+# already carried, and 1 when it cannot be carried; otherwise the caller keeps
+# its previous preserve-and-warn behaviour untouched.
 #
 # Project-layer paths are not all rooted at $TARGET. Under external/stealth
 # tracking .rig/* lives at $EXTERNAL_RIG_DIR without its .rig/ prefix, while
@@ -5726,10 +5831,49 @@ project_layer_rel_path() {
   fi
 }
 
+# Record the successor's manifest baseline after a rename carry (issue #984).
+# The baseline is what Rig would install at the new path -- the rendered project
+# template, via the same helper the copy loop uses -- never the carried bytes.
+# A missing entry is filled; an entry the released bug rebased to the carried
+# bytes (recorded == the merge result on disk) has its recorded baseline
+# repaired on the next carry. That repair is to the manifest record only: the
+# copy loop has already run this pass, so the file on disk is untouched.
+# Anything else is left alone, and a generated Codex mirror with no
+# $PROJECT_TEMPLATES source keeps whatever it already has rather than inventing
+# a value.
+record_carried_successor_baseline() {
+  local new_rel="$1" new_path="$2" base="$3" manifest_file="$4"
+  local recorded rendered successor_hash
+  [[ -n "$manifest_file" ]] || return 0
+  recorded="$(read_manifest_hash "$new_rel" "$manifest_file")"
+  rendered=""
+  if [[ -f "$PROJECT_TEMPLATES/$new_rel" ]]; then
+    rendered="$(converged_manifest_baseline \
+      "$PROJECT_TEMPLATES/$new_rel" "$base" "$new_rel" \
+      "$(sha256_file "$PROJECT_TEMPLATES/$new_rel")")"
+  fi
+  [[ -n "$rendered" ]] || return 0
+  successor_hash="$(sha256_file "$new_path")"
+  if [[ -z "$recorded" ]]; then
+    write_manifest_entry "$rendered" "$new_rel" "$manifest_file" "$new_path"
+  elif [[ "$rendered" != "$recorded" && -n "$successor_hash" &&
+          "$recorded" == "$successor_hash" ]]; then
+    write_manifest_entry "$rendered" "$new_rel" "$manifest_file" "$new_path"
+  fi
+  return 0
+}
+
 carry_forward_renamed_customization() {
   local layer="$1" old_rel="$2" new_rel="$3" manifest_file="$4"
   local base old_path new_path old_hash new_hash raw report_path
-  [[ "$AGENT_DRY_RUN" != true ]] || return 1
+  local marker marker_to marker_source marker_carried marker_template
+  local carry_incoming
+  # Returns:
+  #   0  a merge result was applied (under AGENT_DRY_RUN: could be applied)
+  #   1  cannot carry: no provable base, refused merge, unsupported layout
+  #   2  already carried: the marker proves the old file still has exactly the
+  #      content that was carried into this successor, so there is nothing to
+  #      merge and nothing to write except the baseline heal (#984)
   # Project layer only: the historical-base resolver is keyed to
   # templates/project, so a global skill path has no provable base and this
   # function must not guess one.
@@ -5743,6 +5887,38 @@ carry_forward_renamed_customization() {
   command -v python3 >/dev/null 2>&1 || return 1
   old_hash="$(read_manifest_hash "$old_rel" "$manifest_file")"
   [[ -n "$old_hash" ]] || return 1
+
+  # A carried rename is a one-shot move (#984). The marker records the exact
+  # old-file content that was carried, so a second run is a no-op instead of
+  # merging the old file against its own previous merged result. An edit after
+  # the carry changes the hash and falls through to a fresh carry below. Read
+  # before the dry-run guard so a plan reaches the same state an apply will.
+  carry_incoming="$new_path"
+  if [[ -n "$manifest_file" ]]; then
+    marker="$(read_manifest_carry_marker "$old_rel" "$manifest_file")"
+    if [[ -n "$marker" ]]; then
+      IFS=$'\t' read -r marker_to marker_source marker_carried marker_template <<< "$marker"
+      if [[ "$marker_to" == "$new_rel" ]]; then
+        if [[ -n "$marker_source" && "$marker_source" == "$(sha256_file "$old_path")" ]]; then
+          record_carried_successor_baseline "$new_rel" "$new_path" "$base" "$manifest_file"
+          return 2
+        fi
+        # A previous carry already delivered this old file into the
+        # successor, so its current bytes are "template + carried content".
+        # Merge the newly edited old content against the pristine template
+        # instead of against that previous result: appending to the old path
+        # is then a pure addition rather than a competing edit of the same
+        # trailing region. Only a verbatim template is safe here; a
+        # substituted one would reintroduce raw placeholders.
+        if [[ -f "$PROJECT_TEMPLATES/$new_rel" &&
+              -z "$(project_template_placeholders "$new_rel")" ]]; then
+          carry_incoming="$PROJECT_TEMPLATES/$new_rel"
+        fi
+      fi
+    fi
+  fi
+
+  [[ "$AGENT_DRY_RUN" != true ]] || return 1
   new_hash="$(sha256_file "$new_path")"
   [[ -n "$new_hash" ]] || return 1
 
@@ -5751,7 +5927,7 @@ carry_forward_renamed_customization() {
   # several releases earlier. Otherwise every command rename introduced since
   # that baseline is an add/add conflict and the default `ours` keeps the old
   # name in the new skill.
-  raw="$(attempt_convergence_merge "$new_path" "$old_path" "$old_rel" "$old_hash" "${UPGRADE_INSTALLED_VERSION:-}")" || true
+  raw="$(attempt_convergence_merge "$carry_incoming" "$old_path" "$old_rel" "$old_hash" "${UPGRADE_INSTALLED_VERSION:-}")" || true
   read_merge_report "$raw"
   if [[ "$MERGE_STATUS" == "refused" ]]; then
     # No partial merge possible for this pair. Keep the existing warning so
@@ -5761,11 +5937,18 @@ carry_forward_renamed_customization() {
 
   _upgrade_write "$MERGE_OUTPUT" "$new_path" "$base"
   rm -f "$MERGE_OUTPUT"
-  # Baseline stays the incoming template so the carried-forward customization
-  # is detectable on the next upgrade, exactly like a normal convergence.
-  if [[ -n "$manifest_file" ]]; then
-    write_manifest_entry "$new_hash" "$new_rel" "$manifest_file" "$new_path"
-  fi
+  # Baseline is what Rig itself would install at the new path, never the
+  # carried bytes (#984). Recording the merged file made the customization
+  # look "unmodified since install", so the next copy loop -- or the run after
+  # the preserved old path was deleted, when this carry no longer runs --
+  # overwrote it with the template.
+  record_carried_successor_baseline "$new_rel" "$new_path" "$base" "$manifest_file"
+  # Mark this old content as carried so the next run is a no-op. source_sha256
+  # is the old file before the merge (the merge never touches it), carried_sha
+  # the successor after it, template_sha the baseline just recorded.
+  write_manifest_carry_marker "$old_rel" "$new_rel" \
+    "$(sha256_file "$old_path")" "$(sha256_file "$new_path")" \
+    "$(read_manifest_hash "$new_rel" "$manifest_file")" "$manifest_file"
   if [[ "$MERGE_STATUS" == "partial" ]]; then
     report_path="$(write_conflict_report "$new_rel" "rename-carried-partial" "$raw")"
     record_conflict_report "$new_rel" "$(printf '%s' "$MERGE_CONFLICTS" | python3 -c 'import json,sys
@@ -5905,7 +6088,7 @@ carry_forward_unmapped_renames() {
   [[ -n "${TARGET:-}" && -n "${MANIFEST_FILE:-}" && -n "${PROJECT_TEMPLATES:-}" ]] || return 0
 
   local expected handled entry layer old_rel new_rel builtin reason rel recorded disk
-  local successors count
+  local successors count marker marker_to marker_source marker_carried marker_template
   expected=$'\n'
   while IFS= read -r rel; do
     expected+="$rel"$'\n'
@@ -5939,6 +6122,20 @@ carry_forward_unmapped_renames() {
     # Only a genuine customization needs carrying. An unchanged retired file
     # has nothing to move and is left for the normal stale-entry reporting.
     [[ "$(sha256_file "$disk")" != "$recorded" ]] || continue
+
+    # #984: an unmapped rename already carried is a no-op. Check the marker
+    # before the resolver scan -- the recorded source hash still matching the
+    # old file, plus a successor that is still installed Rig content, is proof
+    # nothing has moved since.
+    marker="$(read_manifest_carry_marker "$rel" "$MANIFEST_FILE")"
+    if [[ -n "$marker" ]]; then
+      IFS=$'\t' read -r marker_to marker_source marker_carried marker_template <<< "$marker"
+      if [[ -n "$marker_to" && -n "$marker_source" &&
+            "$marker_source" == "$(sha256_file "$disk")" ]] &&
+         project_layer_successor_ready "$marker_to"; then
+        continue
+      fi
+    fi
 
     successors="$(general_rename_successors "$rel" "$recorded")"
     if [[ -z "$successors" ]]; then
@@ -6050,7 +6247,7 @@ report_retire_blocker() {
 retire_rig_artifact() {
   local layer="$1" old_rel="$2" new_rel="$3" builtin="$4" reason="$5"
   local root base manifest_file old_path why blocker sibling sib_old sib_new sib_kind style noun
-  local _rm_hash="" _rm_mode="" _rm_backup=""
+  local _rm_hash="" _rm_mode="" _rm_backup="" carry_rc=1
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
   root="$(retire_layer_root "$layer")"
   [[ -n "$root" ]] || return 0
@@ -6082,7 +6279,19 @@ retire_rig_artifact() {
     # Issue #920: carry the customization into the new path rather than
     # leaving it only on a dead path. Falls back to the warning below when no
     # merge result is possible (no provable base, structured conflict).
+    # Issue #984: status 2 means this rename was already carried and the old
+    # file is unchanged since; report it as carried-forward with no warning and
+    # no skipped-customized, so a plan exits 0. A real run has nothing to count
+    # a second time, so its summary stays at 0 for this path.
     if carry_forward_renamed_customization "$layer" "$old_rel" "$new_rel" "$manifest_file"; then
+      carry_rc=0
+    else
+      carry_rc=$?
+    fi
+    if [[ "$carry_rc" -eq 0 || "$carry_rc" -eq 2 ]]; then
+      if [[ "$carry_rc" -eq 2 && "$AGENT_DRY_RUN" == true ]]; then
+        record_upgrade_result carried-forward "$old_rel"
+      fi
       return 0
     fi
   fi

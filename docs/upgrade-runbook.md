@@ -409,8 +409,9 @@ reports found" exits `69`.
 > cause-specific refusal described in §7.3 are current behaviour as of PR
 > #971. A retired or renamed path whose baseline today's placeholder policy
 > cannot reproduce is retried with the legacy unrestricted rendering. Rename
-> carry-forward still re-runs on every upgrade while the old path stays
-> customized; the carry-once fix is #984 and is not merged.
+> carry-forward runs once: the successor's manifest baseline stays the rendered
+> template, deleting the preserved old path is safe and review-free, and
+> editing that old path again triggers a fresh carry.
 
 Guarded convergence needs the file's original content, not only its hash. The
 content-addressed resolver proves a base by reproducing the manifest's recorded
@@ -448,12 +449,17 @@ or symlink state no longer matches. A customized copy is never removed: when a
 single successor is proven, the carry merges the customization into it, leaves
 the old file, and prints `The old file is preserved; delete <old> once <new> is
 reviewed.`; with no provable successor it is preserved with a warning instead.
-The carry runs again on every later upgrade while that old file stays
-customized, so the line repeats until you act on it. Review the successor
-first — it holds the merged result — and keep a copy before deleting the old
-path: a second apply after a carry is not yet a guaranteed no-op (#984), and
-removing the old file while that defect is open can lose the customization it
-was meant to preserve.
+The carry happens once. The manifest records the exact old-file content that was
+carried, so a later upgrade over the same content is a no-op: nothing is
+merged, the summary reports `Carried forward from renamed paths: 0`, and the
+old path is not re-reported. The successor's manifest baseline stays the
+rendered template, not the merged bytes, so the next plan still sees your
+merged copy as `converged` and a real customization stays detectable. Deleting
+the preserved old path after review is safe: nothing overwrites the merged
+successor, the recorded carry makes the missing old path expected rather than
+stale, and the run stays `stale: 0` with
+`RIG_UPGRADE_REVIEW_REQUIRED=0`. Editing the preserved old file again changes
+its content hash and triggers a fresh carry of the new content.
 
 ### 7.2 What you see when the cause is not recorded
 
