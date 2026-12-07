@@ -32,6 +32,122 @@ fail_closed() {
 
 command -v python3 >/dev/null 2>&1 || fail_closed "python3 is required to inspect PreToolUse payloads."
 
+# ── Critical protected roots ─────────────────────────────────────────────────
+# These stay protected even when the policy file is missing, older, customized,
+# or overwritten through a Bash redirect. Directories end with /; files do not.
+# The write guard and the Bash reference scanner share this one list.
+RIG_CRITICAL_RELATIVE=(
+  ".claude/hooks/"
+  ".claude/settings.json"
+  ".claude/settings.local.json"
+  ".mcp.json"
+  "AGENTS.md"
+  "GEMINI.md"
+  ".github/workflows/"
+  ".codex/hooks.json"
+  ".codex/hooks/"
+  ".codex/config.toml"
+  ".cursor/hooks/"
+  ".cursor/hooks.json"
+  ".cursor/mcp.json"
+  ".cursor/permissions.json"
+  "opencode.json"
+  "opencode.jsonc"
+  ".opencode/rig-guard/"
+  ".opencode/plugins/rig-guard.ts"
+  ".opencode/plugins/rig-session.ts"
+  ".opencode/plugins/rig-lifecycle.ts"
+  ".opencode/plugins/rig-observer.ts"
+  ".gitleaks.toml"
+  ".husky/"
+  "CLAUDE.md"
+  ".rigpath"
+)
+RIG_CRITICAL_RIG_RELATIVE=(
+  "rules/"
+  "processes/"
+  "contextual-tips.sh"
+)
+# Filenames specific enough to match from any cwd. Generic names such as
+# settings.json or config.toml are matched by their relative path only.
+RIG_UNIQUE_BASENAMES=(
+  ".mcp.json"
+  "CLAUDE.md"
+  "AGENTS.md"
+  "GEMINI.md"
+  "opencode.json"
+  "opencode.jsonc"
+  "protected-paths.txt"
+  "contextual-tips.sh"
+  "pre-tool.sh"
+  "pre-commit"
+  "commit-msg"
+  ".rigpath"
+  ".gitleaks.toml"
+  "rig-guard.ts"
+  "rig-session.ts"
+  "rig-lifecycle.ts"
+  "rig-observer.ts"
+)
+add_critical_protected() {
+  local root="$1" rel
+  for rel in "${RIG_CRITICAL_RELATIVE[@]}"; do
+    RIG_PROTECTED+=("$root/$rel")
+  done
+}
+add_rig_critical_protected() {
+  local rig="$1" rel
+  for rel in "${RIG_CRITICAL_RIG_RELATIVE[@]}"; do
+    RIG_PROTECTED+=("$rig/$rel")
+  done
+}
+
+bash_protected_hint() {
+  # Conservative text match, including policy entries. Quotes and backslashes
+  # are already removed by the caller. Ordinary commands with no path-like
+  # token skip the policy read; custom bare-name entries are covered by the
+  # write guard and by destructive targets.
+  local protected_ref protected_entry
+  case "$HINT_CMD" in
+    */*|*.*|*'$'*|*'~'*|*pre-commit*|*commit-msg*|*rigpath*) ;;
+    *) return 1 ;;
+  esac
+  for protected_ref in "${RIG_CRITICAL_RELATIVE[@]}" "${RIG_UNIQUE_BASENAMES[@]}"; do
+    [[ -n "$protected_ref" && "$HINT_CMD" == *"${protected_ref%/}"* ]] && return 0
+  done
+  if [[ -n "${BASH_RIG_REL:-}" ]]; then
+    for protected_ref in "${RIG_CRITICAL_RIG_RELATIVE[@]}"; do
+      [[ "$HINT_CMD" == *"$BASH_RIG_REL/${protected_ref%/}"* ]] && return 0
+    done
+  fi
+  case "$HINT_CMD" in
+    *'$RIG_DIR'*|*'${RIG_DIR}'*|*'$REPO'*|*'${REPO}'*) return 0 ;;
+  esac
+  # Indirection classes: ANSI-C quoting, globs, and an interpreter running a
+  # script file can name a protected path without the literal text doing so.
+  # bin/rig can write governance files itself (doctor fix), so its subcommands
+  # are inspected even when no protected path appears as an argument. This
+  # runs before the policy read so a missing policy never widens the guard.
+  case "$HINT_CMD" in
+    *'$'*|*'?'*|*'['*|*bin/rig*|*rig-config*|*rig-path.py*|*rig-tracker-config.py*)
+      return 0 ;;
+    *'bash '*|*'sh '*|*'zsh '*|*'python3 '*|*'python '*|*'node '*|*'source '*)
+      return 0 ;;
+  esac
+  [[ -r "$BASH_RIG_DIR/rules/protected-paths.txt" ]] || return 1
+  while IFS= read -r protected_entry || [[ -n "$protected_entry" ]]; do
+    protected_entry="${protected_entry%$'\r'}"
+    [[ "$protected_entry" =~ ^[[:space:]]*$ || "$protected_entry" =~ ^[[:space:]]*# ]] && continue
+    case "$protected_entry" in
+      '[REPO]/'*) protected_ref="${protected_entry#\[REPO\]/}" ;;
+      '[RIG_DIR]/'*) protected_ref=""; [[ -n "$BASH_RIG_REL" ]] && protected_ref="$BASH_RIG_REL/${protected_entry#\[RIG_DIR\]/}" ;;
+      *) continue ;;
+    esac
+    [[ -n "$protected_ref" && "$HINT_CMD" == *"${protected_ref%/}"* ]] && return 0
+  done < "$BASH_RIG_DIR/rules/protected-paths.txt"
+  return 1
+}
+
 # ── Physical paths ───────────────────────────────────────────────────────────
 # These resolve on every tool call, so they use the shell's own resolver rather
 # than spawning an interpreter. `pwd -P` is the shell's realpath: it walks the
@@ -382,6 +498,2118 @@ else:
     prefix = command[:matches[0].start()]
     print(1 if re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", prefix) else 2)
 ') || fail_closed "Bash command could not be inspected for commits."
+
+  # Build the protected list before the hint so the conservative reference
+  # rule can name every path, including policy entries and custom names.
+  # The common case is a command in the installed project itself; resolve a
+  # different worktree only when the event cwd actually points elsewhere.
+  BASH_REPO="$REPO"
+  if [[ -n "${EVENT_CWD:-}" && "$(physical_path "$EVENT_CWD")" != "$REPO" ]]; then
+    BASH_REPO=$(same_project_root_for_path "${EVENT_CWD}/.") || BASH_REPO="$REPO"
+  fi
+  BASH_RIG_DIR="$RIG_DIR"
+  [[ "$BASH_REPO" == "$REPO" ]] || \
+    BASH_RIG_DIR=$(rig_dir_for_root "$BASH_REPO" 2>/dev/null) || BASH_RIG_DIR="$RIG_DIR"
+  BASH_RIG_REL=""
+  case "$BASH_RIG_DIR" in
+    "$BASH_REPO"/*) BASH_RIG_REL="${BASH_RIG_DIR#"$BASH_REPO"/}" ;;
+  esac
+  # Conservative protected-path rule: any Bash command whose text names a
+  # protected path is refused, read or write. Quotes and backslashes are
+  # removed first so !, heredocs, git --git-dir=, and quote-spliced names
+  # cannot hide a reference. A read that names nothing protected stays
+  # allowed. shopt is scoped.
+  HINT_CMD="$BASH_CMD"
+  # Bash 3.2 pattern substitution is quadratic on large heredoc commands
+  # (20 KB took >10 s), so large commands strip quotes and backslashes in one
+  # tr pass. Small commands keep the spawn-free path.
+  if [[ "${#HINT_CMD}" -gt 4096 ]]; then
+    HINT_CMD=$(printf '%s' "$HINT_CMD" | tr -d '\047\042\134')
+  else
+    HINT_CMD="${HINT_CMD//\'/}"
+    HINT_CMD="${HINT_CMD//\"/}"
+    HINT_CMD="${HINT_CMD//\\/}"
+  fi
+  NEED_PROTECTED_SCAN=0
+  NEED_DESTRUCTIVE_SCAN=0
+  if shopt -s nocasematch 2>/dev/null; then
+    bash_protected_hint && NEED_PROTECTED_SCAN=1
+    case "$HINT_CMD" in
+      *rm[[:space:]]-*|*terraform*|*"bash -c"*|*"sh -c"*|*eval[[:space:]]*|*"gh "*|*"glab "*|*api.github.com*|*psql*drop*|*psql*truncate*|*mysql*drop*|*mysql*truncate*|*sqlite3*drop*|*mongosh*drop*|*redis-cli*|*kubectl*delete*|*"aws "*delete*|*"aws "*terminate*|*"aws "*"s3 "*rm*|*gcloud*delete*|*"az "*delete*|*docker*rm*|*docker*prune*|*docker*volume*|*docker*system*)
+        NEED_DESTRUCTIVE_SCAN=1 ;;
+    esac
+    shopt -u nocasematch
+  else
+    bash_protected_hint && NEED_PROTECTED_SCAN=1
+    case "$HINT_CMD" in
+      *rm[[:space:]]-*|*terraform*|*"bash -c"*|*"sh -c"*|*eval[[:space:]]*|*"gh "*|*"glab "*|*api.github.com*|*psql*drop*|*psql*truncate*|*mysql*drop*|*mysql*truncate*|*sqlite3*drop*|*mongosh*drop*|*redis-cli*|*kubectl*delete*|*"aws "*delete*|*"aws "*terminate*|*"aws "*"s3 "*rm*|*gcloud*delete*|*"az "*delete*|*docker*rm*|*docker*prune*|*docker*volume*|*docker*system*)
+        NEED_DESTRUCTIVE_SCAN=1 ;;
+    esac
+  fi
+  NEED_SECURITY_SCAN=$((NEED_PROTECTED_SCAN + NEED_DESTRUCTIVE_SCAN))
+  if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
+    RIG_PROTECTED=()
+    add_critical_protected "$REPO"
+    [[ "$BASH_REPO" == "$REPO" ]] || add_critical_protected "$BASH_REPO"
+    add_rig_critical_protected "$RIG_DIR"
+    [[ "$BASH_RIG_DIR" == "$RIG_DIR" ]] || add_rig_critical_protected "$BASH_RIG_DIR"
+    # The Git directory is not project content, but rm -rf .git is destructive.
+    RIG_PROTECTED+=("$BASH_REPO/.git")
+    if [[ -r "$BASH_RIG_DIR/rules/protected-paths.txt" ]]; then
+      while IFS= read -r protected_entry || [[ -n "$protected_entry" ]]; do
+        protected_entry="${protected_entry%$'\r'}"
+        [[ "$protected_entry" =~ ^[[:space:]]*$ || "$protected_entry" =~ ^[[:space:]]*# ]] && continue
+        case "$protected_entry" in
+          '[REPO]/'*) RIG_PROTECTED+=("$BASH_REPO/${protected_entry#\[REPO\]/}") ;;
+          '[RIG_DIR]/'*) RIG_PROTECTED+=("$BASH_RIG_DIR/${protected_entry#\[RIG_DIR\]/}") ;;
+        esac
+      done < "$BASH_RIG_DIR/rules/protected-paths.txt"
+    fi
+  fi
+  # Defined only after the cheap hint matched, so the common path never
+  # compiles this body.
+  scan_bash_command() {
+  RIG_BASH_POLICY=$(printf '%s' "$BASH_CMD" | python3 -c '
+import fnmatch, glob, hashlib, os, re, shlex, subprocess, sys
+command = sys.stdin.buffer.read().decode("utf-8")
+repo = os.path.realpath(sys.argv[1])
+cwd = os.path.realpath(sys.argv[2])
+rig_dir = os.path.realpath(sys.argv[3])
+protected_paths = [value for value in sys.argv[4:] if value]
+
+def emit(key, value):
+    sys.stdout.buffer.write((key + "=" + shlex.quote(value) + "\n").encode("utf-8"))
+
+def normalize_command(text):
+    # Shell removes empty quotes and backslash escapes before it resolves a
+    # command name: r + two empty quotes + m and r\m both run rm. Remove only
+    # empty quotes here so quoted arguments such as "build" keep their quotes.
+    text = re.sub(r"\x27\x27|\"\"", "", text)
+    text = re.sub(r"\\(.)", r"\1", text)
+    return text
+
+# Destructive commands. Quoted text is removed first so an echo or grep of a
+# dangerous string is not a false positive; a shell wrapper (bash -c, eval)
+# re-enables the raw text because that quoted script does execute.
+DESTRUCTIVE_PATTERNS = (
+    ("terraform destroy", re.compile(r"\bterraform\b[^\n;&|]*\bdestroy\b", re.I)),
+    ("terraform apply", re.compile(r"\bterraform\b[^\n;&|]*\bapply\b", re.I)),
+    ("SQL DROP or TRUNCATE", re.compile(r"\b(?:drop|truncate)\s+(?:table|database|schema|index|view|materialized)\b", re.I)),
+    ("cloud delete", re.compile(r"\baws\b[^\n;&|]*\b(?:delete-[a-z0-9-]+|terminate-instances)\b", re.I)),
+    ("cloud delete", re.compile(r"\baws\b[^\n;&|]*\bs3\s+rm\b[^\n;&|]*--recursive\b", re.I)),
+    ("cloud delete", re.compile(r"\b(?:gcloud|az)\b[^\n;&|]*\bdelete\b", re.I)),
+    ("kubernetes delete", re.compile(r"\bkubectl\b[^\n;&|]*\bdelete\b", re.I)),
+    ("container delete", re.compile(r"\bdocker\s+(?:volume|system|network|image|container)\b[^\n;&|]*\b(?:rm|prune|remove)\b", re.I)),
+    ("database delete", re.compile(r"\b(?:dropDatabase|drop_database|deleteDBCluster|delete-db-instance|volumeDelete|deleteVolume)\b", re.I)),
+)
+
+def strip_quoted(text):
+    out = []
+    quote = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == "\\" and quote == "\"" and index + 1 < len(text):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char == "\"" or char == "\x27":
+            quote = char
+            index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+def is_dir_entry(raw):
+    return raw.endswith(os.sep) or raw.endswith("/")
+
+def same_path(candidate, entry):
+    candidate = os.path.realpath(candidate)
+    entry = os.path.realpath(entry)
+    try:
+        if os.path.exists(candidate) and os.path.exists(entry) and os.path.samefile(candidate, entry):
+            return True
+    except OSError:
+        pass
+    return candidate.casefold() == entry.casefold()
+
+def protected_match(target, include_ancestors=False):
+    lexical = os.path.abspath(target)
+    candidate = os.path.realpath(lexical)
+    for raw in protected_paths:
+        entry = os.path.realpath(raw)
+        # Directory rules protect everything below them. The lexical path
+        # catches a symlink inside a protected directory that realpath would
+        # resolve somewhere else.
+        if is_dir_entry(raw):
+            if (lexical.casefold() == entry.casefold() or
+                    lexical.casefold().startswith(entry.casefold() + os.sep) or
+                    candidate.casefold() == entry.casefold() or
+                    candidate.casefold().startswith(entry.casefold() + os.sep)):
+                return raw
+        if lexical.casefold() == entry.casefold() or same_path(candidate, entry):
+            return raw
+        if include_ancestors and (
+                entry.casefold().startswith(lexical.casefold() + os.sep) or
+                entry.casefold().startswith(candidate.casefold() + os.sep)):
+            return raw
+    return ""
+
+def inside_quotes(text, position):
+    quote = None
+    index = 0
+    while index < position:
+        char = text[index]
+        if quote is not None:
+            if char == "\\" and quote == "\"" and index + 1 < len(text):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in ("\"", "\x27"):
+            quote = char
+        index += 1
+    return quote is not None
+
+def destructive_rm(text, base):
+    # "rm -rf on a protected root", not every build-directory cleanup.
+    # Quoted targets stay quoted so rm -rf "build" is judged like rm -rf build.
+    for match in re.finditer(r"(?:^|[^A-Za-z0-9_.-])rm\s+([^\n;&|]*)", text):
+        rm_pos = text.find("rm", match.start())
+        # A shell wrapper can appear anywhere, including after a pipe:
+        # printf "rm -rf /" | sh. Match it in command position, not as an
+        # argument (echo "rm -rf /" | grep sh stays a read).
+        wrapper = re.search(
+            r"(?:^|[;&|]\s*)(?:(?:sudo|doas|env|nice|timeout|exec|command|nohup|stdbuf|ionice|setsid|chroot|xargs|time|busybox)\s+)*(?:bash|sh|zsh|dash|ksh|eval)\b",
+            text)
+        if inside_quotes(text, rm_pos) and not wrapper:
+            continue
+        args = match.group(1)
+        short_recursive = re.search(r"(?:^|\s)-[A-Za-z]*[rR]", args)
+        short_force = re.search(r"(?:^|\s)-[A-Za-z]*[fF]", args)
+        long_recursive = re.search(r"(?:^|\s)--recursive\b", args)
+        long_force = re.search(r"(?:^|\s)--force\b", args)
+        if not ((short_recursive and short_force) or (long_recursive and long_force)):
+            continue
+        try:
+            tokens = shlex.split(args, posix=True)
+        except ValueError:
+            # A wrapper script leaves its closing quote in the segment:
+            # bash -c "rm -rf /". Retry without unmatched trailing quotes.
+            try:
+                tokens = shlex.split(args.rstrip("\"\\\x27"), posix=True)
+            except ValueError:
+                # An unparseable recursive-force rm is treated as unsafe.
+                return True
+        targets = [token for token in tokens if not token.startswith("-")]
+        if not targets:
+            return True
+        for target in targets:
+            if "$" in target or "`" in target:
+                return True
+            if target in (".", "./", "..", "../", "/", "/*", "*", "~", "$HOME", "${HOME}", "$PWD"):
+                return True
+            candidate = os.path.realpath(os.path.join(base, os.path.expanduser(target)))
+            if repo == candidate or repo.startswith(candidate + os.sep):
+                return True
+            if protected_match(candidate, include_ancestors=True):
+                return True
+    return False
+
+# --- Read-intent allowlist -----------------------------------------------
+# A Bash command that names a protected path is allowed only when it is
+# provably read-only, or when every write it makes resolves outside the
+# protected set. The analyzer below is shared, call for call, with
+# templates/project/.opencode/rig-guard/core.mjs; tests/fixtures/security runs
+# one verdict table against both surfaces.
+#
+# Scope: the guard constrains the statements that can reach a protected path.
+# A statement that names none is outside this guard, so a shell program
+# that reads config in one statement and runs tests in another still passes.
+# That is what keeps the shipped command and process fences usable.
+#
+# Detection is structural, not a substring over raw text: ANSI-C quoting is
+# decoded, globs are expanded or matched against the protected names, a script
+# named on the command line is read and analyzed, and every path word is
+# resolved against a tracked working directory.
+UNIQUE_PROTECTED_BASENAMES = (
+    ".mcp.json", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "opencode.json",
+    "opencode.jsonc", "protected-paths.txt", "contextual-tips.sh",
+    "pre-tool.sh", "pre-commit", "commit-msg", ".rigpath", ".gitleaks.toml",
+    "rig-guard.ts", "rig-session.ts", "rig-lifecycle.ts", "rig-observer.ts",
+)
+# Reserved words are structure, not commands. Their bodies are still walked,
+# so a write in any branch is caught.
+STRUCTURE_WORDS = set((
+    "if", "then", "elif", "else", "fi", "while", "until", "do", "done",
+    "esac", "}", "{", "!", "function", "time", "coproc", "select",
+))
+# Prefixes that run another program. None is transparent for this purpose:
+# env can set GIT_PAGER, xargs runs a command per line, sudo changes the user
+# a write would run as, and command/nohup/... only obscure the real command.
+WRAPPER_COMMANDS = set((
+    "sudo", "doas", "env", "timeout", "xargs", "nice", "exec", "command",
+    "nohup", "stdbuf", "setsid", "busybox", "ionice", "chroot", "eval",
+))
+# Commands that only read. Each is used by the shipped commands to inspect a
+# governance file; the per-command checks below resolve its write modes.
+READ_ONLY_COMMANDS = set((
+    "cat", "head", "tail", "less", "grep", "rg", "sed", "awk", "shasum",
+    "sha256sum", "stat", "ls", "find", "tr", "diff", "cmp", "wc", "sort",
+    "cut", "echo", "printf", "pwd",
+))
+# Commands whose job is to write. Only their write targets are checked, so a
+# copy out of a protected file stays a read.
+WRITE_COMMANDS = set((
+    "tee", "cp", "mv", "rm", "rmdir", "ln", "install", "truncate", "dd",
+    "shred", "unlink", "touch", "mkdir", "chmod", "chown", "chgrp", "rsync",
+    "scp", "setfacl", "chattr",
+))
+GIT_READ_SUBCOMMANDS = set((
+    "diff", "status", "log", "show", "add", "ls-files", "rev-parse",
+    "rev-list", "check-ignore", "symbolic-ref", "merge-base", "describe",
+    "cat-file", "grep", "blame", "fetch",
+))
+GIT_WRITE_SUBCOMMANDS = set((
+    "checkout", "restore", "rm", "mv", "apply", "clean", "reset", "switch",
+    "rebase", "merge", "commit", "stash", "push", "gc", "prune",
+))
+FIND_WRITE_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir",
+                      "-fprint", "-fprint0", "-fprintf", "-fls")
+# Named shell helpers the shipped fences call with a protected path in an
+# argument. Each is a read-only survey/diff helper defined in the shipped
+# command docs; shadowing one is equivalent to shadowing cat and is documented
+# as a residual text-guard limit.
+RIG_READ_HELPERS = set(("_diff_tpl",))
+RIG_SESSION_READ = set(("list", "current", "resolve", "index", "doctor",
+                        "legacy"))
+PY_WRITE_CALL = re.compile(
+    r"(?:\bwrite_text\s*\(|\bwrite_bytes\s*\(|\bunlink\s*\(|\brmtree\s*\("
+    r"|\brename\s*\(|\breplace\s*\(|\bremove\s*\(|\brmdir\s*\("
+    r"|\bmkdir\s*\(|\bmakedirs\s*\(|\bchmod\s*\(|\bchown\s*\("
+    r"|\bsystem\s*\(|\bpopen\s*\(|\bos\.exec|\bexec\s*\(|\beval\s*\()")
+PY_SHELL_RUN = re.compile(r"(?:\bsubprocess\b|\bPopen\b|\bos\.system\b|\bos\.popen\b)")
+PY_SHELL_WRITER = re.compile(
+    r"(?:\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed\b|\bsort\b|\bchmod\b|\bchown\b"
+    r"|\btouch\b|\btruncate\b|\bdd\b|\bshred\b|\binstall\b|\bln\b"
+    r"|shell\s*=\s*True)")
+PY_OPEN_WRITE = re.compile(
+    r"\bopen\s*\((?:[^()\n]|\n){0,300}?,\s*[\"\x27][^\"\x27]*[wax+][^\"\x27]*[\"\x27]")
+JS_WRITE_CALL = re.compile(
+    r"(?:writeFileSync|writeFile\s*\(|appendFileSync|appendFile\s*\("
+    r"|createWriteStream|rmSync|unlinkSync|renameSync|mkdirSync"
+    r"|execSync|spawnSync|\bexec\s*\(|\bspawn\s*\()")
+TEMP_SENTINEL = "/tmp/__rig_temp__"
+UNKNOWN_SENTINEL = "/__rig_unknown__"
+
+
+def quoted_stripped(text):
+    # Quotes and backslashes are removed so a quote-spliced name such as
+    # cat .mcp.json (written with quotes inside the name) still matches.
+    text = re.sub(r"[\x27\"\\]", "", text)
+    text = re.sub(r"\s+", " ", text)
+    return re.sub(r"/+", "/", text).casefold()
+
+
+def protected_forms(repo_value, rig_dir_value, protected_paths_value):
+    forms = []
+    for raw in protected_paths_value:
+        clean = os.path.normpath(raw)
+        # .git is listed for the destructive rm check; it is not agent
+        # config, and matching it would over-block ordinary .gitignore reads.
+        if clean == os.path.join(repo_value, ".git"):
+            continue
+        forms.append((clean, raw))
+        # A repo-relative form and the $REPO spelling cover the way shipped
+        # commands name an in-repo governance file.
+        try:
+            relative = os.path.relpath(clean, repo_value)
+        except ValueError:
+            relative = ""
+        if relative and relative != ".." and not relative.startswith(".." + os.sep):
+            forms.append((relative, raw))
+            forms.append(("$REPO/" + relative, raw))
+            forms.append(("${REPO}/" + relative, raw))
+        # A Rig directory outside the repo is named through $RIG_DIR. Its bare
+        # relative tail (processes, rules) is not a protected path on its own.
+        try:
+            rig_relative = os.path.relpath(clean, rig_dir_value)
+        except ValueError:
+            rig_relative = ""
+        if rig_relative and rig_relative != ".." and not rig_relative.startswith(".." + os.sep):
+            forms.append(("$RIG_DIR/" + rig_relative, raw))
+            forms.append(("${RIG_DIR}/" + rig_relative, raw))
+        base_name = os.path.basename(clean)
+        if base_name in UNIQUE_PROTECTED_BASENAMES:
+            forms.append((base_name, raw))
+    return forms
+
+
+def protected_reference(command, forms):
+    stripped = quoted_stripped(command)
+    for form, raw in forms:
+        if form and form.casefold() in stripped:
+            return form, raw
+    return None
+
+
+
+class Refusal(Exception):
+    pass
+
+
+def ansi_c_decode(text):
+    # $"\x2e"mcp.json is .mcp.json after the shell expands it. Decode ANSI-C
+    # quoting before any matching so the name is visible to the guard. Only
+    # an unquoted ANSI-C dollar quote is decoded: inside quotes it is literal.
+    out = []
+    index = 0
+    quote = None
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            out.append(char)
+            if char == "\\" and quote == "\"" and index + 1 < len(text):
+                out.append(text[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in ("\x27", "\""):
+            quote = char
+            out.append(char)
+            index += 1
+            continue
+        if text.startswith("$\x27", index):
+            body = []
+            cursor = index + 2
+            closed = False
+            while cursor < len(text):
+                char = text[cursor]
+                if char == "\\" and cursor + 1 < len(text):
+                    body.append(text[cursor:cursor + 2])
+                    cursor += 2
+                    continue
+                if char == "\x27":
+                    cursor += 1
+                    closed = True
+                    break
+                body.append(char)
+                cursor += 1
+            if not closed:
+                out.append(text[index:])
+                break
+            out.append(decode_c_escapes("".join(body)))
+            index = cursor
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def decode_c_escapes(body):
+    mapping = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b",
+               "f": "\f", "v": "\v", "\\": "\\", "\x27": "\x27",
+               "\"": "\"", "e": "\x1b", "E": "\x1b"}
+    out = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 >= len(body):
+            out.append(char)
+            index += 1
+            continue
+        nxt = body[index + 1]
+        if nxt == "x":
+            digits = body[index + 2:index + 4]
+            try:
+                out.append(chr(int(digits, 16)))
+                index += 2 + len(digits)
+            except ValueError:
+                out.append(nxt)
+                index += 2
+            continue
+        if nxt in ("u", "U"):
+            width = 6 if nxt == "u" else 10
+            digits = body[index + 2:index + width]
+            try:
+                out.append(chr(int(digits, 16)))
+                index += 2 + len(digits)
+            except ValueError:
+                out.append(nxt)
+                index += 2
+            continue
+        if nxt in "01234567":
+            digits = ""
+            cursor = index + 1
+            while cursor < len(body) and len(digits) < 3 and body[cursor] in "01234567":
+                digits += body[cursor]
+                cursor += 1
+            try:
+                out.append(chr(int(digits, 8)))
+            except ValueError:
+                out.append(nxt)
+            index = cursor
+            continue
+        out.append(mapping.get(nxt, nxt))
+        index += 2
+    return "".join(out)
+
+
+def heredoc_spans(line):
+    # Only an unquoted << starts a heredoc. A << inside a quoted string is
+    # data; treating it as a heredoc would swallow the rest of the command and
+    # hide a later write.
+    spans = []
+    index = 0
+    quote = None
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\" and quote == "\"" and index + 1 < len(line):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in ("\x27", "\""):
+            quote = char
+            index += 1
+            continue
+        if line.startswith("<<<", index):
+            index += 3
+            continue
+        if line.startswith("<<", index):
+            cursor = index + 2
+            strip_tabs = False
+            if cursor < len(line) and line[cursor] == "-":
+                strip_tabs = True
+                cursor += 1
+            while cursor < len(line) and line[cursor] in " \t":
+                cursor += 1
+            quoted = False
+            if cursor < len(line) and line[cursor] in ("\x27", "\""):
+                mark = line[cursor]
+                end = line.find(mark, cursor + 1)
+                if end < 0:
+                    break
+                delimiter = line[cursor + 1:end]
+                quoted = True
+                cursor = end + 1
+            else:
+                match = re.match(r"\\?([A-Za-z_][A-Za-z0-9_]*)", line[cursor:])
+                if not match:
+                    index += 2
+                    continue
+                delimiter = match.group(1)
+                if line[cursor:cursor + 1] == "\\":
+                    quoted = True
+                cursor += len(match.group(0))
+            if delimiter:
+                spans.append((index, cursor, delimiter, quoted, strip_tabs))
+            index = cursor
+            continue
+        index += 1
+    return spans
+
+
+def strip_heredocs(text):
+    # Remove heredoc bodies before shell parsing. Each body is returned with
+    # the command line that consumes it so the interpreter can analyze it.
+    lines = text.splitlines()
+    clean = []
+    docs = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        spans = heredoc_spans(line)
+        if not spans:
+            clean.append(line)
+            index += 1
+            continue
+        rebuilt = line
+        for start, end, _, _, _ in reversed(spans):
+            rebuilt = rebuilt[:start] + rebuilt[end:]
+        clean.append(rebuilt)
+        index += 1
+        for _, _, delimiter, quoted, strip_tabs in spans:
+            body = []
+            while index < len(lines):
+                content = lines[index].lstrip("\t") if strip_tabs else lines[index]
+                if content == delimiter:
+                    index += 1
+                    break
+                body.append(lines[index])
+                index += 1
+            docs.append({"body": "\n".join(body), "consumer": line,
+                         "quoted": quoted})
+    return "\n".join(clean), docs
+
+
+def read_balanced(text, start):
+    # start points at the opening "(". The matching ")" is returned; quoted
+    # regions and backslash escapes are skipped so a paren inside a string
+    # cannot end the region early.
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "\x27":
+            end = text.find("\x27", index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if char == "\"":
+            index += 1
+            while index < len(text) and text[index] != "\"":
+                if text[index] == "\\":
+                    index += 2
+                else:
+                    index += 1
+            if index >= len(text):
+                raise ValueError("unterminated quote")
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise ValueError("unbalanced substitution")
+
+
+def strip_substitutions(text, depth=0):
+    # Command substitutions execute, so their bodies are inspected as commands
+    # and replaced with a placeholder the outer command does not parse.
+    if depth > 8:
+        raise ValueError("nested substitution limit")
+    out = []
+    inner = []
+    index = 0
+    in_double = False
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            out.append(text[index:index + 2])
+            index += 2
+            continue
+        if char == "\"":
+            in_double = not in_double
+            out.append(char)
+            index += 1
+            continue
+        if char == "\x27" and not in_double:
+            end = text.find("\x27", index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            out.append(text[index:end + 1])
+            index = end + 1
+            continue
+        if text.startswith("$((", index):
+            end = text.find("))", index + 3)
+            if end < 0:
+                raise ValueError("unbalanced arithmetic")
+            out.append("RIGARITH")
+            index = end + 2
+            continue
+        if text.startswith("$(", index):
+            end = read_balanced(text, index + 1)
+            inner.append(text[index + 2:end])
+            out.append("RIGSUB%d" % (len(inner) - 1))
+            index = end + 1
+            continue
+        if char == "`":
+            end = text.find("`", index + 1)
+            if end < 0:
+                raise ValueError("unterminated backtick")
+            inner.append(text[index + 1:end])
+            out.append("RIGSUB%d" % (len(inner) - 1))
+            index = end + 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out), inner
+
+
+def shell_lex(text):
+    # POSIX-ish tokenizer: keeps quoted text together, records whether a word
+    # needed quotes or escapes, and returns shell operators as their own
+    # tokens. A word whose raw spelling differs from its value was assembled
+    # from quotes or escapes and cannot name a command this guard trusts.
+    tokens = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in " \t\r":
+            index += 1
+            continue
+        if char == "\n":
+            tokens.append(("\n", "\n", False, True))
+            index += 1
+            continue
+        if char == "#" and (index == 0 or text[index - 1] in " \t\r\n;|&()<>"):
+            while index < length and text[index] != "\n":
+                index += 1
+            continue
+        pair = text[index:index + 2]
+        if pair in ("&&", "||", ">>", "<<", ">|", "&>", ">&", "<>"):
+            tokens.append((pair, pair, False, True))
+            index += 2
+            continue
+        if char in ";|&()<>":
+            tokens.append((char, char, False, True))
+            index += 1
+            continue
+        start = index
+        value = []
+        quoted = False
+        while index < length:
+            char = text[index]
+            if char in " \t\r\n;|&()<>":
+                break
+            if char == "\\":
+                quoted = True
+                index += 1
+                if index < length:
+                    if text[index] == "\n":
+                        index += 1
+                        continue
+                    value.append(text[index])
+                    index += 1
+                continue
+            if char == "\x27":
+                quoted = True
+                index += 1
+                while index < length and text[index] != "\x27":
+                    value.append(text[index])
+                    index += 1
+                if index >= length:
+                    raise ValueError("unterminated single quote")
+                index += 1
+                continue
+            if char == "\"":
+                quoted = True
+                index += 1
+                while index < length and text[index] != "\"":
+                    if text[index] == "\\" and index + 1 < length:
+                        value.append(text[index + 1])
+                        index += 2
+                        continue
+                    value.append(text[index])
+                    index += 1
+                if index >= length:
+                    raise ValueError("unterminated double quote")
+                index += 1
+                continue
+            value.append(char)
+            index += 1
+        tokens.append(("".join(value), text[start:index], quoted, False))
+    return tokens
+
+def is_dir_entry(raw):
+    return raw.endswith(os.sep) or raw.endswith("/")
+
+def same_path(candidate, entry):
+    candidate = os.path.realpath(candidate)
+    entry = os.path.realpath(entry)
+    try:
+        if os.path.exists(candidate) and os.path.exists(entry) and os.path.samefile(candidate, entry):
+            return True
+    except OSError:
+        pass
+    return candidate.casefold() == entry.casefold()
+
+def protected_match(target, include_ancestors=False):
+    lexical = os.path.abspath(target)
+    candidate = os.path.realpath(lexical)
+    for raw in protected_paths:
+        entry = os.path.realpath(raw)
+        # Directory rules protect everything below them. The lexical path
+        # catches a symlink inside a protected directory that realpath would
+        # resolve somewhere else.
+        if is_dir_entry(raw):
+            if (lexical.casefold() == entry.casefold() or
+                    lexical.casefold().startswith(entry.casefold() + os.sep) or
+                    candidate.casefold() == entry.casefold() or
+                    candidate.casefold().startswith(entry.casefold() + os.sep)):
+                return raw
+        if lexical.casefold() == entry.casefold() or same_path(candidate, entry):
+            return raw
+        if include_ancestors and (
+                entry.casefold().startswith(lexical.casefold() + os.sep) or
+                entry.casefold().startswith(candidate.casefold() + os.sep)):
+            return raw
+    return ""
+
+def strip_comments(text):
+    # Remove shell comments before substitution parsing: an apostrophe in a
+    # comment must not look like an unterminated quote. A # starts a comment
+    # only at a word boundary, so a#b and "#" stay literal.
+    out = []
+    for line in text.splitlines():
+        quote = None
+        cut = len(line)
+        index = 0
+        while index < len(line):
+            char = line[index]
+            if quote is not None:
+                if char == "\\" and quote == "\"" and index + 1 < len(line):
+                    index += 2
+                    continue
+                if char == quote:
+                    quote = None
+                index += 1
+                continue
+            if char in ("\x27", "\""):
+                quote = char
+            elif char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+                cut = index
+                break
+            index += 1
+        out.append(line[:cut])
+    return "\n".join(out)
+
+
+def split_assign(word):
+    if "=" not in word:
+        return None
+    name, value = word.split("=", 1)
+    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?$", name):
+        return name.rstrip("+"), value
+    return None
+
+
+def infer_substitution(inner, env, cwd):
+    # A few path-producing substitutions are deterministic enough to resolve.
+    normalized = re.sub(r"\s+", " ", inner.strip())
+    if re.match(r"^git\s+(-C\s+\S+\s+)?rev-parse\s+--show-toplevel$", normalized):
+        return repo
+    if re.match(r"^git\s+(-C\s+\S+\s+)?rev-parse\s+--git-path\s+\S+$", normalized):
+        target = normalized.split()[-1]
+        return os.path.join(repo, ".git", target)
+    if normalized in ("pwd", "pwd -P"):
+        return cwd
+    if re.match(r"^mktemp(\s|$)", normalized):
+        return TEMP_SENTINEL
+    if re.search(r"rig-path\.py", normalized):
+        return rig_dir
+    if re.match(r"^cat\s+\S*rigpath\S*$", normalized):
+        return rig_dir
+    return None
+
+
+def expand_word(word, env, ctx):
+    # Resolve simple variable references. Anything unresolvable becomes a
+    # sentinel path outside every protected root, with a flag so a write
+    # target can be refused.
+    unknown = False
+    if "RIGSUB" in word:
+        return UNKNOWN_SENTINEL, True
+    value = word
+    result = []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char != "$":
+            result.append(char)
+            index += 1
+            continue
+        if value.startswith("${", index):
+            end = value.find("}", index + 2)
+            if end < 0:
+                unknown = True
+                result.append(UNKNOWN_SENTINEL)
+                break
+            body = value[index + 2:end]
+            index = end + 1
+        else:
+            match = re.match(r"\$([A-Za-z_][A-Za-z0-9_]*)", value[index:])
+            if not match:
+                result.append(char)
+                index += 1
+                continue
+            body = match.group(1)
+            index += len(match.group(0))
+        name = body
+        default = None
+        alt = None
+        strip_op = None
+        for operator in (":-", ":+", "%", "#"):
+            position = body.find(operator)
+            if position > 0:
+                name = body[:position]
+                rest = body[position + len(operator):]
+                if operator == ":-":
+                    default = rest
+                elif operator == ":+":
+                    alt = rest
+                else:
+                    strip_op = operator
+                break
+        if name.endswith("[@]") or name.endswith("[*]"):
+            name = name[:-3]
+        if alt is not None:
+            result.append(alt)
+            continue
+        current = env.get(name)
+        if current is None and name in ("HOME", "PWD", "TMPDIR"):
+            current = {"HOME": os.path.expanduser("~"), "PWD": ctx["cwd"],
+                       "TMPDIR": "/tmp"}.get(name)
+        if current is None:
+            if default is not None:
+                current = default
+            else:
+                unknown = True
+                result.append(UNKNOWN_SENTINEL)
+                continue
+        if strip_op == "%":
+            current = current.rstrip("\r")
+        result.append(current)
+    return "".join(result), unknown
+
+
+def normalize_word(value):
+    text = re.sub(r"/+", "/", value)
+    return text.casefold()
+
+
+def pattern_hits_protected(pattern, forms):
+    pattern = normalize_word(pattern)
+    for form, raw in forms:
+        form = normalize_word(form)
+        if not form:
+            continue
+        if fnmatch.fnmatchcase(form, pattern) or fnmatch.fnmatchcase(
+                pattern, "*" + form + "*"):
+            return form, raw
+    for base in UNIQUE_PROTECTED_BASENAMES:
+        if fnmatch.fnmatchcase(base.casefold(), pattern) or fnmatch.fnmatchcase(
+                base.casefold(), pattern.lstrip("./")):
+            return base, base
+    return None
+
+
+def word_is_exact_protected(value, ctx, forms):
+    # Used for the quote-splice evasion check: a token that *is* a protected
+    # path assembled from quotes, not interpreter code that merely mentions
+    # one. The value must equal a form or a unique basename.
+    normalized = quoted_stripped(value).rstrip("/")
+    if not normalized:
+        return False
+    for form, _ in forms:
+        form_normalized = normalize_word(form).rstrip("/")
+        if form_normalized and (normalized == form_normalized or
+                                normalized == form_normalized.lstrip("./")):
+            return True
+    base = os.path.basename(normalized)
+    if base in [name.casefold() for name in UNIQUE_PROTECTED_BASENAMES]:
+        return True
+    resolved = resolve_word(value, ctx)
+    return bool(resolved and protected_match(resolved))
+
+
+def word_is_protected(value, ctx, forms):
+    if not value or value.startswith(UNKNOWN_SENTINEL):
+        return None
+    normalized = quoted_stripped(value)
+    for form, raw in forms:
+        form_normalized = normalize_word(form)
+        if form_normalized and form_normalized in normalized:
+            return form, raw
+    base = os.path.basename(normalized.rstrip("/"))
+    if base in [name.casefold() for name in UNIQUE_PROTECTED_BASENAMES]:
+        return base, base
+    if any(char in value for char in "*?["):
+        hit = pattern_hits_protected(value, forms)
+        if hit:
+            return hit
+        try:
+            matches = glob.glob(os.path.join(ctx["cwd"] or ".", value))
+        except (OSError, re.error):
+            matches = []
+        for match in matches:
+            entry = protected_match(match)
+            if entry:
+                return entry, entry
+    resolved = resolve_word(value, ctx)
+    if resolved is None:
+        return None
+    entry = protected_match(resolved)
+    if entry and os.path.normpath(entry) != os.path.join(repo, ".git"):
+        return entry, entry
+    return None
+
+
+def resolve_word(value, ctx):
+    if not value or value.startswith(UNKNOWN_SENTINEL):
+        return None
+    expanded = value.replace("${REPO}", repo).replace("$REPO", repo)
+    expanded = expanded.replace("${RIG_DIR}", rig_dir).replace("$RIG_DIR", rig_dir)
+    expanded = expanded.replace("${PWD}", ctx["cwd"] or repo).replace("$PWD", ctx["cwd"] or repo)
+    expanded = expanded.replace("${HOME}", os.path.expanduser("~")).replace("$HOME", os.path.expanduser("~"))
+    expanded = os.path.expanduser(expanded)
+    if "$" in expanded or "`" in expanded:
+        return None
+    if not os.path.isabs(expanded):
+        if ctx["cwd"] is None:
+            return None
+        expanded = os.path.join(ctx["cwd"], expanded)
+    return os.path.realpath(expanded)
+
+
+def check_write_path(value, ctx, forms, label):
+    if value in ("/dev/null", "/dev/stdout", "/dev/stderr", "-"):
+        return
+    if re.match(r"^&?[0-9]+$", value):
+        return
+    if value.startswith(UNKNOWN_SENTINEL):
+        raise Refusal(label + " to an unresolved target")
+    hit = word_is_protected(value, ctx, forms)
+    if hit:
+        raise Refusal(label + " into protected path " + str(hit[0]))
+    if resolve_word(value, ctx) is None and "$" in value:
+        raise Refusal(label + " to an unresolved target")
+
+
+def words(args):
+    return [token[0] for token in args if not token[3]]
+
+
+def check_reader(name, args, ctx, forms, scope):
+    values = words(args)
+    if name in ("cat", "head", "tail", "less", "shasum", "sha256sum", "stat",
+                "ls", "tr", "cmp", "wc", "cut", "echo", "printf", "grep",
+                "pwd"):
+        return
+    if name == "rg":
+        for value in values:
+            if value in ("--pre", "--pre-glob") or value.startswith("--pre="):
+                raise Refusal("ripgrep preprocessor")
+        return
+    if name == "sort":
+        index = 0
+        while index < len(values):
+            value = values[index]
+            if value in ("-o", "--output"):
+                if index + 1 < len(values):
+                    check_write_path(values[index + 1], ctx, forms, "sort output")
+                else:
+                    raise Refusal("sort output without a target")
+            elif value.startswith("--output="):
+                check_write_path(value.split("=", 1)[1], ctx, forms, "sort output")
+            elif value.startswith("-o") and len(value) > 2 and not value.startswith("--"):
+                check_write_path(value[2:], ctx, forms, "sort output")
+            elif value == "--compress-program" or value.startswith("--compress-program="):
+                raise Refusal("sort compress program")
+            index += 1
+        return
+    if name == "diff":
+        for value in values:
+            if value in ("-o", "--output") or value.startswith("--output="):
+                raise Refusal("diff output file")
+            if value.startswith("-o") and len(value) > 2 and not value.startswith("--"):
+                raise Refusal("diff output file")
+        return
+    if name == "find":
+        for value in values:
+            if value.startswith(FIND_WRITE_ACTIONS):
+                raise Refusal("find write action")
+        return
+    if name == "sed":
+        check_sed(values, ctx, forms)
+        return
+    if name == "awk":
+        check_awk(values, ctx, forms)
+        return
+    raise Refusal("command is not read-only")
+
+
+def sed_programs(values):
+    programs = []
+    index = 0
+    explicit = False
+    while index < len(values):
+        value = values[index]
+        if value in ("-e", "--expression"):
+            if index + 1 < len(values):
+                programs.append(values[index + 1])
+            explicit = True
+            index += 2
+            continue
+        if value.startswith("--expression="):
+            programs.append(value.split("=", 1)[1])
+            explicit = True
+            index += 1
+            continue
+        if value.startswith("-e") and len(value) > 2:
+            programs.append(value[2:])
+            explicit = True
+            index += 1
+            continue
+        if value in ("-f", "--file") or value.startswith("--file=") or (
+                value.startswith("-f") and len(value) > 2 and not value.startswith("--")):
+            raise Refusal("sed script file")
+        if value.startswith("-"):
+            index += 1
+            continue
+        if not explicit:
+            programs.append(value)
+            explicit = True
+        index += 1
+    return programs
+
+
+def sed_write_targets(program):
+    # A sed program is a small language: a substitution can carry a w flag and
+    # a standalone w/W writes a file, e executes a command. Parse command
+    # positions so a w inside a pattern or replacement is not a false positive.
+    targets = []
+    index = 0
+    length = len(program)
+    at_command = True
+    while index < length:
+        char = program[index]
+        if char in "\n;{}":
+            at_command = True
+            index += 1
+            continue
+        if char in " \t":
+            index += 1
+            continue
+        if at_command:
+            if char in ("w", "W"):
+                rest = program[index + 1:].lstrip()
+                name = re.split(r"[\s;}]", rest, 1)[0]
+                if name:
+                    targets.append(name)
+                return targets
+            if char == "e":
+                return ["__execute__"]
+            if char in ("s", "S", "y", "Y"):
+                delim = program[index + 1] if index + 1 < length else ""
+                if not delim:
+                    return targets
+                cursor = index + 2
+                fields = 0
+                while cursor < length and fields < 2:
+                    if program[cursor] == "\\":
+                        cursor += 2
+                        continue
+                    if program[cursor] == delim:
+                        fields += 1
+                    cursor += 1
+                while cursor < length and program[cursor] not in ";}\n":
+                    if program[cursor] in ("w", "W", "e"):
+                        return ["__execute__"]
+                    cursor += 1
+                index = cursor
+                at_command = False
+                continue
+            at_command = False
+        index += 1
+    return targets
+
+
+def check_sed(values, ctx, forms):
+    in_place = False
+    for value in values:
+        if value == "--in-place" or value.startswith("--in-place=") or re.match(
+                r"^-[^-]*i", value):
+            in_place = True
+    for program in sed_programs(values):
+        targets = sed_write_targets(program)
+        if "__execute__" in targets:
+            raise Refusal("sed write or execute command")
+        for target in targets:
+            check_write_path(target, ctx, forms, "sed write")
+    if in_place:
+        for value in values:
+            if value.startswith("-"):
+                continue
+            check_write_path(value, ctx, forms, "sed in-place edit")
+
+
+def check_awk(values, ctx, forms):
+    program = None
+    for value in values:
+        if value in ("-f", "--file") or value.startswith("--file=") or (
+                value.startswith("-f") and len(value) > 2 and not value.startswith("--")):
+            raise Refusal("awk script file")
+        if value in ("-i", "--include", "-E") or value.startswith("--include="):
+            raise Refusal("awk include file")
+        if value.startswith("-"):
+            continue
+        if program is None:
+            program = value
+    if program and re.search(r"(?:\bsystem\s*\(|\bgetline\b|\bprint[f]?\b[^\n;]*[>|]|\|)", program):
+        raise Refusal("awk program can write")
+
+
+def git_config_executes_external():
+    # diff.external and diff.<driver>.command run a program chosen by repo or
+    # global git config, so a plain git diff cannot be proven read-only.
+    for query in (("--get", "diff.external"),
+                  ("--get-regexp", r"^diff\..*\.command$"),
+                  ("--get-regexp", r"^diff\..*\.textconv$")):
+        try:
+            result = subprocess.run(["git", "-C", repo, "config"] + list(query),
+                                    capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if result.returncode == 0 and result.stdout.strip():
+            return True
+    return False
+
+
+def check_git(values, ctx, forms):
+    index = 0
+    subcommand_index = None
+    while index < len(values):
+        value = values[index]
+        if value == "-C":
+            index += 2
+            continue
+        if value.startswith("-C") and len(value) > 2:
+            index += 1
+            continue
+        if value in ("-c", "--config-env") or value.startswith("--config-env=") or (
+                value.startswith("-c") and len(value) > 2):
+            raise Refusal("git config override")
+        if value in ("--git-dir", "--work-tree", "--namespace", "--exec-path",
+                     "--super-prefix") or value.startswith((
+                         "--git-dir=", "--work-tree=", "--namespace=",
+                         "--exec-path=", "--super-prefix=")):
+            raise Refusal("git repository override")
+        if value in ("--no-pager", "--paginate", "--literal-pathspecs",
+                     "--no-replace-objects", "-P"):
+            index += 1
+            continue
+        subcommand_index = index
+        break
+    if subcommand_index is None:
+        raise Refusal("git without a subcommand")
+    subcommand = values[subcommand_index]
+    if subcommand in GIT_WRITE_SUBCOMMANDS:
+        raise Refusal("git write subcommand " + subcommand)
+    if subcommand not in GIT_READ_SUBCOMMANDS:
+        raise Refusal("git subcommand " + subcommand)
+    rest = values[subcommand_index + 1:]
+    if subcommand == "diff":
+        if any(value in ("--ext-diff", "--textconv") or value.startswith(
+                ("--ext-diff=", "--textconv=")) for value in rest):
+            raise Refusal("git external diff")
+        if "--no-ext-diff" not in rest and "--no-textconv" not in rest:
+            if git_config_executes_external():
+                raise Refusal("git diff with a config-defined external command")
+    for value in rest:
+        if value in ("-o", "--output") or value.startswith("--output="):
+            raise Refusal("git output file")
+    return ""
+
+
+def check_rig_cli(values):
+    if not values:
+        raise Refusal("bin/rig without a subcommand")
+    if values[0] in ("--version", "--help", "-h", "version", "help"):
+        return
+    if values[0] == "doctor":
+        if len(values) > 1 and values[1] == "fix":
+            raise Refusal("bin/rig doctor fix writes protected files")
+        return
+    if values[0] == "base-remote":
+        return
+    if values[0] == "config" and len(values) > 1 and values[1] in ("get", "list", "show"):
+        return
+    if values[0] == "task" and len(values) > 1 and values[1] == "inventory":
+        return
+    if values[0] == "session" and len(values) > 1 and values[1] in RIG_SESSION_READ:
+        return
+    raise Refusal("bin/rig subcommand " + values[0])
+
+
+def check_rig_config(values):
+    if values and values[0] in ("get", "list", "show"):
+        return
+    raise Refusal("rig-config write subcommand")
+
+
+def script_language(consumer):
+    lowered = consumer.casefold()
+    if re.search(r"(?<![a-z0-9_.-])(?:python3?|python)(?![a-z0-9_.-])", lowered):
+        return "python"
+    if re.search(r"(?<![a-z0-9_.-])node(?![a-z0-9_.-])", lowered):
+        return "javascript"
+    if re.search(r"(?<![a-z0-9_.-])(?:bash|sh|zsh|dash|ksh)(?![a-z0-9_.-])", lowered):
+        return "shell"
+    return ""
+
+
+def statement_groups(code):
+    return code.splitlines()
+
+
+def code_writes_protected(code, language, forms):
+    stripped_code = quoted_stripped(code)
+    references = []
+    for form, raw in forms:
+        if form and normalize_word(form) in stripped_code:
+            references.append((form, raw))
+    if not references:
+        return ""
+    lines = code.splitlines()
+    tainted = set()
+    for line in lines:
+        match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
+        if match and any(normalize_word(form) in quoted_stripped(match.group(2))
+                         for form, _ in references):
+            tainted.add(match.group(1))
+    for index, line in enumerate(lines):
+        window = "\n".join(lines[max(0, index - 2):index + 3])
+        normalized = quoted_stripped(window)
+        referenced = any(normalize_word(form) in normalized for form, _ in references)
+        used_tainted = any(re.search(r"\b" + re.escape(name) + r"\b", window)
+                           for name in tainted)
+        if not (referenced or used_tainted):
+            continue
+        if language == "python":
+            if PY_OPEN_WRITE.search(window) or PY_WRITE_CALL.search(window):
+                return "inline code writes a protected path"
+            if PY_SHELL_RUN.search(window) and PY_SHELL_WRITER.search(window):
+                return "inline code runs a writer on a protected path"
+        elif language == "javascript" and JS_WRITE_CALL.search(window):
+            return "inline code writes a protected path"
+    return ""
+
+
+def analyze_code(text, language, depth, forms):
+    if depth > 6:
+        return "nested code limit"
+    if len(text) > 512000:
+        return "inline code too large to inspect"
+    return code_writes_protected(text, language, forms)
+
+
+def read_script(path):
+    try:
+        if os.path.getsize(path) > 512000:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read(512000)
+    except OSError:
+        return None
+
+
+def analyze_heredoc(doc, depth, env, ctx, forms):
+    body = doc["body"]
+    language = script_language(doc["consumer"])
+    if language == "shell":
+        return analyze_script(body, depth + 1, env, ctx, forms)
+    if language in ("python", "javascript"):
+        return analyze_code(body, language, depth + 1, forms)
+    if not doc["quoted"]:
+        try:
+            _, subs = strip_substitutions(body)
+        except ValueError:
+            return ""
+        for sub in subs:
+            reason = analyze_script(sub, depth + 1, env, ctx, forms)
+            if reason:
+                return reason
+    return ""
+
+
+def check_interpreter(name, args, ctx, env, depth, forms):
+    values = words(args)
+    if values and values[0] == "-":
+        return ""
+    index = 0
+    while index < len(values) and values[index].startswith("-"):
+        value = values[index]
+        if value == "--":
+            index += 1
+            break
+        if name.startswith("python") and value == "-c":
+            return analyze_code(values[index + 1] if index + 1 < len(values) else "",
+                                "python", depth + 1, forms)
+        if name.startswith("python") and value == "-m":
+            return "python module execution"
+        if name.startswith("python") and value in ("-B", "-u", "-E", "-s", "-S", "-q"):
+            index += 1
+            continue
+        if value == "-":
+            return ""
+        if name.startswith("python") and value in ("-W", "-X"):
+            index += 2
+            continue
+        if name == "node" and value in ("-e", "--eval", "-p", "--print"):
+            return analyze_code(values[index + 1] if index + 1 < len(values) else "",
+                                "javascript", depth + 1, forms)
+        if name in ("bash", "sh", "zsh", "dash", "ksh") and value == "-c":
+            return analyze_script(values[index + 1] if index + 1 < len(values) else "",
+                                  depth + 1, env, ctx, forms)
+        return "unprovable interpreter option " + value
+    if index >= len(values):
+        return "interpreter without a script"
+    script = values[index]
+    if script == "-":
+        return ""
+    resolved = resolve_word(script, ctx)
+    if resolved is None:
+        return "unresolved script path"
+    content = read_script(resolved)
+    if content is None:
+        return "script could not be read"
+    if name.startswith("python"):
+        return analyze_code(content, "python", depth + 1, forms)
+    if name == "node":
+        return analyze_code(content, "javascript", depth + 1, forms)
+    return analyze_script(content, depth + 1, env, ctx, forms)
+
+
+def check_helper_mode(values):
+    if not values:
+        return
+    if values[0] in ("--list", "list", "--help", "-h"):
+        return
+    if values[0] == "--show" and len(values) == 2:
+        return
+    raise Refusal("helper write mode " + values[0])
+
+
+def check_bash_helper(name, args, ctx, env, depth, forms):
+    values = words(args)
+    if not values:
+        raise Refusal("shell without a script")
+    if values[0] == "-c":
+        return analyze_script(values[1] if len(values) > 1 else "", depth + 1, env, ctx, forms)
+    resolved = resolve_word(values[0], ctx)
+    helper = os.path.realpath(os.path.join(rig_dir, "contextual-tips.sh"))
+    if resolved == helper:
+        check_helper_mode(values[1:])
+        return ""
+    return check_interpreter(name, args, ctx, env, depth, forms)
+
+
+def in_scope(args, ctx, forms, env):
+    tainted = ctx.get("tainted") or set()
+    for token in args:
+        if token[3]:
+            continue
+        for name in tainted:
+            if "$" + name in token[0] or "${" + name in token[0]:
+                return True
+        value, unknown = expand_word(token[0], env, ctx)
+        if unknown:
+            continue
+        if word_is_protected(value, ctx, forms):
+            return True
+    return False
+
+
+def check_simple(stmt, ctx, env, depth, forms):
+    index = 0
+    while index < len(stmt):
+        token = stmt[index]
+        if token[3]:
+            break
+        assignment = split_assign(token[0])
+        if not assignment:
+            break
+        name, rhs = assignment
+        if index + 1 < len(stmt) and stmt[index + 1][3] and stmt[index + 1][0] == "(":
+            cursor = index + 2
+            level = 1
+            elements = []
+            while cursor < len(stmt) and level:
+                if stmt[cursor][3] and stmt[cursor][0] == "(":
+                    level += 1
+                elif stmt[cursor][3] and stmt[cursor][0] == ")":
+                    level -= 1
+                elif level == 1 and not stmt[cursor][3]:
+                    elements.append(stmt[cursor][0])
+                cursor += 1
+            ctx["tainted"].discard(name)
+            for element in elements:
+                value, unknown = expand_word(element, env, ctx)
+                if not unknown and word_is_protected(value, ctx, forms):
+                    ctx["tainted"].add(name)
+                    break
+            env[name] = None
+            index = cursor
+            continue
+        if rhs.startswith("RIGSUB"):
+            number = re.sub(r"[^0-9]", "", rhs)
+            inner = ""
+            if number.isdigit() and int(number) < len(ctx["substitutions"]):
+                inner = ctx["substitutions"][int(number)]
+            env[name] = infer_substitution(inner, env, ctx["cwd"])
+        else:
+            value, unknown = expand_word(rhs, env, ctx)
+            env[name] = None if unknown else value.strip("\x27\"")
+        index += 1
+    if index >= len(stmt):
+        return
+    if not stmt[index][3] and stmt[index][0] in ("export", "local", "declare",
+                                                 "readonly", "typeset"):
+        for token in stmt[index + 1:]:
+            if token[3]:
+                continue
+            assignment = split_assign(token[0])
+            if assignment:
+                value, unknown = expand_word(assignment[1], env, ctx)
+                env[assignment[0]] = None if unknown else value.strip("\x27\"")
+        return
+    has_input = False
+    command_tokens = []
+    cursor = index
+    while cursor < len(stmt):
+        token = stmt[cursor]
+        if token[3]:
+            if token[0] in (">", ">>", ">|", "&>", "<>", ">&"):
+                raw_target = stmt[cursor + 1][0] if cursor + 1 < len(stmt) else ""
+                if token[0] == ">&" and (re.match(r"^[0-9]+$", raw_target) or raw_target == "-"):
+                    cursor += 2
+                    continue
+                target, unknown = expand_word(raw_target, env, ctx)
+                if unknown:
+                    raise Refusal("output redirection to an unresolved target")
+                check_write_path(target, ctx, forms, "output redirection")
+                cursor += 2
+                continue
+            if token[0] in ("<", "<<<"):
+                has_input = True
+                cursor += 2
+                continue
+            cursor += 1
+            continue
+        if re.match(r"^[0-9]+$", token[0]) and cursor + 1 < len(stmt) and stmt[cursor + 1][3] \
+                and stmt[cursor + 1][0] in (">", ">>", ">|", "&>", "<>", ">&", "<", "<<"):
+            cursor += 1
+            continue
+        command_tokens.append(token)
+        cursor += 1
+    if not command_tokens:
+        return
+    for token in command_tokens:
+        value, unknown = expand_word(token[0], env, ctx)
+        if unknown:
+            continue
+        raw = token[1]
+        inner_raw = raw
+        if len(inner_raw) >= 2 and inner_raw[0] == inner_raw[-1] and inner_raw[0] in ("\x27", "\""):
+            inner_raw = inner_raw[1:-1]
+        if ("\x27" in inner_raw or "\"" in inner_raw) and word_is_exact_protected(value, ctx, forms):
+            raise Refusal("quote-spliced protected name " + value)
+    name_token = command_tokens[0]
+    name, unknown_name = expand_word(name_token[0], env, ctx)
+    if unknown_name or not name:
+        return
+    base = os.path.basename(name)
+    args = command_tokens[1:]
+    if name in ("cd", "pushd"):
+        target = next((token[0] for token in args if not token[3] and not token[0].startswith("-")), None)
+        if target is None:
+            ctx["cwd"] = None
+            return
+        value, unknown = expand_word(target, env, ctx)
+        ctx["cwd"] = None if unknown else resolve_word(value, ctx)
+        return
+    if name == "popd":
+        ctx["cwd"] = None
+        return
+    if name in ("exit", "return", "break", "continue", ":", "true", "false",
+                "pwd", "test", "[", "[["):
+        return
+    if name == "read":
+        if has_input:
+            for token in args:
+                if not token[3] and not token[0].startswith("-") and token[0]:
+                    env[token[0]] = rig_dir
+                    break
+        return
+    if name in ("source", "."):
+        values = words(args)
+        if not values:
+            return
+        resolved = resolve_word(values[0], ctx)
+        content = read_script(resolved) if resolved else None
+        if content is None:
+            if in_scope(args, ctx, forms, env):
+                raise Refusal("sourced script could not be read")
+            return
+        reason = analyze_script(content, depth + 1, env, ctx, forms)
+        if reason:
+            raise Refusal(reason)
+        return
+    if name in WRAPPER_COMMANDS:
+        if name == "command" and words(args)[:1] in (["-v"], ["-V"]):
+            return
+        raise Refusal("wrapper prefix " + name)
+    if name in RIG_READ_HELPERS:
+        return
+    scope = in_scope(args, ctx, forms, env)
+    if name == "git":
+        if scope:
+            check_git(words(args), ctx, forms)
+        return
+    if base in ("python3", "python"):
+        reason = check_interpreter(base, args, ctx, env, depth, forms)
+        if reason:
+            raise Refusal(reason)
+        return
+    if base == "node":
+        reason = check_interpreter("node", args, ctx, env, depth, forms)
+        if reason:
+            raise Refusal(reason)
+        return
+    if name in ("bash", "sh", "zsh", "dash", "ksh"):
+        reason = check_bash_helper(name, args, ctx, env, depth, forms)
+        if reason:
+            raise Refusal(reason)
+        return
+    if base == "rig" or name in ("bin/rig", "./bin/rig") or name.endswith("/bin/rig"):
+        values = words(args)
+        if values[:2] == ["doctor", "fix"]:
+            raise Refusal("bin/rig doctor fix writes protected files")
+        if scope:
+            check_rig_cli(values)
+        return
+    if base == "rig-config" or name == "bin/rig-config" or name.endswith("/bin/rig-config"):
+        if scope:
+            check_rig_config(words(args))
+        return
+    if base == "rig-tracker-config.py":
+        if scope and words(args)[:1] != ["show"]:
+            raise Refusal("rig-tracker-config write subcommand")
+        return
+    if base == "rig-path.py":
+        return
+    if name in READ_ONLY_COMMANDS:
+        if scope:
+            check_reader(name, args, ctx, forms, scope)
+        return
+    if name in WRITE_COMMANDS:
+        check_writer(name, args, ctx, forms, env)
+        return
+    if scope or word_is_protected(name, ctx, forms):
+        raise Refusal("command is not read-only")
+
+
+def check_writer(name, args, ctx, forms, env):
+    values = [token[0] for token in args if not token[3]]
+    targets = []
+    if name in ("cp", "mv", "install", "rsync", "scp", "ln"):
+        directory = None
+        for position, value in enumerate(values):
+            if value in ("-t", "--target-directory") and position + 1 < len(values):
+                directory = values[position + 1]
+            elif value.startswith("--target-directory="):
+                directory = value.split("=", 1)[1]
+        if directory is not None:
+            targets = [directory]
+        elif name in ("mv", "ln"):
+            # Moving or hard-linking a protected file removes or exposes it at
+            # a path this guard can no longer see, so every operand is checked.
+            targets = [value for value in values if not value.startswith("-")]
+        else:
+            positionals = [value for value in values if not value.startswith("-")]
+            if len(positionals) >= 2:
+                targets = [positionals[-1]]
+    elif name == "dd":
+        for value in values:
+            if value.startswith("of="):
+                targets = [value.split("=", 1)[1]]
+    else:
+        targets = [value for value in values if not value.startswith("-")]
+    for target in targets:
+        value, _ = expand_word(target, env, ctx)
+        check_write_path(value, ctx, forms, name + " write")
+
+
+def collect_simple(tokens, index):
+    stmt = []
+    while index < len(tokens):
+        token = tokens[index]
+        if token[3] and token[0] in (";", "&&", "||", "|", "&", "\n", "(", ")"):
+            if token[0] == "(" and stmt and not stmt[-1][3] and re.match(
+                    r"^[A-Za-z_][A-Za-z0-9_]*\+?=$", stmt[-1][0]):
+                level = 0
+                while index < len(tokens):
+                    stmt.append(tokens[index])
+                    if tokens[index][3] and tokens[index][0] == "(":
+                        level += 1
+                    elif tokens[index][3] and tokens[index][0] == ")":
+                        level -= 1
+                        if level == 0:
+                            index += 1
+                            break
+                    index += 1
+                continue
+            break
+        if not token[3] and token[0] in STRUCTURE_WORDS:
+            if stmt:
+                break
+            index += 1
+            continue
+        stmt.append(token)
+        index += 1
+    return stmt, index
+
+
+def skip_test(tokens, index):
+    opener = tokens[index][0]
+    closer = "]]" if opener == "[[" else "]"
+    level = 1
+    index += 1
+    while index < len(tokens):
+        token = tokens[index]
+        if not token[3] and token[0] == opener:
+            level += 1
+        elif not token[3] and token[0] == closer:
+            level -= 1
+            if level == 0:
+                return index + 1
+        index += 1
+    return index
+
+
+def walk_case(tokens, index, ctx, env, depth, forms):
+    while index < len(tokens) and not (not tokens[index][3] and tokens[index][0] == "in"):
+        index += 1
+    index += 1
+    expecting_pattern = True
+    while index < len(tokens):
+        token = tokens[index]
+        if not token[3] and token[0] == "esac":
+            return index + 1
+        if expecting_pattern:
+            while index < len(tokens) and not (tokens[index][3] and tokens[index][0] == ")"):
+                index += 1
+            index += 1
+            expecting_pattern = False
+            continue
+        if token[3]:
+            if token[0] == ";":
+                if index + 1 < len(tokens) and tokens[index + 1][3] and tokens[index + 1][0] == ";":
+                    index += 2
+                    expecting_pattern = True
+                    continue
+                index += 1
+                continue
+            index += 1
+            continue
+        if not token[3] and token[0] in STRUCTURE_WORDS:
+            index += 1
+            continue
+        if not token[3] and token[0] == "for":
+            while index < len(tokens) and not (not tokens[index][3] and tokens[index][0] == "do"):
+                index += 1
+            continue
+        if not token[3] and token[0] == "case":
+            index = walk_case(tokens, index + 1, ctx, env, depth, forms)
+            continue
+        stmt, index = collect_simple(tokens, index)
+        if not stmt:
+            index += 1
+            continue
+        check_simple(stmt, ctx, env, depth, forms)
+    return index
+
+
+def walk_tokens(tokens, ctx, env, depth, forms):
+    index = 0
+    scopes = []
+    while index < len(tokens):
+        token = tokens[index]
+        if token[3]:
+            if token[0] == "(":
+                if index + 1 < len(tokens) and tokens[index + 1][3] and tokens[index + 1][0] == "(":
+                    index += 2
+                    while index < len(tokens) and not (
+                            tokens[index][3] and tokens[index][0] == ")" and index + 1 < len(tokens)
+                            and tokens[index + 1][3] and tokens[index + 1][0] == ")"):
+                        index += 1
+                    index += 2
+                    continue
+                scopes.append(ctx["cwd"])
+                index += 1
+                continue
+            if token[0] == ")":
+                ctx["cwd"] = scopes.pop() if scopes else None
+                index += 1
+                continue
+            index += 1
+            continue
+        word = token[0]
+        if word in ("[", "[["):
+            index = skip_test(tokens, index)
+            continue
+        if word == "for":
+            while index < len(tokens) and not (not tokens[index][3] and tokens[index][0] == "do"):
+                index += 1
+            continue
+        if word == "case":
+            index = walk_case(tokens, index + 1, ctx, env, depth, forms)
+            continue
+        if word in STRUCTURE_WORDS:
+            index += 1
+            continue
+        if (index + 3 < len(tokens) and tokens[index + 1][3] and tokens[index + 1][0] == "("
+                and tokens[index + 2][3] and tokens[index + 2][0] == ")"
+                and tokens[index + 3][3] and tokens[index + 3][0] == "{"):
+            index += 4
+            continue
+        stmt, index = collect_simple(tokens, index)
+        if not stmt:
+            index += 1
+            continue
+        check_simple(stmt, ctx, env, depth, forms)
+    return ""
+
+
+def analyze_script(text, depth, env, ctx, forms):
+    if depth > 6:
+        return "nested script limit"
+    if len(text) > 1024000:
+        return "script too large to inspect"
+    clean, heredocs = strip_heredocs(text)
+    clean = strip_comments(clean)
+    clean = ansi_c_decode(clean)
+    try:
+        placeholder, substitutions = strip_substitutions(clean)
+    except ValueError:
+        return "unparseable shell quoting"
+    try:
+        tokens = shell_lex(placeholder)
+    except ValueError:
+        return "unparseable shell quoting"
+    local = dict(env)
+    inner_ctx = {"cwd": ctx["cwd"], "substitutions": substitutions,
+                 "tainted": set()}
+    for token in tokens:
+        if token[3]:
+            continue
+        assignment = split_assign(token[0])
+        if not assignment:
+            continue
+        name, rhs = assignment
+        if rhs.startswith("RIGSUB"):
+            number = re.sub(r"[^0-9]", "", rhs)
+            if number.isdigit() and int(number) < len(substitutions):
+                local[name] = infer_substitution(substitutions[int(number)], local, inner_ctx["cwd"])
+            continue
+        if "$" in rhs:
+            continue
+        local[name] = rhs.strip("\x27\"")
+    for substitution in substitutions:
+        reason = analyze_script(substitution, depth + 1, local, inner_ctx, forms)
+        if reason:
+            return reason
+    try:
+        walk_tokens(tokens, inner_ctx, local, depth, forms)
+    except Refusal as refusal:
+        return str(refusal)
+    for doc in heredocs:
+        reason = analyze_heredoc(doc, depth, local, inner_ctx, forms)
+        if reason:
+            return reason
+    return ""
+
+
+def protected_label(raw, repo_value, rig_dir_value):
+    value = raw.rstrip("/")
+    if value.startswith("[REPO]/"):
+        return os.path.join(repo_value, value[len("[REPO]/"):])
+    if value.startswith("[RIG_DIR]/"):
+        return os.path.join(rig_dir_value, value[len("[RIG_DIR]/"):])
+    return value
+
+
+def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value):
+    global repo, rig_dir, PROTECTED_FORMS
+    repo = repo_value
+    rig_dir = rig_dir_value
+    PROTECTED_FORMS = forms_value
+    seed = {"REPO": repo, "RIG_DIR": rig_dir, "PWD": cwd_value,
+            "HOME": os.path.expanduser("~"), "TMPDIR": "/tmp"}
+    ctx = {"cwd": cwd_value, "substitutions": [], "tainted": set()}
+    try:
+        reason = analyze_script(command, 0, seed, ctx, PROTECTED_FORMS)
+    except Exception:
+        hit = protected_reference(command, PROTECTED_FORMS)
+        return (protected_label(hit[1], repo, rig_dir) + " (uninspectable command)") if hit else ""
+    if not reason:
+        return ""
+    hit = protected_reference(command, PROTECTED_FORMS)
+    if hit is None:
+        hit = (reason, reason)
+    label = protected_label(hit[1], repo, rig_dir)
+    return label + ": " + reason
+# A quoted SQL statement or cloud call is still destructive when a client
+# executes it: psql -c "DROP TABLE users". The executor must be unquoted, so
+# echo "DROP TABLE users" stays a false positive.
+EXECUTOR = re.compile(r"(?<![A-Za-z0-9_.-])(?:psql|mysql|mariadb|sqlite3|clickhouse-client|mongosh|mongo|redis-cli|terraform|aws|gcloud|az|kubectl|docker|helm|flyctl|heroku)\b", re.I)
+
+def destructive_kind(text):
+    normalized = normalize_command(text)
+    scan = strip_quoted(normalized)
+    for name, regex in DESTRUCTIVE_PATTERNS:
+        if regex.search(scan):
+            return name
+    if destructive_rm(normalized, cwd):
+        return "recursive delete"
+    if re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|eval)\b", scan) or EXECUTOR.search(scan):
+        for name, regex in DESTRUCTIVE_PATTERNS:
+            if regex.search(normalized):
+                return name
+        if destructive_rm(normalized, cwd):
+            return "recursive delete"
+    return ""
+
+# Production scope is decided from credential-bearing settings only. A build
+# variable such as NODE_ENV=production is not evidence that this command can
+# reach production, and refusing on it would train people to bypass the gate.
+PROD_MARKER = re.compile(r"(?:^|[^a-z0-9])(?:prod|production|prd)(?:[^a-z0-9]|$)", re.I)
+PROD_KEYS = ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ROLE_ARN",
+             "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GCP_PROJECT",
+             "DATABASE_URL", "PGHOST", "MYSQL_HOST", "REDIS_URL",
+             "KUBECONFIG", "KUBE_CONTEXT", "KUBE_NAMESPACE")
+PROD_ASSIGN = re.compile(r"\b(?:AWS_PROFILE|AWS_DEFAULT_PROFILE|AWS_ROLE_ARN|GOOGLE_CLOUD_PROJECT|GCLOUD_PROJECT|GCP_PROJECT|DATABASE_URL|PGHOST|MYSQL_HOST|REDIS_URL|KUBECONFIG|KUBE_CONTEXT|KUBE_NAMESPACE)=(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|]+)")
+PROD_FLAG = re.compile(r"(?:--profile|--project|--context|--environment|--subscription|-var-file)(?:=|\s+)(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|]+)", re.I)
+
+def production_scope(text):
+    for key in PROD_KEYS:
+        value = os.environ.get(key, "")
+        if isinstance(value, str) and PROD_MARKER.search(value):
+            return key
+    for match in PROD_ASSIGN.finditer(text):
+        if PROD_MARKER.search(match.group(1)):
+            return match.group(0).split("=", 1)[0]
+    match = PROD_FLAG.search(text)
+    if match and PROD_MARKER.search(match.group(1)):
+        return match.group(1).strip("\"\x27")
+    return ""
+
+CONFIRM_PREFIX = re.compile(r"^\s*(?:env\s+)?RIG_DESTRUCTIVE_CONFIRM=(\"[^\"]*\"|\x27[^\x27]*\x27|\S+)\s+")
+
+def confirmation(text):
+    provided = os.environ.get("RIG_DESTRUCTIVE_CONFIRM", "")
+    match = CONFIRM_PREFIX.match(text)
+    if match:
+        provided = match.group(1).strip("\"\x27")
+        text = text[match.end():]
+    token = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:12]
+    return token, ("1" if provided.strip() == token else "0")
+
+# Credential-shaped strings in output the agent is about to post publicly.
+# Prefixes and key headers only: a generic long-string rule would flag commit
+# SHAs and paths.
+SECRET_PATTERNS = (
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
+    ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("OpenAI-style key", re.compile(r"\bsk-(?:ant-|proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+)
+PLACEHOLDER = re.compile(r"(?i)example|placeholder|redacted|dummy|fake|xxxx|your[-_]?token")
+
+def posted_output(text):
+    if re.search(r"(?<![A-Za-z0-9_.-])(?:gh|glab)\s+(?:pr|mr|issue|release|gist)\s+(?:comment|review|create|edit|note)\b", text, re.I):
+        return True
+    if re.search(r"(?<![A-Za-z0-9_.-])(?:gh|glab)\s+api\b", text, re.I) and re.search(
+            r"(?:--method(?:=|\s+)(?:POST|PATCH|PUT)|-X\s*(?:POST|PATCH|PUT)|(?:^|\s)(?:-f|--field|-F|--raw-field|--input|--body-file|--notes-file)\b)",
+            text, re.I):
+        return True
+    if re.search(r"(?<![A-Za-z0-9_.-])curl\b[^\n]*(?:api\.github\.com|api\.gitlab\.com)", text, re.I) and re.search(
+            r"(?:-d|--data|--data-raw|--data-binary|--data-urlencode|-F|--form|-X\s*(?:POST|PATCH|PUT)|--request\s+(?:POST|PATCH|PUT))",
+            text, re.I):
+        return True
+    return False
+
+def posted_content(text):
+    # Tokenizing with the guard shell lexer, not shlex, keeps a comment body
+    # that contains a shell-escaped apostrophe readable instead of failing
+    # closed on it.
+    try:
+        tokens = [token[0] for token in shell_lex(text) if not token[3]]
+    except ValueError:
+        return None
+    paths = []
+    index = 0
+    file_flags = ("--body-file", "--notes-file", "--input")
+    at_flags = ("-F", "-f", "--field", "--raw-field", "-d", "--data",
+                "--data-raw", "--data-binary", "--data-urlencode", "--form")
+    while index < len(tokens):
+        token = tokens[index]
+        handled = False
+        # pflag accepts --flag=value and -F=value as well as the bare flag
+        # followed by a value. Both spellings name the same file.
+        for flag in file_flags:
+            if token == flag and index + 1 < len(tokens):
+                paths.append(tokens[index + 1])
+                index += 2
+                handled = True
+                break
+            if token.startswith(flag + "="):
+                paths.append(token.split("=", 1)[1])
+                index += 1
+                handled = True
+                break
+        if handled:
+            continue
+        for flag in at_flags:
+            value = None
+            if token == flag and index + 1 < len(tokens):
+                value = tokens[index + 1]
+                index += 2
+            elif token.startswith(flag + "="):
+                value = token.split("=", 1)[1]
+                index += 1
+            elif flag in ("-F", "-f", "-d") and token.startswith(flag) and len(token) > len(flag):
+                value = token[len(flag):]
+                index += 1
+            if value is not None:
+                value = value.strip("\"\x27")
+                if "=@" in value:
+                    paths.append(value.split("=@", 1)[1])
+                elif value.startswith("@"):
+                    paths.append(value[1:])
+                elif "@" in value:
+                    paths.append(value.split("@", 1)[1])
+                handled = True
+                break
+        if handled:
+            continue
+        if token in ("--body", "-b", "--notes", "-n") and index + 1 < len(tokens):
+            body = tokens[index + 1]
+            for match in re.finditer(r"\$\(\s*cat\s+([^)]+)\)", body):
+                paths.append(match.group(1).strip().strip("\"\x27"))
+            index += 2
+            continue
+        index += 1
+    # gh gist create <file> posts the file body.
+    for index, token in enumerate(tokens):
+        if os.path.basename(token) not in ("gh", "glab"):
+            continue
+        if index + 2 < len(tokens) and tokens[index + 1] == "gist" and tokens[index + 2] == "create":
+            skip_next = False
+            for arg in tokens[index + 3:]:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if arg in ("-d", "--desc", "-f", "--filename"):
+                    skip_next = True
+                    continue
+                if arg == "-":
+                    return None  # stdin cannot be scanned
+                if arg.startswith("-"):
+                    continue
+                paths.append(arg)
+    content = text
+    for path in sorted(set(path for path in paths if path)):
+        if path == "-":
+            return None
+        if not os.path.isabs(path):
+            path = os.path.join(cwd, os.path.expanduser(path))
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                content += "\n" + handle.read(65536)
+        except OSError:
+            return None
+    return content
+
+
+def secret_name(text):
+    for name, regex in SECRET_PATTERNS:
+        for match in regex.finditer(text):
+            if not PLACEHOLDER.search(match.group(0)):
+                return name
+    return ""
+
+normalized = normalize_command(command)
+PROTECTED_FORMS = protected_forms(repo, rig_dir, protected_paths)
+emit("PROTECTED_REFUSAL", protected_access(command, repo, rig_dir, cwd, PROTECTED_FORMS))
+kind = destructive_kind(normalized)
+emit("DESTRUCTIVE_KIND", kind)
+if kind:
+    token, confirmed = confirmation(command)
+    emit("DESTRUCTIVE_TOKEN", token)
+    emit("DESTRUCTIVE_CONFIRMED", confirmed)
+    emit("DESTRUCTIVE_PROD", production_scope(command))
+else:
+    emit("DESTRUCTIVE_TOKEN", "")
+    emit("DESTRUCTIVE_CONFIRMED", "0")
+    emit("DESTRUCTIVE_PROD", "")
+if posted_output(normalized):
+    content = posted_content(command)
+    emit("AGENT_OUTPUT_SECRET", "unreadable-body-file" if content is None else secret_name(content))
+else:
+    emit("AGENT_OUTPUT_SECRET", "")
+' "$BASH_REPO" "${EVENT_CWD:-$REPO}" "$BASH_RIG_DIR" "${RIG_PROTECTED[@]}") || \
+    fail_closed "Bash command could not be inspected for writes."
+  eval "$RIG_BASH_POLICY"
+  : "${VISIBLE_COMMIT:=0}"
+  if [[ -n "${PROTECTED_REFUSAL:-}" ]]; then
+    fail_closed "Refusing Bash command that names protected path '$PROTECTED_REFUSAL'. Only a provably read-only command may name it; use the Read tool to read the file, or /rig-propose (or a human) to change it."
+  fi
+  if [[ -n "${AGENT_OUTPUT_SECRET:-}" ]]; then
+    if [[ "$AGENT_OUTPUT_SECRET" == "unreadable-body-file" ]]; then
+      fail_closed "Refusing to post agent output: the body or notes file could not be read for secret scanning."
+    fi
+    fail_closed "Refusing to post agent output containing a credential-shaped string ($AGENT_OUTPUT_SECRET). Remove it from the comment or review body before posting."
+  fi
+  if [[ -n "${DESTRUCTIVE_PROD:-}" ]]; then
+    fail_closed "Refusing destructive command ($DESTRUCTIVE_KIND): production-scoped credentials are detectable ($DESTRUCTIVE_PROD). Unset the production profile or credential before retrying; this refusal has no override."
+  fi
+  if [[ -n "${DESTRUCTIVE_KIND:-}" && "${DESTRUCTIVE_CONFIRMED:-0}" != "1" ]]; then
+    fail_closed "destructive command ($DESTRUCTIVE_KIND) requires explicit confirmation.
+Re-run the same command with this prefix: RIG_DESTRUCTIVE_CONFIRM=$DESTRUCTIVE_TOKEN
+The token is a deterministic speed bump, not a human-identity check; the
+production-scope refusal is the hard control. The override is appended to the
+project security log."
+  fi
+  if [[ -n "${DESTRUCTIVE_KIND:-}" ]]; then
+    SECURITY_LOG="$RIG_DIR/memory/security-overrides.log"
+    mkdir -p "$RIG_DIR/memory" 2>/dev/null || \
+      fail_closed "destructive override could not be logged."
+    # The writer is append-only; the file itself is not immutable. Create it
+    # private so a log line cannot leak paths or command classes through a
+    # world-readable mode. Strip tabs and newlines from the only
+    # caller-controlled field so it cannot forge a second log line.
+    AGENT_NAME="${RIG_AGENT:-claude}"
+    AGENT_NAME="${AGENT_NAME//$'\t'/ }"
+    AGENT_NAME="${AGENT_NAME//$'\n'/ }"
+    AGENT_NAME="${AGENT_NAME//$'\r'/ }"
+    (umask 077; printf '%s\tdestructive:%s\t%s\t%s\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DESTRUCTIVE_KIND" \
+      "$DESTRUCTIVE_TOKEN" "$AGENT_NAME" >> "$SECURITY_LOG") || \
+      fail_closed "destructive override could not be logged."
+    chmod 600 "$SECURITY_LOG" 2>/dev/null || \
+      fail_closed "destructive override log permissions could not be secured."
+  fi
+  }
+  if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
+    scan_bash_command
+  fi
   if [[ "$VISIBLE_COMMIT" == 2 ]]; then
     fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
   fi
@@ -723,6 +2951,18 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
   # Uses absolute paths so the block works whether .rig/ is inside the repo
   # or at an external location (see .rigpath / install.sh --rig-dir).
   RIG_PROTECTED=()
+  # Security-critical agent-config paths stay protected even when a customized
+  # or older policy file omits them. The file that grants the agent power is
+  # the last thing a guard should depend on being listed. These mirror the
+  # shipped protected-paths.txt; the policy file remains the place for the
+  # full list, and a missing policy still fails closed below.
+  PROTECTED_ROOTS=("$REPO")
+  [[ "$TARGET_REPO" == "$REPO" ]] || PROTECTED_ROOTS+=("$TARGET_REPO")
+  for protected_root in "${PROTECTED_ROOTS[@]}"; do
+    add_critical_protected "$protected_root"
+  done
+  add_rig_critical_protected "$RIG_DIR"
+  [[ "$TARGET_RIG_DIR" == "$RIG_DIR" ]] || add_rig_critical_protected "$TARGET_RIG_DIR"
   load_protected_path_policy() {
     local policy="$1" policy_repo="$2" policy_rig_dir="$3" mirror_repo="$4" mirror_rig_dir="$5" protected
     local before="${#RIG_PROTECTED[@]}"
@@ -734,6 +2974,8 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
     fi
 
     while IFS= read -r protected || [[ -n "$protected" ]]; do
+      # A CRLF checkout leaves \r on the last entry; it is not part of the path.
+      protected="${protected%$'\r'}"
       # Allow comments and whitespace-only lines, but keep path fragments literal.
       [[ "$protected" =~ ^[[:space:]]*$ || "$protected" =~ ^[[:space:]]*# ]] && continue
       case "$protected" in

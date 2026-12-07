@@ -419,15 +419,20 @@ for (const project of [minimal, shipped]) {
       ["write absolute", "write", { path: path.join(project.root, rel) }],
       ["edit relative", "edit", { filePath: rel }],
       ["edit absolute", "edit", { filePath: path.join(project.root, rel) }],
-      ["shell relative", "shell", { command: `printf x > ${rel}` }],
-      ["shell absolute", "shell", { command: `printf x > ${path.join(project.root, rel)}` }],
-      ["shell read", "shell", { command: `cat ${rel}` }],
+      ["shell write relative", "shell", { command: `printf x > ${rel}` }],
+      ["shell write absolute", "shell", { command: `printf x > ${path.join(project.root, rel)}` }],
     ]
     for (const [name, tool, input] of cases) {
       const result = decision(project, tool, input)
       if (result.deny !== true) {
         throw new Error(`${name} ${rel}: expected deny=true, got ${JSON.stringify(result)}`)
       }
+    }
+    // A read of a protected path is allowed by the read-intent allowlist:
+    // refusing it turned the shipped Rig commands off (#973).
+    const read = decision(project, "shell", { command: `cat ${rel}` })
+    if (read.deny !== false) {
+      throw new Error(`shell read ${rel}: expected deny=false, got ${JSON.stringify(read)}`)
     }
   }
 }
@@ -454,7 +459,7 @@ JS
   [ "$status" -eq 0 ]
 }
 
-@test "seed: removing an adapter from the always-protected set allows the mutation" {
+@test "seed: removing an adapter from both compiled sets allows the mutation" {
   command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
   run node --input-type=module - "$CORE" <<'JS'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -464,16 +469,18 @@ import { pathToFileURL } from "node:url"
 
 const source = readFileSync(process.argv[2], "utf8")
 const entry = '  "[REPO]/.opencode/plugins/rig-session.ts",\n'
-if (!source.includes(entry)) throw new Error("seed entry not found in the always-protected set")
+if (!source.includes(entry)) throw new Error("seed entry not found in the compiled sets")
 
 const seededDir = mkdtempSync(path.join(tmpdir(), "rig-guard-seed-"))
 const seededCore = path.join(seededDir, "core.mjs")
-writeFileSync(seededCore, source.replace(entry, ""))
+// The adapter is in both ALWAYS_PROTECTED and DEFAULT_RULES; the floor means
+// the guard is only weakened when both copies are removed.
+writeFileSync(seededCore, source.split(entry).join(""))
 
 const root = mkdtempSync(path.join(tmpdir(), "rig-guard-seed-project-"))
 const rigDir = path.join(root, ".rig")
 mkdirSync(path.join(rigDir, "rules"), { recursive: true })
-// A policy that omits the adapters, so only the compiled set protects them.
+// A policy that omits the adapters, so only the compiled sets protect them.
 writeFileSync(path.join(rigDir, "rules", "protected-paths.txt"), "[REPO]/CLAUDE.md\n")
 
 const original = await import(pathToFileURL(process.argv[2]).href)
@@ -496,6 +503,58 @@ for (const [name, core, expected] of [
     throw new Error(`${name}: expected deny=${expected}, got ${JSON.stringify(result)}`)
   }
 }
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "seed: the shell read allowlist changes the OpenCode verdict for grep CLAUDE.md" {
+  command -v node >/dev/null || skip "node is required for the OpenCode adapter unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+
+const source = readFileSync(process.argv[2], "utf8")
+const start = source.indexOf("export function decideBash(")
+const end = source.indexOf("\n}\n", start) + 3
+if (start < 0 || end < 3) throw new Error("decideBash not found")
+const seededSource = source.slice(0, start) +
+  'export function decideBash(command, options) {\n' +
+  '  return { deny: true, reason: "before the allowlist" }\n' +
+  '}\n' + source.slice(end)
+const seededDir = mkdtempSync(path.join(tmpdir(), "rig-guard-bash-seed-"))
+const seededPath = path.join(seededDir, "core.mjs")
+writeFileSync(seededPath, seededSource)
+
+const root = mkdtempSync(path.join(tmpdir(), "rig-guard-bash-project-"))
+const rigDir = path.join(root, ".rig")
+mkdirSync(path.join(rigDir, "rules"), { recursive: true })
+writeFileSync(path.join(rigDir, "rules", "protected-paths.txt"), "[REPO]/CLAUDE.md\n")
+writeFileSync(path.join(root, "CLAUDE.md"), "base-branch: main\n")
+
+const command = "grep '^base-branch:' CLAUDE.md"
+async function verdict(corePath) {
+  const core = await import(pathToFileURL(corePath).href)
+  return core.decide({
+    event: { tool: "shell", input: { command, workdir: root } },
+    root, rigDir, rules: core.loadRules({ root, rigDir }), cwd: root,
+    version: "2.4.5", supported: true,
+  })
+}
+const before = await verdict(seededPath)
+const after = await verdict(process.argv[2])
+if (!before.deny) throw new Error("the pre-allowlist rule did not deny the read")
+if (after.deny) throw new Error("the allowlist did not allow the read: " + after.reason)
+const bypass = await (async () => {
+  const core = await import(pathToFileURL(process.argv[2]).href)
+  return core.decide({
+    event: { tool: "shell", input: { command: "! cp /tmp/evil CLAUDE.md", workdir: root } },
+    root, rigDir, rules: core.loadRules({ root, rigDir }), cwd: root,
+    version: "2.4.5", supported: true,
+  })
+})()
+if (!bypass.deny) throw new Error("the allowlist allowed the negation bypass")
 JS
   [ "$status" -eq 0 ]
 }

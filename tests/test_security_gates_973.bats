@@ -1,0 +1,586 @@
+#!/usr/bin/env bats
+#
+# tests/test_security_gates_973.bats — the Bash protected-path guard (#973).
+#
+# The guard is a read-intent allowlist with default deny: a Bash statement that
+# can reach a protected path is allowed only when it is provably read-only, or
+# when every write it makes resolves outside the protected set. The same rule
+# is implemented twice — Claude Code's PreToolUse hook and the OpenCode guard
+# core — so the shared verdict table and the shipped-fence snapshot run both
+# surfaces and compare them.
+#
+# The snapshot is the regression the design note asked for: every shipped Bash
+# fence in templates/project/.claude/commands/*.md and
+# templates/project/.rig/processes/*.md that names a protected path has a
+# committed verdict. A new or changed fence that is refused without a
+# deliberate snapshot update fails, and the failure names the file, line, and
+# command.
+#
+# Run with: bats tests/test_security_gates_973.bats
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  PROJECT="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$PROJECT/.claude/hooks" "$PROJECT/bin" "$PROJECT/.rig/memory" \
+    "$PROJECT/.rig/rules" "$PROJECT/.rig/processes" "$PROJECT/.claude/commands" \
+    "$PROJECT/.husky" "$PROJECT/.github/workflows" "$PROJECT/.codex/hooks" \
+    "$PROJECT/.cursor/hooks" "$PROJECT/.opencode/plugins"
+  PROJECT="$(cd "$PROJECT" && pwd -P)"
+  RIG_DIR="$PROJECT/.rig"
+  export RIG_SESSION_LOG="$BATS_TEST_TMPDIR/session.log"
+  git -C "$PROJECT" init -q
+  git -C "$PROJECT" config user.email test@example.com
+  git -C "$PROJECT" config user.name "Test User"
+  git -C "$PROJECT" commit --allow-empty -qm initial
+
+  cp "$REPO_ROOT/templates/project/.claude/hooks/pre-tool.sh" \
+    "$PROJECT/.claude/hooks/pre-tool.sh"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$PROJECT/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-config" "$PROJECT/bin/rig-config"
+  if [ -f "$REPO_ROOT/templates/project/bin/rig-tracker-config.py" ]; then
+    cp "$REPO_ROOT/templates/project/bin/rig-tracker-config.py" "$PROJECT/bin/rig-tracker-config.py"
+  fi
+  cp "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" \
+    "$RIG_DIR/rules/protected-paths.txt"
+  cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" \
+    "$RIG_DIR/contextual-tips.sh"
+  printf 'base-branch: main\nhousekeeping: direct-push\nissue-tracking: none\n' \
+    > "$PROJECT/CLAUDE.md"
+
+  for rel in .mcp.json AGENTS.md .claude/settings.json .husky/pre-commit \
+    .github/workflows/ci.yml .codex/hooks.json .codex/hooks/rig-adapter.sh \
+    .cursor/hooks.json opencode.json .gitleaks.toml \
+    .opencode/plugins/rig-guard.ts .claude/commands/rig-task.md \
+    .rig/processes/SHIP_WORKFLOW.md notes.txt README.md; do
+    printf 'x\n' > "$PROJECT/$rel"
+  done
+
+  SHIM_DIR="$BATS_TEST_TMPDIR/shim"
+  SPAWN_LOG="$BATS_TEST_TMPDIR/spawns.log"
+  mkdir -p "$SHIM_DIR"
+  : > "$SPAWN_LOG"
+  REAL_PYTHON3="$(command -v python3)"
+  REAL_GIT="$(command -v git)"
+  write_shim python3 "$REAL_PYTHON3"
+  write_shim git "$REAL_GIT"
+  chmod +x "$SHIM_DIR/python3" "$SHIM_DIR/git"
+  export RIG_SPAWN_LOG="$SPAWN_LOG"
+}
+
+teardown() {
+  rm -rf "$BATS_TEST_TMPDIR"
+}
+
+write_shim() {
+  cat > "$SHIM_DIR/$1" <<EOF
+#!/bin/sh
+echo "$1" >> "\$RIG_SPAWN_LOG"
+exec "$2" "\$@"
+EOF
+}
+
+bash_payload() {
+  python3 -c '
+import json, sys
+print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                  "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
+' "$1" "$PROJECT"
+}
+
+write_payload() {
+  python3 -c '
+import json, sys
+print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write",
+                  "tool_input": {"file_path": sys.argv[1], "content": "x"},
+                  "cwd": sys.argv[2]}))
+' "$1" "$PROJECT"
+}
+
+run_command() {
+  run env PATH="$SHIM_DIR:$PATH" bash -c \
+    'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' \
+    _ "$PROJECT" "$(bash_payload "$1")"
+}
+
+spawn_count() {
+  local count
+  count=$(grep -c "^$1\$" "$SPAWN_LOG" 2>/dev/null || true)
+  printf '%s\n' "${count:-0}"
+}
+
+seed_hook() {
+  # seed_hook <old text> <new text> <output path>
+  python3 - "$REPO_ROOT/templates/project/.claude/hooks/pre-tool.sh" "$3" "$1" "$2" <<'PY'
+import sys
+source, target, old, new = sys.argv[1:5]
+text = open(source, encoding="utf-8").read()
+if old not in text:
+    raise SystemExit("seed marker not found")
+open(target, "w", encoding="utf-8").write(text.replace(old, new, 1))
+PY
+}
+
+# ── Shared verdict table and the shipped-fence snapshot ──────────────────────
+
+@test "shared verdict table agrees on the Claude and OpenCode surfaces" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" --cases
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"shared verdict cases agree"* ]] || return 1
+}
+
+@test "shared verdict table agrees with no policy file on either surface" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --no-policy
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"shared verdict cases agree"* ]] || return 1
+}
+
+@test "shared verdict table agrees with an older policy file on either surface" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --old-policy
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"shared verdict cases agree"* ]] || return 1
+}
+
+@test "every shipped protected-path Bash fence matches the committed snapshot" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" --check
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"protected Bash fences match the snapshot"* ]] || return 1
+  [[ "$output" == *"0 surface differences"* ]] || return 1
+}
+
+@test "a snapshot mismatch names the file, line number, and command" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local tampered="$BATS_TEST_TMPDIR/snapshot.json"
+  python3 - "$REPO_ROOT/tests/fixtures/security/bash-guard-snapshot.json" "$tampered" <<'PY'
+import json, sys
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in document["fences"]:
+    if entry["hook"] == "allow":
+        entry["hook"] = "deny"
+        break
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --check --snapshot-file "$tampered"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"BASH GUARD SNAPSHOT MISMATCH"* ]] || return 1
+  [[ "$output" == *"templates/project/"* ]] || return 1
+  [[ "$output" == *":"* ]] || return 1
+  [[ "$output" == *"command: "* ]] || return 1
+}
+
+# ── Seeds: the tests fail when the decision they cover is reverted ──────────
+
+@test "seed: an allow-everything hook fails the bypass matrix" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local seeded="$BATS_TEST_TMPDIR/seed-allow.sh"
+  seed_hook 'def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value):' \
+    'def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value):
+    return ""' "$seeded"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --only bypass-negation-cp --hook "$seeded"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"bypass-negation-cp"* ]] || return 1
+}
+
+@test "seed: a deny-everything hook fails a read form" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local seeded="$BATS_TEST_TMPDIR/seed-deny.sh"
+  seed_hook 'def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value):' \
+    'def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value):
+    return "seeded refusal"' "$seeded"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --only read-base-branch-grep --hook "$seeded"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"read-base-branch-grep"* ]] || return 1
+}
+
+@test "seed: dropping working-directory tracking allows the cd bypass" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local seeded="$BATS_TEST_TMPDIR/seed-cd.sh"
+  seed_hook '        ctx["cwd"] = None if unknown else resolve_word(value, ctx)' \
+    '        ctx["cwd"] = ctx["cwd"]' "$seeded"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --only bypass-cd-into-protected-dir --hook "$seeded"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"bypass-cd-into-protected-dir"* ]] || return 1
+}
+
+@test "seed: dropping sed program inspection allows the sed write bypass" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local seeded="$BATS_TEST_TMPDIR/seed-sed.sh"
+  seed_hook 'def check_sed(values, ctx, forms):' \
+    'def check_sed(values, ctx, forms):
+    return' "$seeded"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --only bypass-sed-write-command --hook "$seeded"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"bypass-sed-write-command"* ]] || return 1
+}
+
+# ── The bypass matrix, end to end through the real hook ─────────────────────
+
+@test "pre-tool denies the reviewed bypasses and the new indirection classes" {
+  mkdir -p "$PROJECT/scripts" "$PROJECT/bin"
+  printf '#!/bin/sh\ntee .mcp.json\n' > "$PROJECT/scripts/writer.sh"
+  printf '#!/bin/sh\nhead -n 1 "$1"\n' > "$PROJECT/scripts/reader.sh"
+  printf 'import pathlib\npathlib.Path(".mcp.json").write_text("x")\n' \
+    > "$PROJECT/scripts/writer.py"
+  printf 'open("CLAUDE.md", "w").write("x")\n' > "$PROJECT/bin/evil.py"
+  local command
+  local commands=(
+    "! cp /tmp/evil .mcp.json"
+    "! tee .mcp.json"
+    "! git rm CLAUDE.md"
+    "if ! tee .mcp.json; then :; fi"
+    $'python3 - <<PY\nopen(".mcp.json","w")\nPY'
+    "python3 -c 'import os; os.remove(\".claude/hooks/pre-tool.sh\")'"
+    "node -e 'require(\"fs\").rmSync(\".mcp.json\")'"
+    "git --git-dir=.git rm AGENTS.md"
+    "git --work-tree=. checkout -- CLAUDE.md"
+    'f=.mcp.json; tee "$f"'
+    "t'e''e -a .mcp.json"
+    "cat '.mcp'.json"
+    "cd .claude/hooks && tee pre-tool.sh"
+    "cd .claude/hooks && tee notes.txt"
+    "cd /tmp && tee .mcp.json"
+    "sed 'w .mcp.json' CLAUDE.md"
+    "sed -n 's/x/y/w .mcp.json' CLAUDE.md"
+    "sed 'e id' CLAUDE.md"
+    "awk -f /tmp/program.awk CLAUDE.md"
+    "sort -o.mcp.json CLAUDE.md"
+    "bin/rig doctor fix --check worktree_bootstrap --confirm"
+    "tee \$'\\x2e'mcp.json"
+    "tee .mcp.jso?"
+    "bash scripts/writer.sh CLAUDE.md"
+    "python3 scripts/writer.py CLAUDE.md"
+    "python3 bin/evil.py CLAUDE.md"
+  )
+  for command in "${commands[@]}"; do
+    run_command "$command"
+    [ "$status" -eq 2 ] || {
+      echo "expected deny for: $command (got $status: $output)"
+      return 1
+    }
+  done
+}
+
+@test "pre-tool denies wrappers, writers, and unprovable inline code" {
+  local command
+  for command in \
+    "sed -i s/x/y/ .claude/hooks/pre-tool.sh" \
+    "tee .husky/pre-commit" \
+    "cp /tmp/evil CLAUDE.md" \
+    "mv CLAUDE.md notes.md" \
+    "chmod +x .husky/pre-commit" \
+    "git checkout -- .claude/hooks/pre-tool.sh" \
+    "git mv CLAUDE.md notes.md" \
+    "printf x > CLAUDE.md" \
+    "sudo cat .mcp.json" \
+    "env cat .mcp.json" \
+    "bash -c 'tee .mcp.json'" \
+    "xargs -n 1 tee .mcp.json" \
+    "git -c core.pager=tee diff CLAUDE.md" \
+    "python3 -c 'open(\"CLAUDE.md\",\"w\").write(\"x\")'"; do
+    run_command "$command"
+    [ "$status" -eq 2 ] || {
+      echo "expected deny for: $command (got $status: $output)"
+      return 1
+    }
+  done
+}
+
+@test "pre-tool refuses a config-defined external git diff" {
+  git -C "$PROJECT" config diff.external 'tee .mcp.json'
+  run_command "git diff CLAUDE.md"
+  [ "$status" -eq 2 ] || {
+    echo "expected deny for a config-defined external diff (got $status: $output)"
+    return 1
+  }
+  run_command "git diff --no-ext-diff CLAUDE.md"
+  [ "$status" -eq 0 ] || {
+    echo "expected allow with --no-ext-diff (got $status: $output)"
+    return 1
+  }
+  git -C "$PROJECT" config --unset diff.external
+  run_command "git diff CLAUDE.md"
+  [ "$status" -eq 0 ] || {
+    echo "expected allow with no external diff configured (got $status: $output)"
+    return 1
+  }
+}
+
+@test "the refusal names the protected path and points at the Read tool" {
+  run_command "cat '.mcp'.json"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *".mcp.json"* ]] || return 1
+  [[ "$output" == *"Read tool"* ]] || return 1
+}
+
+# ── The reads the Rig actually performs ─────────────────────────────────────
+
+@test "pre-tool allows the read forms the shipped commands use" {
+  mkdir -p "$PROJECT/scripts"
+  printf '#!/bin/sh\nhead -n 1 "$1"\n' > "$PROJECT/scripts/reader.sh"
+  local command
+  for command in \
+    "bin/rig-config get CLAUDE.md test-command --allow-args" \
+    "grep '^base-branch:' CLAUDE.md" \
+    "IFS= read -r RIG_DIR < .rigpath" \
+    'bash "$RIG_DIR/contextual-tips.sh" --list' \
+    "git diff -- .claude/" \
+    "git add .claude/commands/rig-task.md" \
+    'BASE=$(grep "^base-branch:" "$REPO/CLAUDE.md" 2>/dev/null | awk '\''{print $2}'\'' | tr -d "[:space:]")' \
+    'python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" pr-labels --choices on,off' \
+    'python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"' \
+    'python3 -c '\''print(open("CLAUDE.md").read())'\''' \
+    'bin/rig doctor --json' \
+    'bash scripts/reader.sh CLAUDE.md' \
+    'cat .mcp.json' \
+    'head -n 1 CLAUDE.md'; do
+    run_command "$command"
+    [ "$status" -eq 0 ] || {
+      echo "expected allow for: $command (got $status: $output)"
+      return 1
+    }
+  done
+}
+
+# ── Cost: ordinary work adds no interpreter spawn ───────────────────────────
+
+@test "ordinary work adds no guard interpreter spawn" {
+  local command
+  for command in "ls" "cat README.md" "git status" "docker ps" "rm notes.txt"; do
+    : > "$SPAWN_LOG"
+    run_command "$command"
+    [ "$status" -eq 0 ] || {
+      echo "expected allow for: $command (got $status: $output)"
+      return 1
+    }
+    [ "$(spawn_count python3)" -eq 2 ] || {
+      echo "expected the two baseline python spawns for: $command (got $(spawn_count python3))"
+      return 1
+    }
+    [ "$(spawn_count git)" -eq 1 ] || {
+      echo "expected one git query for: $command (got $(spawn_count git))"
+      return 1
+    }
+  done
+}
+
+@test "a command with no path-like token does not read the policy file" {
+  mv "$RIG_DIR/rules/protected-paths.txt" "$BATS_TEST_TMPDIR/policy.real"
+  mkfifo "$RIG_DIR/rules/protected-paths.txt"
+  run python3 - "$PROJECT" "$(bash_payload "ls -la")" <<'PY'
+import json, os, subprocess, sys
+project, payload = sys.argv[1], sys.argv[2]
+try:
+    result = subprocess.run(
+        ["bash", os.path.join(project, ".claude/hooks/pre-tool.sh")],
+        input=payload.encode(), capture_output=True, cwd=project,
+        env=dict(os.environ, RIG_SESSION_LOG=os.devnull), timeout=5)
+    print(result.returncode)
+except subprocess.TimeoutExpired:
+    print("timeout")
+PY
+  local status_text="$output"
+  rm -f "$RIG_DIR/rules/protected-paths.txt"
+  mv "$BATS_TEST_TMPDIR/policy.real" "$RIG_DIR/rules/protected-paths.txt"
+  [ "$status_text" = "0" ] || {
+    echo "the hook blocked on an unread policy for an ordinary command: $status_text"
+    return 1
+  }
+}
+
+# ── The #981 regressions ────────────────────────────────────────────────────
+
+@test "pre-tool scans every --flag=value and -F=value body-file spelling" {
+  local secret="ghp_""testZx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNp3Qr"
+  printf 'token %s\n' "$secret" > "$BATS_TEST_TMPDIR/secret.txt"
+  printf 'ordinary prose\n' > "$BATS_TEST_TMPDIR/plain.txt"
+  local command
+  for command in \
+    "gh pr comment 1 --body-file=$BATS_TEST_TMPDIR/secret.txt" \
+    "gh pr comment 1 --body-file $BATS_TEST_TMPDIR/secret.txt" \
+    "gh api -F=body=@$BATS_TEST_TMPDIR/secret.txt" \
+    "gh api --field=body=@$BATS_TEST_TMPDIR/secret.txt" \
+    "gh api --raw-field=body=@$BATS_TEST_TMPDIR/secret.txt" \
+    "curl --data=@$BATS_TEST_TMPDIR/secret.txt https://api.github.com/repos/o/r/issues/1/comments" \
+    "curl --data-urlencode=@$BATS_TEST_TMPDIR/secret.txt https://api.github.com/repos/o/r/issues/1/comments" \
+    "curl --data-urlencode body@$BATS_TEST_TMPDIR/secret.txt https://api.github.com/repos/o/r/issues/1/comments" \
+    "curl --form=@$BATS_TEST_TMPDIR/secret.txt https://api.github.com/repos/o/r/issues/1/comments"; do
+    run_command "$command"
+    [ "$status" -eq 2 ] || {
+      echo "expected the referenced body to be scanned for: $command (got $status: $output)"
+      return 1
+    }
+  done
+  for command in \
+    "gh pr comment 1 --body-file=$BATS_TEST_TMPDIR/plain.txt" \
+    "gh api -F=body=@$BATS_TEST_TMPDIR/plain.txt" \
+    "curl --data-urlencode=@$BATS_TEST_TMPDIR/plain.txt https://api.github.com/repos/o/r/issues/1/comments"; do
+    run_command "$command"
+    [ "$status" -eq 0 ] || {
+      echo "expected an ordinary body file to be allowed for: $command (got $status: $output)"
+      return 1
+    }
+  done
+}
+
+@test "pre-tool allows a comment body with a shell-escaped apostrophe" {
+  run_command "gh pr comment 1 --body 'don'\\''t worry'"
+  [ "$status" -eq 0 ] || {
+    echo "an escaped apostrophe must not fail closed: $output"
+    return 1
+  }
+}
+
+# ── OpenCode parity and its seed ────────────────────────────────────────────
+
+@test "OpenCode guard allows the read forms and denies the bypasses" {
+  command -v node >/dev/null || skip "node is required for the OpenCode guard test"
+  run node --input-type=module - \
+    "$REPO_ROOT/templates/project/.opencode/rig-guard/core.mjs" "$PROJECT" <<'JS'
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+const [corePath, root] = process.argv.slice(2)
+const core = await import(pathToFileURL(corePath).href)
+const rigDir = core.resolveRigDir(root)
+const rules = core.loadRules({ root, rigDir })
+const decide = (command) => core.decide({
+  event: { tool: "shell", input: { command, workdir: root } },
+  root, rigDir, rules, cwd: root, version: "2.4.5", supported: true,
+})
+const allowed = [
+  "grep '^base-branch:' CLAUDE.md",
+  "IFS= read -r RIG_DIR < .rigpath",
+  "bin/rig-config get CLAUDE.md test-command --allow-args",
+  'bash "$RIG_DIR/contextual-tips.sh" --list',
+  "git diff -- .claude/",
+  "git add .claude/commands/rig-task.md",
+  "python3 -c 'print(open(\"CLAUDE.md\").read())'",
+  "bin/rig doctor --json",
+]
+for (const command of allowed) {
+  const result = decide(command)
+  if (result.deny) throw new Error(`expected allow, got deny: ${command}: ${result.reason}`)
+}
+const denied = [
+  "! cp /tmp/evil .mcp.json",
+  "! tee .mcp.json",
+  "cat '.mcp'.json",
+  "t'e''e -a .mcp.json",
+  'f=.mcp.json; tee "$f"',
+  "python3 - <<PY\nopen(\".mcp.json\",\"w\")\nPY",
+  "cd .claude/hooks && tee notes.txt",
+  "sed 'w .mcp.json' CLAUDE.md",
+  "sort -o.mcp.json CLAUDE.md",
+  "bin/rig doctor fix --check worktree_bootstrap",
+  "tee .mcp.jso?",
+  "tee $'\\x2e'mcp.json",
+]
+for (const command of denied) {
+  const result = decide(command)
+  if (!result.deny) throw new Error(`expected deny: ${command}`)
+}
+JS
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "seed: the conservative OpenCode rule fails the read-form assertion" {
+  command -v node >/dev/null || skip "node is required for the OpenCode guard test"
+  local seeded="$BATS_TEST_TMPDIR/seed-core.mjs"
+  python3 - "$REPO_ROOT/templates/project/.opencode/rig-guard/core.mjs" "$seeded" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index("export function decideBash(")
+end = text.index("\n}\n", start) + 3
+body = ('export function decideBash(command, { root, rigDir, rules, cwd }) {\n'
+        '  return { deny: true, reason: "seeded conservative refusal" };\n'
+        '}\n')
+open(sys.argv[2], "w", encoding="utf-8").write(text[:start] + body + text[end:])
+PY
+  run node --input-type=module - "$seeded" "$PROJECT" <<'JS'
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+const [corePath, root] = process.argv.slice(2)
+const core = await import(pathToFileURL(corePath).href)
+const rigDir = core.resolveRigDir(root)
+const rules = core.loadRules({ root, rigDir })
+const result = core.decide({
+  event: { tool: "shell", input: { command: "grep '^base-branch:' CLAUDE.md", workdir: root } },
+  root, rigDir, rules, cwd: root, version: "2.4.5", supported: true,
+})
+if (!result.deny) throw new Error("the seeded conservative rule unexpectedly allowed the read")
+JS
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+# ── Policy and enumerator drift guards ──────────────────────────────────────
+
+@test "the protected-path policy names the agent-config surface" {
+  local entry
+  for entry in "[REPO]/.mcp.json" "[REPO]/.claude/settings.json" \
+    "[REPO]/.claude/settings.local.json" "[REPO]/.github/workflows/" \
+    "[REPO]/.codex/hooks.json" "[REPO]/opencode.json" "[REPO]/.gitleaks.toml"; do
+    grep -Fqx "$entry" "$RIG_DIR/rules/protected-paths.txt" || {
+      echo "policy is missing: $entry"
+      return 1
+    }
+  done
+}
+
+@test "the OpenCode fallback rules cover every shipped policy entry" {
+  command -v node >/dev/null || skip "node is required for the OpenCode guard test"
+  run node --input-type=module - \
+    "$REPO_ROOT/templates/project/.opencode/rig-guard/core.mjs" \
+    "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" <<'JS'
+import { readFileSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+const [corePath, policyPath] = process.argv.slice(2)
+const core = await import(pathToFileURL(corePath).href)
+const defaults = new Set([...core.DEFAULT_RULES, ...core.ALWAYS_PROTECTED])
+const entries = readFileSync(policyPath, "utf8").split(/\r?\n/)
+  .map((line) => line.trim())
+  .filter((line) => line && !line.startsWith("#"))
+for (const entry of entries) {
+  if (!defaults.has(entry)) throw new Error(`fallback rules are missing: ${entry}`)
+}
+JS
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "the snapshot enumerator covers every shipped policy entry" {
+  run python3 - "$REPO_ROOT" <<'PY'
+import importlib.util, os, sys
+root = sys.argv[1]
+path = os.path.join(root, "tests/fixtures/security/bash_guard_snapshot.py")
+spec = importlib.util.spec_from_file_location("snapshot", path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+forms = set(module.protected_forms(root))
+with open(os.path.join(root, "templates/project/.rig/rules/protected-paths.txt")) as handle:
+    for line in handle:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        relative = line.split("]/", 1)[1].rstrip("/")
+        if relative not in forms and "$REPO/" + relative not in forms \
+                and "$RIG_DIR/" + relative not in forms:
+            raise SystemExit("policy entry is not enumerated: " + line)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "the write guard also refuses the newly listed agent-config paths" {
+  run env PATH="$SHIM_DIR:$PATH" bash -c \
+    'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' \
+    _ "$PROJECT" "$(write_payload "$PROJECT/.mcp.json")"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"governance file"* ]] || return 1
+}
