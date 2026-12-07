@@ -2,12 +2,87 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 PLANNER="$REPO_ROOT/tests/plan-ci-shards.py"
+WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
+
+# Single source of truth for the count: the workflow's env block. These tests
+# used to hardcode 12, so bumping SHARD_COUNT in ci.yml left the suite
+# planning a different matrix than CI ran — that is how a shard planned at
+# 774s shipped at 22 minutes (#991). Read the workflow instead of repeating it.
+SHARD_COUNT="$(sed -n 's/^  SHARD_COUNT:[[:space:]]*//p' "$WORKFLOW" | tr -dc '0-9')"
+
+@test "the workflow declares a numeric shard count for the planner" {
+  case "$SHARD_COUNT" in
+    '' | *[!0-9]*)
+      echo "could not read SHARD_COUNT from $WORKFLOW: '$SHARD_COUNT'"
+      return 1
+      ;;
+  esac
+  [ "$SHARD_COUNT" -gt 0 ]
+}
+
+# A missing concurrency block is invisible: the workflow still passes, it just
+# races every push against the others for a 20-slot pool (#991). Assert the two
+# properties that fix costs, and keep them from being deleted as noise. Read the
+# keys' own lines, not the block: the comment above them names github.ref too,
+# so a block-wide match would pass even if the group silently keyed on a SHA.
+@test "the workflow cancels superseded runs, keyed per ref" {
+  local group cancel
+  group="$(grep -E '^  group: ' "$WORKFLOW" || true)"
+  cancel="$(grep -E '^  cancel-in-progress: ' "$WORKFLOW" || true)"
+
+  [ -n "$group" ] || {
+    echo "workflow has no concurrency group, so every push queues a full matrix"
+    return 1
+  }
+  case "$group" in
+    *'${{ github.ref }}'*) ;;
+    *)
+      echo "concurrency group is not keyed on github.ref: $group"
+      return 1
+      ;;
+  esac
+  case "$cancel" in
+    *'cancel-in-progress: true'*) ;;
+    *)
+      echo "concurrency does not cancel superseded runs: ${cancel:-<missing>}"
+      return 1
+      ;;
+  esac
+}
+
+# The tests above plan their own matrix from SHARD_COUNT, so they stay green
+# even if ci.yml hardcodes a literal and runs something else entirely. That is
+# the same divergence this file just stopped committing internally (#991), one
+# layer up: assert the workflow actually hands SHARD_COUNT to both invocations.
+@test "the workflow passes SHARD_COUNT to both planner invocations" {
+  local invocations hardcoded lineno step
+
+  # Literal check first: a hardcoded 12 also drops the count below two, and the
+  # literal message names the offending step.
+  hardcoded="$(grep -nE 'plan-ci-shards\.py.*--shards[[:space:]]+[0-9]' "$WORKFLOW" || true)"
+  if [ -n "$hardcoded" ]; then
+    while IFS=: read -r lineno _; do
+      step="$(awk -v n="$lineno" \
+        'NR <= n && /^      - name: / { sub(/^      - name: /, ""); s = $0 } END { print s }' \
+        "$WORKFLOW")"
+      echo "ci.yml hardcodes a shard count in the step \"$step\" ($WORKFLOW:$lineno); pass \"\$SHARD_COUNT\" instead"
+    done <<< "$hardcoded"
+    return 1
+  fi
+
+  invocations="$(grep -cF 'plan-ci-shards.py --shards "$SHARD_COUNT"' "$WORKFLOW" || true)"
+  if [ "$invocations" -ne 2 ]; then
+    echo "ci.yml must pass \"\$SHARD_COUNT\" to the planner twice (plan-shards and test-shard-coverage), found $invocations:"
+    grep -nF 'plan-ci-shards.py' "$WORKFLOW" || true
+    return 1
+  fi
+}
 
 @test "weighted CI shard planner assigns every Bats file exactly once" {
-  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
 
-  JSON_OUTPUT="$output" python3 - "$REPO_ROOT" <<'PYEOF'
+  SHARD_COUNT="$SHARD_COUNT" JSON_OUTPUT="$output" python3 - "$REPO_ROOT" <<'PYEOF'
 import glob
 import json
 import os
@@ -18,7 +93,7 @@ doc = json.loads(os.environ["JSON_OUTPUT"])
 expected = sorted(os.path.relpath(path, repo) for path in glob.glob(os.path.join(repo, "tests/*.bats")))
 actual = sorted(path for shard in doc["include"] for path in shard["files"].split())
 assert actual == expected
-assert len(doc["include"]) == 12
+assert len(doc["include"]) == int(os.environ["SHARD_COUNT"])
 PYEOF
 }
 
@@ -35,14 +110,14 @@ with open(target, "w") as handle:
     json.dump(data, handle)
 PYEOF
 
-  run python3 "$PLANNER" --weights "$weights" --shards 12
+  run python3 "$PLANNER" --weights "$weights" --shards "$SHARD_COUNT"
   [ "$status" -eq 1 ]
   case "$output" in *"missing_weights"*) ;; *) return 1 ;; esac
   case "$output" in *"tests/test_ci_shard_planner.bats"*) ;; *) return 1 ;; esac
 }
 
 @test "weighted CI shard planner separates the heaviest measured files" {
-  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
 
   JSON_OUTPUT="$output" python3 - "$REPO_ROOT" <<'PYEOF'
@@ -71,8 +146,11 @@ assert len({owner[path] for path in heavy}) == len(heavy), {p: owner[p] for p in
 PYEOF
 }
 
+# The cap stays at 15 minutes. Raising it would hide a drifted weight table
+# rather than fix it (#991); the shard count in ci.yml is what absorbs the
+# drift, and a single file that cannot fit is split at the test boundary.
 @test "weighted CI shard plan keeps every shard under the 15-minute target" {
-  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards 12
+  run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
 
   JSON_OUTPUT="$output" python3 - <<'PYEOF'
