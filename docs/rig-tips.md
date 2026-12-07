@@ -86,6 +86,7 @@ trigger, network-dependent, or covered by a broader tip.
 | Command | Disposition |
 |---|---|
 | `/rig-audit` | No tip: verification follows a claim; no local signal separates audited from unaudited work. Listed in `/rig-help`. |
+| `/rig-capture` | No tip: the trigger is a command about to produce large output, which no local file records before it runs. |
 | `/rig-connector-preflight` | No tip: needs a declared connector and a network probe. |
 | `/rig-debug` | `debug-errors` — a dated entry exists in `ERRORS.md`. |
 | `/rig-do` | `do-passthrough` — memory shows a direct `bin/rig` invocation. |

@@ -6532,6 +6532,20 @@ def under_anchor(destination):
     return False
 
 
+def is_shipped_bin_path(rel):
+    """True for a top-level `bin/<name>` recorded in this install's manifest.
+
+    install.sh writes every shipped launcher and helper under `bin/`, but its
+    provenance classifier records a hand-authored launcher as `project-user`
+    until `is_rig_owned`'s enumerated list names it. Rollback must not depend on
+    that list staying current: adding a shipped script would otherwise produce
+    a partial rollback that silently refuses the new file (#993). The caller
+    only reaches this check for paths already present in the manifest, and the
+    single-component rule keeps a forged report away from nested user files.
+    """
+    return rel.startswith("bin/") and "/" not in rel[len("bin/"):]
+
+
 def load_allowed_change_paths():
     """Return destination allowlists derived from this install, not the report."""
     project_paths = {
@@ -6564,6 +6578,7 @@ def load_allowed_change_paths():
                 entry.get("owner") != "rig"
                 and entry.get("source") not in ("claude-native", "codex-native", "generated-codex", "shared-rig", "project-tooling")
                 and rel not in project_paths
+                and not is_shipped_bin_path(rel)
             ):
                 continue
             project_paths.add(rel)

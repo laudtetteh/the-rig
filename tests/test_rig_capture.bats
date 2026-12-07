@@ -150,3 +150,40 @@ SH
   [[ "$summary" == *"[REDACTED]"* ]] || return 1
   [[ "$summary" == *"L100: not ok 1 - leaked [REDACTED]"* ]] || return 1
 }
+
+@test "capture: upgrade rollback removes the new executable and refuses nothing" {
+  local project="$BATS_TEST_TMPDIR/rollback-project"
+  local old="$BATS_TEST_TMPDIR/installer-v1.29.2"
+  mkdir -p "$project" "$old"
+  git -C "$project" init -q
+  git -C "$project" config user.email test@example.com
+  git -C "$project" config user.name Test
+  git -C "$project" commit -q --allow-empty -m init
+  git -C "$REPO_ROOT" archive v1.29.2 | tar -xf - -C "$old"
+
+  run bash "$old/install.sh" --project-only --target "$project" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent claude </dev/null
+  [ "$status" -eq 0 ]
+  [ ! -e "$project/bin/rig-capture" ]
+
+  run bash "$REPO_ROOT/install.sh" --project-only --target "$project" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent claude </dev/null
+  [ "$status" -eq 0 ]
+  [ -x "$project/bin/rig-capture" ]
+
+  # The dry-run must accept every path the upgrade created.
+  local dry id
+  dry="$("$project/bin/rig" upgrade rollback --last --dry-run --json 2>/dev/null)"
+  id="$(printf '%s' "$dry" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rollback_id"])')"
+  [ -n "$id" ]
+  printf '%s' "$dry" | python3 -c '
+import json, sys
+refused = json.load(sys.stdin)["refused"]
+assert refused == [], refused
+'
+
+  run "$project/bin/rig" upgrade rollback --last --confirm "$id"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"path is not a Rig-managed rollback target"* ]] || return 1
+  [ ! -e "$project/bin/rig-capture" ]
+}
