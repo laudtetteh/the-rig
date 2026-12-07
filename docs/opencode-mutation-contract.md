@@ -25,6 +25,8 @@ Rig-owned manifest provenance, and is reported by `bin/rig doctor` as
 | `edit` of protected `CLAUDE.md` | denied; original preserved |
 | `shell` writing protected `CLAUDE.md` | denied; file unchanged |
 | `shell` writing external `$RIG_DIR/processes/` | denied; file absent |
+| `shell` reading protected `CLAUDE.md` (`grep '^base-branch:' CLAUDE.md`) | allowed; no mutation |
+| `shell` naming a protected path with an unprovable command (`! cp /tmp/x .mcp.json`) | denied; file unchanged |
 | `write` with no target field | denied as uninspectable |
 
 Unit tests additionally cover relative aliases, `$RIG_DIR` expansion,
@@ -37,9 +39,16 @@ adapter entry points and their core modules — `rig-guard`, `rig-session`,
 `rig-lifecycle`, and `rig-observer` — regardless of whether the project policy
 file lists them or the manifest is readable, plus the `[REPO]/.rigpath` pointer,
 so an agent cannot disable governance by editing a sibling adapter or repoint it
-at a decoy directory. Shell protection is conservative string/path detection over the raw
-command, so a shell command that only reads a protected path is refused too; no
-parsed authoritative target list is claimed. FIFO/race behavior, commit policy,
+at a decoy directory. Shell protection is a read-intent allowlist with default
+deny: a command that names a protected path is allowed only when every simple
+command in it is provably read-only (`cat`, `grep`, `git diff|status|log|show|add`,
+`python3 <script under bin/>`, and the like, with each command's write modes
+refused), and everything else — wrappers, heredocs, inline `-c`, quote-spliced
+names, control flow — is refused. The same rule and the same refusal shape are
+implemented in the Claude PreToolUse hook; `tests/fixtures/security/` holds the
+shared verdict table and the shipped-line snapshot that run both surfaces so
+they cannot drift. No parsed authoritative target list is claimed for shell.
+FIFO/race behavior, commit policy,
 wrap obligations, subagent control, global delivery, and
 an end-to-end guard denial inside the TUI remain gated. Session binding, exact
 resolution, and prompt/context, compaction, durable-end, and lineage observation
