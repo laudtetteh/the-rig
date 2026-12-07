@@ -350,6 +350,27 @@ project_template_placeholders() {
   esac
 }
 
+# True when `$rel` is an artifact the current release ships: a project-template
+# file exists at that installed path, or a generated Codex mirror's canonical
+# Claude command still exists (generated skill trees have no template file of
+# their own). A retired or renamed old path fails both. This is the only test
+# that separates "today's path" from "historical path" for
+# resolve_historical_base() (#971): an empty placeholder set is a real policy
+# for a verbatim file, never a signal that the path is gone.
+project_artifact_shipped() {
+  local rel="$1" name
+  [[ -e "$PROJECT_TEMPLATES/$rel" ]] && return 0
+  case "$rel" in
+    .agents/skills/*|.codex/skills/*)
+      name="${rel#*/skills/}"
+      name="${name%%/*}"
+      [[ -n "$name" && -f "$PROJECT_TEMPLATES/.claude/commands/$name.md" ]]
+      return
+      ;;
+  esac
+  return 1
+}
+
 rendered_project_template_hash() {
   local src="$1"
   local base="${2:-}"
@@ -598,7 +619,8 @@ manifest_artifact_mode() {
 }
 
 write_manifest_metadata() {
-  local hash="$1" rel="$2" manifest_file="$3" artifact_path="${4:-}" metadata_file
+  local hash="$1" rel="$2" manifest_file="$3" artifact_path="${4:-}"
+  local render_values="${5:-}" metadata_file
   [[ -z "$hash" || -z "$rel" || -z "$manifest_file" ]] && return
   metadata_file="${manifest_file}.json"
   local owner="user" kind="missing" mode="" source generator provider layer_agent
@@ -674,10 +696,11 @@ write_manifest_metadata() {
   # merge diff against" (444-C provenance contract). They share a source
   # today only because no finer-grained per-template revision exists yet —
   # do not invent one.
-  python3 - "$metadata_file" "$rel" "$hash" "$owner" "$source" "$kind" "$mode" "$INSTALLER_VERSION" "$generator" "$provider" <<'PYEOF'
+  python3 - "$metadata_file" "$rel" "$hash" "$owner" "$source" "$kind" "$mode" "$INSTALLER_VERSION" "$generator" "$provider" "$render_values" <<'PYEOF'
 import json, os, sys, tempfile
 
-path, rel, digest, owner, source, kind, mode, installer_version, generator, provider = sys.argv[1:]
+(path, rel, digest, owner, source, kind, mode, installer_version, generator,
+ provider, render_json) = sys.argv[1:]
 try:
     with open(path) as fh:
         data = json.load(fh)
@@ -689,7 +712,7 @@ except FileNotFoundError:
     }
 if data.get("schema_version") != 1 or not isinstance(data.get("entries"), dict):
     raise SystemExit("invalid The Rig manifest metadata")
-data["entries"][rel] = {
+entry = {
     "sha256": digest,
     "owner": owner,
     "source": source,
@@ -700,6 +723,17 @@ data["entries"][rel] = {
     "generator": generator or None,
     "provider": provider or None,
 }
+# Issue #963: the substitution values this baseline was rendered with. Written
+# only for paths that receive substitution (see manifest_render_values), so an
+# absent field is unambiguous: legacy entry, or a verbatim copy.
+if render_json:
+    try:
+        render = json.loads(render_json)
+    except ValueError:
+        render = None
+    if isinstance(render, dict) and render:
+        entry["render"] = render
+data["entries"][rel] = entry
 
 directory = os.path.dirname(path) or "."
 fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
@@ -1079,6 +1113,47 @@ if isinstance(owner, str):
 PYEOF
 }
 
+# The substituted values behind the baseline hash recorded for one path
+# (issue #963). Only paths that receive substitution get an entry, and only
+# the placeholders that path actually applies are recorded, so a verbatim copy
+# never carries a misleading value. The historical-base resolver replays the
+# baseline with these after a base-branch or upstream-slug change, instead of
+# rendering history with today's values.
+manifest_render_values() {
+  local rel="$1" manifest_file="${2:-}" modes
+  modes="$(project_template_placeholders "$rel")"
+  # Generated Codex mirrors are rendered by the generator with the base branch
+  # and upstream slug, even though their installed path is not in the copied
+  # template allowlist. Record those values so a later base/slug change can
+  # replay the baseline (#963).
+  case "$rel" in
+    .agents/skills/*|.codex/skills/*) modes="base upstream" ;;
+  esac
+  [[ -n "$modes" ]] || return 0
+  # The global layer's CLAUDE.md shares the rel name but is installed verbatim.
+  [[ "$manifest_file" == "${MANIFEST_FILE:-}" ]] || return 0
+  case "$manifest_file" in
+    "${GLOBAL_MANIFEST_FILE:-}"|"${CODEX_GLOBAL_MANIFEST_FILE:-}") return 0 ;;
+  esac
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 - "$modes" "${BASE_BRANCH:-}" "${PROJECT_NAME:-}" "${UPSTREAM_REPO:-}" <<'PYEOF'
+import json
+import sys
+
+modes = set(sys.argv[1].split())
+base_branch, project_name, upstream = sys.argv[2:5]
+values = {}
+if "base" in modes and base_branch:
+    values["base_branch"] = base_branch
+if "name" in modes and project_name:
+    values["project_name"] = project_name
+if "upstream" in modes and upstream:
+    values["upstream_repo"] = upstream
+if values:
+    print(json.dumps(values, sort_keys=True, separators=(",", ":")))
+PYEOF
+}
+
 write_manifest_entry() {
   # Upsert: remove any existing entry for $rel, then append the new hash.
   local hash="$1"
@@ -1110,7 +1185,8 @@ write_manifest_entry() {
   grep -v "  ${rel}$" "$manifest_file" > "$tmp" 2>/dev/null || true
   echo "${hash}  ${rel}" >> "$tmp"
   mv "$tmp" "$manifest_file"
-  write_manifest_metadata "$hash" "$rel" "$manifest_file" "$artifact_path"
+  write_manifest_metadata "$hash" "$rel" "$manifest_file" "$artifact_path" \
+    "$(manifest_render_values "$rel" "$manifest_file")"
 }
 
 # Record which installer version last completed a run over one installed
@@ -4339,6 +4415,27 @@ else:
 PYEOF
 }
 
+# The substitution values recorded with one baseline (issue #963), as compact
+# JSON, or empty for a legacy entry / a path copied verbatim.
+read_manifest_render_values() {
+  local rel="$1"
+  local metadata_file="${2:-$MANIFEST_FILE}.json"
+  [[ -f "$metadata_file" ]] || { echo ""; return 0; }
+  command -v python3 >/dev/null 2>&1 || { echo ""; return 0; }
+  python3 - "$metadata_file" "$rel" <<'PYEOF' 2>/dev/null || true
+import json, sys
+path, rel = sys.argv[1:3]
+try:
+    with open(path) as fh:
+        entry = (json.load(fh).get("entries", {}) or {}).get(rel) or {}
+except (OSError, ValueError):
+    entry = {}
+render = entry.get("render")
+if isinstance(render, dict) and render:
+    print(json.dumps(render, sort_keys=True, separators=(",", ":")))
+PYEOF
+}
+
 # Resolve the trusted historical base for one customized artifact.
 # On success prints two lines: the temp file holding the proven base content
 # and the selection source (installed-version, recorded-baseline, worktree, or
@@ -4347,14 +4444,33 @@ PYEOF
 # everything via stdout.
 resolve_historical_base() {
   local rel="$1" manifest_hash="$2" installed_version="${3:-}"
-  local out hint status reason
-  local -a version_arg=()
+  local out hint status reason recorded_render render_modes
+  local -a version_arg=() render_arg=()
   [[ -n "$manifest_hash" ]] || { echo "no recorded manifest baseline"; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "python3 unavailable"; return 1; }
   [[ -f "$SCRIPT_DIR/installer/resolve-historical-base.py" ]] || {
     echo "historical-base resolver not installed"; return 1
   }
   hint="$(read_manifest_base_revision "$rel")"
+  # The placeholders this path actually receives. A file can document a
+  # placeholder without substituting it (rig-upgrade.md documents base/root but
+  # is upstream-only), so the resolver must not render the documented ones
+  # (#963). Generated Codex mirrors are rendered by the generator with base and
+  # upstream even though their path is not in the copied-template allowlist.
+  render_modes="$(project_template_placeholders "$rel")"
+  case "$rel" in
+    .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
+  esac
+  # Issue #971: the mode set above describes what Rig ships *today*. A retired
+  # or renamed old path has no current template, and its baseline was rendered
+  # by an older installer whose policy this release no longer describes, so an
+  # empty set would make the baseline unprovable and report an untouched file
+  # as a user customization. Mark the path so the resolver retries with the
+  # legacy unrestricted rendering after the restricted attempt fails. Safe
+  # because no template is written from a path Rig no longer ships. A path
+  # that still ships keeps exactly the restricted behaviour (#963).
+  local -a shipped_arg=()
+  project_artifact_shipped "$rel" || shipped_arg=(--retired-path)
   # The manifest hash was recorded against the *absolute* target path (see
   # rendered_project_template_hash(), which uses `cd "$TARGET" && pwd`), but
   # $TARGET is stored raw from --target and may be relative. Passing the raw
@@ -4375,6 +4491,14 @@ resolve_historical_base() {
     version_arg=(--installed-version "$installed_version" \
       --current "$repo_root_abs/$rel")
   fi
+  # Issue #963: the values this baseline was rendered with. Passing them lets
+  # the resolver reproduce a baseline recorded before a base-branch or
+  # upstream-slug change; a legacy entry yields nothing and the resolver falls
+  # back to its historical/tag scan.
+  recorded_render="$(read_manifest_render_values "$rel")"
+  if [[ -n "$recorded_render" ]]; then
+    render_arg=(--recorded-render "$recorded_render")
+  fi
   out="$(mktemp)"
   trap 'rm -f "$out"' RETURN
   set +e
@@ -4384,9 +4508,12 @@ resolve_historical_base() {
     --recorded-hash "$manifest_hash" \
     ${hint:+--hint-revision "$hint"} \
     "${version_arg[@]+"${version_arg[@]}"}" \
+    "${render_arg[@]+"${render_arg[@]}"}" \
     --repo-root "$repo_root_abs" \
     --base-branch "${BASE_BRANCH:-}" \
     --project-name "${PROJECT_NAME:-}" \
+    --render-modes "$render_modes" \
+    ${shipped_arg[@]+"${shipped_arg[@]}"} \
     --output "$out" 2>/dev/null)"
   status=$?
   set -e
@@ -4736,7 +4863,10 @@ out = {
     "conflict_keys": doc.get("conflict_keys") or [],
     "mode": doc.get("mode", ""),
     "fallback": fallback,
-    "reason": doc.get("reason", ""),
+    # #963: when no base could be resolved, the resolver reason names the
+    # actual cause (for example a changed base branch). The merge helper
+    # generic "no trusted historical base" sentence would hide it.
+    "reason": base_failure or doc.get("reason", ""),
     "no_base": bool(doc.get("no_base") or base_failure),
     "base_source": sys.argv[4],
 }

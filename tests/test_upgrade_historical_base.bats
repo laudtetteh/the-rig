@@ -851,3 +851,170 @@ Original body.
   [ "$(git -C "$SOURCE_REPO" status --porcelain)" = "$before" ]
   [ "$(git -C "$SOURCE_REPO" rev-parse HEAD)" = "$(git -C "$SOURCE_REPO" rev-parse v1.29.0)" ]
 }
+
+# ── #963: a baseline recorded before a project value changed ───────────────
+
+@test "recorded render values reproduce a baseline after a base-branch change" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  local baseline
+  baseline="$(_sha256_string "--base develop
+")"
+
+  # The manifest recorded the values this baseline was rendered with. Today's
+  # project value is main, so only the recorded set can reproduce it.
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test --recorded-render '{"base_branch":"develop"}'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_source":"worktree"'* ]] || return 1
+}
+
+@test "a legacy baseline with a changed base branch names the cause" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  local baseline
+  baseline="$(_sha256_string "--base develop
+")"
+
+  # No recorded render values: the old value is unrecoverable, so the refusal
+  # must name [BASE_BRANCH] instead of the generic no-historical-base text.
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not record"* ]] || return 1
+  [[ "$output" == *"[BASE_BRANCH]"* ]] || return 1
+}
+
+@test "a path's render modes substitute only the placeholders it receives" {
+  _write_template ".claude/commands/upgrade.md" "--base [BASE_BRANCH]
+see https://github.com/[UPSTREAM_REPO]/x
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "mixed template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  # The installer substitutes upstream only on this path; base stays literal.
+  local baseline
+  baseline="$(_sha256_string "--base [BASE_BRANCH]
+see https://github.com/old/rig/x
+")"
+
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/upgrade.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test --render-modes upstream \
+    --recorded-render '{"upstream_repo":"old/rig"}'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_source":"worktree"'* ]] || return 1
+}
+
+@test "a verbatim path does not claim a base-branch cause" {
+  _write_template ".rig/processes/UPGRADE_WORKFLOW.md" "--base [BASE_BRANCH]
+"
+  git -C "$SOURCE_REPO" add -A
+  git -C "$SOURCE_REPO" commit -qm "verbatim template"
+  git -C "$SOURCE_REPO" tag v1.0.0
+
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .rig/processes/UPGRADE_WORKFLOW.md \
+    --recorded-hash "$(_sha256_string 'nothing that was ever released')" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test --render-modes ""
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no historical revision reproduces"* ]] || return 1
+  if [[ "$output" == *"[BASE_BRANCH]"* ]]; then
+    echo "verbatim file wrongly claims a base-branch cause"
+    return 1
+  fi
+}
+
+@test "a legacy baseline recovers the install-time upstream slug from the tag" {
+  _write_template ".claude/commands/help.md" "see https://github.com/[UPSTREAM_REPO]/blob/main/docs/glossary.md
+"
+  mkdir -p "$SOURCE_REPO/installer"
+  printf 'old/rig\n' > "$SOURCE_REPO/installer/upstream-repo.txt"
+  _release v1.0.0
+
+  # The source retargets after the install; the template is unchanged, so only
+  # the tag's own slug can reproduce the baseline.
+  printf 'new/rig\n' > "$SOURCE_REPO/installer/upstream-repo.txt"
+  _release v1.1.0
+
+  local baseline
+  baseline="$(_sha256_string "see https://github.com/old/rig/blob/main/docs/glossary.md
+")"
+
+  run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" \
+    --rel .claude/commands/help.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main \
+    --project-name Test
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"base_tag":"v1.0.0"'* ]] || return 1
+  [[ "$output" == *'"base_source":"recorded-baseline"'* ]] || return 1
+}
+
+# ── #971: a retired path has no current template to describe it ──────────────
+
+@test "a retired path widens to the legacy rendering after the restricted attempt fails" {
+  # A pre-rename command received [BASE_BRANCH] from the installer of its own
+  # release. Today's allowlist has no entry for that name, so --render-modes ""
+  # (accurate: no current template) would try the raw bytes only and refuse an
+  # untouched file's baseline.
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  _release v1.0.0
+
+  local baseline
+  baseline="$(_sha256_string "--base main
+")"
+
+  # Without the marker the path is treated as current: no widening, refusal.
+  _resolve --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main --project-name Test \
+    --render-modes "" --output "$TEMP_DIR/before.out"
+  [ "$status" -eq 1 ]
+
+  # The caller marks it retired (no current template); the second attempt is
+  # the legacy all-placeholder rendering that release actually wrote.
+  _resolve --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main --project-name Test \
+    --render-modes "" --retired-path --output "$TEMP_DIR/after.out"
+  [ "$status" -eq 0 ] || return 1
+  [ "$(cat "$TEMP_DIR/after.out")" = "--base main" ]
+}
+
+@test "a retired path's mode-restricted attempt is not displaced by the legacy rendering" {
+  # A retired path widens only as a *second* attempt. A baseline that today's
+  # per-path policy can prove must still be proven that way: the wider set can
+  # produce a different rendering (here [BASE_BRANCH] would also be
+  # substituted), which must not mask the correct, restricted one.
+  _write_template ".claude/commands/help.md" "--base [BASE_BRANCH]
+see https://github.com/[UPSTREAM_REPO]/x
+"
+  _release v1.0.0
+
+  local baseline
+  baseline="$(_sha256_string "--base [BASE_BRANCH]
+see https://github.com/old/rig/x
+")"
+
+  _resolve --rel .claude/commands/help.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --base-branch main --project-name Test \
+    --render-modes upstream --recorded-render '{"upstream_repo":"old/rig"}' \
+    --retired-path --output "$TEMP_DIR/restricted.out"
+  [ "$status" -eq 0 ] || return 1
+  [ "$(cat "$TEMP_DIR/restricted.out")" = "--base [BASE_BRANCH]
+see https://github.com/old/rig/x" ]
+}
