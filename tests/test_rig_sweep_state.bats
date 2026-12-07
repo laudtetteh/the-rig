@@ -324,6 +324,27 @@ MD
   [[ "$output" != *"FINDING:"* ]] || return 1
 }
 
+@test "a declared PR column carries the lane identity" {
+  cat > "$STATE" <<'MD'
+# Session state
+
+## Active lanes
+
+| Lane | PR | Branch | Head | Gate |
+|---|---|---|---|---|
+| sweep assertion | #12 | feat/sweep-state-assertion | 1111111111111111111111111111111111111111 | CI green |
+| docs lane | #15 | docs/lane | 2222222 | CI running (draft) |
+
+## Next action
+
+Review #12.
+MD
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"FINDING:"* ]] || return 1
+  [[ "$output" == *"session state: ok"* ]] || return 1
+}
+
 @test "another cell's PR number is not read as the lane's PR" {
   python3 - "$STATE" <<'PY'
 import sys

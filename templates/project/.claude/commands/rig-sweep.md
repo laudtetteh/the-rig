@@ -258,6 +258,14 @@ def column(names, fallback):
 sha_index = column(("sha", "head"), None)
 lane_index = column(("lane",), 0)
 branch_index = column(("branch",), 1)
+# A declared PR column is part of the lane's identity; free text in a gate or
+# next-action cell is not.
+pr_index = column(("pull request",), None)
+if pr_index is None:
+    for index, name in enumerate(header or []):
+        if name.lower().strip() in ("pr", "#", "pull"):
+            pr_index = index
+            break
 
 PR_REF = re.compile(r"#(\d+)")
 HEX_TOKEN = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
@@ -271,9 +279,13 @@ def cell(cells, index):
 
 
 def lane_numbers(cells):
-    # Only the lane's own identifier cell names its PR. A "#12" in another
-    # cell — a gate note or a next action — belongs to that cell, not the lane.
-    return sorted({int(value) for value in PR_REF.findall(cell(cells, lane_index))})
+    # Only the lane's own identifier cells name its PR: the lane cell and a
+    # declared PR column. A "#12" in a gate note or a next action belongs to
+    # that cell, not to the lane.
+    raw = cell(cells, lane_index)
+    if pr_index is not None:
+        raw += " " + cell(cells, pr_index)
+    return sorted({int(value) for value in PR_REF.findall(raw)})
 
 
 def lane_branch(cells):
