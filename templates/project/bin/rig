@@ -3132,10 +3132,12 @@ else:
 # down to the working directory and truncates that chain at
 # project_doc_max_bytes. Measured against codex-cli 0.172.0 with
 # `codex debug prompt-input` (#800):
-#   * the limit covers only the project chain; the global $CODEX_HOME/AGENTS.md
-#     is always included in full and never consumes the budget (re-pinned live
-#     against codex-cli 0.172.0 by tests/test_rig_doctor.bats, "the global
-#     Codex AGENTS.md is injected outside project_doc_max_bytes");
+#   * the measured limit covers only the project chain. Codex's docs do not
+#     state whether the global $CODEX_HOME/AGENTS.md counts toward
+#     project_doc_max_bytes; a codex-cli 0.172.0 probe saw it injected in full
+#     without consuming the project budget (re-pinned by
+#     tests/test_rig_doctor.bats, "the global Codex AGENTS.md is reported
+#     separately from the project chain");
 #   * only file bytes count, the "\n\n" join between files is free; a file that
 #     starts before the limit is cut at the remaining bytes and every later
 #     file is dropped silently, with no marker in the prompt;
@@ -3824,7 +3826,9 @@ else:
                             if (chain_home / name).is_file()), None)
         if global_file is not None:
             detail += (f"; global {global_file} ({global_file.stat().st_size} bytes) is "
-                       "included in full and is not counted against this limit")
+                       "reported separately from the project chain; Codex's docs do not state "
+                       "whether it counts against project_doc_max_bytes (a codex-cli 0.172.0 "
+                       "probe saw it injected in full)")
         limit_path = limit_source or (chain_home / "config.toml")
         fix = (f"raise project_doc_max_bytes in {limit_path} or split "
                "instructions into nested AGENTS.md files so the files nearest the working "
@@ -4520,23 +4524,33 @@ def read_global(path):
 
 global_core = claude_home / "CLAUDE.md"
 
-# Brain volume (#882): the brains' own size is the cost the #798/#799 split
-# exists to reduce, and nothing reported it. Raw lines are what a human opens;
-# injected bytes are what the provider loads after HTML comments are stripped.
+# Instruction volume (#965, extending #882): the brains' own size is the cost
+# the #798/#799 split exists to reduce. Raw lines are what a human opens; live
+# lines and bytes are what the provider loads after HTML comments are stripped.
 # The 200-raw-line target is Anthropic's CLAUDE.md memory guidance; the split
-# landed at 182, which is a reference point, not a rule. Advisory only: a large
-# legacy brain must never fail an install.
+# landed at 182, which is a reference point, not a rule. The project live-line
+# target is the repository's own drift guard, reported as distance only. Never
+# fail an install or upgrade for size: advisory at most.
 BRAIN_RAW_LINE_TARGET = 200
 BRAIN_SPLIT_REFERENCE_RAW_LINES = 182
+PROJECT_LIVE_LINE_TARGET = 255
 
 def brain_metrics(path):
-    """Dict of raw_lines and injected_bytes for one brain, or (None, error)."""
+    """Dict of raw_lines, live_lines, and live_bytes for one brain, or (None, error)."""
     text, error = read_with_error(path)
     if error is not None:
         return None, error
     injected = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     return {"raw_lines": len(text.splitlines()),
-            "injected_bytes": len(injected.encode("utf-8"))}, None
+            "live_lines": sum(1 for line in injected.splitlines() if line.strip()),
+            "live_bytes": len(injected.encode("utf-8"))}, None
+
+def brain_line_distance(value, target):
+    """Human-readable distance from a line target, e.g. '18 under' or '3 over'."""
+    distance = target - value
+    if distance == 0:
+        return "at"
+    return f"{distance} under" if distance > 0 else f"{-distance} over"
 
 def brain_display(path):
     try:
@@ -4558,15 +4572,33 @@ def brain_regular_file(path):
     except OSError:
         return False
 
-brain_paths = [("global", global_core)] if (global_core.exists() or global_core.is_symlink()) else []
+# The Codex global brain lives under the Codex global manifest root (#828),
+# which defaults to ~/.agents, not the ~/.codex instruction root.
+codex_brain = _provider_root("CODEX_HOME", ".agents") / "rig" / "global.md"
 project_brain = root / "CLAUDE.md"
+project_codex_brain = None
+for codex_name in (CODEX_OVERRIDE_NAME, CODEX_AGENTS_NAME):
+    candidate = root / codex_name
+    if candidate.exists() or candidate.is_symlink():
+        # Codex loads at most one file per directory; the override wins.
+        project_codex_brain = candidate
+        break
+brain_paths = []
+if global_core.exists() or global_core.is_symlink():
+    brain_paths.append(("global claude", "global", global_core))
+if codex_brain.exists() or codex_brain.is_symlink():
+    brain_paths.append(("global codex", "global", codex_brain))
 if project_brain.exists() or project_brain.is_symlink():
-    brain_paths.append(("project", project_brain))
+    brain_paths.append(("project claude", "project", project_brain))
+if project_codex_brain is not None:
+    brain_paths.append(("project codex", "project", project_codex_brain))
 if not brain_paths:
-    check("brain_volume", True, "skipped: no global or project brain file found", state=SKIPPED)
+    check("instruction_volume", True,
+          "skipped: no global Claude or Codex brain and no project CLAUDE.md, "
+          "AGENTS.md, or AGENTS.override.md", state=SKIPPED)
 else:
     brain_measurements, brain_unreadable = [], []
-    for brain_label, brain_path in brain_paths:
+    for brain_label, brain_scope, brain_path in brain_paths:
         if not brain_regular_file(brain_path):
             # Same convention as context_snapshot_size: a symlink or other
             # non-regular input is refused by name, never surfaced as ELOOP.
@@ -4578,28 +4610,48 @@ else:
             brain_unreadable.append(
                 f"could not read {brain_display(brain_path)}: {brain_error}")
         else:
-            brain_measurements.append((brain_label, brain_path, brain_values))
+            brain_measurements.append((brain_label, brain_scope, brain_path, brain_values))
     if brain_unreadable:
-        check("brain_volume", False,
+        check("instruction_volume", False,
               "; ".join(brain_unreadable),
               fix="replace each listed path with a regular file (or restore it from the "
                   "installer template), then rerun doctor")
     else:
-        brain_detail = "; ".join(
-            f"{brain_label} {brain_display(brain_path)} {brain_count(brain_values['raw_lines'], 'raw line')} / "
-            f"{brain_count(brain_values['injected_bytes'], 'injected byte')} (HTML comments stripped)"
-            for brain_label, brain_path, brain_values in brain_measurements)
-        brain_detail += (f"; ceiling {BRAIN_RAW_LINE_TARGET} raw lines for the always-on global brain "
-                         f"(Anthropic memory guidance; the #798 split landed at "
-                         f"{BRAIN_SPLIT_REFERENCE_RAW_LINES}, a reference point, not a rule)")
-        global_brain = next((values for label, _, values in brain_measurements if label == "global"), None)
-        if global_brain is not None and global_brain["raw_lines"] > BRAIN_RAW_LINE_TARGET:
-            check("brain_volume", True, brain_detail, state=ADVISORY,
+        brain_parts = []
+        for brain_label, brain_scope, brain_path, brain_values in brain_measurements:
+            if brain_scope == "global":
+                target, measure = BRAIN_RAW_LINE_TARGET, "raw"
+                target_note = ("Anthropic memory guidance"
+                               if brain_label == "global claude"
+                               else "repository drift reference")
+            else:
+                target, measure = PROJECT_LIVE_LINE_TARGET, "live"
+                target_note = "repository drift reference"
+            value = (brain_values["raw_lines"] if measure == "raw"
+                     else brain_values["live_lines"])
+            brain_parts.append(
+                f"{brain_label} {brain_display(brain_path)} "
+                f"{brain_count(brain_values['raw_lines'], 'raw line')} / "
+                f"{brain_count(brain_values['live_lines'], 'live line')} / "
+                f"{brain_count(brain_values['live_bytes'], 'live byte')} "
+                f"(HTML comments stripped); {brain_line_distance(value, target)} the "
+                f"{target}-line {measure} target ({target_note})")
+        brain_detail = "; ".join(brain_parts)
+        if any(label == "global claude" for label, _, _, _ in brain_measurements):
+            brain_detail += (f"; the #798 split landed at "
+                             f"{BRAIN_SPLIT_REFERENCE_RAW_LINES} global raw lines, a reference "
+                             "point rather than a rule")
+        global_claude_brain = next(
+            (values for label, _, _, values in brain_measurements
+             if label == "global claude"), None)
+        if (global_claude_brain is not None
+                and global_claude_brain["raw_lines"] > BRAIN_RAW_LINE_TARGET):
+            check("instruction_volume", True, brain_detail, state=ADVISORY,
                   fix=f"move on-demand sections from {brain_display(global_core)} into "
                       f"{claude_home / 'rig-rules'}/*.md (the #798 pattern) and keep the core "
                       f"under {BRAIN_RAW_LINE_TARGET} raw lines")
         else:
-            check("brain_volume", True, brain_detail)
+            check("instruction_volume", True, brain_detail)
 
 global_rules_dir = claude_home / "rig-rules"
 global_hashes = global_manifest_hashes(claude_home / ".rig-global-manifest")
@@ -4780,7 +4832,7 @@ else:
 RIG_BLOCK_START = "<!-- rig:global-brain:start -->"
 RIG_BLOCK_END = "<!-- rig:global-brain:end -->"
 codex_instruction_home = _provider_root("CODEX_HOME", ".codex")
-codex_brain = codex_global_home / "rig" / "global.md"
+# codex_brain is resolved once above, shared with instruction_volume.
 codex_pointer = codex_instruction_home / CODEX_AGENTS_NAME
 codex_override = codex_instruction_home / CODEX_OVERRIDE_NAME
 codex_global_manifest_file = codex_global_home / ".rig-global-manifest"

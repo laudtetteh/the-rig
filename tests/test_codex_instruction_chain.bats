@@ -4,9 +4,10 @@
 # down to the working directory and truncates that chain at
 # project_doc_max_bytes (#800). These tests pin the measured behaviour of
 # codex-cli 0.172.0: the limit covers only the project chain (the global
-# $CODEX_HOME/AGENTS.md is included in full and never counted), the budget
-# counts file bytes only, and a file that starts before the limit is cut at the
-# remaining bytes while every later file is dropped silently.
+# $CODEX_HOME/AGENTS.md is reported separately; the docs do not state whether it
+# counts, and the probe saw it injected in full), the budget counts file bytes
+# only, and a file that starts before the limit is cut at the remaining bytes
+# while every later file is dropped silently.
 #
 # Codex also loads a project's .codex/config.toml only when the user config
 # records trust_level = "trusted" for that project, and an explicit
@@ -73,6 +74,7 @@ run_doctor() {
   local dir="${1:-$PROJECT}"
   cd "$dir"
   run env HOME="$HOME_DIR" CODEX_HOME="$CODEX_DIR" bash "$PROJECT/bin/rig" doctor --json
+  [ "$status" -le 1 ]
   cd "$BATS_TEST_DIRNAME"
   DOCTOR_JSON="$output"
   export DOCTOR_JSON
@@ -160,7 +162,7 @@ real_codex() {
   chain_field detail | grep -Fq "100000-byte project_doc_max_bytes limit"
 }
 
-@test "the global AGENTS.md is reported but never counted against the limit" {
+@test "the global AGENTS.md is reported separately from the project chain" {
   set_limit 2000
   write_bytes "$PROJECT/AGENTS.md" 1000
   write_bytes "$CODEX_DIR/AGENTS.md" 50000
@@ -169,7 +171,21 @@ real_codex() {
   [ "$(chain_field state)" = "pass" ]
   chain_field detail | grep -Fq "1000 bytes (50% of the 2000-byte"
   chain_field detail | grep -Fq "global"
-  chain_field detail | grep -Fq "not counted against this limit"
+  chain_field detail | grep -Fq "reported separately from the project chain"
+  chain_field detail | grep -Fq "docs do not state"
+}
+
+@test "Codex global accounting claims in doctor and installer comments stay hedged" {
+  local binary="$REPO_ROOT/templates/project/bin/rig"
+  local installer="$REPO_ROOT/installer/merge-codex-config.py"
+  grep -Fq "Codex's docs do not state" "$binary"
+  grep -Fq "Codex's docs do not state" "$installer"
+  run grep -Fq "always included in full" "$binary"
+  [ "$status" -ne 0 ]
+  run grep -Fq "is not counted against this limit" "$binary"
+  [ "$status" -ne 0 ]
+  run grep -Fq "does not consume the budget" "$installer"
+  [ "$status" -ne 0 ]
 }
 
 @test "a higher-precedence AGENTS.override.md makes the fallback file irrelevant" {

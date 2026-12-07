@@ -264,19 +264,31 @@ grep -c "^## " "$RIG_DIR/memory/PROGRESS.md"
 ```
 
 ### The brain is larger than the 200-line target
-`bin/rig doctor` reports `brain_volume`: raw lines and injected bytes for the
-global and project brains. The global brain is advisory above 200 raw lines
-(Anthropic's `CLAUDE.md` memory guidance; the #798 split landed at 182, a
-reference point rather than a rule). Fix: move on-demand sections into
-`$CLAUDE_CONFIG_DIR/rig-rules/*.md` using the #798 pattern, and keep the
-always-on core small. Doctor never fails an install for brain size.
+`bin/rig doctor` reports `instruction_volume`: provider-labelled rows for the
+global Claude brain (`$CLAUDE_CONFIG_DIR/CLAUDE.md`), the global Codex brain
+(`$CODEX_HOME/rig/global.md`, default `~/.agents/rig/global.md`), the project
+`CLAUDE.md`, and the project `AGENTS.override.md` (else `AGENTS.md`), with raw lines,
+live lines, live bytes, and the distance to each line target. The global Claude
+brain is advisory above 200 raw lines (Anthropic's `CLAUDE.md` memory guidance;
+the #798 split landed at 182, a reference point rather than a rule). The project
+files' distance to the repository's 255-live-line drift target and the global
+Codex brain's 200-raw distance are informational, not advisories. Fix: move
+on-demand sections into `$CLAUDE_CONFIG_DIR/rig-rules/*.md` using the #798
+pattern, and keep the always-on core small. Doctor never fails an install or
+upgrade for instruction size.
 
 Claude Code can also show what it actually loaded: `/context all` (verified in
 Claude Code 2.1.333; no published minimum) lists the memory files, and
 `/doctor prompt-audit` (Claude Code 2.1.283+) audits `CLAUDE.md`, `AGENTS.md`,
-rules, skills, and commands. Both are version-gated, Claude-only surfaces. The
-Rig installs no hook for them, and they do not replace `bin/rig doctor` — doctor
-still checks install state, manifests, provider config, parity, and truncation.
+rules, skills, and commands. Both are version-gated, Claude-only surfaces. Codex
+and OpenCode have no interactive command equivalent. The Rig installs no hook
+for them, and they do not replace `bin/rig doctor` — doctor still checks install
+state, manifests, provider config, parity, and truncation.
+
+`InstructionsLoaded` is an optional Claude Code debugging hook that reports which
+memory files loaded, with `load_reason` and `file_path`. It has no published
+minimum and enforces nothing; The Rig does not install it by default. Add it
+yourself only while debugging memory loading, and remove it afterward.
 
 ---
 

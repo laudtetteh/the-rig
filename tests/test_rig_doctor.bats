@@ -28,7 +28,7 @@ setup() {
     printf 'hash bin/%s\n' "${launcher##*/}" >> "$CASE_DIR/.rig/memory/.rig-manifest"
   done
   git -C "$CASE_DIR" init -q
-  unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID
+  unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID CODEX_HOME CLAUDE_CONFIG_DIR
 }
 
 teardown() {
@@ -1465,29 +1465,31 @@ assert check.get("fix"), check
   DOCTOR_JSON="$output" doctor_snapshot_assert skipped 'no CONTEXT_SNAPSHOT.md'
 }
 
-@test "doctor: brain_volume reports raw lines and injected bytes for both brains" {
+@test "doctor: instruction_volume reports raw lines, live lines, and live bytes for both brains" {
   mkdir -p "$HOME/.claude"
   python3 - "$HOME/.claude/CLAUDE.md" <<'PY'
 import sys
 raw = "<!-- " + "x" * 5000 + " -->\nline one\nline two\n"
 open(sys.argv[1], "w", encoding="utf-8").write(raw)
 PY
-  printf 'project line\n' > "$CASE_DIR/CLAUDE.md"
+  printf 'issue-tracking: none\nproject line\n' > "$CASE_DIR/CLAUDE.md"
 
   run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
   json_assert '
 import json, os
-item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "pass", item
 detail = item["detail"]
-assert "global ~/.claude/CLAUDE.md 3 raw lines / 19 injected bytes (HTML comments stripped)" in detail, detail
-assert "project CLAUDE.md 1 raw line / 13 injected bytes (HTML comments stripped)" in detail, detail
-assert "ceiling 200 raw lines" in detail, detail
-assert "182" in detail and "reference point, not a rule" in detail, detail
+assert "global claude ~/.claude/CLAUDE.md 3 raw lines / 2 live lines / 19 live bytes (HTML comments stripped)" in detail, detail
+assert "197 under the 200-line raw target (Anthropic memory guidance)" in detail, detail
+assert "project claude CLAUDE.md 2 raw lines / 2 live lines / 34 live bytes (HTML comments stripped)" in detail, detail
+assert "253 under the 255-line live target (repository drift reference)" in detail, detail
+assert "#798 split landed at 182 global raw lines" in detail, detail
 '
 }
 
-@test "doctor: brain_volume is advisory above the 200-raw-line target, never failing" {
+@test "doctor: instruction_volume is advisory above the 200-raw-line target, never failing" {
   mkdir -p "$HOME/.claude"
   python3 - "$HOME/.claude/CLAUDE.md" <<'PY'
 import sys
@@ -1495,30 +1497,127 @@ open(sys.argv[1], "w", encoding="utf-8").write("".join("line %d\n" % n for n in 
 PY
 
   run "$CASE_DIR/bin/rig" doctor --json
-  [ "$status" -le 1 ]
+  [ "$status" -eq 0 ]
   json_assert '
 import json, os
-item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "advisory", item
 assert item["ok"] is True, item
-assert "global ~/.claude/CLAUDE.md 201 raw lines" in item["detail"], item
+assert "global claude ~/.claude/CLAUDE.md 201 raw lines" in item["detail"], item
+assert "1 over the 200-line raw target" in item["detail"], item
 assert item.get("fix") and "rig-rules" in item["fix"], item
 '
 }
 
-@test "doctor: brain_volume is skipped when neither brain exists" {
-  rm -f "$CASE_DIR/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+@test "doctor: instruction_volume reports project live-line distance without a project advisory" {
+  python3 - "$CASE_DIR/CLAUDE.md" <<'PY'
+import sys
+live = "issue-tracking: none\n" + "".join("project line %d\n" % n for n in range(260))
+open(sys.argv[1], "w", encoding="utf-8").write("<!-- " + "x" * 5000 + " -->\n" + live)
+PY
 
   run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
   json_assert '
 import json, os
-item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
-assert item["state"] == "skipped", item
-assert "no global or project brain file" in item["detail"], item
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
+assert item["state"] == "pass", item
+assert "project claude CLAUDE.md 262 raw lines / 261 live lines" in item["detail"], item
+assert "6 over the 255-line live target (repository drift reference)" in item["detail"], item
+assert "fix" not in item, item
 '
 }
 
-@test "doctor: brain_volume refuses a symlinked brain instead of leaking ELOOP" {
+@test "doctor: instruction_volume measures a Codex-only project AGENTS.md and the Codex global brain" {
+  unset CODEX_HOME
+  rm -f "$CASE_DIR/CLAUDE.md"
+  python3 - "$CASE_DIR/AGENTS.md" "$HOME/.agents/rig/global.md" <<'PY'
+import pathlib
+import sys
+
+pathlib.Path(sys.argv[1]).write_text(
+    "".join("project codex line %d\n" % n for n in range(300)), encoding="utf-8")
+brain = pathlib.Path(sys.argv[2])
+brain.parent.mkdir(parents=True, exist_ok=True)
+brain.write_text(
+    "".join("global codex line %d\n" % n for n in range(194)), encoding="utf-8")
+PY
+
+  # Removing the project CLAUDE.md also removes the tracker setting, so the
+  # unrelated issue_tracking check fails. instruction_volume must still run.
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
+detail = item["detail"]
+assert item["state"] == "pass", item
+assert "skipped" not in detail, detail
+assert "global codex ~/.agents/rig/global.md 194 raw lines / 194 live lines" in detail, detail
+assert "6 under the 200-line raw target (repository drift reference)" in detail, detail
+assert "project codex AGENTS.md 300 raw lines / 300 live lines" in detail, detail
+assert "45 over the 255-line live target (repository drift reference)" in detail, detail
+assert "fix" not in item, item
+'
+}
+
+@test "doctor: instruction_volume measures AGENTS.override.md instead of AGENTS.md" {
+  unset CODEX_HOME
+  python3 - "$CASE_DIR/AGENTS.md" "$CASE_DIR/AGENTS.override.md" <<'PY'
+import pathlib
+import sys
+
+pathlib.Path(sys.argv[1]).write_text(
+    "".join("fallback line %d\n" % n for n in range(20)), encoding="utf-8")
+pathlib.Path(sys.argv[2]).write_text(
+    "".join("override line %d\n" % n for n in range(5)), encoding="utf-8")
+PY
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
+detail = item["detail"]
+assert item["state"] == "pass", item
+assert "project codex AGENTS.override.md 5 raw lines / 5 live lines" in detail, detail
+assert "project codex AGENTS.md" not in detail, detail
+assert "250 under the 255-line live target" in detail, detail
+'
+}
+
+@test "doctor --health renders instruction_volume as one advisory line and stays exit 0" {
+  mkdir -p "$HOME/.claude"
+  python3 - "$HOME/.claude/CLAUDE.md" <<'PY'
+import sys
+open(sys.argv[1], "w", encoding="utf-8").write("".join("line %d\n" % n for n in range(201)))
+PY
+
+  run "$CASE_DIR/bin/rig" doctor --health
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ADVISORY  instruction_volume:"* ]] || return 1
+  [[ "$output" == *"1 over the 200-line raw target"* ]] || return 1
+  [[ "$output" != *"FAIL  instruction_volume"* ]] || return 1
+}
+
+@test "doctor: instruction_volume is skipped when neither brain exists" {
+  rm -f "$CASE_DIR/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+
+  # Removing the project CLAUDE.md also removes the tracker setting, so the
+  # unrelated issue_tracking check fails. instruction_volume must still skip.
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert '
+import json, os
+report = json.loads(os.environ["JSON_OUTPUT"])
+item = next(c for c in report["checks"] if c["name"] == "instruction_volume")
+assert item["state"] == "skipped", item
+assert "no global Claude or Codex brain" in item["detail"], item
+assert not any(c["name"] == "instruction_volume" and c["state"] == "fail" for c in report["checks"])
+'
+}
+
+@test "doctor: instruction_volume refuses a symlinked brain instead of leaking ELOOP" {
   mkdir -p "$HOME/.claude"
   printf 'brain target\n' > "$BATS_TEST_TMPDIR/brain-target.md"
   ln -s "$BATS_TEST_TMPDIR/brain-target.md" "$HOME/.claude/CLAUDE.md"
@@ -1527,7 +1626,7 @@ assert "no global or project brain file" in item["detail"], item
   [ "$status" -eq 1 ]
   json_assert '
 import json, os
-item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "brain_volume")
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "instruction_volume")
 assert item["state"] == "fail", item
 assert "refused: ~/.claude/CLAUDE.md is not a regular file" in item["detail"], item
 assert "ELOOP" not in item["detail"], item
@@ -1602,10 +1701,12 @@ PY
   printf '%s' "$output" | grep -Fq 'mutually exclusive'
 }
 
-@test "the global Codex AGENTS.md is injected outside project_doc_max_bytes (#882)" {
-  # The claim doctor's chain comment makes is pinned here against the runtime
-  # that measured it. A future Codex release that changes the accounting skips
-  # this probe rather than silently keeping an unproven statement.
+@test "the global Codex AGENTS.md is reported separately from the project chain (#882/#965)" {
+  # Doctor reports the global file as a separate instruction surface. Codex's
+  # docs do not say whether it counts toward project_doc_max_bytes; this probe
+  # pins the accounting observed on the runtime that measured it. A future
+  # release that changes the accounting skips this probe rather than silently
+  # keeping an unproven statement.
   local codex_bin version codex_home
   codex_bin="$(real_codex)" || skip "no real codex CLI on PATH"
   version="$("$codex_bin" --version 2>/dev/null || true)"
@@ -1630,7 +1731,8 @@ import json, os
 item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"] if c["name"] == "codex_instruction_chain")
 assert item["state"] == "fail", item
 assert "1 file(s), 21 bytes" in item["detail"], item
-assert "not counted against this limit" in item["detail"], item
+assert "reported separately from the project chain" in item["detail"], item
+assert "docs do not state" in item["detail"], item
 '
 
   ( cd "$CASE_DIR" && CODEX_HOME="$codex_home/.codex" "$codex_bin" debug prompt-input "hi" ) \

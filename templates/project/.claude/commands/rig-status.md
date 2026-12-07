@@ -177,6 +177,11 @@ Then print the renderer's output verbatim under `**Doctor checks:**`. Keep every
 `FAIL` and `ADVISORY` line and its `fix:` hint exactly as doctor printed them. Do
 not add checks, reorder them, recompute counts, or write your own repair steps:
 if a line seems missing, rerun the renderer instead of reconstructing it.
+Doctor's `instruction_volume` line is one of these: it comes from the same
+checks list as `doctor --json` and already carries live lines, live bytes, raw
+lines, and the distance to the line target for each provider-labelled row (up
+to four: global Claude, global Codex, and the project files). Print it; never
+recompute instruction sizes or substitute your own measurement.
 
 Doctor's first line is its own verdict, `Rig health: ...`. When `PROVIDER_FAILS`
 is greater than 0 and that verdict says healthy, replace only that line with
@@ -484,18 +489,53 @@ Rules for this section:
 
 ### 4. Optional provider hint (Claude Code only)
 
-`/doctor prompt-audit` requires Claude Code 2.1.283+. `/context all` has no
-published minimum; it is verified in Claude Code 2.1.333, so do not advertise it
-below that version.
+This hint is Claude Code only. Codex and OpenCode have no interactive command equivalent;
+do not print it for another provider, and do not imply it applies there.
 
-- If `claude --version` reports 2.1.283 or newer, append:
-  > For a prompt-quality view from the provider itself, Claude Code 2.1.283+ has `/doctor prompt-audit`.
-- If it reports 2.1.333 or newer, append to the same line:
-  > `/context all` lists the memory files it loaded (verified in 2.1.333).
-- End the line with:
-  > These are version-gated provider surfaces, not a replacement for the Rig doctor checks above.
+In a Claude Code session, run the block below once and append its single output
+line. In a Codex or OpenCode session, print nothing and skip this section. The
+block prints an explicit no-hint line on versions that predate the surfaces, so
+the closing sentence is never appended on its own.
 
-Do not invoke either command, and install no hook for it, from this command.
+```bash
+# provider-hint:start
+# Claude Code only. Prints exactly one hint line, or an explicit no-hint line
+# when the installed version has no version-gated provider surface. Never
+# invokes a provider command and never installs a hook.
+VERSION=""
+if command -v claude >/dev/null 2>&1; then
+  VERSION="$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
+fi
+python3 - "$VERSION" <<'PY'
+import re
+import sys
+
+version = sys.argv[1]
+match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", version)
+parts = tuple(int(part) for part in match.groups(default="0")) if match else None
+if parts is None:
+    print("No provider-native hint: Claude Code version unknown or not installed.")
+elif parts >= (2, 1, 283):
+    hint = ("For a prompt-quality view from the provider itself, Claude Code "
+            "2.1.283+ has `/doctor prompt-audit`.")
+    if parts >= (2, 1, 333):
+        hint += (" `/context all` lists the memory files it loaded (verified in "
+                 "2.1.333; no published minimum).")
+    hint += (" These are version-gated Claude-only provider surfaces, not a "
+             "replacement for the Rig doctor checks above.")
+    print(hint)
+else:
+    print("No provider-native hint: this Claude Code version predates the "
+          "version-gated provider surfaces.")
+PY
+# provider-hint:end
+```
+
+Do not invoke `/doctor prompt-audit` or `/context all`, and install no hook for
+it, from this command. `InstructionsLoaded` is an optional Claude Code debugging hook that
+reports which memory files loaded; it has no published minimum, The Rig does not
+install it by default, and it enforces nothing. Do not present it as a
+diagnostic step.
 
 ---
 

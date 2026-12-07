@@ -203,8 +203,9 @@ def merged_text(text):
 #
 # Verified against codex-cli 0.172.0 with `codex debug prompt-input`:
 #   * project_doc_max_bytes bounds only the project chain (project root -> cwd).
-#     The global $CODEX_HOME/AGENTS.md is always included in full, is never
-#     truncated, and does not consume the budget.
+#     Codex's docs do not state whether the global $CODEX_HOME/AGENTS.md counts
+#     toward the limit; a codex-cli 0.172.0 probe saw it injected in full
+#     without consuming the budget.
 #   * the budget counts file bytes only; the two-byte "\n\n" join between files
 #     is free. A file that starts before the limit is truncated to the bytes
 #     that remain; every file that starts at or after the limit is dropped.
