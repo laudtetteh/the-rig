@@ -127,6 +127,11 @@ owns the PR's issue:
 SHA. Status is one of `pending-checks`, `checks-failed`, `green-unreviewed`,
 `delta-review-needed`, `ready-to-merge`, `merged`, or `abandoned`.
 
+When a review completes, record the same SHA in the PR itself as
+`Reviewed commit: <sha>` (or `Reviewed-SHA: <sha>`) in the body or a comment.
+That is the line the `status: reviewed` check reads, and it accepts a 7-40
+character prefix of the head.
+
 This is the durable record. Print the same table in the response. Clearing it is
 part of the merge step below; a session that ends mid-loop leaves the row
 readable by the next one.
