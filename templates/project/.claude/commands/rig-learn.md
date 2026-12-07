@@ -143,11 +143,15 @@ it through, so the guard and applier test identity for an existing target and
 walk a new target's nearest existing ancestor. A target that is itself a symlink
 is refused outright: writing it would follow the link or replace it and destroy
 the link. A dangling symlink in the target's parent chain is refused the same
-way, not reported as a crash.
+way, not reported as a crash. A configured root that does not exist yet is still
+protected: existing ancestors are compared by device and inode, and only the
+not-yet-created components are case-folded. A case variant above an existing
+directory matches on APFS, while a distinct directory on a case-sensitive
+volume does not.
 
 The global layer is also governed: `~/.claude/CLAUDE.md`,
-`~/.codex/AGENTS.md`, and every file under `~/.claude/skills/` or
-`~/.agents/skills/` is shared across projects.
+`~/.codex/AGENTS.md`, and every file under `~/.claude/skills/`,
+`~/.agents/skills/`, or `~/.codex/skills/` is shared across projects.
 
 - **Protected governance target: draft only.** Detect the protection, confirm
   the exact target, then emit a human-applicable patch plus the evidence and
@@ -246,13 +250,16 @@ Write the rows to a scratch file outside the repository and run the planner
 below. It is the mechanical classifier: it rejects transient and single-task
 targets, `reject`-tier and one-occurrence flags, reports `already present`
 outcomes, and turns a contradiction or near-duplicate into a reconciliation or
-merge proposal. It emits one proposal per finding.
+merge proposal. It emits one proposal per finding and rejects a duplicate `id`
+used for more than one target or kind, because `Proposal <id>` must name exactly
+one change.
 
 <!-- rig-learn-plan:start -->
 ```bash
 python3 - "$@" <<'PY'
 import argparse
 import os
+import re
 import sys
 
 FIELDS = ("id", "kind", "occurrences", "scope", "tier", "relation",
@@ -264,6 +271,7 @@ TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
              "ERRORS.md", "ERRORS_archive.md", "RIG_GAPS.md", "LEARN_LOG.md")
 DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
                        "rule, or the skill/rule file the lesson belongs to")
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def reject(row, reason):
@@ -292,7 +300,13 @@ args = parser.parse_args()
 
 rows = []
 problems = []
-with open(args.candidates, encoding="utf-8") as handle:
+try:
+    handle = open(args.candidates, encoding="utf-8")
+except OSError as error:
+    print("REJECTED candidates: cannot read " + args.candidates)
+    print("  reason: " + str(error))
+    raise SystemExit(2)
+with handle:
     for number, line in enumerate(handle, 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -302,6 +316,7 @@ with open(args.candidates, encoding="utf-8") as handle:
                              % (len(FIELDS), len(parts))))
             continue
         row = dict(zip(FIELDS, parts))
+        row["id"] = row["id"].strip()
         row["line"] = number
         rows.append(row)
 
@@ -320,12 +335,27 @@ for row in rows:
         continue
     grouped[key] = row
 
+# An id names one proposal: the report and the approval prompt both say
+# "Proposal <id>". The same slug on two targets or kinds would make one
+# approval ambiguous, so every row carrying it is rejected.
+id_scopes = {}
+for row in grouped.values():
+    id_scopes.setdefault(row["id"], set()).add((row["target"], row["kind"]))
+
 proposals = 0
 for number, reason in problems:
     print("REJECTED line-%d" % number)
     print("  reason: " + reason)
 
 for row in grouped.values():
+    if not ID.match(row["id"]):
+        reject(row, "id must be a non-empty slug using letters, digits, dot, "
+                    "underscore, or hyphen")
+        continue
+    if len(id_scopes[row["id"]]) > 1:
+        reject(row, "duplicate id %r names more than one target or kind; ids must "
+                    "be unique in this run" % row["id"])
+        continue
     try:
         occurrences = int(row["occurrences"])
     except ValueError:
@@ -546,13 +576,33 @@ def same_identity(path, other):
         return False
 
 
+def identity_key(path):
+    # Match pre-tool.sh: compare the nearest existing ancestor by filesystem
+    # identity and fold the case of components that do not exist yet. This
+    # catches `DoCs` when `docs` exists (same inode) without equating a
+    # distinct `Docs` directory on a case-sensitive volume.
+    path = os.path.realpath(str(path))
+    missing = []
+    while not os.path.exists(path):
+        parent, name = os.path.split(path)
+        if parent == path:
+            break
+        missing.insert(0, name.casefold())
+        path = parent
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, tuple(missing))
+
+
 def within(path, root):
-    # An existing target or an existing ancestor is contained when it shares
-    # an inode with the root. A new file is contained through its nearest
-    # existing ancestor.
-    current = pathlib.Path(path)
+    root_key = identity_key(root)
+    if root_key is None:
+        return False
+    current = pathlib.Path(os.path.realpath(str(path)))
     while True:
-        if same_identity(current, root):
+        if identity_key(current) == root_key:
             return True
         parent = current.parent
         if parent == current:
@@ -571,6 +621,26 @@ def dangling_component(path):
         current = parent
 
 
+def blocked_ancestor(path):
+    current = path.parent
+    while True:
+        if os.path.lexists(str(current)):
+            return None if os.path.isdir(str(current)) else current
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
+
+
+if args.target.rstrip().endswith("/"):
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: invalid")
+    print("decision: refuse")
+    print("reason: target is directory-shaped; name the exact file the rule "
+          "belongs in")
+    raise SystemExit(9)
+
 if os.path.islink(str(target)):
     print("target: " + str(target))
     print("policy: " + source)
@@ -587,6 +657,24 @@ if dangling is not None:
     print("sensitivity: symlink")
     print("decision: refuse")
     print("reason: dangling symlink in target path: " + str(dangling))
+    raise SystemExit(3)
+
+blocked = blocked_ancestor(target)
+if blocked is not None:
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: invalid")
+    print("decision: refuse")
+    print("reason: an ancestor of the target is not a directory: " + str(blocked))
+    raise SystemExit(9)
+
+if target.exists() and not target.is_file():
+    print("target: " + str(target))
+    print("policy: " + source)
+    print("sensitivity: invalid")
+    print("decision: refuse")
+    print("reason: target is a directory or not a regular file; name the exact "
+          "file the rule belongs in")
     raise SystemExit(3)
 
 folded_name = target.name.casefold()
@@ -618,7 +706,8 @@ for entry in entries:
 
 sensitivity = "protected" if protected else "project"
 shared = False
-for root in (".claude" + "/skills", ".agents" + "/skills"):
+for root in (".claude" + "/skills", ".agents" + "/skills",
+             ".codex" + "/skills"):
     if within(resolved_target, home / root):
         shared = True
 if same_identity(resolved_target, home / ".claude/CLAUDE.md") \
@@ -672,6 +761,13 @@ Apply it with the applier below, which:
 - refuses a protected or shared target as draft-only, even when called;
 - refuses a symlinked target, so a link cannot redirect a write into a governed
   file or be destroyed by a replace;
+- refuses a directory, a directory-shaped path (a trailing slash), or any
+  other non-regular target cleanly, without a traceback or a leftover
+  `.rig-learn-tmp` scratch file, and refuses a parent component that is a
+  regular file before creating the backup directory;
+- derives the validator and the provenance requirement from the target path, not
+  from `--validate-kind`: declaring `docs` for a rule, skill, or command target
+  still requires provenance;
 - requires an approving date, enforcement tier, and quoted evidence in the added
   lines of a rule, skill, or command by default, with
   `--allow-missing-provenance` as the explicit exception;
@@ -679,15 +775,20 @@ Apply it with the applier below, which:
 - runs the target's validator after writing;
 - restores the previous bytes (or removes a new file) when validation fails.
 
-Validators by target class:
+Validators by target class. The class is derived from the target path,
+case-insensitively where the volume folds case; the table names the
+`--validate-kind` value that agrees with it, and a mismatch is reported as a
+notice before the derived class is used. A rule, skill, or command target cannot
+waive provenance by declaring `docs`:
 
-| Target | `--validate-kind` | Check |
+| Target | Derived class (`--validate-kind`) | Check |
 |---|---|---|
-| `SKILL.md` | `skill` | `skill-creator`'s `quick_validate.py` when available, then frontmatter `name` matches the directory and `description` is present and under 1024 characters |
+| `SKILL.md` (any case) | `skill` | `skill-creator`'s `quick_validate.py` when available, then frontmatter `name` matches the directory and `description` is present and under 1024 characters |
 | A skill reference file | `rule` | Non-empty, no merge-conflict marker, provenance present |
 | `PROJECT_CONVENTIONS.md` | `rule` | Non-empty, no merge-conflict marker, provenance present |
-| `<repo>/docs/` | `docs` | Free of merge-conflict markers and duplicated `## ` headings |
-| A command file | `command` | First line `# Command: /<slug>` matches the filename and at least one `## ` section exists |
+| `<repo>/docs/` (including `<repo>/docs/commands/`) | `docs` | Free of merge-conflict markers and duplicated `## ` headings |
+| `.claude/commands/*.md` | `command` | First line `# Command: /<slug>` matches the filename and at least one `## ` section exists |
+| `.opencode/commands/*.md` | `opencode-command` | YAML frontmatter with a `description` and no merge-conflict marker |
 
 Provenance in the added lines must contain an approving date, a tier, and the
 quoted evidence, for example:
@@ -699,9 +800,21 @@ quoted evidence, for example:
 
 Pass nothing for provenance: it is required by default for rule, skill, and
 command targets. The applier rejects an edit that omits the date, tier, or
-evidence. That is what makes a codified rule revertible instead of silently
-permanent. Use `--allow-missing-provenance` only for a deliberate exception, and
-say why in the report.
+evidence, and it rejects an impossible calendar date or an empty `tier:` or
+`evidence:` value. That is what makes a codified rule revertible instead of
+silently permanent. Use `--allow-missing-provenance` only for a deliberate
+exception, and say why in the report.
+
+The class comes from the target path, so passing `--validate-kind docs` for
+`PROJECT_CONVENTIONS.md` does not skip provenance: the applier derives `rule`
+from the target and still refuses. `already present` requires byte-identical
+content, so an edit that reorders, deletes, reindents, or changes only a
+punctuation mark is written instead of being reported as a no-op. That is what
+lets a `merges` or `contradicts` proposal remove the statement it replaces. A
+pure removal that deletes rule content, leaves every provenance line intact,
+and adds no replacement requires no new provenance; the recorder still logs the
+change. Deleting a provenance line or substituting a line already present
+elsewhere still has to satisfy the gate.
 
 For a skill target, `skill-creator`'s `quick_validate.py` is discovered at
 `RIG_LEARN_QUICK_VALIDATE` when set, then in the installed skill-creator trees
@@ -714,6 +827,7 @@ description fails even when the external script is absent.
 ```bash
 python3 - "$@" <<'PY'
 import argparse
+import datetime
 import os
 import pathlib
 import re
@@ -723,6 +837,9 @@ import sys
 CONFLICT = re.compile(r"^(<{7}|={7}|>{7})(\s|$)", re.MULTILINE)
 PROVENANCE = re.compile(
     r"(?:\*\*Approved\*\*:\s*|\brig-learn:\s*approved\s+)(\d{4}-\d{2}-\d{2})")
+TIER = re.compile(r"tier:\s*(?:read|check|mechanical\s+check)\b")
+EVIDENCE = re.compile(
+    r'evidence:\s*(?:"([^"]*)"|([^"\n;]*?))\s*(?:-->|;|$)')
 DEFAULT_POLICY = (
     "[RIG_DIR]/processes/",
     "[RIG_DIR]/rules/",
@@ -738,8 +855,86 @@ DURABLE_ALTERNATIVE = ("$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project "
                        "rule, or the skill/rule file the lesson belongs to")
 
 
-def normalise(text):
-    return re.sub(r"[\W_]+", " ", text.lower()).strip()
+def volume_folds_case(path):
+    # Probe an existing component on the same volume. A case variant resolves
+    # to the same inode only where the filesystem folds case.
+    current = os.path.realpath(str(path))
+    while True:
+        if os.path.exists(current):
+            name = os.path.basename(current)
+            variant = os.path.join(os.path.dirname(current), name.swapcase())
+            if name and variant != current:
+                try:
+                    if os.path.exists(variant) and os.path.samefile(current, variant):
+                        return True
+                except OSError:
+                    pass
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
+
+
+def exact_under(path, root):
+    parts = list(pathlib.Path(os.path.realpath(str(path))).parts)
+    root_parts = list(pathlib.Path(os.path.realpath(str(root))).parts)
+    return len(parts) >= len(root_parts) and parts[:len(root_parts)] == root_parts
+
+
+def under_target_root(path, root):
+    # Fold only where the volume folds. Identity handles existing aliases; an
+    # exact comparison keeps a distinct `Docs` distinct on a case-sensitive
+    # volume.
+    if volume_folds_case(path):
+        return within(path, root)
+    return exact_under(path, root)
+
+
+def derive_kind(target, repo, rig_dir):
+    # The target decides its class and its provenance requirement. The caller's
+    # --validate-kind is only a hint: a one-word mistake must not waive the
+    # provenance gate for a rule, skill, or command.
+    if target.name.casefold() == "skill.md":
+        return "skill"
+    for docs_root in (repo / "docs", rig_dir / "docs"):
+        if under_target_root(target, docs_root):
+            return "docs"
+    if target.parent.name.casefold() == "commands":
+        parts = {part.casefold() for part in target.parts}
+        if ".opencode" in parts:
+            return "opencode-command"
+        if ".claude" in parts:
+            return "command"
+    return "rule"
+
+
+def provenance_problems(text):
+    problems = []
+    approved = PROVENANCE.search(text)
+    if not approved:
+        problems.append("approving date (**Approved**: YYYY-MM-DD or "
+                        "rig-learn: approved YYYY-MM-DD)")
+    else:
+        try:
+            datetime.date.fromisoformat(approved.group(1))
+        except ValueError:
+            problems.append("approving date is not a real calendar date: "
+                            + approved.group(1))
+    if not TIER.search(text):
+        problems.append("enforcement tier (tier: read|check)")
+    evidence = EVIDENCE.search(text)
+    value = ""
+    if evidence:
+        value = (evidence.group(1) if evidence.group(1) is not None
+                 else evidence.group(2) or "").strip()
+    if not value:
+        problems.append('quoted evidence (evidence: "...")')
+    return problems
+
+
+def is_provenance_line(line):
+    return bool(PROVENANCE.search(line) or TIER.search(line)
+                or EVIDENCE.search(line))
 
 
 def mismatch(problems, label, lines):
@@ -776,6 +971,28 @@ def check_command(path, text):
         problems.append("first line must be: " + expected)
     if not any(line.startswith("## ") for line in lines):
         problems.append("no level-two section")
+    return problems
+
+
+def check_opencode_command(text):
+    # Generated OpenCode commands are Markdown with YAML frontmatter, not the
+    # Claude `# Command: /<slug>` header. Validate their actual shape instead
+    # of forcing them through the Claude command validator.
+    problems = check_rule(text)
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return problems + ["OpenCode command must start with a YAML frontmatter block"]
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return problems + ["frontmatter is never closed with ---"]
+    fields = {}
+    for line in lines[1:end]:
+        if ":" in line:
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip().strip("'\"")
+    if not fields.get("description"):
+        problems.append("frontmatter has no description")
     return problems
 
 
@@ -839,7 +1056,7 @@ def validate(path, kind):
     problems = []
     details = ""
     if kind == "skill":
-        if path.name == "SKILL.md":
+        if path.name.casefold() == "skill.md":
             mismatch(problems, "skill", check_skill(path, text))
             script, status, output = quick_validate(path)
             if script is not None and status != 0:
@@ -850,6 +1067,8 @@ def validate(path, kind):
             mismatch(problems, "skill reference", check_rule(text))
     elif kind == "command":
         mismatch(problems, "command", check_command(path, text))
+    elif kind == "opencode-command":
+        mismatch(problems, "opencode command", check_opencode_command(text))
     elif kind == "docs":
         mismatch(problems, "docs", check_docs(text))
     else:
@@ -866,10 +1085,33 @@ def same_identity(path, other):
         return False
 
 
+def identity_key(path):
+    # Match pre-tool.sh: compare the nearest existing ancestor by filesystem
+    # identity and fold the case of components that do not exist yet. This
+    # catches `DoCs` when `docs` exists (same inode) without equating a
+    # distinct `Docs` directory on a case-sensitive volume.
+    path = os.path.realpath(str(path))
+    missing = []
+    while not os.path.exists(path):
+        parent, name = os.path.split(path)
+        if parent == path:
+            break
+        missing.insert(0, name.casefold())
+        path = parent
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, tuple(missing))
+
+
 def within(path, root):
-    current = pathlib.Path(path)
+    root_key = identity_key(root)
+    if root_key is None:
+        return False
+    current = pathlib.Path(os.path.realpath(str(path)))
     while True:
-        if same_identity(current, root):
+        if identity_key(current) == root_key:
             return True
         parent = current.parent
         if parent == current:
@@ -882,6 +1124,19 @@ def dangling_component(path):
     while True:
         if os.path.islink(str(current)) and not os.path.exists(str(current)):
             return current
+        parent = current.parent
+        if parent == current:
+            return None
+        current = parent
+
+
+def blocked_ancestor(target):
+    # A parent component that exists but is not a directory cannot contain the
+    # target. Catch it before any backup or temp write so the failure is clean.
+    current = target.parent
+    while True:
+        if os.path.lexists(str(current)):
+            return None if os.path.isdir(str(current)) else current
         parent = current.parent
         if parent == current:
             return None
@@ -914,7 +1169,8 @@ def sensitivity_of(target, repo, rig_dir, home):
             protected = protected or same_identity(resolved, candidate)
     if protected:
         return "protected"
-    for root in (home / ".claude" / "skills", home / ".agents" / "skills"):
+    for root in (home / ".claude" / "skills", home / ".agents" / "skills",
+                 home / ".codex" / "skills"):
         if within(resolved, root):
             return "shared"
     if same_identity(resolved, home / ".claude" / "CLAUDE.md") \
@@ -930,7 +1186,7 @@ parser.add_argument("--backup-dir", required=True)
 parser.add_argument("--repo", required=True)
 parser.add_argument("--rig-dir", required=True)
 parser.add_argument("--validate-kind", default="rule",
-                    choices=("skill", "command", "docs", "rule"))
+                    choices=("skill", "command", "opencode-command", "docs", "rule"))
 parser.add_argument("--allow-missing-provenance", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
 args = parser.parse_args()
@@ -941,6 +1197,12 @@ rig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))
 home = pathlib.Path(os.path.abspath(os.path.expanduser("~")))
 content_file = pathlib.Path(args.content)
 backup_dir = pathlib.Path(args.backup_dir)
+
+if args.target.rstrip().endswith("/"):
+    print("refused: target is directory-shaped " + args.target)
+    print("reason: name the exact file the rule belongs in; a directory path "
+          "must not be written as a file")
+    raise SystemExit(9)
 
 if os.path.islink(str(target)):
     print("refused: symlinked target " + str(target))
@@ -954,19 +1216,10 @@ if dangling is not None:
     print("reason: the target's parent chain is incomplete; emit a patch instead")
     raise SystemExit(8)
 
-new_text = content_file.read_text(encoding="utf-8")
-old_bytes = target.read_bytes() if target.is_file() else None
-old_text = old_bytes.decode("utf-8", "replace") if old_bytes is not None else None
-
-if old_text is not None:
-    existing = {normalise(line) for line in old_text.splitlines() if line.strip()}
-    added = [line for line in new_text.splitlines()
-             if line.strip() and normalise(line) not in existing]
-    if not added:
-        print("already present: " + str(target))
-        raise SystemExit(0)
-else:
-    added = [line for line in new_text.splitlines() if line.strip()]
+kind = derive_kind(target, repo, rig_dir)
+if args.validate_kind != kind:
+    print("notice: --validate-kind %s does not match the target class %s; "
+          "using %s" % (args.validate_kind, kind, kind))
 
 folded_name = target.name.casefold()
 if folded_name in {item.casefold() for item in TRANSIENT} \
@@ -985,22 +1238,65 @@ if sensitivity != "project":
     print("delivery: patch")
     raise SystemExit(6)
 
-if args.dry_run:
-    print("dry-run: would write " + str(target))
-    print("dry-run: validation kind is " + args.validate_kind)
+if target.exists() and not target.is_file():
+    print("refused: target is a directory or not a regular file " + str(target))
+    print("reason: name the exact file the rule belongs in; a directory cannot "
+          "hold one atomic change")
+    raise SystemExit(9)
+
+blocked = blocked_ancestor(target)
+if blocked is not None:
+    print("refused: an ancestor of the target is not a directory: " + str(blocked))
+    print("reason: the target's parent chain is incomplete; name a file in an "
+          "existing directory")
+    raise SystemExit(9)
+
+try:
+    new_text = content_file.read_text(encoding="utf-8")
+except OSError as error:
+    print("refused: cannot read content " + str(content_file))
+    print("reason: " + str(error))
+    raise SystemExit(2)
+
+old_bytes = target.read_bytes() if target.is_file() else None
+old_text = old_bytes.decode("utf-8", "replace") if old_bytes is not None else None
+
+if old_bytes is not None and old_bytes == new_text.encode("utf-8"):
+    print("already present: " + str(target))
     raise SystemExit(0)
 
-if args.validate_kind in ("rule", "skill", "command") \
-        and not args.allow_missing_provenance:
-    added_text = "\n".join(added)
-    missing = []
-    if not PROVENANCE.search(added_text):
-        missing.append("approving date (**Approved**: YYYY-MM-DD or "
-                       "rig-learn: approved YYYY-MM-DD)")
-    if "tier:" not in added_text:
-        missing.append("enforcement tier (tier: read|check)")
-    if "evidence:" not in added_text:
-        missing.append("quoted evidence (evidence: \"...\")")
+# Compare exact lines for provenance, not a whitespace/punctuation fold. A
+# reorder, deletion, or indentation edit is a real change and must be written;
+# only byte-identical content short-circuits above.
+removed = []
+if old_text is not None:
+    # Count lines, not set membership: a second copy of a line already present
+    # elsewhere is an addition, not part of a pure deletion.
+    remaining = {}
+    for line in old_text.splitlines():
+        if line.strip():
+            remaining[line] = remaining.get(line, 0) + 1
+    added = []
+    for line in new_text.splitlines():
+        if not line.strip():
+            continue
+        if remaining.get(line, 0):
+            remaining[line] -= 1
+        else:
+            added.append(line)
+    removed = [line for line, count in remaining.items() for _ in range(count)]
+else:
+    added = [line for line in new_text.splitlines() if line.strip()]
+
+# A genuine pure removal deletes rule content, leaves every provenance line
+# intact, and adds no replacement. Deleting a provenance line or repeating a
+# line already present is not a pure removal and must satisfy the gate.
+pure_removal = False
+if old_text is not None and not added and removed:
+    pure_removal = not any(is_provenance_line(line) for line in removed)
+if kind in ("rule", "skill", "command", "opencode-command") \
+        and not args.allow_missing_provenance and not pure_removal:
+    missing = provenance_problems("\n".join(added))
     if missing:
         print("refused: missing provenance in " + str(target))
         for problem in missing:
@@ -1009,6 +1305,11 @@ if args.validate_kind in ("rule", "skill", "command") \
               "and evidence so it can be reverted; use "
               "--allow-missing-provenance only for a deliberate exception")
         raise SystemExit(7)
+
+if args.dry_run:
+    print("dry-run: would write " + str(target))
+    print("dry-run: validation kind is " + kind)
+    raise SystemExit(0)
 
 backup_dir.mkdir(parents=True, exist_ok=True)
 stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str(target)).strip("_")[-120:] or "target"
@@ -1025,10 +1326,18 @@ else:
 
 target.parent.mkdir(parents=True, exist_ok=True)
 temporary = target.with_name("." + target.name + ".rig-learn-tmp")
-temporary.write_text(new_text, encoding="utf-8")
-os.replace(str(temporary), str(target))
+try:
+    temporary.write_text(new_text, encoding="utf-8")
+    os.replace(str(temporary), str(target))
+except OSError as error:
+    # Never leave the scratch file in the repository when the replace fails.
+    if temporary.exists():
+        temporary.unlink()
+    print("refused: could not replace " + str(target))
+    print("reason: " + str(error))
+    raise SystemExit(9)
 
-problems, details = validate(target, args.validate_kind)
+problems, details = validate(target, kind)
 if problems:
     if old_bytes is None:
         try:
@@ -1053,16 +1362,25 @@ PY
 ```
 <!-- rig-learn-apply:end -->
 
-Do not report success unless the applier exits 0 and prints `applied:`. An exit
+Do not report success unless the applier exits 0 and prints `applied:`. Exit 5
+means the target is transient, 6 protected or shared, 7 missing or invalid
+provenance, 8 a symlink, and 9 a non-regular target or a failed replace. An exit
 4 means the target was restored; report the validator's reason and the restore,
-and do not record provenance.
+and do not record provenance. `--dry-run` runs the same target-class, content,
+and provenance checks and stops before the backup; a missing content file or a
+provenance failure is reported instead of a false success.
 
 ## Step 6 — Record provenance
 
 After a successful apply, write one provenance record so a bad codification can
 be reverted. Use the recorder below. It appends to
 `$RIG_DIR/memory/LEARN_LOG.md` and marks the named source entry only when the
-change already validated.
+change already validated. Pass `--repo <repo>` so repository-governed paths are
+classified; without it, a repo-governed target or source is refused rather than
+silently treated as project. The recorder refuses a transient, protected, or
+shared target and writes no record, because no apply happened to it. The source
+entry is classified the same way: a protected or shared source is refused before
+the log entry and without a marker.
 
 The target itself also carries the provenance: the applier refuses a new rule or
 skill that omits the approving date, the enforcement tier, and the quoted
@@ -1074,10 +1392,24 @@ in the file cannot be reverted later; it only looks permanent.
 python3 - "$@" <<'PY'
 import argparse
 import datetime
+import os
 import pathlib
+
+DEFAULT_POLICY = (
+    "[RIG_DIR]/processes/",
+    "[RIG_DIR]/rules/",
+    "[RIG_DIR]/contextual-tips.sh",
+    "[REPO]/.husky/",
+    "[REPO]/CLAUDE.md",
+    "[REPO]/.rigpath",
+    "[REPO]/.claude/hooks/",
+)
+TRANSIENT = ("CONTEXT_SNAPSHOT.md", "PROGRESS.md", "PROGRESS_archive.md",
+             "ERRORS.md", "ERRORS_archive.md", "RIG_GAPS.md", "LEARN_LOG.md")
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--rig-dir", required=True)
+parser.add_argument("--repo", default="")
 parser.add_argument("--target", required=True)
 parser.add_argument("--evidence", required=True)
 parser.add_argument("--tier", default="read", choices=("read", "check"))
@@ -1087,13 +1419,138 @@ parser.add_argument("--entry-title", default="")
 parser.add_argument("--dry-run", action="store_true")
 args = parser.parse_args()
 
+
+def same_identity(path, other):
+    try:
+        return os.path.samefile(str(path), str(other))
+    except OSError:
+        return False
+
+
+def identity_key(path):
+    path = os.path.realpath(str(path))
+    missing = []
+    while not os.path.exists(path):
+        parent, name = os.path.split(path)
+        if parent == path:
+            break
+        missing.insert(0, name.casefold())
+        path = parent
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, tuple(missing))
+
+
+def within(path, root):
+    root_key = identity_key(root)
+    if root_key is None:
+        return False
+    current = pathlib.Path(os.path.realpath(str(path)))
+    while True:
+        if identity_key(current) == root_key:
+            return True
+        parent = current.parent
+        if parent == current:
+            return False
+        current = parent
+
+
+def sensitivity_of(target, rig_dir, repo, home):
+    policy = rig_dir / "rules" / "protected-paths.txt"
+    entries = list(DEFAULT_POLICY)
+    if policy.is_file():
+        for line in policy.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and line not in entries:
+                entries.append(line)
+    resolved = pathlib.Path(os.path.realpath(str(target)))
+    for entry in entries:
+        if entry.startswith("[RIG_DIR]/"):
+            base, rest = rig_dir, entry[len("[RIG_DIR]/"):]
+        elif entry.startswith("[REPO]/"):
+            if repo is None:
+                continue
+            base, rest = repo, entry[len("[REPO]/"):]
+        else:
+            continue
+        candidate = base / rest
+        if rest.endswith("/"):
+            if within(resolved, candidate):
+                return "protected"
+        elif same_identity(resolved, candidate):
+            return "protected"
+    for root in (home / ".claude" / "skills", home / ".agents" / "skills",
+                 home / ".codex" / "skills"):
+        if within(resolved, root):
+            return "shared"
+    if same_identity(resolved, home / ".claude" / "CLAUDE.md") \
+            or same_identity(resolved, home / ".codex" / "AGENTS.md"):
+        return "shared"
+    return "project"
+
+
+def repo_governed(path):
+    # Without --repo the recorder cannot resolve [REPO]/ policy entries, so a
+    # repo-governed target or source must refuse instead of silently
+    # classifying as project.
+    parts = [part.casefold() for part in path.parts]
+    if path.name.casefold() in ("claude.md", ".rigpath"):
+        return True
+    if ".husky" in parts:
+        return True
+    return ".claude" in parts and "hooks" in parts
+
+
+rig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))
+repo = (pathlib.Path(os.path.abspath(os.path.expanduser(args.repo)))
+        if args.repo else None)
+home = pathlib.Path(os.path.abspath(os.path.expanduser("~")))
+target = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))
+source = (pathlib.Path(os.path.abspath(os.path.expanduser(args.source)))
+          if args.source else None)
+
+if repo is None:
+    for label, candidate in (("target", target), ("source", source)):
+        if candidate is not None and repo_governed(candidate):
+            print("refused: --repo is required to classify the " + label + " "
+                  + str(candidate))
+            print("reason: a repository-governed path cannot be classified "
+                  "without the repository root; rerun with --repo <repo>")
+            raise SystemExit(6)
+
+folded_name = target.name.casefold()
+if folded_name in {item.casefold() for item in TRANSIENT} \
+        or folded_name.startswith(".snapshot-draft-"):
+    print("refused: transient target " + str(target))
+    print("reason: no apply happened in a regenerated or archived file; record "
+          "the durable target instead")
+    raise SystemExit(5)
+
+sensitivity = sensitivity_of(target, rig_dir, repo, home)
+if sensitivity != "project":
+    print("refused: " + sensitivity + " target " + str(target))
+    print("reason: no apply happened to this target, so it must not be logged as "
+          "applied")
+    print("delivery: whoever applies the hand-off records it and names the "
+          "pending destination")
+    raise SystemExit(6)
+
+if source is not None:
+    source_sensitivity = sensitivity_of(source, rig_dir, repo, home)
+    if source_sensitivity != "project":
+        print("refused: " + source_sensitivity + " source " + str(source))
+        print("reason: marking a protected or shared source would write a "
+              "governed file; mark the durable project source instead")
+        raise SystemExit(6)
+
 if args.dry_run:
     print("dry-run: would record " + args.target)
     raise SystemExit(0)
 
-target = pathlib.Path(args.target).expanduser()
 today = datetime.date.today().isoformat()
-log = pathlib.Path(args.rig_dir).expanduser() / "memory" / "LEARN_LOG.md"
+log = rig_dir / "memory" / "LEARN_LOG.md"
 log.parent.mkdir(parents=True, exist_ok=True)
 if not log.is_file():
     log.write_text(
@@ -1117,10 +1574,9 @@ with log.open("a", encoding="utf-8") as handle:
     handle.write("\n".join(record) + "\n")
 print("recorded: " + str(log))
 
-if not args.source or not args.entry_title:
+if source is None or not args.entry_title:
     raise SystemExit(0)
 
-source = pathlib.Path(args.source).expanduser()
 if not source.is_file():
     print("source not marked: not a file: " + str(source))
     raise SystemExit(0)

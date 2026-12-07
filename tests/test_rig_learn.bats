@@ -526,7 +526,7 @@ write_candidates() {
 @test "dry-run writes nothing at all" {
   local target="$TEST_ROOT/out/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
   mkdir -p "$TEST_ROOT/out"
-  printf 'new rule\n' > "$content"
+  printf 'new rule\n**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
     --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
     --rig-dir "$TEST_ROOT/rig" --validate-kind rule --dry-run
@@ -543,7 +543,7 @@ write_candidates() {
   local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
   printf '# Conventions\n\n**Convention**: Always run the linter before committing.\n' > "$target"
   cp "$target" "$TEST_ROOT/before"
-  printf '# Conventions\n\n**Convention**: Always run the linter before committing.\n\n' > "$content"
+  printf '# Conventions\n\n**Convention**: Always run the linter before committing.\n' > "$content"
   run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
     --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
     --rig-dir "$TEST_ROOT/rig" --validate-kind rule
@@ -976,4 +976,655 @@ SH
   [ -f "$project/.claude/commands/rig-learn.md" ]
   [ ! -d "$project/.rig" ]
   [ -d "$ext/memory" ]
+}
+
+# ---------------------------------------------------------------------------
+# #982 - validation hardening
+# ---------------------------------------------------------------------------
+
+@test "provenance is required from the target class, not --validate-kind" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '# Conventions\n\n- Existing rule.\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '# Conventions\n\n- Existing rule.\n- A new rule with no provenance.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind docs
+  [ "$status" -eq 7 ]
+  case "$output" in
+    *"missing provenance"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a punctuation-only edit is written, not reported already present" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+  printf 'Always run the linter.\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf 'Always run the linter!\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"already present:"*) return 1 ;;
+    *) ;;
+  esac
+  grep -Fq 'Always run the linter!' "$target"
+  if cmp -s "$target" "$TEST_ROOT/before"; then
+    return 1
+  fi
+}
+
+@test "a configured policy root protects a target before the root exists" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/docs/future/new.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  [ ! -e "$target" ]
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "a duplicate id across targets is rejected instead of proposed twice" {
+  write_candidates \
+    "same-id-a	preference	2	project	read	new	/p/project/docs/one.md	always run the linter (turn 2)" \
+    "same-id-a	preference	2	project	read	new	/p/project/docs/two.md	always run the linter (turn 2)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c 'duplicate id')" -eq 2 ]
+}
+
+@test "the recorder refuses a protected target and writes no record" {
+  local rig="$TEST_ROOT/rig" target="$TEST_ROOT/rig/rules/coding-standards.md"
+  mkdir -p "$rig/rules"
+  printf 'governed rule\n' > "$target"
+  run bash "$RECORD" --rig-dir "$rig" --repo "$TEST_ROOT/repo" \
+    --target "$target" --evidence 'always run the linter (turn 2)'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+  [ ! -e "$rig/memory" ]
+}
+
+@test "already present does not short-circuit a protected refusal" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/CLAUDE.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf 'base\n' > "$target"
+  printf 'base\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"already present:"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "a directory target is refused cleanly without a leftover temp file" {
+  local repo="$TEST_ROOT/repo" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$repo/docs" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"not a regular file"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$repo/.docs.rig-learn-tmp" ]
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "an impossible date, empty tier, and empty evidence all fail provenance" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '# Conventions\n' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+
+  printf '%s\n' '# Conventions' '' '**Convention**: Always run the linter.' \
+    '**Approved**: 2026-13-45' \
+    '<!-- rig-learn: tier: read; evidence: "always run the linter (turn 2)" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  case "$output" in
+    *"not a real calendar date"*) ;;
+    *) return 1 ;;
+  esac
+
+  printf '%s\n' '# Conventions' '' '**Convention**: Always run the linter.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier:; evidence: "always run the linter (turn 2)" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+
+  printf '%s\n' '# Conventions' '' '**Convention**: Always run the linter.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+
+  cmp -s "$target" "$TEST_ROOT/before"
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "rig-propose names the OpenCode pre-write guard and treats refusal as delivery" {
+  local propose="$REPO_ROOT/templates/project/.claude/commands/rig-propose.md"
+  grep -Fq '.opencode/plugins/rig-guard.ts' "$propose"
+  grep -Fq 'pre-write guard' "$propose"
+  grep -Fq 'RIG_PROTECTED_PATH_DENIED' "$propose"
+  grep -Fq 'delivery format' "$propose"
+  run grep -Fi 'no provider-side protection' "$propose"
+  [ "$status" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# #982 review F1-F8
+# ---------------------------------------------------------------------------
+
+@test "#982 F1 a not-yet-created policy root folds case like pre-tool.sh" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/DoCs/future/new.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+  [ ! -e "$target" ]
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "#982 F2 the recorder refuses a protected source and writes no marker" {
+  local rig="$TEST_ROOT/rig" source="$TEST_ROOT/rig/rules/lesson.md"
+  local target="$TEST_ROOT/skills/demo/SKILL.md"
+  mkdir -p "$rig/rules" "$TEST_ROOT/skills/demo"
+  printf '## [2026-12-03] - A lesson\n' > "$source"
+  cp "$source" "$TEST_ROOT/before-source"
+  run bash "$RECORD" --rig-dir "$rig" --repo "$TEST_ROOT/repo" \
+    --target "$target" --evidence 'x' --source "$source" --entry-title 'A lesson'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected source"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+  cmp -s "$source" "$TEST_ROOT/before-source"
+}
+
+@test "#982 F2 the recorder requires --repo for a repo-governed source" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local source="$TEST_ROOT/repo/CLAUDE.md" target="$TEST_ROOT/skills/demo/SKILL.md"
+  mkdir -p "$repo" "$rig" "$TEST_ROOT/skills/demo"
+  printf '## [2026-12-03] - A lesson\n' > "$source"
+  cp "$source" "$TEST_ROOT/before-source"
+  run bash "$RECORD" --rig-dir "$rig" \
+    --target "$target" --evidence 'x' --source "$source" --entry-title 'A lesson'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"--repo is required"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+  cmp -s "$source" "$TEST_ROOT/before-source"
+}
+
+@test "#982 F3 a lowercase skill.md gets the frontmatter validator" {
+  local skill="$TEST_ROOT/skills/demo/skill.md" content="$TEST_ROOT/new-skill.md"
+  mkdir -p "$TEST_ROOT/skills/demo"
+  printf '%s\n' '---' 'name: demo' '---' '' '# Demo' > "$skill"
+  cp "$skill" "$TEST_ROOT/before-skill"
+  printf '%s\n' '---' 'name: demo' '---' '' '# Demo' \
+    '**Approved**: 2026-12-03' '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  run env HOME="$TEST_HOME" CODEX_HOME= bash "$APPLY" --target "$skill" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind skill
+  [ "$status" -eq 4 ]
+  case "$output" in
+    *"no description"*) ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$skill" "$TEST_ROOT/before-skill"
+}
+
+@test "#982 F3 an OpenCode command validates by its own frontmatter shape" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/.opencode/commands/rig-demo.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/.opencode/commands"
+  printf '%s\n' '---' 'description: Run The Rig demo workflow for this repository.' '---' '' \
+    '# Rig demo' '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind command
+  [ "$status" -eq 0 ]
+  grep -Fq 'description: Run The Rig demo' "$target"
+}
+
+@test "#982 F3 docs/commands is docs, not a Claude command" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/docs/commands/notes.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs/commands"
+  printf '# Notes\n\n## One\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  grep -Fq '## One' "$target"
+}
+
+@test "#982 F4 reorder, deletion, and indentation edits are written" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+
+  printf 'A\nB\n' > "$target"
+  printf 'B\nA\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  [ "$(cat "$target")" = "$(printf 'B\nA')" ]
+
+  printf 'A\nB\n' > "$target"
+  printf 'A\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  [ "$(cat "$target")" = "A" ]
+
+  printf 'A\n' > "$target"
+  printf '  A\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  [ "$(cat "$target")" = "  A" ]
+}
+
+@test "#982 F5 an ancestor that is a regular file refuses cleanly" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/notes.txt/child.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo"
+  printf 'not a directory\n' > "$repo/notes.txt"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind rule
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"not a directory"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "#982 F5 a trailing-slash target is refused, not written as a file" {
+  local repo="$TEST_ROOT/repo" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$repo/newdir/" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind rule
+  [ "$status" -eq 9 ]
+  [ ! -e "$repo/newdir" ]
+}
+
+@test "#982 F6 ids are trimmed, validated, and cannot collide" {
+  write_candidates \
+    "dup-b	preference	2	project	read	new	/p/project/docs/one.md	always run the linter (turn 2)" \
+    "dup-b 	preference	2	project	read	new	/p/project/docs/two.md	always run the linter (turn 2)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c 'duplicate id')" -eq 2 ]
+
+  write_candidates \
+    "   	preference	2	project	read	new	/p/project/docs/one.md	always run the linter (turn 2)"
+  run bash "$PLAN" --candidates "$TEST_ROOT/candidates.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^PROPOSAL ')" -eq 0 ]
+  case "$output" in
+    *"id must be"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 F7 dry-run checks content and provenance before reporting success" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '# Conventions\n' > "$target"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" \
+    --content "$TEST_ROOT/missing.md" --backup-dir "$TEST_ROOT/backups" \
+    --repo "$TEST_ROOT/repo" --rig-dir "$TEST_ROOT/rig" --validate-kind rule --dry-run
+  [ "$status" -eq 2 ]
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"cannot read content"*) ;;
+    *) return 1 ;;
+  esac
+
+  printf '%s\n' '# Conventions' '' '**Convention**: no provenance.' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo="$TEST_ROOT/repo" \
+    --rig-dir="$TEST_ROOT/rig" --validate-kind rule --dry-run
+  [ "$status" -eq 7 ]
+  case "$output" in
+    *"missing provenance"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$TEST_ROOT/backups" ]
+}
+
+@test "#982 F8 customizing docs do not claim policy parity that does not exist" {
+  local doc="$REPO_ROOT/docs/customizing.md"
+  grep -Fq 'falls back to its built-in defaults' "$doc"
+  grep -Fq 'adds its entries to its built-in set' "$doc"
+  run grep -Fq 'read the same governance policy' "$doc"
+  [ "$status" -ne 0 ]
+}
+
+@test "#982 F1 the recorder folds an existing ancestor only where the volume folds" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/rig/Rules/future/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  if [ ! -d "$rig/Rules" ]; then
+    skip "case-sensitive volume: Rules is a distinct directory"
+  fi
+  printf '[RIG_DIR]/rules/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$RECORD" --rig-dir "$rig" --repo "$repo" \
+    --target "$target" --evidence 'x'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+}
+
+@test "#982 F1 the recorder folds an absent policy tail on every volume" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/rig/rules/Future/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  printf '[RIG_DIR]/rules/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$RECORD" --rig-dir "$rig" --repo "$repo" \
+    --target "$target" --evidence 'x'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+}
+
+@test "a missing candidates file is a clean rejection, not a traceback" {
+  run bash "$PLAN" --candidates "$TEST_ROOT/no-such-candidates.tsv"
+  [ "$status" -eq 2 ]
+  case "$output" in
+    *"Traceback"*) return 1 ;;
+    *) ;;
+  esac
+  case "$output" in
+    *"cannot read"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# #982 re-review R1-R5
+# ---------------------------------------------------------------------------
+
+@test "#982 R1 a pre-created ancestor does not defeat case-fold protection" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/DoCs/future/new.md" content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  if [ ! -d "$repo/DoCs" ]; then
+    skip "case-sensitive volume"
+  fi
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  printf '**Approved**: 2026-12-03\n<!-- rig-learn: tier: read; evidence: "x" -->\n' > "$content"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: draft-only"*) ;;
+    *) return 1 ;;
+  esac
+
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$rig" \
+    --validate-kind rule
+  [ "$status" -eq 6 ]
+
+  run bash "$RECORD" --rig-dir "$rig" --repo "$repo" \
+    --target "$target" --evidence 'x'
+  [ "$status" -eq 6 ]
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+}
+
+@test "#982 R1 the policy root's own casing folds above an existing ancestor" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/docs/future/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  if [ ! -d "$repo/Docs" ]; then
+    skip "case-sensitive volume"
+  fi
+  printf '[REPO]/Docs/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target" --confirm "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: protected"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 R2 a distinct Docs directory on a case-sensitive volume is not docs" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/repo/Docs/future/new.md"
+  mkdir -p "$repo/docs" "$rig/rules"
+  if [ -d "$repo/Docs" ]; then
+    skip "case-insensitive volume"
+  fi
+  mkdir -p "$repo/Docs"
+  printf '[REPO]/docs/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$target" --approved "$target"
+  [ "$status" -eq 0 ]
+  case "$output" in
+    *"sensitivity: project"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"decision: allow"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 R3 the guard refuses a regular-file ancestor and a directory shape" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  mkdir -p "$repo" "$rig"
+  printf 'not a directory\n' > "$repo/notes.txt"
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$repo/notes.txt/child.md" --approved "$repo/notes.txt/child.md"
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"decision: refuse"*) ;;
+    *) return 1 ;;
+  esac
+  case "$output" in
+    *"not a directory"*) ;;
+    *) return 1 ;;
+  esac
+
+  run bash "$GUARD" --repo "$repo" --rig-dir "$rig" \
+    --target "$repo/newdir/" --approved "$repo/newdir/"
+  [ "$status" -eq 9 ]
+  case "$output" in
+    *"directory-shaped"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "#982 R4 already present compares bytes and permits a pure removal" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+
+  printf 'A\r\nB\r\n' > "$target"
+  printf 'A\nB\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  cmp -s "$target" "$content"
+
+  target="$TEST_ROOT/repo/docs/invalid.md"
+  printf '\377\n' > "$target"
+  printf '\357\277\275\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 0 ]
+  cmp -s "$target" "$content"
+
+  target="$TEST_ROOT/PROJECT_CONVENTIONS.md"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' '- Remove this rule.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$target"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$TEST_ROOT/repo" \
+    --rig-dir "$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 0 ]
+  run grep -F 'Remove this rule' "$target"
+  [ "$status" -ne 0 ]
+}
+
+@test "#982 R5 customizing points at the policy file and adapter protection" {
+  local doc="$REPO_ROOT/docs/customizing.md"
+  grep -Fq 'from `$RIG_DIR/rules/protected-paths.txt`' "$doc"
+  grep -Fq 'always protects its own adapter entry points and cores' "$doc"
+  run grep -Fq 'pre-tool.sh` → `RIG_PROTECTED` array' "$doc"
+  [ "$status" -ne 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# #982 final re-review
+# ---------------------------------------------------------------------------
+
+@test "#982 final a provenance-only deletion still requires provenance" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '%s\n' '# Conventions' '' '- Keep this rule.' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo="$TEST_ROOT/repo" \
+    --rig-dir="$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  cmp -s "$target" "$TEST_ROOT/before"
+}
+
+@test "#982 final a duplicate substitution still requires provenance" {
+  local target="$TEST_ROOT/PROJECT_CONVENTIONS.md" content="$TEST_ROOT/new.md"
+  printf '%s\n' '# Conventions' '' '- Rule A' '- Rule B' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$target"
+  cp "$target" "$TEST_ROOT/before"
+  printf '%s\n' '# Conventions' '' '- Rule B' '- Rule B' \
+    '**Approved**: 2026-12-03' \
+    '<!-- rig-learn: tier: read; evidence: "x" -->' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo="$TEST_ROOT/repo" \
+    --rig-dir="$TEST_ROOT/rig" --validate-kind rule
+  [ "$status" -eq 7 ]
+  cmp -s "$target" "$TEST_ROOT/before"
+}
+
+@test "#982 final a distinct Docs directory does not derive docs on a case-sensitive volume" {
+  local repo="$TEST_ROOT/repo" target="$TEST_ROOT/repo/Docs/guide.md"
+  local content="$TEST_ROOT/new.md"
+  mkdir -p "$repo/docs"
+  if [ -d "$repo/Docs" ]; then
+    skip "case-insensitive volume"
+  fi
+  mkdir -p "$repo/Docs"
+  printf '# Guide\n\nA rule without provenance.\n' > "$content"
+  run env HOME="$TEST_HOME" bash "$APPLY" --target "$target" --content "$content" \
+    --backup-dir "$TEST_ROOT/backups" --repo "$repo" --rig-dir "$TEST_ROOT/rig" \
+    --validate-kind docs
+  [ "$status" -eq 7 ]
+  [ ! -e "$target" ]
 }

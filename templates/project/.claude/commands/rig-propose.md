@@ -4,7 +4,11 @@ Use this command when you believe a change to The Rig's governance files would
 improve the system. Governance files — `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `.husky/`,
 `CLAUDE.md`, and `.claude/hooks/` — require human application under this
 workflow. Claude Code and Codex also protect them with `pre-tool.sh` when their
-adapters are installed; OpenCode project delivery has no equivalent hook.
+adapters are installed. OpenCode has no equivalent lifecycle hook, but an
+OpenCode project install ships a project-scoped pre-write guard
+(`.opencode/plugins/rig-guard.ts`) that denies `write` and `edit` mutations of a
+protected path and denies `shell` commands whose raw text references one. No
+hook is not no protection.
 
 This command is the approved path for proposing changes to them.
 
@@ -29,8 +33,11 @@ Instead of modifying a governance file directly, the agent:
 **Why the agent can't apply it directly:** this workflow reserves governance
 changes for human application, including after an approved proposal. Claude Code
 and Codex additionally block direct writes through `pre-tool.sh` when installed.
-OpenCode has no provider-side protection, so the agent must follow the rule
-without relying on a hook. The human applies governance changes.
+OpenCode has no lifecycle hook, but its project pre-write guard refuses the same
+direct mutations. That is protection without a hook, so the agent must not treat
+a guard refusal as a failure to route around. If the guard returns
+`RIG_PROTECTED_PATH_DENIED`, that refusal is the delivery format: report it and
+keep the proposal as the hand-off. The human applies governance changes.
 
 **How to apply after approval:**
 
@@ -46,7 +53,8 @@ After applying: tell the agent it's done. It will log the change in
 
 There is no approved-apply helper. Approval does not make a protected path
 agent-writable; Claude Code and Codex `pre-tool.sh` still blocks governance writes
-when installed, and OpenCode agents must not make those writes directly.
+when installed, and an OpenCode project pre-write guard still refuses them. A
+guard refusal is the delivery format, not an error to work around.
 
 ---
 
