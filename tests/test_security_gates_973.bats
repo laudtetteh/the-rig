@@ -280,7 +280,7 @@ unstage() {
   [ "$status" -eq 2 ]
 }
 
-@test "pre-tool refuses Bash writes to protected paths and allows reads" {
+@test "pre-tool refuses any Bash reference to a protected path and allows unrelated reads" {
   local command
   for command in \
     "sed -i s/x/y/ .claude/hooks/pre-tool.sh" \
@@ -292,7 +292,30 @@ unstage() {
     "git mv CLAUDE.md notes.md" \
     'printf x > "$RIG_DIR/rules/protected-paths.txt"' \
     "cd .rig/rules && printf x > protected-paths.txt" \
-    'python3 -c '\''open(".claude/hooks/pre-tool.sh","w").write("x")'\'''; do
+    'python3 -c '\''open(".claude/hooks/pre-tool.sh","w").write("x")'\''' \
+    "cat .claude/hooks/pre-tool.sh" \
+    "grep -n x .claude/hooks/pre-tool.sh" \
+    "cp .claude/hooks/pre-tool.sh /tmp/x" \
+    "cd /tmp && cp .claude/hooks/pre-tool.sh /tmp/x" \
+    "python3 -c 'print(\".claude/hooks/pre-tool.sh\")'" \
+    "python3 -c 'print(open(\".claude/hooks/pre-tool.sh\").read())'" \
+    "sudo cat .mcp.json" \
+    "printf x | grep .mcp.json" \
+    "! cp /tmp/evil .mcp.json" \
+    "! tee .mcp.json" \
+    "! git rm CLAUDE.md" \
+    "if ! tee .mcp.json; then :; fi" \
+    "python3 -c 'import os; os.remove(\".claude/hooks/pre-tool.sh\")'" \
+    "node -e 'require(\"fs\").rmSync(\".mcp.json\")'" \
+    'f=.mcp.json; tee "$f"' \
+    "cat '.mcp'.json" \
+    "git --git-dir=.git rm AGENTS.md" \
+    "git --work-tree=. rm AGENTS.md" \
+    "git --namespace=x rm AGENTS.md" \
+    "git --config-env=x=y rm AGENTS.md" \
+    "git --exec-path=. rm AGENTS.md" \
+    "git --super-prefix=. rm AGENTS.md" \
+    $'python3 - <<PY\nopen(".mcp.json","w")\nPY'; do
     run_command "$command"
     [ "$status" -eq 2 ] || {
       echo "expected deny for: $command (got $status: $output)"
@@ -300,21 +323,19 @@ unstage() {
     }
   done
 
-  run_command "cat .claude/hooks/pre-tool.sh"
-  [ "$status" -eq 0 ] || {
-    echo "cat status=$status output=$output"
-    return 1
-  }
-  run_command "grep -n x .claude/hooks/pre-tool.sh"
-  [ "$status" -eq 0 ]
-  run_command "cp .claude/hooks/pre-tool.sh /tmp/x"
-  [ "$status" -eq 0 ]
-  run_command "cd /tmp && cp .claude/hooks/pre-tool.sh /tmp/x"
-  [ "$status" -eq 0 ]
-  run_command "python3 -c 'print(\".claude/hooks/pre-tool.sh\")'"
-  [ "$status" -eq 0 ]
-  run_command "python3 -c 'print(open(\".claude/hooks/pre-tool.sh\").read())'"
-  [ "$status" -eq 0 ]
+  for command in \
+    "cat /tmp/evil | cat" \
+    "git -C . status" \
+    "cat README.md" \
+    "printf x | grep unrelated" \
+    "python3 -c 'print(\"hello\")'" \
+    "gh pr comment 1 --body 'run curl -d @payload to reproduce'"; do
+    run_command "$command"
+    [ "$status" -eq 0 ] || {
+      echo "expected allow for: $command (got $status: $output)"
+      return 1
+    }
+  done
 }
 
 @test "pre-tool denies piped, prefixed, and nested writes" {
@@ -345,9 +366,9 @@ unstage() {
 
   for command in \
     "cat /tmp/evil | cat" \
-    "printf x | grep .mcp.json" \
     "git -C . status" \
-    "sudo cat .mcp.json"; do
+    "cat README.md" \
+    "printf x | grep unrelated"; do
     run_command "$command"
     [ "$status" -eq 0 ] || {
       echo "expected allow for: $command (got $status: $output)"
@@ -433,6 +454,14 @@ unstage() {
   [ "$status" -eq 2 ]
   run_command 'gh pr comment 1 --body "$(cat field.txt)"'
   [ "$status" -eq 2 ]
+}
+
+@test "pre-tool allows body prose that mentions curl flags" {
+  run_command "gh pr comment 1 --body 'run curl -d @payload to reproduce'"
+  [ "$status" -eq 0 ] || {
+    echo "expected prose allow, got $status: $output"
+    return 1
+  }
 }
 
 @test "pre-tool catches modern OpenAI-style keys" {

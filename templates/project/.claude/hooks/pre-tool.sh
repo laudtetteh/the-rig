@@ -35,7 +35,7 @@ command -v python3 >/dev/null 2>&1 || fail_closed "python3 is required to inspec
 # ── Critical protected roots ─────────────────────────────────────────────────
 # These stay protected even when the policy file is missing, older, customized,
 # or overwritten through a Bash redirect. Directories end with /; files do not.
-# The write guard and the Bash write scanner share this one list.
+# The write guard and the Bash reference scanner share this one list.
 RIG_CRITICAL_RELATIVE=(
   ".claude/hooks/"
   ".claude/settings.json"
@@ -68,6 +68,27 @@ RIG_CRITICAL_RIG_RELATIVE=(
   "processes/"
   "contextual-tips.sh"
 )
+# Filenames specific enough to match from any cwd. Generic names such as
+# settings.json or config.toml are matched by their relative path only.
+RIG_UNIQUE_BASENAMES=(
+  ".mcp.json"
+  "CLAUDE.md"
+  "AGENTS.md"
+  "GEMINI.md"
+  "opencode.json"
+  "opencode.jsonc"
+  "protected-paths.txt"
+  "contextual-tips.sh"
+  "pre-tool.sh"
+  "pre-commit"
+  "commit-msg"
+  ".rigpath"
+  ".gitleaks.toml"
+  "rig-guard.ts"
+  "rig-session.ts"
+  "rig-lifecycle.ts"
+  "rig-observer.ts"
+)
 add_critical_protected() {
   local root="$1" rel
   for rel in "${RIG_CRITICAL_RELATIVE[@]}"; do
@@ -79,6 +100,41 @@ add_rig_critical_protected() {
   for rel in "${RIG_CRITICAL_RIG_RELATIVE[@]}"; do
     RIG_PROTECTED+=("$rig/$rel")
   done
+}
+
+bash_protected_hint() {
+  # Conservative text match, including policy entries. Quotes and backslashes
+  # are already removed by the caller. Ordinary commands with no path-like
+  # token skip the policy read; custom bare-name entries are covered by the
+  # write guard and by destructive targets.
+  local protected_ref protected_entry
+  case "$HINT_CMD" in
+    */*|*.*|*'$'*|*'~'*|*pre-commit*|*commit-msg*|*rigpath*) ;;
+    *) return 1 ;;
+  esac
+  for protected_ref in "${RIG_CRITICAL_RELATIVE[@]}" "${RIG_UNIQUE_BASENAMES[@]}"; do
+    [[ -n "$protected_ref" && "$HINT_CMD" == *"${protected_ref%/}"* ]] && return 0
+  done
+  if [[ -n "${BASH_RIG_REL:-}" ]]; then
+    for protected_ref in "${RIG_CRITICAL_RIG_RELATIVE[@]}"; do
+      [[ "$HINT_CMD" == *"$BASH_RIG_REL/${protected_ref%/}"* ]] && return 0
+    done
+  fi
+  case "$HINT_CMD" in
+    *'$RIG_DIR'*|*'${RIG_DIR}'*|*'$REPO'*|*'${REPO}'*) return 0 ;;
+  esac
+  [[ -r "$BASH_RIG_DIR/rules/protected-paths.txt" ]] || return 1
+  while IFS= read -r protected_entry || [[ -n "$protected_entry" ]]; do
+    protected_entry="${protected_entry%$'\r'}"
+    [[ "$protected_entry" =~ ^[[:space:]]*$ || "$protected_entry" =~ ^[[:space:]]*# ]] && continue
+    case "$protected_entry" in
+      '[REPO]/'*) protected_ref="${protected_entry#\[REPO\]/}" ;;
+      '[RIG_DIR]/'*) protected_ref=""; [[ -n "$BASH_RIG_REL" ]] && protected_ref="$BASH_RIG_REL/${protected_entry#\[RIG_DIR\]/}" ;;
+      *) continue ;;
+    esac
+    [[ -n "$protected_ref" && "$HINT_CMD" == *"${protected_ref%/}"* ]] && return 0
+  done < "$BASH_RIG_DIR/rules/protected-paths.txt"
+  return 1
 }
 
 # ── Physical paths ───────────────────────────────────────────────────────────
@@ -432,65 +488,56 @@ else:
     print(1 if re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", prefix) else 2)
 ') || fail_closed "Bash command could not be inspected for commits."
 
-  # A cheap text hint decides whether the second interpreter runs. Empty
-  # quotes and backslashes are removed first so r''m and r\m still look like
-  # rm. shopt is scoped so the rest of the hook keeps case-sensitive matching.
+  # Build the protected list before the hint so the conservative reference
+  # rule can name every path, including policy entries and custom names.
+  # The common case is a command in the installed project itself; resolve a
+  # different worktree only when the event cwd actually points elsewhere.
+  BASH_REPO="$REPO"
+  if [[ -n "${EVENT_CWD:-}" && "$(physical_path "$EVENT_CWD")" != "$REPO" ]]; then
+    BASH_REPO=$(same_project_root_for_path "${EVENT_CWD}/.") || BASH_REPO="$REPO"
+  fi
+  BASH_RIG_DIR="$RIG_DIR"
+  [[ "$BASH_REPO" == "$REPO" ]] || \
+    BASH_RIG_DIR=$(rig_dir_for_root "$BASH_REPO" 2>/dev/null) || BASH_RIG_DIR="$RIG_DIR"
+  BASH_RIG_REL=""
+  case "$BASH_RIG_DIR" in
+    "$BASH_REPO"/*) BASH_RIG_REL="${BASH_RIG_DIR#"$BASH_REPO"/}" ;;
+  esac
+  # Conservative protected-path rule: any Bash command whose text names a
+  # protected path is refused, read or write. Quotes and backslashes are
+  # removed first so !, heredocs, git --git-dir=, and quote-spliced names
+  # cannot hide a reference. A read that names nothing protected stays
+  # allowed. shopt is scoped.
   HINT_CMD="$BASH_CMD"
   HINT_CMD="${HINT_CMD//\'/}"
   HINT_CMD="${HINT_CMD//\"/}"
   HINT_CMD="${HINT_CMD//\\/}"
+  NEED_PROTECTED_SCAN=0
   NEED_DESTRUCTIVE_SCAN=0
-  NEED_WRITE_SCAN=0
   if shopt -s nocasematch 2>/dev/null; then
+    bash_protected_hint && NEED_PROTECTED_SCAN=1
     case "$HINT_CMD" in
       *rm[[:space:]]-*|*terraform*|*"bash -c"*|*"sh -c"*|*eval[[:space:]]*|*"gh "*|*"glab "*|*api.github.com*|*psql*drop*|*psql*truncate*|*mysql*drop*|*mysql*truncate*|*sqlite3*drop*|*mongosh*drop*|*redis-cli*|*kubectl*delete*|*"aws "*delete*|*"aws "*terminate*|*"aws "*"s3 "*rm*|*gcloud*delete*|*"az "*delete*|*docker*rm*|*docker*prune*|*docker*volume*|*docker*system*)
         NEED_DESTRUCTIVE_SCAN=1 ;;
-    esac
-    # A Bash write to a protected surface needs both a write verb and a
-    # protected name in the text. This keeps rm build and docker ps cheap.
-    case "$HINT_CMD" in
-      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"git "*"checkout"*|*"git "*"restore"*|*"git "*"mv "*|*"git "*"rm "*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
-        case "$HINT_CMD" in
-          *.claude*|*.husky*|*CLAUDE.md*|*.rig*|*.mcp*|*AGENTS.md*|*GEMINI.md*|*.github/workflows*|*.codex*|*.cursor*|*opencode*|*.gitleaks*|*RIG_DIR*|*REPO*)
-            NEED_WRITE_SCAN=1 ;;
-        esac ;;
     esac
     shopt -u nocasematch
   else
+    bash_protected_hint && NEED_PROTECTED_SCAN=1
     case "$HINT_CMD" in
       *rm[[:space:]]-*|*terraform*|*"bash -c"*|*"sh -c"*|*eval[[:space:]]*|*"gh "*|*"glab "*|*api.github.com*|*psql*drop*|*psql*truncate*|*mysql*drop*|*mysql*truncate*|*sqlite3*drop*|*mongosh*drop*|*redis-cli*|*kubectl*delete*|*"aws "*delete*|*"aws "*terminate*|*"aws "*"s3 "*rm*|*gcloud*delete*|*"az "*delete*|*docker*rm*|*docker*prune*|*docker*volume*|*docker*system*)
         NEED_DESTRUCTIVE_SCAN=1 ;;
     esac
-    case "$HINT_CMD" in
-      *">"*|*tee[[:space:]]*|*sed[[:space:]]*-i*|*sed[[:space:]]*--in-place*|*cp[[:space:]]*|*mv[[:space:]]*|*rm[[:space:]]*|*chmod[[:space:]]*|*chown[[:space:]]*|*truncate[[:space:]]*|*shred[[:space:]]*|*dd[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*|*"git checkout"*|*"git restore"*|*"git mv"*|*"git rm"*|*"git "*"checkout"*|*"git "*"restore"*|*"git "*"mv "*|*"git "*"rm "*|*"open("*|*"write_text"*|*"write_bytes"*|*"writeFileSync"*)
-        case "$HINT_CMD" in
-          *.claude*|*.husky*|*CLAUDE.md*|*.rig*|*.mcp*|*AGENTS.md*|*GEMINI.md*|*.github/workflows*|*.codex*|*.cursor*|*opencode*|*.gitleaks*|*RIG_DIR*|*REPO*)
-            NEED_WRITE_SCAN=1 ;;
-        esac ;;
-    esac
   fi
-  NEED_SECURITY_SCAN=$((NEED_DESTRUCTIVE_SCAN + NEED_WRITE_SCAN))
+  NEED_SECURITY_SCAN=$((NEED_PROTECTED_SCAN + NEED_DESTRUCTIVE_SCAN))
   if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
-    # The common case is a command in the installed project itself. Resolve a
-    # different worktree only when the event cwd actually points elsewhere, so
-    # an ordinary guarded command pays no extra interpreter.
-    BASH_REPO="$REPO"
-    if [[ -n "${EVENT_CWD:-}" && "$(physical_path "$EVENT_CWD")" != "$REPO" ]]; then
-      BASH_REPO=$(same_project_root_for_path "${EVENT_CWD}/.") || BASH_REPO="$REPO"
-    fi
-    BASH_RIG_DIR="$RIG_DIR"
-    [[ "$BASH_REPO" == "$REPO" ]] || \
-      BASH_RIG_DIR=$(rig_dir_for_root "$BASH_REPO" 2>/dev/null) || BASH_RIG_DIR="$RIG_DIR"
     RIG_PROTECTED=()
     add_critical_protected "$REPO"
     [[ "$BASH_REPO" == "$REPO" ]] || add_critical_protected "$BASH_REPO"
     add_rig_critical_protected "$RIG_DIR"
     [[ "$BASH_RIG_DIR" == "$RIG_DIR" ]] || add_rig_critical_protected "$BASH_RIG_DIR"
-    # The Git directory is not project content, but rm -rf .git is a
-    # destructive operation on the repository itself.
+    # The Git directory is not project content, but rm -rf .git is destructive.
     RIG_PROTECTED+=("$BASH_REPO/.git")
-    BASH_POLICY="$BASH_RIG_DIR/rules/protected-paths.txt"
-    if [[ -r "$BASH_POLICY" ]]; then
+    if [[ -r "$BASH_RIG_DIR/rules/protected-paths.txt" ]]; then
       while IFS= read -r protected_entry || [[ -n "$protected_entry" ]]; do
         protected_entry="${protected_entry%$'\r'}"
         [[ "$protected_entry" =~ ^[[:space:]]*$ || "$protected_entry" =~ ^[[:space:]]*# ]] && continue
@@ -498,7 +545,7 @@ else:
           '[REPO]/'*) RIG_PROTECTED+=("$BASH_REPO/${protected_entry#\[REPO\]/}") ;;
           '[RIG_DIR]/'*) RIG_PROTECTED+=("$BASH_RIG_DIR/${protected_entry#\[RIG_DIR\]/}") ;;
         esac
-      done < "$BASH_POLICY"
+      done < "$BASH_RIG_DIR/rules/protected-paths.txt"
     fi
   fi
   # Defined only after the cheap hint matched, so the common path never
@@ -656,241 +703,43 @@ def destructive_rm(text, base):
                 return True
     return False
 
-SEPARATOR_TOKENS = (";", "&&", "||", "|", "&", "(", ")",
-                    ">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>", "<", "<<")
-RESERVED_TOKENS = ("if", "then", "else", "elif", "fi", "do", "done", "while",
-                   "until", "for", "in", "case", "esac", "{", "}")
-SHELL_COMMANDS = ("bash", "sh", "zsh", "dash", "ksh", "eval")
+UNIQUE_PROTECTED_BASENAMES = (
+    ".mcp.json", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "opencode.json",
+    "opencode.jsonc", "protected-paths.txt", "contextual-tips.sh",
+    "pre-tool.sh", "pre-commit", "commit-msg", ".rigpath", ".gitleaks.toml",
+    "rig-guard.ts", "rig-session.ts", "rig-lifecycle.ts", "rig-observer.ts",
+)
 
-def shell_tokens(command):
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    tokens = []
-    for token in lexer:
-        if re.fullmatch(r"[;&|()<>]+", token):
-            # A single | must be its own token. shlex groups punctuation and
-            # would otherwise delete it, joining printf and tee into one word.
-            tokens.extend(re.findall(r">>|>\||2>>|2>|&>|<<|<|>|;|&&|\|\||\||&|\(|\)", token))
-        else:
-            tokens.append(token)
-    return tokens
-
-def split_segments(tokens):
-    segments = []
-    current = []
-    for token in tokens:
-        if token in SEPARATOR_TOKENS or token in RESERVED_TOKENS:
-            if current:
-                segments.append(current)
-                current = []
+def protected_reference(command):
+    # Conservative rule, matching the OpenCode boundary: any command whose
+    # text names a protected path is refused, read or write. Quotes and
+    # backslashes are removed so quote-spliced names cannot hide a reference.
+    normalized = command.replace("\x27", "").replace("\"", "").replace("\\", "")
+    normalized = re.sub(r"\s+", " ", normalized)
+    normalized = re.sub(r"/+", "/", normalized).casefold()
+    forms = []
+    for raw in protected_paths:
+        clean = os.path.normpath(raw)
+        # .git is listed for the destructive rm check; it is not agent-config
+        # and would over-block ordinary .gitignore reads.
+        if clean == os.path.join(repo, ".git"):
             continue
-        current.append(token)
-    if current:
-        segments.append(current)
-    return segments
-
-def unwrap(segment):
-    index = 0
-    while index < len(segment):
-        name = os.path.basename(segment[index])
-        if name in ("sudo", "doas"):
-            index += 1
-            while index < len(segment) and segment[index].startswith("-"):
-                if segment[index] in ("-u", "-g", "-C", "-h", "-p", "-r", "-t", "--user", "--group") and index + 1 < len(segment):
-                    index += 2
-                else:
-                    index += 1
-            continue
-        if name == "env":
-            index += 1
-            while index < len(segment) and (segment[index].startswith("-") or "=" in segment[index]):
-                if segment[index] in ("-u", "--unset") and index + 1 < len(segment):
-                    index += 2
-                else:
-                    index += 1
-            continue
-        if name == "nice":
-            index += 1
-            while index < len(segment) and segment[index].startswith("-"):
-                if segment[index] in ("-n", "--adjustment") and index + 1 < len(segment):
-                    index += 2
-                else:
-                    index += 1
-            continue
-        if name == "timeout":
-            index += 1
-            while index < len(segment) and segment[index].startswith("-"):
-                if segment[index] in ("-s", "--signal", "-k", "--kill-after") and index + 1 < len(segment):
-                    index += 2
-                else:
-                    index += 1
-            if index < len(segment):
-                index += 1  # duration
-            continue
-        if name == "xargs":
-            index += 1
-            with_arg = ("-n", "--max-args", "-P", "--max-procs", "-I", "--replace",
-                        "-L", "--max-lines", "-s", "--max-chars", "-d", "--delimiter",
-                        "-E", "--eof", "-a", "--arg-file")
-            while index < len(segment) and segment[index].startswith("-"):
-                if segment[index] in with_arg and index + 1 < len(segment):
-                    index += 2
-                else:
-                    index += 1
-            continue
-        if name in ("exec", "command", "nohup", "stdbuf", "setsid",
-                    "time", "busybox"):
-            index += 1
-            while index < len(segment) and segment[index].startswith("-"):
-                index += 1
-            continue
-        break
-    if index >= len(segment):
-        return None
-    return os.path.basename(segment[index]), segment[index + 1:]
-
-def command_targets(name, args):
-    targets = []
-    if name in ("cp", "install", "ln"):
-        # Only the destination is written. A copy that reads a protected file
-        # and writes elsewhere must stay allowed. Cover -t DIR, -tDIR and
-        # --target-directory=DIR; the bare option spelling is not in args.
-        target_dir = None
-        for index, arg in enumerate(args):
-            if arg in ("-t", "--target-directory") and index + 1 < len(args):
-                target_dir = args[index + 1]
-            elif arg.startswith("--target-directory="):
-                target_dir = arg.split("=", 1)[1]
-            elif arg.startswith("-t") and len(arg) > 2:
-                target_dir = arg[2:]
-        if target_dir:
-            targets.append(target_dir)
-        else:
-            positional = [arg for arg in args if not arg.startswith("-")]
-            if positional:
-                targets.append(positional[-1])
-    elif name == "mv":
-        # The source is removed as well as the destination written.
-        targets.extend([arg for arg in args if not arg.startswith("-")])
-    elif name in ("rm", "chmod", "chown", "tee", "truncate", "shred"):
-        targets.extend([arg for arg in args if not arg.startswith("-")])
-    elif name == "sed":
-        if any(arg.startswith("-i") or arg == "--in-place" or arg.startswith("--in-place=") for arg in args):
-            targets.extend([arg for arg in args if not arg.startswith("-")])
-    elif name in ("perl", "ruby") and any(arg.startswith("-i") for arg in args):
-        targets.extend([arg for arg in args if not arg.startswith("-")])
-    elif name == "dd":
-        targets.extend([arg[3:] for arg in args if arg.startswith("of=")])
-    elif name == "git":
-        index = 0
-        while index < len(args):
-            arg = args[index]
-            if arg in ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
-                       "--exec-path", "--config-env", "--super-prefix") and index + 1 < len(args):
-                index += 2
-                continue
-            if arg in ("--no-pager", "--paginate", "--literal-pathspecs", "--bare"):
-                index += 1
-                continue
-            break
-        if index < len(args) and args[index] in ("mv", "rm", "checkout", "restore"):
-            targets.extend([arg for arg in args[index + 1:] if not arg.startswith("-")])
-    return targets
-
-def shell_script(args):
-    for index, arg in enumerate(args):
-        if arg == "-c" or (arg.startswith("-") and "c" in arg[1:]):
-            if index + 1 < len(args):
-                return args[index + 1]
-            return None
-    return None
-
-def write_targets(command):
-    try:
-        tokens = shell_tokens(command)
-    except ValueError:
-        return []
-    targets = []
-    # Redirections are operators, not commands. split_segments drops them, so
-    # collect the target before segmenting (also covers sh -c "printf x > f").
-    for index, token in enumerate(tokens):
-        if token in (">", ">>", ">|", "&>", "2>", "2>>", "1>", "1>>") and index + 1 < len(tokens):
-            targets.append(tokens[index + 1])
-    for segment in split_segments(tokens):
-        current = unwrap(segment)
-        if not current:
-            continue
-        name, args = current
-        if name in SHELL_COMMANDS:
-            script = " ".join(args) if name == "eval" else shell_script(args)
-            if script:
-                targets.extend(write_targets(script))
-            continue
-        targets.extend(command_targets(name, args))
-    return targets
-
-def code_write_target(command):
-    try:
-        tokens = shell_tokens(command)
-    except ValueError:
-        return ""
-    for segment in split_segments(tokens):
-        current = unwrap(segment)
-        if not current:
-            continue
-        name, args = current
-        if name not in ("python", "python3", "perl", "ruby", "node"):
-            continue
-        script = " ".join(args)
-        write_call = (re.search(r"\b(?:write_text|write_bytes|unlink|rmtree|writeFileSync|writeFile)\s*\(", script) or
-                      re.search(r"\.write\s*\(", script) or
-                      re.search(r"""open\s*\([^)]*["\x27](?:w|a|x|w\+|a\+|x\+|wb|ab|xb)["\x27]""", script))
-        if not write_call:
-            continue
-        for fragment in PROTECTED_FRAGMENTS:
-            if fragment.casefold() in command.casefold():
-                return fragment
-    return ""
-
-PROTECTED_FRAGMENTS = (".claude/", ".husky/", "CLAUDE.md", ".rig/", ".mcp.json",
-                       "AGENTS.md", "GEMINI.md", ".github/workflows/", ".codex/",
-                       ".cursor/", "opencode", ".opencode/", ".gitleaks", ".rigpath")
-PROTECTED_BASENAMES = ("protected-paths.txt", "contextual-tips.sh", "pre-tool.sh",
-                       "pre-commit", "commit-msg", "settings.json", "settings.local.json",
-                       "hooks.json", "config.toml", "permissions.json", "mcp.json",
-                       "CLAUDE.md", "AGENTS.md", "GEMINI.md", "opencode.json",
-                       "opencode.jsonc", "gitleaks.toml", "rigpath")
-
-def protected_write(command):
-    # Inline code can write without a shell metacharacter. Refuse when a code
-    # interpreter (after any sudo/env/nice prefix) names a protected fragment
-    # and a write-capable call; a plain print or grep does not trip this.
-    code = code_write_target(command)
-    if code:
-        return code
-    targets = write_targets(command)
-    for target in targets:
-        if not target or target.startswith("-"):
-            continue
-        expanded = os.path.expanduser(target)
-        expanded = expanded.replace("${REPO}", repo).replace("$REPO", repo)
-        expanded = expanded.replace("${RIG_DIR}", rig_dir).replace("$RIG_DIR", rig_dir)
-        expanded = expanded.replace("${PWD}", cwd).replace("$PWD", cwd)
-        if not os.path.isabs(expanded):
-            expanded = os.path.join(cwd, expanded)
-        if protected_match(expanded, include_ancestors=True):
-            return target
-    # After a cd, a bare basename resolves against the new directory, which
-    # this parser does not track. Refuse an exact protected basename in that
-    # shape rather than resolve it against the wrong directory.
-    if re.search(r"(?:^|[;&|]\s*)cd\s", command):
-        for target in targets:
-            if "/" in target or os.sep in target:
-                continue
-            for name in PROTECTED_BASENAMES:
-                if target.casefold() == name.casefold():
-                    return target
+        forms.append(clean)
+        try:
+            rel = os.path.relpath(clean, repo)
+        except ValueError:
+            rel = ""
+        if rel and rel != ".." and not rel.startswith(".." + os.sep):
+            forms.append(rel)
+        base = os.path.basename(clean)
+        if base in UNIQUE_PROTECTED_BASENAMES:
+            forms.append(base)
+    for form in forms:
+        if form and form.casefold() in normalized:
+            return form
+    for variable in ("$RIG_DIR", "${RIG_DIR}", "$REPO", "${REPO}"):
+        if variable.casefold() in normalized:
+            return variable
     return ""
 
 # A quoted SQL statement or cloud call is still destructive when a client
@@ -979,25 +828,44 @@ def posted_output(text):
     return False
 
 def posted_content(text):
+    try:
+        tokens = shlex.split(text, posix=True)
+    except ValueError:
+        return None
     paths = []
-    for match in re.finditer(r"(?:--body-file|--notes-file|--input)(?:=|\s+)(\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", text, re.I):
-        paths.append(match.group(1).strip("\"\x27"))
-    # gh api/glab -F field=@file and curl -d @file / -F name=@file.
-    for match in re.finditer(r"(?:-F|-f|--field|--raw-field|-d|--data|--data-raw|--data-binary|-F|--form)(?:=|\s+)([^\s]+)", text, re.I):
-        value = match.group(1).strip("\"\x27")
-        if "=@" in value:
-            paths.append(value.split("=@", 1)[1])
-        elif value.startswith("@"):
-            paths.append(value[1:])
-    # gh pr comment --body "$(cat secret)".
-    for match in re.finditer(r"\$\(\s*cat\s+([^)]+)\)", text):
-        paths.append(match.group(1).strip().strip("\"\x27"))
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        # Parse file-bearing flags only in argument position. A --body value
+        # that happens to contain "-d @payload" is prose, not a flag.
+        if token in ("--body-file", "--notes-file", "--input", "-F", "-f",
+                     "--field", "--raw-field", "-d", "--data", "--data-raw",
+                     "--data-binary", "--form"):
+            if index + 1 < len(tokens):
+                value = tokens[index + 1]
+                if token in ("--body-file", "--notes-file", "--input"):
+                    paths.append(value)
+                elif "=@" in value:
+                    paths.append(value.split("=@", 1)[1])
+                elif value.startswith("@"):
+                    paths.append(value[1:])
+                index += 2
+                continue
+        if token in ("--body", "-b", "--notes", "-n"):
+            if index + 1 < len(tokens):
+                body = tokens[index + 1]
+                for match in re.finditer(r"\$\(\s*cat\s+([^)]+)\)", body):
+                    paths.append(match.group(1).strip().strip("\"\x27"))
+                index += 2
+                continue
+        index += 1
     # gh gist create <file> posts the file body.
-    gist = re.search(r"(?:^|[;&|]\s*)(?:gh|glab)\s+gist\s+create\s+([^\n;&|]+)", text, re.I)
-    if gist:
-        try:
+    for index, token in enumerate(tokens):
+        if os.path.basename(token) not in ("gh", "glab"):
+            continue
+        if index + 2 < len(tokens) and tokens[index + 1] == "gist" and tokens[index + 2] == "create":
             skip_next = False
-            for arg in shlex.split(gist.group(1), posix=True):
+            for arg in tokens[index + 3:]:
                 if skip_next:
                     skip_next = False
                     continue
@@ -1009,8 +877,6 @@ def posted_content(text):
                 if arg.startswith("-"):
                     continue
                 paths.append(arg)
-        except ValueError:
-            return None
     content = text
     for path in sorted(set(path for path in paths if path)):
         if path == "-":
@@ -1032,7 +898,7 @@ def secret_name(text):
     return ""
 
 normalized = normalize_command(command)
-emit("PROTECTED_WRITE", protected_write(normalized))
+emit("PROTECTED_REFERENCE", protected_reference(command))
 kind = destructive_kind(normalized)
 emit("DESTRUCTIVE_KIND", kind)
 if kind:
@@ -1053,8 +919,8 @@ else:
     fail_closed "Bash command could not be inspected for commits."
   eval "$RIG_BASH_POLICY"
   : "${VISIBLE_COMMIT:=0}"
-  if [[ -n "${PROTECTED_WRITE:-}" ]]; then
-    fail_closed "Refusing Bash write to protected path '$PROTECTED_WRITE'. Use /rig-propose or ask a human to apply the change."
+  if [[ -n "${PROTECTED_REFERENCE:-}" ]]; then
+    fail_closed "Refusing Bash command that references protected path '$PROTECTED_REFERENCE'. Use the Read tool to inspect it; use /rig-propose or ask a human to apply a change."
   fi
   if [[ -n "${AGENT_OUTPUT_SECRET:-}" ]]; then
     if [[ "$AGENT_OUTPUT_SECRET" == "unreadable-body-file" ]]; then
