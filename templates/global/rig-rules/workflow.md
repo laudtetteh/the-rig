@@ -1,6 +1,13 @@
 <!--
-  On-demand global rule file — installed in the Rig rules directory
-  ($CLAUDE_CONFIG_DIR/rig-rules/workflow.md, default ~/.claude/rig-rules/workflow.md).
+  On-demand global rule file — installed in both provider rule roots from this
+  one template:
+    $CLAUDE_CONFIG_DIR/rig-rules/workflow.md
+      (default ~/.claude/rig-rules/workflow.md)
+    $CODEX_HOME/rig-rules/workflow.md
+      (when CODEX_HOME is set; otherwise ~/.agents/rig-rules/workflow.md)
+  There is no shared rule path: each provider reads its own root. The roots are
+  declared in installer/capabilities.v1.json (global-claude-context and
+  global-codex-context) and recorded in each provider's .rig-global-manifest.
   Referenced from the always-on core under "## On-demand rules": read it when
   starting a session, planning a multi-step task, or ending a session. Never
   `@`-imported (#798).

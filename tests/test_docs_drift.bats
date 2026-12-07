@@ -676,3 +676,40 @@ for number, line in enumerate(pathlib.Path(sys.argv[1]).read_text().splitlines()
         seen.add(line)
 PYEOF
 }
+
+@test "global rig rule headers name both provider install roots" {
+  # The same template ships to two roots (install.sh mirrors rig-rules to the
+  # Codex global root). A header that names only the Claude root is accurate
+  # for one provider and wrong for the other (#986).
+  for rule in "$REPO_ROOT"/templates/global/rig-rules/*.md; do
+    grep -Fq '$CLAUDE_CONFIG_DIR/rig-rules/' "$rule" \
+      || { echo "missing Claude rule root in $rule"; false; }
+    grep -Fq '$CODEX_HOME/rig-rules/' "$rule" \
+      || { echo "missing Codex rule root in $rule"; false; }
+    grep -Fq 'otherwise ~/.agents/rig-rules/' "$rule" \
+      || { echo "missing CODEX_HOME-unset fallback in $rule"; false; }
+    grep -Fq 'installer/capabilities.v1.json' "$rule" \
+      || { echo "missing capability declaration in $rule"; false; }
+    grep -Fq '.rig-global-manifest' "$rule" \
+      || { echo "missing manifest reference in $rule"; false; }
+  done
+}
+
+@test "provider issue templates carry the verification.md provider evidence fields" {
+  # The templates must ask for the evidence "Provider claims" requires, so a
+  # provider ticket cannot be filed with a version-free description (#986).
+  for template in "$REPO_ROOT"/.github/ISSUE_TEMPLATE/*.md; do
+    for field in "Provider and surface" "Observed version range" "Channel" \
+                 "Fixed-in version" "Current stable" "Prior art" "Coexistence" "Probe"; do
+      grep -Fq "**$field**" "$template" \
+        || { echo "missing provider field '$field' in $template"; false; }
+    done
+    grep -Fq 'Provider claims' "$template" \
+      || { echo "missing Provider claims reference in $template"; false; }
+    grep -Fq '$RIG_DIR/rules/verification.md' "$template" \
+      || { echo "Provider claims reference must use the canonical rule path in $template"; false; }
+    shipped="$REPO_ROOT/templates/project/.github/ISSUE_TEMPLATE/$(basename "$template")"
+    [ -f "$shipped" ] \
+      || { echo "missing shipped parity copy: $shipped"; false; }
+  done
+}
