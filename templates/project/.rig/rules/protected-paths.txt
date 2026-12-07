@@ -19,12 +19,19 @@
 # A Bash statement that can reach one of these paths is allowed only when it
 # is provably read-only, or when every write it makes resolves outside the
 # protected set. The analyzer tracks `cd`, variable values, ANSI-C quoting,
-# globs, and script files named on the command line; a statement that names no
-# protected path is outside the rule so a multi-line workflow still runs. The
-# rule lives in pre-tool.sh and .opencode/rig-guard/core.mjs, and both share
-# tests/fixtures/security (one verdict table, one whole-fence snapshot). A
-# missing policy file never widens the guard: the OpenCode fallback list must
-# stay identical to this file.
+# brace expansion, globs, and script files named on the command line; a
+# statement that names no protected path is outside the rule so a multi-line
+# workflow still runs. A write to an ancestor of a protected path (a directory
+# containing one) is refused for mutating verbs even though the directory is
+# not itself an entry. The rule lives in pre-tool.sh and
+# .opencode/rig-guard/core.mjs, and both share tests/fixtures/security (one
+# verdict table, one whole-fence snapshot). A missing policy file never widens
+# the guard: the OpenCode fallback list must stay identical to this file.
+#
+# Accepted residual (not detected, do not describe as closed): a path built at
+# runtime by base64 or other decoding, string concatenation across commands, or
+# a program that writes through `git apply`, `tar`, `perl`, or a generated
+# script. The commit gate reviews staged content and is the backstop.
 [RIG_DIR]/processes/
 [RIG_DIR]/rules/
 [RIG_DIR]/contextual-tips.sh

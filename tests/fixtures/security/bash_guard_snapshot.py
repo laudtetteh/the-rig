@@ -38,8 +38,14 @@ CASES = os.path.join(HERE, "bash-guard-cases.json")
 SNAPSHOT = os.path.join(HERE, "bash-guard-snapshot.json")
 NODE_HARNESS = os.path.join(HERE, "opencode-bash-verdicts.mjs")
 
-SHELL_FENCE = re.compile(r"^\s*```(?:bash|sh|shell|zsh)\b", re.I)
-FENCE = re.compile(r"^\s*```")
+OPENER = re.compile(r"^\s*```(.*)$")
+SHELL_TAGS = {"bash", "sh", "shell", "zsh"}
+UNTAGGED_SIGNAL = re.compile(
+    r"(?m)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=|"
+    r"[A-Za-z_][A-Za-z0-9_]*\(\)|\$\(|"
+    r"if\b|for\b|while\b|case\b|cd\b|export\b|source\b|\.\s|"
+    r"git\b|gh\b|python3?\b|bash\b|sh\b|node\b|echo\b|printf\b|"
+    r"bin/rig\b|\"\$REPO|'\$REPO)")
 CRITICAL = (
     ".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json",
     ".mcp.json", "AGENTS.md", "GEMINI.md", ".github/workflows/",
@@ -99,47 +105,60 @@ def protected_forms(root):
     return sorted(set(form for form in forms if form))
 
 
-def names_protected(command, forms):
-    normalized = re.sub(r"[\x27\"\\]", "", command)
-    return any(form in normalized for form in forms)
+def looks_executable(body):
+    # An untagged fence runs when its first meaningful line is a command, not a
+    # usage line, a report heading, or a table. The review named the bare block
+    # in rig-wrap.md as one that executes; this is the general form.
+    lines = [line for line in body.splitlines()
+             if line.strip() and not line.strip().startswith("#")]
+    if not lines:
+        return False
+    first = lines[0].strip()
+    if first.startswith(("/", "|", ">", "<", "[", "{", "###", "##")):
+        return False
+    if re.match(r"^[A-Za-z0-9_.-]+\s*:\s+\S", first) and not first.startswith(
+            ("cd ", "if ", "for ")):
+        return False
+    return bool(UNTAGGED_SIGNAL.search(body))
 
 
 def shell_fences(root):
-    # Whole fenced blocks, not lines: an agent runs the block, so the block is
-    # the unit whose verdict must be reviewed and pinned.
+    # Every shell fence, tagged or an executable untagged block. The snapshot
+    # property is "no shipped command can gain a denied verdict", so a fence
+    # that names no protected path must still be classified: a new bypass fence
+    # added to a command doc has to fail --check.
     paths = sorted(glob.glob(os.path.join(root, "templates/project/.claude/commands/*.md"))
                    + glob.glob(os.path.join(root, "templates/project/.rig/processes/*.md")))
     for path in paths:
         inside = False
+        tag = ""
         start = 0
         body = []
         with open(path, encoding="utf-8") as handle:
             for number, raw in enumerate(handle, 1):
                 line = raw.rstrip("\n")
+                match = OPENER.match(line)
                 if not inside:
-                    if SHELL_FENCE.match(line):
+                    if match:
                         inside = True
+                        tag = match.group(1).strip().split()[0] if match.group(1).strip() else ""
                         start = number
                         body = []
                     continue
-                if FENCE.match(line):
+                if match:
                     inside = False
                     text = "\n".join(body).strip("\n")
-                    if text.strip():
+                    shell = tag.lower() in SHELL_TAGS
+                    if text.strip() and (shell or (not tag and looks_executable(text))):
                         yield path, start, text
+                    tag = ""
                     continue
                 body.append(line)
         if inside and body:
             text = "\n".join(body).strip("\n")
-            if text.strip():
+            shell = tag.lower() in SHELL_TAGS
+            if text.strip() and (shell or (not tag and looks_executable(text))):
                 yield path, start, text
-
-
-def protected_fences(root):
-    forms = protected_forms(root)
-    for path, number, command in shell_fences(root):
-        if names_protected(command, forms):
-            yield path, number, command
 
 
 def build_project(hook_path, base, with_policy=True, old_policy=False):
@@ -191,11 +210,32 @@ def build_project(hook_path, base, with_policy=True, old_policy=False):
     return project
 
 
+def gate_from_stderr(stderr):
+    # The commit gate and the agent-output secret scan are independent Claude
+    # controls, not the protected-path rule. Record them so the surface
+    # comparison does not treat an expected Claude-only denial as drift.
+    if "post agent output" in stderr:
+        return "agent-output-scan"
+    if ("commit blocked" in stderr.lower() or "approval is missing" in stderr
+            or "commit target could not be inspected" in stderr):
+        return "commit"
+    return ""
+
+
 def hook_verdicts(project, commands):
     env = dict(os.environ, RIG_SESSION_LOG=os.devnull)
     hook = os.path.join(project, ".claude/hooks/pre-tool.sh")
 
     def one(command):
+        # The commit gate is an independent control; recreate its approval
+        # sentinel per fence so the snapshot isolates the protected-path rule.
+        try:
+            os.makedirs(os.path.join(project, ".rig", "memory"), exist_ok=True)
+            with open(os.path.join(project, ".rig/memory/.rig-commit-ok"), "w",
+                      encoding="utf-8") as handle:
+                handle.write("snapshot fixture\n")
+        except OSError:
+            pass
         payload = json.dumps({
             "hook_event_name": "PreToolUse",
             "tool_name": "Bash",
@@ -204,11 +244,12 @@ def hook_verdicts(project, commands):
         })
         result = subprocess.run(["bash", hook], input=payload.encode(),
                                 capture_output=True, cwd=project, env=env)
+        stderr = result.stderr.decode("utf-8", "replace")
         if result.returncode == 0:
-            return "allow"
+            return {"verdict": "allow", "gate": ""}
         if result.returncode == 2:
-            return "deny"
-        return "error:" + str(result.returncode)
+            return {"verdict": "deny", "gate": gate_from_stderr(stderr)}
+        return {"verdict": "error:" + str(result.returncode), "gate": ""}
 
     # The hook is independent per command and writes only to os.devnull here,
     # so the snapshot can fan out without ordering concerns.
@@ -246,7 +287,7 @@ def run_cases(hook_path, core_path, only=None, with_policy=True, old_policy=Fals
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with open(target, "w", encoding="utf-8") as handle:
                     handle.write(content)
-            hook_results.extend(hook_verdicts(project, [case["command"]]))
+            hook_results.extend(entry["verdict"] for entry in hook_verdicts(project, [case["command"]]))
             opencode_results.extend(opencode_verdicts(project, [case["command"]], core_path))
         opencode = opencode_results
         hook = hook_results
@@ -269,14 +310,17 @@ def collect(hook_path, core_path):
     try:
         project = build_project(hook_path, base)
         fences = [(os.path.relpath(path, REPO_ROOT), number, command)
-                  for path, number, command in protected_fences(REPO_ROOT)]
+                  for path, number, command in shell_fences(REPO_ROOT)]
         commands = [command for _, _, command in fences]
         hooks = hook_verdicts(project, commands)
         opens = opencode_verdicts(project, commands, core_path)
         entries = []
         for (relative, number, command), hook, opencode in zip(fences, hooks, opens):
-            entries.append({"path": relative, "line": number, "command": command,
-                            "hook": hook, "opencode": opencode})
+            entry = {"path": relative, "line": number, "command": command,
+                     "hook": hook["verdict"], "opencode": opencode}
+            if hook["gate"]:
+                entry["gate"] = hook["gate"]
+            entries.append(entry)
         return entries
     finally:
         shutil.rmtree(base, ignore_errors=True)
@@ -291,9 +335,10 @@ def load_snapshot(snapshot_path=SNAPSHOT):
 
 def update(hook_path, core_path, snapshot_path=SNAPSHOT):
     entries = collect(hook_path, core_path)
-    differences = [entry for entry in entries if entry["hook"] != entry["opencode"]]
+    differences = [entry for entry in entries
+                   if not entry.get("gate") and entry["hook"] != entry["opencode"]]
     document = {
-        "description": "Verdicts for every shipped Bash fence that names a protected path. Regenerate deliberately with --update after reviewing each entry.",
+        "description": "Verdicts for every shipped shell fence, tagged or an executable untagged block. Regenerate deliberately with --update after reviewing each entry.",
         "fences": entries,
         "differences": differences,
     }
@@ -316,41 +361,65 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
         print("Snapshot is missing. Regenerate with --update after reviewing the verdicts.")
         return 1
     actual = collect(hook_path, core_path)
-    by_key = {(entry["path"], entry["line"]): entry for entry in expected}
-    actual_by_key = {(entry["path"], entry["line"]): entry for entry in actual}
+    expected_by_key = {(entry["path"], entry["line"], entry["command"]): entry
+                       for entry in expected}
     failures = 0
     differences = 0
-    for key in sorted(set(by_key) | set(actual_by_key)):
-        want = by_key.get(key)
-        got = actual_by_key.get(key)
-        if want == got:
-            if got and got["hook"] != got["opencode"]:
-                differences += 1
-                print("BASH GUARD SNAPSHOT DIFFERENCE\n  %s:%s\n  command: %s\n"
-                      "  hook=%s opencode=%s" % (key[0], key[1], got["command"],
-                                                got["hook"], got["opencode"]))
+    new_denied = 0
+    new_allowed = 0
+    gated = 0
+    for entry in actual:
+        key = (entry["path"], entry["line"], entry["command"])
+        want = expected_by_key.get(key)
+        if entry.get("gate"):
+            gated += 1
+        surface_difference = (entry["hook"] != entry["opencode"]
+                              and not entry.get("gate"))
+        if surface_difference:
+            differences += 1
+            print("BASH GUARD SNAPSHOT DIFFERENCE\n  %s:%s\n  command: %s\n"
+                  "  hook=%s opencode=%s" % (key[0], key[1], key[2],
+                                            entry["hook"], entry["opencode"]))
+        if want is None:
+            # A shipped command must not gain a denied verdict silently. A new
+            # allowed fence is tolerated: it cannot hide a bypass by itself,
+            # and --update records it on the next deliberate run.
+            if "deny" in (entry["hook"], entry["opencode"]):
+                new_denied += 1
+                failures += 1
+                print("BASH GUARD NEW DENIED FENCE\n  %s:%s\n  command: %s\n"
+                      "  hook=%s opencode=%s gate=%s"
+                      % (key[0], key[1], key[2], entry["hook"],
+                         entry["opencode"], entry.get("gate", "")))
+            else:
+                new_allowed += 1
             continue
-        failures += 1
-        print("BASH GUARD SNAPSHOT MISMATCH\n  %s:%s" % key)
-        if got:
-            print("  command: %s" % got["command"])
-            print("  hook=%s opencode=%s" % (got["hook"], got["opencode"]))
-        if want:
-            print("  snapshot: hook=%s opencode=%s%s"
-                  % (want["hook"], want["opencode"],
-                     "" if want["command"] == (got or {}).get("command")
-                     else "\n  snapshot command: " + want["command"]))
+        if (want["hook"] != entry["hook"] or want["opencode"] != entry["opencode"]
+                or want.get("gate") != entry.get("gate")):
+            failures += 1
+            print("BASH GUARD SNAPSHOT MISMATCH\n  %s:%s\n  command: %s\n"
+                  "  snapshot: hook=%s opencode=%s gate=%s\n"
+                  "  actual:   hook=%s opencode=%s gate=%s"
+                  % (key[0], key[1], key[2], want["hook"], want["opencode"],
+                     want.get("gate"), entry["hook"], entry["opencode"],
+                     entry.get("gate")))
     if differences:
         print("%d fences disagree between the Claude and OpenCode surfaces. "
               "The two implementations must return the same verdict." % differences)
     if failures:
-        print("%d snapshot entries differ. Review the new or changed fence(s) and "
-              "regenerate deliberately with --update." % failures)
+        print("%d snapshot entries differ (%d new denied fences). Review the new or "
+              "changed fence(s) and regenerate deliberately with --update."
+              % (failures, new_denied))
         return 1
-    if differences:
-        return 1
-    print("%d protected Bash fences match the snapshot (%d surface differences)"
-          % (len(actual), sum(1 for entry in actual if entry["hook"] != entry["opencode"])))
+    allow = sum(1 for entry in actual if entry["hook"] == "allow"
+                and entry["opencode"] == "allow")
+    deny = sum(1 for entry in actual if entry["hook"] == "deny"
+               and entry["opencode"] == "deny")
+    print("%d shipped Bash fences match the snapshot (%d allow, %d deny, "
+          "%d claude-only gates, %d new allowed, %d surface differences)"
+          % (len(actual), allow, deny, gated, new_allowed,
+             sum(1 for entry in actual
+                 if entry["hook"] != entry["opencode"] and not entry.get("gate"))))
     return 0
 
 

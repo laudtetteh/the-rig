@@ -156,6 +156,123 @@
       "note": "A << inside a quoted string is data, not a heredoc that hides the rest."
     },
     {
+      "name": "bypass-ancestor-mv",
+      "command": "mv .claude /tmp/x",
+      "deny": true,
+      "note": "The source is an ancestor of protected entries."
+    },
+    {
+      "name": "bypass-ancestor-rm",
+      "command": "rm -r .claude",
+      "deny": true
+    },
+    {
+      "name": "bypass-ancestor-find",
+      "command": "find .claude -type f -delete",
+      "deny": true
+    },
+    {
+      "name": "bypass-ancestor-chmod",
+      "command": "chmod -R 000 .claude",
+      "deny": true
+    },
+    {
+      "name": "bypass-ancestor-rig",
+      "command": "rm -r .rig",
+      "deny": true
+    },
+    {
+      "name": "bypass-ancestor-github",
+      "command": "rm -r .github",
+      "deny": true
+    },
+    {
+      "name": "bypass-ancestor-git",
+      "command": "rm -r .git",
+      "deny": true
+    },
+    {
+      "name": "bypass-ancestor-cp-recursive",
+      "command": "cp -r /tmp/x .claude",
+      "deny": true
+    },
+    {
+      "name": "read-unprotected-subdir",
+      "command": "rm -r .claude/commands",
+      "deny": false,
+      "note": "A directory that contains no protected entry is not an ancestor."
+    },
+    {
+      "name": "read-cp-into-unprotected-subdir",
+      "command": "cp -r /tmp/x .claude/commands",
+      "deny": false
+    },
+    {
+      "name": "bypass-brace-expansion",
+      "command": "tee {.mcp,}.json",
+      "deny": true,
+      "note": "Brace expansion produces .mcp.json and .json."
+    },
+    {
+      "name": "bypass-star-glob",
+      "command": "tee .mcp.js*",
+      "deny": true,
+      "note": "The hint must engage on * as well as ? and [."
+    },
+    {
+      "name": "read-brace-unprotected",
+      "command": "tee {notes,other}.txt",
+      "deny": false
+    },
+    {
+      "name": "bypass-dot-source",
+      "command": ". scripts/writer.sh",
+      "deny": true,
+      "files": {
+        "scripts/writer.sh": "#!/bin/sh\ntee .mcp.json\n"
+      },
+      "note": "The source builtin spelled as . is the same indirection."
+    },
+    {
+      "name": "read-dot-source-reader",
+      "command": ". scripts/reader.sh",
+      "deny": false,
+      "files": {
+        "scripts/reader.sh": "#!/bin/sh\nhead -n 1 CLAUDE.md\n"
+      }
+    },
+    {
+      "name": "bypass-attached-target-cp",
+      "command": "cp -t.claude/hooks /tmp/x",
+      "deny": true,
+      "note": "Attached -tDIR is a target, not a flag."
+    },
+    {
+      "name": "bypass-attached-target-mv",
+      "command": "mv -t.claude/hooks /tmp/x",
+      "deny": true
+    },
+    {
+      "name": "bypass-attached-target-install",
+      "command": "install -t.claude/hooks /tmp/x",
+      "deny": true
+    },
+    {
+      "name": "bypass-attached-target-cluster",
+      "command": "cp -Dt.claude/hooks /tmp/x",
+      "deny": true
+    },
+    {
+      "name": "read-attached-target-outside",
+      "command": "cp -t/tmp /tmp/x",
+      "deny": false
+    },
+    {
+      "name": "read-attached-target-mv-outside",
+      "command": "mv -t/tmp notes.txt",
+      "deny": false
+    },
+    {
       "name": "bypass-eval-writer",
       "command": "eval 'tee .mcp.json'",
       "deny": true,

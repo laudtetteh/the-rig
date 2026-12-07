@@ -145,12 +145,29 @@ PY
   [[ "$output" == *"shared verdict cases agree"* ]] || return 1
 }
 
-@test "every shipped protected-path Bash fence matches the committed snapshot" {
+@test "every shipped Bash fence matches the committed snapshot" {
   command -v node >/dev/null || skip "node is required for the OpenCode surface"
   run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" --check
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"protected Bash fences match the snapshot"* ]] || return 1
+  [[ "$output" == *"shipped Bash fences match the snapshot"* ]] || return 1
   [[ "$output" == *"0 surface differences"* ]] || return 1
+}
+
+@test "a new denied fence fails even when it names no protected path" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local pruned="$BATS_TEST_TMPDIR/pruned-snapshot.json"
+  python3 - "$REPO_ROOT/tests/fixtures/security/bash-guard-snapshot.json" "$pruned" <<'PY'
+import json, sys
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+# Drop the recorded denials: every actual denial then looks like a new fence.
+document["fences"] = [entry for entry in document["fences"]
+                      if "deny" not in (entry["hook"], entry["opencode"])]
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --check --snapshot-file "$pruned"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"NEW DENIED FENCE"* ]] || return 1
 }
 
 @test "a snapshot mismatch names the file, line number, and command" {
@@ -221,6 +238,16 @@ PY
     --cases --only bypass-sed-write-command --hook "$seeded"
   [ "$status" -ne 0 ] || return 1
   [[ "$output" == *"bypass-sed-write-command"* ]] || return 1
+}
+
+@test "seed: dropping ancestor checks allows the ancestor rm bypass" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local seeded="$BATS_TEST_TMPDIR/seed-ancestor.sh"
+  seed_hook '    if ancestors:' '    if False:' "$seeded"
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --cases --only bypass-ancestor-rm --hook "$seeded"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"bypass-ancestor-rm"* ]] || return 1
 }
 
 # ── The bypass matrix, end to end through the real hook ─────────────────────

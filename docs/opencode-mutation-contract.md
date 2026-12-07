@@ -49,9 +49,23 @@ A statement that names no protected path is outside the rule, which is what
 keeps the shipped command and process fences runnable. The same rule and the
 same refusal shape are implemented in the Claude PreToolUse hook;
 `tests/fixtures/security/` holds the shared verdict table and the whole-fence
-snapshot that run both surfaces so they cannot drift. The same table runs again
-with no project policy file, so a missing or older policy cannot widen the
-guard. No parsed authoritative target list is claimed for shell.
+snapshot that run both surfaces so they cannot drift. The snapshot covers every
+shipped shell fence, including untagged executable blocks and fences that name
+no protected path, so a shipped command cannot gain a denied verdict silently.
+The same table runs again with no project policy file and with an older policy
+file, so a missing or older policy cannot widen the guard. Mutating verbs are
+also refused when their operand is an **ancestor** of a protected path (for
+example `mv .claude`, `rm -r .rig`, `find .github -delete`,
+`chmod -R .claude`), because removing or rewriting the containing directory
+removes the governance files themselves.
+
+**Accepted residual (not closed).** The shell decision is a text scan. A path
+built at runtime — by base64 or another decoding step, by string concatenation
+across separate commands, or inside a program that writes through `git apply`,
+`tar`, `perl`, or a generated script — cannot be proven safe from the command
+text. Those classes are structural for a text guard; the commit gate reviews
+the staged content and is the backstop. Do not describe them as detected. No
+parsed authoritative target list is claimed for shell.
 FIFO/race behavior, commit policy,
 wrap obligations, subagent control, global delivery, and
 an end-to-end guard denial inside the TUI remain gated. Session binding, exact

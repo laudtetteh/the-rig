@@ -123,15 +123,19 @@ bash_protected_hint() {
   case "$HINT_CMD" in
     *'$RIG_DIR'*|*'${RIG_DIR}'*|*'$REPO'*|*'${REPO}'*) return 0 ;;
   esac
-  # Indirection classes: ANSI-C quoting, globs, and an interpreter running a
-  # script file can name a protected path without the literal text doing so.
-  # bin/rig can write governance files itself (doctor fix), so its subcommands
-  # are inspected even when no protected path appears as an argument. This
-  # runs before the policy read so a missing policy never widens the guard.
+  # Indirection classes: ANSI-C quoting, globs, brace expansion, and an
+  # interpreter running a script file can name a protected path without the
+  # literal text doing so. A leading "dot space" is the source builtin. The
+  # governance directories themselves are ancestors of protected entries, so
+  # `mv .claude`, `rm -r .rig`, and `find .github -delete` are inspected even
+  # though the directory name is not a policy entry. bin/rig can write
+  # governance files itself (doctor fix), so its subcommands are inspected
+  # even when no protected path appears as an argument. This runs before the
+  # policy read so a missing policy never widens the guard.
   case "$HINT_CMD" in
-    *'$'*|*'?'*|*'['*|*bin/rig*|*rig-config*|*rig-path.py*|*rig-tracker-config.py*)
+    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*)
       return 0 ;;
-    *'bash '*|*'sh '*|*'zsh '*|*'python3 '*|*'python '*|*'node '*|*'source '*)
+    *'bash '*|*'sh '*|*'zsh '*|*'python3 '*|*'python '*|*'node '*|*'source '*|*'. '*)
       return 0 ;;
   esac
   [[ -r "$BASH_RIG_DIR/rules/protected-paths.txt" ]] || return 1
@@ -1145,6 +1149,80 @@ def strip_substitutions(text, depth=0):
     return "".join(out), inner
 
 
+def split_brace_parts(body):
+    parts = []
+    current = []
+    depth = 0
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\" and index + 1 < len(body):
+            current.append(body[index:index + 2])
+            index += 2
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    parts.append("".join(current))
+    return parts
+
+
+def brace_alternatives(value, depth=0):
+    # Shell brace expansion: {a,b} becomes two words. A text matcher must see
+    # both, or {.mcp,}.json hides .mcp.json from the guard. ${...} is parameter
+    # expansion, not a brace list.
+    if depth > 4 or len(value) > 4096:
+        return [value]
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "$" and index + 1 < len(value) and value[index + 1] == "{":
+            end = value.find("}", index + 2)
+            if end < 0:
+                return [value]
+            index = end + 1
+            continue
+        if char == "{":
+            level = 0
+            cursor = index
+            while cursor < len(value):
+                current = value[cursor]
+                if current == "\\":
+                    cursor += 2
+                    continue
+                if current == "{":
+                    level += 1
+                elif current == "}":
+                    level -= 1
+                    if level == 0:
+                        break
+                cursor += 1
+            if cursor >= len(value):
+                return [value]
+            parts = split_brace_parts(value[index + 1:cursor])
+            if len(parts) < 2:
+                index = cursor + 1
+                continue
+            prefix = value[:index]
+            suffix = value[cursor + 1:]
+            results = []
+            for part in parts:
+                results.extend(brace_alternatives(prefix + part + suffix, depth + 1))
+                if len(results) > 64:
+                    return [value]
+            return results
+        index += 1
+    return [value]
+
+
 def shell_lex(text):
     # POSIX-ish tokenizer: keeps quoted text together, records whether a word
     # needed quotes or escapes, and returns shell operators as their own
@@ -1218,7 +1296,15 @@ def shell_lex(text):
                 continue
             value.append(char)
             index += 1
-        tokens.append(("".join(value), text[start:index], quoted, False))
+        word = "".join(value)
+        if not quoted and "{" in word:
+            alternatives = brace_alternatives(word)
+            if len(alternatives) > 64:
+                alternatives = [word]
+            for alternative in alternatives:
+                tokens.append((alternative, alternative, False, False))
+        else:
+            tokens.append((word, text[start:index], quoted, False))
     return tokens
 
 def is_dir_entry(raw):
@@ -1434,7 +1520,7 @@ def word_is_protected(value, ctx, forms):
     base = os.path.basename(normalized.rstrip("/"))
     if base in [name.casefold() for name in UNIQUE_PROTECTED_BASENAMES]:
         return base, base
-    if any(char in value for char in "*?["):
+    if any(char in value for char in "*?[") and " " not in value and len(value) <= 256:
         hit = pattern_hits_protected(value, forms)
         if hit:
             return hit
@@ -1472,7 +1558,7 @@ def resolve_word(value, ctx):
     return os.path.realpath(expanded)
 
 
-def check_write_path(value, ctx, forms, label):
+def check_write_path(value, ctx, forms, label, ancestors=False):
     if value in ("/dev/null", "/dev/stdout", "/dev/stderr", "-"):
         return
     if re.match(r"^&?[0-9]+$", value):
@@ -1482,8 +1568,25 @@ def check_write_path(value, ctx, forms, label):
     hit = word_is_protected(value, ctx, forms)
     if hit:
         raise Refusal(label + " into protected path " + str(hit[0]))
-    if resolve_word(value, ctx) is None and "$" in value:
-        raise Refusal(label + " to an unresolved target")
+    resolved = resolve_word(value, ctx)
+    if resolved is None:
+        if "$" in value:
+            raise Refusal(label + " to an unresolved target")
+        return
+    if ancestors:
+        # Removing, moving, or rewriting a directory that contains a protected
+        # path is a protected write even though the directory itself is not a
+        # policy entry (.claude, .rig, .github, the repo root).
+        entry = protected_match(resolved, include_ancestors=True)
+        if entry:
+            raise Refusal(label + " of protected ancestor " + str(entry))
+
+
+def word_is_ancestor_protected(value, ctx):
+    resolved = resolve_word(value, ctx)
+    if resolved is None:
+        return None
+    return protected_match(resolved, include_ancestors=True) or None
 
 
 def words(args):
@@ -1526,8 +1629,16 @@ def check_reader(name, args, ctx, forms, scope):
                 raise Refusal("diff output file")
         return
     if name == "find":
-        for value in values:
-            if value.startswith(FIND_WRITE_ACTIONS):
+        write_action = any(value.startswith(FIND_WRITE_ACTIONS) for value in values)
+        if write_action:
+            roots = []
+            for value in values:
+                if value.startswith(("-", "(", "!", ")")):
+                    break
+                roots.append(value)
+            for root in roots:
+                check_write_path(root, ctx, forms, "find write action", ancestors=True)
+            if scope:
                 raise Refusal("find write action")
         return
     if name == "sed":
@@ -1921,6 +2032,18 @@ def in_scope(args, ctx, forms, env):
     return False
 
 
+def has_ancestor_arg(args, ctx, env):
+    for token in args:
+        if token[3]:
+            continue
+        value, unknown = expand_word(token[0], env, ctx)
+        if unknown:
+            continue
+        if word_is_ancestor_protected(value, ctx):
+            return True
+    return False
+
+
 def check_simple(stmt, ctx, env, depth, forms):
     index = 0
     while index < len(stmt):
@@ -2056,13 +2179,15 @@ def check_simple(stmt, ctx, env, depth, forms):
         if reason:
             raise Refusal(reason)
         return
-    if name in WRAPPER_COMMANDS:
-        if name == "command" and words(args)[:1] in (["-v"], ["-V"]):
-            return
-        raise Refusal("wrapper prefix " + name)
     if name in RIG_READ_HELPERS:
         return
     scope = in_scope(args, ctx, forms, env)
+    if name in WRAPPER_COMMANDS:
+        if name == "command" and words(args)[:1] in (["-v"], ["-V"]):
+            return
+        if scope or has_ancestor_arg(args, ctx, env):
+            raise Refusal("wrapper prefix " + name)
+        return
     if name == "git":
         if scope:
             check_git(words(args), ctx, forms)
@@ -2100,7 +2225,9 @@ def check_simple(stmt, ctx, env, depth, forms):
     if base == "rig-path.py":
         return
     if name in READ_ONLY_COMMANDS:
-        if scope:
+        find_write = name == "find" and any(
+            token[0].startswith(FIND_WRITE_ACTIONS) for token in args if not token[3])
+        if scope or find_write:
             check_reader(name, args, ctx, forms, scope)
         return
     if name in WRITE_COMMANDS:
@@ -2110,35 +2237,72 @@ def check_simple(stmt, ctx, env, depth, forms):
         raise Refusal("command is not read-only")
 
 
+def attached_short_target(value):
+    # cp/mv/install/ln accept -tDIR and cp accepts clusters such as -DtDIR.
+    if not value.startswith("-") or value.startswith("--") or value == "-":
+        return None
+    body = value[1:]
+    for index, char in enumerate(body):
+        if char == "t":
+            return body[index + 1:]
+    return None
+
+
 def check_writer(name, args, ctx, forms, env):
     values = [token[0] for token in args if not token[3]]
-    targets = []
-    if name in ("cp", "mv", "install", "rsync", "scp", "ln"):
-        directory = None
+    directory = None
+    consumed = set()
+    if name in ("cp", "mv", "install", "ln", "rsync", "scp"):
         for position, value in enumerate(values):
-            if value in ("-t", "--target-directory") and position + 1 < len(values):
-                directory = values[position + 1]
+            if value in ("-t", "--target-directory"):
+                if position + 1 < len(values):
+                    directory = values[position + 1]
+                    consumed.add(position + 1)
+                consumed.add(position)
             elif value.startswith("--target-directory="):
                 directory = value.split("=", 1)[1]
-        if directory is not None:
-            targets = [directory]
-        elif name in ("mv", "ln"):
-            # Moving or hard-linking a protected file removes or exposes it at
-            # a path this guard can no longer see, so every operand is checked.
-            targets = [value for value in values if not value.startswith("-")]
-        else:
-            positionals = [value for value in values if not value.startswith("-")]
-            if len(positionals) >= 2:
-                targets = [positionals[-1]]
+                consumed.add(position)
+            elif name in ("cp", "mv", "install", "ln"):
+                attached = attached_short_target(value)
+                if attached is not None:
+                    consumed.add(position)
+                    if attached:
+                        directory = attached
+                    elif position + 1 < len(values):
+                        directory = values[position + 1]
+                        consumed.add(position + 1)
+    positionals = [value for position, value in enumerate(values)
+                   if position not in consumed and not value.startswith("-")]
+    recursive = any(value in ("-r", "-R", "-a", "--recursive", "--archive")
+                    or re.match(r"^-[A-Za-z]*[rRa]", value) and not value.startswith("--")
+                    for value in values)
+    checks = []
+    if name == "mv":
+        destination = directory if directory is not None else (
+            positionals[-1] if positionals else None)
+        if destination is not None:
+            checks.append((destination, False))
+        sources = positionals[:-1] if directory is None and positionals else positionals
+        checks.extend((source, True) for source in sources)
+    elif name == "ln":
+        checks.extend((value, True) for value in positionals)
+    elif name in ("cp", "install", "rsync", "scp"):
+        destination = directory if directory is not None else (
+            positionals[-1] if positionals else None)
+        if destination is not None:
+            checks.append((destination, recursive))
     elif name == "dd":
         for value in values:
             if value.startswith("of="):
-                targets = [value.split("=", 1)[1]]
+                checks.append((value.split("=", 1)[1], False))
+    elif name in ("rm", "rmdir", "chmod", "chown", "chgrp", "shred", "truncate",
+                  "setfacl", "chattr"):
+        checks.extend((value, True) for value in positionals)
     else:
-        targets = [value for value in values if not value.startswith("-")]
-    for target in targets:
+        checks.extend((value, False) for value in positionals)
+    for target, ancestors in checks:
         value, _ = expand_word(target, env, ctx)
-        check_write_path(value, ctx, forms, name + " write")
+        check_write_path(value, ctx, forms, name + " write", ancestors=ancestors)
 
 
 def collect_simple(tokens, index):

@@ -48,6 +48,7 @@ export const MUTATION_TOOLS = new Set([
 // reaches this module — the guard only inspects agent tool events.
 export const ALWAYS_PROTECTED = [
   "[REPO]/.rigpath",
+  "[REPO]/.git",
   "[REPO]/.opencode/plugins/rig-guard.ts",
   "[REPO]/.opencode/rig-guard/core.mjs",
   "[REPO]/.opencode/plugins/rig-session.ts",
@@ -700,6 +701,68 @@ function stripSubstitutions(text) {
   return { placeholder: out, inner };
 }
 
+function splitBraceParts(body) {
+  const parts = [];
+  let current = "";
+  let depth = 0;
+  let index = 0;
+  while (index < body.length) {
+    const char = body[index];
+    if (char === "\\" && index + 1 < body.length) { current += body.slice(index, index + 2); index += 2; continue; }
+    if (char === "{") depth += 1;
+    else if (char === "}") depth -= 1;
+    else if (char === "," && depth === 0) { parts.push(current); current = ""; index += 1; continue; }
+    current += char;
+    index += 1;
+  }
+  parts.push(current);
+  return parts;
+}
+
+function braceAlternatives(value, depth = 0) {
+  // Shell brace expansion: {a,b} becomes two words. A text matcher must see
+  // both, or {.mcp,}.json hides .mcp.json from the guard. ${...} is parameter
+  // expansion, not a brace list.
+  if (depth > 4 || value.length > 4096) return [value];
+  let index = 0;
+  while (index < value.length) {
+    const char = value[index];
+    if (char === "$" && value[index + 1] === "{") {
+      const end = value.indexOf("}", index + 2);
+      if (end < 0) return [value];
+      index = end + 1;
+      continue;
+    }
+    if (char === "{") {
+      let level = 0;
+      let cursor = index;
+      while (cursor < value.length) {
+        const current = value[cursor];
+        if (current === "\\") { cursor += 2; continue; }
+        if (current === "{") level += 1;
+        else if (current === "}") {
+          level -= 1;
+          if (level === 0) break;
+        }
+        cursor += 1;
+      }
+      if (cursor >= value.length) return [value];
+      const parts = splitBraceParts(value.slice(index + 1, cursor));
+      if (parts.length < 2) { index = cursor + 1; continue; }
+      const prefix = value.slice(0, index);
+      const suffix = value.slice(cursor + 1);
+      const results = [];
+      for (const part of parts) {
+        results.push(...braceAlternatives(prefix + part + suffix, depth + 1));
+        if (results.length > 64) return [value];
+      }
+      return results;
+    }
+    index += 1;
+  }
+  return [value];
+}
+
 /** POSIX-ish tokenizer with quote, comment, and continuation handling. */
 function shellLex(text) {
   const tokens = [];
@@ -766,27 +829,42 @@ function shellLex(text) {
       value += current;
       index += 1;
     }
-    tokens.push({ value, raw: text.slice(start, index), quoted, op: false });
+    const word = value;
+    if (!quoted && word.includes("{")) {
+      let alternatives = braceAlternatives(word);
+      if (alternatives.length > 64) alternatives = [word];
+      for (const alternative of alternatives) {
+        tokens.push({ value: alternative, raw: alternative, quoted: false, op: false });
+      }
+    } else {
+      tokens.push({ value: word, raw: text.slice(start, index), quoted, op: false });
+    }
   }
   return tokens;
 }
 
 function globToRegex(pattern) {
   let out = "^";
-  for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index];
-    if (char === "*") out += ".*";
-    else if (char === "?") out += ".";
-    else if (char === "[") {
-      let cursor = index + 1;
-      let body = "";
-      if (pattern[cursor] === "]" || pattern[cursor] === "!") { body += "\\" + pattern[cursor]; cursor += 1; }
-      while (cursor < pattern.length && pattern[cursor] !== "]") { body += pattern[cursor]; cursor += 1; }
-      out += "[" + body.replace(/\\/g, "\\\\") + "]";
-      index = cursor;
-    } else out += char.replace(/[.+^${}()|\\]/g, "\\$&");
+  try {
+    for (let index = 0; index < pattern.length; index += 1) {
+      const char = pattern[index];
+      if (char === "*") out += ".*";
+      else if (char === "?") out += ".";
+      else if (char === "[") {
+        let cursor = index + 1;
+        let body = "";
+        if (pattern[cursor] === "]" || pattern[cursor] === "!") { body += "\\" + pattern[cursor]; cursor += 1; }
+        while (cursor < pattern.length && pattern[cursor] !== "]") { body += pattern[cursor]; cursor += 1; }
+        out += "[" + body.replace(/\\/g, "\\\\") + "]";
+        index = cursor;
+      } else out += char.replace(/[.+^${}()|\\]/g, "\\$&");
+    }
+    return new RegExp(out + "$", "i");
+  } catch {
+    // A malformed glob (for example a bracket inside interpreter code) is not
+    // a path pattern; it matches nothing rather than denying as uninspectable.
+    return /$^/;
   }
-  return new RegExp(out + "$", "i");
 }
 
 function patternHitsProtected(pattern, forms) {
@@ -862,12 +940,15 @@ function protectedLabel(raw, root, rigDir) {
   return value;
 }
 
-function protectedMatchPath(target, rules) {
+function protectedMatchPath(target, rules, includeAncestors = false) {
   const canonical = canonicalPath(target);
   for (const rule of rules) {
     if (rule.directory) {
       if (canonical === rule.absolute || canonical.startsWith(rule.absolute + path.sep)) return rule.raw;
     } else if (canonical === rule.absolute) return rule.raw;
+    if (includeAncestors) {
+      if (rule.absolute === canonical || rule.absolute.startsWith(canonical + path.sep)) return rule.raw;
+    }
   }
   return "";
 }
@@ -896,7 +977,7 @@ function wordIsProtected(value, ctx, forms) {
   if ([...UNIQUE_PROTECTED_BASENAMES].some((name) => name.toLowerCase() === base)) {
     return { form: base, raw: base };
   }
-  if (/[*?[]/.test(value)) {
+  if (/[*?[]/.test(value) && !value.includes(" ") && value.length <= 256) {
     const hit = patternHitsProtected(value, forms);
     if (hit) return hit;
   }
@@ -919,22 +1000,37 @@ function wordIsExactProtected(value, ctx, forms) {
   return Boolean(resolved && protectedMatchPath(resolved, ctx.rules));
 }
 
-function checkWritePath(value, ctx, label) {
+function checkWritePath(value, ctx, label, ancestors = false) {
   if (["/dev/null", "/dev/stdout", "/dev/stderr", "-"].includes(value)) return;
   if (/^&?[0-9]+$/.test(value)) return;
   if (value.startsWith(UNKNOWN_SENTINEL)) throw new Error(label + " to an unresolved target");
   const hit = wordIsProtected(value, ctx, ctx.forms);
   if (hit) throw new Error(label + " into protected path " + hit.form);
-  if (resolveWord(value, ctx) === null && value.includes("$")) {
-    throw new Error(label + " to an unresolved target");
+  const resolved = resolveWord(value, ctx);
+  if (resolved === null) {
+    if (value.includes("$")) throw new Error(label + " to an unresolved target");
+    return;
   }
+  if (ancestors) {
+    // Removing, moving, or rewriting a directory that contains a protected
+    // path is a protected write even though the directory itself is not a
+    // policy entry (.claude, .rig, .github, the repo root).
+    const entry = protectedMatchPath(resolved, ctx.rules, true);
+    if (entry) throw new Error(label + " of protected ancestor " + entry);
+  }
+}
+
+function wordIsAncestorProtected(value, ctx) {
+  const resolved = resolveWord(value, ctx);
+  if (resolved === null) return null;
+  return protectedMatchPath(resolved, ctx.rules, true) || null;
 }
 
 function wordsOf(args) {
   return args.filter((token) => !token.op).map((token) => token.value);
 }
 
-function checkReader(name, args, ctx) {
+function checkReader(name, args, ctx, scope) {
   const values = wordsOf(args);
   if (["cat", "head", "tail", "less", "shasum", "sha256sum", "stat", "ls",
        "tr", "cmp", "wc", "cut", "echo", "printf", "grep", "pwd"].includes(name)) return;
@@ -974,10 +1070,15 @@ function checkReader(name, args, ctx) {
     return;
   }
   if (name === "find") {
-    for (const value of values) {
-      if (FIND_WRITE_ACTIONS.some((action) => value.startsWith(action))) {
-        throw new Error("find write action");
+    const writeAction = values.some((value) => FIND_WRITE_ACTIONS.some((action) => value.startsWith(action)));
+    if (writeAction) {
+      const roots = [];
+      for (const value of values) {
+        if (value.startsWith("-") || value.startsWith("(") || value.startsWith("!") || value.startsWith(")")) break;
+        roots.push(value);
       }
+      for (const root of roots) checkWritePath(root, ctx, "find write action", true);
+      if (scope) throw new Error("find write action");
     }
     return;
   }
@@ -1298,6 +1399,16 @@ function inScope(args, ctx, env) {
   return false;
 }
 
+function hasAncestorArg(args, ctx, env) {
+  for (const token of args) {
+    if (token.op) continue;
+    const expanded = expandWord(token.value, env, ctx);
+    if (expanded.unknown) continue;
+    if (wordIsAncestorProtected(expanded.value, ctx)) return true;
+  }
+  return false;
+}
+
 function splitAssign(word) {
   if (!word.includes("=")) return null;
   const index = word.indexOf("=");
@@ -1504,13 +1615,14 @@ function checkSimple(stmt, ctx, env, depth) {
     if (reason) throw new Error(reason);
     return;
   }
+  if (RIG_READ_HELPERS.has(name)) return;
+  const scope = inScope(args, ctx, env);
   if (WRAPPER_COMMANDS.has(name)) {
     const values = wordsOf(args);
     if (name === "command" && (values[0] === "-v" || values[0] === "-V")) return;
-    throw new Error("wrapper prefix " + name);
+    if (scope || hasAncestorArg(args, ctx, env)) throw new Error("wrapper prefix " + name);
+    return;
   }
-  if (RIG_READ_HELPERS.has(name)) return;
-  const scope = inScope(args, ctx, env);
   if (name === "git") {
     if (scope) checkGit(wordsOf(args), ctx);
     return;
@@ -1548,45 +1660,80 @@ function checkSimple(stmt, ctx, env, depth) {
   }
   if (base === "rig-path.py") return;
   if (READ_ONLY_COMMANDS.has(name)) {
-    if (scope) checkReader(name, args, ctx);
+    const findWrite = name === "find" && args.some((token) => !token.op
+      && FIND_WRITE_ACTIONS.some((action) => token.value.startsWith(action)));
+    if (scope || findWrite) checkReader(name, args, ctx, scope);
     return;
   }
   if (WRITE_COMMANDS.has(name)) { checkWriter(name, args, ctx, env); return; }
   if (scope || wordIsProtected(name, ctx, ctx.forms)) throw new Error("command is not read-only");
 }
 
+function attachedShortTarget(value) {
+  // cp/mv/install/ln accept -tDIR and cp accepts clusters such as -DtDIR.
+  if (!value.startsWith("-") || value.startsWith("--") || value === "-") return null;
+  const body = value.slice(1);
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] === "t") return body.slice(index + 1);
+  }
+  return null;
+}
+
 function checkWriter(name, args, ctx, env) {
   const values = args.filter((token) => !token.op).map((token) => token.value);
-  let targets = [];
-  if (["cp", "mv", "install", "rsync", "scp", "ln"].includes(name)) {
-    let directory = null;
-    for (let index = 0; index < values.length; index += 1) {
-      const value = values[index];
-      if ((value === "-t" || value === "--target-directory") && index + 1 < values.length) {
-        directory = values[index + 1];
+  let directory = null;
+  const consumed = new Set();
+  if (["cp", "mv", "install", "ln", "rsync", "scp"].includes(name)) {
+    for (let position = 0; position < values.length; position += 1) {
+      const value = values[position];
+      if (value === "-t" || value === "--target-directory") {
+        if (position + 1 < values.length) {
+          directory = values[position + 1];
+          consumed.add(position + 1);
+        }
+        consumed.add(position);
       } else if (value.startsWith("--target-directory=")) {
         directory = value.split("=").slice(1).join("=");
+        consumed.add(position);
+      } else if (["cp", "mv", "install", "ln"].includes(name)) {
+        const attached = attachedShortTarget(value);
+        if (attached !== null) {
+          consumed.add(position);
+          if (attached) directory = attached;
+          else if (position + 1 < values.length) {
+            directory = values[position + 1];
+            consumed.add(position + 1);
+          }
+        }
       }
     }
-    if (directory !== null) targets = [directory];
-    else if (name === "mv" || name === "ln") {
-      // Moving or hard-linking a protected file removes or exposes it at a
-      // path this guard can no longer see, so every operand is checked.
-      targets = values.filter((value) => !value.startsWith("-"));
-    } else {
-      const positionals = values.filter((value) => !value.startsWith("-"));
-      if (positionals.length >= 2) targets = [positionals[positionals.length - 1]];
-    }
+  }
+  const positionals = values.filter((value, position) => !consumed.has(position) && !value.startsWith("-"));
+  const recursive = values.some((value) => ["-r", "-R", "-a", "--recursive", "--archive"].includes(value)
+    || (/^-[A-Za-z]*[rRa]/.test(value) && !value.startsWith("--")));
+  const checks = [];
+  if (name === "mv") {
+    const destination = directory !== null ? directory : (positionals.length ? positionals[positionals.length - 1] : null);
+    if (destination !== null) checks.push([destination, false]);
+    const sources = directory === null && positionals.length ? positionals.slice(0, -1) : positionals;
+    for (const source of sources) checks.push([source, true]);
+  } else if (name === "ln") {
+    for (const value of positionals) checks.push([value, true]);
+  } else if (["cp", "install", "rsync", "scp"].includes(name)) {
+    const destination = directory !== null ? directory : (positionals.length ? positionals[positionals.length - 1] : null);
+    if (destination !== null) checks.push([destination, recursive]);
   } else if (name === "dd") {
     for (const value of values) {
-      if (value.startsWith("of=")) targets = [value.split("=").slice(1).join("=")];
+      if (value.startsWith("of=")) checks.push([value.split("=").slice(1).join("="), false]);
     }
+  } else if (["rm", "rmdir", "chmod", "chown", "chgrp", "shred", "truncate", "setfacl", "chattr"].includes(name)) {
+    for (const value of positionals) checks.push([value, true]);
   } else {
-    targets = values.filter((value) => !value.startsWith("-"));
+    for (const value of positionals) checks.push([value, false]);
   }
-  for (const target of targets) {
+  for (const [target, ancestors] of checks) {
     const expanded = expandWord(target, env, ctx);
-    checkWritePath(expanded.value, ctx, name + " write");
+    checkWritePath(expanded.value, ctx, name + " write", ancestors);
   }
 }
 
