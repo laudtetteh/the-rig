@@ -125,6 +125,294 @@ Report:
 
 Extract linked issues from PR bodies with GitHub's closing keywords. Do not guess a link from a similar title. Under a non-GitHub tracker, an unlinked PR is not evidence of a missing issue.
 
+### Session state assertion
+
+`$RIG_DIR/memory/SESSION_STATE.md` is written at every green merge and is the first thing the next session reads. An unverified one becomes exactly the stale document it exists to prevent, so assert it against the board instead of trusting its prose:
+
+- **Absent** — say the file is not present and skip the check. A project that has never used it is not a failure.
+- **Not verifiable** — when `$TRACKER` is not `github`, or `gh` is missing or unauthenticated, report `cannot verify (no tracker)` in **What could not be determined** and continue the rest of the sweep.
+- **Mismatch** — every open PR (drafts included) must appear in the **Active lanes** table with a head SHA matching `gh pr view <n> --json headRefOid`; a listed lane whose PR is not open and whose branch does not exist is a finding; the **Next action** must not name a merged or closed PR. A lane may abbreviate the SHA to at least 7 characters. The table's headers name the lane, branch, and SHA cells (`Lane`, `Branch`, `Head SHA` or `Head`); a table without those headers is read positionally, with the SHA found by its hex shape.
+
+The block below is the entire check. It prints one `FINDING:` line per defect, exits non-zero on any mismatch, and never rewrites `SESSION_STATE.md` — repair is a separate request, not part of the audit. Branch existence is read from local and remote-tracking refs; a branch that exists only on the remote and has never been fetched is treated as absent, so fetch before sweeping when that matters.
+
+```bash
+# session-state-check:start
+# Read-only: compares SESSION_STATE.md to the live board. Never rewrites it.
+STATE_FILE="$RIG_DIR/memory/SESSION_STATE.md"
+if [ ! -f "$STATE_FILE" ]; then
+  echo "session state: not present at $STATE_FILE — check skipped"
+elif [ "$TRACKER" != "github" ]; then
+  echo "session state: cannot verify (no tracker: issue-tracking is $TRACKER) — check skipped"
+elif ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
+  echo "session state: cannot verify (no tracker: gh is missing or unauthenticated) — check skipped"
+else
+  python3 - "$STATE_FILE" "$REPO" "$REMOTE" <<'PY'
+import json
+import re
+import subprocess
+import sys
+
+state_path, repo, remote = sys.argv[1:4]
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], capture_output=True, text=True)
+
+
+def cannot_verify(reason):
+    print("session state: cannot verify (no tracker: %s) — check skipped" % reason)
+    raise SystemExit(0)
+
+
+listed = gh("pr", "list", "--state", "open", "--limit", "200",
+            "--json", "number,title,headRefOid,isDraft,headRefName")
+if listed.returncode != 0:
+    cannot_verify(listed.stderr.strip() or "gh pr list failed")
+try:
+    open_rows = json.loads(listed.stdout or "[]")
+except ValueError:
+    cannot_verify("gh pr list returned unreadable JSON")
+
+board = {}
+closed = {}
+unreadable_heads = set()
+for row in open_rows:
+    number = int(row["number"])
+    # The rule names `gh pr view <n> --json headRefOid` as the authority, so the
+    # head is re-read per PR rather than trusted from the list payload alone.
+    detail = gh("pr", "view", str(number), "--json", "number,state,headRefOid")
+    head = str(row.get("headRefOid") or "")
+    if detail.returncode == 0:
+        try:
+            info = json.loads(detail.stdout or "{}")
+        except ValueError:
+            info = {}
+        state = str(info.get("state") or "OPEN").upper()
+        head = str(info.get("headRefOid") or "")
+        if state in ("MERGED", "CLOSED"):
+            closed[number] = state
+            continue
+    if not head:
+        # A partial gh failure must not accuse a correct lane of a bad SHA.
+        unreadable_heads.add(number)
+    board[number] = {"title": str(row.get("title") or ""), "head": head}
+
+try:
+    with open(state_path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+except OSError:
+    print("session state: cannot verify (unreadable state file: %s) — check skipped"
+          % state_path)
+    raise SystemExit(0)
+lines = text.splitlines()
+
+
+def section(heading):
+    for index, line in enumerate(lines):
+        match = re.match(r"^(#+)\s*" + heading + r"\b", line.strip(), re.I)
+        if not match:
+            continue
+        level = len(match.group(1))
+        body = []
+        for following in lines[index + 1:]:
+            deeper = re.match(r"^(#+)\s", following)
+            if deeper and len(deeper.group(1)) <= level:
+                break
+            body.append(following)
+        return body
+    return None
+
+
+def is_separator(cells):
+    return bool(cells) and all(
+        not value or re.fullmatch(r":?-{2,}:?", value) for value in cells
+    )
+
+
+table = []
+for line in section("Active lanes") or []:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        table.append([value.strip() for value in stripped.strip("|").split("|")])
+
+# The header row is optional: a recognised header names the columns, and a
+# headerless table is read positionally.
+header = None
+rows = table
+if len(table) >= 2 and is_separator(table[1]):
+    header, rows = table[0], table[2:]
+elif table and is_separator(table[0]):
+    rows = table[1:]
+
+
+def column(names, fallback):
+    for index, name in enumerate(header or []):
+        lowered = name.lower()
+        if any(token in lowered for token in names):
+            return index
+    return fallback
+
+
+# Never assume a fixed column order. "Head SHA" and "Head" both name the SHA
+# column; with no named column the SHA is found by its shape per row.
+sha_index = column(("sha", "head"), None)
+lane_index = column(("lane",), 0)
+branch_index = column(("branch",), 1)
+# A declared PR column is part of the lane's identity; free text in a gate or
+# next-action cell is not.
+pr_index = column(("pull request",), None)
+if pr_index is None:
+    for index, name in enumerate(header or []):
+        if name.lower().strip() in ("pr", "#", "pull"):
+            pr_index = index
+            break
+
+PR_REF = re.compile(r"#(\d+)")
+HEX_TOKEN = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
+SHORT_HEX = re.compile(r"\b[0-9a-fA-F]{4,40}\b")
+
+
+def cell(cells, index):
+    if index is None or index >= len(cells):
+        return ""
+    return cells[index].strip()
+
+
+def lane_numbers(cells):
+    # Only the lane's own identifier cells name its PR: the lane cell and a
+    # declared PR column. A "#12" in a gate note or a next action belongs to
+    # that cell, not to the lane.
+    raw = cell(cells, lane_index)
+    if pr_index is not None:
+        raw += " " + cell(cells, pr_index)
+    return sorted({int(value) for value in PR_REF.findall(raw)})
+
+
+def lane_branch(cells):
+    raw = cell(cells, branch_index).strip("`* ")
+    if raw.lower() in ("", "-", "n/a", "none", "none yet"):
+        return ""
+    match = re.search(r"[A-Za-z0-9._/-]+", raw)
+    return match.group(0) if match else ""
+
+
+def lane_sha(cells):
+    if sha_index is not None:
+        match = SHORT_HEX.search(cell(cells, sha_index))
+        if not match:
+            return "", "missing"
+        value = match.group(0)
+        return (value, "short") if len(value) < 7 else (value, None)
+    for value in cells:
+        match = HEX_TOKEN.search(value)
+        if match:
+            return match.group(0), None
+    return "", "missing"
+
+
+def branch_exists(branch):
+    if not branch:
+        return False
+    for ref in ("refs/heads/" + branch, "refs/remotes/%s/%s" % (remote, branch)):
+        found = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "--verify", "--quiet", ref],
+            capture_output=True, text=True,
+        )
+        if found.returncode == 0:
+            return True
+    return False
+
+
+findings, notes = [], []
+
+
+def finding(message):
+    if message not in findings:
+        findings.append(message)
+
+
+for number in sorted(board):
+    entry = board[number]
+    matching = [cells for cells in rows if number in lane_numbers(cells)]
+    if not matching:
+        finding("open PR #%d (%s) is missing from Active lanes"
+                % (number, entry["title"] or "untitled"))
+        continue
+    if number in unreadable_heads or not entry["head"]:
+        notes.append("PR #%d cannot verify (gh): head SHA unavailable; SHA check skipped"
+                     % number)
+        continue
+    for cells in matching:
+        actual, problem = lane_sha(cells)
+        expected = entry["head"]
+        if problem == "missing":
+            finding("lane for PR #%d lists no head SHA (current head %s)"
+                    % (number, expected))
+        elif problem == "short":
+            finding("lane for PR #%d lists head %s, which is shorter than 7 characters"
+                    % (number, actual))
+        elif not expected.lower().startswith(actual.lower()):
+            finding("lane for PR #%d lists head %s but the current head is %s"
+                    % (number, actual, expected))
+
+for cells in rows:
+    label = cell(cells, 0).strip("`* ") or "unnamed lane"
+    numbers = lane_numbers(cells)
+    branch = lane_branch(cells)
+    if numbers and not any(number in board for number in numbers):
+        refs = ", ".join("#%d" % number for number in numbers)
+        if branch_exists(branch):
+            notes.append("lane %r names %s, which %s not open; branch %s still exists"
+                         % (label, refs, "are" if len(numbers) > 1 else "is", branch))
+        else:
+            finding("lane %r names %s, which %s no open PR, and no branch %s exists"
+                    % (label, refs, "have" if len(numbers) > 1 else "has",
+                       branch or "(none)"))
+    elif not numbers:
+        if branch_exists(branch):
+            notes.append("lane %r has no PR; branch %s exists" % (label, branch))
+        else:
+            finding("lane %r has no open PR and no branch" % (label,))
+
+next_text = "\n".join(section("Next action") or [])
+next_text += "\n" + "\n".join(
+    re.findall(r"\*\*Next action\*\*:?\s*(.*)", text, re.I)
+)
+for number in sorted({int(value) for value in PR_REF.findall(next_text)}):
+    state = closed.get(number)
+    if state is None and number in board:
+        continue
+    if state is None:
+        detail = gh("pr", "view", str(number), "--json", "number,state,mergedAt")
+        if detail.returncode != 0:
+            notes.append("Next action names #%d; its state could not be read" % number)
+            continue
+        try:
+            state = str(json.loads(detail.stdout or "{}").get("state") or "").upper()
+        except ValueError:
+            notes.append("Next action names #%d; gh returned unreadable JSON" % number)
+            continue
+    if state in ("MERGED", "CLOSED"):
+        finding("Next action names #%d, which is already %s"
+                % (number, state.lower()))
+
+for note in notes:
+    print("NOTE: " + note)
+for item in findings:
+    print("FINDING: " + item)
+if findings:
+    print("session state: FAILED (%d finding(s)) against %d open PR(s)"
+          % (len(findings), len(board)))
+    raise SystemExit(1)
+print("session state: ok (%d open PR(s) matched, %d lane(s) examined)"
+      % (len(board), len(rows)))
+PY
+fi
+# session-state-check:end
+```
+
+A failing block means the sweep's verdict is **failed**, not a warning. Report each `FINDING:` at rank 1 (**Silent wrongness**) with the block's own output as evidence: the state file is what the next session trusts, so a disagreement with the board is misinformation, not hygiene. Do not edit the state file to make the check pass during the audit.
+
 ## Step 3 — Task-file state
 
 Read every file under `$RIG_DIR/tasks/active/`, `$RIG_DIR/tasks/backlog/`, and `$RIG_DIR/tasks/done/`. For each, extract `**Status**`, `**GitHub issue**`, `**Branch**`, and `**PR**`, then check them against the tracker:
@@ -375,7 +663,7 @@ This is its own section, never folded into the findings. One line per unknown:
 - **<what is unknown>** — reason: <missing credential / no runtime / provider error / ambiguous target / scope not available>. Would be settled by: <the check that would answer it>.
 ```
 
-Typical entries: tracker state when `gh` is unauthenticated; another project's doctor result when it has no `bin/rig`; a claim that needs a deployed environment; a session window that was not `exact`; a version comparison where one side was unreadable.
+Typical entries: tracker state when `gh` is unauthenticated; another project's doctor result when it has no `bin/rig`; a claim that needs a deployed environment; a session window that was not `exact`; a version comparison where one side was unreadable; the session state assertion when `gh` is unavailable or `issue-tracking` is not `github`.
 
 Never convert an unknown into a pass. "No findings" for a section you could not execute is wrong; say the section could not be executed and why.
 
@@ -431,6 +719,8 @@ sed -n 's/^issue-tracking:[[:space:]]*//p' <repo>/CLAUDE.md
 bin/rig session resolve --json
 bin/rig base-remote                               # configured base remote (default origin)
 cat <session-file>                                 # created_at, lifecycle.last_event_at
+cat <rig-dir>/memory/SESSION_STATE.md              # Active lanes vs. the open board
+gh pr list --state open --limit 200 --json number,title,headRefOid,isDraft,headRefName
 git status --porcelain=v1
 git diff --name-only <remote>/<base>...HEAD
 git log --format='%H%x09%s' <remote>/<base>..HEAD
