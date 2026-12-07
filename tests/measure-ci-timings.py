@@ -11,6 +11,10 @@ Usage:
     python3 tests/measure-ci-timings.py --log /tmp/a.log --log /tmp/b.log
     python3 tests/measure-ci-timings.py --run <id> --write-weights
 
+The shard count defaults to SHARD_COUNT in .github/workflows/ci.yml. A log from
+an older plan has to name the count that produced it (`--shards 12`, or
+`--matrix <saved plan>`), because TAP numbering only maps onto that plan.
+
 Median across runs is reported; `--write-weights` rewrites
 tests/.ci-shard-weights.json in place (keep a reviewed diff).
 """
@@ -143,11 +147,34 @@ def file_seconds(log_text, matrix):
     return durations
 
 
+def workflow_shard_count():
+    """Read SHARD_COUNT from the workflow the measurement is talking about.
+
+    A literal default here diverges the moment ci.yml changes: TAP numbering
+    only maps onto the plan that produced it, so a stale default silently
+    measures the wrong files. `--shards` and `--matrix` still override this.
+    """
+    workflow = REPO / ".github/workflows/ci.yml"
+    try:
+        text = workflow.read_text()
+    except OSError:
+        raise SystemExit(f"cannot read {workflow}; pass --shards explicitly") from None
+    match = re.search(r"(?m)^  SHARD_COUNT:[ \t]*(\d+)[ \t]*$", text)
+    if not match:
+        raise SystemExit(f"no SHARD_COUNT in {workflow}; pass --shards explicitly")
+    return int(match.group(1))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", action="append", default=[], help="GitHub Actions run id")
     parser.add_argument("--log", action="append", default=[], help="saved `gh run view --log` file")
-    parser.add_argument("--shards", type=int, default=12)
+    parser.add_argument(
+        "--shards",
+        type=int,
+        default=None,
+        help="shard count used to plan (default: SHARD_COUNT from .github/workflows/ci.yml)",
+    )
     parser.add_argument("--repo", help="checkout to measure (defaults to the current directory)")
     parser.add_argument(
         "--matrix",
@@ -158,7 +185,8 @@ def main():
 
     global REPO
     REPO = resolve_repo(args.repo)
-    matrix = historical_matrix(args.matrix, args.shards)
+    shards = args.shards if args.shards is not None else workflow_shard_count()
+    matrix = historical_matrix(args.matrix, shards)
     logs = [gh_log(run) for run in args.run]
     logs += [pathlib.Path(path).read_text(errors="replace") for path in args.log]
     if not logs:

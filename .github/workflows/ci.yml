@@ -33,14 +33,18 @@ env:
   # sized for the observed multiplier rather than the planned one:
   #
   #   9290s of total plan (12 x 774.2) / 18 shards = 516s planned per shard
-  #   516s x 1.73 (worst observed) = 893s = 14.9 min, under the 900s cap
-  #   516s x 1.55 (median of the six main runs) = 800s = 13.3 min
   #
-  # That is a thin margin at the pessimistic end on purpose: the durable fix
-  # is re-measuring the per-file weights, and the count stays at the minimum
-  # that clears the observed worst case so the thousands of runner minutes
-  # spent on CI do not grow faster than the cap requires. Recheck this number
-  # whenever the weights move materially.
+  # The 1.46-1.73x figures are job wall clock, so they already carry the fixed
+  # checkout/install overhead (~45s per job) that does not shrink with the
+  # shard count. Carrying that overhead onto the thinner shard:
+  #   worst run   (1338 - 45)s x 12/18 + 45s = 907s = 15.1 min
+  #   median run  (1200 - 45)s x 12/18 + 45s = 815s = 13.6 min
+  # So the plan clears the 15-minute assertion at 516s while the worst observed
+  # run still lands at 15.0-15.2 min: thin by design, and the assertion is a
+  # cap on the estimate, not a guarantee about the runner. 17 shards would
+  # project to 958s (16.0 min) and be over the cap outright, so 18 is the
+  # floor. The durable fix is re-measuring the per-file weights (#981/#976),
+  # not raising this count again; recheck it whenever the weights move.
   SHARD_COUNT: 18
 
 jobs:

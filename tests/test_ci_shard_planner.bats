@@ -50,6 +50,34 @@ SHARD_COUNT="$(sed -n 's/^  SHARD_COUNT:[[:space:]]*//p' "$WORKFLOW" | tr -dc '0
   esac
 }
 
+# The tests above plan their own matrix from SHARD_COUNT, so they stay green
+# even if ci.yml hardcodes a literal and runs something else entirely. That is
+# the same divergence this file just stopped committing internally (#991), one
+# layer up: assert the workflow actually hands SHARD_COUNT to both invocations.
+@test "the workflow passes SHARD_COUNT to both planner invocations" {
+  local invocations hardcoded lineno step
+
+  # Literal check first: a hardcoded 12 also drops the count below two, and the
+  # literal message names the offending step.
+  hardcoded="$(grep -nE 'plan-ci-shards\.py.*--shards[[:space:]]+[0-9]' "$WORKFLOW" || true)"
+  if [ -n "$hardcoded" ]; then
+    while IFS=: read -r lineno _; do
+      step="$(awk -v n="$lineno" \
+        'NR <= n && /^      - name: / { sub(/^      - name: /, ""); s = $0 } END { print s }' \
+        "$WORKFLOW")"
+      echo "ci.yml hardcodes a shard count in the step \"$step\" ($WORKFLOW:$lineno); pass \"\$SHARD_COUNT\" instead"
+    done <<< "$hardcoded"
+    return 1
+  fi
+
+  invocations="$(grep -cF 'plan-ci-shards.py --shards "$SHARD_COUNT"' "$WORKFLOW" || true)"
+  if [ "$invocations" -ne 2 ]; then
+    echo "ci.yml must pass \"\$SHARD_COUNT\" to the planner twice (plan-shards and test-shard-coverage), found $invocations:"
+    grep -nF 'plan-ci-shards.py' "$WORKFLOW" || true
+    return 1
+  fi
+}
+
 @test "weighted CI shard planner assigns every Bats file exactly once" {
   run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
