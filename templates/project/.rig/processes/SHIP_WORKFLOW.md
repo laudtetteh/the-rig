@@ -671,6 +671,10 @@ Merge gate — PR #<N> @ <head SHA>
   an earlier push.
 - **Review:** label provenance. If the head moved after the review, say so and
   re-run the review or disclose the gap; a stale review never counts as current.
+  Who approved is a host-side setting, and the recipe for it is in the Rig
+  repository:
+  https://github.com/laudtetteh/the-rig/blob/main/docs/review-independence.md.
+  This block covers what was read.
 - **Approving covers:** a merge approval never covers a tag, release, or push to
   the base branch.
 - **Stop after the block.** This is a stop for the user's explicit merge approval.
