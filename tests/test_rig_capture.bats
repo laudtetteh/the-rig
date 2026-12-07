@@ -1,0 +1,152 @@
+#!/usr/bin/env bats
+#
+# tests/test_rig_capture.bats — bin/rig-capture (#993)
+#
+# A capture run must keep the complete output in a gitignored log and put only
+# a bounded summary on stdout, while preserving the wrapped command's status.
+
+REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+# Override only for failure seeding: point the suite at a mutated copy.
+CAPTURE="${RIG_CAPTURE_BIN:-$REPO_ROOT/templates/project/bin/rig-capture}"
+
+setup() {
+  PROJECT="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$PROJECT/.rig/memory"
+  git -C "$PROJECT" init -q
+  git -C "$PROJECT" config user.email test@example.com
+  git -C "$PROJECT" config user.name Test
+  export RIG_CAPTURE_RIG_DIR="$PROJECT/.rig"
+}
+
+# Print the log path from a capture summary held in $output.
+capture_log() {
+  printf '%s\n' "$output" | sed -n 's/^rig-capture: log: //p' | tail -1
+}
+
+@test "capture: 5000-line output is bounded and the full log is retrievable" {
+  run bash "$CAPTURE" -- seq 1 5000
+  [ "$status" -eq 0 ]
+  local summary="$output"
+
+  local log summary_lines
+  log="$(capture_log)"
+  [ -n "$log" ]
+  [ -f "$log" ]
+  [[ "$log" == /* ]] || return 1
+
+  # The full log is complete.
+  [ "$(wc -l < "$log" | tr -d ' ')" -eq 5000 ]
+  seq 1 5000 > "$BATS_TEST_TMPDIR/expected"
+  run cmp -s "$log" "$BATS_TEST_TMPDIR/expected"
+  [ "$status" -eq 0 ]
+
+  # The summary is bounded, states the counts, and names the omitted region.
+  summary_lines="$(printf '%s\n' "$summary" | wc -l | tr -d ' ')"
+  [ "$summary_lines" -lt 200 ]
+  [[ "$summary" == *"rig-capture: output: 5000 lines"* ]] || return 1
+  [[ "$summary" == *"4920 lines omitted"* ]] || return 1
+  [[ "$summary" == *"--- first 40 lines ---"* ]] || return 1
+  [[ "$summary" == *"--- last 40 lines ---"* ]] || return 1
+}
+
+@test "capture: small output is printed in full and is not truncated" {
+  cat > "$BATS_TEST_TMPDIR/small.sh" <<'SH'
+printf 'alpha\nbeta\ngamma\n'
+SH
+
+  run bash "$CAPTURE" -- bash "$BATS_TEST_TMPDIR/small.sh"
+  [ "$status" -eq 0 ]
+
+  [[ "$output" == *"rig-capture: output: 3 lines"* ]] || return 1
+  [[ "$output" == *"alpha"* ]] || return 1
+  [[ "$output" == *"beta"* ]] || return 1
+  [[ "$output" == *"gamma"* ]] || return 1
+  [[ "$output" != *"lines omitted"* ]] || return 1
+  [[ "$output" != *"summary:"* ]] || return 1
+}
+
+@test "capture: a failing command preserves its exit code and the summary names it" {
+  cat > "$BATS_TEST_TMPDIR/failing.sh" <<'SH'
+echo "output from the failing command"
+exit 7
+SH
+
+  run bash "$CAPTURE" -- bash "$BATS_TEST_TMPDIR/failing.sh"
+  [ "$status" -eq 7 ]
+
+  [[ "$output" == *"rig-capture: exit: 7"* ]] || return 1
+  [[ "$output" == *"rig-capture: exit 7"* ]] || return 1
+  [[ "$output" == *"output from the failing command"* ]] || return 1
+}
+
+@test "capture: git add -A stages nothing from the captures directory" {
+  run bash "$CAPTURE" -- echo captured-output
+  [ "$status" -eq 0 ]
+
+  local log gitignore
+  log="$(capture_log)"
+  [ -f "$log" ]
+  gitignore="$PROJECT/.rig/memory/captures/.gitignore"
+  [ -f "$gitignore" ]
+  [ "$(cat "$gitignore")" = "$(printf '*\n!.gitignore')" ]
+
+  run git -C "$PROJECT" check-ignore -q "${log#"$PROJECT"/}"
+  [ "$status" -eq 0 ]
+
+  run git -C "$PROJECT" add -A
+  [ "$status" -eq 0 ]
+  run git -C "$PROJECT" diff --cached --name-only
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"captures/"*".log"* ]] || return 1
+}
+
+@test "capture: error lines from the middle of the output appear in the summary" {
+  cat > "$BATS_TEST_TMPDIR/noisy.sh" <<'SH'
+i=1
+while [ "$i" -le 200 ]; do
+  if [ "$i" -eq 100 ]; then
+    echo "not ok 1 - middle failure"
+  else
+    echo "line $i"
+  fi
+  i=$((i + 1))
+done
+SH
+
+  run bash "$CAPTURE" -- bash "$BATS_TEST_TMPDIR/noisy.sh"
+  [ "$status" -eq 0 ]
+
+  [[ "$output" == *"failure lines (1 matched"* ]] || return 1
+  [[ "$output" == *"L100: not ok 1 - middle failure"* ]] || return 1
+}
+
+@test "capture: secret-shaped tokens stay in the log but never in the summary" {
+  local token="AKIAIOSFODNN7EXAMPLE"
+  cat > "$BATS_TEST_TMPDIR/secret.sh" <<SH
+echo "head $token"
+i=2
+while [ "\$i" -le 200 ]; do
+  if [ "\$i" -eq 100 ]; then
+    echo "not ok 1 - leaked $token"
+  else
+    echo "line \$i"
+  fi
+  i=\$((i + 1))
+done
+echo "tail $token"
+SH
+
+  run bash "$CAPTURE" -- bash "$BATS_TEST_TMPDIR/secret.sh"
+  [ "$status" -eq 0 ]
+  local summary="$output"
+
+  local log
+  log="$(capture_log)"
+  [ -f "$log" ]
+  run grep -Fq "$token" "$log"
+  [ "$status" -eq 0 ]
+
+  [[ "$summary" != *"$token"* ]] || return 1
+  [[ "$summary" == *"[REDACTED]"* ]] || return 1
+  [[ "$summary" == *"L100: not ok 1 - leaked [REDACTED]"* ]] || return 1
+}
