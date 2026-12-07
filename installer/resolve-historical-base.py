@@ -49,7 +49,8 @@ Usage:
         --recorded-hash SHA256 [--hint-revision X.Y.Z] \
         [--installed-version X.Y.Z] [--current PATH] \
         [--repo-root PATH] [--base-branch BRANCH] [--project-name NAME] \
-        [--recorded-render JSON] [--output FILE] [--max-tags N]
+        [--recorded-render JSON] [--render-modes MODES] [--retired-path] \
+        [--output FILE] [--max-tags N]
 
 `--installed-version` is the version the target was on when this upgrade run
 started (.rig/VERSION before the bump). Supplying it adds an ancestry base:
@@ -58,6 +59,11 @@ artifact still existed. That is what rename carry-forward needs (#930). The
 recorded baseline is still resolved when it is available, and #942 keeps
 whichever of the two is nearer to the file on disk. Without the flag,
 resolution is the unchanged content-addressed scan.
+
+`--retired-path` marks a path with no current template (retired or renamed).
+Its baseline may predate the current per-path substitution policy, so when the
+`--render-modes` attempt finds no proof the resolver retries with the legacy
+unrestricted rendering (#971). It is only valid for such a path.
 
 Prints one JSON report line to stdout and exits 0 (resolved, base written to
 --output when given), 1 (refused, with a precise `reason`), or 2 (I/O failure).
@@ -252,6 +258,11 @@ def renderings(raw, values, modes=None):
     that never landed on disk and hides the real baseline (#963). When the
     caller omits `modes`, the historical all-placeholders behaviour is kept
     for direct resolver invocations.
+
+    `modes=None` is the legacy unrestricted form. It is no longer reached for
+    a current path through `--render-modes ""` — an empty set means "verbatim"
+    — but it remains the second attempt a retired path may need (#971); see
+    `render_mode_sets()`.
 
     `values` is (repo_root, base_branch, project_name, upstream). Issue #963:
     callers pass more than one set — today's project values and the values the
@@ -659,15 +670,38 @@ def render_value_sets(args, alternate_upstream=None):
             yield historical
 
 
+def render_mode_sets(args):
+    """The substitution-mode sets to try for one baseline, in order.
+
+    The mode-restricted policy install.sh passes describes the path *today*.
+    A retired or renamed old path has no current template (#971), and its
+    baseline was rendered by an older installer that may have substituted
+    placeholders the current policy no longer assigns to that path. For those
+    paths -- and only those, which the caller marks with `--retired-path` --
+    the legacy unrestricted rendering is tried as a *second* attempt after the
+    current policy fails. Keeping it second means a proof the current policy
+    can produce always wins, and a current path never widens: that is what
+    #963 fixed. Widening is safe for a retired path because there is no
+    current template there, so no rendered upstream document can be written
+    from it.
+
+    `None` means unrestricted; `""` means verbatim (raw bytes only).
+    """
+    current = getattr(args, "render_modes", None)
+    if not getattr(args, "retired_path", False) or current is None:
+        return [current]
+    return [current, None]
+
+
 def matches(args, raw, alternate_upstream=None):
     """The rendering of `raw` that equals the recorded baseline, or None."""
     if raw is None:
         return None
-    modes = getattr(args, "render_modes", None)
     for values in render_value_sets(args, alternate_upstream):
-        for rendered in renderings(raw, values, modes):
-            if sha256(rendered) == args.recorded_hash:
-                return rendered
+        for modes in render_mode_sets(args):
+            for rendered in renderings(raw, values, modes):
+                if sha256(rendered) == args.recorded_hash:
+                    return rendered
     return None
 
 
@@ -715,12 +749,12 @@ def select_rendering(args, raw):
     """
     candidates = []
     seen = set()
-    modes = getattr(args, "render_modes", None)
     for values in render_value_sets(args):
-        for rendered in renderings(raw, values, modes):
-            if rendered not in seen:
-                seen.add(rendered)
-                candidates.append(rendered)
+        for modes in render_mode_sets(args):
+            for rendered in renderings(raw, values, modes):
+                if rendered not in seen:
+                    seen.add(rendered)
+                    candidates.append(rendered)
     if not candidates:
         candidates = [raw]
     if args.current:
@@ -1040,6 +1074,17 @@ def main():
         ),
     )
     parser.add_argument("--output")
+    parser.add_argument(
+        "--retired-path",
+        action="store_true",
+        help=(
+            "mark that the installed path has no current template (it was "
+            "retired or renamed). Only valid for such a path: after the "
+            "mode-restricted attempt fails, the resolver retries with the "
+            "legacy unrestricted rendering (#971). Passing this for a path "
+            "Rig still ships would weaken the #963 guarantee."
+        ),
+    )
     parser.add_argument("--max-tags", type=int, default=0)
     args = parser.parse_args()
     if args.recorded_render:

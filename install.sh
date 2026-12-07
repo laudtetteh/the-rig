@@ -350,6 +350,27 @@ project_template_placeholders() {
   esac
 }
 
+# True when `$rel` is an artifact the current release ships: a project-template
+# file exists at that installed path, or a generated Codex mirror's canonical
+# Claude command still exists (generated skill trees have no template file of
+# their own). A retired or renamed old path fails both. This is the only test
+# that separates "today's path" from "historical path" for
+# resolve_historical_base() (#971): an empty placeholder set is a real policy
+# for a verbatim file, never a signal that the path is gone.
+project_artifact_shipped() {
+  local rel="$1" name
+  [[ -e "$PROJECT_TEMPLATES/$rel" ]] && return 0
+  case "$rel" in
+    .agents/skills/*|.codex/skills/*)
+      name="${rel#*/skills/}"
+      name="${name%%/*}"
+      [[ -n "$name" && -f "$PROJECT_TEMPLATES/.claude/commands/$name.md" ]]
+      return
+      ;;
+  esac
+  return 1
+}
+
 rendered_project_template_hash() {
   local src="$1"
   local base="${2:-}"
@@ -4440,6 +4461,16 @@ resolve_historical_base() {
   case "$rel" in
     .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
   esac
+  # Issue #971: the mode set above describes what Rig ships *today*. A retired
+  # or renamed old path has no current template, and its baseline was rendered
+  # by an older installer whose policy this release no longer describes, so an
+  # empty set would make the baseline unprovable and report an untouched file
+  # as a user customization. Mark the path so the resolver retries with the
+  # legacy unrestricted rendering after the restricted attempt fails. Safe
+  # because no template is written from a path Rig no longer ships. A path
+  # that still ships keeps exactly the restricted behaviour (#963).
+  local -a shipped_arg=()
+  project_artifact_shipped "$rel" || shipped_arg=(--retired-path)
   # The manifest hash was recorded against the *absolute* target path (see
   # rendered_project_template_hash(), which uses `cd "$TARGET" && pwd`), but
   # $TARGET is stored raw from --target and may be relative. Passing the raw
@@ -4482,6 +4513,7 @@ resolve_historical_base() {
     --base-branch "${BASE_BRANCH:-}" \
     --project-name "${PROJECT_NAME:-}" \
     --render-modes "$render_modes" \
+    ${shipped_arg[@]+"${shipped_arg[@]}"} \
     --output "$out" 2>/dev/null)"
   status=$?
   set -e
