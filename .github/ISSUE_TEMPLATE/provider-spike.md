@@ -16,14 +16,31 @@ absent (no record found). Never write "works" or "supported" without a probe
 result. This issue is a planning artifact, not a support claim.
 -->
 
-## Provider
+## Provider evidence
 
-<!-- Name the provider and the exact surface: Claude Code, Codex, OpenCode,
-GitHub Copilot CLI, Copilot VS Code, Cursor Agents Window, grok TUI, Gemini CLI,
-Qwen Code, Kiro CLI, Cline CLI/extension, Windows/WSL2. Include the package name
-when two lines share a product name. -->
+<!-- Complete every field when this touches a provider surface, and write
+"not provider-specific" when it does not. Matches the "Provider claims" rule in
+$RIG_DIR/rules/verification.md. -->
 
-## Surface(s)
+- **Provider and surface**: <!-- Name the provider and the exact surface: Claude Code, Codex, OpenCode, GitHub Copilot CLI, Copilot VS Code, Cursor Agents Window, grok TUI, Gemini CLI, Qwen Code, Kiro CLI, Cline CLI/extension, Windows/WSL2 — and one of delivery, enforcement, identity, observation, or platform/shell. Include the package name when two lines share a product name. -->
+- **Observed version range**: <!-- The provider/tool version range where the finding was observed, and the exact build/checksum when the claim is runtime-specific. Distinguish provider version from model version. Example: "CLI 1.0.117-1.0.121". -->
+- **Channel**: <!-- stable / preview / nightly / prerelease; the channel the observed version shipped on, and the date checked. -->
+- **Fixed-in version**: <!-- The release that carries the fix, if any. A closed issue is not a fix: name the release or write "unconfirmed". Write "none found" when no vendor fix exists. Delete only if the field truly does not apply, and say why. -->
+- **Current stable**: <!-- Latest stable version verified at spike time and whether the finding reproduces there: "fixed, no longer reproduces" or "still reproduces on X". -->
+- **Prior art**: <!-- Canonical fix, accepted community workaround, third-party tool, or "no known fix". Record the source and date, what it actually solves, its limits, and its cost. Prefer two independent corroborating sources before treating a workaround as reliable. If a vendor fix already covers this, close the issue as already solved. -->
+- **Coexistence**: <!-- What happens when The Rig (or another provider's config) is installed in the same repo? Cover duplicate hooks, shared instruction files, skill/command name collisions, one provider reading another's config, and upgrade/uninstall ordering. Name the provider tier the finding assumes (global vs project). -->
+- **Probe**: <!-- The exact, runnable probe that would turn this finding into a fact. State the positive control (allow) as well as the negative case (deny/block), the isolated HOME/XDG/config root, and the raw payload or output to capture. A probe that cannot fail is worse than no probe. -->
+
+```bash
+# Paste the probe command or fixture path here.
+```
+
+Expected result:
+
+<!-- What pass and fail look like. Include the version gate and the negative
+control. -->
+
+### Surface(s)
 
 - [ ] Delivery — instructions, commands, skills, rules
 - [ ] Enforcement — hook, deny, pre-write guard, commit policy
@@ -31,33 +48,6 @@ when two lines share a product name. -->
 - [ ] Observation — lifecycle events, compaction, end, logs
 - [ ] Platform / shell — WSL2, Git Bash, native Windows, path dialect
 - [ ] Other:
-
-## Observed version range
-
-<!-- The provider/tool version range where the finding was observed, and the
-exact build/checksum when the claim is runtime-specific. Distinguish provider
-version from model version. Example: "CLI 1.0.117-1.0.121". -->
-
-## Fixed-in version
-
-<!-- The release that carries the fix, if any. A closed issue is not a fix:
-name the release or write "unconfirmed". Write "none found" when no vendor fix
-exists. Delete only if the field truly does not apply, and say why. -->
-
-## Current stable
-
-<!-- Latest stable version verified at spike time, the channel it came from
-(stable/preview/nightly/prerelease), and the date checked. Note whether the
-finding reproduces there: "fixed, no longer reproduces" or "still reproduces on
-X". -->
-
-## Prior art / workaround
-
-<!-- Canonical fix, accepted community workaround, third-party tool, or "no
-known fix". Record the source and date, what it actually solves, its limits, and
-its cost. Prefer two independent corroborating sources before treating a
-workaround as reliable. If a vendor fix already covers this, close the issue as
-already solved. -->
 
 ## Corroboration
 
@@ -68,29 +58,6 @@ List contradictions explicitly rather than picking the convenient one. -->
 | Source | Date | Label | What it establishes |
 |---|---|---|---|
 |  |  |  |  |
-
-## Coexistence
-
-<!-- What happens when The Rig (or another provider's config) is installed in
-the same repo? Cover duplicate hooks, shared instruction files, skill/command
-name collisions, one provider reading another's config, and upgrade/uninstall
-ordering. Name the provider tier the finding assumes (global vs project). -->
-
-## Probe to run
-
-<!-- The exact, runnable probe that would turn this finding into a fact. State
-the positive control (allow) as well as the negative case (deny/block), the
-isolated HOME/XDG/config root, and the raw payload or output to capture. A probe
-that cannot fail is worse than no probe. -->
-
-```bash
-# Paste the probe command or fixture path here.
-```
-
-Expected result:
-
-<!-- What pass and fail look like. Include the version gate and the negative
-control. -->
 
 ## Provider impact
 
