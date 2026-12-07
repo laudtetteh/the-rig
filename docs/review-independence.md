@@ -138,10 +138,10 @@ repository at `$RIG_DIR` (for example `~/.rig/projects/<project>/`), with
 they stay in place and are git-excluded per clone through `.git/info/exclude`,
 as are `.mcp.json` and `.github/` in that mode.
 
-The difference matters for ownership. A relocated directory is not a repository
-path at all, so no CODEOWNERS pattern can cover it: protect the repository that
-stores the external copy with the same ruleset and CODEOWNERS pattern, or record
-that the external copy has no review gate. An excluded-in-place path is still a
+The difference matters for ownership. A relocated directory is not a path in
+this repository, so no CODEOWNERS pattern can cover it: protect the repository
+that stores the external copy with the same ruleset and CODEOWNERS pattern, or
+record that the external copy has no review gate. An excluded-in-place path is still a
 repository path that a CODEOWNERS pattern can own, but the rule only matches
 once that path is tracked, and the clone that wrote the exclude does not track
 it. Do not add a CODEOWNERS line for a path GitHub never receives.
