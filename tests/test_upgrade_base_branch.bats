@@ -262,6 +262,33 @@ PY
   grep -Fq 'local note: keep' "$f"
 }
 
+@test "upgrade keeps a documented placeholder in a customized upstream-only command" {
+  # #963 finding 1/#971 control: rig-upgrade.md documents and compares against
+  # [BASE_BRANCH] but the installer substitutes only the upstream slug, so its
+  # per-path mode set is "upstream", never "base". A base-branch change must
+  # converge the user's edit without rewriting the documented placeholder and
+  # without claiming the baseline was rendered with an earlier base.
+  install_project repo develop
+  local f="$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  _prepend_customization "$f" "<!-- local upgrade note: keep -->"
+
+  python3 - "$TEST_PROJECT/CLAUDE.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+open(path, "w", encoding="utf-8").write(
+    text.replace("base-branch: develop", "base-branch: main", 1))
+PY
+
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --tracking repo --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Converged: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" != *"was rendered with an earlier"* ]] || return 1
+  grep -Fq 'local upgrade note: keep' "$f"
+  grep -Fq -- '[BASE_BRANCH]' "$f"
+}
+
 @test "upgrade converges a customized command after the upstream slug is retargeted" {
   local source="$TEMP_DIR/rig-source"
   git clone -q --no-hardlinks "$REPO_ROOT" "$source"

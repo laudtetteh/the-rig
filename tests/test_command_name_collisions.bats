@@ -14,6 +14,9 @@ REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 RESERVED="$REPO_ROOT/installer/reserved-command-names.txt"
 PRIOR_RELEASE="v1.29.2"
 PRE_498_RELEASE="v1.26.1"
+# A release old enough to still ship the unprefixed command names and to have
+# recorded them before the per-path render allowlist existed (#971).
+PRE_RENAME_RELEASE="v1.20.0"
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
@@ -330,6 +333,75 @@ assert doc["summary"]["removed_obsolete"] >= 5, doc["summary"]
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.claude/commands/ship.md" ]
   [ -f "$TEST_PROJECT/.claude/commands/rig-ship.md" ]
+}
+
+# Issue #971: a retired command's baseline was rendered by the installer of its
+# own release, before the current per-path allowlist knew that name. The empty
+# mode set for "not shipped today" must not be read as "copied verbatim": that
+# made an untouched old file unprovable, so it was carried forward with false
+# conflicts and the new file kept stale content.
+assert_retired_command_upgrade() {
+  local release="$1" base="$2" old_rel=".claude/commands/post-merge.md" new_rel=".claude/commands/rig-post-merge.md"
+  git -C "$TEST_PROJECT" checkout -q -b "$base" 2>/dev/null || true
+  install_release "$release" --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --base-branch "$base" --tracking repo --strategy merge --project-agent claude
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [ -f "$TEST_PROJECT/$old_rel" ]
+
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  printf '%s\n' "$output" | grep -Fxq "Carried forward from renamed paths: 0" || return 1
+  printf '%s\n' "$output" | grep -Fxq "Converged with conflicts (review required): 0" || return 1
+  printf '%s\n' "$output" | grep -Fxq "RIG_UPGRADE_REVIEW_REQUIRED=0" || return 1
+  [ ! -e "$TEST_PROJECT/$old_rel" ] || { echo "untouched $old_rel was not retired"; return 1; }
+  [ -f "$TEST_PROJECT/$new_rel" ] || return 1
+  if grep -Fq '[BASE_BRANCH]' "$TEST_PROJECT/$new_rel"; then
+    echo "placeholder leaked into $new_rel"
+    return 1
+  fi
+  # The stageability/scope block is new content the retired command must not
+  # have blocked: the installed file is today's rendered template, byte for
+  # byte, not stale old content with conflicts merged in.
+  grep -Fq 'stageability gate' "$TEST_PROJECT/$new_rel"
+  python3 - "$REPO_ROOT/templates/project/$new_rel" "$TEST_PROJECT/$new_rel" \
+    "$REPO_ROOT/installer/upstream-repo.txt" "$base" <<'PY'
+import sys
+template, installed, upstream_file, base = sys.argv[1:]
+slug = next(line.strip() for line in open(upstream_file, encoding="utf-8")
+            if line.strip() and not line.lstrip().startswith("#"))
+expected = (open(template, encoding="utf-8").read()
+            .replace("[BASE_BRANCH]", base).replace("[UPSTREAM_REPO]", slug))
+actual = open(installed, encoding="utf-8").read()
+assert actual == expected, "installed command is not the rendered current template"
+PY
+}
+
+@test "upgrade: an untouched post-merge.md from a pre-rename release is retired (base main)" {
+  assert_retired_command_upgrade "$PRE_RENAME_RELEASE" main
+}
+
+@test "upgrade: an untouched post-merge.md from a pre-rename release is retired (base develop)" {
+  assert_retired_command_upgrade "$PRE_RENAME_RELEASE" develop
+}
+
+@test "upgrade: a customized post-merge.md from a pre-rename release is still carried, not deleted" {
+  install_release "$PRE_RENAME_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent claude
+  [ "$status" -eq 0 ]
+  printf '\n<!-- team post-merge tweak -->\n' >> "$TEST_PROJECT/.claude/commands/post-merge.md"
+
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Carried customization from .claude/commands/post-merge.md into .claude/commands/rig-post-merge.md"* ]] || return 1
+  printf '%s\n' "$output" | grep -Fxq "Carried forward from renamed paths: 1" || return 1
+  # The old file stays for the user to delete, and the tweak lands exactly once
+  # in the new command (the fallback must widen the base proof, not duplicate
+  # or drop the customization).
+  grep -Fq 'team post-merge tweak' "$TEST_PROJECT/.claude/commands/post-merge.md"
+  [ "$(grep -c 'team post-merge tweak' "$TEST_PROJECT/.claude/commands/rig-post-merge.md")" -eq 1 ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-post-merge.md" ]
 }
 
 @test "upgrade: user-owned CLAUDE.md naming retired commands gets a warning, a clean one does not" {
