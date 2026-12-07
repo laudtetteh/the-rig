@@ -386,6 +386,11 @@ upgrade.
 > still uses plain `--strategy upgrade` shown above. See `docs/customizing.md`
 > and `.rig/processes/UPGRADE_WORKFLOW.md` for the full contract.
 
+**Operator runbook:** [docs/upgrade-runbook.md](docs/upgrade-runbook.md) covers
+every upgrade strategy and its default, where reports and backups live, how to
+read a conflict report and resolve `ours`/`markers`, recovery and rollback, exit
+codes, and the per-provider limits of the global layer.
+
 **After the installer runs:** check how many files changed before committing.
 
 ```bash

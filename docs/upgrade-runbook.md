@@ -1,0 +1,636 @@
+# Upgrade runbook
+
+> **Document class:** repository docs — tracked, shipped, and reviewed against
+> the release commit.
+>
+> **Provider scope:** Claude Code and Codex at both layers; OpenCode at the
+> project tier only. The Rig installs no OpenCode global layer, and OpenCode
+> global selection is rejected. This is per-provider capability, not a uniform
+> surface — see [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md).
+>
+> **Basis:** `VERSION` 1.35.0. The #963 baseline-render change is still open
+> (PR #971) and is not yet in this tree; section 7 labels that behavior as
+> pending and documents the current fallback beside it.
+
+This is the operator view of an upgrade: what each mode does, where its
+evidence lives, how to read a conflict, how to undo or recover, and what the
+exit codes mean. The full agent-driven output contract remains in
+`$RIG_DIR/processes/UPGRADE_WORKFLOW.md`; the installed `/rig-upgrade` command
+orchestrates the same installer.
+
+---
+
+## 1. Before you upgrade
+
+1. Refresh the installer checkout you intend to run, and read its `VERSION`:
+
+   ```bash
+   git -C ~/tools/the-rig pull --ff-only origin main
+   cat ~/tools/the-rig/VERSION
+   ```
+
+   Release tags must be reachable for customized-file convergence. In a
+   shallow clone, run `git -C ~/tools/the-rig fetch --tags` first. Without
+   them, only the checked-out template can serve as a merge base and older
+   files refuse with a base-resolution reason — that is not a content
+   conflict.
+
+2. Confirm the tracking mode. An existing `.rigpath`, or an existing in-repo
+   `.rig/` that is either committed or git-excluded, is detected automatically.
+   Pass `--tracking` only when detection would be ambiguous.
+
+3. Remember what the bare command does. Running `install.sh` with no flags
+   shows the intent menu, whose default is **2) New project** (`merge`), not
+   Upgrade. Choose **3) Upgrade** or pass `--strategy upgrade` explicitly.
+
+4. Know which layer you are changing. The installer's layer flags are
+   `--project-only` and `--global-only`; `--scope` is a `/rig-upgrade` wrapper,
+   not an installer flag. Omit both layer flags for the combined flow. Passing
+   `--strategy`, `--target`, `--project-only`, or `--global-only` makes
+   confirmation prompts take their documented defaults, but the intent menu
+   still appears when `--strategy` is omitted, and `--strategy interactive`
+   still prompts per file.
+
+---
+
+## 2. Strategies and modes
+
+### 2.1 Install strategies
+
+`--strategy` selects file handling. It is orthogonal to `--target` and
+`--tracking`.
+
+| Strategy | What it does | Typical use | Default? |
+|---|---|---|---|
+| `merge` | Smart-merges `.claude/settings.json`; skips every other existing file | First install, new project, drop-in | Yes — intent-menu default (choice 2) |
+| `upgrade` | Updates Rig-owned files, preserves user-owned files, converges customized Rig-owned files, journaled | Upgrading an existing install | No — intent-menu choice 3 |
+| `overwrite` | Replaces all Rig-owned files after backing up the originals | Repair / reset | No — intent-menu choice 4 |
+| `interactive` | Asks per file | Custom path | No |
+| `skip` | Keeps every existing file; installs only missing ones | Custom path | No (menu default inside Custom is 2, `skip`) |
+| `agent-plan` | Read-only classification; emits one JSON document; zero writes, backups, journals, snapshots, or reports | Preview before an agent applies | No |
+| `agent-upgrade` | Applies the same safe and convergeable actions as `upgrade`, emits one JSON document, exits `3` when review is still needed | Agent- or script-driven upgrade | No |
+
+A plain `--strategy upgrade` converges too. Convergence is a property of the
+upgrade path, not of agent mode: agent mode changes the *output contract*
+(JSON, exit `3`), not the merge rules.
+
+`/rig-upgrade` defaults to `--mode=agent` (`agent-upgrade`) and falls back to
+it in non-interactive contexts. `--mode=classic` selects the per-file
+`--strategy upgrade` flow.
+
+### 2.2 Conflict modes
+
+`--conflicts` controls how a hunk that both sides changed is resolved. It is
+accepted by `upgrade`, `agent-plan`, and `agent-upgrade`.
+
+| Mode | Behavior on a conflicting hunk | Default? |
+|---|---|---|
+| `ours` | Keep your side of that block; apply every non-conflicting upstream hunk | Yes |
+| `markers` | Write diff3 markers in place so you can resolve them | No |
+| `ask` | Prompt once per block with base/yours/incoming; falls back to `ours` without a terminal, and says so | No |
+
+An invalid value exits `2` rather than silently coercing. Structured documents
+(JSON, TOML, frontmatter) merge per key: `markers` has no established meaning
+there, so it is treated as `ours` with a note in the conflict report.
+
+### 2.3 Agent modes
+
+| Invocation | Writes? | Emits | Exit |
+|---|---|---|---|
+| `--strategy agent-plan` | No | One JSON plan | `0` success, `3` refused, anything else fatal |
+| `--strategy agent-upgrade` | Yes, safe and convergeable actions | One JSON result plus `report_path` / `rollback_id` when a mutation occurred | `0` success, `3` refused, anything else fatal |
+
+`agent-plan` writes no upgrade report and takes no preflight snapshot. It is
+provably read-only.
+
+### 2.4 Tracking modes
+
+| `--tracking` | Where `$RIG_DIR` lives | Git visibility |
+|---|---|---|
+| `repo` | `<project>/.rig` | Committed with the project |
+| `local` | `<project>/.rig` | Excluded through `.git/info/exclude` or the project `.gitignore` |
+| `external` | The path in `.rigpath` (requires `--rig-dir`) | Outside the repo; only `.rigpath` is special |
+| `stealth` | `~/.rig/projects/<project>` by default | Zero Rig traces in git; stealth hooks live in `.git/hooks/` |
+
+Stealth is the default for a fresh non-interactive install with no recorded
+tracking mode (and the tracking menu's default is 4). Existing installs are
+auto-detected instead, so an upgrade keeps the mode it was installed with.
+`--tracking external` requires `--rig-dir`.
+
+The tracking mode decides which of the paths in section 3 apply. It also
+decides what is committable after an upgrade: stealth has nothing to commit,
+external and local commit project files but never `$RIG_DIR`, and repo commits
+the project files plus `$RIG_DIR` bookkeeping.
+
+---
+
+## 3. Where reports and backups live
+
+`$RIG_DIR` below means the project's Rig directory for `repo` / `local`
+tracking, or the external directory named by `.rigpath` for `external` /
+`stealth`.
+
+| Artifact | Path | Written when |
+|---|---|---|
+| Upgrade report | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` mutation; never by `agent-plan` |
+| Report metadata | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` | Beside the report; holds the pre-run manifest pair and `$RIG_DIR/VERSION` |
+| Conflict reports | `$RIG_DIR/upgrade-conflicts/YYYYMMDD_HHMMSS_PID/` | One directory per run; one bounded JSON file per affected artifact |
+| Backup transaction | `<base>/.rig-backup/.in-progress/` while running, renamed to `<base>/.rig-backup/YYYYMMDD_HHMMSS_PID/` on success | `upgrade` / `agent-upgrade` writes |
+| Preflight snapshot | `<project>/.rig-backup/preflight-snapshots/<timestamp>_<pid>/` for `repo` / `local`, or `$EXTERNAL_RIG_DIR/preflight-snapshots/` | Once per real `upgrade` / `agent-upgrade` run, before the first project write |
+| Non-upgrade backups | `<base>/.rig-backup/<timestamp>/`, or `$EXTERNAL_RIG_DIR/backups/<timestamp>/` | `merge`, `overwrite`, `interactive` |
+
+`<base>` is the project root for project files and the external Rig directory
+for `$RIG_DIR/…` files. For the Claude global layer it is `$HOME` when the
+Claude root lives under `$HOME` (otherwise that root's parent); the Codex layer
+uses its Rig artifact root (`$CODEX_HOME` when set, `$HOME` otherwise). A
+default install therefore leaves global backups under `$HOME/.rig-backup/`,
+and a relocated `CODEX_HOME` leaves them under `$CODEX_HOME/.rig-backup/`.
+
+The report is a rollback contract, not a log:
+
+- It is written `0600`; the metadata directory is `0700`.
+- It records paths and metadata only — never file contents.
+- Per changed path it records the operation (`created`, `modified`, `deleted`),
+  storage root, relative path, before/after hash, mode and type, and either a
+  backup path or `absent_before`.
+- It also records `rollback_id`, version before/after, backup root, preflight
+  snapshot, and the pre-run metadata snapshot.
+- A run that changed nothing writes no report, because there is nothing to roll
+  back to.
+
+Reports and conflict reports are ignored inside repo-tracked installs through
+`$RIG_DIR/.gitignore` (`/upgrade-reports/`, `/upgrade-conflicts/`). A root
+`.rig-backup/` is **not** added to that ignore file in `repo` or `local` mode:
+check `git status` and keep it out of commits. `stealth` excludes `.rig-backup/`
+automatically.
+
+Nothing prunes reports, conflict reports, or timestamped backups today, except
+the preflight snapshot, which keeps the five most recent. Retention is planned
+in #928 (section 9).
+
+---
+
+## 4. Reading a conflict report
+
+Start with the summary the installer printed. A classic upgrade lists
+`Converged with conflicts: <path>` with the number of kept blocks and the
+conflict-report path. An agent upgrade places the same artifact in
+`conflicts[]` and adds `conflict_reports[]` plus `conflict_report_dir`; a
+partial result also sets `partial_convergence: true`.
+
+Each report file is JSON with these fields:
+
+| Field | Meaning |
+|---|---|
+| `path` | The artifact's project-relative path |
+| `kind` | `text-partial`, `structured-partial`, `rename-carried-partial`, or `refused` |
+| `mode` / `fallback` | The effective conflict mode, and any substitution the format forced (`markers` → `ours` on structured files, for example) |
+| `reason` | The merge helper's explanation. With #963 (pending), it carries the specific resolver cause when no base resolved; before that, it is the generic no-base sentence. |
+| `no_base` / `base_source` | Whether a trusted base was found, and which lifecycle produced it |
+| `conflict_count` | The true number of conflicting hunks or keys |
+| `conflicts[]` | Up to 50 entries with `path`, `lines`, `resolution`, and bounded `base` / `current` / `incoming` snippets (400 characters each) |
+| `truncated` | `true` when more than 50 conflicts existed and `conflicts[]` was bounded |
+
+`merged_output` is reserved by the payload schema but no current call site
+populates it; use `conflicts[].lines` and the file on disk.
+
+`refused` means nothing was merged for that artifact: there was no provable
+base, the helper was unavailable, or a structured document could not be
+parsed. The file is untouched, and the report plus the printed reason is the
+diagnosis.
+
+Read `kind` and `reason` before editing anything. A `refused` report is a
+resolution problem; a `text-partial` report is a review problem, and the file
+has already been written with that resolution.
+
+---
+
+## 5. Resolving `ours` and `markers`
+
+### 5.1 After `ours` (the default)
+
+The merge already happened. Every non-conflicting upstream hunk landed, and
+each colliding hunk kept your side. Your next step is review, not repair:
+
+1. Read the report's `conflicts[]` entries for the kept blocks.
+2. Decide whether the incoming side of any block should replace yours.
+3. Edit the file directly if it should.
+4. Re-run the upgrade. A resolved file stays `customized` — its manifest
+   baseline is the Rig template, not your merged bytes — and converges again
+   without re-reporting the same block once your side matches the incoming
+   template.
+
+The merge baseline is deliberately the template the new version would install,
+not the merged result, so a later upgrade can still tell your customization
+from an upstream change. Do not expect a partial merge to be recorded as
+"converged clean"; `converged-partial` keeps review required.
+
+### 5.2 After `markers`
+
+The file contains diff3 markers. They are written at column 1; the shape is:
+
+```
+  <<<<<<< yours
+  ...your side of the block...
+  ||||||| base
+  ...the historical base...
+  =======
+  ...the incoming Rig block...
+  >>>>>>> incoming
+```
+
+(the example is indented for readability; real markers start at the beginning
+of the line)
+
+1. Find every marker:
+
+   ```bash
+   grep -n '^<<<<<<<\|^|||||||\|^=======$\|^>>>>>>>' <path>
+   ```
+
+2. Resolve each block by editing the file: keep one side, combine both, or
+   write new text. Delete the marker lines and the base section.
+3. Confirm no markers remain, then re-run the upgrade. Do not hand-edit the
+   manifest to declare the file resolved — the manifest records what Rig would
+   install, and a forged baseline makes the next three-way merge wrong.
+
+`markers` is not usable on JSON/TOML/frontmatter documents; the installer
+records the fallback in the report and resolves those per key instead.
+
+### 5.3 After a structured partial merge
+
+JSON, TOML, and frontmatter artifacts merge per key. In the conflict report, a
+structured conflict is an entry in `conflicts[]` whose `path` is the key path
+(for example `settings.timeout`). In the agent JSON, those key paths appear in
+the `conflicts[].details[]` array; the merge helper's raw `conflict_keys` array
+is not part of the conflict-report file. Under `ours` the conflicting key kept
+your value and every other upstream key applied. Review the named keys, edit
+them if needed, and re-run. A structured document is refused whole only when it
+cannot be parsed or no trusted base exists — never merely because one key
+conflicted.
+
+### 5.4 When no partial merge was possible
+
+`refused` / `skipped-customized` for a Rig-owned artifact means the file is
+untouched and the old baseline is still unresolved. A manual edit alone does
+not clear that: the next upgrade sees the same customized bytes against the
+same unprovable baseline and refuses again. Rebaseline it through the
+installer, then keep your edit:
+
+1. Save your version of the file.
+2. Rebaseline with one of:
+   - accept the incoming template at an interactive classic prompt
+     (`o` overwrite on the raw installer; `/rig-upgrade --mode=classic`
+     presents `[a]ccept template`);
+   - remove the file and re-run the upgrade, so the installer recreates it and
+     records a fresh baseline;
+   - use `--strategy overwrite` (Repair) for a broader reset — it backs up the
+     originals first.
+3. Re-apply your customization from the saved copy and review the diff.
+4. Re-run the upgrade to confirm it converges.
+
+Agent mode will not prompt. It exits `3` and names the path with repair
+guidance; re-running unchanged against the same unresolved file refuses again
+by design.
+
+---
+
+## 6. Recovery, rollback, and exit codes
+
+### 6.1 An interrupted upgrade: the journal and `--recover`
+
+Use recovery when a run died partway — killed, full disk, permission error.
+The crash journal is `<base>/.rig-backup/.in-progress/`, which also holds the
+backups needed to restore it.
+
+The next ordinary upgrade detects a readable `.journal`, prints
+`Interrupted Rig upgrade detected; restoring its last transaction.`, restores
+the recorded backups and removes the files the dead run created (in reverse),
+drops the `.in-progress` directory, and continues the run. Recovery adds no
+failure of its own; the run then reports its normal result. You do not need
+`--recover` for that path.
+
+An unsafe path in the journal or a missing backup stops recovery with exit `2`
+and leaves the journal for inspection. Fix the reported path and retry.
+
+Run `--recover` to replay the journal on its own — it restores the interrupted
+transaction without applying a new version:
+
+```bash
+# Project layer. Tracking is auto-detected from .rigpath / the existing .rig/.
+./install.sh --project-only --target /path/to/project --recover
+
+# Global layer only (no project selector needed).
+./install.sh --global-only --recover
+```
+
+It replays the same journal and exits `0`; it does not apply a new version, and
+it exits `0` when there is nothing to restore.
+
+If `.in-progress` exists **without** a readable `.journal`, there is nothing to
+replay. The ordinary upgrade refuses with:
+
+```
+An interrupted upgrade transaction exists at <base>/.rig-backup/.in-progress;
+recovery is required.
+```
+
+and exits `1`. `--recover` cannot clear that: it exits `0` and leaves the
+directory in place. Inspect the directory, preserve anything you need, and move
+it aside before re-running. Do not delete it blindly when a journal is present.
+
+### 6.2 A completed upgrade: rollback
+
+Use rollback when the upgrade finished and you have decided against it.
+
+```bash
+bin/rig upgrade rollback --last --dry-run
+bin/rig upgrade rollback --id <rollback-id> --dry-run
+bin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>
+bin/rig upgrade rollback --last --dry-run --json
+```
+
+Rollback restores only the paths recorded in that one report — never the whole
+preflight snapshot, which would also revert unrelated later work. It verifies
+each path still matches the recorded after-state, and refuses:
+
+- any path edited since the upgrade;
+- a destination that is now a symlink, a directory, or the wrong type;
+- a path that would escape its storage root or cross a symlinked parent;
+- a change whose backup is missing or no longer matches the recorded pre-state.
+
+It restores the manifest pair and `$RIG_DIR/VERSION` only when every path
+succeeded. A partial restore that reverted bookkeeping while some file stayed
+at its post-upgrade content would make every later upgrade misclassify files.
+
+Two limits matter:
+
+- Rollback is **project-layer only**. Reports contain project paths only. A
+  completed global refresh has no `bin/rig upgrade rollback` candidate today;
+  restore from `$HOME/.rig-backup/<timestamp>_<pid>/` or re-run the previous
+  installer. Global rollback is tracked in #721.
+- Rollback refuses rather than forcing. `3` means the plan was evaluated and
+  some paths were declined, not that rollback crashed.
+
+### 6.3 Exit codes
+
+`install.sh`:
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. A classic upgrade can still have left review work; read `RIG_UPGRADE_REVIEW_REQUIRED` (`1` means review is required) and the conflict reports |
+| `1` | General fatal error: invalid `--tracking`, missing target, unsafe path, backup that could not be written, malformed project or global target metadata, or an interrupted transaction directory with no journal |
+| `2` | Invalid `--global-agent`/`--project-agent` value, OpenCode global selection, invalid `--conflicts`, future target metadata that requires an explicit selector, or a failed/unsafe recovery |
+| `3` | `agent-plan` / `agent-upgrade` only: `status: "refused"` — at least one artifact still needs review |
+
+A plain `--strategy upgrade` never exits `3`; it converges, reports, prints
+`RIG_UPGRADE_REVIEW_REQUIRED` (`1` when review is required), and exits `0`
+unless a fatal error or a failed backup occurred.
+
+`bin/rig upgrade rollback`:
+
+| Code | Meaning |
+|---|---|
+| `0` | Fully undone (`--confirm`), or the plan printed (`--dry-run`) |
+| `3` | Some paths refused; the upgrade is not fully reversed |
+| `70` | A restore actually failed |
+
+These codes describe `--confirm`. A `--dry-run` changes nothing and exits `0`
+even when the plan lists refused paths. Usage errors exit `64`, and "no upgrade
+reports found" exits `69`.
+
+---
+
+## 7. When the historical baseline cannot be reproduced
+
+> **Status of #963.** The recorded `render` values, tag-slug recovery, and
+> cause-specific refusal described in §7.3 are part of open PR #971 and are
+> **not in this tree**. §7.2 is what today's installer does; §7.5 is the
+> fallback that works before and after #963.
+
+Guarded convergence needs the file's original content, not only its hash. The
+content-addressed resolver proves a base by reproducing the manifest's recorded
+SHA256 from a template revision. Rename carry-forward is a deliberate ancestry
+exception, described below.
+
+### 7.1 What the resolver proves
+
+For an ordinary customized file, the resolver tries today's project values
+(`--base-branch`, project name, and the installer's `installer/upstream-repo.txt`
+slug). The content-addressed scan accepts a base only on exact hash equality;
+extra value sets can widen what is proven, but they do not weaken the proof.
+
+When the resolver is given the pre-run installed version (rename
+carry-forward), it can hold two candidate bases for the same artifact — the
+installed-version shape and the recorded-baseline shape — and choose the one
+nearer to the current file, recording the choice as `base_source`
+(`installed-version`, `recorded-baseline`, `worktree`, or `nearest`).
+
+Rename carry-forward is the deliberate exception. When a customized artifact is
+retired at an old path and merged into its new path, `install.sh` passes the
+project's pre-run version (`UPGRADE_INSTALLED_VERSION`) into the resolver. That
+enables an **ancestry** base: the template at the installed version, walking
+back to the nearest release where the old path still exists. It deliberately
+ignores the recorded hash, because the per-entry baseline can be several
+releases older than the content on disk. The ancestry pick is not a hash proof,
+and a partial merge from it is recorded as `rename-carried-partial`.
+
+The old path is not moved or rewritten. Removal is scoped to the artifacts
+`install.sh` lists as renamed or retired: there an unchanged copy is removed
+automatically. A retired path the unmapped sweep finds is different — an
+unchanged copy has nothing to carry, so it is left in place and the stale-entry
+audit owns it, flagging the entry once the file is missing or its recorded type
+or symlink state no longer matches. A customized copy is never removed: when a
+single successor is proven, the carry merges the customization into it, leaves
+the old file, and prints `The old file is preserved; delete <old> once <new> is
+reviewed.`; with no provable successor it is preserved with a warning instead.
+The carry runs again on every later upgrade while that old file stays
+customized, so the line repeats until you act on it. Review the successor
+first — it holds the merged result — and keep a copy before deleting the old
+path: a second apply after a carry is not yet a guaranteed no-op (#984), and
+removing the old file while that defect is open can lose the customization it
+was meant to preserve.
+
+### 7.2 What you see before #963
+
+When no base can be proven, today's installer preserves the file and reports
+the merge helper's generic sentence:
+
+```
+Customized file detected: <path>
+  ...
+  no trusted historical base; ...
+```
+
+The resolver's specific cause — a changed base branch, a retargeted slug — is
+not surfaced. In agent mode, `conflicts[].reason` is the fixed classification
+string `local content differs from the recorded Rig baseline (customized)`; the
+cause is not exposed there as a distinct field before #963.
+
+A `refused` conflict report is written either way. The usual cause is a project
+value changed after the baseline was recorded — most often `base-branch:` in
+`CLAUDE.md`, or a fork's upstream slug — and a legacy manifest has no record of
+the old value.
+
+### 7.3 Pending #963: recorded render values and the cause-specific refusal
+
+> **Not in this tree yet (PR #971).** Everything in this subsection describes
+> behavior that lands with #963.
+
+When #963 lands, the resolver will also try:
+
+- the `render` object recorded on the manifest entry. It holds only the subset
+  of `base_branch`, `project_name`, and `upstream_repo` that the path's
+  substitution actually applies — a verbatim copy carries none — and only the
+  project manifest records it;
+- for a legacy entry with no `render` values, each candidate release tag's own
+  `installer/upstream-repo.txt` slug, so a fork that retargeted after install
+  can still recover the install-time slug.
+
+If none match, the manifest recorded no `render` values, and the candidate
+templates contain placeholders, the refusal will name every placeholder it saw,
+not only the one that changed:
+
+```
+the recorded baseline for <path> was rendered with an earlier [BASE_BRANCH] value that this manifest does not record
+```
+
+`[UPSTREAM_REPO]` is named too when that placeholder is present. In agent mode
+the sentence will appear in `conflicts[].details[]` as an entry whose `path` is
+`historical base` and whose `current` holds the text — not in
+`conflicts[].reason`, which stays the fixed classification string.
+
+### 7.4 Recovering when the old value is known
+
+Before #963 there is no persisted way to replay the old value. A run with
+`--base-branch <old>` can converge that file once, but the manifest records no
+`render` values, so the next run with the current value refuses again. Use
+§7.5 instead.
+
+After #963, run the upgrade once with the value the file was installed under,
+then again with the current value:
+
+```bash
+./install.sh --project-only --target /path/to/project \
+  --tracking repo --strategy upgrade --base-branch <old-branch>
+
+./install.sh --project-only --target /path/to/project \
+  --tracking repo --strategy upgrade --base-branch <current-branch>
+```
+
+The first run reproduces the baseline, converges the file, and records render
+values on the new manifest entry. The second run converges to the new value
+using that record. `--tracking repo` is an example; use the project's tracking
+mode. This is the cleanest repair when the old value is in git history, the
+install log, or the release tag you installed from.
+
+For the upstream slug there is no flag: the value comes from the installer
+checkout. After #963, fetching the release tags lets the resolver try each
+tag's own slug; if you need to render with one specific old slug, run a current
+checkout whose `installer/upstream-repo.txt` holds that value. Before #963, tag
+fetching only restores the ordinary candidate templates.
+
+### 7.5 Recovering when the old value is unrecoverable
+
+The baseline cannot be proven, so an in-place merge is impossible. Rebaseline
+through a supported path, then re-apply your edit:
+
+1. Save your version of the file.
+2. Rebaseline with one of:
+   - accept the incoming template at an interactive classic prompt
+     (overwrite/accept);
+   - remove the file and re-run the upgrade, so the installer recreates it from
+     the template and records a fresh baseline;
+   - use `--strategy overwrite` (Repair) for a broader reset; it backs up every
+     Rig-owned file it replaces.
+3. Re-apply your customization from the saved copy and review the diff.
+4. Re-run the upgrade to confirm it converges and does not report the file
+   again.
+
+A manual merge without rebaselining leaves the file correct on disk but the
+baseline unresolved, so the next upgrade refuses it again.
+
+Do not copy the **raw** template over a substituted file: the raw bytes match
+the incoming template hash, so the installer reports `Up to date` and can leave
+the stale baseline, and the file now contains the literal placeholder. Copying
+the **rendered** incoming template is different — the installer recognizes the
+rendered hash and rewrites the manifest entry — but that only works for a
+substituted path; when a file has no placeholders, raw and rendered are the same
+bytes and the copy shortcut does not repair the baseline.
+
+Do not patch the manifest hash to your customized content. The manifest is the
+provenance record that future three-way merges and `doctor` rely on, and a
+forged baseline silently changes the meaning of every later upgrade.
+
+If the reason is a shallow clone with no tags, fetch tags and retry before
+treating the value as lost. If the reason is an unreachable installer source,
+use a full checkout of the version you installed from.
+
+---
+
+## 8. Provider limits during an upgrade
+
+| Provider | Project layer | Global layer | Global upgrade |
+|---|---|---|---|
+| Claude Code | Commands, hooks, skills, processes, rules, manifest | `$CLAUDE_CONFIG_DIR/CLAUDE.md`, `rig-rules/`, `skills/`, `commands/`, `bin/` (default `~/.claude`) | Refreshed when selected; `/rig-upgrade` selects it from the installed manifest |
+| Codex | Generated `.agents/skills/`, `.codex/` hook adapter, project instruction wiring | Brain at `${CODEX_HOME:-$HOME/.agents}/rig/global.md`, four mirrored `rig-rules/`, six generated personal skills, one managed pointer block in `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Refreshed when selected; `/rig-upgrade` selects it from the installed manifest |
+| OpenCode | Generated `.opencode/commands/rig-*` and `.opencode/skills/rig-*`, four project adapters | **None** | Never — `--global-agent opencode` or `all` exits `2` |
+
+Consequences for an upgrade:
+
+- **There is no OpenCode global layer to refresh, back up, or roll back.**
+  `--global-agent opencode`, `all`, and the mixed OpenCode selections are
+  rejected with exit `2`; use the project layer for OpenCode.
+- **An OpenCode-only project skips the global phase in `/rig-upgrade`'s
+  combined flow**, even when the machine has a Claude or Codex global layer
+  installed for another project. Its project files still upgrade and still
+  appear in reports and rollback. `/rig-upgrade --scope=global` overrides that
+  skip, and the command refreshes the layers whose global manifests actually
+  exist.
+- **The raw installer does not infer that skip.** It runs the global layer
+  whenever the run selects it (intent 1 or 3, or `--global-only`) and
+  `--global-agent` is not `none`; with no selector it uses the recorded
+  selection, then a provider on `PATH`, then Claude. Pass `--project-only` for
+  a project-only run. `--scope` belongs to `/rig-upgrade`; the installer's layer
+  flags are `--project-only` and `--global-only`.
+- **Codex's brain is a pointer, not inline text.** `AGENTS.override.md` wins,
+  so the Rig brain can be shadowed. The installer owns exactly one marked block
+  in `AGENTS.md` and refuses a malformed marker layout rather than rewriting
+  the user's file. Generated personal skills are not a global instruction
+  brain.
+- **The global layer is not Claude-only in this tree.** Issue #928 was filed
+  before #828 shipped the Codex global instruction layer; that part of the
+  original text is stale. What remains true is that OpenCode has no global
+  layer and that provider behavior is not uniform.
+- **Global rollback is not available.** Reports and rollback cover the project
+  layer. A completed global refresh is undone from the global backup directory
+  (`$HOME/.rig-backup/` by default, `$CODEX_HOME/.rig-backup/` for a relocated
+  Codex root) or by re-running the previous installer (#721).
+
+No statement here claims uniform provider behavior. For what each provider
+actually delivers and what remains gated, use the
+[OpenCode parity acceptance matrix](opencode-parity-acceptance-matrix.md) and
+the provider labels in `docs/how-it-works.md`.
+
+---
+
+## 9. Planned with #928
+
+The runbook ships now; two adjacent safeguards are still in flight on #928:
+
+- **Reproducibility matrix.** CI will cover install version × target version ×
+  tracking mode × provider set × customization class (none, non-overlapping,
+  overlapping, structural, renamed), asserting that a plan is empty after
+  apply, that apply is idempotent, that no report/backup path is stageable, and
+  that identical inputs produce an identical tree. One shard per class, so a
+  failure names the case.
+- **Retention and pruning.** Documented, configurable retention for
+  `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, and
+  `.rig-backup/`: keep the last N plus anything a rollback id references, with
+  a dry-run and confirmation, never silently. `.rig-backup/.in-progress` is
+  exempt — it is the crash journal recovery depends on — and a `doctor`
+  advisory will report oversized directories.
+
+Until that lands, nothing prunes these directories except the five-snapshot
+preflight cap. The remaining acceptance links (`docs/how-it-works.md` and the
+installed `/rig-upgrade` command) land with the rest of #928.
