@@ -337,7 +337,9 @@ assert rows[".claude/commands/rig-task.md"] == "converged", rows
   [ "$status" -eq 0 ]
 
   [ ! -d "$TEST_PROJECT/.rig/upgrade-conflicts" ]
-  ! grep -rq 'rename-carried-partial' "$TEST_PROJECT/.rig/upgrade-reports" 2>/dev/null
+  if grep -rq 'rename-carried-partial' "$TEST_PROJECT/.rig/upgrade-reports" 2>/dev/null; then
+    return 1
+  fi
   [[ "$output" != *"Conflict reports for this run"* ]] || return 1
 }
 
@@ -394,8 +396,8 @@ PY
 
   # Ambiguous and unsupported renames never guess.
   grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_OLD"
-  ! grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_A"
-  ! grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_B"
+  if grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_A"; then return 1; fi
+  if grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_B"; then return 1; fi
   grep -q 'USER-NO-SUCCESSOR: keep me' "$TEST_PROJECT/$LOST_OLD"
   [[ "$output" == *"ambiguous successor"* ]] || return 1
   [[ "$output" == *"no provable successor"* ]] || return 1
