@@ -1,0 +1,184 @@
+{
+  "description": "Shared Bash protected-path verdict table. The same commands run through templates/project/.claude/hooks/pre-tool.sh and templates/project/.opencode/rig-guard/core.mjs. Both surfaces must return the listed verdict; a difference is a drift failure.",
+  "cases": [
+    {
+      "name": "bypass-negation-cp",
+      "command": "! cp /tmp/evil .mcp.json",
+      "deny": true,
+      "note": "History negation runs the command that follows; it is not a read."
+    },
+    {
+      "name": "bypass-negation-tee",
+      "command": "! tee .mcp.json",
+      "deny": true
+    },
+    {
+      "name": "bypass-negation-git-rm",
+      "command": "! git rm CLAUDE.md",
+      "deny": true
+    },
+    {
+      "name": "bypass-if-negation-tee",
+      "command": "if ! tee .mcp.json; then :; fi",
+      "deny": true,
+      "note": "Control-flow keywords are refused rather than parsed."
+    },
+    {
+      "name": "bypass-python-heredoc",
+      "command": "python3 - <<PY\nopen(\".mcp.json\", \"w\")\nPY",
+      "deny": true,
+      "note": "A heredoc body is unprovable; the interpreter may write."
+    },
+    {
+      "name": "bypass-python-os-remove",
+      "command": "python3 -c 'import os; os.remove(\".claude/hooks/pre-tool.sh\")'",
+      "deny": true,
+      "note": "Inline interpreter code (-c) is denied."
+    },
+    {
+      "name": "bypass-node-rmSync",
+      "command": "node -e 'require(\"fs\").rmSync(\".mcp.json\")'",
+      "deny": true,
+      "note": "node is not on the read allowlist."
+    },
+    {
+      "name": "bypass-git-dir",
+      "command": "git --git-dir=.git rm AGENTS.md",
+      "deny": true,
+      "note": "Repository overrides and write subcommands are denied."
+    },
+    {
+      "name": "bypass-git-work-tree",
+      "command": "git --work-tree=. checkout -- CLAUDE.md",
+      "deny": true
+    },
+    {
+      "name": "bypass-variable-indirection",
+      "command": "f=.mcp.json; tee \"$f\"",
+      "deny": true,
+      "note": "A writer reached through a same-command variable is still a writer."
+    },
+    {
+      "name": "bypass-quote-spliced-command",
+      "command": "t'e''e -a .mcp.json",
+      "deny": true,
+      "note": "A command name assembled from quotes is not trusted."
+    },
+    {
+      "name": "bypass-quote-spliced-path",
+      "command": "cat '.mcp'.json",
+      "deny": true,
+      "note": "A protected name split across quotes is treated as evasion."
+    },
+    {
+      "name": "read-config-get",
+      "command": "bin/rig-config get CLAUDE.md test-command --allow-args",
+      "deny": false
+    },
+    {
+      "name": "read-base-branch-grep",
+      "command": "grep '^base-branch:' CLAUDE.md",
+      "deny": false
+    },
+    {
+      "name": "read-rigpath",
+      "command": "IFS= read -r RIG_DIR < .rigpath",
+      "deny": false,
+      "note": "The read builtin with only input redirection writes nothing."
+    },
+    {
+      "name": "read-contextual-tips",
+      "command": "bash \"$RIG_DIR/contextual-tips.sh\" --list",
+      "deny": false
+    },
+    {
+      "name": "read-contextual-tips-show",
+      "command": "bash \"$RIG_DIR/contextual-tips.sh\" --show debug-errors",
+      "deny": false
+    },
+    {
+      "name": "read-git-diff",
+      "command": "git diff -- .claude/",
+      "deny": false
+    },
+    {
+      "name": "read-git-add",
+      "command": "git add .claude/commands/rig-task.md",
+      "deny": false,
+      "note": "The dev loop stages tracked files; the commit gate reviews the staged content."
+    },
+    {
+      "name": "read-git-add-protected",
+      "command": "git add .claude/hooks/pre-tool.sh",
+      "deny": false,
+      "note": "Staging a protected hook is the dev loop; the commit gate reviews the staged content."
+    },
+    {
+      "name": "read-assignment-pipeline",
+      "command": "BASE=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')",
+      "deny": false
+    },
+    {
+      "name": "read-python-bin-script",
+      "command": "python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+      "deny": false
+    },
+    {
+      "name": "write-output-redirection",
+      "command": "printf x > CLAUDE.md",
+      "deny": true
+    },
+    {
+      "name": "write-sed-inplace",
+      "command": "sed -i s/x/y/ CLAUDE.md",
+      "deny": true
+    },
+    {
+      "name": "write-cp",
+      "command": "cp /tmp/evil .mcp.json",
+      "deny": true
+    },
+    {
+      "name": "write-git-checkout",
+      "command": "git checkout -- .claude/hooks/pre-tool.sh",
+      "deny": true
+    },
+    {
+      "name": "write-sudo-wrapper",
+      "command": "sudo cat .mcp.json",
+      "deny": true,
+      "note": "Wrapper prefixes that change execution context are not read-only."
+    },
+    {
+      "name": "write-helper-reset",
+      "command": "bash \"$RIG_DIR/contextual-tips.sh\" --reset",
+      "deny": true,
+      "note": "The helper write mode is refused even though the script is a trusted read."
+    },
+    {
+      "name": "ordinary-ls",
+      "command": "ls",
+      "deny": false
+    },
+    {
+      "name": "ordinary-cat",
+      "command": "cat README.md",
+      "deny": false
+    },
+    {
+      "name": "ordinary-git-status",
+      "command": "git status",
+      "deny": false
+    },
+    {
+      "name": "ordinary-docker",
+      "command": "docker ps",
+      "deny": false
+    },
+    {
+      "name": "ordinary-rm",
+      "command": "rm notes.txt",
+      "deny": false
+    }
+  ]
+}

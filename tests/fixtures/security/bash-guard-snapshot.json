@@ -1,0 +1,1357 @@
+{
+ "description": "Verdicts for every shipped Bash line that names a protected path. Regenerate deliberately with --update after reviewing each entry.",
+ "differences": [],
+ "lines": [
+  {
+   "command": "if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 75,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-gaps.md"
+  },
+  {
+   "command": "pointer = project_dir / \".rigpath\"",
+   "hook": "deny",
+   "line": 147,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-gaps.md"
+  },
+  {
+   "command": "PUSH_TARGET=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" rig-gaps-push-target) || PUSH_TARGET=\"\"",
+   "hook": "allow",
+   "line": 383,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-gaps.md"
+  },
+  {
+   "command": "bash \"$RIG_DIR/contextual-tips.sh\" --list",
+   "hook": "allow",
+   "line": 56,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-help.md"
+  },
+  {
+   "command": "bash \"$RIG_DIR/contextual-tips.sh\" --show debug-errors",
+   "hook": "allow",
+   "line": 57,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-help.md"
+  },
+  {
+   "command": "bash \"$RIG_DIR/contextual-tips.sh\" --reset debug-errors",
+   "hook": "deny",
+   "line": 58,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-help.md"
+  },
+  {
+   "command": "bash \"$RIG_DIR/contextual-tips.sh\" --reset",
+   "hook": "deny",
+   "line": 59,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-help.md"
+  },
+  {
+   "command": "if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 58,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-kickoff.md"
+  },
+  {
+   "command": "if [[ -s \"$REPO/CLAUDE.md\" ]] && ! grep -q '\\[' \"$REPO/CLAUDE.md\"; then",
+   "hook": "deny",
+   "line": 71,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-kickoff.md"
+  },
+  {
+   "command": "TRACKER_JSON=$(python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\") || exit 1",
+   "hook": "allow",
+   "line": 216,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-kickoff.md"
+  },
+  {
+   "command": "CREATOR=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" issue-creator --default user --choices user,agent) || exit 1",
+   "hook": "allow",
+   "line": 218,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-kickoff.md"
+  },
+  {
+   "command": "\"[RIG_DIR]/contextual-tips.sh\",",
+   "hook": "deny",
+   "line": 528,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.husky/\",",
+   "hook": "deny",
+   "line": 529,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/CLAUDE.md\",",
+   "hook": "deny",
+   "line": 530,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.rigpath\",",
+   "hook": "deny",
+   "line": 531,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.claude/hooks/\",",
+   "hook": "deny",
+   "line": 532,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "if same_identity(resolved_target, home / \".claude/CLAUDE.md\") \\ or same_identity(resolved_target, home / \".codex/AGENTS.md\"):",
+   "hook": "deny",
+   "line": 713,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[RIG_DIR]/contextual-tips.sh\",",
+   "hook": "deny",
+   "line": 846,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.husky/\",",
+   "hook": "deny",
+   "line": 847,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/CLAUDE.md\",",
+   "hook": "deny",
+   "line": 848,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.rigpath\",",
+   "hook": "deny",
+   "line": 849,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.claude/hooks/\",",
+   "hook": "deny",
+   "line": 850,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "if same_identity(resolved, home / \".claude\" / \"CLAUDE.md\") \\ or same_identity(resolved, home / \".codex\" / \"AGENTS.md\"):",
+   "hook": "deny",
+   "line": 1176,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[RIG_DIR]/contextual-tips.sh\",",
+   "hook": "deny",
+   "line": 1401,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.husky/\",",
+   "hook": "deny",
+   "line": 1402,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/CLAUDE.md\",",
+   "hook": "deny",
+   "line": 1403,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.rigpath\",",
+   "hook": "deny",
+   "line": 1404,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "\"[REPO]/.claude/hooks/\",",
+   "hook": "deny",
+   "line": 1405,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "if same_identity(resolved, home / \".claude\" / \"CLAUDE.md\") \\ or same_identity(resolved, home / \".codex\" / \"AGENTS.md\"):",
+   "hook": "deny",
+   "line": 1488,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "if path.name.casefold() in (\"claude.md\", \".rigpath\"):",
+   "hook": "deny",
+   "line": 1499,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "if \".husky\" in parts:",
+   "hook": "deny",
+   "line": 1501,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-learn.md"
+  },
+  {
+   "command": "PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {",
+   "hook": "deny",
+   "line": 59,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-post-merge.md"
+  },
+  {
+   "command": "python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 447,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-post-merge.md"
+  },
+  {
+   "command": "BASE=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null | head -1)",
+   "hook": "allow",
+   "line": 44,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-redteam.md"
+  },
+  {
+   "command": "TEST_COMMAND=$(python3 bin/rig-config get CLAUDE.md test-command --allow-args) || [[ $? -eq 3 ]] || exit 2",
+   "hook": "allow",
+   "line": 71,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-review.md"
+  },
+  {
+   "command": "LINT_COMMAND=$(python3 bin/rig-config get CLAUDE.md lint-command --allow-args) || [[ $? -eq 3 ]] || exit 2",
+   "hook": "allow",
+   "line": 72,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-review.md"
+  },
+  {
+   "command": "TESTING=$(python3 bin/rig-config get CLAUDE.md testing --choices playwright) || [[ $? -eq 3 ]] || exit 2",
+   "hook": "allow",
+   "line": 73,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-review.md"
+  },
+  {
+   "command": "STAGING_URL=$(python3 bin/rig-config get CLAUDE.md staging-url) || [[ $? -eq 3 ]] || exit 2",
+   "hook": "allow",
+   "line": 74,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-review.md"
+  },
+  {
+   "command": "PROD_URL=$(python3 bin/rig-config get CLAUDE.md prod-url) || [[ $? -eq 3 ]] || exit 2",
+   "hook": "allow",
+   "line": 75,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-review.md"
+  },
+  {
+   "command": "BASE=$(grep -E '^[^#]*base-branch:' CLAUDE.md 2>/dev/null | head -1 | sed 's/.*base-branch:[[:space:]]*//' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 91,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-review.md"
+  },
+  {
+   "command": "python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 118,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-session-name.md"
+  },
+  {
+   "command": "PR_HOST=$(python3 bin/rig-config get CLAUDE.md pr-host --default github --choices github,none) || exit 1",
+   "hook": "allow",
+   "line": 30,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {",
+   "hook": "deny",
+   "line": 122,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 238,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 328,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "elif [ -f \"$REPO/.rigpath\" ]; then",
+   "hook": "deny",
+   "line": 334,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "RIG_DIR=$(cat \"$REPO/.rigpath\")",
+   "hook": "allow",
+   "line": 335,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "BASE=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null | head -1)",
+   "hook": "allow",
+   "line": 808,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 849,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "TRACKER_JSON=$(python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\") || exit 1",
+   "hook": "allow",
+   "line": 1034,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "PR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {",
+   "hook": "deny",
+   "line": 1037,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-ship.md"
+  },
+  {
+   "command": "BASE_BRANCH=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 217,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "TRACKER_JSON=$(python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\") || exit 1",
+   "hook": "allow",
+   "line": 218,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "if [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then",
+   "hook": "deny",
+   "line": 245,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "OPENCODE_WIRING = [\".opencode/plugins/rig-guard.ts\",",
+   "hook": "deny",
+   "line": 266,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "\".opencode/rig-guard/core.mjs\",",
+   "hook": "deny",
+   "line": 267,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "\".opencode/plugins/rig-lifecycle.ts\",",
+   "hook": "deny",
+   "line": 268,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "\".opencode/rig-lifecycle/core.mjs\"]",
+   "hook": "deny",
+   "line": 269,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "fail_line(\"Claude Code\", \".claude/settings.json missing\",",
+   "hook": "deny",
+   "line": 331,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "fail_line(\"Claude Code\", f\".claude/settings.json is unreadable ({exc})\",",
+   "hook": "deny",
+   "line": 339,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "\"python3 -m json.tool .claude/settings.json\")",
+   "hook": "deny",
+   "line": 340,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "\".claude/settings.json registers all 9 expected hook events\")",
+   "hook": "deny",
+   "line": 350,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "problems.append(\".codex/hooks.json missing\")",
+   "hook": "deny",
+   "line": 358,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "problems.append(f\".codex/hooks.json is unreadable ({exc})\")",
+   "hook": "deny",
+   "line": 364,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "problems.append(\".codex/hooks.json has no hooks object\")",
+   "hook": "deny",
+   "line": 368,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "problems.append(\".codex/hooks.json does not register rig-adapter.sh for: \"",
+   "hook": "deny",
+   "line": 383,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "problems.append(\".codex/hooks/rig-adapter.sh missing\")",
+   "hook": "deny",
+   "line": 386,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "problems.append(\".codex/hooks/rig-adapter.sh not executable\")",
+   "hook": "deny",
+   "line": 388,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "REINSTALL[\"codex\"] + \" (or \" + UPGRADE + \"), then chmod +x .codex/hooks/rig-adapter.sh\")",
+   "hook": "deny",
+   "line": 391,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "pass_line(\"Codex\", f\".codex/hooks.json registers .codex/hooks/rig-adapter.sh \"",
+   "hook": "deny",
+   "line": 393,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "pass_line(\"OpenCode\", \"plugin adapters present: .opencode/plugins/rig-guard.ts \"",
+   "hook": "deny",
+   "line": 444,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "\"and .opencode/plugins/rig-lifecycle.ts (+ core modules)\")",
+   "hook": "deny",
+   "line": 445,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-status.md"
+  },
+  {
+   "command": "if [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then",
+   "hook": "deny",
+   "line": 37,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-sweep.md"
+  },
+  {
+   "command": "BASE=$(sed -n 's/^base-branch:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |",
+   "hook": "deny",
+   "line": 43,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-sweep.md"
+  },
+  {
+   "command": "TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |",
+   "hook": "deny",
+   "line": 46,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-sweep.md"
+  },
+  {
+   "command": "if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 67,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "[[ -f \"$REPO/.codex/hooks.json\" ]] || missing_codex+=(\".codex/hooks.json\")",
+   "hook": "allow",
+   "line": 286,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "[[ -x \"$REPO/.codex/hooks/rig-adapter.sh\" ]] || missing_codex+=(\".codex/hooks/rig-adapter.sh executable\")",
+   "hook": "allow",
+   "line": 287,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "[[ -f \"$REPO/.codex/config.toml\" ]] || missing_codex+=(\".codex/config.toml\")",
+   "hook": "allow",
+   "line": 288,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "CLAUDE_MD=\"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 526,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 538,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"⚠️  Path mismatch in CLAUDE.md:\"",
+   "hook": "allow",
+   "line": 559,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"   CLAUDE.md contains absolute stealth paths but this is a $TRACKING-tracked install (Rig state is at $REPO/.rig).\"",
+   "hook": "allow",
+   "line": 560,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"   [s] Skip — leave CLAUDE.md unchanged (mismatch persists)\"",
+   "hook": "allow",
+   "line": 567,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "GLOBAL_LAYERS=\"Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)\"",
+   "hook": "allow",
+   "line": 672,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 780,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "HOOKS_DIR=\"$REPO/.husky\"",
+   "hook": "allow",
+   "line": 787,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "HOOKS_DIR=\"$REPO/.husky\"",
+   "hook": "allow",
+   "line": 791,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "BASE_BRANCH_VALUES=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#][^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null |",
+   "hook": "deny",
+   "line": 828,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "BASE_BRANCH_COUNT=$(grep -c '^base-branch:' \"$REPO/CLAUDE.md\" 2>/dev/null || true)",
+   "hook": "allow",
+   "line": 830,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"❌ $REPO/CLAUDE.md sets base-branch: more than once:\"",
+   "hook": "allow",
+   "line": 833,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "grep -n '^base-branch:' \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 834,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "for tpl in \"$TEMPLATES/.claude/hooks/\"*.sh; do",
+   "hook": "deny",
+   "line": 964,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "if [[ \"$f\" == \"subagent-start.sh\" && ! -f \"$REPO/.claude/hooks/$f\" ]]; then",
+   "hook": "deny",
+   "line": 967,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "if grep -Fq '\"SubagentStart\"' \"$REPO/.claude/settings.json\" 2>/dev/null || \\ grep -Fq 'subagent-start.sh' \"$REPO/CLAUDE.md\" 2>/dev/null; then",
+   "hook": "deny",
+   "line": 968,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"skip (opt-in, not installed): .claude/hooks/$f\"",
+   "hook": "allow",
+   "line": 972,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "_diff_tpl \".claude/hooks/$f\" \"$tpl\" \"$REPO/.claude/hooks/$f\"",
+   "hook": "deny",
+   "line": 976,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "_diff_tpl \".husky/$f\" \"$TEMPLATES/.husky/$f\" \"$REPO/.git/hooks/$f\"",
+   "hook": "deny",
+   "line": 999,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "_diff_tpl \".husky/$f\" \"$TEMPLATES/.husky/$f\" \"$REPO/.husky/$f\"",
+   "hook": "deny",
+   "line": 1001,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "for tpl in \"$TEMPLATES/.rig/processes/\"*.md; do",
+   "hook": "deny",
+   "line": 1009,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "_diff_tpl \".rig/processes/$f\" \"$tpl\" \"$RIG_DIR/processes/$f\"",
+   "hook": "deny",
+   "line": 1012,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "_diff_tpl \".gitleaks.toml\" \"$TEMPLATES/.gitleaks.toml\" \"$REPO/.gitleaks.toml\"",
+   "hook": "deny",
+   "line": 1035,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "\"Merged .claude/settings.json\"*|\"Updated moved-project paths in .claude/settings.json\"*)",
+   "hook": "deny",
+   "line": 1316,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "written=\".claude/settings.json\" ;;",
+   "hook": "allow",
+   "line": 1317,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "tpl=\"$TEMPLATES/.husky/$f\"",
+   "hook": "allow",
+   "line": 1484,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "elif [[ ! -f \"$REPO/.claude/settings.json\" ]]; then",
+   "hook": "deny",
+   "line": 1601,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"settings.json: not present (Claude is a project target but .claude/settings.json is missing; re-run the project upgrade)\"",
+   "hook": "allow",
+   "line": 1602,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "with open('$REPO/.claude/settings.json') as f:",
+   "hook": "deny",
+   "line": 1606,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "RIG_WRITTEN_PATHS+=(\".claude/settings.json\")",
+   "hook": "allow",
+   "line": 1625,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "GLOBAL_LAYERS=\"Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)\"",
+   "hook": "allow",
+   "line": 1786,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "echo \"Global CLAUDE.md: not installed (no Claude global layer; skipping)\"",
+   "hook": "allow",
+   "line": 1882,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "diff -u \"$CLAUDE_CONFIG_ROOT/CLAUDE.md\" \"$INSTALLER_SRC/templates/global/CLAUDE.md\" || true",
+   "hook": "allow",
+   "line": 1884,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "GLOBAL_UPDATED+=(\"CLAUDE.md: ## $section_name\")",
+   "hook": "allow",
+   "line": 1900,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "GLOBAL_SKIPPED+=(\"CLAUDE.md: ## $section_name\")",
+   "hook": "allow",
+   "line": 1904,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "for p in .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\ .rig/install-targets.json .rig/contextual-tips.sh; do",
+   "hook": "deny",
+   "line": 2175,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "RIG_MANAGED_PATHSPECS=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\ ':(glob).opencode/commands/rig-*.md' ':(glob).opencode/skills/rig-*/SKILL.md' \\ CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')",
+   "hook": "allow",
+   "line": 2197,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "RIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${RIG_MANAGED_PATHSPECS[@]}\" \\ ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\ | awk 'substr($(0), 2, 1) != \" \"' || true)",
+   "hook": "allow",
+   "line": 2203,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-upgrade.md"
+  },
+  {
+   "command": "if [ -f \"$REPO/.rigpath\" ]; then",
+   "hook": "deny",
+   "line": 70,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "RIG_DIR=$(cat \"$REPO/.rigpath\")",
+   "hook": "allow",
+   "line": 71,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".husky/*\",",
+   "hook": "deny",
+   "line": 150,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".claude/hooks/*\",",
+   "hook": "deny",
+   "line": 153,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".claude/settings.json\",",
+   "hook": "deny",
+   "line": 154,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".codex/hooks/*\",",
+   "hook": "deny",
+   "line": 155,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".codex/hooks.json\",",
+   "hook": "deny",
+   "line": 156,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".github/workflows/*\",",
+   "hook": "deny",
+   "line": 157,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".mcp.json\",",
+   "hook": "deny",
+   "line": 159,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".gitleaks.toml\",",
+   "hook": "deny",
+   "line": 160,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.husky/*\",",
+   "hook": "deny",
+   "line": 164,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.claude/hooks/*\",",
+   "hook": "deny",
+   "line": 165,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.claude/settings.json\",",
+   "hook": "deny",
+   "line": 166,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.codex/hooks/*\",",
+   "hook": "deny",
+   "line": 167,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.codex/hooks.json\",",
+   "hook": "deny",
+   "line": 168,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.github/workflows/*\",",
+   "hook": "deny",
+   "line": 169,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.rig/rules/*\",",
+   "hook": "deny",
+   "line": 170,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/*/.rig/processes/*\",",
+   "hook": "deny",
+   "line": 171,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/project/CLAUDE.md\",",
+   "hook": "deny",
+   "line": 172,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"templates/global/CLAUDE.md\",",
+   "hook": "deny",
+   "line": 173,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"CLAUDE.md\",",
+   "hook": "deny",
+   "line": 177,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"AGENTS.md\",",
+   "hook": "deny",
+   "line": 178,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".rig/rules/*\",",
+   "hook": "deny",
+   "line": 179,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".rig/processes/*\",",
+   "hook": "deny",
+   "line": 180,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\".rig/rules/protected-paths.txt\",",
+   "hook": "deny",
+   "line": 181,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"\"\"CLAUDE.md exists but the setting is duplicate or malformed.\"\"\"",
+   "hook": "deny",
+   "line": 212,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"\"\"Read one CLAUDE.md setting through bin/rig-config when it is installed.",
+   "hook": "deny",
+   "line": 313,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "command = [sys.executable, helper, \"get\", \"CLAUDE.md\", key]",
+   "hook": "deny",
+   "line": 325,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "return _read_config_mirror(os.path.join(repo, \"CLAUDE.md\"), key, allow_args)",
+   "hook": "deny",
+   "line": 344,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "pointer = os.path.join(repo, \".rigpath\")",
+   "hook": "deny",
+   "line": 350,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "run without Rig hooks. A repository that ships hook scripts (`.husky/`)",
+   "hook": "deny",
+   "line": 477,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "scripts_present = os.path.isdir(os.path.join(repo, \".husky\"))",
+   "hook": "deny",
+   "line": 483,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "\"path\": \".husky\",",
+   "hook": "deny",
+   "line": 513,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-verify.md"
+  },
+  {
+   "command": "if [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then",
+   "hook": "deny",
+   "line": 56,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-watch.md"
+  },
+  {
+   "command": "TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |",
+   "hook": "deny",
+   "line": 61,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-watch.md"
+  },
+  {
+   "command": "PR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {",
+   "hook": "deny",
+   "line": 272,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-watch.md"
+  },
+  {
+   "command": "config = os.path.join(repo, \".gitleaks.toml\")",
+   "hook": "deny",
+   "line": 658,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-wrap.md"
+  },
+  {
+   "command": "os.path.join(repo, \"CLAUDE.md\"), key, \"--default\", default]",
+   "hook": "deny",
+   "line": 1828,
+   "opencode": "deny",
+   "path": "templates/project/.claude/commands/rig-wrap.md"
+  },
+  {
+   "command": "python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 2415,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-wrap.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 128,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/NEW_TASK_WORKFLOW.md"
+  },
+  {
+   "command": "PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {",
+   "hook": "deny",
+   "line": 22,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
+  },
+  {
+   "command": "PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {",
+   "hook": "deny",
+   "line": 34,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
+  },
+  {
+   "command": "PR_HOST=$(python3 bin/rig-config get CLAUDE.md pr-host --default github --choices github,none) || exit 1",
+   "hook": "allow",
+   "line": 59,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 224,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 242,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
+  },
+  {
+   "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')",
+   "hook": "allow",
+   "line": 472,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
+  },
+  {
+   "command": "HOOKS_DIR=\"$REPO/.husky\"",
+   "hook": "allow",
+   "line": 88,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ -f \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 89,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "IFS= read -r RIG_DIR < \"$REPO/.rigpath\" || true",
+   "hook": "allow",
+   "line": 91,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "BASE_BRANCH=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]' || true)",
+   "hook": "allow",
+   "line": 97,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "for src in \\ \".claude/hooks/pre-tool.sh\" \\ \".claude/hooks/post-tool.sh\" \\ \".claude/hooks/stop.sh\" \\ \".claude/commands/rig-ship.md\" \\ \".claude/commands/rig-wrap.md\" \\ \".claude/commands/rig-task.md\" \\ \".claude/commands/rig-post-merge.md\" \\ \".claude/commands/rig-session-name.md\" \\ \".codex/hooks.json\" \\ \".codex/hooks/rig-adapter.sh\" \\ \".husky/pre-commit\" \\ \".husky/post-commit\" \\ \".husky/commit-msg\" \\ \".husky/post-merge\" \\ \".rig/processes/SHIP_WORKFLOW.md\" \\ \".rig/processes/NEW_TASK_WORKFLOW.md\" \\ \".rig/processes/POST_MERGE_WORKFLOW.md\"; do",
+   "hook": "deny",
+   "line": 117,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": ".husky/*) installed=\"$HOOKS_DIR/${src#.husky/}\" ;;",
+   "hook": "deny",
+   "line": 142,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ -f \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 193,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "IFS= read -r RIG_DIR < \"$REPO/.rigpath\" || true",
+   "hook": "allow",
+   "line": 194,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "GLOBAL_LAYERS=\"Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)\"",
+   "hook": "allow",
+   "line": 264,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "echo \"Global CLAUDE.md: not installed (no Claude global layer; skipping)\"",
+   "hook": "allow",
+   "line": 366,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "diff -u \"$CLAUDE_CONFIG_ROOT/CLAUDE.md\" \"$INSTALLER_SRC/templates/global/CLAUDE.md\" || true",
+   "hook": "allow",
+   "line": 375,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ -f \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 420,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "IFS= read -r RIG_DIR < \"$REPO/.rigpath\" || true",
+   "hook": "allow",
+   "line": 421,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "BASE_BRANCH=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#][^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null |",
+   "hook": "deny",
+   "line": 436,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ \"$(grep -c '^base-branch:' \"$REPO/CLAUDE.md\" 2>/dev/null || true)\" -gt 1 ]]; then",
+   "hook": "deny",
+   "line": 446,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ -f \"$REPO/.rigpath\" ]]; then",
+   "hook": "deny",
+   "line": 517,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "IFS= read -r RIG_DIR < \"$REPO/.rigpath\" || true",
+   "hook": "allow",
+   "line": 518,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "cat .claude/settings.json | python3 -c \\ \"import json,sys; s=json.load(sys.stdin); \\ [print(k, len(v), 'entries') for k,v in s.get('hooks',{}).items()]\"",
+   "hook": "deny",
+   "line": 532,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ -f .rigpath ]]; then",
+   "hook": "deny",
+   "line": 584,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "IFS= read -r RIGPATH_DIR < .rigpath || true",
+   "hook": "allow",
+   "line": 585,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [[ -f .rigpath ]]; then",
+   "hook": "deny",
+   "line": 625,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "IFS= read -r RIG_DIR < .rigpath || true",
+   "hook": "allow",
+   "line": 627,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "\"Merged .claude/settings.json\"*|\"Updated moved-project paths in .claude/settings.json\"*)",
+   "hook": "deny",
+   "line": 648,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "path=\".claude/settings.json\" ;;",
+   "hook": "allow",
+   "line": 649,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "WRITTEN+=(.rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\ .rig/install-targets.json .rig/contextual-tips.sh)",
+   "hook": "allow",
+   "line": 668,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "BOOKKEEPING=\" .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json .rig/install-targets.json .rig/contextual-tips.sh \"",
+   "hook": "allow",
+   "line": 671,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "MANAGED=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\ CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')",
+   "hook": "allow",
+   "line": 697,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${MANAGED[@]}\" \\ ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\ | awk 'substr($0, 2, 1) != \" \"' || true)",
+   "hook": "allow",
+   "line": 700,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "if [ -f \"$ROOT/.rigpath\" ]; then IFS= read -r RIG_DIR < \"$ROOT/.rigpath\"; RIG_DIR=\"${RIG_DIR%$'\\r'}\"; fi",
+   "hook": "deny",
+   "line": 722,
+   "opencode": "deny",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  },
+  {
+   "command": "BASE_BRANCH=$(grep \"^base-branch:\" \"$ROOT/CLAUDE.md\" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]' || true)",
+   "hook": "allow",
+   "line": 734,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
+  }
+ ]
+}
