@@ -225,6 +225,12 @@ Every case runs the same five checks, plus the two supporting invariants at the
 end of this section. A case that cannot run one fails; it is never partially
 green.
 
+**Apply strategy.** Every apply is `--strategy upgrade` (human mode), never
+`--strategy agent-upgrade`. `agent-upgrade` exits 3 with `status: refused`
+whenever any file is preserved for review, which would collapse the expected-red
+refusals and the harness's own failures into the same exit code. The read-only
+classifier in A1 is the only place `--strategy agent-plan` is used.
+
 ### A1 — Plan is empty after apply
 
 "Empty" means **no action would change a byte on the next run**. It does not mean
@@ -288,8 +294,9 @@ apply is also A1's apply-side evidence.
 - A third run must also be a no-op, which catches a "stabilises after two runs"
   bug that a two-run check cannot see.
 - **Not** an idempotence failure: the backup and preflight-snapshot directories
-  a no-op run still writes (measured at this head: 127 files per run, §6.4).
-  Bounding them is retention's job. What must be empty is the *operation* list.
+  a no-op run still writes (measured on a fresh HEAD install with one converged
+  customization: 132 new files, §6.4). Bounding them is retention's job. What
+  must be empty is the *operation* list.
 
 ### A3 — No report, conflict, or backup path is stageable
 
@@ -303,9 +310,12 @@ target still ships at the same path. Do not hardcode the path: `v1.27.1` install
 no operation and no report. Derive the path from the baseline tier's
 `.rig-manifest`: pick the first owned `.claude/commands/*.md` entry that also
 exists in the target template set, and assert the choice is non-empty. That
-intersection is non-empty and verified for the current pair — `rig-gaps.md`,
-`rig-help.md`, `rig-propose.md`, `rig-status.md`, `rig-upgrade.md` exist in both
-`v1.27.1` and `HEAD`.
+intersection is non-empty and verified for the current pair — on a default
+`v1.27.1` install the commands shared with `HEAD` are `rig-help.md`,
+`rig-status.md`, and `rig-upgrade.md`. The template intersection is larger
+(`rig-gaps.md` and `rig-propose.md` also exist in both template sets), but those
+paths are not in the default `v1.27.1` manifest, so they are not valid forcing
+targets. Use the manifest intersection, not the template intersection.
 
 **Evidence discovery.** Do not hardcode the backup roots either; they differ by
 tracking mode and by layer, and the observed set is not the whole set. The
@@ -510,12 +520,15 @@ tests nothing about drift.
      leaves it untracked, so the resolver correctly refuses it as a customized
      untracked artifact rather than treating it as a rename.
 3. The `T0` `L` subset must include at least one command path **shared with
-   `HEAD`** (for the current pair: `rig-gaps.md`, `rig-help.md`,
-   `rig-propose.md`, `rig-status.md`, `rig-upgrade.md`) in addition to the
-   renamed `task.md`. Without it, A3's forcing step has nothing that survives
-   both the baseline and the target, and the `L` `none`/`overlapping` cases
-   exercise a file set nobody ships. It must also carry the pre-split global
-   brain artifact that `#925`'s first migration moves.
+   `HEAD`** (for the current pair, the default `v1.27.1` manifest intersection is
+   `rig-help.md`, `rig-status.md`, `rig-upgrade.md`) in addition to the renamed
+   `task.md`. The template intersection is wider (`rig-gaps.md`,
+   `rig-propose.md`), but the default install does not ship them, so they are not
+   valid forcing targets. Without a real shared path, A3's forcing step has
+   nothing that survives both the baseline and the target, and the `L`
+   `none`/`overlapping` cases exercise a file set nobody ships. The subset must
+   also carry the pre-split global brain artifact that `#925`'s first migration
+   moves.
 4. A tag that differs only in `VERSION` is a builder bug; the fixture
    self-check in §4.3 fails it.
 5. The baseline install runs `--strategy merge` against the baseline tag — a
@@ -662,7 +675,12 @@ Fields that the inventory enforces:
   code, the classification (or reason string) and the path, plus the review flag
   where the run exits 0 with a preservation. The harness compares it, so a case
   that fails for an unrelated reason — or a *different* case that starts failing
-  — does not count as the expected red (N9).
+  — does not count as the expected red (N9). For an **assertion-red** case (the
+  external `backup-ignore` case, `#1013`), the failure is an assertion rather
+  than an installer classification. Its `expect_detail` names the assertion and
+  the observed evidence instead:
+  `{"assertion":"A3b","path":".rig-backup/","staged":9}`. A different staged
+  count or a missing path fails as "wrong reason".
 - `tests/version-matrix/list-cases.py` prints the table for the job summary and
   fails on duplicate ids, an orphan id, a class with no case, a `red` case
   without an issue or `expect_detail`, a `red` case in a required job, or a
@@ -696,8 +714,10 @@ expected-red mapping:
 - `matrix-inventory` rejects `required: true` on a job that owns any `red` case,
   and rejects a `red` case whose `job` is missing or `required`.
 - A workflow-parity test compares `jobs.json`'s `check` values against the
-  workflow's job `name:` lines in both directions. That is the one check that
-  reads the workflow; the cases inventory deliberately does not (N12).
+  workflow's **case-owning** job `name:` lines in both directions.
+  `matrix-inventory` owns no cases and is deliberately not a `jobs.json` entry;
+  its check name is asserted against §5.1's job table instead. That is the one
+  test that reads the workflow; the cases inventory deliberately does not (N12).
 
 ### 5.3 Runtime and cost
 
@@ -911,14 +931,27 @@ content sha256: identical across all three runs
 The manifest records the *template* hash (`f5c75e5a…`), so after convergence the
 destination (`f93198df…`) no longer equals the manifest entry and the next run
 classifies it as convergent again. The run writes no report because no byte
-changed, and still writes evidence: measured on a no-op run at this head, 8
-files in the upgrade transaction directory, 2 in the direct-writer transaction
-(`.rig/install-targets.json`), and a 117-file preflight snapshot — **127 new
-files per upgrade**, not the 9 the first draft counted. The preflight count
-tracks the tree (it grew by two when v1.36.0 shipped its last two template
-files), so quote the measured run, not a constant. That is the retention problem
-1.35.0 pilots hit, and it is why the retention slice bounds this rather than the
-matrix.
+changed, and still writes evidence. On a fresh HEAD install with one converged
+customization, the second (stable) no-op run writes **132 new files**:
+
+| Base | Files |
+|---|---|
+| `.rig-backup/preflight-snapshots/<id>/` | 116 |
+| `.rig-backup/<id>/` (transaction; the customized file is backed up) | 9 |
+| `.rig-backup/<id>_1/` (direct-writer transaction, `.rig/install-targets.json`) | 2 |
+| `.rig/.rig-backup/<id>/` | 3 |
+| `.git/.rig-backup/<id>/` | 2 |
+| **total** | **132** |
+
+The preflight snapshot is cumulative: it grows by 3 files for each prior run
+that left a `.rig/.rig-backup` entry, so a project with five prior runs measures
+**144** (128 preflight plus the same 16 other files). That mature-target number
+is the one to use for retention sizing; quote the run's own snapshot, not a
+constant. Without the customization the transaction directory has 8 files and a
+second no-op measures 131. Every one of the five bases is part of the count —
+the first draft's 9-file transaction-only figure was off by an order of
+magnitude. That is the retention problem 1.35.0 pilots hit, and it is why the
+retention slice bounds this rather than the matrix.
 
 This is why A1 is defined by **effective change**, not by the classifier's row
 set:
