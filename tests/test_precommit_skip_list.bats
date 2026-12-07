@@ -14,7 +14,8 @@ setup() {
   chmod +x "$TEST_REPO/.husky/pre-commit"
   printf '# test config\n' > "$TEST_REPO/.gitleaks.toml"
 
-  # Keep this suite focused on debug scanning, independent of local gitleaks.
+  # Keep this suite focused on staged-path and debug scanning, independent of
+  # local gitleaks.
   printf '#!/bin/sh\nexit 0\n' > "$TEST_REPO/test-bin/gitleaks"
   chmod +x "$TEST_REPO/test-bin/gitleaks"
 }
@@ -63,6 +64,41 @@ run_hook_without_stubbed_gitleaks() {
   printf 'generated/**\n' > "$TEST_REPO/.rig-debug-scan-exclude"
   printf 'console.log("generated fixture");\n' > "$TEST_REPO/generated/fixture.js" # rig-debug-ok
   git -C "$TEST_REPO" add .rig-debug-scan-exclude generated/fixture.js
+
+  run_hook
+
+  [ "$status" -eq 0 ]
+}
+
+@test "staged .rig-backup paths are refused even without an ignore entry" {
+  mkdir -p "$TEST_REPO/.rig-backup/20260101"
+  printf 'local-only secret\n' > "$TEST_REPO/.rig-backup/20260101/app.env"
+  git -C "$TEST_REPO" add .rig-backup/20260101/app.env
+
+  run_hook
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Rig backup guard blocked this commit"* ]] || return 1
+  [[ "$output" == *".rig-backup/20260101/app.env"* ]] || return 1
+}
+
+@test "the legacy in-repo .rig/.rig-backup layout is refused too" {
+  mkdir -p "$TEST_REPO/.rig/.rig-backup/20260101"
+  printf 'local-only secret\n' > "$TEST_REPO/.rig/.rig-backup/20260101/app.env"
+  git -C "$TEST_REPO" add -f .rig/.rig-backup/20260101/app.env
+
+  run_hook
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Rig backup guard blocked this commit"* ]] || return 1
+  [[ "$output" == *".rig/.rig-backup/20260101/app.env"* ]] || return 1
+}
+
+@test "an ordinary staged file next to a backup tree still commits" {
+  mkdir -p "$TEST_REPO/src" "$TEST_REPO/.rig-backup/20260101"
+  printf 'clean\n' > "$TEST_REPO/src/app.js"
+  printf 'unstaged backup\n' > "$TEST_REPO/.rig-backup/20260101/app.env"
+  git -C "$TEST_REPO" add src/app.js
 
   run_hook
 

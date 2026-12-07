@@ -1,13 +1,14 @@
 #!/bin/sh
 # pre-commit
 #
-# Two checks run on every commit:
+# Three checks run on every commit:
 #
-#   1. Secret scanning via gitleaks (requires install: brew install gitleaks),
+#   1. Upgrade backup guard — blocks staged .rig-backup/ paths (#980)
+#   2. Secret scanning via gitleaks (requires install: brew install gitleaks),
 #      unless CLAUDE.md sets `secret-scanner: none`
-#   2. Debug artifact scanning — blocks commits containing leftover debug code
+#   3. Debug artifact scanning — blocks commits containing leftover debug code
 #
-# Both checks scan staged files only.
+# Checks 2 and 3 scan staged file content only; check 1 scans staged paths.
 # To bypass in an emergency: git commit --no-verify
 #
 # NOTE: Git hooks run with a stripped PATH. Never assume `command -v` will
@@ -51,7 +52,38 @@ if [ "${RIG_GITLEAKS_RESOLVE_ONLY:-0}" = "1" ]; then
   exit 0
 fi
 
-# ── 1. Secret scanning ────────────────────────────────────────────────────────
+# ── 1. Upgrade backup guard ───────────────────────────────────────────────────
+#
+# .rig-backup/ holds pre-upgrade copies of the project's own files. The
+# installer ignores it in repo/local tracking, but the ignore entry alone is
+# not a guarantee: a fresh clone before its first upgrade, an edited
+# .git/info/exclude, or an install predating the entry all leave the tree
+# stageable. A staged backup is a data-exposure bug — it can publish
+# local-only customizations and secrets — so refuse the commit even when the
+# ignore entry is missing (#980). Staged paths only; ignored files never reach
+# here, and `git commit --no-verify` remains the documented escape hatch.
+#
+# NUL-delimited so a path with spaces or quotes is still matched. A newline
+# inside a path only splits the path across lines; the first fragment still
+# begins with .rig-backup/ and is caught.
+
+RIG_STAGED_BACKUPS=$(git diff --cached --name-only --diff-filter=ACMR -z 2>/dev/null \
+  | tr '\0' '\n' | grep -E '(^|/)\.rig-backup/' || true)
+if [ -n "$RIG_STAGED_BACKUPS" ]; then
+  echo ""
+  echo "Rig backup guard blocked this commit — staged .rig-backup/ path(s):"
+  printf '%s\n' "$RIG_STAGED_BACKUPS" | head -20 | sed 's/^/  /'
+  echo ""
+  echo "  .rig-backup/ contains pre-upgrade copies of your own files."
+  echo "  Committing it can publish local-only customizations and secrets."
+  echo "  Unstage the path(s) with: git restore --staged -- <path>"
+  echo "  The installer ignores .rig-backup/ on its next run; delete the tree"
+  echo "  once you no longer need it."
+  echo ""
+  exit 1
+fi
+
+# ── 2. Secret scanning ────────────────────────────────────────────────────────
 #
 # CLAUDE.md `secret-scanner:` selects the scanner. `none` turns scanning off.
 # A missing setting, `gitleaks`, or any other value keeps the gitleaks check,
@@ -124,7 +156,7 @@ else
   echo "Install it to protect yourself: brew install gitleaks"
 fi
 
-# ── 2. Debug artifact scanning ────────────────────────────────────────────────
+# ── 3. Debug artifact scanning ────────────────────────────────────────────────
 #
 # Blocks commits that contain leftover debug code.
 # Scans staged file content only — not the working tree.
