@@ -5835,7 +5835,9 @@ project_layer_rel_path() {
 # The baseline is what Rig would install at the new path -- the rendered project
 # template, via the same helper the copy loop uses -- never the carried bytes.
 # A missing entry is filled; an entry the released bug rebased to the carried
-# bytes (recorded == the merge result on disk) is healed on the next carry.
+# bytes (recorded == the merge result on disk) has its recorded baseline
+# repaired on the next carry. That repair is to the manifest record only: the
+# copy loop has already run this pass, so the file on disk is untouched.
 # Anything else is left alone, and a generated Codex mirror with no
 # $PROJECT_TEMPLATES source keeps whatever it already has rather than inventing
 # a value.

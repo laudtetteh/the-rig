@@ -409,8 +409,9 @@ reports found" exits `69`.
 > cause-specific refusal described in §7.3 are current behaviour as of PR
 > #971. A retired or renamed path whose baseline today's placeholder policy
 > cannot reproduce is retried with the legacy unrestricted rendering. Rename
-> carry-forward still re-runs on every upgrade while the old path stays
-> customized; the carry-once fix is #984 and is not merged.
+> carry-forward runs once: the successor's manifest baseline stays the rendered
+> template, deleting the preserved old path is safe and review-free, and
+> editing that old path again triggers a fresh carry.
 
 Guarded convergence needs the file's original content, not only its hash. The
 content-addressed resolver proves a base by reproducing the manifest's recorded
