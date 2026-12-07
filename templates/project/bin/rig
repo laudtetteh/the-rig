@@ -6568,8 +6568,9 @@ INSTALLER_BOOKKEEPING_PROJECT_PATHS = {
 }
 # Sources install.sh records for content Rig itself wrote. Used only when an
 # entry has no owner at all (legacy/hand-edited metadata); an explicit
-# owner: user always wins and still refuses. shared-rig and project-user are
-# deliberately absent: they cover user memory and user files.
+# owner: user still wins, except for a file THIS upgrade created and the user
+# has not touched (see created_user_file_removable()). shared-rig and
+# project-user are deliberately absent: they cover user memory and user files.
 RIG_WRITER_SOURCES = frozenset({
     "claude-native",
     "codex-native",
@@ -6600,8 +6601,8 @@ def expected_metadata_source_dir(snapshot_dir):
     return False
 
 
-def load_snapshot_ownership():
-    """Return rel -> manifest entry from this rollback's own metadata snapshot.
+def load_snapshot_entries():
+    """Return (ownership, pre_run_paths) from this rollback's metadata snapshot.
 
     Two files are read, newest intent first:
 
@@ -6612,8 +6613,11 @@ def load_snapshot_ownership():
                                 the upgrade DELETED (retirement removes their
                                 current entry).
 
-    Neither is the live manifest. A later edit to the project's manifest must
-    not make a path from this upgrade deletable.
+    pre_run_paths is the key set of the pre-run manifest alone: a path there
+    existed before this upgrade, so it can never be treated as a creation.
+
+    Neither file is the live manifest. A later edit to the project's manifest
+    must not make a path from this upgrade deletable.
     """
     metadata = selected.get("metadata") or {}
     snapshot_dir = metadata.get("snapshot_dir") if isinstance(metadata, dict) else None
@@ -6625,8 +6629,9 @@ def load_snapshot_ownership():
         or not under_anchor(snapshot_dir)
         or not expected_metadata_source_dir(snapshot_dir)
     ):
-        return {}
+        return {}, frozenset()
     ownership = {}
+    pre_run_paths = set()
     for name in (".rig-manifest.after.json", ".rig-manifest.json"):
         path = os.path.join(snapshot_dir, name)
         if not os.path.isfile(path) or os.path.islink(path):
@@ -6645,10 +6650,12 @@ def load_snapshot_ownership():
             if isinstance(rel, str) and isinstance(entry, dict):
                 # The after snapshot wins for a path present in both.
                 ownership.setdefault(rel, entry)
-    return ownership
+                if name == ".rig-manifest.json":
+                    pre_run_paths.add(rel)
+    return ownership, frozenset(pre_run_paths)
 
 
-SNAPSHOT_OWNERSHIP = load_snapshot_ownership()
+SNAPSHOT_OWNERSHIP, PRE_UPGRADE_PATHS = load_snapshot_entries()
 
 # Every project-layer row of install.sh's RENAMED_RIG_ARTIFACTS and
 # RETIRED_RIG_ARTIFACTS must be listed here, or rollback refuses to restore it
@@ -6760,12 +6767,14 @@ def historical_opencode_deleted(rel, change):
 def ownership_status(rel):
     """Classify REL from the recorded snapshot, failing closed on anything else.
 
-    An explicit owner decides first: `user` always refuses, even when a source
-    marker looks Rig-generated. A missing/unknown owner falls back to the
-    recorded source, because artifacts written directly by a provider (Codex
-    native state, generated mirrors) are Rig-managed even when an older or
-    hand-edited entry omitted the owner field. No owner and no Rig-writer
-    source is still unknown, and unknown is refused.
+    An explicit owner decides first: `user` refuses, except where the caller
+    proves this upgrade created the file itself (see
+    created_user_file_removable()), in which case it holds no user content. A
+    missing/unknown owner falls back to the recorded source, because artifacts
+    written directly by a provider (Codex native state, generated mirrors) are
+    Rig-managed even when an older or hand-edited entry omitted the owner
+    field. No owner and no Rig-writer source is still unknown, and unknown is
+    refused.
     """
     entry = SNAPSHOT_OWNERSHIP.get(rel)
     if not isinstance(entry, dict):
@@ -6779,6 +6788,29 @@ def ownership_status(rel):
     if isinstance(source, str) and source in RIG_WRITER_SOURCES:
         return "rig"
     return "unknown"
+
+
+def created_user_file_removable(rel, operation):
+    """Return True when REL is a user-owned file THIS upgrade created.
+
+    `owner: user` protects user content, but a file this run created and the
+    user has not touched holds no user content: deleting it restores the
+    pre-upgrade tree exactly. A path qualifies only when every record agrees,
+    so nothing outside this rollback's own metadata snapshot is widened:
+
+      - the report records `operation: created` for it;
+      - the pre-run snapshot has no entry for it (it did not exist before);
+      - the post-run snapshot does have an entry (the upgrade recorded it).
+
+    The caller still verifies the file's current hash and mode against the
+    report's `after` record, so an edit after the upgrade refuses with the
+    usual "edited since the upgrade" reason.
+    """
+    return (
+        operation == "created"
+        and rel in SNAPSHOT_OWNERSHIP
+        and rel not in PRE_UPGRADE_PATHS
+    )
 
 
 def change_path_refusal(root, rel, operation, change):
@@ -6815,6 +6847,16 @@ def change_path_refusal(root, rel, operation, change):
             return None
         return "path is outside this project"
     if status == "user":
+        # A user-owned file the installer created in THIS run and the user has
+        # not touched carries no user content: undoing the upgrade deletes it.
+        # Any other user-owned path keeps the original refusal.
+        if any(
+            created_user_file_removable(candidate, operation)
+            for candidate in candidates
+        ):
+            if root_real in (PROJECT_ROOT, RIG_DIR):
+                return None
+            return "path is outside this project"
         return "path is recorded as user-owned"
     # Fail closed. A path with no owner recorded (or an owner this version
     # does not understand) is not provably Rig's to move.
