@@ -8,9 +8,11 @@
 > global selection is rejected. This is per-provider capability, not a uniform
 > surface — see [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md).
 >
-> **Basis:** `VERSION` 1.35.0. The #963 baseline-render change is still open
-> (PR #971) and is not yet in this tree; section 7 labels that behavior as
-> pending and documents the current fallback beside it.
+> **Basis:** `VERSION` 1.35.0. The #963 baseline-render change is merged
+> (PR #971). Section 7 documents it as current behaviour: each path's manifest
+> entry records the render values it was installed with, a retired path's
+> baseline is retried with the legacy rendering, and a refusal names the
+> placeholder whose value the manifest does not record.
 
 This is the operator view of an upgrade: what each mode does, where its
 evidence lives, how to read a conflict, how to undo or recover, and what the
@@ -185,7 +187,7 @@ Each report file is JSON with these fields:
 | `path` | The artifact's project-relative path |
 | `kind` | `text-partial`, `structured-partial`, `rename-carried-partial`, or `refused` |
 | `mode` / `fallback` | The effective conflict mode, and any substitution the format forced (`markers` → `ours` on structured files, for example) |
-| `reason` | The merge helper's explanation. With #963 (pending), it carries the specific resolver cause when no base resolved; before that, it is the generic no-base sentence. |
+| `reason` | The merge helper's explanation. It carries the specific resolver cause when no base resolved; otherwise it is the generic no-base sentence. |
 | `no_base` / `base_source` | Whether a trusted base was found, and which lifecycle produced it |
 | `conflict_count` | The true number of conflicting hunks or keys |
 | `conflicts[]` | Up to 50 entries with `path`, `lines`, `resolution`, and bounded `base` / `current` / `incoming` snippets (400 characters each) |
@@ -404,9 +406,11 @@ reports found" exits `69`.
 ## 7. When the historical baseline cannot be reproduced
 
 > **Status of #963.** The recorded `render` values, tag-slug recovery, and
-> cause-specific refusal described in §7.3 are part of open PR #971 and are
-> **not in this tree**. §7.2 is what today's installer does; §7.5 is the
-> fallback that works before and after #963.
+> cause-specific refusal described in §7.3 are current behaviour as of PR
+> #971. A retired or renamed path whose baseline today's placeholder policy
+> cannot reproduce is retried with the legacy unrestricted rendering. Rename
+> carry-forward still re-runs on every upgrade while the old path stays
+> customized; the carry-once fix is #984 and is not merged.
 
 Guarded convergence needs the file's original content, not only its hash. The
 content-addressed resolver proves a base by reproducing the manifest's recorded
@@ -451,10 +455,10 @@ path: a second apply after a carry is not yet a guaranteed no-op (#984), and
 removing the old file while that defect is open can lose the customization it
 was meant to preserve.
 
-### 7.2 What you see before #963
+### 7.2 What you see when the cause is not recorded
 
-When no base can be proven, today's installer preserves the file and reports
-the merge helper's generic sentence:
+When no base can be proven, the installer preserves the file and reports the
+merge helper's generic sentence:
 
 ```
 Customized file detected: <path>
@@ -462,22 +466,20 @@ Customized file detected: <path>
   no trusted historical base; ...
 ```
 
-The resolver's specific cause — a changed base branch, a retargeted slug — is
-not surfaced. In agent mode, `conflicts[].reason` is the fixed classification
-string `local content differs from the recorded Rig baseline (customized)`; the
-cause is not exposed there as a distinct field before #963.
+When the refusal is caused by a placeholder whose rendered value the manifest
+does not record, §7.3 names the actual placeholder instead. In agent mode,
+`conflicts[].reason` is the fixed classification string `local content differs
+from the recorded Rig baseline (customized)`; the cause is exposed in
+`conflicts[].details[]`, not in that field.
 
 A `refused` conflict report is written either way. The usual cause is a project
 value changed after the baseline was recorded — most often `base-branch:` in
 `CLAUDE.md`, or a fork's upstream slug — and a legacy manifest has no record of
 the old value.
 
-### 7.3 Pending #963: recorded render values and the cause-specific refusal
+### 7.3 Recorded render values and the cause-specific refusal
 
-> **Not in this tree yet (PR #971).** Everything in this subsection describes
-> behavior that lands with #963.
-
-When #963 lands, the resolver will also try:
+The resolver tries, after the ordinary project values:
 
 - the `render` object recorded on the manifest entry. It holds only the subset
   of `base_branch`, `project_name`, and `upstream_repo` that the path's
@@ -485,10 +487,13 @@ When #963 lands, the resolver will also try:
   project manifest records it;
 - for a legacy entry with no `render` values, each candidate release tag's own
   `installer/upstream-repo.txt` slug, so a fork that retargeted after install
-  can still recover the install-time slug.
+  can still recover the install-time slug;
+- for a retired or renamed path, the legacy unrestricted rendering as a second
+  attempt after the path's current placeholder policy fails. A path that still
+  ships is never widened.
 
 If none match, the manifest recorded no `render` values, and the candidate
-templates contain placeholders, the refusal will name every placeholder it saw,
+templates contain placeholders, the refusal names every placeholder it saw,
 not only the one that changed:
 
 ```
@@ -496,19 +501,14 @@ the recorded baseline for <path> was rendered with an earlier [BASE_BRANCH] valu
 ```
 
 `[UPSTREAM_REPO]` is named too when that placeholder is present. In agent mode
-the sentence will appear in `conflicts[].details[]` as an entry whose `path` is
+the sentence appears in `conflicts[].details[]` as an entry whose `path` is
 `historical base` and whose `current` holds the text — not in
 `conflicts[].reason`, which stays the fixed classification string.
 
 ### 7.4 Recovering when the old value is known
 
-Before #963 there is no persisted way to replay the old value. A run with
-`--base-branch <old>` can converge that file once, but the manifest records no
-`render` values, so the next run with the current value refuses again. Use
-§7.5 instead.
-
-After #963, run the upgrade once with the value the file was installed under,
-then again with the current value:
+Run the upgrade once with the value the file was installed under, then again
+with the current value:
 
 ```bash
 ./install.sh --project-only --target /path/to/project \
@@ -525,10 +525,9 @@ mode. This is the cleanest repair when the old value is in git history, the
 install log, or the release tag you installed from.
 
 For the upstream slug there is no flag: the value comes from the installer
-checkout. After #963, fetching the release tags lets the resolver try each
-tag's own slug; if you need to render with one specific old slug, run a current
-checkout whose `installer/upstream-repo.txt` holds that value. Before #963, tag
-fetching only restores the ordinary candidate templates.
+checkout. Fetching the release tags lets the resolver try each tag's own slug;
+if you need to render with one specific old slug, run a current checkout whose
+`installer/upstream-repo.txt` holds that value.
 
 ### 7.5 Recovering when the old value is unrecoverable
 
