@@ -3,6 +3,22 @@
 # One path fragment per line. Blank lines and lines beginning with # are ignored.
 # Every entry must begin with [RIG_DIR]/ or [REPO]/; pre-tool.sh expands those
 # placeholders after resolving the current project's locations.
+#
+# Scope rule: protect the files that grant the agent power — permissions,
+# hooks, MCP servers, instruction files, CI workflows, and the scanners that
+# gate commits. Do not protect ordinary project source; a guard that blocks
+# every edit is a guard people switch off.
+#
+# Provider impact: Claude Code enforces this list in PreToolUse (pre-tool.sh).
+# Codex enforces it for apply_patch through .codex/hooks/rig-adapter.sh.
+# OpenCode enforces it for its mutation tools and its shell tool through
+# .opencode/rig-guard. Cursor has no Rig pre-write hook in this lane: its agent
+# writes are advisory. A provider with no pre-write hook surface gets an
+# advisory rule only.
+#
+# A Bash command that names one of these paths is allowed only when it is
+# provably read-only; the run-only-the-allowlist rule lives in pre-tool.sh and
+# .opencode/rig-guard/core.mjs and both share tests/fixtures/security.
 [RIG_DIR]/processes/
 [RIG_DIR]/rules/
 [RIG_DIR]/contextual-tips.sh
@@ -10,6 +26,32 @@
 [REPO]/CLAUDE.md
 [REPO]/.rigpath
 [REPO]/.claude/hooks/
+# Permissions and MCP servers: editing these is self-escalation.
+[REPO]/.claude/settings.json
+[REPO]/.claude/settings.local.json
+[REPO]/.mcp.json
+# Instruction files the agent reads as authority.
+[REPO]/AGENTS.md
+[REPO]/GEMINI.md
+# CI workflows decide what runs with repository credentials.
+[REPO]/.github/workflows/
+# Provider configuration the installer owns.
+[REPO]/.codex/hooks.json
+[REPO]/.codex/hooks/
+[REPO]/.codex/config.toml
+# Cursor hooks and the config files that grant execution. Rule, skill, and
+# agent markdown stays writable: it shapes behavior but does not execute.
+[REPO]/.cursor/hooks/
+[REPO]/.cursor/hooks.json
+[REPO]/.cursor/mcp.json
+[REPO]/.cursor/permissions.json
+# OpenCode project config can change permissions and load plugins. Commands
+# (.opencode/commands/rig-*.md) and user plugins stay writable.
+[REPO]/opencode.json
+[REPO]/opencode.jsonc
+[REPO]/.opencode/rig-guard/
+# The commit scanner's own configuration: weakening it disables the gate.
+[REPO]/.gitleaks.toml
 # Rig adapter entry points and cores. The OpenCode guard always protects these
 # itself, so protection survives an older policy file or an unreadable manifest.
 [REPO]/.opencode/plugins/rig-guard.ts
