@@ -21,6 +21,7 @@ words = {
     26: "Twenty-six",
     27: "Twenty-seven",
     28: "Twenty-eight",
+    29: "Twenty-nine",
 }
 expected = words.get(count, str(count))
 first_line = text.splitlines()[2]
