@@ -313,8 +313,8 @@ failure of its own; the run then reports its normal result. You do not need
 An unsafe path in the journal or a missing backup stops recovery with exit `2`
 and leaves the journal for inspection. Fix the reported path and retry.
 
-Run `--recover` when you want the restore without applying a new version, or
-when the next run is blocked:
+Run `--recover` to replay the journal on its own — it restores the interrupted
+transaction without applying a new version:
 
 ```bash
 # Project layer. Tracking is auto-detected from .rigpath / the existing .rig/.
@@ -435,16 +435,21 @@ ignores the recorded hash, because the per-entry baseline can be several
 releases older than the content on disk. The ancestry pick is not a hash proof,
 and a partial merge from it is recorded as `rename-carried-partial`.
 
-The old path is not moved or rewritten. An unchanged retired artifact is
-removed automatically, but a customized one is preserved in place: the carry
-merges it into the successor, leaves the old file, and prints
-`The old file is preserved; delete <old> once <new> is reviewed.` The same
-carry runs again on every later upgrade while that old file stays customized,
-so the line repeats until you act on it. Review the successor first — it holds
-the merged result — and keep a copy before deleting the old path: a second
-apply after a carry is not yet a guaranteed no-op (#984), and removing the old
-file while that defect is open can lose the customization it was meant to
-preserve.
+The old path is not moved or rewritten. Removal is scoped to the artifacts
+`install.sh` lists as renamed or retired: there an unchanged copy is removed
+automatically. A retired path the unmapped sweep finds is different — an
+unchanged copy has nothing to carry, so it is left in place and the stale-entry
+audit owns it, flagging the entry once the file is missing or its recorded type
+or symlink state no longer matches. A customized copy is never removed: when a
+single successor is proven, the carry merges the customization into it, leaves
+the old file, and prints `The old file is preserved; delete <old> once <new> is
+reviewed.`; with no provable successor it is preserved with a warning instead.
+The carry runs again on every later upgrade while that old file stays
+customized, so the line repeats until you act on it. Review the successor
+first — it holds the merged result — and keep a copy before deleting the old
+path: a second apply after a carry is not yet a guaranteed no-op (#984), and
+removing the old file while that defect is open can lose the customization it
+was meant to preserve.
 
 ### 7.2 What you see before #963
 
