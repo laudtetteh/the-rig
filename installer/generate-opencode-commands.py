@@ -13,6 +13,10 @@ from opencode_workflow_contract import guard_body, rewrite_command_paths
 
 
 NAME = re.compile(r"rig-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+# The shipped inventory next to this script. Reading it by default is what
+# makes the reserved-name refusal real: no caller has to remember the flag.
+SHIPPED_RESERVED = Path(__file__).resolve().parent / "reserved-command-names.txt"
+PROVIDERS = frozenset({"claude", "codex", "opencode"})
 SHELL_BLOCK = re.compile(r"![ \t]*`")
 ARG_TEMPLATE = re.compile(r"\{\{\s*args\s*\}\}|\$ARGUMENTS\b", re.IGNORECASE)
 POSITIONAL = re.compile(r"\$([1-9])\b")
@@ -41,13 +45,39 @@ def upstream_repo() -> Optional[str]:
 
 
 def reserved_names(path: Path | None) -> set[str]:
+    """Return the reserved built-in names to refuse.
+
+    The shipped inventory is a "provider name" listing, so a line's second
+    token is the name. A flat one-name-per-line file is also accepted: callers
+    may pass their own fixture, and a one-token line is already a name.
+
+    A missing *shipped* default falls back to ``{"init"}``: that is the
+    packaging gap the fallback exists for. A missing file at an explicitly
+    supplied path raises ``FileNotFoundError``, as it did before the shipped
+    inventory became the default source.
+    """
+    explicit = path is not None
     if path is None:
+        path = SHIPPED_RESERVED
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # Only the packaging gap falls open: no caller named a path, so the
+        # shipped file is missing from the install. An explicitly supplied
+        # path that does not exist is a caller error and must stop the render,
+        # not silently degrade the gate to {"init"}.
+        if explicit:
+            raise FileNotFoundError(
+                f"reserved-name inventory not found: {path}") from None
         return {"init"}  # Observed in the pinned V2.4.2 fixture.
-    return {
-        line.strip().split("#", 1)[0].strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    }
+    names: set[str] = set()
+    for raw in text.splitlines():
+        entry = raw.split("#", 1)[0].strip()
+        if not entry:
+            continue
+        parts = entry.split()
+        names.add(parts[1] if len(parts) == 2 and parts[0] in PROVIDERS else entry)
+    return names
 
 
 def render(source: Path, base_branch: str, reserved: set[str]) -> tuple[str, str]:
@@ -101,7 +131,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--base-branch", required=True)
-    parser.add_argument("--reserved-names", type=Path)
+    parser.add_argument(
+        "--reserved-names", type=Path,
+        help="Built-in command inventory to refuse. Defaults to the shipped "
+             "installer/reserved-command-names.txt next to this script.")
     parser.add_argument("sources", nargs="+", type=Path)
     args = parser.parse_args()
     generate(args.output, args.sources, args.base_branch,

@@ -144,6 +144,37 @@ OLD_COMMANDS="status code-review debug run ship"
   [[ "$output" == *"codex-project status"* ]] || return 1
 }
 
+@test "guard: the inventory is refreshed to the reviewed Claude and Codex releases" {
+  # Header versions come from the upstream release audit; a stale header means
+  # the lists below it were not re-read against the reviewed tags.
+  grep -Fq 'Reviewed 2026-12-06 against Claude Code 2.1.337.' "$RESERVED"
+  grep -Fq 'Reviewed 2026-12-06 against rust-v0.176.0-alpha.26.' "$RESERVED"
+  local name
+  for name in access claude-approvals motion ship:review ship:steward whiteboard; do
+    grep -Fxq "claude $name" "$RESERVED" || { echo "claude list missing $name"; return 1; }
+  done
+  # OpenCode ships TUI built-ins but The Rig has no reviewed inventory of them.
+  # The file must say so instead of implying coverage it does not have.
+  grep -q '^#   opencode (V2) has no reviewed built-in command inventory' "$RESERVED"
+}
+
+@test "guard: a seeded collision with a newly reserved name is detected" {
+  # /access, /motion and /whiteboard became reserved with the 2.1.337 refresh,
+  # so seeding them proves the refreshed list is the one actually enforced.
+  local fake="$BATS_TEST_TMPDIR/fresh" name
+  mkdir -p "$fake/commands" "$fake/skills" "$fake/global-commands"
+  for name in access motion whiteboard; do
+    cp "$REPO_ROOT/templates/project/.claude/commands/rig-status.md" "$fake/commands/$name.md"
+  done
+  cp "$REPO_ROOT/templates/global/skills/rig-debug-basics.md" "$fake/skills/motion.md"
+  run reserved_collisions "$fake/commands" "$fake/skills" "$fake/global-commands"
+  [[ "$output" == *"project access"* ]] || return 1
+  [[ "$output" == *"project motion"* ]] || return 1
+  [[ "$output" == *"project whiteboard"* ]] || return 1
+  [[ "$output" == *"global motion"* ]] || return 1
+  [[ "$output" == *"codex-project access"* ]] || return 1
+}
+
 @test "guard: global and project names never overlap" {
   # A personal skill outranks a project one in Claude Code, and Codex lists
   # same-named skills twice, so the layers must not share a name.
