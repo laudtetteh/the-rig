@@ -5,15 +5,26 @@
 // compaction, or subagent logic. The only capability it implements is
 // refusing a mutation whose target resolves to a Rig-protected path.
 //
-// Version contract: OpenCode 2.4.2 only. `rig-guard.ts` reads the runtime
-// version from `ctx.app.version` and passes it here; unknown versions are
-// still checked conservatively but are never reported as supported.
+// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
+// previously tested release. `rig-guard.ts` reads the runtime version from
+// `ctx.app.version` and passes it here; unknown versions are still checked
+// conservatively but are never reported as supported. Preflight classifies a
+// runtime inside the tested minor line but outside TESTED_VERSIONS as
+// "untested", which is distinct from an absent adapter (#985).
 
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const SUPPORTED_VERSION = "2.4.2";
+export const PINNED_VERSION = "2.4.5";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+// Kept for record/evidence consumers that name the adapter contract version.
+export const SUPPORTED_VERSION = PINNED_VERSION;
+
+/** Whether this runtime release was exercised by the shipped contract probes. */
+export function isTestedVersion(version) {
+  return TESTED_VERSIONS.includes(version);
+}
 
 // Tool names that can create, modify, or delete a filesystem path. Unknown
 // tool names are ignored: they are not mutation-capable in the verified

@@ -12,13 +12,21 @@
 // capability. The only side effect a consumer is expected to attach is an
 // observation log (see rig-lifecycle.ts).
 //
-// Version contract: OpenCode 2.4.2 only. The plugin reads the runtime version
-// and never registers on an unknown version.
+// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
+// previously tested release. The plugin reads the runtime version and never
+// registers on a release outside TESTED_VERSIONS.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export const SUPPORTED_VERSION = "2.4.2";
+export const PINNED_VERSION = "2.4.5";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const SUPPORTED_VERSION = PINNED_VERSION;
+
+/** Whether this runtime release was exercised by the shipped contract probes. */
+export function isTestedVersion(version) {
+  return TESTED_VERSIONS.includes(version);
+}
 
 // The observation log is a diagnostic, not a record store. It defaults to a
 // project-local file and rotates once it reaches this size so a long session
@@ -98,7 +106,7 @@ function accepted(record, key = null) {
  * original item and fires the hook only once when a messageID is replayed,
  * so deduplicating on it matches native behavior.
  */
-export function normalizePromptAdmission(event) {
+export function normalizePromptAdmission(event, version = SUPPORTED_VERSION) {
   if (!isRecord(event)) return rejected("prompt admission is not an object");
   const sessionID = event.sessionID;
   const messageID = event.messageID;
@@ -115,7 +123,7 @@ export function normalizePromptAdmission(event) {
   return accepted({
     kind: "prompt",
     source: "opencode",
-    version: SUPPORTED_VERSION,
+    version,
     sessionID,
     messageID,
     delivery,
@@ -128,7 +136,7 @@ export function normalizePromptAdmission(event) {
  * compaction hook, which receives the same context shape). Context snapshots
  * have no stable native key, so `key` is null and they are never deduplicated.
  */
-export function normalizeContext(context) {
+export function normalizeContext(context, version = SUPPORTED_VERSION) {
   if (!isRecord(context)) return rejected("context is not an object");
   const sessionID = context.sessionID;
   if (!isNonEmptyString(sessionID) || !SESSION_ID.test(sessionID)) {
@@ -155,7 +163,7 @@ export function normalizeContext(context) {
   return accepted({
     kind: "context",
     source: "opencode",
-    version: SUPPORTED_VERSION,
+    version,
     sessionID,
     model: { id: context.model.id, providerID: context.model.providerID },
     agent: isNonEmptyString(context.agent) ? context.agent : null,
@@ -177,7 +185,7 @@ export function normalizeContext(context) {
  * `key` is derived from the durable `seq` (with the session aggregate) so a
  * replayed durable event is recognized; streamed `delta` has no key.
  */
-export function normalizeCompactionEvent(event) {
+export function normalizeCompactionEvent(event, version = SUPPORTED_VERSION) {
   if (!isRecord(event)) return rejected("compaction event is not an object");
   const type = event.type;
   if (!isNonEmptyString(type) || !COMPACTION_EVENT_TYPES.has(type)) {
@@ -205,7 +213,7 @@ export function normalizeCompactionEvent(event) {
       return accepted({
         kind: "compaction.started",
         source: "opencode",
-        version: SUPPORTED_VERSION,
+        version,
         sessionID,
         reason,
         inputID,
@@ -215,7 +223,7 @@ export function normalizeCompactionEvent(event) {
       return accepted({
         kind: "compaction.delta",
         source: "opencode",
-        version: SUPPORTED_VERSION,
+        version,
         sessionID,
         text: data.text,
       }, null);
@@ -227,7 +235,7 @@ export function normalizeCompactionEvent(event) {
       return accepted({
         kind: "compaction.ended",
         source: "opencode",
-        version: SUPPORTED_VERSION,
+        version,
         sessionID,
         reason,
         text: data.text,
@@ -238,7 +246,7 @@ export function normalizeCompactionEvent(event) {
       return accepted({
         kind: "compaction.failed",
         source: "opencode",
-        version: SUPPORTED_VERSION,
+        version,
         sessionID,
         reason,
         inputID,

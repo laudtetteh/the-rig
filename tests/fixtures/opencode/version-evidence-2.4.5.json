@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-12-06",
+  "platform": "Darwin 24.4.0 x86_64",
+  "version": "2.4.5",
+  "source": "@opencode/cli-darwin-x64@2.4.5 from npm (https://www.npmjs.com/package/@opencode/cli-darwin-x64/v/2.4.5)",
+  "binary_sha256": "690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1",
+  "mode": "checked-in fixtures with EXPECTED_VERSION=2.4.5 and OPENCODE_SHA256 set; isolated HOME/XDG/project roots; --standalone and foreground loopback API with a loopback mock model; no real credentials",
+  "surfaces": {
+    "guard": {
+      "cases": {
+        "edit_protected": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "malformed_write": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "shell_external": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "shell_protected": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "write_allowed": {
+          "deny_observed": false,
+          "expected_deny": false,
+          "mutation_prevented": null,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "write_protected": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        }
+      },
+      "denial_log_entries": 5,
+      "isolated_home": true,
+      "lifecycle_claim": false,
+      "mode": "standalone",
+      "protected_path_parity_claim": false,
+      "provider": "loopback mock; no real credentials",
+      "session_claim": false,
+      "version": "2.4.5"
+    },
+    "session_binding": {
+      "version": "2.4.5",
+      "binding_signal": "session ID is exposed to plugin hooks (prompt/context/title and execute.before); no ambient env var carries it",
+      "plugin_identity": {
+        "ambient_env_session_keys": [
+          "OPENCODE_SERVER_USERNAME",
+          "OPENCODE_DISABLE_MODELS_FETCH",
+          "OPENCODE_AUTOUPDATE"
+        ],
+        "app_version": "2.4.5",
+        "context_hook_fired": true,
+        "execute_before_matches_prompt": true,
+        "execute_before_session_id": "ses_db27005bcffexBaXiIezvNSTKy",
+        "output_tail": "\":\"step_finish\",\"timestamp\":1796597616008,\"sessionID\":\"ses_db27005bcffexBaXiIezvNSTKy\",\"part\":{\"id\":\"prt_24d900d88001OL2b2eYuSHulCs\",\"sessionID\":\"ses_db27005bcffexBaXiIezvNSTKy\",\"messageID\":\"msg_24d900ca5001eHcybwWyDi5UR3\",\"type\":\"step-finish\",\"reason\":\"stop\",\"snapshot\":\"502d79e6e85080cfd31136dea9324656dc86f625\",\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+        "prompt_hook_session_id": "ses_db27005bcffexBaXiIezvNSTKy",
+        "prompt_hook_session_id_is_native": true,
+        "run_exit": 0,
+        "session_get_fork": null,
+        "session_get_keys": [
+          "cost",
+          "id",
+          "location",
+          "model",
+          "projectID",
+          "time",
+          "tokens"
+        ],
+        "session_get_parentID": null,
+        "title_hook_fired": true
+      },
+      "api_identity": {
+        "child": {
+          "id": "ses_db2703003ffeCxUjIjCNGL3swV",
+          "parent_id": "ses_db2703115ffe5IdiU8qyfcdU8K"
+        },
+        "fork": {
+          "error": "Cannot fork empty session: ses_db2703115ffe5IdiU8qyfcdU8K",
+          "status": 400
+        },
+        "root": {
+          "fork": null,
+          "id": "ses_db2703115ffe5IdiU8qyfcdU8K",
+          "parent_id": null
+        }
+      },
+      "lineage_in_plugin": "ROOT ONLY: a root session reports no parentID and no fork. Derived sessions are covered by identity-lineage-contract.py, which proves a child reports parentID and a fork reports fork.sessionID",
+      "lineage_in_storage": "session_v2 columns parent_id / fork_session_id / fork_boundary distinguish root, child, and fork in the native store",
+      "resume_command": "opencode --continue (last) or opencode --session <id> (specific); --fork forks before continuing",
+      "fork_note": "forking an empty session returns 400 'Cannot fork empty session'; a successful fork's source sessionID is proven by tests/fixtures/opencode/session-contract.sh after a real user message is persisted"
+    },
+    "lifecycle": {
+      "version": "2.4.5",
+      "binary_sha256": "690621b5b553d86fe150cb80cfc71e772ca40fb07f88901dcff7785c087602f1",
+      "capability3": {
+        "admission_replay": {
+          "alpha_prompt_hook_count": 1,
+          "first_status": 200,
+          "persisted_alpha_message_count": 1,
+          "replay_status": 200,
+          "same_item_id": true
+        },
+        "context_hook": {
+          "count": 2,
+          "first": {
+            "agent": "build",
+            "messageCount": 1,
+            "model": {
+              "id": "coder",
+              "providerID": "local"
+            },
+            "tools_count": 9
+          },
+          "observed": true
+        },
+        "prompt_hook": {
+          "count": 2,
+          "first": {
+            "delivery": "steer",
+            "messageID": "msg_lifecycle_alpha",
+            "sessionID": "ses_db26f9b4affegm0NLYREYi4yqa",
+            "text": "rig-lifecycle-alpha"
+          },
+          "observed": true
+        }
+      },
+      "capability4": {
+        "compaction_hook": {
+          "count": 1,
+          "observed": true
+        },
+        "durable_compaction_records": [
+          {
+            "cost": 0,
+            "error_message": "Compaction summary did not match the required template",
+            "error_type": "compaction.failed",
+            "id": "msg_lifecycle_compact",
+            "reason": "manual",
+            "status": "failed",
+            "summary_present": false,
+            "tokens": {
+              "cache": {
+                "read": 0,
+                "write": 0
+              },
+              "input": 0,
+              "output": 0,
+              "reasoning": 0
+            }
+          }
+        ]
+      },
+      "event_order": [
+        "prompt",
+        "context",
+        "prompt",
+        "context",
+        "compaction.context",
+        "compaction.started",
+        "compaction.delta",
+        "compaction.delta",
+        "compaction.failed"
+      ],
+      "error_records": []
+    },
+    "observer": {
+      "version": "2.4.5",
+      "session_id": "ses_db26f12f2ffeZ3merDiYFV1oH6",
+      "ended_while_idle": false,
+      "messages_before_delete": 3,
+      "end_records": [
+        {
+          "time": "2026-12-06T22:54:53.303Z",
+          "kind": "end",
+          "signal": "session.deleted",
+          "sessionID": "ses_db26f12f2ffeZ3merDiYFV1oH6",
+          "durable": true,
+          "durableKey": "ses_db26f12f2ffeZ3merDiYFV1oH6:12"
+        }
+      ],
+      "malformed_records": [],
+      "get_after_delete_status": 404,
+      "wrap_claim": false,
+      "subagent_control_claim": false
+    }
+  },
+  "limitations": [
+    "One run per surface on a mock model; this records the tested 2.4.5 behavior, not a general API guarantee.",
+    "2.4.3 and 2.4.4 remain untested: no fixture was run against them.",
+    "Compaction success text was not produced by the mock model; the durable failed record is the observed compaction evidence.",
+    "Fork parentage was not re-driven on 2.4.5; the API child parentID is recorded, not a fork record."
+  ],
+  "session_binding_is_subset": true,
+  "session_binding_omitted_keys": [
+    "compaction_claim",
+    "end_claim",
+    "lifecycle_claim",
+    "mode",
+    "persistence",
+    "provider",
+    "session_claim",
+    "subagent_claim"
+  ],
+  "session_binding_subset_note": "session_binding is a curated subset of session-binding-contract.py output; plugin_identity is complete. Omitted keys are listed in session_binding_omitted_keys."
+}

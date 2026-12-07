@@ -152,9 +152,28 @@ teardown() { rm -rf "$TEST_ROOT"; }
   printf '%s' "$output" | jq -e 'all(.warnings[]; .code != "opencode-agents-precedence")' >/dev/null
 }
 
-@test "OpenCode preflight rejects versions outside the exact runtime candidate pin" {
+@test "OpenCode preflight accepts both tested releases and labels an in-range release untested" {
   fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
-  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.20\\n"\n' > "$fake_bin/opencode"
+  for version in 2.4.2 2.4.5; do
+    printf '#!/usr/bin/env bash\nprintf "opencode v%s\\n"\n' "$version" > "$fake_bin/opencode"
+    chmod +x "$fake_bin/opencode"
+    run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" | jq -e --arg version "$version" 'any(.dependencies[]; .id == "opencode" and .status == "ok" and .version == $version) and all(.warnings[]; .code != "untested-opencode-runtime")' >/dev/null
+  done
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.3\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e 'any(.dependencies[]; .id == "opencode" and .status == "untested" and .version == "2.4.3") and
+    any(.warnings[]; .code == "untested-opencode-runtime") and
+    (.degraded_features | index("opencode-untested-runtime")) and
+    all(.errors[]; .code != "missing-opencode")' >/dev/null
+}
+
+@test "OpenCode preflight rejects versions outside the tested releases" {
+  fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.6.0\\n"\n' > "$fake_bin/opencode"
   chmod +x "$fake_bin/opencode"
   run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
   [ "$status" -eq 1 ]
@@ -703,6 +722,11 @@ PY
   mkdir -p "$TEST_PROJECT/.opencode/skills/rig-help" "$TEST_PROJECT/.opencode/commands"
   printf 'fixture skill\n' > "$TEST_PROJECT/.opencode/skills/rig-help/SKILL.md"
   printf 'fixture command\n' > "$TEST_PROJECT/.opencode/commands/rig-help.md"
+  for adapter in guard session lifecycle observer; do
+    mkdir -p "$TEST_PROJECT/.opencode/plugins" "$TEST_PROJECT/.opencode/rig-$adapter"
+    cp "$REPO_ROOT/templates/project/.opencode/plugins/rig-$adapter.ts" "$TEST_PROJECT/.opencode/plugins/"
+    cp "$REPO_ROOT/templates/project/.opencode/rig-$adapter/core.mjs" "$TEST_PROJECT/.opencode/rig-$adapter/"
+  done
   python3 - "$manifest" <<'PY'
 import json, sys
 capability = next(c for c in json.load(open(sys.argv[1]))['capabilities'] if c['id'] == 'project-rig-core')

@@ -84,9 +84,63 @@
       ]
     },
     {
+      "id": "project-opencode-enforcement",
+      "layer": "project",
+      "agents": ["opencode"],
+      "class": "Enforcement",
+      "evidence": "templates/project/.opencode/plugins/rig-guard.ts",
+      "artifacts": [
+        {"path": ".opencode/plugins/rig-guard.ts", "type": "file", "required": true},
+        {"path": ".opencode/rig-guard/core.mjs", "type": "file", "required": true}
+      ],
+      "dependencies": ["opencode"],
+      "smoke": [
+        {"id": "opencode-guard-adapter", "type": "exists", "target": ".opencode/plugins/rig-guard.ts", "required": true},
+        {"id": "opencode-guard-core", "type": "exists", "target": ".opencode/rig-guard/core.mjs", "required": true}
+      ]
+    },
+    {
+      "id": "project-opencode-identity",
+      "layer": "project",
+      "agents": ["opencode"],
+      "class": "Identity",
+      "evidence": "templates/project/.opencode/plugins/rig-session.ts",
+      "artifacts": [
+        {"path": ".opencode/plugins/rig-session.ts", "type": "file", "required": true},
+        {"path": ".opencode/rig-session/core.mjs", "type": "file", "required": true}
+      ],
+      "dependencies": ["opencode"],
+      "smoke": [
+        {"id": "opencode-session-adapter", "type": "exists", "target": ".opencode/plugins/rig-session.ts", "required": true},
+        {"id": "opencode-session-core", "type": "exists", "target": ".opencode/rig-session/core.mjs", "required": true}
+      ]
+    },
+    {
+      "id": "project-opencode-observation",
+      "layer": "project",
+      "agents": ["opencode"],
+      "class": "Observation",
+      "evidence": "templates/project/.opencode/plugins/rig-lifecycle.ts",
+      "artifacts": [
+        {"path": ".opencode/plugins/rig-lifecycle.ts", "type": "file", "required": true},
+        {"path": ".opencode/rig-lifecycle/core.mjs", "type": "file", "required": true},
+        {"path": ".opencode/plugins/rig-observer.ts", "type": "file", "required": true},
+        {"path": ".opencode/rig-observer/core.mjs", "type": "file", "required": true}
+      ],
+      "dependencies": ["opencode"],
+      "smoke": [
+        {"id": "opencode-lifecycle-adapter", "type": "exists", "target": ".opencode/plugins/rig-lifecycle.ts", "required": true},
+        {"id": "opencode-lifecycle-core", "type": "exists", "target": ".opencode/rig-lifecycle/core.mjs", "required": true},
+        {"id": "opencode-observer-adapter", "type": "exists", "target": ".opencode/plugins/rig-observer.ts", "required": true},
+        {"id": "opencode-observer-core", "type": "exists", "target": ".opencode/rig-observer/core.mjs", "required": true}
+      ]
+    },
+    {
       "id": "project-opencode-skills",
       "layer": "project",
       "agents": ["opencode"],
+      "class": "Delivery",
+      "evidence": "templates/project/.claude/commands/rig-help.md",
       "artifacts": [
         {"path": ".opencode/skills", "type": "dir", "required": true},
         {"path": ".opencode/skills/rig-help/SKILL.md", "type": "file", "required": true}
@@ -100,6 +154,8 @@
       "id": "project-opencode-commands",
       "layer": "project",
       "agents": ["opencode"],
+      "class": "Delivery",
+      "evidence": "templates/project/.claude/commands/rig-help.md",
       "artifacts": [
         {"path": ".opencode/commands", "type": "dir", "required": true},
         {"path": ".opencode/commands/rig-help.md", "type": "file", "required": true}

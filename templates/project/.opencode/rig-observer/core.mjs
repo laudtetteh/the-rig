@@ -27,7 +27,8 @@
 //     the runtime emits. The observer records the parent→child edge; it does
 //     not control or wait on subagents.
 //
-// Version contract: OpenCode 2.4.2 only. Unknown versions and malformed
+// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
+// previously tested release. Versions outside TESTED_VERSIONS and malformed
 // events produce no record and never throw into the runtime.
 //
 // Replay boundary (probed under #785): the event stream is a live fan-out.
@@ -42,7 +43,14 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export const SUPPORTED_VERSION = "2.4.2";
+export const PINNED_VERSION = "2.4.5";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const SUPPORTED_VERSION = PINNED_VERSION;
+
+/** Whether this runtime release was exercised by the shipped contract probes. */
+export function isTestedVersion(version) {
+  return TESTED_VERSIONS.includes(version);
+}
 
 /**
  * Resolve the Rig directory for this project. Duplicated from the guard core
@@ -119,7 +127,7 @@ export function eventFields(event) {
  * without treating an ordinary event as a failure.
  */
 export function classify(event, { version, supported } = {}) {
-  if (!supported || version !== SUPPORTED_VERSION) {
+  if (!supported || !isTestedVersion(version)) {
     return { record: null, reason: `unsupported_version:${version || "unknown"}` };
   }
   const fields = eventFields(event);

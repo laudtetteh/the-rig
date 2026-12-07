@@ -47,6 +47,47 @@ def opencode_version():
     match = re.fullmatch(r"(?:opencode\s+)?v?([0-9]+\.[0-9]+\.[0-9]+)", output, re.IGNORECASE)
     return match.group(1) if match else None
 OPCODE_OBSERVATION = ("prompt_context_observation", "compaction_observation", "end_observed")
+OPENCODE_MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opencode-capabilities.json")
+DEFAULT_TESTED_VERSIONS = ("2.4.2", "2.4.5")
+
+
+def opencode_runtime_contract():
+    """Pinned release, tested releases, and tested minor line (#985).
+
+    The same manifest that declares capability rows owns the runtime contract
+    so preflight, doctor, and the adapters cannot disagree about it.
+    """
+    try:
+        with open(OPENCODE_MANIFEST, encoding="utf-8") as handle:
+            data = json.load(handle)
+        pinned = str(data.get("pinned_version") or data.get("runtime") or DEFAULT_TESTED_VERSIONS[-1])
+        tested = tuple(str(version) for version in data.get("tested_versions") or DEFAULT_TESTED_VERSIONS)
+        minor = str(data.get("tested_minor") or ".".join(pinned.split(".")[:2]))
+        minimum = str(data.get("minimum_tested_version") or tested[0])
+        return pinned, tested, minor, minimum
+    except (OSError, ValueError, TypeError, AttributeError):
+        return DEFAULT_TESTED_VERSIONS[-1], DEFAULT_TESTED_VERSIONS, "2.4", DEFAULT_TESTED_VERSIONS[0]
+
+
+def _version_tuple(value):
+    try:
+        return tuple(int(part) for part in value.split("."))
+    except (AttributeError, ValueError, TypeError):
+        return ()
+
+
+def opencode_version_status(detected):
+    """Classify a detected runtime: tested, untested patch line, or unsupported."""
+    pinned, tested, minor, minimum = opencode_runtime_contract()
+    if detected in tested:
+        return "ok"
+    detected_tuple, minimum_tuple = _version_tuple(detected), _version_tuple(minimum)
+    detected_minor = ".".join(detected.split(".")[:2]) if detected else ""
+    if (detected_minor == minor and detected_tuple and minimum_tuple
+            and detected_tuple >= minimum_tuple):
+        return "untested"
+    return "unsupported"
+
 def opencode_capability_statuses():
     """Read the OpenCode capability manifest beside this renderer.
 
@@ -115,7 +156,16 @@ def provider_remediation(agent):
     return (f"Install and authenticate the {agent} CLI, or select a provider you have: "
             f"--global-agent {'|'.join(global_flags + ['both', 'none'])} "
             f"(project: --project-agent {'|'.join(project_flags)}).")
-OPENCODE_REMEDIATION = "Install OpenCode v2.4.2; other versions are outside the supported project delivery tier"
+_OPENCODE_PINNED, _OPENCODE_TESTED, _OPENCODE_MINOR, _OPENCODE_MINIMUM = opencode_runtime_contract()
+OPENCODE_REMEDIATION = (
+    f"Install OpenCode {' or '.join(_OPENCODE_TESTED)}; other versions are outside the "
+    "supported project delivery tier"
+)
+OPENCODE_UNTESTED_REMEDIATION = (
+    "OpenCode {version} is inside the tested {minor}.x line but has not been probed; the "
+    "adapters will not record. Install a tested release ("
+    + " or ".join(_OPENCODE_TESTED) + ") or run the four contract probes before relying on OpenCode."
+)
 global_agents = agents(a.global_agent) if a.global_enabled else []
 global_destinations_root, destination_map_error = destination_map(a.global_destination_map)
 global_destinations = {agent: global_destinations_root.get(agent, a.global_destination) for agent in global_agents}
@@ -125,14 +175,20 @@ selected = (agents(a.global_agent) if a.global_enabled else []) + (agents(a.proj
 if global_agents:
     global_statuses = {agent: global_destination_status(root) for agent, root in global_destinations.items()}
     deps.append({"id":"global-destination","classification":"required","scope":"global","agents":global_agents,"status":"ok" if all(status == "ok" for status in global_statuses.values()) else "missing","required_for":["global-install"],"remediation":"Choose a writable HOME/global destination","destinations":global_destinations,"destination_status":global_statuses})
+_untested_warnings = []
+_untested_runtime = False
 for agent in ("claude", "codex", "opencode"):
     if agent in selected:
         if agent == "opencode":
             present = available("opencode")
             detected = opencode_version() if present else None
-            status = "missing" if not present else "ok" if detected == "2.4.2" else "unsupported"
-            remediation = OPENCODE_REMEDIATION
-            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"required_for":["opencode-project-delivery"],"remediation":remediation})
+            status = "missing" if not present else opencode_version_status(detected)
+            remediation = (OPENCODE_UNTESTED_REMEDIATION.format(version=detected, minor=_OPENCODE_MINOR)
+                           if status == "untested" else OPENCODE_REMEDIATION)
+            deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"tested_versions":list(_OPENCODE_TESTED),"required_for":["opencode-project-delivery"],"remediation":remediation})
+            if status == "untested":
+                _untested_warnings.append({"code":"untested-opencode-runtime","message":remediation})
+                _untested_runtime = True
         else:
             deps.append({"id":agent,"classification":"required","scope":"both","agents":[agent],"status":"ok" if available(agent) else "missing","required_for":[f"{agent}-integration"],"remediation":provider_remediation(agent)})
 if a.project_enabled and agents(a.project_agent):
@@ -163,10 +219,17 @@ try:
     if checked.returncode: errors.append(manifest_result["error"])
 except Exception as exc: errors.append({"code":"capability-manifest-invalid","message":str(exc)})
 for dep in deps:
+    if dep["status"] == "untested":
+        # An untested release is reported as a warning/degraded feature, not as
+        # a missing or unsupported provider (#985). It must never borrow the
+        # missing-opencode code: that would tell the user the adapter is absent.
+        continue
     if dep["classification"] != "optional" and dep["status"] != "ok":
         code = "unsupported-version-opencode" if dep["id"] == "opencode" and dep["status"] == "unsupported" else f"missing-{dep['id']}"
         errors.append({"code":code,"message":dep["remediation"]})
 degraded = []
+if _untested_runtime:
+    degraded.append("opencode-untested-runtime")
 if "opencode" in selected:
     degraded.append("opencode-global-support") if a.global_enabled else None
     degraded.append("opencode-lifecycle-consumption")
@@ -175,11 +238,11 @@ if any(d["id"] == "gitleaks" and d["status"] != "ok" for d in deps): degraded.ap
 if any(d["id"] == "jq" and d["status"] != "ok" for d in deps): degraded.append("jq-command-workflows")
 if any(d["id"] == "gh" and d["status"] != "ok" for d in deps): degraded.append("github-workflows")
 if any(d["id"] == "sha256" and d["status"] != "ok" for d in deps): degraded.append("customization-detection")
-warnings = []
+warnings = list(_untested_warnings)
 if any(d["id"] == "project-destination" and d.get("detail") == "unwritable" for d in deps):
     warnings.append({"code":"unwritable-project-destination","message":"Project destination exists but is not writable by this process"})
 if a.project_enabled and "opencode" in agents(a.project_agent) and os.path.lexists(os.path.join(a.project_destination, "AGENTS.md")):
-    warnings.append({"code":"opencode-agents-precedence","message":"Project AGENTS.md takes precedence over same-directory CLAUDE.md in the verified OpenCode v2.4.2 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain before relying on its instructions"})
+    warnings.append({"code":"opencode-agents-precedence","message":"Project AGENTS.md takes precedence over same-directory CLAUDE.md in the verified OpenCode v2.4.2/v2.4.5 standalone CLI mode; inspect AGENTS.md and explicitly include the Rig brain before relying on its instructions"})
     degraded.append("opencode-project-brain-may-be-hidden")
 operation = "upgrade" if a.operation == "upgrade" else "repair" if a.operation == "overwrite" else "install"
 # Only a selected provider that preflight verified may be launched. A missing
@@ -188,7 +251,10 @@ provider_ready = {dep["id"]: dep["status"] == "ok" for dep in deps if dep["id"] 
 next_steps = []
 for agent in sorted(set(selected)):
     if provider_ready.get(agent): next_steps.append(f"Launch {agent}")
-    elif agent == "opencode": next_steps.append(OPENCODE_REMEDIATION)
+    elif agent == "opencode":
+        opencode_dep = next((dep for dep in deps if dep["id"] == "opencode"), {})
+        next_steps.append(OPENCODE_UNTESTED_REMEDIATION.format(version=opencode_dep.get("version"), minor=_OPENCODE_MINOR)
+                          if opencode_dep.get("status") == "untested" else OPENCODE_REMEDIATION)
     else:
         hint = selector_hint(agent)
         if hint not in next_steps: next_steps.append(hint)
@@ -214,7 +280,7 @@ if global_destinations_root:
 opencode_statuses = opencode_capability_statuses()
 result={"schema":"https://the-rig.dev/schemas/install-preflight/v1","schema_version":1,"ok":not errors,"installer_version":a.version,"operation":operation,
 "layers":{"global":{"enabled":a.global_enabled,"agents":agents(a.global_agent),"destination":primary_destination,"destinations":global_destinations},"project":{"enabled":a.project_enabled,"agents":agents(a.project_agent),"destination":a.project_destination}},
-"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2 CLI instruction loading; TUI instruction loading and global precedence remain unverified; instruction reload is also unverified (only permission reload is proven)","global_delivery":"supported" if opencode_statuses.get("global_delivery") == "delivered" else "unsupported","lifecycle":opencode_lifecycle_state(opencode_statuses)}},
+"capabilities":{"opencode":{"project_delivery":"supported-project-tier" if a.project_enabled and "opencode" in agents(a.project_agent) else "not-selected","project_instruction_loading":"verified-cli-mode","project_instruction_loading_scope":"OpenCode v2.4.2/v2.4.5 CLI instruction loading; TUI instruction loading and global precedence remain unverified; instruction reload is also unverified (only permission reload is proven)","global_delivery":"supported" if opencode_statuses.get("global_delivery") == "delivered" else "unsupported","lifecycle":opencode_lifecycle_state(opencode_statuses)}},
 "dependencies":deps,"capability_checks":capability_check_status,"degraded_features":degraded,"errors":errors,"warnings":warnings,"next_steps":next_steps,"auto_install_dependencies":False}
 print(json.dumps(result,separators=(",",":")))
 sys.exit(0 if result["ok"] else 1)

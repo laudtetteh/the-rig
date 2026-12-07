@@ -74,8 +74,8 @@ run_inventory() {
   grep -Fq '$rig-help' "$gen_codex/rig-skills/references/command.md"
 
   # OpenCode renders carry the project-tier capability boundary.
-  grep -Fq 'OpenCode project delivery boundary (V2.4.2)' "$gen_oc_cmd/rig-skills.md"
-  grep -Fq 'OpenCode project delivery boundary (V2.4.2)' "$gen_oc_skill/rig-skills/SKILL.md"
+  grep -Fq 'OpenCode project delivery boundary (V2.4.2/V2.4.5)' "$gen_oc_cmd/rig-skills.md"
+  grep -Fq 'OpenCode project delivery boundary (V2.4.2/V2.4.5)' "$gen_oc_skill/rig-skills/SKILL.md"
 }
 
 @test "rig-skills is a rig-prefixed name clear of the reserved command list" {

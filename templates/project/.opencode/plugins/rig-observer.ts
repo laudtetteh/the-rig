@@ -1,6 +1,6 @@
 // The Rig — OpenCode event observer (Capabilities 5 and 6).
 //
-// Runtime contract: OpenCode 2.4.2 only. This plugin subscribes to the plugin
+// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin subscribes to the plugin
 // event stream and records two durable signals to
 // `$RIG_DIR/memory/opencode-observations.jsonl`:
 //
@@ -20,14 +20,14 @@
 import { spawn } from "node:child_process"
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { classify, mergeRecord, recordKey, resolveRigDir, SUPPORTED_VERSION } from "../rig-observer/core.mjs"
+import { classify, isTestedVersion, mergeRecord, recordKey, resolveRigDir } from "../rig-observer/core.mjs"
 
 export default {
   id: "rig-observer",
   async setup(ctx: any) {
     const root: string = ctx?.location?.directory || process.cwd()
     const version: string = ctx?.app?.version || "unknown"
-    const supported = version === SUPPORTED_VERSION
+    const supported = isTestedVersion(version)
     const rigDir = resolveRigDir(root)
     const logPath = join(rigDir, "memory", "opencode-observations.jsonl")
     const records = new Map<string, any>()

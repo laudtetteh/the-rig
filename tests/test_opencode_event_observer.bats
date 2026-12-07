@@ -15,10 +15,10 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/opencode/end-observer-contract.py"
 }
 
-@test "event observer pins exactly OpenCode 2.4.2 and subscribes to the event stream" {
+@test "event observer accepts the tested OpenCode releases and subscribes to the event stream" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'SUPPORTED_VERSION = "2.4.2"' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'ctx?.event?.subscribe' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -134,7 +134,7 @@ JS
 }
 
 @test "observer live fixture is pinned and disclaims wrap and subagent control" {
-  run grep -F 'EXPECTED = "2.4.2"' "$FIXTURE"
+  run grep -F 'EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F '"wrap_claim": False' "$FIXTURE"
   [ "$status" -eq 0 ]

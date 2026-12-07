@@ -15,6 +15,11 @@ setup() {
   cat > "$PROJECT/.rig/memory/.rig-manifest.json" <<'JSON'
 {"schema_version":1,"entries":{".opencode/skills/rig-task/SKILL.md":{"owner":"rig"},".opencode/commands/rig-task.md":{"owner":"rig"}}}
 JSON
+  for adapter in guard session lifecycle observer; do
+    mkdir -p "$PROJECT/.opencode/plugins" "$PROJECT/.opencode/rig-$adapter"
+    cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-$adapter.ts" "$PROJECT/.opencode/plugins/"
+    cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-$adapter/core.mjs" "$PROJECT/.opencode/rig-$adapter/"
+  done
 }
 
 assert_inventory() {
@@ -24,6 +29,63 @@ checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["
 assert checks["opencode_skills"]["state"] == os.environ["EXPECTED_SKILLS"], checks["opencode_skills"]
 assert checks["opencode_commands"]["state"] == os.environ["EXPECTED_COMMANDS"], checks["opencode_commands"]
 assert "custom.md" not in checks["opencode_commands"]["detail"]
+PY
+}
+
+@test "doctor distinguishes an untested OpenCode runtime from a missing adapter" {
+  fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.3\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "advisory", runtime
+assert "untested runtime" in runtime["detail"], runtime
+assert "missing" not in runtime["detail"].lower(), runtime
+# The adapter checks still report their own absence, independently.
+assert checks["opencode_guard_adapter"]["state"] != "pass" or "recorded" in checks["opencode_guard_adapter"]["detail"]
+PY
+}
+
+@test "doctor passes a tested OpenCode runtime and fails an unsupported one" {
+  fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
+  for version in 2.4.2 2.4.5; do
+    printf '#!/usr/bin/env bash\nprintf "opencode v%s\\n"\n' "$version" > "$fake_bin/opencode"
+    chmod +x "$fake_bin/opencode"
+    run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+    JSON_OUTPUT="$output" VERSION="$version" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "pass", runtime
+assert os.environ["VERSION"] in runtime["detail"], runtime
+PY
+  done
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.5.0\\n"\n' > "$fake_bin/opencode"
+  run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "fail", runtime
+assert "unsupported" in runtime["detail"], runtime
+PY
+}
+
+@test "doctor never passes when the installed adapter contract cannot be read" {
+  rm "$PROJECT/.opencode/rig-guard/core.mjs"
+  fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.5\\n"\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
+runtime = checks["opencode_runtime_version"]
+assert runtime["state"] == "advisory", runtime
+assert "could not read the installed adapter contract" in runtime["detail"], runtime
 PY
 }
 

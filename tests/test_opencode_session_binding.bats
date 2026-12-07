@@ -16,16 +16,16 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/opencode/session-binding-contract.py"
 }
 
-@test "session adapter pins exactly OpenCode 2.4.2 and registers one prompt hook" {
+@test "session adapter accepts the tested OpenCode releases and registers one prompt hook" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'SUPPORTED_VERSION = "2.4.2"' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'ctx?.session?.hook' "$PLUGIN"
   [ "$status" -eq 0 ]
   run grep -F '"prompt"' "$PLUGIN"
   [ "$status" -eq 0 ]
-  run grep -F 'version === SUPPORTED_VERSION' "$PLUGIN"
+  run grep -F 'isTestedVersion(version)' "$PLUGIN"
   [ "$status" -eq 0 ]
 }
 
@@ -56,7 +56,7 @@ setup() {
 }
 
 @test "session live fixture is pinned and disclaims lifecycle and subagent support" {
-  run grep -F 'EXPECTED = "2.4.2"' "$FIXTURE"
+  run grep -F 'EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F '"session_claim": False' "$FIXTURE"
   [ "$status" -eq 0 ]

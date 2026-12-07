@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Capability 2 session-binding probe: prove how OpenCode 2.4.2 exposes native
-session identity to a plugin, where session records persist, and what
-distinguishes root from continue/fork/child.
+"""Capability 2 session-binding probe: prove how a tested OpenCode V2.4.2/V2.4.5
+release exposes native session identity to a plugin, where session records
+persist, and what distinguishes root from continue/fork/child.
 
-Gated live fixture. Run only against the exact pinned binary:
+Gated live fixture. Run against a tested binary:
 
     OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2 \
         python3 tests/fixtures/opencode/session-binding-contract.py
@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-EXPECTED = "2.4.2"
+EXPECTED = os.environ.get("EXPECTED_VERSION", "2.4.2")
 SES_RE = re.compile(r"^ses_[A-Za-z0-9_-]+$")
 
 
