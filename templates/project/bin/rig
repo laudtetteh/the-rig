@@ -4474,6 +4474,7 @@ if manifest_metadata.is_file():
         # were hand-edited outside the installer.
         drift = []
         drift_paths = []
+        customized = []
         drift_checked = 0
         for rel in sorted(manifest_entries):
             entry = manifest_entries[rel]
@@ -4497,6 +4498,17 @@ if manifest_metadata.is_file():
                 except OSError:
                     actual_hash = None
                 if actual_hash is not None and actual_hash != expected_hash:
+                    # The manifest baseline is the rendered template, not the
+                    # merged result, so an intentional customization always
+                    # differs from it. An upgrade that preserved one records
+                    # the on-disk hash it saw; matching that is "customized",
+                    # while any other difference is drift/manual corruption
+                    # (#1009). Both fields are required: a missing local hash
+                    # must fail closed, not assume customization.
+                    local_hash = entry.get("local_sha256")
+                    if isinstance(local_hash, str) and local_hash and actual_hash == local_hash:
+                        customized.append(f"{rel}: customized")
+                        continue
                     drift.append(f"{rel}: hash mismatch")
                     drift_paths.append(rel)
                     continue
@@ -4507,10 +4519,19 @@ if manifest_metadata.is_file():
                 except OSError:
                     actual_mode = None
                 if actual_mode is not None and str(actual_mode) != str(expected_mode):
+                    local_mode = entry.get("local_mode")
+                    if local_mode is not None and str(actual_mode) == str(local_mode):
+                        customized.append(f"{rel}: customized mode")
+                        continue
                     drift.append(f"{rel}: mode {actual_mode} != {expected_mode}")
                     drift_paths.append(rel)
         if drift_checked:
-            mode_hash_detail = f"{drift_checked - len(drift)}/{drift_checked} rig-owned artifacts match manifest"
+            matched = drift_checked - len(drift) - len(customized)
+            mode_hash_detail = f"{matched}/{drift_checked} rig-owned artifacts match manifest"
+            if customized and not drift:
+                mode_hash_detail += "; customized: " + ", ".join(customized[:5])
+                if len(customized) > 5:
+                    mode_hash_detail += f" and {len(customized) - 5} more"
             if drift:
                 mode_hash_detail += "; drift: " + ", ".join(drift[:5])
                 if len(drift) > 5:
@@ -4525,6 +4546,8 @@ if manifest_metadata.is_file():
                 bool(drift) and all(not git_tracks(rel) for rel in drift_paths),
                 mode_hash_detail,
                 "Rig files here are a local, git-excluded dogfood install (recorded in #756)")
+            if not drift and customized and state in (None, "pass"):
+                state = ADVISORY
             check("manifest_mode_hash", not drift, mode_hash_detail,
                   fix="/rig-upgrade --scope=project --mode=agent (review hand-edits to the listed files first)",
                   state=state)
