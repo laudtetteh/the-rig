@@ -3424,12 +3424,17 @@ upgrade_report_dir() {
 # Never rebaseline: a user-customized ignore must stay reviewable and must
 # never be overwritten (#903), and a managed line the installer adds is not
 # the user's content.
+#
+# Issue #980: the same repair covers $RIG_DIR/.rig-backup/, the backup base
+# direct-writer mutations use when they write under .rig/. An older install
+# predates the line, so the next run has to add it rather than wait for a
+# fresh install.
 ensure_upgrade_artifacts_ignored() {
   local ignore_file="$1" rel="$2" entry
   [[ "$RIG_TRACKING" == repo ]] || return 0
   [[ "$AGENT_DRY_RUN" != true ]] || return 0
   [[ -f "$ignore_file" && ! -L "$ignore_file" ]] || return 0
-  for entry in '/upgrade-reports/' '/upgrade-conflicts/'; do
+  for entry in '/upgrade-reports/' '/upgrade-conflicts/' '/.rig-backup/'; do
     grep -qxF "$entry" "$ignore_file" && continue
     if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
       printf '\n' >> "$ignore_file"
@@ -8521,6 +8526,42 @@ PYEOF
           warn "  rm -rf \"$TARGET/.rig\""
         fi
       fi
+    fi
+  fi
+
+  # ── REPO/LOCAL: keep the upgrade backup tree out of git ──────────────────
+  # .rig-backup/ holds pre-upgrade copies of the user's own files: local
+  # customizations, and anything secret that only ever lived in them. Nothing
+  # ignored it in repo/local tracking, so one routine `git add -A` after an
+  # upgrade staged the whole tree (#980). .git/info/exclude is the right scope
+  # for a per-clone artifact: every install/upgrade writes it here without
+  # touching a user-owned tracked file, and "local only" already promises no
+  # .gitignore change (see the tracking menu). The legacy in-repo layout,
+  # $RIG_DIR/.rig-backup/, is additionally covered by the tracked
+  # .rig/.gitignore entry (template + ensure_upgrade_artifacts_ignored).
+  # Stealth/external keep backups outside the repo entirely and must not gain
+  # an entry for a project they do not write.
+  if [[ "$RIG_TRACKING" == "repo" || "$RIG_TRACKING" == "exclude" ]]; then
+    GIT_EXCLUDE="$(git_metadata_path "$TARGET" info/exclude || true)"
+    GIT_COMMON_DIR="$(dirname "$(dirname "$GIT_EXCLUDE")")"
+    if [[ -f "$GIT_EXCLUDE" ]]; then
+      if guard_destination_before_write "$GIT_COMMON_DIR" "$GIT_EXCLUDE" "info/exclude"; then
+        begin_direct_writer_report "$GIT_COMMON_DIR" "$GIT_EXCLUDE" "info/exclude"
+        # Anchored to the repository root. An unanchored legacy line matches
+        # at any depth, so it already covers this path — avoid a duplicate.
+        if grep -qxF "/.rig-backup/" "$GIT_EXCLUDE" 2>/dev/null ||
+           grep -qxF ".rig-backup/" "$GIT_EXCLUDE" 2>/dev/null; then
+          info "/.rig-backup/ already in .git/info/exclude"
+        else
+          printf "\n# The Rig upgrade backups — local pre-upgrade copies, never committed\n/.rig-backup/\n" >> "$GIT_EXCLUDE"
+          success "Added /.rig-backup/ to .git/info/exclude (backups stay local)"
+        fi
+        finish_direct_writer_report
+      else
+        info "Skipped .git/info/exclude update due to a conflicting destination."
+      fi
+    else
+      warn ".git/info/exclude not found — add '.rig-backup/' to your .gitignore manually"
     fi
   fi
 

@@ -202,6 +202,31 @@ ticket checks but do not require the one-use approval. Agent commit commands
 must set the marker and create fresh approval in the current worktree's
 `.rig/memory` or the directory named by its `.rigpath`.
 
+### Commit refused because `.rig-backup/` is staged
+
+`.rig-backup/` holds pre-upgrade copies of your own files, so the pre-commit hook
+refuses any commit that stages a path inside it. Those copies can contain
+local-only customizations and secrets. This check is independent of the ignore
+entry: an older install, a fresh clone before its first upgrade, or an edited
+`.git/info/exclude` can all leave the tree stageable.
+
+```bash
+# See what is staged
+git diff --cached --name-only | grep '.rig-backup/'
+
+# Unstage it (the tree stays on disk)
+git restore --staged -- .rig-backup .rig/.rig-backup
+
+# Repair the ignore entry, then confirm both layouts are covered
+bin/rig upgrade
+git check-ignore -v .rig-backup/example .rig/.rig-backup/example
+```
+
+Repo and local tracking write `/.rig-backup/` to `.git/info/exclude`; repo
+tracking also carries `/.rig-backup/` in the tracked `.rig/.gitignore` for the
+legacy in-repo layout. Stealth and external tracking keep Rig-owned backups in
+the external directory and add no project ignore file.
+
 ### Codex hooks or generated skills are missing
 
 Codex uses `.codex/hooks.json` plus `.codex/hooks/rig-adapter.sh`, and receives
