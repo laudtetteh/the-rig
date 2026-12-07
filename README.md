@@ -541,7 +541,8 @@ rather than blocking the whole command.
 /rig-redteam  →  adversarial audit: claims with reproducers, blind corroboration, only confirmed defects filed
 /rig-review-comments → assess PR review comments at the pinned head SHA: blockers, nits, pushbacks, each with evidence
 /rig-connector-preflight → verify connector readiness before MCP/app-dependent work
-/rig-ship         →  pre-commit cleanup + checklist (including the repository-docs classification) + commit + PR; review metadata and verify merge when authorized
+/rig-ship         →  pre-commit cleanup + checklist (including the repository-docs classification) + verification evidence + diff scope + commit + PR; review metadata and verify merge when authorized
+/rig-verify       →  derive the change set from git, run declared checks, and write verification evidence (exit codes, risk tier, review budget, skipped checks, scope); refuses "verified" on bypassed hooks, failed/skipped required checks, or out-of-scope changes without an override
 /rig-debug        →  hypothesis-first diagnosis, mandatory ERRORS.md entry
 /rig-next         → read-only view of this session's open work, repo next actions, and one recommendation
 /rig-audit        → accuracy and completeness review; use --full for the full Rig surface

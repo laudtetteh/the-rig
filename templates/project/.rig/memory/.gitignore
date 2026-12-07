@@ -28,6 +28,11 @@ PROGRESS_archive.md
 # Same pattern as PROGRESS_archive.md — local reference, never loaded at session start.
 ERRORS_archive.md
 
+# Verification evidence is local runtime state. It records which commands ran
+# and their exit codes, not their output, and must never be committed.
+verification-evidence.json
+verification-evidence.md
+
 # .rig-commit-ok is a one-shot sentinel that authorises a single git commit.
 # Created by the agent when the user gives explicit go-ahead ("commit approved", etc.).
 # Claimed by commit-msg when active, or pre-tool.sh for a visible hookless

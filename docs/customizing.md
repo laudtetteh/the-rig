@@ -32,8 +32,8 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | any comma-separated list | Branch prefixes the hook requires; base branches are exempt |
 | `commit-subject-max-length:` | `72` | positive integer | Maximum commit subject length |
 | `worktree-writes:` | `in-place` | `in-place`, `primary` | Whether writes aimed at Claude-managed worktrees stay in place or redirect to the primary checkout |
-| `test-command:` | *(unset)* | any shell command | Validation command `/rig-review` runs |
-| `lint-command:` | *(unset)* | any shell command | Lint command `/rig-review` runs |
+| `test-command:` | *(unset)* | any shell command | Validation command `/rig-review` and `/rig-verify` run |
+| `lint-command:` | *(unset)* | any shell command | Lint command `/rig-review` and `/rig-verify` run |
 | `testing:` | *(unset)* | `playwright` | Enables the Playwright validation step in `/rig-review` |
 | `staging-url:` | *(unset)* | any URL | Environment link included in `/rig-review` reports |
 | `prod-url:` | *(unset)* | any URL | Environment link included in `/rig-review` reports |

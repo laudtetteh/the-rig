@@ -309,6 +309,94 @@ in a single summary line before continuing.
 
 ---
 
+## Step 3.9 — Verification evidence and diff-scope gate
+
+This gate is blocking. Run the `/rig-verify` workflow now against the complete
+change set — committed, staged, unstaged, and untracked files. The change set is
+derived from `git diff`; never describe it from memory.
+
+Claude Code: invoke `/rig-verify`. Codex: invoke `$rig-verify`. OpenCode:
+invoke `/rig-verify`. When the active provider cannot invoke one command from
+inside another, load the evidence core from the installed `rig-verify` command
+file (its `# rig-verify-core:start/end` block) and run it with the arguments
+below. Do not reimplement the core.
+
+```bash
+# ship-verify-run:start
+REPO=$(git rev-parse --show-toplevel)
+cd "$REPO" || exit 1
+BASE=$(grep "^base-branch:" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')
+BASE="${BASE:-main}"
+REMOTE=$(bin/rig base-remote) || exit 1
+git fetch "$REMOTE" "$BASE" || exit 1
+if TASK_INVENTORY_JSON=$("$REPO/bin/rig" task inventory --json); then
+  RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+elif [ -f "$REPO/.rigpath" ]; then
+  RIG_DIR=$(cat "$REPO/.rigpath")
+  case "$RIG_DIR" in /*) ;; *) RIG_DIR="$REPO/$RIG_DIR" ;; esac
+else
+  RIG_DIR="$REPO/.rig"
+fi
+rig_verify_evidence --repo "$REPO" --rig-dir "$RIG_DIR" --base "$REMOTE/$BASE"
+# ship-verify-run:end
+```
+
+Every value this block uses is derived inside it. Bash tool calls do not share
+variables, so a `BASE` or `RIG_DIR` from Step 3.5 or the flow header is not
+available here. `cd "$REPO"` comes before `bin/rig` so the dispatcher and a
+relative `core.hooksPath` resolve against the worktree root.
+
+The `--base "$REMOTE/$BASE"` is required. Step 3.5 may have rebased onto the
+fetched ref while the local base branch is behind; diffing the local base would
+report upstream-only commits as this branch's changes. Pass the same fetched ref
+the branch was rebased onto.
+
+Act on the exit code:
+
+- **0 — verified.** Retain the block. Continue to Step 4.
+- **3 — not verified.** Stop. Show the block and every reason under
+  `Verified: NO`. Fix the failing or skipped check, restore the hooks, or obtain
+  an explicit scope approval, then re-run. Never copy a `Verified: NO` block
+  forward as if it passed.
+- **2 — bad input.** Fix the invocation and re-run. This includes an unreadable
+  CLAUDE.md setting, a malformed `NAME=COMMAND`, a non-repository path, and a
+  missing `--task` file.
+
+The gate refuses `Verified: yes` in three cases. Do not work around them:
+
+1. **Git hooks were bypassed** (`core.hooksPath` disabled, misrouted, or hook
+   scripts present but unwired). Restore the hooks; a commit made while they
+   were bypassed is not verified. If the project deliberately does not wire
+   them, record `--hooks-override "<reason>"` and the block will say
+   `DECLARED BYPASS`; never call that a healthy hook setup.
+2. **A required check failed or was skipped.** A skipped check is recorded with
+   its reason and still refuses verification when it is required.
+3. **The change set is outside the task's declared scope** and no override is
+   recorded. Either revert the out-of-scope file or ask the user to approve the
+   extra paths explicitly, then re-run with `--scope-override "<reason>"`. Log
+   the override in the task file under `**Approved scope changes**`.
+
+### Review-budget and risk routing
+
+- **`OVERSIZED`** in the block: the change exceeds 20 files or 600 changed
+  lines. Ask the user to split the change or to approve shipping it as one unit.
+  Record the decision in the PR `## Notes` section. Never ignore the signal.
+- **Risk tier `high`** (security-sensitive paths: hooks, CI workflows, manifests,
+  migrations, auth/security code, `install.sh`, `bin/rig`, project instructions,
+  protected-path policy): Step 4.5 code review is **mandatory**, not optional,
+  and the PR evidence names the risk tier and the paths that set it.
+- **Risk tier `medium`**: the oversized warning above applies; review the changed
+  surface in full.
+- **Risk tier `low`**: Step 4.5 keeps its normal optional behavior.
+
+Retain this block for the Step 5 commit-gate evidence only. It is
+**provisional**: it records the parent `HEAD` before Step 7 creates the commit.
+Step 8 re-runs `/rig-verify` against the new commit, and Step 9 attaches that
+post-commit block to the PR. Only the post-commit block is authoritative for the
+shipping commit; the provisional block never goes in the PR body.
+
+---
+
 ## Step 4 — Pre-ship checklist
 
 Work through the following. Report the result of each check:
@@ -349,9 +437,12 @@ into the PR body.
 
 ---
 
-## Step 4.5 — Code review (optional)
+## Step 4.5 — Code review
 
-Ask the user:
+If Step 3.9 reported risk tier `high`, this review is **mandatory**. Ask the user
+who reviews; do not skip and do not substitute the author's self-check.
+
+Otherwise ask the user:
 > "Run the code-reviewer agent on this diff? [yes / skip]"
 
 If they say yes (or "y"): invoke the `code-reviewer` agent with the staged diff
@@ -540,8 +631,10 @@ from results you actually observed in this session:
 ```text
 Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <branch> @ <commit SHA>)
 • Diff: <N> files, +<added>/−<deleted> — <one-line scope>
+• Verification: rig-verify <verified|NOT VERIFIED> · risk <tier> · review budget <within|OVERSIZED> · scope <in|out+override>   (or NOT RUN + why)
 • Checks: <name> <passed>/<total> ✓ · <name> ✓   (or ✗ with the failing check name)
 • Review: <independent diff review result> — pre-commit on staged diff   (or post-commit @ <SHA>, or not run + why)
+• Review order: human review recorded <yes|no> · AI review is a delta   (or N/A — no human review yet)
 • Live validation: <passed>/<total> PASS · <skipped> skipped (<reason>)
 • Open risk: none   (or one line each, including every skipped check)
 • Approving covers: this commit + push to <branch>
@@ -554,11 +647,17 @@ Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <b
   `git diff HEAD --shortstat` for tracked changes, then
   `git ls-files --others --exclude-standard` for untracked files, and add each
   untracked file to the file count and its lines to the added count.
+- **Verification:** quote the `/rig-verify` result and its risk tier. A block
+  that says `Verified: NO` is never written here as passing. When the gate could
+  not run, say `NOT RUN` and why; that is not a pass.
 - **Checks:** list the required Step 3 checks (lint, unit, static) with pass
   counts. A check that did not run is listed as not run, never as passed.
 - **Review:** label provenance. *Pre-commit* means the review covered the staged
   diff; *post-commit* means it covered a pushed commit, named by SHA. If the diff
   changed after the review, say so and re-run the review or disclose the gap.
+- **Review order:** record whether a human reviewed the diff before the AI pass.
+  When no human has reviewed yet, say so; the AI review is advisory and does not
+  stand in for human review.
 - **Approving covers:** name exactly what the approval authorizes. It never
   covers a merge, tag, or release.
 
@@ -649,25 +748,31 @@ Report the commit hash on success.
 
 In this order:
 
-1. **Checkpoint the active task file** with what was built, validation, commit,
+1. **Re-run `/rig-verify` against the commit you just created.** The Step 3.9
+   block was provisional (it named the parent `HEAD`). Require exit 0, a
+   `Verification evidence` heading whose 12-character commit prefix equals
+   `git rev-parse --short=12 HEAD`, and a working tree that is clean at this
+   point. If it refuses, fix the cause and create a follow-up commit, then
+   re-run. This post-commit block is the one Step 9 attaches.
+2. **Checkpoint the active task file** with what was built, validation, commit,
    deviations, and PR status (`PR: none (pr-host: none)` when no PR host is
    configured). Leave `**Status**: active` and the file under
    `$RIG_DIR/tasks/active/` until the PR merges. Keep `## Approach` as historical
    intent. `/rig-post-merge` alone writes final Done notes and moves it to done.
-2. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR (or
+3. Update `$RIG_DIR/memory/PROGRESS.md` with an implementation and PR (or
    branch, under `pr-host: none`) checkpoint,
    not a completed-task entry.
-3. Do not retire this task's active handoff before merge.
-4. Create a unique draft under `$RIG_DIR/memory/` with `mktemp`, write only the
+4. Do not retire this task's active handoff before merge.
+5. Create a unique draft under `$RIG_DIR/memory/` with `mktemp`, write only the
    current shared project header to it, and in the same shell call
    `bin/rig memory write-snapshot --file "$DRAFT" --shared-only --json` with
    `DRAFT` set to that draft's path. Do not append `--retire-task` for the
    still-active task; `/rig-post-merge` retires the handoff after the done move.
    Remove the draft after a successful write. Keep other sessions' active
    handoffs; do not edit `CONTEXT_SNAPSHOT.md` directly.
-5. If anything surprised you, log it in `$RIG_DIR/memory/ERRORS.md`
-6. If anything about The Rig's workflow was missing or felt wrong, log it in `$RIG_DIR/memory/RIG_GAPS.md`
-7. **Post a progress comment on the GitHub Issue:** First show the exact issue
+6. If anything surprised you, log it in `$RIG_DIR/memory/ERRORS.md`
+7. If anything about The Rig's workflow was missing or felt wrong, log it in `$RIG_DIR/memory/RIG_GAPS.md`
+8. **Post a progress comment on the GitHub Issue:** First show the exact issue
    number, target repository, and complete comment body below. **Exact tracker
    write approval:** wait for the user's approval of this one comment
    immediately before posting. A merge or ship approval does not cover it.
@@ -826,6 +931,10 @@ If no template exists, use this fallback. The `## Closes` section follows the
 
 ## Test plan
 
+## Verification evidence
+[Paste the /rig-verify block verbatim — risk tier, review budget, hooks, checks,
+scope, and Verified verdict. Do not summarize it.]
+
 ## Notes
 ```
 
@@ -859,6 +968,14 @@ That row records documentation currency. The older `Docs/examples:` row is
 different: it checks that snippets and examples already changed by the diff match
 the real CLI/API shape. When a PR template is in use, put the same line in its
 dependency-impact section.
+
+The PR body must carry the **post-commit** `/rig-verify` block from Step 8
+verbatim under `## Verification evidence`. Before writing the body, require that
+block's 12-character commit prefix to equal `git rev-parse --short=12 HEAD` and
+its tree prefix to equal `git rev-parse --short=12 HEAD^{tree}`; if either
+differs, re-run `/rig-verify` and replace the block. When a PR template is in
+use, that section is part of the template; when the fallback body is used, it is
+the section above. Never summarize the block or omit a `Verified: NO` verdict.
 
 Push the committed branch before creating the PR. Stop on push failure; a local
 commit is not a remote PR head:

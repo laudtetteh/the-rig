@@ -314,8 +314,10 @@ from results you actually observed in this session:
 ```text
 Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <branch> @ <commit SHA>)
 • Diff: <N> files, +<added>/−<deleted> — <one-line scope>
+• Verification: rig-verify <verified|NOT VERIFIED> · risk <tier> · review budget <within|OVERSIZED> · scope <in|out+override>   (or NOT RUN + why)
 • Checks: <name> <passed>/<total> ✓ · <name> ✓   (or ✗ with the failing check name)
 • Review: <independent diff review result> — pre-commit on staged diff   (or post-commit @ <SHA>, or not run + why)
+• Review order: human review recorded <yes|no> · AI review is a delta   (or N/A — no human review yet)
 • Live validation: <passed>/<total> PASS · <skipped> skipped (<reason>)
 • Open risk: none   (or one line each, including every skipped check)
 • Approving covers: this commit + push to <branch>
@@ -328,11 +330,17 @@ Commit gate — <branch> · staged on <HEAD short SHA>   (post-commit review: <b
   `git diff HEAD --shortstat` for tracked changes, then
   `git ls-files --others --exclude-standard` for untracked files, and add each
   untracked file to the file count and its lines to the added count.
+- **Verification:** quote the `rig-verify` result and its risk tier. A block
+  that says `Verified: NO` is never written here as passing. When the gate could
+  not run, say `NOT RUN` and why; that is not a pass.
 - **Checks:** list the required checks (lint, unit, static) with pass counts. A
   check that did not run is listed as not run, never as passed.
 - **Review:** label provenance. *Pre-commit* means the review covered the staged
   diff; *post-commit* means it covered a pushed commit, named by SHA. If the diff
   changed after the review, say so and re-run the review or disclose the gap.
+- **Review order:** record whether a human reviewed the diff before the AI pass.
+  When no human has reviewed yet, say so; the AI review is advisory and does not
+  stand in for human review.
 - **Approving covers:** name exactly what the approval authorizes. It never
   covers a merge, tag, or release.
 

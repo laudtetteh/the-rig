@@ -17,6 +17,50 @@ This applies to tests you add and tests you edit. A test that passes against bot
 
 ---
 
+## Verification evidence is an artifact, not a claim
+
+The `rig-verify` command is the single verification entry point. It derives the
+change set from `git`, runs the project's declared checks, and writes
+`$RIG_DIR/memory/verification-evidence.json` plus a pasteable Markdown block.
+The `rig-ship` command runs it as a blocking gate and attaches the block to the
+pull request.
+
+The artifact records, for the commit it ran on:
+
+- the change set (merge base, files, added/deleted lines, untracked count) —
+  from `git`, never from the transcript or the model's memory;
+- every configured check with its command, exit code, duration, and output line
+  count — never the output itself, which may contain secrets;
+- checks that did not run, each with the reason;
+- the risk tier and the security-sensitive paths that set it;
+- the review-budget result (oversized change sets are split or explicitly
+  justified at ship time);
+- the task's declared scope, the out-of-scope paths, and any logged override.
+
+**`Verified: yes` requires all three:** git hooks are not bypassed, every
+required check ran and passed, and the change set is inside the declared scope
+or carries an explicit logged override. A caller that records "verified" without
+those is reporting a claim, not evidence. A skipped required check is not a
+pass. A head that moved after the run makes the block stale; re-run it.
+
+The artifact and its `.md` block are gitignored under `$RIG_DIR/memory/`. They
+record exit codes and output line counts, never command output, because a check
+can print a credential. The basenames `verification-evidence.json` and
+`verification-evidence.md` are reserved: the `rig-verify` command excludes them
+from the change set wherever they appear, including a prior `--out` path. A
+deliberate hooks bypass is refused unless `--hooks-override "<reason>"` records
+it, and then the block says `DECLARED BYPASS`.
+
+Never hand-edit the artifact or paste a block from an earlier commit. The
+verdict comes from the command's exit status: 0 verified, 3 not verified.
+
+Bypass detection is configuration-level: it reads `core.hooksPath` and the
+effective hooks directory. It proves the hooks were not disabled or misrouted at
+the time of the run; it cannot prove a past commit did not use `--no-verify`.
+Do not state more than that in the evidence.
+
+---
+
 ## When in-container verification is required
 
 Run an in-container smoke test before committing whenever a PR touches **any** of:
