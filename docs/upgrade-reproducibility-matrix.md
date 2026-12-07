@@ -677,10 +677,15 @@ Fields that the inventory enforces:
   that fails for an unrelated reason — or a *different* case that starts failing
   — does not count as the expected red (N9). For an **assertion-red** case (the
   external `backup-ignore` case, `#1013`), the failure is an assertion rather
-  than an installer classification. Its `expect_detail` names the assertion and
-  the observed evidence instead:
-  `{"assertion":"A3b","path":".rig-backup/","staged":9}`. A different staged
-  count or a missing path fails as "wrong reason".
+  than an installer classification, and the staged count is **not** pinned: it
+  tracks how many files the version delta rewrites. Its `expect_detail` states
+  the run's own shape instead:
+  `{"assertion":"A3b","path":".rig-backup/","all_staged_under_run_id":true,"staged_equals_run_backup_set":true}`.
+  Every staged path must be under `.rig-backup/<this run's id>` or its `_<n>`
+  direct-writer suffixes, and the number of staged backup paths must equal the
+  number of files in those directories for this run. A literal count would pin
+  one delta (the fresh-install number is 9; the `v1.35.0` → HEAD external run
+  reports `Updated: 17`) and fail a correct run on the next release.
 - `tests/version-matrix/list-cases.py` prints the table for the job summary and
   fails on duplicate ids, an orphan id, a class with no case, a `red` case
   without an issue or `expect_detail`, a `red` case in a required job, or a
@@ -854,10 +859,16 @@ because it excludes the project root as well.
 
 The remaining defect is `external` (`#1013`). Reproduced with
 `--tracking external --rig-dir <outside>`: the upgrade leaves `?? .rig-backup/`,
-`git check-ignore .rig-backup/x` exits 1, and `git add -A` stages 9 backup
-paths. That is a product change (decide whether the external contract keeps
-project-root backups and ignore them, or move them outside the project); this
-docs lane does not fix it. It is the single `backup-ignore` expected-red case.
+`git check-ignore .rig-backup/x` exits 1, and `git add -A` stages the whole
+tree. The staged count is the run's own delta, not a constant: a fresh HEAD
+install with one forced update stages 9 paths, while the `v1.35.0` → HEAD
+external case reports `Updated: 17` and stages the resulting tree — 17 paths by
+the reviewer's count, 18 in a rerun once the three `.journal` files are included.
+That is why A3b asserts that every staged path is under this run's
+`<id>`/`_1`/`_2` and that the count matches that run's backup set. That is a
+product change (decide whether the external contract keeps project-root backups
+and ignore them, or move them outside the project); this docs lane does not fix
+it. It is the single `backup-ignore` expected-red case.
 
 ### 6.2 Retarget: the synthetic form converges, a real legacy baseline refuses
 
