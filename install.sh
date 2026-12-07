@@ -3486,7 +3486,7 @@ write_upgrade_report() {
       "$UPGRADE_VERSION_BEFORE" "$INSTALLER_VERSION" "${TARGET:-}" \
       "${EXTERNAL_RIG_DIR:-}" "$RIG_TRACKING" "${BACKUP_DIR:-}" \
       "${PREFLIGHT_SNAPSHOT_DIR:-}" "$metadata_dir" "${MANIFEST_FILE:-}" <<'PYEOF'
-import json, os, sys, tempfile
+import json, os, shutil, sys, tempfile
 
 (journal, report_path, mode, status, rollback_id, version_before,
  version_after, target, external_rig_dir, tracking, backup_root,
@@ -3661,6 +3661,31 @@ if not collapsed:
 
 target = os.path.realpath(target) if target else target
 external_rig_dir = os.path.realpath(external_rig_dir) if external_rig_dir else external_rig_dir
+
+# Park the POST-run manifest beside the pre-run pair in the same metadata
+# snapshot. Rollback decides ownership from this snapshot, never from the live
+# manifest, so a later edit cannot make an old path deletable. The pre-run
+# manifest alone cannot say who owns a path this upgrade CREATED; the post-run
+# one can (issue #1006).
+post_manifest_candidates = []
+if manifest_file:
+    post_manifest_candidates.append(manifest_file + ".json")
+if external_rig_dir:
+    post_manifest_candidates.append(
+        os.path.join(external_rig_dir, "memory", ".rig-manifest.json"))
+if target:
+    post_manifest_candidates.append(
+        os.path.join(target, ".rig", "memory", ".rig-manifest.json"))
+if metadata_dir and os.path.isdir(metadata_dir) and not os.path.islink(metadata_dir):
+    for candidate in post_manifest_candidates:
+        if os.path.isfile(candidate) and not os.path.islink(candidate):
+            destination = os.path.join(metadata_dir, ".rig-manifest.after.json")
+            try:
+                shutil.copyfile(candidate, destination)
+                os.chmod(destination, 0o600)
+            except OSError:
+                pass
+            break
 
 document = {
     "schema": "https://the-rig.dev/schemas/upgrade-report/v1",
