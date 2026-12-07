@@ -101,6 +101,7 @@ the workflows and the ownership map at the repository root:
 # Agent configuration. A change here changes what every session may do.
 /templates/project/.claude/hooks/         @your-handle
 /templates/project/.claude/commands/      @your-handle
+/templates/project/.claude/agents/        @your-handle
 /templates/project/.claude/settings.json  @your-handle
 /templates/project/.rig/rules/            @your-handle
 /templates/project/.rig/processes/        @your-handle
@@ -115,6 +116,7 @@ An installed project keeps the agent configuration at the repository root:
 # Agent configuration. A change here changes what every session may do.
 /.claude/hooks/         @your-handle
 /.claude/commands/      @your-handle
+/.claude/agents/        @your-handle
 /.claude/settings.json  @your-handle
 /.rig/rules/            @your-handle
 /.rig/processes/        @your-handle
@@ -126,16 +128,23 @@ An installed project keeps the agent configuration at the repository root:
 
 The pattern must match the paths that are actually tracked in the repository
 you are protecting. CODEOWNERS matches repository paths; it does not know about
-an ignored or externally stored directory, so a pattern for a path GitHub never
+a directory stored outside the repository, so a pattern for a path GitHub never
 receives protects nothing. Run `git ls-files` on the directory and use the path
 it prints.
 
-For a stealth install, `.claude/` and `.rig/` live outside the repository at
-`$RIG_DIR` (for example `~/.rig/projects/<project>/`). GitHub cannot see those
-files, and a ruleset on the project repository will not cover them. Protect the
-repository that actually stores the external directory with the same ruleset
-and CODEOWNERS pattern, or record that the external copy has no review gate. Do
-not add a CODEOWNERS line for a path GitHub never receives.
+For a stealth install, `.rig/` is the relocated directory: it lives outside the
+repository at `$RIG_DIR` (for example `~/.rig/projects/<project>/`), with
+`.rigpath` pointing at it. `.claude/`, `.agents/`, and `.codex/` are not moved;
+they stay in place and are git-excluded per clone through `.git/info/exclude`,
+as are `.mcp.json` and `.github/` in that mode.
+
+The difference matters for ownership. A relocated directory is not a repository
+path at all, so no CODEOWNERS pattern can cover it: protect the repository that
+stores the external copy with the same ruleset and CODEOWNERS pattern, or record
+that the external copy has no review gate. An excluded-in-place path is still a
+repository path that a CODEOWNERS pattern can own, but the rule only matches
+once that path is tracked, and the clone that wrote the exclude does not track
+it. Do not add a CODEOWNERS line for a path GitHub never receives.
 
 The MCP configuration needs the same treatment. A tracked `.mcp.json` belongs
 in CODEOWNERS because it changes which servers a session may call. On this
