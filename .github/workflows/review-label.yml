@@ -1,0 +1,44 @@
+name: Review label
+
+# The `status: reviewed` label does not move when a branch is pushed, so it is
+# only meaningful if something checks it against the current head. This is its
+# own workflow rather than a step in ci.yml for two reasons:
+#
+#   * Label events must re-run the check. Adding `labeled`/`unlabeled` to the
+#     main workflow's `pull_request` types would also cancel the in-progress
+#     run under its concurrency group and start another full shard matrix.
+#   * The check is a single `gh pr view` plus a short Python script. Keeping it
+#     out of the matrix means label edits cost seconds, not twenty jobs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+# Its own group, keyed on the PR: a newer label/push supersedes the older check
+# for that PR, and it never joins or cancels the main CI workflow's group.
+concurrency:
+  group: review-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    name: review label gate
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The script and its fixtures only; no history or tags are needed.
+          fetch-depth: 1
+
+      - name: Check the review-status label at the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr view "$PR_NUMBER" \
+            --json number,labels,headRefOid,body,isDraft,reviews \
+            | python3 installer/check-review-label.py --pr-number "$PR_NUMBER"
