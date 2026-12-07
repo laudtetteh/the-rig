@@ -1198,6 +1198,48 @@ write_manifest_entry() {
     "$(manifest_render_values "$rel" "$manifest_file")"
 }
 
+# Record the on-disk content of a Rig-owned artifact whose customization this
+# upgrade deliberately preserved (converged, partially converged, or skipped).
+# The manifest baseline stays the rendered template -- that is the contract that
+# makes the next upgrade idempotent -- so this second hash is what lets doctor
+# distinguish an intentional local edit from a hand-edit made after install
+# without weakening the check for files that were never customized (#1009).
+record_manifest_local_content() {
+  local rel="$1" artifact="$2" manifest_file="${3:-$MANIFEST_FILE}"
+  [[ "$AGENT_DRY_RUN" == true ]] && return 0
+  local metadata_file="${manifest_file}.json" hash mode
+  [[ -f "$metadata_file" ]] || return 0
+  hash="$(sha256_file "$artifact")"
+  [[ -n "$hash" ]] || return 0
+  mode="$(manifest_artifact_mode "$artifact")"
+  python3 - "$metadata_file" "$rel" "$hash" "$mode" <<'PYEOF'
+import json, os, sys, tempfile
+
+path, rel, digest, mode = sys.argv[1:]
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    raise SystemExit(0)
+entries = data.get("entries")
+entry = entries.get(rel) if isinstance(entries, dict) else None
+if not isinstance(entry, dict) or entry.get("owner") != "rig":
+    raise SystemExit(0)
+entry["local_sha256"] = digest
+entry["local_mode"] = mode or None
+directory = os.path.dirname(path) or "."
+fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYEOF
+}
+
 # The one-shot carry marker for a renamed path (issue #984): the successor it
 # was carried into, the old file's content hash at that moment, the successor
 # bytes written, and the template baseline recorded for it. Tab-joined; empty
@@ -3486,7 +3528,7 @@ write_upgrade_report() {
       "$UPGRADE_VERSION_BEFORE" "$INSTALLER_VERSION" "${TARGET:-}" \
       "${EXTERNAL_RIG_DIR:-}" "$RIG_TRACKING" "${BACKUP_DIR:-}" \
       "${PREFLIGHT_SNAPSHOT_DIR:-}" "$metadata_dir" "${MANIFEST_FILE:-}" <<'PYEOF'
-import json, os, sys, tempfile
+import json, os, shutil, sys, tempfile
 
 (journal, report_path, mode, status, rollback_id, version_before,
  version_after, target, external_rig_dir, tracking, backup_root,
@@ -3661,6 +3703,31 @@ if not collapsed:
 
 target = os.path.realpath(target) if target else target
 external_rig_dir = os.path.realpath(external_rig_dir) if external_rig_dir else external_rig_dir
+
+# Park the POST-run manifest beside the pre-run pair in the same metadata
+# snapshot. Rollback decides ownership from this snapshot, never from the live
+# manifest, so a later edit cannot make an old path deletable. The pre-run
+# manifest alone cannot say who owns a path this upgrade CREATED; the post-run
+# one can (issue #1006).
+post_manifest_candidates = []
+if manifest_file:
+    post_manifest_candidates.append(manifest_file + ".json")
+if external_rig_dir:
+    post_manifest_candidates.append(
+        os.path.join(external_rig_dir, "memory", ".rig-manifest.json"))
+if target:
+    post_manifest_candidates.append(
+        os.path.join(target, ".rig", "memory", ".rig-manifest.json"))
+if metadata_dir and os.path.isdir(metadata_dir) and not os.path.islink(metadata_dir):
+    for candidate in post_manifest_candidates:
+        if os.path.isfile(candidate) and not os.path.islink(candidate):
+            destination = os.path.join(metadata_dir, ".rig-manifest.after.json")
+            try:
+                shutil.copyfile(candidate, destination)
+                os.chmod(destination, 0o600)
+            except OSError:
+                pass
+            break
 
 document = {
     "schema": "https://the-rig.dev/schemas/upgrade-report/v1",
@@ -5010,6 +5077,7 @@ prompt_customized_file_choice() {
     if ! read -r -p "$(echo -e "  ${BOLD}?${RESET} (o)verwrite  (s)kip  (d)iff  [o/s/d]: ")" choice; then
       blank
       info "No input — keeping your version: ${rel}"
+      record_manifest_local_content "$rel" "$dest" "$manifest_file"
       record_upgrade_result skipped-customized "$rel"
       return
     fi
@@ -5023,6 +5091,7 @@ prompt_customized_file_choice() {
         ;;
       s|S)
         info "Skipped (kept your version): ${rel}"
+        record_manifest_local_content "$rel" "$dest" "$manifest_file"
         record_upgrade_result skipped-customized "$rel"
         return
         ;;
@@ -5297,6 +5366,7 @@ except Exception:
         write_manifest_entry \
           "$(converged_manifest_baseline "$src" "${base:-}" "$rel" "$new_hash")" \
           "$rel" "$manifest_file" "$dest"
+        record_manifest_local_content "$rel" "$dest" "$manifest_file"
       fi
       rm -f "$MERGE_OUTPUT"
       if [[ "$MERGE_STATUS" == "partial" ]]; then
@@ -5351,6 +5421,7 @@ except Exception:
     if [[ -n "$AGENT_MODE" ]]; then
       info "Non-interactive mode — merge conflict, skipping: ${rel}"
       info "Run the installer interactively to review and update this file."
+      record_manifest_local_content "$rel" "$dest" "$manifest_file"
       record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
       return
     fi
@@ -5360,6 +5431,7 @@ except Exception:
     if [[ ! -t 0 ]] || ! installer_interactive; then
       info "Non-interactive mode — skipping customized file: ${rel}"
       info "Run the installer interactively to review and update this file."
+      record_manifest_local_content "$rel" "$dest" "$manifest_file"
       record_upgrade_result skipped-customized "$rel" "$MERGE_CONFLICTS"
       return
     fi

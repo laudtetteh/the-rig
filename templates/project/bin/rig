@@ -4474,6 +4474,7 @@ if manifest_metadata.is_file():
         # were hand-edited outside the installer.
         drift = []
         drift_paths = []
+        customized = []
         drift_checked = 0
         for rel in sorted(manifest_entries):
             entry = manifest_entries[rel]
@@ -4497,6 +4498,17 @@ if manifest_metadata.is_file():
                 except OSError:
                     actual_hash = None
                 if actual_hash is not None and actual_hash != expected_hash:
+                    # The manifest baseline is the rendered template, not the
+                    # merged result, so an intentional customization always
+                    # differs from it. An upgrade that preserved one records
+                    # the on-disk hash it saw; matching that is "customized",
+                    # while any other difference is drift/manual corruption
+                    # (#1009). Both fields are required: a missing local hash
+                    # must fail closed, not assume customization.
+                    local_hash = entry.get("local_sha256")
+                    if isinstance(local_hash, str) and local_hash and actual_hash == local_hash:
+                        customized.append(f"{rel}: customized")
+                        continue
                     drift.append(f"{rel}: hash mismatch")
                     drift_paths.append(rel)
                     continue
@@ -4507,10 +4519,19 @@ if manifest_metadata.is_file():
                 except OSError:
                     actual_mode = None
                 if actual_mode is not None and str(actual_mode) != str(expected_mode):
+                    local_mode = entry.get("local_mode")
+                    if local_mode is not None and str(actual_mode) == str(local_mode):
+                        customized.append(f"{rel}: customized mode")
+                        continue
                     drift.append(f"{rel}: mode {actual_mode} != {expected_mode}")
                     drift_paths.append(rel)
         if drift_checked:
-            mode_hash_detail = f"{drift_checked - len(drift)}/{drift_checked} rig-owned artifacts match manifest"
+            matched = drift_checked - len(drift) - len(customized)
+            mode_hash_detail = f"{matched}/{drift_checked} rig-owned artifacts match manifest"
+            if customized and not drift:
+                mode_hash_detail += "; customized: " + ", ".join(customized[:5])
+                if len(customized) > 5:
+                    mode_hash_detail += f" and {len(customized) - 5} more"
             if drift:
                 mode_hash_detail += "; drift: " + ", ".join(drift[:5])
                 if len(drift) > 5:
@@ -4525,6 +4546,8 @@ if manifest_metadata.is_file():
                 bool(drift) and all(not git_tracks(rel) for rel in drift_paths),
                 mode_hash_detail,
                 "Rig files here are a local, git-excluded dogfood install (recorded in #756)")
+            if not drift and customized and state in (None, "pass"):
+                state = ADVISORY
             check("manifest_mode_hash", not drift, mode_hash_detail,
                   fix="/rig-upgrade --scope=project --mode=agent (review hand-edits to the listed files first)",
                   state=state)
@@ -6532,49 +6555,101 @@ def under_anchor(destination):
     return False
 
 
-def load_allowed_change_paths():
-    """Return destination allowlists derived from this install, not the report."""
-    project_paths = {
-        ".claude/settings.json",
-        ".codex/config.toml",
-        ".git/info/exclude",
-        ".rig/install-targets.json",
-        ".rigpath",
-        "CLAUDE.md",
-        "PROJECT_BRIEF.md",
-    }
-    rig_paths = {
-        "VERSION",
-        "install-targets.json",
-        "memory/.rig-manifest",
-        "memory/.rig-manifest.json",
-    }
-    manifest_metadata = os.path.join(RIG_DIR, "memory", ".rig-manifest.json")
-    try:
-        with open(manifest_metadata) as handle:
-            metadata = json.load(handle)
-    except (OSError, ValueError):
-        metadata = {}
-    entries = metadata.get("entries")
-    if isinstance(entries, dict):
+# Installer bookkeeping written by the upgrade but never recorded as a
+# manifest artifact. These are the only location-based exceptions left; every
+# real Rig file is judged by the ownership this rollback's metadata snapshot
+# recorded for it, not by which directory it happens to live in.
+INSTALLER_BOOKKEEPING_PROJECT_PATHS = {
+    ".claude/settings.json",
+    ".codex/config.toml",
+    ".git/info/exclude",
+    ".rig/install-targets.json",
+    ".rigpath",
+}
+# Sources install.sh records for content Rig itself wrote. Used only when an
+# entry has no owner at all (legacy/hand-edited metadata); an explicit
+# owner: user always wins and still refuses. shared-rig and project-user are
+# deliberately absent: they cover user memory and user files.
+RIG_WRITER_SOURCES = frozenset({
+    "claude-native",
+    "codex-native",
+    "generated-codex",
+    "generated-opencode",
+    "opencode-native",
+    "project-tooling",
+})
+INSTALLER_BOOKKEEPING_RIG_PATHS = {
+    "VERSION",
+    "install-targets.json",
+    "memory/.rig-manifest",
+    "memory/.rig-manifest.json",
+}
+
+
+def expected_metadata_source_dir(snapshot_dir):
+    if not isinstance(snapshot_dir, str) or not snapshot_dir or not rollback_id:
+        return False
+    snapshot_real = os.path.realpath(snapshot_dir)
+    expected = os.path.realpath(os.path.join(reports_dir, rollback_id + ".metadata"))
+    if snapshot_real == expected:
+        return True
+    if selected_name:
+        alternate = os.path.realpath(os.path.join(reports_dir, selected_name + ".metadata"))
+        if snapshot_real == alternate:
+            return True
+    return False
+
+
+def load_snapshot_ownership():
+    """Return rel -> manifest entry from this rollback's own metadata snapshot.
+
+    Two files are read, newest intent first:
+
+      .rig-manifest.after.json  the post-run manifest copied beside the report
+                                at report time, so paths the upgrade CREATED
+                                have an owner too;
+      .rig-manifest.json        the pre-run manifest, which still owns paths
+                                the upgrade DELETED (retirement removes their
+                                current entry).
+
+    Neither is the live manifest. A later edit to the project's manifest must
+    not make a path from this upgrade deletable.
+    """
+    metadata = selected.get("metadata") or {}
+    snapshot_dir = metadata.get("snapshot_dir") if isinstance(metadata, dict) else None
+    if (
+        not isinstance(snapshot_dir, str)
+        or not snapshot_dir
+        or os.path.islink(snapshot_dir)
+        or not os.path.isdir(snapshot_dir)
+        or not under_anchor(snapshot_dir)
+        or not expected_metadata_source_dir(snapshot_dir)
+    ):
+        return {}
+    ownership = {}
+    for name in (".rig-manifest.after.json", ".rig-manifest.json"):
+        path = os.path.join(snapshot_dir, name)
+        if not os.path.isfile(path) or os.path.islink(path):
+            continue
+        try:
+            with open(path) as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("schema_version") != 1:
+            continue
+        entries = record.get("entries")
+        if not isinstance(entries, dict):
+            continue
         for rel, entry in entries.items():
-            if not isinstance(rel, str) or not isinstance(entry, dict):
-                continue
-            if (
-                entry.get("owner") != "rig"
-                and entry.get("source") not in ("claude-native", "codex-native", "generated-codex", "shared-rig", "project-tooling")
-                and rel not in project_paths
-            ):
-                continue
-            project_paths.add(rel)
-            if rel.startswith(".rig/"):
-                rig_paths.add(rel[len(".rig/"):])
-            elif rel in ("VERSION", "install-targets.json"):
-                rig_paths.add(rel)
-    return project_paths, rig_paths
+            if isinstance(rel, str) and isinstance(entry, dict):
+                # The after snapshot wins for a path present in both.
+                ownership.setdefault(rel, entry)
+    return ownership
 
 
-ALLOWED_PROJECT_PATHS, ALLOWED_RIG_PATHS = load_allowed_change_paths()
+SNAPSHOT_OWNERSHIP = load_snapshot_ownership()
+
 # Every project-layer row of install.sh's RENAMED_RIG_ARTIFACTS and
 # RETIRED_RIG_ARTIFACTS must be listed here, or rollback refuses to restore it
 # (tests/test_retired_artifacts.bats enforces this).
@@ -6682,21 +6757,83 @@ def historical_opencode_deleted(rel, change):
             and any(row == old_hash + "  " + rel for row in text_rows))
 
 
-def change_path_allowed(root, rel, operation, change):
+def ownership_status(rel):
+    """Classify REL from the recorded snapshot, failing closed on anything else.
+
+    An explicit owner decides first: `user` always refuses, even when a source
+    marker looks Rig-generated. A missing/unknown owner falls back to the
+    recorded source, because artifacts written directly by a provider (Codex
+    native state, generated mirrors) are Rig-managed even when an older or
+    hand-edited entry omitted the owner field. No owner and no Rig-writer
+    source is still unknown, and unknown is refused.
+    """
+    entry = SNAPSHOT_OWNERSHIP.get(rel)
+    if not isinstance(entry, dict):
+        return "unknown"
+    owner = entry.get("owner")
+    if owner == "rig":
+        return "rig"
+    if owner == "user":
+        return "user"
+    source = entry.get("source")
+    if isinstance(source, str) and source in RIG_WRITER_SOURCES:
+        return "rig"
+    return "unknown"
+
+
+def change_path_refusal(root, rel, operation, change):
+    """Return a refusal reason for a change destination, or None if allowed."""
     root_real = os.path.realpath(root)
-    if root_real == PROJECT_ROOT:
-        return rel in ALLOWED_PROJECT_PATHS or (
-            operation == "deleted" and (
-                rel in LEGACY_DELETED_RIG_PATHS or historical_opencode_deleted(rel, change)
-            )
-        )
-    if root_real == RIG_DIR:
-        return rel in ALLOWED_RIG_PATHS
+    candidates = [rel]
+    if GIT_COMMON_DIR and root_real == GIT_COMMON_DIR and rel.startswith("hooks/"):
+        candidates.insert(0, ".git/" + rel)
+    elif root_real == RIG_DIR and not rel.startswith(".rig/"):
+        # An external/stealth rig dir records relocated artifacts without the
+        # logical .rig/ prefix in some report shapes; the manifest keys them
+        # with it.
+        candidates.append(".rig/" + rel)
+    status = next(
+        (value for value in (ownership_status(candidate) for candidate in candidates)
+         if value != "unknown"),
+        "unknown",
+    )
+    # A path on the explicit retired-artifact list was shipped by Rig even when
+    # an older manifest misclassified it as user-owned (hand-maintained Codex
+    # skills recorded owner=user). It is restorable by identity, and the serial
+    # checks below still verify it is absent and that the backup matches.
+    if (
+        root_real == PROJECT_ROOT
+        and operation == "deleted"
+        and rel in LEGACY_DELETED_RIG_PATHS
+    ):
+        return None
+    if status == "rig":
+        # Ownership, not location, decides. The snapshot is the authority.
+        if root_real in (PROJECT_ROOT, RIG_DIR):
+            return None
+        if root_real == GIT_COMMON_DIR and rel.startswith("hooks/"):
+            return None
+        return "path is outside this project"
+    if status == "user":
+        return "path is recorded as user-owned"
+    # Fail closed. A path with no owner recorded (or an owner this version
+    # does not understand) is not provably Rig's to move.
+    if root_real == PROJECT_ROOT and operation == "deleted":
+        if historical_opencode_deleted(rel, change):
+            return None
+    if root_real == PROJECT_ROOT and rel in INSTALLER_BOOKKEEPING_PROJECT_PATHS:
+        return None
+    if root_real == RIG_DIR and (
+        rel in INSTALLER_BOOKKEEPING_RIG_PATHS
+        or (rel.startswith(".rig/") and rel[len(".rig/"):] in INSTALLER_BOOKKEEPING_RIG_PATHS)
+    ):
+        return None
     if GIT_COMMON_DIR and root_real == GIT_COMMON_DIR:
-        return rel == "info/exclude" or (
-            rel.startswith("hooks/") and ".git/" + rel in ALLOWED_PROJECT_PATHS
-        )
-    return False
+        if rel == "info/exclude":
+            return None
+        if rel.startswith("hooks/") and ".git/" + rel in INSTALLER_BOOKKEEPING_PROJECT_PATHS:
+            return None
+    return "path is not a Rig-managed rollback target"
 
 
 def expected_backup_source(backup, rel):
@@ -6790,11 +6927,9 @@ for change in selected.get("changes", []):
             "reason": "storage root is outside this project",
         })
         continue
-    if not change_path_allowed(root, rel, operation, change):
-        refusals.append({
-            "path": rel,
-            "reason": "path is not a Rig-managed rollback target",
-        })
+    target_refusal = change_path_refusal(root, rel, operation, change)
+    if target_refusal:
+        refusals.append({"path": rel, "reason": target_refusal})
         continue
     if operation not in ("created", "modified", "deleted"):
         # Fail closed. An operation this version does not understand has no
@@ -6901,20 +7036,6 @@ for change in selected.get("changes", []):
 
 metadata = selected.get("metadata") or {}
 metadata_plan = []
-
-
-def expected_metadata_source_dir(snapshot_dir):
-    if not isinstance(snapshot_dir, str) or not snapshot_dir or not rollback_id:
-        return False
-    snapshot_real = os.path.realpath(snapshot_dir)
-    expected = os.path.realpath(os.path.join(reports_dir, rollback_id + ".metadata"))
-    if snapshot_real == expected:
-        return True
-    if selected_name:
-        alternate = os.path.realpath(os.path.join(reports_dir, selected_name + ".metadata"))
-        if snapshot_real == alternate:
-            return True
-    return False
 
 
 # Metadata destinations are absolute paths read out of the report, so they get

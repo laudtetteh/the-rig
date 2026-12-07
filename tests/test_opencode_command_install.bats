@@ -128,7 +128,7 @@ path.write_text(json.dumps(record))
 PY
   run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --dry-run --json
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | jq -e 'any(.refused[]; .path == ".opencode/commands/rig-obsolete.md" and .reason == "path is not a Rig-managed rollback target")' >/dev/null
+  printf '%s' "$output" | jq -e 'any(.refused[]; .path == ".opencode/commands/rig-obsolete.md" and .reason == "path is recorded as user-owned")' >/dev/null
   cp "$TEST_ROOT/saved-manifest.json" "$snapshot/.rig-manifest.json"
   run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --dry-run --json
   [ "$status" -eq 0 ]
