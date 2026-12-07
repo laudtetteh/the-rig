@@ -52,7 +52,7 @@ _rollback_id() {
 # ownership in the rollback's own post-run metadata snapshot. `owner` may be
 # "rig", "user", or "none" (an entry that omits the field entirely).
 _seed_created_change() {
-  local rel="$1" owner="$2"
+  local rel="$1" owner="$2" source="${3:-project-user}"
   local report snapshot target digest mode
   report="$(_latest_report)"
   snapshot="${report%.json}.metadata"
@@ -66,10 +66,10 @@ PY
 )"
   mode="$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target")"
 
-  python3 - "$report" "$snapshot" "$TEST_PROJECT" "$rel" "$owner" "$digest" "$mode" <<'PY'
+  python3 - "$report" "$snapshot" "$TEST_PROJECT" "$rel" "$owner" "$source" "$digest" "$mode" <<'PY'
 import json, sys
 
-report, snapshot, root, rel, owner, digest, mode = sys.argv[1:8]
+report, snapshot, root, rel, owner, source, digest, mode = sys.argv[1:9]
 with open(report) as handle:
     document = json.load(handle)
 document["changes"].append({
@@ -84,12 +84,17 @@ with open(report, "w") as handle:
     json.dump(document, handle, indent=2, sort_keys=True)
     handle.write("\n")
 
+# "absent" models a path the installer wrote but never recorded in the
+# manifest at all (the Codex direct-writer config).
+if owner == "absent":
+    raise SystemExit(0)
+
 after = f"{snapshot}/.rig-manifest.after.json"
 with open(after) as handle:
     manifest = json.load(handle)
 entry = {
     "sha256": digest,
-    "source": "project-user",
+    "source": source,
     "type": "file",
     "mode": mode,
 }
@@ -168,6 +173,45 @@ assert match[0]["reason"] == "path is recorded as user-owned", match
 '
   [ -f "$TEST_PROJECT/$rel" ]
   [ "$(cat "$TEST_PROJECT/$rel")" = "fixture content for $rel" ]
+}
+
+@test "rollback: an installer-written Codex config is managed even when untracked" {
+  _upgraded_project
+  local rel=".codex/config.toml" id
+  # The real Codex direct-writer upgrade creates this file without a manifest
+  # entry: no owner and no source to consult. It is installer bookkeeping, not
+  # a user artifact, so rollback must still be able to remove it.
+  _seed_created_change "$rel" absent
+
+  id="$(_rollback_id)"
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$id" --confirm "$id" --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["ok"] is True, d
+assert d["refused"] == [], d["refused"]
+'
+  [ ! -e "$TEST_PROJECT/$rel" ]
+}
+
+@test "rollback: a Rig-writer source marker manages an entry with no owner" {
+  _upgraded_project
+  local rel="bin/generated-codex.sh" id
+  # Legacy/hand-edited metadata can omit owner while still naming the writer.
+  _seed_created_change "$rel" none codex-native
+  _set_live_manifest_owner "$rel" user
+
+  id="$(_rollback_id)"
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$id" --confirm "$id" --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["ok"] is True, d
+assert d["refused"] == [], d["refused"]
+'
+  [ ! -e "$TEST_PROJECT/$rel" ]
 }
 
 @test "rollback: a snapshot entry without an owner fails closed" {

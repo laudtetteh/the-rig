@@ -6560,10 +6560,24 @@ def under_anchor(destination):
 # real Rig file is judged by the ownership this rollback's metadata snapshot
 # recorded for it, not by which directory it happens to live in.
 INSTALLER_BOOKKEEPING_PROJECT_PATHS = {
+    ".claude/settings.json",
+    ".codex/config.toml",
     ".git/info/exclude",
     ".rig/install-targets.json",
     ".rigpath",
 }
+# Sources install.sh records for content Rig itself wrote. Used only when an
+# entry has no owner at all (legacy/hand-edited metadata); an explicit
+# owner: user always wins and still refuses. shared-rig and project-user are
+# deliberately absent: they cover user memory and user files.
+RIG_WRITER_SOURCES = frozenset({
+    "claude-native",
+    "codex-native",
+    "generated-codex",
+    "generated-opencode",
+    "opencode-native",
+    "project-tooling",
+})
 INSTALLER_BOOKKEEPING_RIG_PATHS = {
     "VERSION",
     "install-targets.json",
@@ -6746,9 +6760,12 @@ def historical_opencode_deleted(rel, change):
 def ownership_status(rel):
     """Classify REL from the recorded snapshot, failing closed on anything else.
 
-    `owner` is the only signal used. It is the field install.sh writes from
-    is_rig_owned(); `source` describes provenance and is deliberately not a
-    substitute (a Rig-owned bin/ script records source "project-user").
+    An explicit owner decides first: `user` always refuses, even when a source
+    marker looks Rig-generated. A missing/unknown owner falls back to the
+    recorded source, because artifacts written directly by a provider (Codex
+    native state, generated mirrors) are Rig-managed even when an older or
+    hand-edited entry omitted the owner field. No owner and no Rig-writer
+    source is still unknown, and unknown is refused.
     """
     entry = SNAPSHOT_OWNERSHIP.get(rel)
     if not isinstance(entry, dict):
@@ -6758,6 +6775,9 @@ def ownership_status(rel):
         return "rig"
     if owner == "user":
         return "user"
+    source = entry.get("source")
+    if isinstance(source, str) and source in RIG_WRITER_SOURCES:
+        return "rig"
     return "unknown"
 
 
