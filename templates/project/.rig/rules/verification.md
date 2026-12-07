@@ -17,6 +17,27 @@ This applies to tests you add and tests you edit. A test that passes against bot
 
 ---
 
+## Bound large command output before reading it
+
+Use `bin/rig-capture` when a command's output is large and the agent needs only
+the failures, the head, and the tail:
+
+- test suites, build logs, and linters
+- `git log`, large diffs, and long file listings
+
+```bash
+bash "$(git rev-parse --show-toplevel)/bin/rig-capture" -- <command> [args...]
+```
+
+The full log is written under `$RIG_DIR/memory/captures/` (gitignored) and the
+summary states the exit status, line and byte counts, and the log path.
+
+Do **not** use it when the agent must read the output in full: a file it is
+about to edit, a short error, or a result it will reason over line by line.
+Running the command directly is then correct.
+
+---
+
 ## Verification evidence is an artifact, not a claim
 
 The `rig-verify` command is the single verification entry point. It derives the

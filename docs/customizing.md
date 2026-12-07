@@ -583,6 +583,35 @@ to avoid collisions: `TASK_[engineer-initials]-[feature].md`.
 
 ---
 
+## Capturing large tool output
+
+`bin/rig-capture` runs one command, keeps the complete output in
+`$RIG_DIR/memory/captures/<UTC timestamp>-<slug>.log`, and prints a bounded
+summary instead of the whole stream:
+
+```bash
+bash "$(git rev-parse --show-toplevel)/bin/rig-capture" -- <command> [args...]
+```
+
+Use it for test suites, build logs, `git log`, and large diffs. Do not use it
+when the agent must read the output in full — a file it is about to edit, a
+short error, or a result it will reason over line by line.
+
+The summary shows the exit status, line and byte counts, the first and last 40
+lines, up to 40 failure lines, and the log path. With the default settings,
+output of at most 80 lines and 8192 bytes is printed in full, except
+secret-shaped tokens, which are redacted in the summary only; the log keeps the
+original bytes and is created with mode 0600. The wrapper exits with the
+wrapped command's own status, and it creates `$RIG_DIR/memory/captures/.gitignore` (`*` plus `!.gitignore`) when the
+directory is first used, so capture logs are never staged. It bounds only the
+command it runs; it does not intercept output produced outside it.
+
+The command is provider-neutral. Invoke `/rig-capture` from a provider that
+offers slash commands, or call `bin/rig-capture` directly from any provider's
+shell tool.
+
+---
+
 ## Context snapshot size and the injection cap
 
 Each provider puts its own limit on how much context a session-start hook may

@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# rig-capture — run one command, keep its full output, print a bounded summary.
+#
+# Usage:
+#   rig-capture [--lines N] -- <command> [args...]
+#
+# The command runs once. Its stdout and stderr are teed to
+# $RIG_DIR/memory/captures/<UTC timestamp>-<slug>.log, and only a bounded
+# summary is printed. The wrapper exits with the command's own exit status.
+#
+# Exit status:
+#   <command status>  the wrapped command's status, always propagated
+#   64                usage error
+#   69                the capture directory could not be created
+#
+# Environment:
+#   RIG_CAPTURE_RIG_DIR  override the resolved $RIG_DIR (used by the tests)
+#
+# This is an explicit entry point. It cannot see or compact output produced by
+# anything other than the command it runs.
+set -u
+
+readonly RIG_EXIT_USAGE=64
+readonly RIG_EXIT_UNAVAILABLE=69
+
+# Summary caps. Every one of these is stated in the command docs.
+readonly DEFAULT_HEAD_LINES=40
+readonly MAX_HEAD_LINES=40
+readonly SMALL_OUTPUT_MAX_BYTES=8192
+readonly MAX_LINE_CHARS=400
+readonly MAX_FAILURE_LINES=40
+# Failure-line patterns, matched case-sensitively exactly as documented.
+readonly FAILURE_PATTERN='not ok|FAIL|error:|Traceback|✗'
+
+usage() {
+  cat <<'EOF'
+Usage: rig-capture [--lines N] -- <command> [args...]
+
+Run <command> once, write its complete stdout and stderr to
+$RIG_DIR/memory/captures/<UTC timestamp>-<slug>.log, and print a bounded
+summary: exit status, line and byte counts, the first and last N lines,
+failure lines, and the absolute path to the full log.
+
+Options:
+  --lines N   lines shown from the head and tail (1-40, default: 40)
+  -h, --help  show this text
+
+The full log is always complete and is created with mode 0600. With the default
+settings, output of at most 80 lines and 8192 bytes is printed in full, except
+secret-shaped tokens, which are redacted in the summary only. The bounded
+summary is capped at 120 content lines (80 head/tail plus up to 40 failure
+lines), and each shown line is clipped to 400 characters, ellipsis included.
+Output printed in full is not clipped. The wrapper exits with the command's own
+exit status.
+EOF
+}
+
+die_usage() {
+  printf 'rig-capture: %s\n' "$1" >&2
+  usage >&2
+  exit "$RIG_EXIT_USAGE"
+}
+
+head_lines="$DEFAULT_HEAD_LINES"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --lines)
+      [[ $# -ge 2 ]] || die_usage "--lines needs a value"
+      case "$2" in
+        ''|*[!0-9]*) die_usage "--lines needs a positive integer" ;;
+      esac
+      [[ "$2" -gt 0 ]] || die_usage "--lines needs a positive integer"
+      [[ "$2" -le "$MAX_HEAD_LINES" ]] || \
+        die_usage "--lines must be between 1 and $MAX_HEAD_LINES"
+      head_lines="$2"
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      die_usage "unknown option: $1"
+      ;;
+    *)
+      # A bare command is accepted too; `--` is recommended and documented.
+      break
+      ;;
+  esac
+done
+
+[[ $# -gt 0 ]] || die_usage "no command given"
+
+# Resolve the project root and $RIG_DIR the same way the other helpers do:
+# git worktree root when available, otherwise the parent of bin/.
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo="$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+[[ -n "$repo" ]] || repo="$(cd "$script_dir/.." && pwd -P)"
+
+rig_dir="${RIG_CAPTURE_RIG_DIR:-${RIG_DIR:-}}"
+if [[ -z "$rig_dir" ]]; then
+  if [[ -f "$repo/bin/rig-path.py" ]]; then
+    rig_dir="$(python3 "$repo/bin/rig-path.py" "$repo" 2>/dev/null || true)"
+  fi
+  [[ -n "$rig_dir" ]] || rig_dir="$repo/.rig"
+fi
+
+capture_dir="$rig_dir/memory/captures"
+if ! mkdir -p "$capture_dir" 2>/dev/null; then
+  printf 'rig-capture: cannot create capture directory: %s\n' "$capture_dir" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
+# The summary promises an absolute path, even when $RIG_DIR came in relative.
+capture_dir="$(cd "$capture_dir" && pwd -P)"
+
+# Keep the directory out of git without touching install.sh. A capture log is
+# local rollback/forensic evidence, never project history.
+gitignore="$capture_dir/.gitignore"
+if [[ ! -e "$gitignore" ]]; then
+  if ! printf '*\n!.gitignore\n' > "$gitignore" 2>/dev/null; then
+    printf 'rig-capture: WARNING: could not create %s; capture logs may be staged\n' \
+      "$gitignore" >&2
+  fi
+fi
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+# The slug names the command, never its arguments: arguments can carry secrets,
+# and a filename is part of the summary.
+slug="$(basename "$1" | tr '[:upper:]' '[:lower:]' \
+  | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40)"
+[[ -n "$slug" ]] || slug="capture"
+log="$capture_dir/$stamp-$slug.log"
+[[ -e "$log" ]] && log="$capture_dir/$stamp-$slug-$$.log"
+
+# Run once. The pipe means the command sees a non-TTY stdout; that is stated in
+# the command docs. The log is created 0600 before tee writes it: captures
+# intentionally retain secret-shaped tokens, so they are owner-only.
+if ! (umask 077; : > "$log") 2>/dev/null; then
+  printf 'rig-capture: cannot create capture log: %s\n' "$log" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
+# PIPESTATUS is read before any other command can clobber it.
+"$@" 2>&1 | tee "$log" >/dev/null
+pipeline_status=("${PIPESTATUS[@]}")
+command_status="${pipeline_status[0]}"
+tee_status="${pipeline_status[1]:-0}"
+
+if [[ "$tee_status" -ne 0 ]]; then
+  printf 'rig-capture: WARNING: tee exited %s; the full log may be incomplete\n' \
+    "$tee_status" >&2
+fi
+
+bytes="$(wc -c < "$log" | tr -d ' ')"
+newline_count="$(wc -l < "$log" | tr -d ' ')"
+line_count="$newline_count"
+if [[ -s "$log" && -n "$(tail -c 1 "$log" | tr -d '\n')" ]]; then
+  line_count=$((newline_count + 1))
+fi
+
+# Secret-shaped tokens are redacted in the summary. The log keeps the original
+# bytes — that is the point of the full copy.
+redact() {
+  sed -E \
+    -e 's/(gh[pousr]_[A-Za-z0-9]{20,})/[REDACTED]/g' \
+    -e 's/(github_pat_[A-Za-z0-9_]{20,})/[REDACTED]/g' \
+    -e 's/(sk-[A-Za-z0-9_-]{16,})/[REDACTED]/g' \
+    -e 's/(xox[baprs]-[A-Za-z0-9-]{10,})/[REDACTED]/g' \
+    -e 's/(AKIA[0-9A-Z]{16})/[REDACTED]/g' \
+    -e 's/(AIza[0-9A-Za-z_-]{35})/[REDACTED]/g' \
+    -e 's/([Bb]earer[[:space:]]+)[A-Za-z0-9._~+/-]{20,}/\1[REDACTED]/g' \
+    -e 's/(-----BEGIN [A-Z ]*PRIVATE KEY-----)/[REDACTED PRIVATE KEY]/g' \
+    -e 's/([Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd])([[:space:]]*[:=][[:space:]]*)[^[:space:]"'\'']{8,}/\1\2[REDACTED]/g'
+}
+
+# Clip one line to the documented cap, ellipsis included. ASCII dots keep the
+# count unambiguous under both byte- and character-oriented awk implementations.
+clip() {
+  awk -v max="$MAX_LINE_CHARS" '{
+    if (length($0) > max) print substr($0, 1, max - 3) "..."
+    else print
+  }'
+}
+
+printf 'rig-capture: command: %s\n' "$(printf '%s' "$*" | redact)"
+printf 'rig-capture: exit: %s\n' "$command_status"
+printf 'rig-capture: output: %s lines, %s bytes\n' "$line_count" "$bytes"
+printf 'rig-capture: log: %s\n' "$log"
+
+small_limit=$((head_lines * 2))
+if [[ "$line_count" -le "$small_limit" && "$bytes" -le "$SMALL_OUTPUT_MAX_BYTES" ]]; then
+  # Small output: print the body unchanged (secret redaction still applies).
+  redact < "$log"
+else
+  printf 'rig-capture: summary: first %s + last %s lines, up to %s failure lines, each clipped to %s chars\n' \
+    "$head_lines" "$head_lines" "$MAX_FAILURE_LINES" "$MAX_LINE_CHARS"
+
+  printf '\n--- first %s lines ---\n' "$head_lines"
+  sed -n "1,${head_lines}p" "$log" | redact | clip
+
+  omitted=$((line_count - small_limit))
+  [[ "$omitted" -lt 0 ]] && omitted=0
+  printf '\n--- %s lines omitted; full log: %s ---\n' "$omitted" "$log"
+
+  printf '\n--- last %s lines ---\n' "$head_lines"
+  tail -n "$head_lines" "$log" | redact | clip
+
+  failure_total="$(grep -E -c "$FAILURE_PATTERN" "$log" 2>/dev/null || true)"
+  [[ -n "$failure_total" ]] || failure_total=0
+  if [[ "$failure_total" -gt 0 ]]; then
+    printf '\n--- failure lines (%s matched; first %s shown) ---\n' \
+      "$failure_total" "$MAX_FAILURE_LINES"
+    grep -n -E "$FAILURE_PATTERN" "$log" 2>/dev/null \
+      | head -n "$MAX_FAILURE_LINES" \
+      | while IFS= read -r row; do
+          number="${row%%:*}"
+          text="${row#*:}"
+          printf 'L%s: %s\n' "$number" "$(printf '%s' "$text" | redact | clip)"
+        done
+  fi
+fi
+
+printf '\nrig-capture: exit %s\n' "$command_status"
+exit "$command_status"
