@@ -933,12 +933,17 @@ baseline can be several releases stale; anchoring to it would turn every
 command rename introduced since into an add/add conflict resolved `ours`, and
 the newly installed skill would keep the old names.
 
-On later runs the converged successor satisfies the retirement gate even though
-its on-disk bytes differ from the Rig baseline (the baseline is the template,
-the merged bytes never are), so the carry is re-applied idempotently and the old
-path stays `carried-forward`. Delete the preserved old file once the successor
-has been reviewed. A replacement that Rig did not install is reported as
-`replacement-missing` — never as a type/symlink conflict.
+The successor's manifest baseline stays the rendered template, never the merged
+bytes, so the customization remains detectable as a customization. The carry
+happens **once**: the manifest records the exact old-file content that was
+carried, and a later run over the same content does nothing — no merge, no
+second report, no review. If you edit the preserved old file again, the next
+upgrade carries that new content too. Because the baseline is still the
+template, deleting the preserved old file once you have reviewed the successor
+is safe and needs no review: nothing overwrites your merged copy, and the
+recorded carry makes the missing old path expected rather than stale. A
+replacement that Rig did not install is reported as `replacement-missing` —
+never as a type/symlink conflict.
 
 A rename the built-in table does not name is matched by template provenance,
 not by guessing: when a retired Rig-owned path has a customized copy and its

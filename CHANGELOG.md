@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- A rename carry-forward no longer loses a customization. The successor's manifest baseline is the rendered template instead of the carried bytes, and a content-keyed carry marker makes the move one-shot: a second upgrade is a true no-op, a plan exits 0 instead of refusing, and deleting the preserved old path (as the summary used to instruct) no longer lets the next upgrade overwrite the merged file with the template. Editing the preserved old file again is still carried, and the marker records the new content. A 1.36.0 release blocker (#984).
+
 ## [1.35.0] — 2026-12-06
 
 ### Added

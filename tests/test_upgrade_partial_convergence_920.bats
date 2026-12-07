@@ -563,7 +563,7 @@ assert not [a for a in doc["artifacts"] if a["path"] == ".claude/commands/rig-ta
   grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_NEW"
 }
 
-@test "a second upgrade after a carried-forward rename is not re-reported as a conflict" {
+@test "a second upgrade after a carried-forward rename does not re-carry it" {
   install_129
   [ "$status" -eq 0 ]
   printf '\nUSER-CARRY-MARKER: my local task note\n' >> "$TEST_PROJECT/$RENAME_OLD"
@@ -571,32 +571,52 @@ assert not [a for a in doc["artifacts"] if a["path"] == ".claude/commands/rig-ta
   upgrade_133
   [ "$status" -eq 0 ]
   [[ "$output" == *"Carried customization from $RENAME_OLD into $RENAME_NEW"* ]] || return 1
+  local disk_before template_hash
+  disk_before="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TEST_PROJECT/$RENAME_NEW")"
+  template_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$SOURCE/templates/project/$RENAME_NEW")"
 
-  # Round 2, same source. The successor is converged: its manifest baseline is
-  # the template while its bytes are merged, so the old `manifest == disk`
-  # gate called it a missing replacement and reported a false conflict.
+  # Round 2, same source. The carry is a one-shot move (issue #984): the
+  # successor is converged, its baseline is still the template, and the run
+  # neither re-carries nor needs review. The old `manifest == disk` gate used
+  # to call the converged successor a missing replacement and report a false
+  # conflict; the old contract re-carried the same bytes a second time.
   upgrade_133
   [ "$status" -eq 0 ]
+  [[ "$output" == *"Carried forward from renamed paths: 0"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   [[ "$output" == *"Skipped conflicts: 0"* ]] || return 1
   [[ "$output" != *"replacement is not installed"* ]] || return 1
   [[ "$output" != *"Preserved renamed Rig artifact"* ]] || return 1
-  [[ "$output" == *"Carried customization from $RENAME_OLD into $RENAME_NEW"* ]] || return 1
   [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
   grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_NEW"
   grep -q 'USER-CARRY-MARKER: my local task note' "$TEST_PROJECT/$RENAME_OLD"
+  [ "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TEST_PROJECT/$RENAME_NEW")" = "$disk_before" ]
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest.json" "$RENAME_NEW" "$template_hash" <<'PY'
+import json
+import sys
 
-  # agent-plan cannot carry (it writes nothing), so the old path may still be
-  # a review item -- but its reason must be the customization, never the
-  # type/symlink conflict the old mapping invented.
+path, rel, expected = sys.argv[1:4]
+entry = (json.load(open(path)).get("entries") or {}).get(rel) or {}
+assert entry.get("sha256") == expected, (entry, expected)
+PY
+
+  # A plan on the same tree agrees: nothing to update, nothing customized, no
+  # conflict, and the old path classified carried-forward rather than as a
+  # manual-review item.
   _run_source v1.33.0 agent-plan claude
-  [ "$status" -eq 3 ]
+  [ "$status" -eq 0 ]
   python3 -c '
 import json
 import sys
 
 doc = json.loads(sys.argv[1])
-for conflict in doc["conflicts"]:
-    assert "unsupported type/symlink" not in conflict["reason"], conflict
+assert doc["status"] == "success", doc["status"]
+assert doc["summary"]["updated"] == 0, doc["summary"]
+assert doc["summary"]["skipped_customized"] == 0, doc["summary"]
+assert doc["conflicts"] == [], doc["conflicts"]
+rows = {a["path"]: a["classification"] for a in doc["artifacts"]}
+assert rows[".claude/commands/task.md"] == "carried-forward", rows
+assert rows[".claude/commands/rig-task.md"] == "converged", rows
 ' "$output"
 }
 

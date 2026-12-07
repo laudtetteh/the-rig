@@ -220,6 +220,16 @@ append_marker() {
   printf '\n%s\n' "$marker" >> "$TEST_PROJECT/$rel"
 }
 
+# sha256 of a file (python for macOS/Linux portability).
+file_hash() {
+  python3 - "$1" <<'PY'
+import hashlib
+import sys
+
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+}
+
 @test "content-matched rename carries the customization to the new path and preserves the old file" {
   install_129
   [ "$status" -eq 0 ]
@@ -284,13 +294,28 @@ append_marker() {
   upgrade_133
   [ "$status" -eq 0 ]
   grep -q 'USER-GENERAL-RENAME: local note' "$TEST_PROJECT/$CARRY_NEW"
+  local disk_before template_hash
+  disk_before="$(file_hash "$TEST_PROJECT/$CARRY_NEW")"
+  template_hash="$(file_hash "$SOURCE/templates/project/$CARRY_NEW")"
 
   upgrade_133
   [ "$status" -eq 0 ]
   [ "$(grep -c 'USER-GENERAL-RENAME: local note' "$TEST_PROJECT/$CARRY_NEW")" -eq 1 ]
+  # Issue #984: the carry runs once. The second run is a no-op, not a re-carry.
+  [[ "$output" == *"Carried forward from renamed paths: 0"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
-  [[ "$output" == *"Carried forward from renamed paths: 1"* ]] || return 1
   [[ "$output" != *"Preserved renamed Rig artifact"* ]] || return 1
+  # Neither the bytes nor the baseline moved, and the baseline is the template.
+  [ "$(file_hash "$TEST_PROJECT/$CARRY_NEW")" = "$disk_before" ]
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest.json" "$CARRY_NEW" "$template_hash" <<'PY'
+import json
+import sys
+
+path, rel, expected = sys.argv[1:4]
+entry = (json.load(open(path)).get("entries") or {}).get(rel) or {}
+assert entry.get("sha256") == expected, (entry, expected)
+PY
 }
 
 @test "the hardcoded table still carries and the general pass does not second-guess it" {

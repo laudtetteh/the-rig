@@ -201,6 +201,16 @@ print(entry.get("sha256", ""))
 PY
 }
 
+# How many durable upgrade reports this project currently has.
+report_count() {
+  local count=0 file
+  for file in "$TEST_PROJECT/.rig/upgrade-reports"/*.json; do
+    [[ -f "$file" ]] || continue
+    count=$((count + 1))
+  done
+  echo "$count"
+}
+
 @test "apply 1 carries the customization and keeps the rendered template as the baseline" {
   install_old
   append_marker "$TASK_OLD" "MY CUSTOM LINE 984"
@@ -246,4 +256,148 @@ PY
 
   [ "$(grep -c 'MY CUSTOM LINE 984' "$TEST_PROJECT/$TASK_NEW")" -eq 1 ]
   [ "$(file_hash "$TEST_PROJECT/$TASK_NEW")" = "$disk_hash" ]
+  [[ "$output" == *"Updated: 0"* ]] || return 1
+  [[ "$output" == *"Stale/missing tracked artifacts: 0"* ]] || return 1
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+
+  # The marker makes the deletion review-free; a plan agrees.
+  _run_source v1.36.0 agent-plan claude
+  [ "$status" -eq 0 ]
+  python3 -c '
+import json
+import sys
+
+doc = json.loads(sys.argv[1])
+assert doc["status"] == "success", doc["status"]
+assert doc["summary"]["stale"] == 0, doc["summary"]
+assert [a for a in doc["artifacts"] if a["path"] == ".claude/commands/task.md"] == []
+' "$output"
+}
+
+@test "a second upgrade after a carry is a true no-op" {
+  install_old
+  append_marker "$TASK_OLD" "MY CUSTOM LINE 984"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  local disk_before manifest_before reports_before
+  disk_before="$(file_hash "$TEST_PROJECT/$TASK_NEW")"
+  manifest_before="$(manifest_hash "$TASK_NEW")"
+  reports_before="$(report_count)"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  [ "$(file_hash "$TEST_PROJECT/$TASK_NEW")" = "$disk_before" ]
+  [ "$(manifest_hash "$TASK_NEW")" = "$manifest_before" ]
+  [ "$(report_count)" -eq "$reports_before" ]
+  [[ "$output" == *"Updated: 0"* ]] || return 1
+  [[ "$output" == *"Carried forward from renamed paths: 0"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+  [ "$(grep -c 'MY CUSTOM LINE 984' "$TEST_PROJECT/$TASK_NEW")" -eq 1 ]
+}
+
+@test "a plan after a second upgrade exits 0 and classifies the old path carried-forward" {
+  install_old
+  append_marker "$TASK_OLD" "MY CUSTOM LINE 984"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  _run_source v1.36.0 agent-plan claude
+  [ "$status" -eq 0 ]
+
+  python3 -c '
+import json
+import sys
+
+doc = json.loads(sys.argv[1])
+assert doc["status"] == "success", doc["status"]
+summary = doc["summary"]
+assert summary["updated"] == 0, summary
+assert summary["skipped_customized"] == 0, summary
+assert doc["conflicts"] == [], doc["conflicts"]
+rows = {a["path"]: a["classification"] for a in doc["artifacts"]}
+assert rows[".claude/commands/task.md"] == "carried-forward", rows
+assert rows[".claude/commands/rig-task.md"] == "converged", rows
+' "$output"
+}
+
+@test "a clean carry writes no conflict artifacts" {
+  install_old
+  append_marker "$TASK_OLD" "MY CUSTOM LINE 984"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  [ ! -d "$TEST_PROJECT/.rig/upgrade-conflicts" ]
+  ! grep -rq 'rename-carried-partial' "$TEST_PROJECT/.rig/upgrade-reports" 2>/dev/null
+  [[ "$output" != *"Conflict reports for this run"* ]] || return 1
+}
+
+@test "a later edit to the preserved old path is carried again, not ignored" {
+  install_old
+  append_marker "$TASK_OLD" "MY CUSTOM LINE 984"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  # The old path changed after the first carry: the marker no longer matches,
+  # so this content is new and must be carried too.
+  append_marker "$TASK_OLD" "MY SECOND CUSTOM LINE 984"
+  local old_hash
+  old_hash="$(file_hash "$TEST_PROJECT/$TASK_OLD")"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  [ "$(grep -c 'MY CUSTOM LINE 984' "$TEST_PROJECT/$TASK_NEW")" -eq 1 ]
+  [ "$(grep -c 'MY SECOND CUSTOM LINE 984' "$TEST_PROJECT/$TASK_NEW")" -eq 1 ]
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+  [[ "$output" == *"Converged with conflicts (review required): 0"* ]] || return 1
+  # The marker now records the edited old file.
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest.json" "$TASK_OLD" "$old_hash" <<'PY'
+import json
+import sys
+
+path, rel, expected = sys.argv[1:4]
+marker = (json.load(open(path)).get("carried_renames") or {}).get(rel) or {}
+assert marker.get("source_sha256") == expected, marker
+assert marker.get("to") == ".claude/commands/rig-task.md", marker
+PY
+}
+
+@test "mapped and unmapped renames still carry once, and the unsafe cases fail closed" {
+  install_old
+  append_marker "$TASK_OLD" "USER-MAPPED: mapped note"
+  append_marker "$UNMAP_OLD" "USER-UNMAPPED: general note"
+  append_marker "$AMB_OLD" "USER-AMBIGUOUS: do not guess"
+  append_marker "$LOST_OLD" "USER-NO-SUCCESSOR: keep me"
+
+  upgrade_new
+  [ "$status" -eq 0 ]
+
+  # Both proven renames carried exactly once.
+  [ "$(grep -c 'USER-MAPPED: mapped note' "$TEST_PROJECT/$TASK_NEW")" -eq 1 ]
+  [ "$(grep -c 'USER-UNMAPPED: general note' "$TEST_PROJECT/$UNMAP_NEW")" -eq 1 ]
+  grep -q 'USER-MAPPED: mapped note' "$TEST_PROJECT/$TASK_OLD"
+  grep -q 'USER-UNMAPPED: general note' "$TEST_PROJECT/$UNMAP_OLD"
+  [[ "$output" == *"Carried forward from renamed paths: 2"* ]] || return 1
+
+  # Ambiguous and unsupported renames never guess.
+  grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_OLD"
+  ! grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_A"
+  ! grep -q 'USER-AMBIGUOUS: do not guess' "$TEST_PROJECT/$AMB_B"
+  grep -q 'USER-NO-SUCCESSOR: keep me' "$TEST_PROJECT/$LOST_OLD"
+  [[ "$output" == *"ambiguous successor"* ]] || return 1
+  [[ "$output" == *"no provable successor"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 2"* ]] || return 1
 }
