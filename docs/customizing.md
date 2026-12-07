@@ -601,8 +601,8 @@ The summary shows the exit status, line and byte counts, the first and last 40
 lines, up to 40 failure lines, and the log path. With the default settings,
 output of at most 80 lines and 8192 bytes is printed in full, except
 secret-shaped tokens, which are redacted in the summary only; the log keeps the
-original bytes. The wrapper exits with the wrapped command's own status, and it
-creates `$RIG_DIR/memory/captures/.gitignore` (`*` plus `!.gitignore`) when the
+original bytes and is created with mode 0600. The wrapper exits with the
+wrapped command's own status, and it creates `$RIG_DIR/memory/captures/.gitignore` (`*` plus `!.gitignore`) when the
 directory is first used, so capture logs are never staged. It bounds only the
 command it runs; it does not intercept output produced outside it.
 

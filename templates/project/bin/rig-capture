@@ -25,6 +25,7 @@ readonly RIG_EXIT_UNAVAILABLE=69
 
 # Summary caps. Every one of these is stated in the command docs.
 readonly DEFAULT_HEAD_LINES=40
+readonly MAX_HEAD_LINES=40
 readonly SMALL_OUTPUT_MAX_BYTES=8192
 readonly MAX_LINE_CHARS=400
 readonly MAX_FAILURE_LINES=40
@@ -41,14 +42,16 @@ summary: exit status, line and byte counts, the first and last N lines,
 failure lines, and the absolute path to the full log.
 
 Options:
-  --lines N   lines shown from the head and tail (default: 40)
+  --lines N   lines shown from the head and tail (1-40, default: 40)
   -h, --help  show this text
 
-The full log is always complete. With the default settings, output of at most
-80 lines and 8192 bytes is printed in full, except secret-shaped tokens, which
-are redacted in the summary only. The summary is capped at 120 content lines,
-each clipped to 400 characters. The wrapper exits with the command's own exit
-status.
+The full log is always complete and is created with mode 0600. With the default
+settings, output of at most 80 lines and 8192 bytes is printed in full, except
+secret-shaped tokens, which are redacted in the summary only. The bounded
+summary is capped at 120 content lines (80 head/tail plus up to 40 failure
+lines), and each shown line is clipped to 400 characters, ellipsis included.
+Output printed in full is not clipped. The wrapper exits with the command's own
+exit status.
 EOF
 }
 
@@ -72,6 +75,8 @@ while [[ $# -gt 0 ]]; do
         ''|*[!0-9]*) die_usage "--lines needs a positive integer" ;;
       esac
       [[ "$2" -gt 0 ]] || die_usage "--lines needs a positive integer"
+      [[ "$2" -le "$MAX_HEAD_LINES" ]] || \
+        die_usage "--lines must be between 1 and $MAX_HEAD_LINES"
       head_lines="$2"
       shift 2
       ;;
@@ -117,7 +122,10 @@ capture_dir="$(cd "$capture_dir" && pwd -P)"
 # local rollback/forensic evidence, never project history.
 gitignore="$capture_dir/.gitignore"
 if [[ ! -e "$gitignore" ]]; then
-  printf '*\n!.gitignore\n' > "$gitignore" 2>/dev/null || true
+  if ! printf '*\n!.gitignore\n' > "$gitignore" 2>/dev/null; then
+    printf 'rig-capture: WARNING: could not create %s; capture logs may be staged\n' \
+      "$gitignore" >&2
+  fi
 fi
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -130,7 +138,13 @@ log="$capture_dir/$stamp-$slug.log"
 [[ -e "$log" ]] && log="$capture_dir/$stamp-$slug-$$.log"
 
 # Run once. The pipe means the command sees a non-TTY stdout; that is stated in
-# the command docs. PIPESTATUS is read before any other command can clobber it.
+# the command docs. The log is created 0600 before tee writes it: captures
+# intentionally retain secret-shaped tokens, so they are owner-only.
+if ! (umask 077; : > "$log") 2>/dev/null; then
+  printf 'rig-capture: cannot create capture log: %s\n' "$log" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
+# PIPESTATUS is read before any other command can clobber it.
 "$@" 2>&1 | tee "$log" >/dev/null
 pipeline_status=("${PIPESTATUS[@]}")
 command_status="${pipeline_status[0]}"
@@ -163,10 +177,11 @@ redact() {
     -e 's/([Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd])([[:space:]]*[:=][[:space:]]*)[^[:space:]"'\'']{8,}/\1\2[REDACTED]/g'
 }
 
-# Clip one line to the documented cap. The ellipsis is a single character.
+# Clip one line to the documented cap, ellipsis included. ASCII dots keep the
+# count unambiguous under both byte- and character-oriented awk implementations.
 clip() {
   awk -v max="$MAX_LINE_CHARS" '{
-    if (length($0) > max) print substr($0, 1, max) " …"
+    if (length($0) > max) print substr($0, 1, max - 3) "..."
     else print
   }'
 }

@@ -47,17 +47,22 @@ trimmer first — the wrapper's own caps are the contract below.
 
 These are exact; do not describe a different number:
 
-- First **40** lines and last **40** lines (change with `--lines N`).
+- First **40** lines and last **40** lines (change with `--lines N`, which
+  accepts **1–40**; larger values are refused).
 - Up to **40** failure lines matching `not ok`, `FAIL`, `error:`, `Traceback`,
   or `✗`, with their line numbers.
-- Each shown line is clipped to **400** characters.
-- At most **120** content lines in total.
+- At most **120** content lines in total: 80 head/tail plus up to 40 failure
+  lines.
+- In the bounded summary, each shown line is clipped to **400** characters,
+  ellipsis included.
 - Output of at most **80** lines and **8192** bytes — with the default
   `--lines 40` — is printed in full and unmodified, except for secret
-  redaction. A larger output gets the bounded summary above.
+  redaction. Output printed in full is not clipped. A larger output gets the
+  bounded summary above.
 
 The summary always states the exit status, the total line and byte counts, and
-the absolute path to the full log.
+the absolute path to the full log. The log is created with mode **0600** because
+it intentionally retains secret-shaped tokens.
 
 ## When to use it
 

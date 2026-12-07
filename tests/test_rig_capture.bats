@@ -23,6 +23,10 @@ capture_log() {
   printf '%s\n' "$output" | sed -n 's/^rig-capture: log: //p' | tail -1
 }
 
+file_mode() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+
 @test "capture: 5000-line output is bounded and the full log is retrievable" {
   run bash "$CAPTURE" -- seq 1 5000
   [ "$status" -eq 0 ]
@@ -86,6 +90,7 @@ SH
   local log gitignore
   log="$(capture_log)"
   [ -f "$log" ]
+  [ "$(file_mode "$log")" = "600" ]
   gitignore="$PROJECT/.rig/memory/captures/.gitignore"
   [ -f "$gitignore" ]
   [ "$(cat "$gitignore")" = "$(printf '*\n!.gitignore')" ]
@@ -149,6 +154,54 @@ SH
   [[ "$summary" != *"$token"* ]] || return 1
   [[ "$summary" == *"[REDACTED]"* ]] || return 1
   [[ "$summary" == *"L100: not ok 1 - leaked [REDACTED]"* ]] || return 1
+}
+
+@test "capture: --lines narrows the head and tail and above 40 is refused" {
+  cat > "$BATS_TEST_TMPDIR/lines.sh" <<'SH'
+i=1
+while [ "$i" -le 100 ]; do
+  echo "line $i"
+  i=$((i + 1))
+done
+SH
+
+  run bash "$CAPTURE" --lines 5 -- bash "$BATS_TEST_TMPDIR/lines.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--- first 5 lines ---"* ]] || return 1
+  [[ "$output" == *"line 5"* ]] || return 1
+  [[ "$output" != *"line 6"* ]] || return 1
+  [[ "$output" == *"--- 90 lines omitted"* ]] || return 1
+  [[ "$output" == *"--- last 5 lines ---"* ]] || return 1
+
+  run bash "$CAPTURE" --lines 41 -- echo hi
+  [ "$status" -eq 64 ]
+  [[ "$output" == *"between 1 and 40"* ]] || return 1
+}
+
+@test "capture: the bounded summary clips lines to 400 characters, log keeps them whole" {
+  cat > "$BATS_TEST_TMPDIR/longline.sh" <<'SH'
+echo short
+awk 'BEGIN { for (i = 0; i < 4000; i++) printf "x"; print "" }'
+i=3
+while [ "$i" -le 120 ]; do
+  echo "line $i"
+  i=$((i + 1))
+done
+SH
+
+  run bash "$CAPTURE" -- bash "$BATS_TEST_TMPDIR/longline.sh"
+  [ "$status" -eq 0 ]
+
+  local log maxlen
+  log="$(capture_log)"
+  [ -n "$log" ]
+  # Every line in the summary is at most 400 characters, ellipsis included.
+  maxlen="$(printf '%s\n' "$output" | awk '{ if (length($0) > m) m = length($0) } END { print m }')"
+  [ "$maxlen" -le 400 ]
+  [[ "$output" == *"..."* ]] || return 1
+
+  # The full log still holds the original 4000-character line.
+  [ "$(awk 'length($0) > m { m = length($0) } END { print m }' "$log")" -eq 4000 ]
 }
 
 @test "capture: upgrade rollback removes the new executable and refuses nothing" {
