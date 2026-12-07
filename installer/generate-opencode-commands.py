@@ -50,12 +50,25 @@ def reserved_names(path: Path | None) -> set[str]:
     The shipped inventory is a "provider name" listing, so a line's second
     token is the name. A flat one-name-per-line file is also accepted: callers
     may pass their own fixture, and a one-token line is already a name.
+
+    A missing *shipped* default falls back to ``{"init"}``: that is the
+    packaging gap the fallback exists for. A missing file at an explicitly
+    supplied path raises ``FileNotFoundError``, as it did before the shipped
+    inventory became the default source.
     """
+    explicit = path is not None
     if path is None:
         path = SHIPPED_RESERVED
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
+        # Only the packaging gap falls open: no caller named a path, so the
+        # shipped file is missing from the install. An explicitly supplied
+        # path that does not exist is a caller error and must stop the render,
+        # not silently degrade the gate to {"init"}.
+        if explicit:
+            raise FileNotFoundError(
+                f"reserved-name inventory not found: {path}") from None
         return {"init"}  # Observed in the pinned V2.4.2 fixture.
     names: set[str] = set()
     for raw in text.splitlines():
