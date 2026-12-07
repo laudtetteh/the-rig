@@ -5761,10 +5761,28 @@ carry_forward_renamed_customization() {
 
   _upgrade_write "$MERGE_OUTPUT" "$new_path" "$base"
   rm -f "$MERGE_OUTPUT"
-  # Baseline stays the incoming template so the carried-forward customization
-  # is detectable on the next upgrade, exactly like a normal convergence.
-  if [[ -n "$manifest_file" ]]; then
-    write_manifest_entry "$new_hash" "$new_rel" "$manifest_file" "$new_path"
+  # Baseline is what Rig itself would install at the new path, never the
+  # carried bytes (#984). Recording the merged file made the customization
+  # look "unmodified since install", so the next copy loop -- or the run after
+  # the preserved old path was deleted, when this carry no longer runs --
+  # overwrote it with the template. Use the same rendered value the copy loop
+  # records after a convergence, and heal an entry the released bug already
+  # rebased to the carried bytes. A generated Codex mirror has no
+  # $PROJECT_TEMPLATES source; keep its existing entry rather than invent one.
+  local recorded successor_hash rendered
+  recorded="$(read_manifest_hash "$new_rel" "$manifest_file")"
+  rendered=""
+  if [[ -f "$PROJECT_TEMPLATES/$new_rel" ]]; then
+    rendered="$(converged_manifest_baseline \
+      "$PROJECT_TEMPLATES/$new_rel" "$base" "$new_rel" \
+      "$(sha256_file "$PROJECT_TEMPLATES/$new_rel")")"
+  fi
+  successor_hash="$(sha256_file "$new_path")"
+  if [[ -n "$rendered" && -z "$recorded" ]]; then
+    write_manifest_entry "$rendered" "$new_rel" "$manifest_file" "$new_path"
+  elif [[ -n "$rendered" && "$rendered" != "$recorded" &&
+          -n "$successor_hash" && "$recorded" == "$successor_hash" ]]; then
+    write_manifest_entry "$rendered" "$new_rel" "$manifest_file" "$new_path"
   fi
   if [[ "$MERGE_STATUS" == "partial" ]]; then
     report_path="$(write_conflict_report "$new_rel" "rename-carried-partial" "$raw")"
