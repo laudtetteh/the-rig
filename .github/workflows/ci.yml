@@ -32,21 +32,26 @@ env:
   # across those two runs. The old table planned test_rig_verify at 165s when
   # it took 6s and test_install_d at 442s when it took 578-708s (#991).
   #
-  #   9645s of measured test time / 15 shards = 643s per shard
+  #   10404s of measured test time / 15 shards = 694s per shard
   #
-  # tests/test_install_d.bats is a single 643.3s file, so it alone fixes the
-  # floor: no count can plan a shard below it. 15 shards balance at 643.3s max
-  # and 642.9s min. At the measured residual (1.19x) plus the ~45s fixed
-  # per-job overhead the worst observed case is 643.3 x 1.19 + 45 = ~810s
-  # (13.5 min); the median case is 643.3 x 1.00 + 45 = ~688s (11.5 min). Both
-  # sit under the 15-minute cap that tests/test_ci_shard_planner.bats enforces
-  # on planned weight.
+  # #1001 split tests/test_install_d.bats at a test boundary, so the 643.3s
+  # single-file floor it used to set is gone: the halves plan 322.7s and 320.6s.
+  # On the post-split table #1001 measured, 16 shards planned 602.9s and 18
+  # planned 578.7s (tests/test_upgrade_rollback) against 643.1s at 15. Three
+  # weight rows have landed since (#980, #984 and #993), and the live plan is
+  # 650.4s at 16, 640.0s at 18 and 693.7s at 15. tests/test_rig_capture.bats is
+  # now the heaviest file at 640.0s, and folding its install into
+  # test_command_name_collisions (#1008) is what lowers that floor next. At 15
+  # the per-shard average binds (693.7s max, 693.6s min) rather than one file,
+  # and the count holds: 16 and 18 add one and three more jobs per run for 43s
+  # and 53s less shard weight, and job count, not shard weight, is what
+  # saturates the 20-slot pool (#991).
   #
-  # 16 and 18 shards plan the same 643.3s maximum for one and three more jobs
-  # per run, and job count, not shard weight, is what saturates the 20-slot
-  # pool (#991). Splitting test_install_d at a test boundary is the durable
-  # fix: it lowers the floor and would allow a smaller count. Recheck this
-  # number whenever the weights move.
+  # At the measured residual (1.19x) plus the ~45s fixed per-job overhead the
+  # worst observed 15-shard case is 693.7 x 1.19 + 45 = ~870s (14.5 min); the
+  # median case is 693.7 x 1.00 + 45 = ~739s (12.3 min). Both sit under the
+  # 15-minute cap that tests/test_ci_shard_planner.bats enforces on planned
+  # weight. Recheck this number whenever the weights move.
   SHARD_COUNT: 15
 
 jobs:
