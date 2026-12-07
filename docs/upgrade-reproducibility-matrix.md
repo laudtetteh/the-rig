@@ -7,9 +7,9 @@ lane follows, and the place to look before changing a case, an assertion, or the
 required-check list.
 
 Scope of this slice: the matrix only. The operator runbook
-(`docs/upgrade-runbook.md`) and state retention are separate #928 slices owned by
-other lanes. Nothing here changes product code, and none of these cases exist in
-CI yet.
+(`docs/upgrade-runbook.md`) shipped separately in #975; state retention remains
+a separate #928 slice owned by another lane. Nothing here changes product code,
+and none of these cases exist in CI yet.
 
 Basis: `main` @ `a410ddf`, `VERSION` 1.35.0. The [epic #916](https://github.com/laudtetteh/the-rig/issues/916)
 plan (`rig-916-upgrade-epic-plan.md`) is a maintainer document under
