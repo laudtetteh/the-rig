@@ -786,7 +786,7 @@ waive provenance by declaring `docs`:
 | `SKILL.md` (any case) | `skill` | `skill-creator`'s `quick_validate.py` when available, then frontmatter `name` matches the directory and `description` is present and under 1024 characters |
 | A skill reference file | `rule` | Non-empty, no merge-conflict marker, provenance present |
 | `PROJECT_CONVENTIONS.md` | `rule` | Non-empty, no merge-conflict marker, provenance present |
-| `<repo>/docs/` (including `docs/commands/`) | `docs` | Free of merge-conflict markers and duplicated `## ` headings |
+| `<repo>/docs/` (including `<repo>/docs/commands/`) | `docs` | Free of merge-conflict markers and duplicated `## ` headings |
 | `.claude/commands/*.md` | `command` | First line `# Command: /<slug>` matches the filename and at least one `## ` section exists |
 | `.opencode/commands/*.md` | `opencode-command` | YAML frontmatter with a `description` and no merge-conflict marker |
 

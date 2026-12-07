@@ -1386,9 +1386,27 @@ SH
   [ "$status" -ne 0 ]
 }
 
-@test "#982 F1 the recorder folds case for an absent policy root too" {
+@test "#982 F1 the recorder folds an existing ancestor only where the volume folds" {
   local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
   local target="$TEST_ROOT/rig/Rules/future/new.md"
+  mkdir -p "$repo" "$rig/rules"
+  if [ ! -d "$rig/Rules" ]; then
+    skip "case-sensitive volume: Rules is a distinct directory"
+  fi
+  printf '[RIG_DIR]/rules/future/\n' > "$rig/rules/protected-paths.txt"
+  run bash "$RECORD" --rig-dir "$rig" --repo "$repo" \
+    --target "$target" --evidence 'x'
+  [ "$status" -eq 6 ]
+  case "$output" in
+    *"protected target"*) ;;
+    *) return 1 ;;
+  esac
+  [ ! -e "$rig/memory/LEARN_LOG.md" ]
+}
+
+@test "#982 F1 the recorder folds an absent policy tail on every volume" {
+  local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
+  local target="$TEST_ROOT/rig/rules/Future/new.md"
   mkdir -p "$repo" "$rig/rules"
   printf '[RIG_DIR]/rules/future/\n' > "$rig/rules/protected-paths.txt"
   run bash "$RECORD" --rig-dir "$rig" --repo "$repo" \
