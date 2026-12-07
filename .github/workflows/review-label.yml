@@ -11,10 +11,11 @@ name: Review label
 #     out of the matrix means label edits cost seconds, not twenty jobs.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
 
-# Its own group, keyed on the PR: a newer label/push supersedes the older check
-# for that PR, and it never joins or cancels the main CI workflow's group.
+# Its own group, keyed on the PR: a newer label/push/edit supersedes the older
+# check for that PR, and it never joins or cancels the main CI workflow's group.
 concurrency:
   group: review-label-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -31,14 +32,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # The script and its fixtures only; no history or tags are needed.
+          # The checker is run from the base branch below, so the PR checkout
+          # only supplies repository context for `gh`; no history is needed.
           fetch-depth: 1
 
       - name: Check the review-status label at the PR head
+        # Run the base branch's copy of the checker, not the PR's. A PR can edit
+        # installer/check-review-label.py, and a gate that executes the code it
+        # judges can be weakened by the change under review. The tradeoff is
+        # that a change to the checker does not take effect until it merges.
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          base="${{ github.base_ref }}"
+          git fetch --depth=1 origin "+refs/heads/$base:refs/remotes/origin/$base"
+          checker="$RUNNER_TEMP/check-review-label.py"
+          if git cat-file -e "origin/$base:installer/check-review-label.py" 2>/dev/null; then
+            git show "origin/${{ github.base_ref }}:installer/check-review-label.py" > "$checker"
+          else
+            # Bootstrap only: the PR that introduces the checker has no copy on
+            # its base yet. Once it is on main this branch is never taken, so a
+            # later PR cannot weaken the gate by shipping its own copy.
+            echo "base branch has no checker yet; using the checked-out bootstrap copy" >&2
+            cp installer/check-review-label.py "$checker"
+          fi
           gh pr view "$PR_NUMBER" \
-            --json number,labels,headRefOid,body,isDraft,reviews \
-            | python3 installer/check-review-label.py --pr-number "$PR_NUMBER"
+            --json number,labels,headRefOid,body,isDraft,reviews,comments \
+            | python3 "$checker" --pr-number "$PR_NUMBER"

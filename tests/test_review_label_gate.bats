@@ -4,32 +4,38 @@
 # at the head that was actually reviewed.
 #
 # The gate reads the JSON document `gh pr view --json
-# number,labels,headRefOid,body,isDraft,reviews` prints. These tests build that
-# document directly so every branch of the check is exercised without a live
-# GitHub PR: a review and body SHA at the head pass, a stale review or a missing
-# body line fail, and a PR without the label (or a draft) is never failed.
+# number,labels,headRefOid,body,isDraft,reviews,comments` prints. These tests
+# build that document directly so every branch of the check is exercised
+# without a live GitHub PR: a recorded SHA at the head passes, a stale or
+# missing record fails, and a PR without the label (or a draft) is never failed.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 SCRIPT="$REPO_ROOT/installer/check-review-label.py"
+WORKFLOW="$REPO_ROOT/.github/workflows/review-label.yml"
 
 HEAD_SHA="0123456789abcdef0123456789abcdef01234567"
 STALE_SHA="89abcdef0123456789abcdef0123456789abcdef"
 
-# fixture <path> <with-label> <head> <review-sha> <body> <draft>
+# fixture <path> <with-label> <draft> <body> <review-state> <review-sha> [comment...]
 #
-# `with-label` and `draft` are yes/no; an empty `review-sha` means no reviews.
+# `with-label` and `draft` are yes/no. An empty review state means no reviews.
+# Remaining arguments become PR comments, in order.
 fixture() {
-  python3 - "$@" <<'PY'
+  python3 - "$1" "$2" "$3" "$4" "$5" "$6" "$HEAD_SHA" "${@:7}" <<'PY'
 import json
 import sys
 
-path, with_label, head, review_sha, body, draft = sys.argv[1:7]
+path, with_label, draft, body, state, review_sha, head = sys.argv[1:8]
+comments = [{"body": text} for text in sys.argv[8:]]
 labels = [{"name": "status: needs review"}]
 if with_label == "yes":
     labels.append({"name": "status: reviewed"})
 reviews = []
-if review_sha:
-    reviews.append({"state": "APPROVED", "commit": {"oid": review_sha}})
+if state:
+    review = {"state": state}
+    if review_sha:
+        review["commit"] = {"oid": review_sha}
+    reviews.append(review)
 document = {
     "number": 42,
     "labels": labels,
@@ -37,15 +43,15 @@ document = {
     "body": body,
     "isDraft": draft == "yes",
     "reviews": reviews,
+    "comments": comments,
 }
 with open(path, "w") as handle:
     json.dump(document, handle)
 PY
 }
 
-@test "reviewed label with a review and body SHA at the head passes" {
-  fixture "$BATS_TEST_TMPDIR/pr.json" yes "$HEAD_SHA" "$HEAD_SHA" \
-    "Reviewed-SHA: $HEAD_SHA" no
+@test "reviewed label with a recorded SHA at the head passes" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no "Reviewed-SHA: $HEAD_SHA" APPROVED "$HEAD_SHA"
 
   run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
   [ "$status" -eq 0 ] || {
@@ -61,12 +67,11 @@ PY
   esac
 }
 
-@test "reviewed label with a stale review fails naming both SHAs" {
+@test "reviewed label with a stale review and stale record fails naming both SHAs" {
   # The body agrees with the stale review, so only the head comparison is
-  # wrong — which is exactly the state a label-only workflow produces after a
-  # push.
-  fixture "$BATS_TEST_TMPDIR/pr.json" yes "$HEAD_SHA" "$STALE_SHA" \
-    "Reviewed-SHA: $STALE_SHA" no
+  # wrong — exactly the state a label-only workflow produces after a push.
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $STALE_SHA" APPROVED "$STALE_SHA"
 
   run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
   [ "$status" -eq 1 ] || {
@@ -89,9 +94,9 @@ PY
   esac
 }
 
-@test "reviewed label with no body SHA line fails" {
-  fixture "$BATS_TEST_TMPDIR/pr.json" yes "$HEAD_SHA" "$HEAD_SHA" \
-    "Review findings go here." no
+@test "reviewed label with no recorded SHA line fails" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Review findings go here." APPROVED "$HEAD_SHA"
 
   run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
   [ "$status" -eq 1 ] || {
@@ -99,16 +104,16 @@ PY
     return 1
   }
   case "$output" in
-    *"Reviewed-SHA: $HEAD_SHA"*) ;;
+    *"Reviewed commit"*) ;;
     *)
-      echo "failure did not name the missing body line: $output"
+      echo "failure did not name the missing record: $output"
       return 1
       ;;
   esac
 }
 
 @test "a PR without the reviewed label passes even with no evidence" {
-  fixture "$BATS_TEST_TMPDIR/pr.json" no "$HEAD_SHA" "" "" no
+  fixture "$BATS_TEST_TMPDIR/pr.json" no no "" "" ""
 
   run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
   [ "$status" -eq 0 ] || {
@@ -125,7 +130,7 @@ PY
 }
 
 @test "a draft is ignored even when it carries the reviewed label" {
-  fixture "$BATS_TEST_TMPDIR/pr.json" yes "$HEAD_SHA" "" "" yes
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes yes "" "" ""
 
   run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
   [ "$status" -eq 0 ] || {
@@ -139,4 +144,125 @@ PY
       return 1
       ;;
   esac
+}
+
+@test "a COMMENTED review at the head neither passes nor fails on its own" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $HEAD_SHA" COMMENTED "$HEAD_SHA"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ] || {
+    echo "COMMENTED should not fail a recorded head, got $status: $output"
+    return 1
+  }
+}
+
+@test "a DISMISSED review at the head fails even with a matching record" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $HEAD_SHA" DISMISSED "$HEAD_SHA"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "a dismissed review should veto the label, got $status: $output"
+    return 1
+  }
+  case "$output" in
+    *"DISMISSED"*) ;;
+    *)
+      echo "failure did not name the dismissed review: $output"
+      return 1
+      ;;
+  esac
+}
+
+@test "a CHANGES_REQUESTED review at the head fails even with a matching record" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $HEAD_SHA" CHANGES_REQUESTED "$HEAD_SHA"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "a changes-requested review should veto the label, got $status: $output"
+    return 1
+  }
+  case "$output" in
+    *"CHANGES_REQUESTED"*) ;;
+    *)
+      echo "failure did not name the changes-requested review: $output"
+      return 1
+      ;;
+  esac
+}
+
+@test "a 7-character SHA prefix matches the head" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: ${HEAD_SHA:0:7}" COMMENTED "$HEAD_SHA"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ] || {
+    echo "a 7-character prefix should match, got $status: $output"
+    return 1
+  }
+}
+
+@test "the shipped 'Reviewed commit:' spelling passes" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $HEAD_SHA" COMMENTED "$HEAD_SHA"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "backticked and bold spellings pass" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "\`Reviewed-SHA:\` $HEAD_SHA" COMMENTED "$HEAD_SHA"
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ] || {
+    echo "backticked spelling failed: $output"
+    return 1
+  }
+
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "**Reviewed commit:** $HEAD_SHA" COMMENTED "$HEAD_SHA"
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ] || {
+    echo "bold spelling failed: $output"
+    return 1
+  }
+}
+
+@test "a SHA recorded in a PR comment passes" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Findings in the comment." COMMENTED "$HEAD_SHA" \
+    "Reviewed commit: $HEAD_SHA"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ] || {
+    echo "a comment-recorded SHA should pass, got $status: $output"
+    return 1
+  }
+}
+
+@test "malformed JSON exits 2" {
+  printf '{not json' > "$BATS_TEST_TMPDIR/pr.json"
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 2 ] || {
+    echo "expected exit 2 for malformed input, got $status: $output"
+    return 1
+  }
+}
+
+@test "the workflow runs the base branch's checker on label and edit events" {
+  grep -Fq 'types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]' "$WORKFLOW" \
+    || { echo "workflow does not re-run on label/edit events"; false; }
+  grep -Fq 'branches: [main]' "$WORKFLOW" \
+    || { echo "workflow is not scoped to the main base branch"; false; }
+  grep -Fq 'git show "origin/${{ github.base_ref }}:installer/check-review-label.py"' "$WORKFLOW" \
+    || { echo "workflow does not run the base branch copy of the checker"; false; }
+
+  run grep -Fq '| python3 installer/check-review-label.py' "$WORKFLOW"
+  [ "$status" -eq 1 ] || {
+    echo "workflow still executes the PR checkout's checker"
+    return 1
+  }
 }

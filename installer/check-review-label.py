@@ -1,26 +1,37 @@
 #!/usr/bin/env python3
-"""Enforce the `status: reviewed` PR label at the head it reviewed.
+"""Check that `status: reviewed` is backed by a review record at the PR head.
 
 The label is a workflow signal, not the merge gate, and it does not move when a
-branch is pushed. This check makes the signal honest: if a PR carries
-`status: reviewed`, the head it points at must have a review recorded at that
-same commit *and* a `Reviewed-SHA: <sha>` line in the PR body naming it.
+branch is pushed. This check enforces *consistency*: if a PR carries
+`status: reviewed`, the head it points at must be the head a reviewer recorded.
+
+That is deliberately not the same as review *independence*. This repository
+records reviews as PR comments, not GitHub review submissions, and a
+single-account repository cannot approve its own PR. Requiring `APPROVED` would
+therefore fail every compliant PR. Independence remains the maintainer's rule
+(see `rig-watch.md`'s merge gate); this script only proves the label and the
+record agree on a commit.
+
+A record is a line naming either accepted spelling -- `Reviewed commit: <sha>`
+(shipped in `rig-review.md` and `rig-watch.md`) or `Reviewed-SHA: <sha>` -- in
+the PR body, a PR comment, or a review body. Backticks, bold and a leading list
+bullet around the keyword are tolerated. A 7-40 character SHA prefix is enough;
+it is compared as a prefix of the head, never for exact equality.
+
+GitHub reviews are corroboration, not the record: a review at the head whose
+state is `DISMISSED` or `CHANGES_REQUESTED` fails the check, while `COMMENTED`
+neither passes nor fails on its own.
 
 Input is the JSON document printed by:
 
     gh pr view <number> \
-      --json number,labels,headRefOid,body,isDraft,reviews
-
-The same document can be written to a fixture file for offline tests. A PR
-without the label always passes, and a draft is skipped: the label is meant for
-PRs ready to review, and a draft's evidence is not yet meaningful.
-
-Usage:
-    gh pr view 42 --json ... | python3 installer/check-review-label.py --pr-number 42
-    python3 installer/check-review-label.py --input fixture.json
+      --json number,labels,headRefOid,body,isDraft,reviews,comments
 
 Exit 0 when the PR is allowed to carry the label, 1 when the evidence does not
 match the head, and 2 on a usage or input error.
+
+The workflow runs this file from the base branch, not from the PR checkout, so
+a PR cannot weaken the check that judges it.
 """
 
 import argparse
@@ -30,9 +41,19 @@ import sys
 
 DEFAULT_LABEL = "status: reviewed"
 
-# "Reviewed-SHA: <sha>" on its own line in the PR body. Case-insensitive so a
-# reviewer writing `reviewed-sha:` cannot silently bypass the check.
-BODY_SHA_RE = re.compile(r"(?mi)^[ \t]*Reviewed-SHA:[ \t]*([0-9a-f]{7,40})[ \t]*$")
+# "Reviewed commit:" and "Reviewed-SHA:" on their own line, with optional list
+# bullet and markdown decoration around the keyword. The SHA may carry further
+# prose after it (rig-review.md appends the subject), so no end anchor.
+RECORD_RE = re.compile(
+    r"(?im)^[ \t]*(?:[-*+][ \t]+)?[*_`]*"
+    r"Reviewed(?:[ -](?:SHA|commit))[*_`]*:"
+    r"[ \t*_`]*([0-9a-f]{7,40})\b"
+)
+
+# A review in one of these states at the head vetoes the label. `COMMENTED` is
+# neither evidence for nor against; `APPROVED` is corroboration only, because
+# this workflow does not require a GitHub review submission to exist.
+BLOCKING_STATES = {"DISMISSED", "CHANGES_REQUESTED"}
 
 
 def label_names(labels):
@@ -69,9 +90,47 @@ def review_sha(review):
     return None
 
 
-def body_shas(body):
-    """Return every SHA named by a `Reviewed-SHA:` line in the PR body."""
-    return [match.group(1).lower() for match in BODY_SHA_RE.finditer(body or "")]
+def sha_matches(recorded, head):
+    """True when `recorded` names `head`, allowing a 7-40 char prefix either way."""
+    recorded = (recorded or "").lower()
+    head = (head or "").lower()
+    if len(recorded) < 7 or len(head) < 7:
+        return False
+    return head.startswith(recorded) or recorded.startswith(head)
+
+
+def text_sources(document):
+    """Every text field a review record may live in: body, comments, reviews."""
+    sources = [document.get("body") or ""]
+    for comment in document.get("comments") or []:
+        if isinstance(comment, str):
+            sources.append(comment)
+        elif isinstance(comment, dict) and isinstance(comment.get("body"), str):
+            sources.append(comment["body"])
+    for review in document.get("reviews") or []:
+        if isinstance(review, dict) and isinstance(review.get("body"), str):
+            sources.append(review["body"])
+    return sources
+
+
+def recorded_shas(document):
+    """Every SHA named by a `Reviewed commit:` / `Reviewed-SHA:` line."""
+    shas = []
+    for text in text_sources(document):
+        shas.extend(match.group(1).lower() for match in RECORD_RE.finditer(text))
+    return shas
+
+
+def review_states_at_head(document, head):
+    """States of every review recorded at `head`."""
+    states = []
+    for review in document.get("reviews") or []:
+        sha = review_sha(review)
+        if sha and sha_matches(sha, head):
+            state = str(review.get("state") or "").upper()
+            if state:
+                states.append(state)
+    return states
 
 
 def load_document(path):
@@ -128,32 +187,32 @@ def main():
         )
         return 2
 
-    review_shas = {
-        sha.lower() for sha in (review_sha(review) for review in document.get("reviews") or []) if sha
-    }
-    body_shas_at_head = body_shas(document.get("body"))
+    recorded = recorded_shas(document)
+    states = review_states_at_head(document, head)
 
     problems = []
-    if head not in review_shas:
-        recorded = ", ".join(sorted(review_shas)) or "none"
+    if not any(sha_matches(sha, head) for sha in recorded):
+        mentioned = ", ".join(sorted(set(recorded))) or "none"
         problems.append(
-            f"no review is recorded at head {head} (review commit_ids: {recorded})"
+            "no 'Reviewed commit: <sha>' or 'Reviewed-SHA: <sha>' record at head "
+            f"{head} (body/comment/review SHAs: {mentioned})"
         )
-    if head not in body_shas_at_head:
-        recorded = ", ".join(body_shas_at_head) or "none"
+    blocking = sorted(state for state in set(states) if state in BLOCKING_STATES)
+    if blocking:
         problems.append(
-            f"the PR body has no 'Reviewed-SHA: {head}' line (body SHAs: {recorded})"
+            f"a review at head {head} is {', '.join(blocking)}"
         )
 
     if problems:
         print(
-            f"FAIL: PR #{number} carries {args.label!r} but its head {head} is not the reviewed commit:"
+            f"FAIL: PR #{number} carries {args.label!r} but its head {head} is not a recorded review:"
         )
         for problem in problems:
             print(f"  - {problem}")
         print(
-            "Set the label only after a review at this head, and record "
-            "'Reviewed-SHA: <head>' in the PR body; push or re-review if the head moved."
+            "Label only after a review at this head, and record "
+            "'Reviewed commit: <head>' (or 'Reviewed-SHA: <head>') in the PR body "
+            "or a comment; push or re-review if the head moved."
         )
         return 1
 

@@ -388,6 +388,12 @@ Full local suite: **not run** — focused checks above; CI owns the complete sui
 ❌ **HOLD** — [N] blocking finding(s) listed above require attention before merge
 ```
 
+The `Reviewed commit:` line is the record the review-label gate reads. Put it
+(or `Reviewed-SHA: <sha>`) in the PR body or a PR comment when you apply
+`status: reviewed`; the gate accepts either spelling, tolerates backticks or
+bold around the keyword, and matches a 7-40 character SHA prefix against the
+head.
+
 ### Evidence block
 
 End every report with a short block that can sit directly above a merge
