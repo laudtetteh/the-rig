@@ -131,7 +131,7 @@ Extract linked issues from PR bodies with GitHub's closing keywords. Do not gues
 
 - **Absent** — say the file is not present and skip the check. A project that has never used it is not a failure.
 - **Not verifiable** — when `$TRACKER` is not `github`, or `gh` is missing or unauthenticated, report `cannot verify (no tracker)` in **What could not be determined** and continue the rest of the sweep.
-- **Mismatch** — every open PR (drafts included) must appear in the **Active lanes** table with a head SHA matching `gh pr view <n> --json headRefOid`; a listed lane whose PR is not open and whose branch does not exist is a finding; the **Next action** must not name a merged or closed PR. A lane may abbreviate the SHA to at least 7 characters.
+- **Mismatch** — every open PR (drafts included) must appear in the **Active lanes** table with a head SHA matching `gh pr view <n> --json headRefOid`; a listed lane whose PR is not open and whose branch does not exist is a finding; the **Next action** must not name a merged or closed PR. A lane may abbreviate the SHA to at least 7 characters. The table's headers name the lane, branch, and SHA cells (`Lane`, `Branch`, `Head SHA` or `Head`); a table without those headers is read positionally, with the SHA found by its hex shape.
 
 The block below is the entire check. It prints one `FINDING:` line per defect, exits non-zero on any mismatch, and never rewrites `SESSION_STATE.md` — repair is a separate request, not part of the audit. Branch existence is read from local and remote-tracking refs; a branch that exists only on the remote and has never been fetched is treated as absent, so fetch before sweeping when that matters.
 
@@ -175,6 +175,7 @@ except ValueError:
 
 board = {}
 closed = {}
+unreadable_heads = set()
 for row in open_rows:
     number = int(row["number"])
     # The rule names `gh pr view <n> --json headRefOid` as the authority, so the
@@ -187,13 +188,22 @@ for row in open_rows:
         except ValueError:
             info = {}
         state = str(info.get("state") or "OPEN").upper()
-        head = str(info.get("headRefOid") or head)
+        head = str(info.get("headRefOid") or "")
         if state in ("MERGED", "CLOSED"):
             closed[number] = state
             continue
+    if not head:
+        # A partial gh failure must not accuse a correct lane of a bad SHA.
+        unreadable_heads.add(number)
     board[number] = {"title": str(row.get("title") or ""), "head": head}
 
-text = open(state_path, encoding="utf-8").read()
+try:
+    with open(state_path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+except OSError:
+    print("session state: cannot verify (unreadable state file: %s) — check skipped"
+          % state_path)
+    raise SystemExit(0)
 lines = text.splitlines()
 
 
@@ -213,37 +223,79 @@ def section(heading):
     return None
 
 
-rows, header = [], None
+def is_separator(cells):
+    return bool(cells) and all(
+        not value or re.fullmatch(r":?-{2,}:?", value) for value in cells
+    )
+
+
+table = []
 for line in section("Active lanes") or []:
     stripped = line.strip()
-    if not stripped.startswith("|"):
-        continue
-    cells = [value.strip() for value in stripped.strip("|").split("|")]
-    if header is None:
-        header = [value.lower() for value in cells]
-        continue
-    if all(not cell or re.fullmatch(r":?-{2,}:?", cell) for cell in cells):
-        continue
-    rows.append(cells)
+    if stripped.startswith("|"):
+        table.append([value.strip() for value in stripped.strip("|").split("|")])
 
-sha_index = 2
-for index, name in enumerate(header or []):
-    if "sha" in name:
-        sha_index = index
+# The header row is optional: a recognised header names the columns, and a
+# headerless table is read positionally.
+header = None
+rows = table
+if len(table) >= 2 and is_separator(table[1]):
+    header, rows = table[0], table[2:]
+elif table and is_separator(table[0]):
+    rows = table[1:]
+
+
+def column(names, fallback):
+    for index, name in enumerate(header or []):
+        lowered = name.lower()
+        if any(token in lowered for token in names):
+            return index
+    return fallback
+
+
+# Never assume a fixed column order. "Head SHA" and "Head" both name the SHA
+# column; with no named column the SHA is found by its shape per row.
+sha_index = column(("sha", "head"), None)
+lane_index = column(("lane",), 0)
+branch_index = column(("branch",), 1)
 
 PR_REF = re.compile(r"#(\d+)")
+HEX_TOKEN = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
+SHORT_HEX = re.compile(r"\b[0-9a-fA-F]{4,40}\b")
 
 
 def cell(cells, index):
-    return cells[index].strip() if index < len(cells) else ""
+    if index is None or index >= len(cells):
+        return ""
+    return cells[index].strip()
+
+
+def lane_numbers(cells):
+    # Only the lane's own identifier cell names its PR. A "#12" in another
+    # cell — a gate note or a next action — belongs to that cell, not the lane.
+    return sorted({int(value) for value in PR_REF.findall(cell(cells, lane_index))})
 
 
 def lane_branch(cells):
-    raw = cell(cells, 1).strip("`* ")
+    raw = cell(cells, branch_index).strip("`* ")
     if raw.lower() in ("", "-", "n/a", "none", "none yet"):
         return ""
     match = re.search(r"[A-Za-z0-9._/-]+", raw)
     return match.group(0) if match else ""
+
+
+def lane_sha(cells):
+    if sha_index is not None:
+        match = SHORT_HEX.search(cell(cells, sha_index))
+        if not match:
+            return "", "missing"
+        value = match.group(0)
+        return (value, "short") if len(value) < 7 else (value, None)
+    for value in cells:
+        match = HEX_TOKEN.search(value)
+        if match:
+            return match.group(0), None
+    return "", "missing"
 
 
 def branch_exists(branch):
@@ -269,37 +321,40 @@ def finding(message):
 
 for number in sorted(board):
     entry = board[number]
-    matching = [
-        cells for cells in rows
-        if number in {int(n) for n in PR_REF.findall(" ".join(cells))}
-    ]
+    matching = [cells for cells in rows if number in lane_numbers(cells)]
     if not matching:
         finding("open PR #%d (%s) is missing from Active lanes"
                 % (number, entry["title"] or "untitled"))
         continue
+    if number in unreadable_heads or not entry["head"]:
+        notes.append("PR #%d cannot verify (gh): head SHA unavailable; SHA check skipped"
+                     % number)
+        continue
     for cells in matching:
-        raw = cell(cells, sha_index)
-        listed_sha = re.search(r"\b[0-9a-fA-F]{7,40}\b", raw)
-        actual = listed_sha.group(0) if listed_sha else ""
+        actual, problem = lane_sha(cells)
         expected = entry["head"]
-        if not actual:
+        if problem == "missing":
             finding("lane for PR #%d lists no head SHA (current head %s)"
                     % (number, expected))
-        elif not (expected.lower().startswith(actual.lower())):
+        elif problem == "short":
+            finding("lane for PR #%d lists head %s, which is shorter than 7 characters"
+                    % (number, actual))
+        elif not expected.lower().startswith(actual.lower()):
             finding("lane for PR #%d lists head %s but the current head is %s"
                     % (number, actual, expected))
 
 for cells in rows:
     label = cell(cells, 0).strip("`* ") or "unnamed lane"
-    numbers = sorted({int(n) for n in PR_REF.findall(" ".join(cells))})
+    numbers = lane_numbers(cells)
     branch = lane_branch(cells)
     if numbers and not any(number in board for number in numbers):
+        refs = ", ".join("#%d" % number for number in numbers)
         if branch_exists(branch):
-            notes.append("lane %r names %s, which is not open; branch %s still exists"
-                         % (label, ", ".join("#%d" % n for n in numbers), branch))
+            notes.append("lane %r names %s, which %s not open; branch %s still exists"
+                         % (label, refs, "are" if len(numbers) > 1 else "is", branch))
         else:
-            finding("lane %r names %s, which has no open PR, and no branch %s exists"
-                    % (label, ", ".join("#%d" % n for n in numbers),
+            finding("lane %r names %s, which %s no open PR, and no branch %s exists"
+                    % (label, refs, "have" if len(numbers) > 1 else "has",
                        branch or "(none)"))
     elif not numbers:
         if branch_exists(branch):
@@ -311,7 +366,7 @@ next_text = "\n".join(section("Next action") or [])
 next_text += "\n" + "\n".join(
     re.findall(r"\*\*Next action\*\*:?\s*(.*)", text, re.I)
 )
-for number in sorted({int(n) for n in PR_REF.findall(next_text)}):
+for number in sorted({int(value) for value in PR_REF.findall(next_text)}):
     state = closed.get(number)
     if state is None and number in board:
         continue

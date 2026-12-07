@@ -53,6 +53,9 @@ if args[:2] == ["pr", "list"]:
     sys.exit(0)
 if args[:2] == ["pr", "view"]:
     number = args[2]
+    if number in [str(value) for value in fixture.get("fail", [])]:
+        sys.stderr.write("gh: could not resolve pull request %s\n" % number)
+        sys.exit(1)
     entry = fixture.get("prs", {}).get(number)
     if entry is None:
         entry = next((row for row in fixture.get("open", [])
@@ -284,6 +287,114 @@ PY
   [ "$status" -ne 0 ]
   after="$(cksum "$STATE")"
   [ "$before" = "$after" ]
+}
+
+@test "a Head column in a different position is still read" {
+  cat > "$STATE" <<'MD'
+# Session state
+
+## Active lanes
+
+| Lane | Branch | Gate | Head | Next action |
+|---|---|---|---|---|
+| sweep assertion (#12) | feat/sweep-state-assertion | CI green | 1111111111111111111111111111111111111111 | wait |
+| docs lane (#15) | docs/lane | CI running (draft) | 2222222 | finish |
+
+## Next action
+
+Review #12.
+MD
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"session state: ok"* ]] || return 1
+}
+
+@test "a headerless Active lanes table is read positionally" {
+  cat > "$STATE" <<'MD'
+# Session state
+
+## Active lanes
+
+| sweep assertion (#12) | feat/sweep-state-assertion | 1111111111111111111111111111111111111111 | CI green | wait |
+| docs lane (#15) | docs/lane | 2222222 | CI running (draft) | finish |
+MD
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"session state: ok"* ]] || return 1
+  [[ "$output" != *"FINDING:"* ]] || return 1
+}
+
+@test "another cell's PR number is not read as the lane's PR" {
+  python3 - "$STATE" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace(
+    "| docs lane (#15) | docs/lane | 2222222 | CI running (draft) | finish the draft |",
+    "| docs lane (#15) | docs/lane | 2222222 | CI running (draft) | waiting on #12 first |",
+)
+open(path, "w").write(text)
+PY
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"FINDING:"* ]] || return 1
+}
+
+@test "a failed head re-read degrades to a note, not a finding" {
+  python3 - "$BOARD" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+doc = json.load(open(path))
+doc["fail"] = [15]
+for row in doc["open"]:
+    if row["number"] == 15:
+        row.pop("headRefOid", None)
+json.dump(doc, open(path, "w"))
+PY
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"NOTE:"* ]] || return 1
+  [[ "$output" == *"cannot verify (gh)"* ]] || return 1
+  [[ "$output" != *"FINDING:"* ]] || return 1
+}
+
+@test "an unreadable-byte state file is read without a traceback" {
+  printf '\xff\xfe' >> "$STATE"
+  run_check
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Traceback"* ]] || return 1
+}
+
+@test "a lane naming several closed PRs uses plural wording" {
+  python3 - "$STATE" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+row = "| multi lane (#1006, #1009) | feat/multi | 6666666 | none | decide |\n"
+anchor = "| docs lane (#15) | docs/lane | 2222222 | CI running (draft) | finish the draft |\n"
+open(path, "w").write(text.replace(anchor, anchor + row))
+PY
+  run_check
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"#1006, #1009, which have no open PR"* ]] || return 1
+}
+
+@test "a SHA shorter than 7 characters is named as short" {
+  python3 - "$STATE" "$SHA_12" <<'PY'
+import sys
+
+path, expected = sys.argv[1:3]
+text = open(path).read().replace(expected, "abc123")
+open(path, "w").write(text)
+PY
+  run_check
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"lists head abc123, which is shorter than 7 characters"* ]] || return 1
+  [[ "$output" != *"lists no head SHA"* ]] || return 1
 }
 
 @test "the shipped command and generated provider copies carry the assertion" {
