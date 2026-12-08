@@ -19,6 +19,42 @@ setup() {
 
 teardown() { rm -rf "$TEMP_DIR"; }
 
+@test "preflight copy helper omits only a real captures directory" {
+  local helper="$TEMP_DIR/preflight-helper.sh" src dst kind
+  awk '/^preflight_copy_rig_memory\(\) \{/{copying=1}
+       /^preflight_snapshot_project\(\) \{/{copying=0}
+       copying {print}' "$INSTALLER" > "$helper"
+  source "$helper"
+
+  for kind in directory file symlink; do
+    src="$TEMP_DIR/$kind-source"
+    dst="$TEMP_DIR/$kind-snapshot"
+    mkdir -p "$src/memory"
+    printf 'other memory\n' > "$src/memory/neighbor.txt"
+    case "$kind" in
+      directory)
+        mkdir -p "$src/memory/captures"
+        printf 'capture evidence\n' > "$src/memory/captures/fixture.log"
+        ;;
+      file) printf 'user file\n' > "$src/memory/captures" ;;
+      symlink)
+        printf 'user target\n' > "$TEMP_DIR/target.txt"
+        ln -s "$TEMP_DIR/target.txt" "$src/memory/captures"
+        ;;
+    esac
+    preflight_copy_rig_tree "$src" "$dst" false
+    cmp -s "$src/memory/neighbor.txt" "$dst/memory/neighbor.txt"
+    case "$kind" in
+      directory)
+        [ -f "$src/memory/captures/fixture.log" ]
+        [ ! -e "$dst/memory/captures" ]
+        ;;
+      file) cmp -s "$src/memory/captures" "$dst/memory/captures" ;;
+      symlink) [ -L "$dst/memory/captures" ] ;;
+    esac
+  done
+}
+
 @test "OpenCode upgrade snapshot captures generated skills and commands" {
   local fake_bin="$TEMP_DIR/bin"
   mkdir -p "$fake_bin"
@@ -49,6 +85,9 @@ SH
   [ "$status" -eq 0 ]
   git -C "$TEST_PROJECT" add -A
   git -C "$TEST_PROJECT" commit -q -m "install"
+  mkdir -p "$TEST_PROJECT/.rig/memory/captures"
+  printf 'full capture evidence\n' > "$TEST_PROJECT/.rig/memory/captures/20260101T000000Z-fixture.log"
+  printf 'other memory survives\n' > "$TEST_PROJECT/.rig/memory/snapshot-neighbor.txt"
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --tracking repo --strategy upgrade
@@ -62,6 +101,9 @@ SH
   [ -d "$snap_dir/.claude" ]
   [ -d "$snap_dir/.rig" ]
   [ -f "$snap_dir/.rig/VERSION" ]
+  [ -f "$TEST_PROJECT/.rig/memory/captures/20260101T000000Z-fixture.log" ]
+  [ ! -e "$snap_dir/.rig/memory/captures" ]
+  cmp -s "$TEST_PROJECT/.rig/memory/snapshot-neighbor.txt" "$snap_dir/.rig/memory/snapshot-neighbor.txt"
   [ -f "$snap_dir/bin/rig-session-resolve.py" ]
   cmp -s "$TEST_PROJECT/bin/rig-session-resolve.py" "$snap_dir/bin/rig-session-resolve.py"
   [ -f "$snap_dir/bin/rig-session-index.py" ]
@@ -109,6 +151,9 @@ SH
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --tracking stealth --rig-dir "$rig_ext" --strategy merge
   [ "$status" -eq 0 ]
+  mkdir -p "$rig_ext/memory/captures"
+  printf 'full capture evidence\n' > "$rig_ext/memory/captures/20260101T000000Z-fixture.log"
+  printf 'other memory survives\n' > "$rig_ext/memory/snapshot-neighbor.txt"
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --tracking stealth --rig-dir "$rig_ext" --strategy upgrade
@@ -121,6 +166,9 @@ SH
   [ -f "$snap_dir/CLAUDE.md" ]
   [ -d "$snap_dir/.rig" ]
   [ -f "$snap_dir/.rig/VERSION" ]
+  [ -f "$rig_ext/memory/captures/20260101T000000Z-fixture.log" ]
+  [ ! -e "$snap_dir/.rig/memory/captures" ]
+  cmp -s "$rig_ext/memory/snapshot-neighbor.txt" "$snap_dir/.rig/memory/snapshot-neighbor.txt"
   [ -f "$snap_dir/bin/rig-session-resolve.py" ]
   cmp -s "$TEST_PROJECT/bin/rig-session-resolve.py" "$snap_dir/bin/rig-session-resolve.py"
   [ -f "$snap_dir/bin/rig-session-index.py" ]
