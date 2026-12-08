@@ -2,6 +2,7 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 PLANNER="$REPO_ROOT/tests/plan-ci-shards.py"
+MEASURER="$REPO_ROOT/tests/measure-ci-timings.py"
 WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
 
 # Single source of truth for the count: the workflow's env block. These tests
@@ -125,6 +126,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.join(sys.argv[1], "tests"))
+from ci_shard_weights import load_weights
+
 doc = json.loads(os.environ["JSON_OUTPUT"])
 owner = {}
 for shard in doc["include"]:
@@ -135,11 +139,7 @@ for shard in doc["include"]:
 # them. A fixed list goes stale the moment the weight table changes — which
 # it did when the upgrade suites were measured properly — and then fails for
 # a reason that has nothing to do with the planner's behaviour.
-weights = json.load(open(os.path.join(sys.argv[1], "tests/.ci-shard-weights.json")))
-# Keys beginning with "_" are metadata (_default, _method), not weights. The
-# planner skips them; this inline reader must too or the sort below compares
-# a float against a string.
-weights = {path: value for path, value in weights.items() if not path.startswith("_")}
+_, weights = load_weights(os.path.join(sys.argv[1], "tests/.ci-shard-weights.json"))
 heavy = [path for path, _ in sorted(weights.items(), key=lambda kv: -kv[1])[:4]]
 assert all(path in owner for path in heavy), [p for p in heavy if p not in owner]
 assert len({owner[path] for path in heavy}) == len(heavy), {p: owner[p] for p in heavy}
@@ -168,8 +168,10 @@ PYEOF
 @test "CI timing measurement assigns each TAP result to the preceding interval" {
   run python3 - "$REPO_ROOT/tests/measure-ci-timings.py" <<'PYEOF'
 import importlib.util
+import pathlib
 import sys
 
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 spec = importlib.util.spec_from_file_location("measure_ci_timings", sys.argv[1])
 measure = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(measure)
@@ -189,4 +191,94 @@ durations = measure.file_seconds(log, matrix)
 assert durations == {"tests/a.bats": [30.0], "tests/b.bats": [5.0]}, durations
 PYEOF
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "CI shard planner applies per-file overrides and rejects invalid rows" {
+  local fixture="$BATS_TEST_TMPDIR/fixture"
+  mkdir -p "$fixture/tests/.ci-shard-weights.d"
+  printf '@test "a" { true; }\n' > "$fixture/tests/a.bats"
+  printf '@test "b" { true; }\n' > "$fixture/tests/b.bats"
+  printf '{"_default":5,"tests/a.bats":10,"tests/b.bats":5}\n' \
+    > "$fixture/tests/.ci-shard-weights.json"
+  cat > "$fixture/tests/.ci-shard-weights.d/a.bats.json" <<'JSON'
+{"file":"tests/a.bats","measurements":[{"seconds":20,"sources":{"analysis_head":"abc","run_ids":["1"],"log_files":[]}}]}
+JSON
+
+  run bash -c 'cd "$1" && python3 "$2" --shards 1' _ "$fixture" "$PLANNER"
+  [ "$status" -eq 0 ]
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json, os
+matrix = json.loads(os.environ["JSON_OUTPUT"])
+assert matrix["include"][0]["weight"] == 25.0, matrix
+PY
+
+  printf '{"file":"tests/a.bats","measurements":[{"seconds":-1,"sources":{"analysis_head":"abc","run_ids":["1"]}}]}\n' \
+    > "$fixture/tests/.ci-shard-weights.d/a.bats.json"
+  run bash -c 'cd "$1" && python3 "$2" --shards 1' _ "$fixture" "$PLANNER"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"positive finite number"* ]] || return 1
+
+  printf '{"file":"tests/b.bats","measurements":[{"seconds":20,"sources":{"analysis_head":"abc","run_ids":["1"]}}]}\n' \
+    > "$fixture/tests/.ci-shard-weights.d/a.bats.json"
+  run bash -c 'cd "$1" && python3 "$2" --shards 1' _ "$fixture" "$PLANNER"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"override filename does not match file"* ]] || return 1
+}
+
+@test "CI timing writer appends sourced per-file rows without changing the baseline" {
+  local fixture="$BATS_TEST_TMPDIR/fixture"
+  mkdir -p "$fixture/tests"
+  git -C "$fixture" init -q
+  git -C "$fixture" config user.email test@example.com
+  git -C "$fixture" config user.name Test
+  git -C "$fixture" commit -q --allow-empty -m init
+  printf '@test "first" { true; }\n@test "second" { true; }\n' > "$fixture/tests/a.bats"
+  printf '@test "third" { true; }\n' > "$fixture/tests/b.bats"
+  printf '{"_default":5,"tests/a.bats":9,"tests/b.bats":5}\n' \
+    > "$fixture/tests/.ci-shard-weights.json"
+  printf '{"include":[{"shard":0,"files":"tests/a.bats tests/b.bats"}]}\n' > "$fixture/matrix.json"
+  python3 - "$fixture" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+job = "bats test suite (shard 0, ~1m)\tRun tests\t"
+for label, first, last in (("one", 10, 30), ("two", 20, 40)):
+    rows = [(0, "1..3"), (first, "ok 1 first"),
+            (last, "ok 2 second"), (last + 5, "ok 3 third")]
+    (root / f"{label}.log").write_text("\n".join(
+        f"{job}2026-12-08T00:00:{second:02d}.000000Z {event}"
+        for second, event in rows
+    ))
+PY
+
+  run python3 "$MEASURER" --repo "$fixture" --shards 1 --matrix "$fixture/matrix.json" \
+    --log "$fixture/one.log" --write-weights
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"requires at least one --file"* ]] || return 1
+  [ ! -e "$fixture/tests/.ci-shard-weights.d" ]
+
+  run python3 "$MEASURER" --repo "$fixture" --shards 1 --matrix "$fixture/matrix.json" \
+    --log "$fixture/one.log" --file tests/a.bats --write-weights
+  [ "$status" -eq 0 ]
+  run python3 "$MEASURER" --repo "$fixture" --shards 1 --matrix "$fixture/matrix.json" \
+    --log "$fixture/one.log" --file tests/a.bats --write-weights
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already recorded"* ]] || return 1
+  run python3 "$MEASURER" --repo "$fixture" --shards 1 --matrix "$fixture/matrix.json" \
+    --log "$fixture/two.log" --file tests/a.bats --write-weights
+  [ "$status" -eq 0 ]
+  python3 - "$fixture" <<'PY'
+import json, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+assert json.loads((root / "tests/.ci-shard-weights.json").read_text())["tests/a.bats"] == 9
+row = json.loads((root / "tests/.ci-shard-weights.d/a.bats.json").read_text())
+assert row["file"] == "tests/a.bats", row
+assert not (root / "tests/.ci-shard-weights.d/b.bats.json").exists()
+assert [item["seconds"] for item in row["measurements"]] == [30.0, 40.0], row
+assert [item["sources"]["log_files"] for item in row["measurements"]] == [["one.log"], ["two.log"]], row
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+assert all(item["sources"]["analysis_head"] == head for item in row["measurements"]), row
+PY
+  run bash -c 'cd "$1" && python3 "$2" --shards 1' _ "$fixture" "$PLANNER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"weight":45.0'* ]] || return 1
 }
