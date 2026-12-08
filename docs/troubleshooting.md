@@ -522,13 +522,17 @@ temporary ref. A rename to a genuinely different existing branch remains an erro
 deprecation error while changing a pull request's title, body, or labels.
 
 **Fix:** Use the GitHub REST API through `gh api`. Send title and body changes
-to `repos/OWNER/REPO/pulls/NUMBER` with `--method PATCH --input FILE`; send
-label changes to `repos/OWNER/REPO/issues/NUMBER/labels`. Read the PR back
-after each change to verify the result. For a multiline body, write exact JSON
-to a file and pass that file to `--input`.
+to `repos/OWNER/REPO/pulls/NUMBER` with `--method PATCH --input FILE`. Add
+labels with a JSON payload sent to `repos/OWNER/REPO/issues/NUMBER/labels`
+using `--method POST --input FILE`. Read the PR back after each change to
+verify the result. For a multiline body, write exact JSON to a file and pass
+that file to `--input`.
 
 ```bash
 gh api repos/OWNER/REPO/pulls/NUMBER --method PATCH --input pr-update.json
+gh pr view NUMBER --json title,body,labels,isDraft
+printf '%s\n' '{"labels":["LABEL_NAME"]}' > labels.json
+gh api repos/OWNER/REPO/issues/NUMBER/labels --method POST --input labels.json
 gh pr view NUMBER --json title,body,labels,isDraft
 ```
 
