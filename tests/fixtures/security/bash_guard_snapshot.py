@@ -168,6 +168,10 @@ def build_project(hook_path, base, with_policy=True, old_policy=False):
                 ".codex/hooks", ".cursor/hooks", ".opencode/plugins"):
         os.makedirs(os.path.join(project, rel), exist_ok=True)
     subprocess.run(["git", "-C", project, "init", "-q"], check=True)
+    # git init defaults vary by runner. The shipped fence below switches to
+    # main, so the fixture must start on main on macOS and Linux alike.
+    subprocess.run(["git", "-C", project, "symbolic-ref", "HEAD",
+                    "refs/heads/main"], check=True)
     for key, value in (("user.email", "rig@example.test"), ("user.name", "Rig Snapshot")):
         subprocess.run(["git", "-C", project, "config", key, value], check=True)
     subprocess.run(["git", "-C", project, "commit", "-q", "--allow-empty",
