@@ -1245,9 +1245,10 @@ function checkGit(values, ctx) {
   const subcommand = values[subcommandIndex];
   const rest = values.slice(subcommandIndex + 1);
   if (subcommand === "clean") {
-    const dryRun = rest.some((value) => value === "--dry-run"
+    const options = rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
+    const dryRun = options.some((value) => value === "--dry-run"
       || (value.startsWith("-") && !value.startsWith("--") && value.slice(1).includes("n")));
-    if (rest.length && dryRun) return;
+    if (options.length && dryRun) return;
     throw new Error("git clean can remove protected files");
   }
   if (subcommand === "reset") throw new Error("git reset can replace protected files");

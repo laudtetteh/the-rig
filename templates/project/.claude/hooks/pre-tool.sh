@@ -1838,9 +1838,10 @@ def check_git(values, ctx, forms):
     subcommand = values[subcommand_index]
     rest = values[subcommand_index + 1:]
     if subcommand == "clean":
-        if rest and any(value == "--dry-run" or
+        options = rest[:rest.index("--")] if "--" in rest else rest
+        if options and any(value == "--dry-run" or
                         (value.startswith("-") and not value.startswith("--") and
-                         "n" in value[1:]) for value in rest):
+                         "n" in value[1:]) for value in options):
             return ""
         raise Refusal("git clean can remove protected files")
     if subcommand == "reset":

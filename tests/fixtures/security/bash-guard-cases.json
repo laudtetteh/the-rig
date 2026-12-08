@@ -478,6 +478,12 @@
       "deny": true
     },
     {
+      "name": "bypass-git-clean-dry-run-pathspec",
+      "command": "git clean -fd -- . -n",
+      "deny": true,
+      "note": "A pathspec after -- is an operand, not a dry-run option."
+    },
+    {
       "name": "bypass-git-checkout-revision",
       "command": "git checkout HEAD~1",
       "deny": true
