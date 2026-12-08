@@ -1739,6 +1739,11 @@ function checkWriter(name, args, ctx, env) {
         for (const source of sources) {
           const expanded = expandWord(source, env, ctx);
           if (expanded.unknown) throw new Error("cp write to an unresolved source");
+          if (expanded.value.endsWith("/") || expanded.value.endsWith("/.")
+              || expanded.value.endsWith("/..") || [".", ".."].includes(expanded.value)) {
+            checks.push([destination, true]);
+            continue;
+          }
           const basename = path.basename(expanded.value.replace(/\/+$/, ""));
           checks.push([path.join(ctx.root, basename), true]);
         }

@@ -483,6 +483,12 @@
       "deny": false
     },
     {
+      "name": "bypass-recursive-cp-root-trailing-slash",
+      "command": "cp -r /tmp/x/ .",
+      "deny": true,
+      "note": "BSD cp copies a slash-suffixed source's contents into the destination root."
+    },
+    {
       "name": "bypass-rsync-overlay-root",
       "command": "rsync -a /tmp/x/ ./",
       "deny": true

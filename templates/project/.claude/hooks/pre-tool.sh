@@ -133,7 +133,7 @@ bash_protected_hint() {
   # even when no protected path appears as an argument. This runs before the
   # policy read so a missing policy never widens the guard.
   case "$HINT_CMD" in
-    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*|*'git '*'.'*|*'git '*rm*|*'git '*checkout*|*'git '*restore*|*'chmod '*|*'rsync '*)
+    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*|*'git '*'.'*|*'git '*rm*|*'git '*checkout*|*'git '*restore*|*'chmod '*|*'rsync '*|*'cp '*)
       return 0 ;;
     *'bash '*|*'sh '*|*'zsh '*|*'python3 '*|*'python '*|*'node '*|*'source '*|*'. '*)
       return 0 ;;
@@ -2299,7 +2299,23 @@ def check_writer(name, args, ctx, forms, env):
         destination = directory if directory is not None else (
             positionals[-1] if positionals else None)
         if destination is not None:
-            checks.append((destination, recursive))
+            expanded_destination, unknown = expand_word(destination, env, ctx)
+            resolved_destination = None if unknown else resolve_word(expanded_destination, ctx)
+            if name == "cp" and recursive and resolved_destination == os.path.realpath(repo):
+                sources = positionals[:-1] if directory is None else positionals
+                for source in sources:
+                    expanded_source, source_unknown = expand_word(source, env, ctx)
+                    if source_unknown:
+                        raise Refusal("cp write from an unresolved source")
+                    if (expanded_source.endswith(("/", "/.", "/..")) or
+                            expanded_source in (".", "..")):
+                        check_write_path(expanded_destination, ctx, forms,
+                                         "cp recursive root write", ancestors=True)
+                    else:
+                        child = os.path.join(repo, os.path.basename(expanded_source))
+                        checks.append((child, True))
+            else:
+                checks.append((destination, recursive))
     elif name == "dd":
         for value in values:
             if value.startswith("of="):

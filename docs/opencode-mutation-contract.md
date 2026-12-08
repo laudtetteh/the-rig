@@ -61,6 +61,8 @@ removes the governance files themselves. Root-targeted `git rm` and `git checkou
 writes, `chmod -R` on the project root, and `rsync` overlays into the
 root are refused on both surfaces. For recursive `cp` into the root, the guard
 checks the resulting child path, so `cp -r /tmp/x .` can still create `./x`.
+A trailing slash on the source can copy its contents into the root on BSD
+systems, so `cp -r /tmp/x/ .` is refused.
 
 **Accepted residual (not closed).** The shell decision is a text scan. A path
 built at runtime — by base64 or another decoding step, by string concatenation
