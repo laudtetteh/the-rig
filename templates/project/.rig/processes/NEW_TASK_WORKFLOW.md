@@ -153,7 +153,7 @@ feat/short-description    fix/short-description    chore/short-description
 Create and switch to it:
 
 ```bash
-git checkout -b <branch-name>
+git checkout -b [BRANCH_NAME]
 ```
 
 **Autonomy notes:**

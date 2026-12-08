@@ -727,9 +727,8 @@ hook, PreToolUse checks the visible command and consumes the sentinel before Git
 cat > /tmp/ship-commit-msg.txt << 'EOF'
 [approved commit message]
 EOF
-ROOT=$(git rev-parse --show-toplevel)
-TASK_INVENTORY_JSON=$("$ROOT/bin/rig" task inventory --json) || exit 1
-RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+REPO=$(git rev-parse --show-toplevel)
+RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
 touch "$RIG_DIR/memory/.rig-commit-ok"
 ```
 

@@ -486,3 +486,16 @@ If `--fix` was passed: for each `CONFIRMED` blocking finding in the report, prop
 - `/rig-review` does not commit or push — it reviews and optionally fixes; use `/rig-ship` to commit
 - A review at one commit never authorizes a different commit; use `--delta` and regenerate the evidence block
 
+
+## Known guard limits (accepted residual)
+
+The Bash guard is a text scanner. A command that builds a protected path at
+runtime — base64 or other decoding, string concatenation across separate
+commands, or a program that writes through `git apply`, `tar`, `perl`, or a
+generated script — cannot be proven safe by reading the command text. Those
+classes are **accepted residual risk**, not closed: the commit gate reviews the
+staged content and is the backstop. Do not describe them as detected. The guard
+does deny direct and globbed references, ANSI-C and brace expansion, script
+files named on the command line, `source`/`.`, wrapper indirection, and writes
+to an ancestor of a protected path (`mv .claude`, `rm -r .rig`,
+`find .github -delete`, `chmod -R .claude`).

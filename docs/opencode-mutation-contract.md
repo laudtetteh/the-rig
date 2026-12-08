@@ -25,6 +25,8 @@ Rig-owned manifest provenance, and is reported by `bin/rig doctor` as
 | `edit` of protected `CLAUDE.md` | denied; original preserved |
 | `shell` writing protected `CLAUDE.md` | denied; file unchanged |
 | `shell` writing external `$RIG_DIR/processes/` | denied; file absent |
+| `shell` reading protected `CLAUDE.md` (`grep '^base-branch:' CLAUDE.md`) | allowed; no mutation |
+| `shell` naming a protected path with an unprovable command (`! cp /tmp/x .mcp.json`) | denied; file unchanged |
 | `write` with no target field | denied as uninspectable |
 
 Unit tests additionally cover relative aliases, `$RIG_DIR` expansion,
@@ -37,9 +39,43 @@ adapter entry points and their core modules — `rig-guard`, `rig-session`,
 `rig-lifecycle`, and `rig-observer` — regardless of whether the project policy
 file lists them or the manifest is readable, plus the `[REPO]/.rigpath` pointer,
 so an agent cannot disable governance by editing a sibling adapter or repoint it
-at a decoy directory. Shell protection is conservative string/path detection over the raw
-command, so a shell command that only reads a protected path is refused too; no
-parsed authoritative target list is claimed. FIFO/race behavior, commit policy,
+at a decoy directory. Shell protection is a read-intent allowlist with default
+deny: a statement that can reach a protected path is allowed only when it is
+provably read-only, and every write it makes must resolve outside the protected
+set. The analyzer tracks the working directory across `cd`, taints variables
+assigned a protected value, decodes ANSI-C quoting, resolves globs against the
+protected names, and reads a script named on the command line before deciding.
+A statement that names no protected path is outside the rule, which is what
+keeps the shipped command and process fences runnable. The same rule and the
+same refusal shape are implemented in the Claude PreToolUse hook;
+`tests/fixtures/security/` holds the shared verdict table and the whole-fence
+snapshot that run both surfaces so they cannot drift. The snapshot covers every
+shipped shell fence, including untagged executable blocks and fences that name
+no protected path, so a shipped command cannot gain a denied verdict silently.
+The same table runs again with no project policy file and with an older policy
+file, so a missing or older policy cannot widen the guard. Mutating verbs are
+also refused when their operand is an **ancestor** of a protected path (for
+example `mv .claude`, `rm -r .rig`, `find .github -delete`,
+`chmod -R .claude`), because removing or rewriting the containing directory
+removes the governance files themselves. Root-targeted `git rm` and `git checkout`
+writes, `chmod -R` on the project root, and `rsync` overlays into the
+root are refused on both surfaces. For recursive `cp` into the root, the guard
+checks the resulting child path, so `cp -r /tmp/x .` can still create `./x`.
+A trailing slash on the source can copy its contents into the root on BSD
+systems, so `cp -r /tmp/x/ .` is refused.
+Git reset and clean forms that can replace or remove protected files are
+refused without a path operand. A branch switch is allowed only when Git's
+tree diff shows no protected entry would change; branch creation at the
+current commit remains allowed.
+
+**Accepted residual (not closed).** The shell decision is a text scan. A path
+built at runtime — by base64 or another decoding step, by string concatenation
+across separate commands, or inside a program that writes through `git apply`,
+`tar`, `perl`, or a generated script — cannot be proven safe from the command
+text. Those classes are structural for a text guard; the commit gate reviews
+the staged content and is the backstop. Do not describe them as detected. No
+parsed authoritative target list is claimed for shell.
+FIFO/race behavior, commit policy,
 wrap obligations, subagent control, global delivery, and
 an end-to-end guard denial inside the TUI remain gated. Session binding, exact
 resolution, and prompt/context, compaction, durable-end, and lineage observation

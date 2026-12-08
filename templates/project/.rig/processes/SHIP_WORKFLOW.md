@@ -258,11 +258,11 @@ AHEAD=$(git rev-list HEAD.."$REMOTE/$BASE" --count 2>/dev/null || echo 0)
 - **Low/Medium autonomy** — warn and pause:
   > "`$REMOTE/$BASE` is $AHEAD commit(s) ahead of your current position.
   > Rebase onto the latest before branching? [yes / no — branch anyway]"
-  Wait for the user's answer. If yes: `git checkout "$BASE" && git pull "$REMOTE" "$BASE"`.
+  Wait for the user's answer. If yes: `git checkout [BASE_BRANCH] && git pull "$REMOTE" [BASE_BRANCH]`.
 
 - **High autonomy** — auto-update and note it:
   ```bash
-  git checkout "$BASE" && git pull "$REMOTE" "$BASE"
+  git checkout [BASE_BRANCH] && git pull "$REMOTE" [BASE_BRANCH]
   ```
   > "Pulled latest $BASE ($AHEAD new commit(s)) before branching."
 
@@ -394,9 +394,8 @@ feat(scope): description [REF]
 
 Body explaining the why.
 EOF
-ROOT=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
-TASK_INVENTORY_JSON=$("$ROOT/bin/rig" task inventory --json) || exit 1
-RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+REPO=$(git rev-parse --show-toplevel)
+RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
 touch "$RIG_DIR/memory/.rig-commit-ok"
 ```
 
@@ -597,9 +596,9 @@ and immediately before the commit. For external or locally ignored Rig files,
 skip this whole commit step and leave no approval sentinel behind.
 
 ```bash
-ROOT=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
-TASK_INVENTORY_JSON=$("$ROOT/bin/rig" task inventory --json) || exit 1
-RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
+ROOT=$(git rev-parse --show-toplevel)
+REPO="$ROOT"
+RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
 if [[ "$RIG_DIR" == "$ROOT/.rig" ]] && ! git -C "$ROOT" check-ignore -q .rig/memory/PROGRESS.md; then
   git -C "$ROOT" add .rig/memory/PROGRESS.md
   touch "$RIG_DIR/memory/.rig-commit-ok"

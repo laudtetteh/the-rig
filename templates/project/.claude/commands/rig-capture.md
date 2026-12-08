@@ -21,7 +21,7 @@ Resolve `REPO="$(git rev-parse --show-toplevel)"` and stop if that fails. Then
 run the wrapper through the Bash tool:
 
 ```bash
-bash "$REPO/bin/rig-capture" -- <command> [args...]
+"$REPO/bin/rig-capture" -- <command> [args...]
 ```
 
 Never reimplement the wrapper inline, and never pipe its output through another
