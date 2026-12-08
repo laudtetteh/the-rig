@@ -4660,8 +4660,7 @@ resolve_historical_base() {
   # of a possibly stale per-entry base_revision. Empty for every other caller,
   # which keeps the content-addressed contract unchanged.
   if [[ -n "$installed_version" ]]; then
-    version_arg=(--installed-version "$installed_version" \
-      --current "$repo_root_abs/$rel")
+    version_arg=(--installed-version "$installed_version")
   fi
   # Issue #963: the values this baseline was rendered with. Passing them lets
   # the resolver reproduce a baseline recorded before a base-branch or
@@ -4682,6 +4681,7 @@ resolve_historical_base() {
     "${version_arg[@]+"${version_arg[@]}"}" \
     "${render_arg[@]+"${render_arg[@]}"}" \
     --repo-root "$repo_root_abs" \
+    --current "$repo_root_abs/$rel" \
     --base-branch "${BASE_BRANCH:-}" \
     --project-name "${PROJECT_NAME:-}" \
     --render-modes "$render_modes" \

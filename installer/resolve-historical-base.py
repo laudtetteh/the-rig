@@ -84,6 +84,7 @@ GENERATOR_PATH = "installer/generate-codex-skills.py"
 COMMANDS_DIR = "templates/project/.claude/commands"
 _TAG_PATTERN = re.compile(r"^v(\d+)(?:\.(\d+))*$")
 _SKILL_PREFIXES = (".agents/skills/", ".codex/skills/")
+LEGACY_MAX_LINE_COMPARISONS = 16384
 
 
 class Refusal(Exception):
@@ -583,21 +584,26 @@ def candidate_contents(args, candidates, generated, seen_commands,
     tag_upstreams = tag_upstreams or {}
     if generated:
         recorded = recorded_render_values(args)
-        generated_base = recorded.get("base_branch", args.base_branch)
         seen = set()
         for tag in candidates:
             generator = tree_id(args.source_repo, tag, GENERATOR_PATH)
             commands = tree_id(args.source_repo, tag, COMMANDS_DIR)
             if generator is None or commands is None:
                 continue
-            key = (generator, commands, tag_upstreams.get(tag))
-            if key in seen:
-                continue
-            seen.add(key)
-            yield tag, generated_candidate(
-                args.source_repo, tag, args.rel, generated_base,
-                seen_commands, tag_upstreams.get(tag)
-            )
+            bases = [recorded.get("base_branch", args.base_branch)]
+            if "base_branch" not in recorded:
+                command = show(args.source_repo, tag, "%s/%s.md" % (
+                    COMMANDS_DIR, skill_command_name(args.rel)[0]))
+                bases.extend(legacy_base_candidates(args, command))
+            for base in dict.fromkeys(bases):
+                key = (generator, commands, tag_upstreams.get(tag), base)
+                if key in seen:
+                    continue
+                seen.add(key)
+                yield tag, generated_candidate(
+                    args.source_repo, tag, args.rel, base,
+                    seen_commands, tag_upstreams.get(tag)
+                )
         return
 
     template = template_path_for(args.rel)
@@ -632,7 +638,59 @@ def recorded_render_values(args):
     }
 
 
-def render_value_sets(args, alternate_upstream=None):
+def legacy_base_candidates(args, raw=None):
+    """Bounded guesses for a pre-render-metadata base branch (#1014).
+
+    The release template does not record a project's old --base-branch value.
+    Its documented default was main; an unchanged placeholder-bearing line in
+    the customized file can reveal another value. Neither is trusted until the
+    complete rendered bytes match the manifest's SHA256.
+    """
+    if ("base" not in (args.render_modes or "").split() or
+            "base_branch" in recorded_render_values(args)):
+        return []
+    candidates = ["main"]
+    if raw is None or not args.current:
+        return candidates
+    try:
+        # A customized file is untrusted input. Keep inference work bounded;
+        # the historical default remains available when the file is too large.
+        if len(raw) > 1048576 or os.path.getsize(args.current) > 1048576:
+            return candidates
+        with open(args.current, encoding="utf-8", newline="") as handle:
+            current_lines = handle.read().splitlines()
+        template_lines = raw.decode("utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return candidates
+    comparisons = 0
+    for line in template_lines:
+        if line.count("[BASE_BRANCH]") != 1 or len(line) > 512:
+            continue
+        prefix, suffix = line.split("[BASE_BRANCH]")
+        pattern = re.compile(r"^" + re.escape(prefix) +
+                             r"([A-Za-z0-9._/-]{1,128})" +
+                             re.escape(suffix) + r"$")
+        for current_line in current_lines:
+            comparisons += 1
+            if comparisons > LEGACY_MAX_LINE_COMPARISONS:
+                # No candidate is trusted without the manifest hash. A large
+                # ambiguous file can refuse convergence rather than consume
+                # unbounded time trying to infer its former branch.
+                return candidates
+            if len(current_line) > 640:
+                continue
+            match = pattern.fullmatch(current_line)
+            if match and match.group(1) not in candidates:
+                value = match.group(1)
+                rc, _ = git(args.repo_root, "check-ref-format", "refs/heads/" + value)
+                if rc == 0:
+                    candidates.append(value)
+                    if len(candidates) >= 32:
+                        return candidates
+    return candidates
+
+
+def render_value_sets(args, alternate_upstream=None, alternate_bases=()):
     """The value sets a baseline could have been rendered with, in order.
 
     Today's project values first (the common case), then the values recorded
@@ -668,6 +726,13 @@ def render_value_sets(args, alternate_upstream=None):
                       alternate_upstream)
         if first(historical):
             yield historical
+    for base in alternate_bases:
+        for upstream in (current_upstream, alternate_upstream):
+            if upstream is None:
+                continue
+            historical = (args.repo_root, base, args.project_name, upstream)
+            if first(historical):
+                yield historical
 
 
 def render_mode_sets(args):
@@ -697,7 +762,9 @@ def matches(args, raw, alternate_upstream=None):
     """The rendering of `raw` that equals the recorded baseline, or None."""
     if raw is None:
         return None
-    for values in render_value_sets(args, alternate_upstream):
+    for values in render_value_sets(
+        args, alternate_upstream, legacy_base_candidates(args, raw)
+    ):
         for modes in render_mode_sets(args):
             for rendered in renderings(raw, values, modes):
                 if sha256(rendered) == args.recorded_hash:
