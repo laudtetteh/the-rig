@@ -1542,7 +1542,7 @@
    "path": "templates/project/.rig/processes/NEW_TASK_WORKFLOW.md"
   },
   {
-   "command": "git checkout -b <branch-name>",
+   "command": "git checkout -b [BRANCH_NAME]",
    "hook": "allow",
    "line": 155,
    "opencode": "allow",
@@ -1678,7 +1678,7 @@
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
-   "command": "  git checkout \"$BASE\" && git pull \"$REMOTE\" \"$BASE\"",
+   "command": "  git checkout [BASE_BRANCH] && git pull \"$REMOTE\" [BASE_BRANCH]",
    "hook": "allow",
    "line": 264,
    "opencode": "allow",

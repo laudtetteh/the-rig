@@ -258,11 +258,11 @@ AHEAD=$(git rev-list HEAD.."$REMOTE/$BASE" --count 2>/dev/null || echo 0)
 - **Low/Medium autonomy** — warn and pause:
   > "`$REMOTE/$BASE` is $AHEAD commit(s) ahead of your current position.
   > Rebase onto the latest before branching? [yes / no — branch anyway]"
-  Wait for the user's answer. If yes: `git checkout "$BASE" && git pull "$REMOTE" "$BASE"`.
+  Wait for the user's answer. If yes: `git checkout [BASE_BRANCH] && git pull "$REMOTE" [BASE_BRANCH]`.
 
 - **High autonomy** — auto-update and note it:
   ```bash
-  git checkout "$BASE" && git pull "$REMOTE" "$BASE"
+  git checkout [BASE_BRANCH] && git pull "$REMOTE" [BASE_BRANCH]
   ```
   > "Pulled latest $BASE ($AHEAD new commit(s)) before branching."
 

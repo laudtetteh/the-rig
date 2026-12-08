@@ -109,7 +109,7 @@ bash_protected_hint() {
   # write guard and by destructive targets.
   local protected_ref protected_entry
   case "$HINT_CMD" in
-    */*|*.*|*'$'*|*'~'*|*pre-commit*|*commit-msg*|*rigpath*) ;;
+    */*|*.*|*'$'*|*'~'*|*pre-commit*|*commit-msg*|*rigpath*|*'git '*checkout*|*'git '*switch*|*'git '*reset*|*'git '*clean*) ;;
     *) return 1 ;;
   esac
   for protected_ref in "${RIG_CRITICAL_RELATIVE[@]}" "${RIG_UNIQUE_BASENAMES[@]}"; do
@@ -133,7 +133,7 @@ bash_protected_hint() {
   # even when no protected path appears as an argument. This runs before the
   # policy read so a missing policy never widens the guard.
   case "$HINT_CMD" in
-    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*|*'git '*'.'*|*'git '*rm*|*'git '*checkout*|*'git '*restore*|*'chmod '*|*'rsync '*|*'cp '*)
+    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*|*'git '*'.'*|*'git '*rm*|*'git '*checkout*|*'git '*restore*|*'git '*switch*|*'git '*reset*|*'git '*clean*|*'chmod '*|*'rsync '*|*'cp '*)
       return 0 ;;
     *'bash '*|*'sh '*|*'zsh '*|*'python3 '*|*'python '*|*'node '*|*'source '*|*'. '*)
       return 0 ;;
@@ -1787,6 +1787,27 @@ def git_config_executes_external():
     return False
 
 
+def git_ref_preserves_protected(ref):
+    # A branch switch is safe only when Git would not change a protected tree
+    # entry. Use a Git tree diff; no shell or external diff driver runs.
+    if not ref or ref.startswith("-") or "$" in ref or chr(96) in ref:
+        return False
+    try:
+        target = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+            capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+        changed = subprocess.run(
+            ["git", "-C", repo, "diff", "--name-only", "-z", "--no-renames",
+             "--no-ext-diff", "--no-textconv", "HEAD", target],
+            capture_output=True, timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    for relative in changed.split(b"\0"):
+        if relative and protected_match(os.path.join(repo, os.fsdecode(relative))):
+            return False
+    return True
+
+
 def check_git(values, ctx, forms):
     index = 0
     subcommand_index = None
@@ -1815,11 +1836,26 @@ def check_git(values, ctx, forms):
     if subcommand_index is None:
         raise Refusal("git without a subcommand")
     subcommand = values[subcommand_index]
+    rest = values[subcommand_index + 1:]
+    if subcommand == "clean":
+        if rest and any(value == "--dry-run" or
+                        (value.startswith("-") and not value.startswith("--") and
+                         "n" in value[1:]) for value in rest):
+            return ""
+        raise Refusal("git clean can remove protected files")
+    if subcommand == "reset":
+        raise Refusal("git reset can replace protected files")
+    if subcommand in ("checkout", "switch"):
+        branch_flag = "-b" if subcommand == "checkout" else "-c"
+        if len(rest) == 2 and rest[0] == branch_flag:
+            return ""
+        if len(rest) == 1 and git_ref_preserves_protected(rest[0]):
+            return ""
+        raise Refusal("git " + subcommand + " can replace protected files")
     if subcommand in GIT_WRITE_SUBCOMMANDS:
         raise Refusal("git write subcommand " + subcommand)
     if subcommand not in GIT_READ_SUBCOMMANDS:
         raise Refusal("git subcommand " + subcommand)
-    rest = values[subcommand_index + 1:]
     if subcommand == "diff":
         if any(value in ("--ext-diff", "--textconv") or value.startswith(
                 ("--ext-diff=", "--textconv=")) for value in rest):
@@ -2198,8 +2234,10 @@ def check_simple(stmt, ctx, env, depth, forms):
             raise Refusal("wrapper prefix " + name)
         return
     if name == "git":
-        if scope or has_ancestor_arg(args, ctx, env, skip_git_c=True):
-            check_git(words(args), ctx, forms)
+        values = words(args)
+        if (scope or has_ancestor_arg(args, ctx, env, skip_git_c=True) or
+                any(value in ("clean", "reset", "checkout", "switch") for value in values)):
+            check_git(values, ctx, forms)
         return
     if base in ("python3", "python"):
         reason = check_interpreter(base, args, ctx, env, depth, forms)

@@ -1205,6 +1205,21 @@ function gitConfigExecutesExternal(ctx) {
   return false;
 }
 
+function gitRefPreservesProtected(ref, ctx) {
+  if (!ref || ref.startsWith("-") || ref.includes("$") || ref.includes(String.fromCharCode(96))) return false;
+  try {
+    const target = execFileSync("git", ["-C", ctx.root, "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                                { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const changed = execFileSync("git", ["-C", ctx.root, "diff", "--name-only", "-z", "--no-renames",
+                                         "--no-ext-diff", "--no-textconv", "HEAD", target],
+                                 { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+    return changed.split("\0").every((relative) => !relative
+      || !protectedMatchPath(path.join(ctx.root, relative), ctx.rules));
+  } catch {
+    return false;
+  }
+}
+
 function checkGit(values, ctx) {
   let index = 0;
   let subcommandIndex = null;
@@ -1228,9 +1243,22 @@ function checkGit(values, ctx) {
   }
   if (subcommandIndex === null) throw new Error("git without a subcommand");
   const subcommand = values[subcommandIndex];
+  const rest = values.slice(subcommandIndex + 1);
+  if (subcommand === "clean") {
+    const dryRun = rest.some((value) => value === "--dry-run"
+      || (value.startsWith("-") && !value.startsWith("--") && value.slice(1).includes("n")));
+    if (rest.length && dryRun) return;
+    throw new Error("git clean can remove protected files");
+  }
+  if (subcommand === "reset") throw new Error("git reset can replace protected files");
+  if (subcommand === "checkout" || subcommand === "switch") {
+    const branchFlag = subcommand === "checkout" ? "-b" : "-c";
+    if (rest.length === 2 && rest[0] === branchFlag) return;
+    if (rest.length === 1 && gitRefPreservesProtected(rest[0], ctx)) return;
+    throw new Error("git " + subcommand + " can replace protected files");
+  }
   if (GIT_WRITE_SUBCOMMANDS.has(subcommand)) throw new Error("git write subcommand " + subcommand);
   if (!GIT_READ_SUBCOMMANDS.has(subcommand)) throw new Error("git subcommand " + subcommand);
-  const rest = values.slice(subcommandIndex + 1);
   if (subcommand === "diff") {
     if (rest.some((value) => ["--ext-diff", "--textconv"].includes(value)
         || value.startsWith("--ext-diff=") || value.startsWith("--textconv="))) {
@@ -1632,7 +1660,10 @@ function checkSimple(stmt, ctx, env, depth) {
       if (value.startsWith("-C")) continue;
       targets.push(values[index]);
     }
-    if (scope || hasAncestorArg(targets, ctx, env)) checkGit(wordsOf(args), ctx);
+    if (scope || hasAncestorArg(targets, ctx, env)
+        || values.some((token) => ["clean", "reset", "checkout", "switch"].includes(token.value))) {
+      checkGit(wordsOf(args), ctx);
+    }
     return;
   }
   if (base === "python3" || base === "python") {

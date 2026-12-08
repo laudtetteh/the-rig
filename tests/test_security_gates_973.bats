@@ -191,6 +191,32 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "Git branch change checks the actual protected tree delta" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 - "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" <<'PY'
+import importlib.util, pathlib, subprocess, sys, tempfile
+spec = importlib.util.spec_from_file_location("snapshot", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as temporary:
+    project = module.build_project(module.HOOK, temporary)
+    root = pathlib.Path(project)
+    def commit(path, value, message):
+        (root / path).write_text(value)
+        subprocess.run(["git", "-C", project, "add", path], check=True)
+        subprocess.run(["git", "-C", project, "commit", "-qm", message], check=True)
+    commit(".mcp.json", "first", "protected baseline")
+    commit("notes.txt", "changed", "ordinary change")
+    command = "git checkout HEAD~1"
+    assert module.hook_verdicts(project, [command])[0]["verdict"] == "allow"
+    assert module.opencode_verdicts(project, [command], module.CORE)[0] == "allow"
+    commit(".mcp.json", "second", "protected change")
+    assert module.hook_verdicts(project, [command])[0]["verdict"] == "deny"
+    assert module.opencode_verdicts(project, [command], module.CORE)[0] == "deny"
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "a snapshot mismatch names the file, line number, and command" {
   command -v node >/dev/null || skip "node is required for the OpenCode surface"
   local tampered="$BATS_TEST_TMPDIR/snapshot.json"

@@ -468,6 +468,36 @@
       "deny": true
     },
     {
+      "name": "bypass-git-reset-hard",
+      "command": "git reset --hard",
+      "deny": true
+    },
+    {
+      "name": "bypass-git-clean-force",
+      "command": "git clean -fd",
+      "deny": true
+    },
+    {
+      "name": "bypass-git-checkout-revision",
+      "command": "git checkout HEAD~1",
+      "deny": true
+    },
+    {
+      "name": "bypass-git-switch-revision",
+      "command": "git switch HEAD~1",
+      "deny": true
+    },
+    {
+      "name": "read-git-clean-dry-run",
+      "command": "git clean -nd",
+      "deny": false
+    },
+    {
+      "name": "safe-git-new-branch",
+      "command": "git checkout -b example-branch",
+      "deny": false
+    },
+    {
       "name": "bypass-chmod-root",
       "command": "chmod -R 000 .",
       "deny": true

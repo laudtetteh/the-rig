@@ -63,6 +63,10 @@ root are refused on both surfaces. For recursive `cp` into the root, the guard
 checks the resulting child path, so `cp -r /tmp/x .` can still create `./x`.
 A trailing slash on the source can copy its contents into the root on BSD
 systems, so `cp -r /tmp/x/ .` is refused.
+Git reset and clean forms that can replace or remove protected files are
+refused without a path operand. A branch switch is allowed only when Git's
+tree diff shows no protected entry would change; branch creation at the
+current commit remains allowed.
 
 **Accepted residual (not closed).** The shell decision is a text scan. A path
 built at runtime — by base64 or another decoding step, by string concatenation

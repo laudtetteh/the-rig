@@ -310,7 +310,11 @@ def collect(hook_path, core_path):
         project = build_project(hook_path, base)
         fences = [(os.path.relpath(path, REPO_ROOT), number, command)
                   for path, number, command in shell_fences(REPO_ROOT)]
-        commands = [command for _, _, command in fences]
+        # The installer renders this placeholder in executable workflows.
+        # Classify what a main-based test install actually runs while keeping
+        # the source text as the stable snapshot key.
+        commands = [command.replace("[BASE_BRANCH]", "main")
+                    for _, _, command in fences]
         hooks = hook_verdicts(project, commands)
         opens = opencode_verdicts(project, commands, core_path)
         entries = []

@@ -590,7 +590,7 @@ to avoid collisions: `TASK_[engineer-initials]-[feature].md`.
 summary instead of the whole stream:
 
 ```bash
-bash "$(git rev-parse --show-toplevel)/bin/rig-capture" -- <command> [args...]
+"$(git rev-parse --show-toplevel)/bin/rig-capture" -- <command> [args...]
 ```
 
 Use it for test suites, build logs, `git log`, and large diffs. Do not use it
