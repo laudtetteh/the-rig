@@ -161,10 +161,10 @@ The report is a rollback contract, not a log:
   back to.
 
 Reports and conflict reports are ignored inside repo-tracked installs through
-`$RIG_DIR/.gitignore` (`/upgrade-reports/`, `/upgrade-conflicts/`). A root
-`.rig-backup/` is **not** added to that ignore file in `repo` or `local` mode:
-check `git status` and keep it out of commits. `stealth` excludes `.rig-backup/`
-automatically.
+`$RIG_DIR/.gitignore` (`/upgrade-reports/`, `/upgrade-conflicts/`). In `repo`
+and `local` mode, the project-root `.rig-backup/` is ignored through
+`/.rig-backup/` in `.git/info/exclude`; `$RIG_DIR/.gitignore` also ignores its
+own backup directory. `stealth` excludes `.rig-backup/` automatically.
 
 Nothing prunes reports, conflict reports, or timestamped backups today, except
 the preflight snapshot, which keeps the five most recent. Retention is planned
