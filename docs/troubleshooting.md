@@ -516,6 +516,35 @@ temporary ref. A rename to a genuinely different existing branch remains an erro
 
 ---
 
+## `gh pr edit` fails with a Projects (classic) GraphQL error
+
+**Symptom:** `gh pr edit` exits with a `projectCards` or Projects (classic)
+deprecation error while changing a pull request's title, body, or labels.
+
+**Fix:** Use the GitHub REST API through `gh api`. Send title and body changes
+to `repos/OWNER/REPO/pulls/NUMBER` with `--method PATCH --input FILE`; send
+label changes to `repos/OWNER/REPO/issues/NUMBER/labels`. Read the PR back
+after each change to verify the result. For a multiline body, write exact JSON
+to a file and pass that file to `--input`.
+
+```bash
+gh api repos/OWNER/REPO/pulls/NUMBER --method PATCH --input pr-update.json
+gh pr view NUMBER --json title,body,labels,isDraft
+```
+
+---
+
+## A pull request has reviewed labels but is still not mergeable
+
+**Check:** `gh pr view NUMBER --json isDraft,mergeable,headRefOid`.
+
+A draft PR is not mergeable while `isDraft` is `true`, regardless of its review
+labels or the `mergeable` conflict result. Once the PR is ready for review,
+mark it ready with `gh pr ready NUMBER` and recheck the reviewed head and
+required CI before merging.
+
+---
+
 ## `gh` uses the wrong account or reports unexpected authentication failures
 
 **Symptom:** `gh` uses a different account than `gh auth status` shows as active,
