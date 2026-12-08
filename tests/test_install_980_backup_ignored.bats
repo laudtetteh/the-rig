@@ -93,6 +93,29 @@ assert_no_backup_staged() {
   assert_no_backup_staged
 }
 
+@test "external tracking: project-root upgrade backups stay out of git (#1013)" {
+  local ext="$TEST_ROOT/rig-ext"
+  install_project external merge --rig-dir "$ext"
+  [ "$status" -eq 0 ]
+
+  printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
+  install_project external upgrade --rig-dir "$ext"
+  [ "$status" -eq 0 ]
+  [ -d "$TEST_PROJECT/.rig-backup" ]
+
+  run git -C "$TEST_PROJECT" check-ignore -q ".rig-backup/20260101/app.env"
+  [ "$status" -eq 0 ]
+  grep -qxF '/.rig-backup/' "$TEST_PROJECT/.git/info/exclude"
+  run git -C "$TEST_PROJECT" status --porcelain
+  [ "$status" -eq 0 ]
+  [[ "$output" != *".rig-backup/"* ]] || return 1
+  assert_no_backup_staged
+
+  install_project external upgrade --rig-dir "$ext"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx '/.rig-backup/' "$TEST_PROJECT/.git/info/exclude")" -eq 1 ]
+}
+
 # A project installed before this fix has no managed line anywhere. The next
 # upgrade must repair it, even when .rig/.gitignore is a preserved
 # customization that the copy loop refuses to overwrite.
