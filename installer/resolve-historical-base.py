@@ -84,6 +84,7 @@ GENERATOR_PATH = "installer/generate-codex-skills.py"
 COMMANDS_DIR = "templates/project/.claude/commands"
 _TAG_PATTERN = re.compile(r"^v(\d+)(?:\.(\d+))*$")
 _SKILL_PREFIXES = (".agents/skills/", ".codex/skills/")
+LEGACY_MAX_LINE_COMPARISONS = 16384
 
 
 class Refusal(Exception):
@@ -661,6 +662,7 @@ def legacy_base_candidates(args, raw=None):
         template_lines = raw.decode("utf-8").splitlines()
     except (OSError, UnicodeError):
         return candidates
+    comparisons = 0
     for line in template_lines:
         if line.count("[BASE_BRANCH]") != 1 or len(line) > 512:
             continue
@@ -669,6 +671,14 @@ def legacy_base_candidates(args, raw=None):
                              r"([A-Za-z0-9._/-]{1,128})" +
                              re.escape(suffix) + r"$")
         for current_line in current_lines:
+            comparisons += 1
+            if comparisons > LEGACY_MAX_LINE_COMPARISONS:
+                # No candidate is trusted without the manifest hash. A large
+                # ambiguous file can refuse convergence rather than consume
+                # unbounded time trying to infer its former branch.
+                return candidates
+            if len(current_line) > 640:
+                continue
             match = pattern.fullmatch(current_line)
             if match and match.group(1) not in candidates:
                 value = match.group(1)

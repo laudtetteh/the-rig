@@ -936,6 +936,34 @@ Original body.
   [[ "$output" == *"does not record"* ]]
 }
 
+@test "legacy base inference bounds work on ambiguous large files" {
+  run python3 - "$RESOLVER" "$TEMP_DIR" <<'PY'
+import importlib.util
+import pathlib
+import subprocess
+import sys
+from types import SimpleNamespace
+
+spec = importlib.util.spec_from_file_location("historical_base", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+project = pathlib.Path(sys.argv[2]) / "project"
+project.mkdir()
+subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
+current = project / "ship.md"
+raw = "".join(f"prefix{i:03d} [BASE_BRANCH] suffix\n" for i in range(64)).encode()
+current.write_text("noise\n" * 512 + "prefix063 release/old suffix\n")
+args = SimpleNamespace(render_modes="base", recorded_render=None,
+                       current=str(current), repo_root=str(project))
+# A very late match is not worth an unbounded scan; the manifest proof will
+# fail closed. A nearby match still recovers an ordinary legacy branch.
+assert module.legacy_base_candidates(args, raw) == ["main"]
+current.write_text("prefix000 release/old suffix\n" + "noise\n" * 512)
+assert module.legacy_base_candidates(args, raw) == ["main", "release/old"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "legacy generated Codex mirror recovers the old base branch" {
   _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
 See https://github.com/[UPSTREAM_REPO]
