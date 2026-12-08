@@ -1269,7 +1269,9 @@ names = {"manifest_provenance","stealth_status","manifest_mode_hash","stale_mani
 present = {c["name"] for c in d["checks"]}
 assert names <= present
 for c in d["checks"]:
-    assert set(c) in ({"name","ok","state","detail"}, {"name","ok","state","detail","fix"})
+    base = {"name","ok","state","detail"}
+    retention = {"source","retention_days"} if c["name"] == "transcript_retention" else set()
+    assert base <= set(c) <= base | {"fix"} | retention
     assert c["state"] in ("pass","fail","skipped","advisory") and c["ok"] is (c["state"] != "fail")
     assert ("fix" in c) <= (c["state"] in ("fail", "advisory"))
     assert isinstance(c["ok"], bool) and isinstance(c["detail"], str)'
@@ -1286,7 +1288,9 @@ EOF
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"])
 for c in d["checks"]:
-    assert set(c) in ({"name","ok","state","detail"}, {"name","ok","state","detail","fix"})
+    base = {"name","ok","state","detail"}
+    retention = {"source","retention_days"} if c["name"] == "transcript_retention" else set()
+    assert base <= set(c) <= base | {"fix"} | retention
     assert c["state"] in ("pass","fail","skipped","advisory") and c["ok"] is (c["state"] != "fail")
     assert ("fix" in c) <= (c["state"] in ("fail", "advisory"))
     assert isinstance(c["ok"], bool) and isinstance(c["detail"], str)
@@ -1666,7 +1670,7 @@ assert item["state"] == "advisory", item
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -Fq 'ADVISORY  context_snapshot_size:'
   printf '%s' "$output" | grep -Fq '9000 characters'
-  printf '%s' "$output" | grep -Fq 'Rig health: healthy, 1 advisory'
+  printf '%s' "$output" | grep -Fq 'Rig health: healthy, 2 advisory'
 }
 
 @test "rig-status health prose maps advisory-only output to healthy" {
@@ -1675,7 +1679,7 @@ assert item["state"] == "advisory", item
 
   run "$CASE_DIR/bin/rig" doctor --health
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | grep -Fq 'Rig health: healthy, 1 advisory'
+  printf '%s' "$output" | grep -Fq 'Rig health: healthy, 2 advisory'
 
   run python3 - "$command_file" "$output" <<'PY'
 import pathlib
