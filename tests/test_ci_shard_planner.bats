@@ -164,3 +164,29 @@ if over:
     raise SystemExit(f"shards over the {target_seconds}s wall-clock target: {over}")
 PYEOF
 }
+
+@test "CI timing measurement assigns each TAP result to the preceding interval" {
+  run python3 - "$REPO_ROOT/tests/measure-ci-timings.py" <<'PYEOF'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("measure_ci_timings", sys.argv[1])
+measure = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(measure)
+measure.test_counts = lambda files: {"tests/a.bats": 2, "tests/b.bats": 1}
+
+job = "bats test suite (shard 0, ~1m)\tRun tests\t"
+events = [
+    ("00", "1..3"),
+    ("10", "ok 1 first"),
+    ("30", "ok 2 second"),
+    ("35", "ok 3 third"),
+    ("50", "##[endgroup]"),
+]
+log = "\n".join(f"{job}2026-12-08T00:00:{second}.000000Z {event}" for second, event in events)
+matrix = [{"shard": 0, "files": "tests/a.bats tests/b.bats"}]
+durations = measure.file_seconds(log, matrix)
+assert durations == {"tests/a.bats": [30.0], "tests/b.bats": [5.0]}, durations
+PYEOF
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
