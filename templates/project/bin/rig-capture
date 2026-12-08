@@ -116,8 +116,20 @@ if [[ -z "$rig_dir" ]]; then
 fi
 
 capture_dir="$rig_dir/memory/captures"
+# Check before mkdir too: otherwise mkdir -p could create a captures directory
+# through a symlinked memory component before we reject it.
+if [[ -L "$rig_dir" || -L "$rig_dir/memory" || -L "$capture_dir" ]]; then
+  printf 'rig-capture: capture directory is symlinked: %s\n' "$capture_dir" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
 if ! mkdir -p "$capture_dir" 2>/dev/null; then
   printf 'rig-capture: cannot create capture directory: %s\n' "$capture_dir" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
+# Never rotate through a symlinked Rig/memory/captures component: that would
+# let a capture aimed at this Rig delete logs in an unrelated directory.
+if [[ -L "$rig_dir" || -L "$rig_dir/memory" || -L "$capture_dir" ]]; then
+  printf 'rig-capture: capture directory is symlinked: %s\n' "$capture_dir" >&2
   exit "$RIG_EXIT_UNAVAILABLE"
 fi
 # The summary promises an absolute path, even when $RIG_DIR came in relative.
@@ -232,9 +244,10 @@ fi
 printf '\nrig-capture: exit %s\n' "$command_status"
 
 # Bound the local log collection before a later preflight snapshot copies it.
-# Only our completed, regular .log files are candidates. Keep the log named in
-# this invocation's summary even if it alone exceeds the size cap; never touch
-# another file type, a symlink, or a live capture with a recent mtime.
+# Only regular files matching the capture filename pattern are candidates;
+# a filename alone does not prove which process wrote them. Keep the log named
+# in this invocation's summary even if it alone exceeds the size cap; never
+# touch another file type, a symlink, or a recent capture.
 if ! python3 - "$capture_dir" "$log" "$CAPTURE_MAX_AGE_DAYS" \
   "$CAPTURE_MAX_FILES" "$CAPTURE_MAX_BYTES" <<'PY'
 import os

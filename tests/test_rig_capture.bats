@@ -257,6 +257,51 @@ PY
   [ "$(find "$dir" -maxdepth 1 -type f -name '20260101T000000Z-large-*.log' | wc -l | tr -d ' ')" -eq 1 ]
 }
 
+@test "capture: a symlinked captures directory cannot rotate outside Rig" {
+  local outside="$BATS_TEST_TMPDIR/outside-captures"
+  mkdir -p "$outside"
+  printf 'keep outside\n' > "$outside/20250101T000000Z-old.log"
+  python3 - "$outside/20250101T000000Z-old.log" <<'PY'
+import os, sys, time
+os.utime(sys.argv[1], (time.time() - 31 * 86400, time.time() - 31 * 86400))
+PY
+  ln -s "$outside" "$PROJECT/.rig/memory/captures"
+
+  run bash "$CAPTURE" -- echo current
+  [ "$status" -eq 69 ]
+  [[ "$output" == *"capture directory is symlinked"* ]] || return 1
+  [ "$(cat "$outside/20250101T000000Z-old.log")" = "keep outside" ]
+}
+
+@test "capture: a symlinked memory directory creates nothing outside Rig" {
+  local outside="$BATS_TEST_TMPDIR/outside-memory"
+  mkdir -p "$outside"
+  rmdir "$PROJECT/.rig/memory"
+  ln -s "$outside" "$PROJECT/.rig/memory"
+
+  run bash "$CAPTURE" -- echo current
+  [ "$status" -eq 69 ]
+  [[ "$output" == *"capture directory is symlinked"* ]] || return 1
+  [ ! -e "$outside/captures" ]
+}
+
+@test "capture: a symlinked Rig directory cannot rotate outside logs" {
+  local outside="$BATS_TEST_TMPDIR/outside-rig"
+  mkdir -p "$outside/memory/captures"
+  printf 'keep outside\n' > "$outside/memory/captures/20250101T000000Z-old.log"
+  python3 - "$outside/memory/captures/20250101T000000Z-old.log" <<'PY'
+import os, sys, time
+os.utime(sys.argv[1], (time.time() - 31 * 86400, time.time() - 31 * 86400))
+PY
+  ln -s "$outside" "$BATS_TEST_TMPDIR/rig-link"
+  export RIG_CAPTURE_RIG_DIR="$BATS_TEST_TMPDIR/rig-link"
+
+  run bash "$CAPTURE" -- echo current
+  [ "$status" -eq 69 ]
+  [[ "$output" == *"capture directory is symlinked"* ]] || return 1
+  [ "$(cat "$outside/memory/captures/20250101T000000Z-old.log")" = "keep outside" ]
+}
+
 @test "capture: upgrade rollback removes the new executable and refuses nothing" {
   local project="$BATS_TEST_TMPDIR/rollback-project"
   local old="$BATS_TEST_TMPDIR/installer-v1.29.2"
