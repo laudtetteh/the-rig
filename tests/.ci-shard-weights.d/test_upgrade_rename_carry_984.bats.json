@@ -1,0 +1,100 @@
+{
+  "file": "tests/test_upgrade_rename_carry_984.bats",
+  "measurements": [
+    {
+      "seconds": 37.7,
+      "sources": {
+        "analysis_head": "9893a2abcd356906442b9750d2a3d70f24b92148",
+        "run_ids": [
+          "48111469271"
+        ],
+        "job_ids": [
+          147637602413
+        ],
+        "matrix": "planned:15 at 9893a2abcd356906442b9750d2a3d70f24b92148",
+        "tap_result_interval_seconds": 37.701474,
+        "test_count": 7,
+        "method": "sum of preceding TAP result intervals, starting at the plan",
+        "run_conclusion": "success",
+        "selection": "three comparable hosted runs; final active value is their median"
+      }
+    },
+    {
+      "seconds": 56.5,
+      "sources": {
+        "analysis_head": "0116ac23e78685a63ef0657ccbb0041ec4c2843d",
+        "run_ids": [
+          "48114427535"
+        ],
+        "job_ids": [
+          147648006620
+        ],
+        "matrix": "planned:15 at 0116ac23e78685a63ef0657ccbb0041ec4c2843d",
+        "tap_result_interval_seconds": 56.500014,
+        "test_count": 7,
+        "method": "sum of preceding TAP result intervals, starting at the plan",
+        "run_conclusion": "success",
+        "selection": "three comparable hosted runs; final active value is their median"
+      }
+    },
+    {
+      "seconds": 51.7,
+      "sources": {
+        "analysis_head": "5e46d1e8a952075292e99ecf9f25659d37c92202",
+        "run_ids": [
+          "48123078420"
+        ],
+        "job_ids": [
+          147678759565
+        ],
+        "matrix": "planned:15 at 5e46d1e8a952075292e99ecf9f25659d37c92202",
+        "tap_result_interval_seconds": 51.663986,
+        "test_count": 7,
+        "method": "sum of preceding TAP result intervals, starting at the plan",
+        "run_conclusion": "success",
+        "selection": "three comparable hosted runs; final active value is their median"
+      }
+    },
+    {
+      "seconds": 51.7,
+      "sources": {
+        "analysis_head": "multiple historical checkouts; see per_run",
+        "run_ids": [
+          "48111469271",
+          "48114427535",
+          "48123078420"
+        ],
+        "job_ids": [
+          147637602413,
+          147648006620,
+          147678759565
+        ],
+        "matrix": "planned:15 at each per_run analysis_head",
+        "per_run": [
+          {
+            "run_id": "48111469271",
+            "job_id": 147637602413,
+            "analysis_head": "9893a2abcd356906442b9750d2a3d70f24b92148",
+            "seconds": 37.701474
+          },
+          {
+            "run_id": "48114427535",
+            "job_id": 147648006620,
+            "analysis_head": "0116ac23e78685a63ef0657ccbb0041ec4c2843d",
+            "seconds": 56.500014
+          },
+          {
+            "run_id": "48123078420",
+            "job_id": 147678759565,
+            "analysis_head": "5e46d1e8a952075292e99ecf9f25659d37c92202",
+            "seconds": 51.663986
+          }
+        ],
+        "test_count": 7,
+        "method": "median of three comparable hosted totals",
+        "run_conclusion": "success",
+        "selection": "active aggregate of three comparable hosted runs"
+      }
+    }
+  ]
+}
