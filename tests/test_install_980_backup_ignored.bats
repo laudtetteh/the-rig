@@ -98,6 +98,14 @@ assert_no_backup_staged() {
   install_project external merge --rig-dir "$ext"
   [ "$status" -eq 0 ]
 
+  # Simulate an existing external install from before the ignore fix.
+  grep -qxF '/.rig-backup/' "$TEST_PROJECT/.git/info/exclude"
+  grep -vxF '/.rig-backup/' "$TEST_PROJECT/.git/info/exclude" \
+    > "$TEST_ROOT/exclude.tmp"
+  mv "$TEST_ROOT/exclude.tmp" "$TEST_PROJECT/.git/info/exclude"
+  run git -C "$TEST_PROJECT" check-ignore -q ".rig-backup/20260101/app.env"
+  [ "$status" -ne 0 ]
+
   printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
   install_project external upgrade --rig-dir "$ext"
   [ "$status" -eq 0 ]
