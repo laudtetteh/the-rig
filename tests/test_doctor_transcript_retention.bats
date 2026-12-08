@@ -71,6 +71,13 @@ PY
   retention_assert skipped 'no provider selected'
 }
 
+@test "doctor honors an explicit empty selection despite leftover Claude settings" {
+  printf '{"schema_version":1,"agents":[]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  printf '{"cleanupPeriodDays":7}\n' > "$CASE_DIR/.claude/settings.json"
+  run "$CASE_DIR/bin/rig" doctor --json
+  retention_assert skipped 'no provider selected'
+}
+
 @test "doctor keeps Codex and OpenCode retention unknown" {
   printf '{"schema_version":1,"agents":["codex","opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   run "$CASE_DIR/bin/rig" doctor --json
@@ -78,6 +85,16 @@ PY
   [[ "$output" == *'opencode retention unknown'* ]]
   [[ "$output" == *'.codex/config.toml absent'* ]]
   [[ "$output" == *'.config/opencode/opencode.json absent'* ]]
+}
+
+@test "doctor keeps JSON output for an extremely long explicit retention window" {
+  printf '{"cleanupPeriodDays":999999999999999999999}\n' > "$CASE_DIR/.claude/settings.json"
+  cat > "$CASE_DIR/bin/rig-session-index.py" <<'PY'
+#!/usr/bin/env python3
+print('{"sessions":[]}')
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  retention_assert advisory '999999999999999999999 days' 999999999999999999999
 }
 
 @test "doctor uses last activity and says an old transcript may be unavailable" {

@@ -2265,7 +2265,8 @@ check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_di
 # settings or commands.
 target_state = rig / "install-targets.json"
 target_metadata_invalid = False
-if not target_state.exists() and not target_state.is_symlink():
+target_metadata_absent = not target_state.exists() and not target_state.is_symlink()
+if target_metadata_absent:
     target_agents = []
     check("install_targets", True, "legacy install: no target metadata; infer providers from present files and manifest", state=SKIPPED)
 else:
@@ -2897,7 +2898,7 @@ def retention_setting(path):
         return "malformed", None
 
 claude_selected = ("claude" in target_agents or
-                   (not target_agents and (claude_settings.exists() or
+                   (target_metadata_absent and (claude_settings.exists() or
                     ".claude/settings.json" in manifest_paths)))
 other_selected = [name for name in ("codex", "opencode") if name in target_agents]
 if target_metadata_invalid:
@@ -2949,7 +2950,12 @@ else:
                     env={**os.environ, "RIG_ROOT": str(root), "RIG_DIR": str(rig)},
                     capture_output=True, text=True, encoding="utf-8", timeout=10)
                 rows = json.loads(result.stdout).get("sessions", []) if result.returncode == 0 else []
-                cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=retention_days)
+                now = datetime.datetime.now(datetime.timezone.utc)
+                # A provider can accept a very large integer. No representable
+                # session date predates a window longer than Python's calendar.
+                cutoff = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+                          if retention_days > (now.date() - datetime.date.min).days
+                          else now - datetime.timedelta(days=retention_days))
                 old = []
                 for row in rows:
                     if not isinstance(row, dict) or row.get("provider") != "claude":
