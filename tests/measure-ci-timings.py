@@ -2,7 +2,8 @@
 """Measure per-file Bats wall clock from GitHub Actions logs.
 
 Bats prints TAP (`ok N <title>`), and GitHub attaches a timestamp to every log
-line, so the gap between consecutive results is each test's duration. Tests are
+line. A result marks the end of its test, so the gap from the preceding result
+(or the TAP plan for the first test) is its duration. Tests are
 numbered continuously across the files of one shard, so cumulative `@test`
 counts in the planner's current matrix map a test number back to its file.
 
@@ -51,6 +52,7 @@ def resolve_repo(override):
 REPO = resolve_repo(None)
 TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+)Z (.*)$")
 TAP = re.compile(r"^(?:not ok|ok) (\d+) ")
+TAP_PLAN = re.compile(r"^1\.\.\d+(?:\s|$)")
 SHARD_JOB = re.compile(r"bats test suite \(shard (\d+),")
 
 
@@ -135,9 +137,10 @@ def file_seconds(log_text, matrix):
         if not results:
             continue
         per_test = {}
-        for index, (number, when) in enumerate(results):
-            following = results[index + 1][1] if index + 1 < len(results) else events[-1][0]
-            per_test[number] = max(0.0, (following - when).total_seconds())
+        previous = next((when for when, text in events if TAP_PLAN.match(text)), events[0][0])
+        for number, when in results:
+            per_test[number] = max(0.0, (when - previous).total_seconds())
+            previous = when
         counts = test_counts(files)
         cursor = 1
         for name in files:
