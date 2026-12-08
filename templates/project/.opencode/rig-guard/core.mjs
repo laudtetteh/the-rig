@@ -1765,7 +1765,8 @@ function checkWriter(name, args, ctx, env) {
       // cp into the project root creates one child per source. Check those
       // children so an ordinary `cp -r /tmp/x .` stays allowed while copying
       // a protected basename (or an ancestor of one) is still refused.
-      const resolvedDestination = resolveWord(destination, ctx);
+      const expandedDestination = expandWord(destination, env, ctx);
+      const resolvedDestination = expandedDestination.unknown ? null : resolveWord(expandedDestination.value, ctx);
       if (name === "cp" && recursive && resolvedDestination === canonicalPath(ctx.root)) {
         const sources = directory === null ? positionals.slice(0, -1) : positionals;
         for (const source of sources) {

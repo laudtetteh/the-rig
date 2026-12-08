@@ -519,6 +519,11 @@
       "deny": false
     },
     {
+      "name": "safe-recursive-cp-root-from-command-variable",
+      "command": "ROOT=\"$PWD\"; cp -r /tmp/x \"$ROOT\"",
+      "deny": false
+    },
+    {
       "name": "bypass-recursive-cp-root-trailing-slash",
       "command": "cp -r /tmp/x/ .",
       "deny": true,
