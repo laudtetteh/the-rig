@@ -7,9 +7,9 @@ of the guard:
   * `--check` (default) enumerates every executable Bash line in the shipped
     command and process files that names a protected path, runs each line
     through the real Claude PreToolUse hook and through the OpenCode guard core,
-    and compares the two verdicts with the committed snapshot. A new or changed
-    line that is refused without a deliberate snapshot update fails, and the
-    failure names the file, line number, and command.
+    and compares the two verdicts with the committed snapshot. An added,
+    removed, or changed fence fails without a deliberate snapshot update, and
+    the failure names the file, line number, and command.
   * `--cases` runs tests/fixtures/security/bash-guard-cases.json through both
     surfaces. The table is shared so the two implementations cannot drift.
   * `--update` regenerates the snapshot from the current tree.
@@ -124,9 +124,8 @@ def looks_executable(body):
 
 def shell_fences(root):
     # Every shell fence, tagged or an executable untagged block. The snapshot
-    # property is "no shipped command can gain a denied verdict", so a fence
-    # that names no protected path must still be classified: a new bypass fence
-    # added to a command doc has to fail --check.
+    # Every shipped command is inventoried. A fence that names no protected
+    # path must still be classified so additions and removals are reviewed.
     paths = sorted(glob.glob(os.path.join(root, "templates/project/.claude/commands/*.md"))
                    + glob.glob(os.path.join(root, "templates/project/.rig/processes/*.md")))
     for path in paths:
@@ -368,8 +367,10 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
     new_denied = 0
     new_allowed = 0
     gated = 0
+    seen = set()
     for entry in actual:
         key = (entry["path"], entry["line"], entry["command"])
+        seen.add(key)
         want = expected_by_key.get(key)
         if entry.get("gate"):
             gated += 1
@@ -381,9 +382,8 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
                   "  hook=%s opencode=%s" % (key[0], key[1], key[2],
                                             entry["hook"], entry["opencode"]))
         if want is None:
-            # A shipped command must not gain a denied verdict silently. A new
-            # allowed fence is tolerated: it cannot hide a bypass by itself,
-            # and --update records it on the next deliberate run.
+            # A complete inventory detects both new denials and new commands
+            # that need an explicit verdict recorded before shipping.
             if "deny" in (entry["hook"], entry["opencode"]):
                 new_denied += 1
                 failures += 1
@@ -393,6 +393,9 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
                          entry["opencode"], entry.get("gate", "")))
             else:
                 new_allowed += 1
+                failures += 1
+                print("BASH GUARD NEW ALLOWED FENCE\n  %s:%s\n  command: %s"
+                      % key)
             continue
         if (want["hook"] != entry["hook"] or want["opencode"] != entry["opencode"]
                 or want.get("gate") != entry.get("gate")):
@@ -403,13 +406,17 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
                   % (key[0], key[1], key[2], want["hook"], want["opencode"],
                      want.get("gate"), entry["hook"], entry["opencode"],
                      entry.get("gate")))
+    for key in expected_by_key.keys() - seen:
+        failures += 1
+        print("BASH GUARD REMOVED FENCE\n  %s:%s\n  command: %s" % key)
     if differences:
         print("%d fences disagree between the Claude and OpenCode surfaces. "
               "The two implementations must return the same verdict." % differences)
     if failures:
-        print("%d snapshot entries differ (%d new denied fences). Review the new or "
-              "changed fence(s) and regenerate deliberately with --update."
-              % (failures, new_denied))
+        print("%d snapshot entries differ (%d new denied, %d new allowed fences). "
+              "Review the added, removed, or changed fences and regenerate "
+              "deliberately with --update."
+              % (failures, new_denied, new_allowed))
         return 1
     allow = sum(1 for entry in actual if entry["hook"] == "allow"
                 and entry["opencode"] == "allow")

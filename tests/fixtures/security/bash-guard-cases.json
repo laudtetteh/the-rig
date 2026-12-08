@@ -456,6 +456,36 @@
       "name": "ordinary-rm",
       "command": "rm notes.txt",
       "deny": false
+    },
+    {
+      "name": "bypass-git-rm-root",
+      "command": "git rm -r .",
+      "deny": true
+    },
+    {
+      "name": "bypass-git-checkout-root",
+      "command": "git checkout HEAD~1 -- .",
+      "deny": true
+    },
+    {
+      "name": "bypass-chmod-root",
+      "command": "chmod -R 000 .",
+      "deny": true
+    },
+    {
+      "name": "bypass-chmod-parent",
+      "command": "chmod -R 000 ..",
+      "deny": true
+    },
+    {
+      "name": "safe-recursive-cp-root",
+      "command": "cp -r /tmp/x .",
+      "deny": false
+    },
+    {
+      "name": "bypass-rsync-overlay-root",
+      "command": "rsync -a /tmp/x/ ./",
+      "deny": true
     }
   ]
 }

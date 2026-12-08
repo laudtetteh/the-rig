@@ -57,7 +57,10 @@ file, so a missing or older policy cannot widen the guard. Mutating verbs are
 also refused when their operand is an **ancestor** of a protected path (for
 example `mv .claude`, `rm -r .rig`, `find .github -delete`,
 `chmod -R .claude`), because removing or rewriting the containing directory
-removes the governance files themselves.
+removes the governance files themselves. Root-targeted `git rm` and `git checkout`
+writes, `chmod -R` on the project root, and `rsync` overlays into the
+root are refused on both surfaces. For recursive `cp` into the root, the guard
+checks the resulting child path, so `cp -r /tmp/x .` can still create `./x`.
 
 **Accepted residual (not closed).** The shell decision is a text scan. A path
 built at runtime — by base64 or another decoding step, by string concatenation

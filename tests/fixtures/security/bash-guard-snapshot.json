@@ -3,10 +3,10 @@
  "differences": [],
  "fences": [
   {
-   "command": "bash \"$REPO/bin/rig-capture\" -- <command> [args...]",
-   "hook": "deny",
+   "command": "\"$REPO/bin/rig-capture\" -- <command> [args...]",
+   "hook": "allow",
    "line": 23,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-capture.md"
   },
   {
@@ -626,45 +626,45 @@
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
-   "command": "cat > /tmp/ship-commit-msg.txt << 'EOF'\n[approved commit message]\nEOF\nROOT=$(git rev-parse --show-toplevel)\nTASK_INVENTORY_JSON=$(\"$ROOT/bin/rig\" task inventory --json) || exit 1\nRIG_DIR=$(printf '%s' \"$TASK_INVENTORY_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"rig_dir\"])')\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
-   "hook": "deny",
+   "command": "cat > /tmp/ship-commit-msg.txt << 'EOF'\n[approved commit message]\nEOF\nREPO=$(git rev-parse --show-toplevel)\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
+   "hook": "allow",
    "line": 726,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "RIG_COMMIT_POLICY=guarded git commit -F /tmp/ship-commit-msg.txt",
    "gate": "commit",
    "hook": "deny",
-   "line": 736,
+   "line": 735,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "   gh issue comment [N] --body \"Implemented in PR #[M].\n\n   Actual scope: [one sentence on what was actually built]\n   Deviations: [any changes from the original issue description, or 'none']\"",
    "hook": "allow",
-   "line": 781,
+   "line": 780,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" ]] || exit 1\nBASE=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null | head -1)\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1\nCOUNT=$(git rev-list --count \"$REMOTE/$BASE\"..HEAD 2>/dev/null || echo 0)\ncat <<EOF\nBranch:       $BRANCH\nPushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)\nRange:        $REMOTE/$BASE..HEAD\nBase branch:  $BASE\n\nManual PR checklist (pr-host: none):\n- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.\n- [ ] Title: <type(scope): description> with the configured tracker reference.\n- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.\n- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.\n- [ ] Labels: apply the project's type:/area: conventions when the host supports them.\n- [ ] Request review, then merge through the host's own flow.\nEOF\ngit log --oneline \"$REMOTE/$BASE\"..HEAD",
    "hook": "allow",
-   "line": 805,
+   "line": 804,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "CURRENT_BRANCH=$(git branch --show-current)\nEXISTING_PR=$(gh pr list --head \"$CURRENT_BRANCH\" --json number,title,url --jq '.[0]' 2>/dev/null || echo \"\")",
    "hook": "allow",
-   "line": 836,
+   "line": 835,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "PR_NUMBER=$(echo \"$EXISTING_PR\" | python3 -c \"import json,sys; print(json.load(sys.stdin)['number'])\" 2>/dev/null || echo \"\")\nPR_BODY=$(gh pr view \"$PR_NUMBER\" --json body -q .body 2>/dev/null || echo \"\")\nBASE=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nCOMMITS=$(git log \"$REMOTE/${BASE}\"..HEAD --format=\"%s\" 2>/dev/null)",
    "hook": "allow",
-   "line": 846,
+   "line": 845,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -672,21 +672,21 @@
    "command": "python3 -c 'import json,sys; json.dump({\"title\": sys.argv[1], \"body\": open(sys.argv[2]).read()}, open(sys.argv[3], \"w\"))' \\\n  \"[updated title]\" /tmp/ship-pr-body.md /tmp/ship-pr-payload.json\ngh api repos/{owner}/{repo}/pulls/[N] --method PATCH --input /tmp/ship-pr-payload.json\ngh pr view [N] --json title,body",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 879,
+   "line": 878,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# Check both common paths (GitHub accepts both)\nREPO=$(git rev-parse --show-toplevel)\ncat \"$REPO/.github/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/.github/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || \\\ncat \"$REPO/docs/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/docs/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || \\\ncat \"$REPO/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || echo \"\"",
    "hook": "allow",
-   "line": 896,
+   "line": 895,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" && \"$BRANCH\" != \"$BASE\" ]] || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1",
    "hook": "allow",
-   "line": 983,
+   "line": 982,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -694,21 +694,21 @@
    "command": "cat > /tmp/ship-pr-body.md << 'EOF'\n[filled-in template or fallback]\nEOF\ngh pr create \\\n  --title \"type(scope): description\" \\\n  --body-file /tmp/ship-pr-body.md \\\n  --base [BASE_BRANCH] \\\n  --label \"type: [type]\" \\\n  --label \"area: [area]\"",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 1002,
+   "line": 1001,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "REPO=$(git rev-parse --show-toplevel)\nPR_NUMBER=[N]\nTRACKER_JSON=$(python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\") || exit 1\nTRACKING=$(printf '%s' \"$TRACKER_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"tracker\"])') || exit 1\nREVIEW_DIR=$(mktemp -d)\nPR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {\n  status=$?\n  [ \"$status\" -eq 3 ] || exit 1\n  PR_LABELS=\n}\ngh pr view \"$PR_NUMBER\" --json number,state,isDraft,headRefOid,title,body,labels,commits > \"$REVIEW_DIR/pr.json\"\ngh pr diff \"$PR_NUMBER\" --name-only > \"$REVIEW_DIR/files.txt\" || exit 1\nREVIEW_ARGS=(--pr \"$REVIEW_DIR/pr.json\" --files \"$REVIEW_DIR/files.txt\" --issue-tracking \"$TRACKING\" --payload-out \"$REVIEW_DIR/payload.json\")\nif [ -n \"$PR_LABELS\" ]; then\n  REVIEW_ARGS+=(--pr-labels \"$PR_LABELS\")\nfi\nif [[ \"$TRACKING\" == github ]] && gh api graphql \\\n  -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:50){nodes{number}}}}}' \\\n  -F o='{owner}' -F r='{repo}' -F n=\"$PR_NUMBER\" > \"$REVIEW_DIR/closing.json\"; then\n  REVIEW_ARGS+=(--closing \"$REVIEW_DIR/closing.json\")\nfi\n\"$REPO/bin/rig\" pr review-metadata \"${REVIEW_ARGS[@]}\"\necho \"review exit: $?\"",
    "hook": "allow",
-   "line": 1031,
+   "line": 1030,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "gh pr view \"$PR_NUMBER\" --json state,mergedAt",
    "hook": "allow",
-   "line": 1136,
+   "line": 1135,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -1338,37 +1338,37 @@
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
-   "command": "POLLER=\"${TMPDIR:-/tmp}/rig-watch-poller\"\n# Write the Poller source block below to \"$POLLER\" once, then:\nbash \"$POLLER\" --pr 123 --pr 456 --interval 60 --timeout 3600",
-   "hook": "deny",
+   "command": "POLLER=\"${TMPDIR:-/tmp}/rig-watch-poller\"\n# Write the Poller source block below to \"$POLLER\" once, then:\nchmod 700 \"$POLLER\"\n\"$POLLER\" --pr 123 --pr 456 --interval 60 --timeout 3600",
+   "hook": "allow",
    "line": 150,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "gh pr view <N> --json state,headRefOid --jq '{state: .state, head: .headRefOid}'",
    "hook": "allow",
-   "line": 179,
+   "line": 180,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "gh pr checks <N> --json name,state,bucket,link,description",
    "hook": "allow",
-   "line": 202,
+   "line": 203,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "   gh pr view <N> --json number,state,isDraft,headRefOid,title,body,labels,commits > /tmp/pr-<N>.json\n   gh pr diff <N> --name-only > /tmp/pr-<N>-files.txt\n   PR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {\n     status=$?\n     [ \"$status\" -eq 3 ] || exit 1\n     PR_LABELS=\n   }\n   REVIEW_ARGS=(--pr /tmp/pr-<N>.json --files /tmp/pr-<N>-files.txt)\n   if [ -n \"$PR_LABELS\" ]; then\n     REVIEW_ARGS+=(--pr-labels \"$PR_LABELS\")\n   fi\n   \"$REPO/bin/rig\" pr review-metadata \"${REVIEW_ARGS[@]}\"",
    "hook": "allow",
-   "line": 274,
+   "line": 275,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "#!/usr/bin/env bash\n# Portable review-loop poller for the rig-watch command.\n# Exit: 0 all green, 1 failed check or unreadable gh response, 2 timeout, 64 usage.\nset -u\n\nPRS=()\nINTERVAL=60\nTIMEOUT=3600\nJSON=0\n\nwhile [ \"$#\" -gt 0 ]; do\n  case \"$1\" in\n    --pr)\n      [ \"$#\" -ge 2 ] || { echo \"rig-watch: --pr needs a value\" >&2; exit 64; }\n      PRS+=(\"$2\"); shift 2 ;;\n    --interval)\n      [ \"$#\" -ge 2 ] || { echo \"rig-watch: --interval needs a value\" >&2; exit 64; }\n      INTERVAL=\"$2\"; shift 2 ;;\n    --timeout)\n      [ \"$#\" -ge 2 ] || { echo \"rig-watch: --timeout needs a value\" >&2; exit 64; }\n      TIMEOUT=\"$2\"; shift 2 ;;\n    --json)\n      JSON=1; shift ;;\n    *)\n      echo \"rig-watch: unknown argument: $1\" >&2; exit 64 ;;\n  esac\ndone\n\n[ \"${#PRS[@]}\" -gt 0 ] || { echo \"rig-watch: at least one --pr is required\" >&2; exit 64; }\n\nfor PR in \"${PRS[@]}\"; do\n  case \"$PR\" in\n    ''|*[!0-9]*) echo \"rig-watch: --pr wants a PR number, got: $PR\" >&2; exit 64 ;;\n  esac\ndone\ncase \"$INTERVAL\" in\n  ''|*[!0-9]*) echo \"rig-watch: --interval must be a whole number of seconds\" >&2; exit 64 ;;\nesac\ncase \"$TIMEOUT\" in\n  ''|*[!0-9]*) echo \"rig-watch: --timeout must be a whole number of seconds\" >&2; exit 64 ;;\nesac\n\n# Keep the executable name out of a slash-delimited path literal: the Codex\n# generator rewrites `/rig-<name>` tokens inside fenced examples too, which\n# turns this assignment into `...$rig-watch.$$` and breaks under `set -u`.\nWATCH_NAME=rig-watch\nSTATE_DIR=\"${TMPDIR:-/tmp}/${WATCH_NAME}.$$\"\nmkdir -p \"$STATE_DIR\" || exit 69\ntrap 'rm -rf \"$STATE_DIR\"' EXIT HUP INT TERM\n\ncheck_state() {\n  # \"$1\" is a PR number. Prints \"<state>|<counts>\"; state is\n  # pass, pending, fail, or error. The counts are gh's own buckets.\n  local raw\n  if ! raw=\"$(gh pr checks \"$1\" --json bucket 2>\"$STATE_DIR/stderr\")\"; then\n    printf 'error|%s\\n' \"$(tr '\\n' ' ' < \"$STATE_DIR/stderr\" | cut -c1-200)\"\n    return 0\n  fi\n  printf '%s' \"$raw\" | python3 -c '\nimport json, sys\n\ntry:\n    checks = json.load(sys.stdin)\nexcept ValueError:\n    print(\"error|unreadable gh JSON\")\n    raise SystemExit(0)\nif not isinstance(checks, list):\n    print(\"error|gh returned a non-list payload\")\n    raise SystemExit(0)\nbuckets = [str(item.get(\"bucket\") or \"\") for item in checks]\nknown = (\"pass\", \"fail\", \"pending\", \"skipping\", \"cancel\")\nif any(bucket in (\"fail\", \"cancel\") for bucket in buckets):\n    state = \"fail\"\nelif buckets and all(bucket in (\"pass\", \"skipping\") for bucket in buckets):\n    state = \"pass\"\nelse:\n    # Empty, pending, or an unrecognised bucket: never report green.\n    state = \"pending\"\ncounts = \" \".join(\n    \"%s=%d\" % (name, buckets.count(name))\n    for name in known\n    if buckets.count(name)\n)\nextra = sorted(bucket for bucket in set(buckets) if bucket not in known)\nif extra:\n    counts = (counts + \" \" if counts else \"\") + \" \".join(\n        \"%s=%d\" % (name, buckets.count(name)) for name in extra\n    )\nprint(\"%s|%s\" % (state, counts or \"no checks reported\"))\n'\n}\n\njson_string() {\n  python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' \"$1\"\n}\n\nprint_summary() {\n  # \"$1\" is the summary text and \"$2\" the exit code.\n  if [ \"$JSON\" -eq 1 ]; then\n    printf '{\"summary\":%s,\"exit\":%s}\\n' \"$(json_string \"$1\")\" \"$2\"\n  else\n    printf 'rig-watch summary: %s\\n' \"$1\"\n  fi\n}\n\nSTART=$SECONDS\nwhile :; do\n  ALL_PASS=1\n  SUMMARY=\"\"\n  for PR in \"${PRS[@]}\"; do\n    RESULT=\"$(check_state \"$PR\")\"\n    STATE=\"${RESULT%%|*}\"\n    DETAIL=\"${RESULT#*|}\"\n    PREVIOUS=\"\"\n    [ -f \"$STATE_DIR/$PR.previous\" ] && PREVIOUS=\"$(cat \"$STATE_DIR/$PR.previous\")\"\n    if [ \"$STATE\" != \"$PREVIOUS\" ]; then\n      if [ \"$JSON\" -eq 1 ]; then\n        printf '{\"pr\":%s,\"state\":\"%s\",\"detail\":%s}\\n' \"$PR\" \"$STATE\" \"$(json_string \"$DETAIL\")\"\n      else\n        printf '#%s %s - %s\\n' \"$PR\" \"$STATE\" \"$DETAIL\"\n      fi\n      printf '%s\\n' \"$STATE\" > \"$STATE_DIR/$PR.previous\"\n    fi\n    SUMMARY=\"${SUMMARY}#${PR} ${STATE} (${DETAIL}) \"\n    [ \"$STATE\" = \"pass\" ] || ALL_PASS=0\n  done\n\n  if [ \"$ALL_PASS\" -eq 1 ]; then\n    print_summary \"${SUMMARY% }\" 0\n    exit 0\n  fi\n  case \"$SUMMARY\" in\n    *\" error (\"*|*\" fail (\"*)\n      print_summary \"${SUMMARY% }\" 1\n      exit 1\n      ;;\n  esac\n  if [ \"$((SECONDS - START))\" -ge \"$TIMEOUT\" ]; then\n    print_summary \"timeout after ${TIMEOUT}s - ${SUMMARY% }\" 2\n    exit 2\n  fi\n  sleep \"$INTERVAL\"\ndone",
    "hook": "deny",
-   "line": 348,
+   "line": 349,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
@@ -1685,45 +1685,45 @@
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
-   "command": "cat > /tmp/commit-msg.txt << 'EOF'\nfeat(scope): description [REF]\n\nBody explaining the why.\nEOF\nROOT=$(cd \"$(git rev-parse --show-toplevel)\" && pwd -P)\nTASK_INVENTORY_JSON=$(\"$ROOT/bin/rig\" task inventory --json) || exit 1\nRIG_DIR=$(printf '%s' \"$TASK_INVENTORY_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"rig_dir\"])')\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
-   "hook": "deny",
+   "command": "cat > /tmp/commit-msg.txt << 'EOF'\nfeat(scope): description [REF]\n\nBody explaining the why.\nEOF\nREPO=$(git rev-parse --show-toplevel)\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
+   "hook": "allow",
    "line": 391,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "RIG_COMMIT_POLICY=guarded git commit -F /tmp/commit-msg.txt",
    "gate": "commit",
    "hook": "deny",
-   "line": 403,
+   "line": 402,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "   gh issue comment [N] --body \"Implemented in PR #[M].\n\n   Actual scope: [one sentence on what was actually built]\n   Deviations: [any changes from the original issue description, or 'none']\"",
    "hook": "allow",
-   "line": 446,
+   "line": 445,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" ]] || exit 1\nBASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1\nCOUNT=$(git rev-list --count \"$REMOTE/$BASE\"..HEAD 2>/dev/null || echo 0)\ncat <<EOF\nBranch:       $BRANCH\nPushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)\nRange:        $REMOTE/$BASE..HEAD\nBase branch:  $BASE\n\nManual PR checklist (pr-host: none):\n- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.\n- [ ] Title: <type(scope): description> with the configured tracker reference.\n- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.\n- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.\n- [ ] Labels: apply the project's type:/area: conventions when the host supports them.\n- [ ] Request review, then merge through the host's own flow.\nEOF\ngit log --oneline \"$REMOTE/$BASE\"..HEAD",
    "hook": "allow",
-   "line": 469,
+   "line": 468,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "# Check all common PR template paths\ncat .github/pull_request_template.md 2>/dev/null || \\\ncat .github/PULL_REQUEST_TEMPLATE.md 2>/dev/null || \\\ncat docs/pull_request_template.md 2>/dev/null || \\\ncat docs/PULL_REQUEST_TEMPLATE.md 2>/dev/null || \\\ncat pull_request_template.md 2>/dev/null || \\\ncat PULL_REQUEST_TEMPLATE.md 2>/dev/null",
    "hook": "allow",
-   "line": 502,
+   "line": 501,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" && \"$BRANCH\" != \"$BASE\" ]] || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1",
    "hook": "allow",
-   "line": 555,
+   "line": 554,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
@@ -1731,15 +1731,16 @@
    "command": "cat > /tmp/pr-body.md << 'EOF'\n[filled-in template or fallback]\nEOF\ngh pr create --title \"...\" --body-file /tmp/pr-body.md --base [BASE_BRANCH] \\\n  --label \"type: [type]\" --label \"area: [area]\"",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 574,
+   "line": 573,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
-   "command": "ROOT=$(cd \"$(git rev-parse --show-toplevel)\" && pwd -P)\nTASK_INVENTORY_JSON=$(\"$ROOT/bin/rig\" task inventory --json) || exit 1\nRIG_DIR=$(printf '%s' \"$TASK_INVENTORY_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"rig_dir\"])')\nif [[ \"$RIG_DIR\" == \"$ROOT/.rig\" ]] && ! git -C \"$ROOT\" check-ignore -q .rig/memory/PROGRESS.md; then\n  git -C \"$ROOT\" add .rig/memory/PROGRESS.md\n  touch \"$RIG_DIR/memory/.rig-commit-ok\"\n  RIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-task housekeeping [REF]\"\nelse\n  echo \"Rig memory is external or locally ignored; no housekeeping commit is needed.\"\nfi",
+   "command": "ROOT=$(git rev-parse --show-toplevel)\nREPO=\"$ROOT\"\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\nif [[ \"$RIG_DIR\" == \"$ROOT/.rig\" ]] && ! git -C \"$ROOT\" check-ignore -q .rig/memory/PROGRESS.md; then\n  git -C \"$ROOT\" add .rig/memory/PROGRESS.md\n  touch \"$RIG_DIR/memory/.rig-commit-ok\"\n  RIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-task housekeeping [REF]\"\nelse\n  echo \"Rig memory is external or locally ignored; no housekeeping commit is needed.\"\nfi",
+   "gate": "commit",
    "hook": "deny",
-   "line": 599,
-   "opencode": "deny",
+   "line": 598,
+   "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {

@@ -238,6 +238,11 @@ def lint(root):
         is_template = rel.parts[0] == "templates"
         for number, line in enumerate(content.splitlines(), 1):
             for name, pattern in PATTERNS.items():
+                # JSON quoting adds a backslash after the trailing X's of a
+                # valid mktemp template. The source fence is linted separately.
+                if (name == "mktemp_suffix" and template_path ==
+                        "tests/fixtures/security/bash-guard-snapshot.json"):
+                    continue
                 allowed = ALLOW.get((template_path, name))
                 if pattern.search(line) and not (allowed and allowed.search(line)):
                     findings.append(f"{rel}:{number}: {name}")

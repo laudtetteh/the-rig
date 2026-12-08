@@ -11,10 +11,9 @@
 #
 # The snapshot is the regression the design note asked for: every shipped Bash
 # fence in templates/project/.claude/commands/*.md and
-# templates/project/.rig/processes/*.md that names a protected path has a
-# committed verdict. A new or changed fence that is refused without a
-# deliberate snapshot update fails, and the failure names the file, line, and
-# command.
+# templates/project/.rig/processes/*.md has a committed verdict. An added,
+# removed, or changed fence fails without a
+# deliberate snapshot update, and the failure names the file, line, and command.
 #
 # Run with: bats tests/test_security_gates_973.bats
 
@@ -168,6 +167,28 @@ PY
     --check --snapshot-file "$pruned"
   [ "$status" -ne 0 ] || return 1
   [[ "$output" == *"NEW DENIED FENCE"* ]] || return 1
+}
+
+@test "snapshot inventory detects a removed denial and a new allowance" {
+  run python3 - "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" <<'PY'
+import contextlib, importlib.util, io, sys
+spec = importlib.util.spec_from_file_location("snapshot", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+denied = {"path": "templates/project/test.md", "line": 1,
+          "command": "rm .mcp.json", "hook": "deny", "opencode": "deny"}
+allowed = {"path": "templates/project/test.md", "line": 2,
+           "command": "echo safe", "hook": "allow", "opencode": "allow"}
+module.load_snapshot = lambda _: [denied]
+module.collect = lambda _hook, _core: [allowed]
+output = io.StringIO()
+with contextlib.redirect_stdout(output):
+    status = module.check("hook", "core")
+assert status == 1, output.getvalue()
+assert "BASH GUARD REMOVED FENCE" in output.getvalue(), output.getvalue()
+assert "BASH GUARD NEW ALLOWED FENCE" in output.getvalue(), output.getvalue()
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "a snapshot mismatch names the file, line number, and command" {

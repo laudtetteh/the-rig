@@ -150,7 +150,8 @@ otherwise run it in the foreground and hand the wait to the user:
 ```bash
 POLLER="${TMPDIR:-/tmp}/rig-watch-poller"
 # Write the Poller source block below to "$POLLER" once, then:
-bash "$POLLER" --pr 123 --pr 456 --interval 60 --timeout 3600
+chmod 700 "$POLLER"
+"$POLLER" --pr 123 --pr 456 --interval 60 --timeout 3600
 ```
 
 Record the exact command you ran. If the poller cannot start, say why and stop —

@@ -133,7 +133,7 @@ bash_protected_hint() {
   # even when no protected path appears as an argument. This runs before the
   # policy read so a missing policy never widens the guard.
   case "$HINT_CMD" in
-    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*)
+    *'$'*|*'?'*|*'['*|*'*'*|*'{'*|*'.claude'*|*'.codex'*|*'.cursor'*|*'.opencode'*|*'.github'*|*'.rig'*|*'.git'*|*'bin/rig'*|*'rig-config'*|*'rig-path.py'*|*'rig-tracker-config.py'*|*'git '*'.'*|*'git '*rm*|*'git '*checkout*|*'git '*restore*|*'chmod '*|*'rsync '*)
       return 0 ;;
     *'bash '*|*'sh '*|*'zsh '*|*'python3 '*|*'python '*|*'node '*|*'source '*|*'. '*)
       return 0 ;;
@@ -2032,9 +2032,18 @@ def in_scope(args, ctx, forms, env):
     return False
 
 
-def has_ancestor_arg(args, ctx, env):
+def has_ancestor_arg(args, ctx, env, skip_git_c=False):
+    skip_next = False
     for token in args:
         if token[3]:
+            continue
+        if skip_next:
+            skip_next = False
+            continue
+        if skip_git_c and token[0] == "-C":
+            skip_next = True
+            continue
+        if skip_git_c and token[0].startswith("-C"):
             continue
         value, unknown = expand_word(token[0], env, ctx)
         if unknown:
@@ -2189,7 +2198,7 @@ def check_simple(stmt, ctx, env, depth, forms):
             raise Refusal("wrapper prefix " + name)
         return
     if name == "git":
-        if scope:
+        if scope or has_ancestor_arg(args, ctx, env, skip_git_c=True):
             check_git(words(args), ctx, forms)
         return
     if base in ("python3", "python"):

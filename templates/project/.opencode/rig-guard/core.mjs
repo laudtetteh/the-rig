@@ -1624,7 +1624,15 @@ function checkSimple(stmt, ctx, env, depth) {
     return;
   }
   if (name === "git") {
-    if (scope) checkGit(wordsOf(args), ctx);
+    const targets = [];
+    const values = args.filter((token) => !token.op);
+    for (let index = 0; index < values.length; index += 1) {
+      const value = values[index].value;
+      if (value === "-C") { index += 1; continue; }
+      if (value.startsWith("-C")) continue;
+      targets.push(values[index]);
+    }
+    if (scope || hasAncestorArg(targets, ctx, env)) checkGit(wordsOf(args), ctx);
     return;
   }
   if (base === "python3" || base === "python") {
@@ -1721,7 +1729,23 @@ function checkWriter(name, args, ctx, env) {
     for (const value of positionals) checks.push([value, true]);
   } else if (["cp", "install", "rsync", "scp"].includes(name)) {
     const destination = directory !== null ? directory : (positionals.length ? positionals[positionals.length - 1] : null);
-    if (destination !== null) checks.push([destination, recursive]);
+    if (destination !== null) {
+      // cp into the project root creates one child per source. Check those
+      // children so an ordinary `cp -r /tmp/x .` stays allowed while copying
+      // a protected basename (or an ancestor of one) is still refused.
+      const resolvedDestination = resolveWord(destination, ctx);
+      if (name === "cp" && recursive && resolvedDestination === canonicalPath(ctx.root)) {
+        const sources = directory === null ? positionals.slice(0, -1) : positionals;
+        for (const source of sources) {
+          const expanded = expandWord(source, env, ctx);
+          if (expanded.unknown) throw new Error("cp write to an unresolved source");
+          const basename = path.basename(expanded.value.replace(/\/+$/, ""));
+          checks.push([path.join(ctx.root, basename), true]);
+        }
+      } else {
+        checks.push([destination, recursive]);
+      }
+    }
   } else if (name === "dd") {
     for (const value of values) {
       if (value.startsWith("of=")) checks.push([value.split("=").slice(1).join("="), false]);
