@@ -897,6 +897,70 @@ Original body.
   [[ "$output" == *"[BASE_BRANCH]"* ]] || return 1
 }
 
+@test "legacy base recovery extracts an old branch only when its rendered hash matches" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  _release v1.35.0
+  mkdir -p "$TEMP_DIR/project/.claude/commands"
+  printf '%s\n' '<!-- local note -->' '--base release/old' \
+    > "$TEMP_DIR/project/.claude/commands/ship.md"
+  local baseline
+  baseline="$(_sha256_string "--base release/old
+")"
+  _resolve --rel .claude/commands/ship.md --recorded-hash "$baseline" \
+    --repo-root "$TEMP_DIR/project" --current "$TEMP_DIR/project/.claude/commands/ship.md" \
+    --base-branch develop --render-modes base --output "$TEMP_DIR/legacy-base.out"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cat "$TEMP_DIR/legacy-base.out")" = '--base release/old' ]
+
+  _resolve --rel .claude/commands/ship.md \
+    --recorded-hash "$(_sha256_string 'unrelated forged hash')" \
+    --repo-root "$TEMP_DIR/project" --current "$TEMP_DIR/project/.claude/commands/ship.md" \
+    --base-branch develop --render-modes base
+  [ "$status" -eq 1 ]
+}
+
+@test "legacy base recovery refuses when no old value survives on disk" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+"
+  _release v1.35.0
+  mkdir -p "$TEMP_DIR/project/.claude/commands"
+  printf '%s\n' '<!-- replaced all base lines -->' \
+    > "$TEMP_DIR/project/.claude/commands/ship.md"
+  _resolve --rel .claude/commands/ship.md \
+    --recorded-hash "$(_sha256_string "--base release/old
+")" \
+    --repo-root "$TEMP_DIR/project" --current "$TEMP_DIR/project/.claude/commands/ship.md" \
+    --base-branch develop --render-modes base
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not record"* ]]
+}
+
+@test "legacy generated Codex mirror recovers the old base branch" {
+  _write_template ".claude/commands/ship.md" "--base [BASE_BRANCH]
+See https://github.com/[UPSTREAM_REPO]
+"
+  mkdir -p "$SOURCE_REPO/installer"
+  cp "$REPO_ROOT/installer/generate-codex-skills.py" "$SOURCE_REPO/installer/"
+  printf 'old/rig\n' > "$SOURCE_REPO/installer/upstream-repo.txt"
+  _release v1.35.0
+  printf 'new/rig\n' > "$SOURCE_REPO/installer/upstream-repo.txt"
+  local generated="$TEMP_DIR/generated"
+  RIG_UPSTREAM_REPO=old/rig python3 "$SOURCE_REPO/installer/generate-codex-skills.py" --output "$generated" \
+    --base-branch release/old "$SOURCE_REPO/templates/project/.claude/commands/ship.md"
+  local baseline="$(_sha256 "$generated/ship/references/command.md")"
+  mkdir -p "$TEMP_DIR/project/.agents/skills/ship/references"
+  cp "$generated/ship/references/command.md" \
+    "$TEMP_DIR/project/.agents/skills/ship/references/command.md"
+  _resolve --rel .agents/skills/ship/references/command.md \
+    --recorded-hash "$baseline" --repo-root "$TEMP_DIR/project" \
+    --current "$TEMP_DIR/project/.agents/skills/ship/references/command.md" \
+    --base-branch develop --render-modes 'base upstream' \
+    --output "$TEMP_DIR/generated-base.out"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_sha256 "$TEMP_DIR/generated-base.out")" = "$baseline" ]
+}
+
 @test "a path's render modes substitute only the placeholders it receives" {
   _write_template ".claude/commands/upgrade.md" "--base [BASE_BRANCH]
 see https://github.com/[UPSTREAM_REPO]/x
