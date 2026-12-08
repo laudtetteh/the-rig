@@ -933,7 +933,7 @@ Original body.
     --repo-root "$TEMP_DIR/project" --current "$TEMP_DIR/project/.claude/commands/ship.md" \
     --base-branch develop --render-modes base
   [ "$status" -eq 1 ]
-  [[ "$output" == *"does not record"* ]]
+  [[ "$output" == *"does not record"* ]] || return 1
 }
 
 @test "legacy base inference bounds work on ambiguous large files" {
