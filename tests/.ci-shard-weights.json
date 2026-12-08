@@ -184,5 +184,5 @@
   "tests/test_provider_governance_coverage.bats": 12.4,
   "tests/test_security_gates_973.bats": 350.0,
   "tests/test_doctor_transcript_retention.bats": 30.0,
-  "_provisional_1018": "tests/test_doctor_transcript_retention.bats: 30.0 s provisional weight for ten fixture-only tests measured at 25.4 s locally; replace from the first hosted run that includes #1018."
+  "_provisional_1018": "tests/test_doctor_transcript_retention.bats: 30.0 s provisional weight for thirteen fixture-only tests measured at 22.4 s locally; replace from the first hosted run that includes #1018."
 }

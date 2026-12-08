@@ -65,6 +65,15 @@ PY
   retention_assert advisory 'unknown: malformed project local settings'
 }
 
+@test "doctor treats deeply nested settings JSON as malformed" {
+  python3 - "$CASE_DIR/.claude/settings.json" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text('{"cleanupPeriodDays":1,"nested":' + '[' * 1100 + '0' + ']' * 1100 + '}')
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  retention_assert advisory 'unknown: malformed project shared settings'
+}
+
 @test "doctor skips retention when no provider is selected" {
   printf '{"schema_version":1,"agents":[]}\n' > "$CASE_DIR/.rig/install-targets.json"
   run "$CASE_DIR/bin/rig" doctor --json
@@ -95,6 +104,32 @@ print('{"sessions":[]}')
 PY
   run "$CASE_DIR/bin/rig" doctor --json
   retention_assert advisory '999999999999999999999 days' 999999999999999999999
+}
+
+@test "doctor reports a malformed session-index envelope without losing JSON" {
+  cat > "$CASE_DIR/bin/rig-session-index.py" <<'PY'
+#!/usr/bin/env python3
+import os
+print(os.environ["RIG_INDEX_PAYLOAD"])
+PY
+  local payload
+  for payload in 'null' '[]' '{"sessions":null}' '{"sessions":3}'; do
+    run env RIG_INDEX_PAYLOAD="$payload" "$CASE_DIR/bin/rig" doctor --json
+    retention_assert advisory 'Rig session index unavailable' 30
+  done
+}
+
+@test "doctor handles equal old dates with unlike project labels" {
+  cat > "$CASE_DIR/bin/rig-session-index.py" <<'PY'
+#!/usr/bin/env python3
+import json
+print(json.dumps({"sessions": [
+    {"provider":"claude", "project":"fixture-project", "last_activity_at":"2020-02-02T00:00:00Z"},
+    {"provider":"claude", "project":1, "last_activity_at":"2020-02-02T00:00:00Z"}
+]}))
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  retention_assert advisory 'last active 2020-02-02' 30
 }
 
 @test "doctor uses last activity and says an old transcript may be unavailable" {

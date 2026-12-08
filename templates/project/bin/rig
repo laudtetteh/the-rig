@@ -2857,7 +2857,7 @@ for path in json_files:
         if handle is None:
             raise ValueError("not a regular file")
         with handle: json.load(handle)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         bad_json.append(f"{path.relative_to(root)}: {exc}")
 if json_files:
     check("settings_json", not bad_json, "valid" if not bad_json else "; ".join(bad_json),
@@ -2894,7 +2894,7 @@ def retention_setting(path):
         if type(value) is not int or value < 1:
             return "malformed", None
         return "explicit", value
-    except (OSError, UnicodeError, ValueError):
+    except (OSError, UnicodeError, ValueError, RecursionError):
         return "malformed", None
 
 claude_selected = ("claude" in target_agents or
@@ -2949,7 +2949,12 @@ else:
                      "--project", "current", "--provider", "claude"],
                     env={**os.environ, "RIG_ROOT": str(root), "RIG_DIR": str(rig)},
                     capture_output=True, text=True, encoding="utf-8", timeout=10)
-                rows = json.loads(result.stdout).get("sessions", []) if result.returncode == 0 else []
+                if result.returncode != 0:
+                    raise ValueError("session index failed")
+                payload = json.loads(result.stdout)
+                if not isinstance(payload, dict) or not isinstance(payload.get("sessions"), list):
+                    raise ValueError("malformed session index")
+                rows = payload["sessions"]
                 now = datetime.datetime.now(datetime.timezone.utc)
                 # A provider can accept a very large integer. No representable
                 # session date predates a window longer than Python's calendar.
@@ -2964,14 +2969,15 @@ else:
                     try:
                         when = datetime.datetime.fromisoformat(activity.replace("Z", "+00:00"))
                         if when.tzinfo is not None and when < cutoff:
-                            old.append((when, row.get("project") or str(root)))
+                            project = row.get("project")
+                            old.append((when, project if isinstance(project, str) and project else str(root)))
                     except (AttributeError, TypeError, ValueError):
                         continue
                 if old:
-                    oldest, project = min(old)
+                    oldest, project = min(old, key=lambda pair: pair[0])
                     item["detail"] += (f"; oldest Rig Claude session last active {oldest.date()} "
                                        f"in {project}: provider transcript may be unavailable")
-            except (OSError, ValueError, subprocess.TimeoutExpired):
+            except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
                 item["detail"] += "; Rig session index unavailable for age comparison"
 
 # The per-install manifest records exactly which optional commands were selected.
