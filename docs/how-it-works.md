@@ -1131,7 +1131,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 |---|---|---|---|
 | `base-branch:` | `main` | Any branch name | The integration branch all PRs target |
 | `git-remote:` | `origin` | Any git remote name | Remote used for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons; branch pushes keep the branch's own upstream |
-| `housekeeping:` | `direct-push` | `direct-push` \| `pr-required` | How `/rig-post-merge` handles memory-update commits |
+| `housekeeping:` | `pr-required` | `pr-required` \| `direct-push` \| `ask` | Whether guarded housekeeping and small upgrades may commit directly to the base branch; `ask` requires a user choice before either path |
 | `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which issue tracker is required; shapes ref format in commit messages and intake wizard |
 | `issue-creator:` | `user` | `user` \| `agent` | GitHub only: `agent` drafts the exact issue and files it after separate approval; `user` waits for the user to provide a number |
 | `secret-scanner:` | `gitleaks` | `gitleaks` \| `none` | Secret scanning on commit; `none` makes `.husky/pre-commit` skip it, and any other value runs gitleaks |
