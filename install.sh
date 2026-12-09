@@ -1640,6 +1640,7 @@ REPAIR_STALE=false
 SKIP_GIT_HOOKS=false       # set via --skip-git-hooks    (stealth: skip .git/hooks/ writes)
 INSTALL_FEATURE_DOCS=false # set via --feature-docs      (gates doc-feature/feature-context/etc.)
 INSTALL_SUBAGENTS=false    # set via --subagents          (gates subagent-start.sh + SubagentStart hook)
+INSTALL_AUTO_APPROVE_MD=false # set via --auto-approve-md (fresh project brain only)
 INSTALL_CONTRIBUTE=false   # set via --contribute         (gates rig-gaps.md + rig-propose.md)
 INSTALL_NOTIFICATIONS=false
 _FLAG_NO_GITHUB_TEMPLATES=false # set via --no-github-templates (omit .github/)
@@ -1670,6 +1671,7 @@ for arg in "$@"; do
     --skip-git-hooks)   SKIP_GIT_HOOKS=true ;;
     --feature-docs)     INSTALL_FEATURE_DOCS=true ;;
     --subagents)        INSTALL_SUBAGENTS=true ;;
+    --auto-approve-md)  INSTALL_AUTO_APPROVE_MD=true ;;
     --contribute)       INSTALL_CONTRIBUTE=true ;;
     --notifications)    INSTALL_NOTIFICATIONS=true ;;
     --no-github-templates) _FLAG_NO_GITHUB_TEMPLATES=true ;;
@@ -1775,6 +1777,8 @@ for arg in "$@"; do
       echo "                        Installs subagent-start.sh and wires the SubagentStart"
       echo "                        event in settings.json. Skipped by default — add for"
       echo "                        projects that use Claude Code multi-agent workflows."
+      echo "  --auto-approve-md     Opt in to safe Rig Markdown note auto-approval for a"
+      echo "                        fresh project CLAUDE.md; existing settings are preserved."
       echo "  --contribute          Install Rig contributor commands (opt-in)."
       echo "                        Installs /rig-gaps and /rig-propose. Useful for"
       echo "                        developers who maintain The Rig or a fork."
@@ -7993,6 +7997,10 @@ PYEOF
 
   blank
   info "Scaffolding into: $TARGET"
+  _CLAUDE_MD_PREEXISTED=false
+  if [[ -e "$TARGET/CLAUDE.md" || -L "$TARGET/CLAUDE.md" ]]; then
+    _CLAUDE_MD_PREEXISTED=true
+  fi
   info "Project name:     $PROJECT_NAME"
   if [[ "$RIG_TRACKING" == "external" ]]; then
     info ".rig/ location:   $EXTERNAL_RIG_DIR (external)"
@@ -8746,6 +8754,19 @@ PYEOF
         fi
       fi
     fi
+  fi
+
+  # Apply a fresh user's explicit opt-in after every Rig-owned CLAUDE.md
+  # substitution, including the external/stealth path rewrite above. Its
+  # template-off manifest baseline stays intact. CLAUDE.md is user-owned, so
+  # its explicit local value is preserved by the upgrade ownership rule.
+  if [[ "$INSTALL_AUTO_APPROVE_MD" == true && "$_CLAUDE_MD_PREEXISTED" != true &&
+        "$AGENT_DRY_RUN" != true && -f "$TARGET/CLAUDE.md" ]] &&
+     guard_destination_before_write "$TARGET" "$TARGET/CLAUDE.md" "CLAUDE.md"; then
+    sed_inplace 's/^auto-approve-md: off\([[:space:]]*#.*\)\{0,1\}$/auto-approve-md: on\1/' "$TARGET/CLAUDE.md"
+    record_report_artifact "refresh" "$TARGET" "CLAUDE.md" \
+      "" "" "" "$(sha256_file "$TARGET/CLAUDE.md")" \
+      "$(manifest_artifact_mode "$TARGET/CLAUDE.md")" "file" ""
   fi
 
   # ── REPO/LOCAL/EXTERNAL: keep project-root upgrade backups out of git ────

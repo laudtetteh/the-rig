@@ -21,6 +21,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | `issue-ref-example:` | *(unset)* | any reference example | Example shown in instructions and errors |
 | `issue-creator:` | `user` | `user`, `agent` | GitHub only: whether the agent may draft an issue after per-issue approval |
 | `task-intake:` | `required` | `required`, `suggest`, `off` | Whether multi-file change requests route through `/rig-task` before work starts: `required` offers and waits, `suggest` offers without waiting, `off` removes routing and the pause |
+| `auto-approve-md:` | `off` | `off`, `on` | Opts into automatic PermissionRequest approval for safe Rig Markdown notes; `--auto-approve-md` sets `on` on a fresh install |
 | `secret-scanner:` | `gitleaks` | `gitleaks`, `none` | Secret scanning on commit |
 | `commit-cleanup:` | `yes` | `yes`, `no` | Strip known tool footers from commit messages |
 | `progress-keep:` | `20` | `off`, or a positive integer | Newest `PROGRESS.md` entries kept by `/rig-wrap`; older entries move to `PROGRESS_archive.md` |
@@ -354,6 +355,20 @@ Every value changes guidance only. The protected-path guard in
 hook-enforced and keep applying at every value, including `off`.
 
 ---
+
+## Markdown note approval
+
+`auto-approve-md: off` is the fresh-install default. Set `on` in the project
+`CLAUDE.md`, or pass `--auto-approve-md` when installing into a new project, to
+allow the PermissionRequest hook to approve Markdown notes under the Rig
+memory, tasks, and docs directories. The hook still refuses unsafe paths and
+`PROJECT_CONVENTIONS.md`; all other permission checks keep their normal rules.
+
+An existing `CLAUDE.md` keeps its value during upgrade, even when the install
+flag is supplied. A missing or invalid value acts as `off`, and `bin/rig doctor`
+reports the configuration. The legacy `.rig-strict-permissions` sentinel remains
+an overriding refusal during migration. Remove that sentinel only after
+checking the active project setting.
 
 ## Adding command and skill workflows
 
@@ -1147,6 +1162,7 @@ runs these current postflight checks:
 | `rig_directory` | The resolved Rig directory exists and has a readable `memory/` directory | Never; missing Rig state is a failure |
 | `rigpath` | `.rigpath` is a single non-empty line resolving to a usable Rig directory, or local `.rig/` is selected | Never; malformed path state is a failure |
 | `task_intake_policy` | Reads `task-intake:` through `bin/rig-config`; `required`, `suggest`, and `off` pass, an absent key behaves as `required`, and an unrecognized or duplicate value is a failure | No project `CLAUDE.md` or no `bin/rig-config` |
+| `auto_approve_md` | Reports the effective Markdown note permission: `off` by default, `on` only for a valid opt-in, and `off (strict sentinel)` when the legacy sentinel overrides it; invalid or duplicate values fail | No project `CLAUDE.md` or no `bin/rig-config` |
 | `stealth_exclusions` | A stealth install excludes `CLAUDE.md`, `PROJECT_BRIEF.md`, `.claude/`, `.rigpath` and any detected Codex or MCP paths from git; an external install (which tracks `CLAUDE.md` and `.claude/`) excludes `.rigpath` | Project has no `.rigpath` |
 | `install_targets` | Present project target metadata is valid and names only supported agents | Metadata is absent in a legacy install; provider checks infer from files and the manifest |
 | `opencode_capabilities` | When OpenCode is selected, reports the project target and that global delivery and subagent control are unavailable; session binding and exact resolution appear in `opencode_session_binding`, prompt/context and compaction observation in `opencode_lifecycle_consumer`, and durable-end observation, wrap-obligation status, and subagent lineage in `opencode_event_observer`. No doctor check reports commit policy | OpenCode is not selected |
