@@ -370,6 +370,14 @@ Seven files, seven purposes:
   manifest metadata field reference, and the agent-driven `agent-plan`/
   `agent-upgrade` contract
 
+`bin/rig plan --json` is a project-only, read-only view of that same
+`agent-plan` classifier. It sorts actions and held paths, and returns a
+`preview_hash` bound to the reported rows, status, installer version, and
+installer source files. The hash is informational: it does not seal target
+file contents and cannot authorize a later apply. Set `RIG_INSTALLER_SRC` to
+an up-to-date installer checkout when running from an installed project;
+`rig plan` never writes an upgrade state file or applies changes.
+
 ---
 
 ## The process system

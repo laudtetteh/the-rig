@@ -15,6 +15,7 @@ Usage: rig <command> [subcommand] [options]
 
 Commands:
   rig doctor                Diagnose a Rig installation
+  rig plan [--json]         Preview project upgrade actions without writing
   rig doctor fix            Preview or apply an allowlisted doctor repair
   rig connector preflight   Check declared connector dependencies
   rig worktree bootstrap    Restore missing stealth artifacts in a linked worktree
@@ -223,6 +224,7 @@ version() {
 }
 command_help() {
   case "$1" in
+    plan) printf 'Usage: rig plan [--json]\n\nPreview project upgrade actions using the installer\047s existing agent-plan classifier. Its preview_hash is informational, not an apply authorization. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when the project is not the installer source. Exit 3 means the preview contains review-required paths.\n';;
     doctor) printf 'Usage: rig doctor [--json | --health]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only. --json prints the machine-readable report; --health prints\nonly failing and advisory checks with their fix hints (the /rig-status --health\nview). The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
     connector) printf 'Usage: rig connector preflight --skill ID [--evidence FILE|-] [--refresh] [--json]\n';;
     worktree) printf 'Usage: rig worktree bootstrap\n';;
@@ -7601,6 +7603,121 @@ help_requested() {
   return 1
 }
 
+# A read-only projection of the installer agent-plan result. Keep the
+# classifier in install.sh; this CLI only gives its per-path results a stable
+# action vocabulary and fingerprint for comparison across runs. No apply
+# operation consumes this preview fingerprint.
+rig_plan() {
+  local installer root raw status output_mode=human result
+  if [[ "${1:-}" == "--json" ]]; then output_mode=json; shift; fi
+  [[ $# -eq 0 ]] || { printf 'ERROR: rig plan accepts only --json\n' >&2; return "$RIG_EXIT_USAGE"; }
+  root="$(rig_root)" || return 3
+  installer="${RIG_INSTALLER_SRC:-$root}"
+  if [[ ! -f "$installer/install.sh" || ! -d "$installer/templates/project" ]]; then
+    printf 'ERROR: set RIG_INSTALLER_SRC to a Rig installer checkout\n' >&2
+    return "$RIG_EXIT_UNAVAILABLE"
+  fi
+  raw="$(mktemp)" || return 1
+  if bash "$installer/install.sh" --project-only --target "$root" --strategy agent-plan >"$raw"; then
+    status=0
+  else
+    status=$?
+    if [[ "$status" -ne 3 ]]; then rm -f "$raw"; return "$status"; fi
+  fi
+  if python3 - "$raw" "$output_mode" "$installer" <<'PYRIGPLAN'
+import hashlib, json, os, subprocess, sys
+from pathlib import Path
+try:
+    source = json.loads(Path(sys.argv[1]).read_text())
+except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    raise SystemExit("rig plan: invalid installer JSON: " + str(exc))
+if not isinstance(source, dict) or source.get("mode") != "plan" or source.get("status") not in ("success", "refused") or not isinstance(source.get("artifacts"), list):
+    raise SystemExit("rig plan: installer returned no valid agent-plan result")
+installer = Path(sys.argv[3])
+version_path = installer / "VERSION"
+if not version_path.is_file():
+    raise SystemExit("rig plan: installer source has no VERSION file")
+installer_version = version_path.read_text().strip()
+if not installer_version:
+    raise SystemExit("rig plan: installer source VERSION is empty")
+# Bind the preview to the source that classified the target. It remains a
+# preview: the target file bytes are not sealed, and rig apply must re-plan.
+digest = hashlib.sha256()
+source_paths = ("VERSION", "install.sh", "installer", "templates/project", "templates/global")
+try:
+    listed = subprocess.run(
+        ["git", "-C", str(installer), "ls-files", "-z", "--cached", "--others",
+         "--exclude-standard", "--", *source_paths],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+except OSError:
+    listed = None
+if listed and listed.returncode == 0 and listed.stdout:
+    # A checkout includes tracked and unignored new source files, but excludes
+    # local caches and build output. An unpacked release uses the same fallback
+    # walk without requiring Git.
+    nodes = [installer / os.fsdecode(name) for name in sorted(set(listed.stdout.split(b"\0"))) if name]
+else:
+    nodes = []
+    for relative in source_paths:
+        base = installer / relative
+        if not base.exists() and not base.is_symlink():
+            continue
+        nodes.extend([base] if base.is_symlink() or not base.is_dir()
+                     else [base, *sorted(base.rglob("*"))])
+for node in nodes:
+    relative_node = node.relative_to(installer)
+    if ("__pycache__" in relative_node.parts or node.suffix in (".pyc", ".pyo")
+            or node.name == ".DS_Store"):
+        continue
+    name = relative_node.as_posix()
+    if node.is_symlink():
+        digest.update(("L\0" + name + "\0" + os.readlink(node)).encode())
+    elif node.is_file():
+        digest.update(("F\0" + name + "\0").encode())
+        with node.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+source_fingerprint = digest.hexdigest()
+rows = []
+seen = set()
+allowed_actions = {"update", "merge", "remove", "rewrite", "skip", "none"}
+for index, item in enumerate(source["artifacts"]):
+    if not isinstance(item, dict) or any(not isinstance(item.get(key), str) for key in ("path", "action", "classification", "reason")):
+        raise SystemExit("rig plan: invalid artifact row " + str(index))
+    if not item["path"] or item["path"] in seen:
+        raise SystemExit("rig plan: duplicate or empty artifact path " + repr(item["path"]))
+    if item["action"] not in allowed_actions:
+        raise SystemExit("rig plan: unknown artifact action " + repr(item["action"]))
+    seen.add(item["path"])
+    rows.append({key: item[key] for key in ("path", "action", "classification", "reason")})
+rows.sort(key=lambda item: tuple(item[key] for key in ("path", "action", "classification", "reason")))
+actions = [item for item in rows if item["action"] not in ("none", "skip")]
+canonical = json.dumps({"schema_version": 1, "status": source["status"],
+                        "installer_version": installer_version,
+                        "source_fingerprint": source_fingerprint, "rows": rows},
+                       sort_keys=True, separators=(",", ":"))
+result = {"schema_version": 1, "mode": "plan", "status": source["status"],
+          "installer_version": installer_version,
+          "source_fingerprint": source_fingerprint,
+          "preview_hash": hashlib.sha256(canonical.encode()).hexdigest(),
+          "preview_only": True,
+          "actions": actions, "holds": [item for item in rows if item["action"] == "skip"]}
+if sys.argv[2] == "json":
+    print(json.dumps(result, separators=(",", ":")))
+else:
+    print("Plan preview: " + result["preview_hash"])
+    print(str(len(actions)) + " actions, " + str(len(result["holds"])) + " held paths")
+    for item in actions:
+        print(item["action"] + " " + item["path"] + " — " + item["reason"])
+    for item in result["holds"]:
+        print("hold " + item["path"] + " — " + item["reason"])
+PYRIGPLAN
+  then result=0; else result=$?; fi
+  rm -f "$raw"
+  [[ "$result" -eq 0 ]] || return "$result"
+  return "$status"
+}
+
 main() {
   local command="${1:-}" subcommand
   # Stop commands that can use Rig storage before a malformed .rigpath reaches
@@ -7617,6 +7734,7 @@ main() {
     base-remote) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help base-remote; else base_remote "$@"; fi;;
     claude) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help claude; else launch_claude "$@"; fi;;
     codex) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help codex; else launch_codex "$@"; fi;;
+    plan) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help plan; else rig_plan "$@"; fi;;
     doctor) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help doctor; else doctor "$@"; fi;;
     connector) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help connector; else exec "$(dirname "${BASH_SOURCE[0]}")/rig-connector-preflight" "$@"; fi;;
     worktree) shift
