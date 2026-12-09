@@ -675,9 +675,9 @@ Agent requests a permission
              Read; Bash read-only inspection (cat/head/tail/wc/grep/find,
                read-only git queries, bash -n syntax checks)
              Edit/Write of Markdown (.md) notes under RIG_DIR/memory/,
-               RIG_DIR/tasks/, RIG_DIR/docs/ (resolved path; excludes
-               PROJECT_CONVENTIONS.md; opt out with
-               RIG_DIR/memory/.rig-strict-permissions)
+               RIG_DIR/tasks/, RIG_DIR/docs/ only when auto-approve-md: on
+               (resolved path; excludes PROJECT_CONVENTIONS.md; the legacy
+               RIG_DIR/memory/.rig-strict-permissions overrides the opt-in)
            Never auto-approves commands that execute project code (test
              runners, build tools) or writes to scripts and data files
            Returns {"behavior": "allow"} for matched patterns — no prompt shown

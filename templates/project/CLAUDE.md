@@ -162,6 +162,7 @@ branch-prefixes: feat/,fix/,chore/,refactor/,docs/,devops/
 commit-subject-max-length: 72
 issue-tracking: github
 task-intake: required   # required | suggest | off
+auto-approve-md: off   # off | on; permits safe Rig Markdown notes via PermissionRequest
 progress-keep: 20   # positive int | off
 errors-keep: 30     # positive int | off
 git-remote: origin

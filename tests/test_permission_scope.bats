@@ -26,6 +26,8 @@ setup() {
   done
   mkdir -p "$TEST_PROJECT/bin"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$TEST_PROJECT/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-config" "$TEST_PROJECT/bin/rig-config"
+  printf 'auto-approve-md: on\n' > "$TEST_PROJECT/CLAUDE.md"
   cp "$REPO_ROOT/templates/project/.codex/hooks/rig-adapter.sh" \
     "$TEST_PROJECT/.codex/hooks/rig-adapter.sh"
   cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" "$RIG_DIR/contextual-tips.sh"
@@ -93,6 +95,16 @@ assert_not_allowed() {
   assert_allowed
   perm_request Write file_path "$RIG_DIR/docs/plan.md"
   assert_allowed
+}
+
+@test "permission scope: Markdown note approval is off without opt-in" {
+  grep -q '^auto-approve-md: off' "$REPO_ROOT/templates/project/CLAUDE.md" || return 1
+  printf 'auto-approve-md: off\n' > "$TEST_PROJECT/CLAUDE.md"
+  perm_request Write file_path "$RIG_DIR/memory/PROGRESS.md"
+  assert_not_allowed
+  : > "$TEST_PROJECT/CLAUDE.md"
+  perm_request Write file_path "$RIG_DIR/memory/PROGRESS.md"
+  assert_not_allowed
 }
 
 @test "permission scope: hook-sourced catalog write is not auto-approved" {

@@ -430,12 +430,15 @@ SH
 _perm_invoke() {
   # Run permission-request.sh with given tool_name and file_path.
   # Uses _RIG_TEST_RIG_DIR to inject rig_dir without being overwritten by the hook.
-  local tool_name="$1" file_path="$2" rig_dir="$3"
+  local tool_name="$1" file_path="$2" rig_dir="$3" mode="${4:-on}"
   local input
+  mkdir -p "$TEST_PROJECT/bin"
+  cp "$REPO_ROOT/templates/project/bin/rig-config" "$TEST_PROJECT/bin/rig-config"
+  printf 'auto-approve-md: %s\n' "$mode" > "$TEST_PROJECT/CLAUDE.md"
   input=$(printf '{"tool_name":"%s","tool_input":{"file_path":"%s"}}' "$tool_name" "$file_path")
-  printf '%s' "$input" | \
+  (cd "$TEST_PROJECT" && printf '%s' "$input" | \
     _RIG_TEST_RIG_DIR="$rig_dir" \
-    bash "$REPO_ROOT/templates/project/.claude/hooks/permission-request.sh" 2>/dev/null
+    bash "$REPO_ROOT/templates/project/.claude/hooks/permission-request.sh") 2>/dev/null
 }
 
 _perm_bash_invoke() {
@@ -504,6 +507,16 @@ cat "$RIG_DIR/memory/PROGRESS.md"'
   [[ "$result" == *'"behavior": "allow"'* ]] || [[ "$result" == *'"behavior":"allow"'* ]] || return 1
 }
 
+@test "permission-request: Markdown notes are off by default and invalid config fails closed" {
+  local rig_dir result
+  rig_dir=$(mktemp -d)
+  mkdir -p "$rig_dir/memory"
+  result=$(_perm_invoke "Edit" "$rig_dir/memory/PROGRESS.md" "$rig_dir" off)
+  [[ -z "$result" ]] || return 1
+  result=$(_perm_invoke "Edit" "$rig_dir/memory/PROGRESS.md" "$rig_dir" invalid)
+  [[ -z "$result" ]] || return 1
+}
+
 @test "permission-request: Edit outside \$RIG_DIR is not auto-approved" {
   local rig_dir
   rig_dir=$(mktemp -d)
@@ -521,4 +534,41 @@ cat "$RIG_DIR/memory/PROGRESS.md"'
   local result
   result=$(_perm_invoke "Edit" "$rig_dir/memory/PROGRESS.md" "$rig_dir")
   [[ -z "$result" ]] || return 1
+}
+
+@test "permission-request: install opt-in survives upgrade and doctor reports on" {
+  run_installer --strategy skip --auto-approve-md
+  [ "$status" -eq 0 ]
+  grep -q '^auto-approve-md: on' "$TEST_PROJECT/CLAUDE.md"
+  run_installer --strategy upgrade
+  [ "$status" -eq 0 ]
+  grep -q '^auto-approve-md: on' "$TEST_PROJECT/CLAUDE.md"
+  run bash -c 'cd "$1" && bin/rig doctor --json' _ "$TEST_PROJECT"
+  [[ "$output" == *'Markdown note auto-approval: on'* ]] || return 1
+  python3 - "$TEST_PROJECT/CLAUDE.md" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace("auto-approve-md: on", "auto-approve-md: off"))
+PY
+  run_installer --strategy upgrade --auto-approve-md
+  [ "$status" -eq 0 ]
+  grep -q '^auto-approve-md: off' "$TEST_PROJECT/CLAUDE.md" || return 1
+}
+
+@test "permission-request: external install opt-in preserves a template-off baseline" {
+  local external_rig="$TEMP_DIR/external-rig"
+  run_installer --strategy skip --tracking external --rig-dir "$external_rig" --auto-approve-md
+  [ "$status" -eq 0 ]
+  grep -q '^auto-approve-md: on' "$TEST_PROJECT/CLAUDE.md" || return 1
+  python3 - "$external_rig/memory/.rig-manifest.json" "$TEST_PROJECT/CLAUDE.md" <<'PY'
+import hashlib, json, pathlib, sys
+entry = json.loads(pathlib.Path(sys.argv[1]).read_text())["entries"]["CLAUDE.md"]
+actual = hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()
+assert entry["sha256"] != actual, "template baseline must remain off"
+assert entry["local_sha256"] == actual, "explicit opt-in must be recorded as local content"
+PY
+  run_installer --strategy upgrade --tracking external --rig-dir "$external_rig"
+  [ "$status" -eq 0 ]
+  grep -q '^auto-approve-md: on' "$TEST_PROJECT/CLAUDE.md" || return 1
 }
