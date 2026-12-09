@@ -10,16 +10,16 @@
 #   claude  https://code.claude.com/docs/en/commands ("All commands" table,
 #           including bundled skills and every alias) and
 #           https://code.claude.com/docs/en/slash-commands ("Resolve skills
-#           that share a name"). Reviewed 2026-12-06 against Claude Code 2.1.337.
+#           that share a name"). Reviewed 2026-12-09 against Claude Code 2.1.340.
 #           Entries marked "superset" are names Claude Code documents or once
 #           shipped that the current table no longer lists; they stay reserved
 #           so a re-introduced built-in cannot shadow a Rig name.
-#   codex   codex-rs/tui/src/slash_command.rs at tag rust-v0.176.0-alpha.26
+#   codex   codex-rs/tui/src/slash_command.rs at tag rust-v0.177.0-alpha.1
 #           (https://github.com/openai/codex). Every SlashCommand variant in
 #           kebab-case plus each strum to_string/serialize alias. This is a
 #           deliberate superset: a variant renamed by to_string keeps its
-#           kebab-case name here too. All 75 names at alpha.26 are covered.
-#           Reviewed 2026-12-06 against rust-v0.176.0-alpha.26.
+#           kebab-case name here too. The new /dot variant is included.
+#           Reviewed 2026-12-09 against rust-v0.177.0-alpha.1.
 #   opencode (V2) has no reviewed built-in command inventory, so this file has
 #           no "opencode" section. OpenCode V2 does ship TUI built-ins, but a
 #           project command is addressed by its own name: an unknown name
@@ -206,6 +206,7 @@ codex debug-m-drop
 codex debug-m-update
 codex delete
 codex diff
+codex dot
 codex elevate-sandbox
 codex exit
 codex experimental
