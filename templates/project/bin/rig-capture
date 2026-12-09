@@ -29,6 +29,9 @@ readonly MAX_HEAD_LINES=40
 readonly SMALL_OUTPUT_MAX_BYTES=8192
 readonly MAX_LINE_CHARS=400
 readonly MAX_FAILURE_LINES=40
+readonly CAPTURE_MAX_AGE_DAYS=30
+readonly CAPTURE_MAX_FILES=20
+readonly CAPTURE_MAX_BYTES=104857600
 # Failure-line patterns, matched case-sensitively exactly as documented.
 readonly FAILURE_PATTERN='not ok|FAIL|error:|Traceback|✗'
 
@@ -51,7 +54,9 @@ secret-shaped tokens, which are redacted in the summary only. The bounded
 summary is capped at 120 content lines (80 head/tail plus up to 40 failure
 lines), and each shown line is clipped to 400 characters, ellipsis included.
 Output printed in full is not clipped. The wrapper exits with the command's own
-exit status.
+exit status. Each run removes capture logs older than 30 days and trims older
+logs toward 20 files and 100 MiB total. Logs modified in the past hour and
+the current log are spared so concurrent or large captures remain complete.
 EOF
 }
 
@@ -111,8 +116,20 @@ if [[ -z "$rig_dir" ]]; then
 fi
 
 capture_dir="$rig_dir/memory/captures"
+# Check before mkdir too: otherwise mkdir -p could create a captures directory
+# through a symlinked memory component before we reject it.
+if [[ -L "$rig_dir" || -L "$rig_dir/memory" || -L "$capture_dir" ]]; then
+  printf 'rig-capture: capture directory is symlinked: %s\n' "$capture_dir" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
 if ! mkdir -p "$capture_dir" 2>/dev/null; then
   printf 'rig-capture: cannot create capture directory: %s\n' "$capture_dir" >&2
+  exit "$RIG_EXIT_UNAVAILABLE"
+fi
+# Never rotate through a symlinked Rig/memory/captures component: that would
+# let a capture aimed at this Rig delete logs in an unrelated directory.
+if [[ -L "$rig_dir" || -L "$rig_dir/memory" || -L "$capture_dir" ]]; then
+  printf 'rig-capture: capture directory is symlinked: %s\n' "$capture_dir" >&2
   exit "$RIG_EXIT_UNAVAILABLE"
 fi
 # The summary promises an absolute path, even when $RIG_DIR came in relative.
@@ -225,4 +242,73 @@ else
 fi
 
 printf '\nrig-capture: exit %s\n' "$command_status"
+
+# Bound the local log collection before a later preflight snapshot copies it.
+# Only regular files matching the capture filename pattern are candidates;
+# a filename alone does not prove which process wrote them. Keep the log named
+# in this invocation's summary even if it alone exceeds the size cap; never
+# touch another file type, a symlink, or a recent capture.
+if ! python3 - "$capture_dir" "$log" "$CAPTURE_MAX_AGE_DAYS" \
+  "$CAPTURE_MAX_FILES" "$CAPTURE_MAX_BYTES" <<'PY'
+import os
+import re
+import stat
+import sys
+import time
+
+directory, current = sys.argv[1:3]
+age_days, max_files, max_bytes = map(int, sys.argv[3:])
+now = time.time()
+pattern = re.compile(r"^\d{8}T\d{6}Z-[a-z0-9-]+(?:-\d+)?\.log$")
+current_name = os.path.basename(current)
+
+# The wrapped command may change the directory after the shell checks. Walk
+# every path component without following symlinks, then keep all operations
+# relative to one open directory. A later rename cannot redirect unlink.
+parts = [part for part in os.path.abspath(directory).split(os.sep) if part]
+fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    for part in parts:
+        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                        dir_fd=fd)
+        os.close(fd)
+        fd = child
+
+    logs = []
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            if not pattern.fullmatch(entry.name):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            logs.append((info.st_mtime, entry.name, info.st_size))
+
+    logs.sort()
+    remaining = list(logs)
+    for record in logs:
+        mtime, name, _ = record
+        if name == current_name or now - mtime < age_days * 86400:
+            continue
+        os.unlink(name, dir_fd=fd)
+        remaining.remove(record)
+
+    total_bytes = sum(record[2] for record in remaining)
+    for record in list(remaining):
+        if len(remaining) <= max_files and total_bytes <= max_bytes:
+            break
+        mtime, name, size = record
+        # A recently modified file may belong to another running capture. The
+        # current capture is protected regardless of its size.
+        if name == current_name or now - mtime < 3600:
+            continue
+        os.unlink(name, dir_fd=fd)
+        remaining.remove(record)
+        total_bytes -= size
+finally:
+    os.close(fd)
+PY
+then
+  printf 'rig-capture: WARNING: could not rotate old capture logs\n' >&2
+fi
 exit "$command_status"
