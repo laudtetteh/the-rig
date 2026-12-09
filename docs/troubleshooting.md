@@ -209,6 +209,9 @@ refuses any commit that stages a path inside it. Those copies can contain
 local-only customizations and secrets. This check is independent of the ignore
 entry: an older install, a fresh clone before its first upgrade, or an edited
 `.git/info/exclude` can all leave the tree stageable.
+The `--no-verify` option bypasses this pre-commit check in a plain terminal.
+Do not use it while backup paths are staged; the hook is a workflow guard,
+not a physical restriction.
 
 ```bash
 # See what is staged
