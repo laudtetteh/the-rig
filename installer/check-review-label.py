@@ -15,8 +15,11 @@ record agree on a commit.
 A record is a line naming either accepted spelling -- `Reviewed commit: <sha>`
 (shipped in `rig-review.md` and `rig-watch.md`) or `Reviewed-SHA: <sha>` -- in
 the PR body, a PR comment, or a review body. Backticks, bold and a leading list
-bullet around the keyword are tolerated. A 7-40 character SHA prefix is enough;
-it is compared as a prefix of the head, never for exact equality.
+bullet around the keyword are tolerated. The newest record must name the head;
+comments use `createdAt` and review bodies use `submittedAt` to order records,
+with the PR body as the fallback before dated records. A 7-40 character SHA
+prefix is enough; it is compared as a prefix of the head, never for exact
+equality.
 
 GitHub reviews are corroboration, not the record: a review at the head whose
 state is `DISMISSED` or `CHANGES_REQUESTED` fails the check, while `COMMENTED`
@@ -35,6 +38,7 @@ a PR cannot weaken the check that judges it.
 """
 
 import argparse
+import datetime
 import json
 import re
 import sys
@@ -100,25 +104,41 @@ def sha_matches(recorded, head):
 
 
 def text_sources(document):
-    """Every text field a review record may live in: body, comments, reviews."""
-    sources = [document.get("body") or ""]
+    """Text and timestamp for body, comment, and review-body records."""
+    sources = [(None, document.get("body") or "")]
     for comment in document.get("comments") or []:
         if isinstance(comment, str):
-            sources.append(comment)
+            sources.append((None, comment))
         elif isinstance(comment, dict) and isinstance(comment.get("body"), str):
-            sources.append(comment["body"])
+            sources.append((comment.get("createdAt"), comment["body"]))
     for review in document.get("reviews") or []:
         if isinstance(review, dict) and isinstance(review.get("body"), str):
-            sources.append(review["body"])
+            sources.append((review.get("submittedAt") or review.get("createdAt"),
+                            review["body"]))
     return sources
 
 
+def record_time(raw):
+    """Parse GitHub's ISO timestamp; undated fixture records use source order."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        when = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return when.replace(tzinfo=datetime.timezone.utc) if when.tzinfo is None else when
+    except ValueError:
+        return None
+
+
 def recorded_shas(document):
-    """Every SHA named by a `Reviewed commit:` / `Reviewed-SHA:` line."""
-    shas = []
-    for text in text_sources(document):
-        shas.extend(match.group(1).lower() for match in RECORD_RE.finditer(text))
-    return shas
+    """SHA records ordered by their date when present, then source position."""
+    records = []
+    minimum = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    for source_order, (raw_time, body) in enumerate(text_sources(document)):
+        when = record_time(raw_time)
+        for line_order, match in enumerate(RECORD_RE.finditer(body)):
+            rank = (when is not None, when or minimum, source_order, line_order)
+            records.append((rank, match.group(1).lower()))
+    return sorted(records)
 
 
 def review_states_at_head(document, head):
@@ -187,15 +207,18 @@ def main():
         )
         return 2
 
-    recorded = recorded_shas(document)
+    records = recorded_shas(document)
+    recorded = [sha for _, sha in records]
+    newest = records[-1][1] if records else None
     states = review_states_at_head(document, head)
 
     problems = []
-    if not any(sha_matches(sha, head) for sha in recorded):
+    if not newest or not sha_matches(newest, head):
         mentioned = ", ".join(sorted(set(recorded))) or "none"
         problems.append(
-            "no 'Reviewed commit: <sha>' or 'Reviewed-SHA: <sha>' record at head "
-            f"{head} (body/comment/review SHAs: {mentioned})"
+            "newest 'Reviewed commit: <sha>' or 'Reviewed-SHA: <sha>' record "
+            f"{newest or 'none'} does not match head {head} "
+            f"(body/comment/review SHAs: {mentioned})"
         )
     blocking = sorted(state for state in set(states) if state in BLOCKING_STATES)
     if blocking:

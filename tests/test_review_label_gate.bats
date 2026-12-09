@@ -242,6 +242,66 @@ PY
   }
 }
 
+@test "a newer stale comment overrides a matching body record" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $HEAD_SHA" "" "" "Reviewed commit: $STALE_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["comments"][0]["createdAt"] = "2026-12-08T18:00:00Z"
+path.write_text(json.dumps(document))
+PY
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "newest stale record should fail, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"$STALE_SHA"* ]] || return 1
+}
+
+@test "a newer matching comment wins even when comments are returned out of order" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $STALE_SHA" "" "" \
+    "Reviewed commit: $HEAD_SHA" "Reviewed commit: $STALE_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["comments"][0]["createdAt"] = "2026-12-08T18:00:00Z"
+document["comments"][1]["createdAt"] = "2026-12-08T17:00:00Z"
+path.write_text(json.dumps(document))
+PY
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 0 ] || {
+    echo "newest matching record should pass, got $status: $output"
+    return 1
+  }
+}
+
+@test "a newer stale review-body record overrides a matching comment" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "" COMMENTED "$HEAD_SHA" "Reviewed commit: $HEAD_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" "$STALE_SHA" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["comments"][0]["createdAt"] = "2026-12-08T17:00:00Z"
+document["reviews"][0]["submittedAt"] = "2026-12-08T18:00:00Z"
+document["reviews"][0]["body"] = "Reviewed commit: " + sys.argv[2]
+path.write_text(json.dumps(document))
+PY
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "newest stale review-body record should fail, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"$STALE_SHA"* ]] || return 1
+}
+
 @test "malformed JSON exits 2" {
   printf '{not json' > "$BATS_TEST_TMPDIR/pr.json"
 
