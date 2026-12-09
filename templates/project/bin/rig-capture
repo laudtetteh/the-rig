@@ -260,36 +260,53 @@ directory, current = sys.argv[1:3]
 age_days, max_files, max_bytes = map(int, sys.argv[3:])
 now = time.time()
 pattern = re.compile(r"^\d{8}T\d{6}Z-[a-z0-9-]+(?:-\d+)?\.log$")
-logs = []
-for entry in os.scandir(directory):
-    if not pattern.fullmatch(entry.name):
-        continue
-    info = entry.stat(follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode):
-        continue
-    logs.append((info.st_mtime, entry.name, info.st_size, entry.path))
+current_name = os.path.basename(current)
 
-logs.sort()
-remaining = list(logs)
-for record in logs:
-    mtime, _, _, path = record
-    if path == current or now - mtime < age_days * 86400:
-        continue
-    os.unlink(path)
-    remaining.remove(record)
+# The wrapped command may change the directory after the shell checks. Walk
+# every path component without following symlinks, then keep all operations
+# relative to one open directory. A later rename cannot redirect unlink.
+parts = [part for part in os.path.abspath(directory).split(os.sep) if part]
+fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    for part in parts:
+        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                        dir_fd=fd)
+        os.close(fd)
+        fd = child
 
-total_bytes = sum(record[2] for record in remaining)
-for record in list(remaining):
-    if len(remaining) <= max_files and total_bytes <= max_bytes:
-        break
-    mtime, _, size, path = record
-    # A recently modified file may belong to another running capture. The
-    # current capture is protected regardless of its size.
-    if path == current or now - mtime < 3600:
-        continue
-    os.unlink(path)
-    remaining.remove(record)
-    total_bytes -= size
+    logs = []
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            if not pattern.fullmatch(entry.name):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            logs.append((info.st_mtime, entry.name, info.st_size))
+
+    logs.sort()
+    remaining = list(logs)
+    for record in logs:
+        mtime, name, _ = record
+        if name == current_name or now - mtime < age_days * 86400:
+            continue
+        os.unlink(name, dir_fd=fd)
+        remaining.remove(record)
+
+    total_bytes = sum(record[2] for record in remaining)
+    for record in list(remaining):
+        if len(remaining) <= max_files and total_bytes <= max_bytes:
+            break
+        mtime, name, size = record
+        # A recently modified file may belong to another running capture. The
+        # current capture is protected regardless of its size.
+        if name == current_name or now - mtime < 3600:
+            continue
+        os.unlink(name, dir_fd=fd)
+        remaining.remove(record)
+        total_bytes -= size
+finally:
+    os.close(fd)
 PY
 then
   printf 'rig-capture: WARNING: could not rotate old capture logs\n' >&2

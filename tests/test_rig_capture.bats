@@ -302,6 +302,28 @@ PY
   [ "$(cat "$outside/memory/captures/20250101T000000Z-old.log")" = "keep outside" ]
 }
 
+@test "capture: swapping captures to a symlink during the command cannot rotate outside logs" {
+  local outside="$BATS_TEST_TMPDIR/outside-after-start"
+  local captures="$PROJECT/.rig/memory/captures"
+  mkdir -p "$outside" "$captures"
+  printf 'keep outside\n' > "$outside/20250101T000000Z-old.log"
+  python3 - "$outside/20250101T000000Z-old.log" <<'PY'
+import os, sys, time
+os.utime(sys.argv[1], (time.time() - 31 * 86400, time.time() - 31 * 86400))
+PY
+
+  run bash "$CAPTURE" -- python3 -c '
+import os, sys
+captures, outside = sys.argv[1:]
+os.rename(captures, captures + ".parked")
+os.symlink(outside, captures)
+' "$captures" "$outside"
+  [ "$status" -eq 0 ]
+  [ -L "$captures" ]
+  [ "$(cat "$outside/20250101T000000Z-old.log")" = "keep outside" ]
+  [[ "$output" == *"could not rotate old capture logs"* ]] || return 1
+}
+
 @test "capture: upgrade rollback removes the new executable and refuses nothing" {
   local project="$BATS_TEST_TMPDIR/rollback-project"
   local old="$BATS_TEST_TMPDIR/installer-v1.29.2"
