@@ -48,8 +48,8 @@ FAKE
 }
 
 @test "runtime probe rejects versions outside the pinned candidates before probing paths" {
-  write_fake_opencode "2.5.0"
-  run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="2.5.0" bash "$FIXTURE"
+  write_fake_opencode "2.5.1"
+  run env OPENCODE_BIN="$FAKE_OPENCODE" EXPECTED_VERSION="2.5.1" bash "$FIXTURE"
   [ "$status" -eq 65 ]
   [[ "$output" == *"No fixture contract is defined"* ]] || return 1
 }
@@ -122,5 +122,36 @@ assert candidates["2.4.5"]["fixture_results"]["durable_end_observation"] == "ver
 assert candidates["1.18.10"]["support_claim"] is False
 assert candidates["2.4.2"]["support_claim"] is False
 assert all(candidate["observed"] and candidate["inconclusive"] for candidate in candidates.values())
+PY
+}
+
+@test "2.4.6 and 2.5.0 evidence records all four exact-runtime adapter probes" {
+  python3 - "$REPO_ROOT/tests/fixtures/opencode" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+for version in ("2.4.6", "2.5.0"):
+    evidence = json.loads((root / f"version-evidence-{version}.json").read_text())
+    assert evidence["version"] == version
+    assert evidence["reviewed_on"] == "2026-12-09"
+    assert len(evidence["binary_sha256"]) == 64
+    assert evidence["runtime_probe"]["expected_version"] == version
+    assert evidence["runtime_probe"]["isolated_home"] is True
+    surfaces = evidence["surfaces"]
+    assert set(surfaces) == {"guard", "session", "lifecycle", "observer"}
+    assert all(surface["version"] == version for surface in surfaces.values())
+    guard = surfaces["guard"]
+    assert all(case["postcondition_met"] for case in guard["cases"].values())
+    assert guard["cases"]["write_allowed"]["deny_observed"] is False
+    assert all(case["deny_observed"] for name, case in guard["cases"].items()
+               if name != "write_allowed")
+    assert surfaces["session"]["plugin_identity"]["prompt_hook_session_id_is_native"] is True
+    assert surfaces["lifecycle"]["error_records"] == []
+    assert surfaces["lifecycle"]["capability3"]["prompt_hook"]["observed"] is True
+    assert surfaces["lifecycle"]["capability4"]["compaction_hook"]["observed"] is True
+    assert surfaces["observer"]["end_records"] and surfaces["observer"]["get_after_delete_status"] == 404
+    assert surfaces["observer"]["malformed_records"] == []
 PY
 }

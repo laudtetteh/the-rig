@@ -6,8 +6,8 @@
 // implement prompt/context lifecycle, compaction, durable-end, wrap, or
 // subagent handling, and it makes no claim about those capabilities.
 //
-// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
-// previously tested release. `rig-session.ts` reads the runtime version from
+// Version contract: OpenCode 2.5.0 is pinned; 2.4.2, 2.4.5, and
+// 2.4.6 are also tested releases. `rig-session.ts` reads the runtime version from
 // `ctx.app.version` and passes it here; unknown versions are never reported as
 // supported and are not bound.
 //
@@ -29,8 +29,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export const PINNED_VERSION = "2.4.5";
-export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const PINNED_VERSION = "2.5.0";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"]);
 export const SUPPORTED_VERSION = PINNED_VERSION;
 
 /** Whether this runtime release was exercised by the shipped contract probes. */

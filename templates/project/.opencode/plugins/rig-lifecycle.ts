@@ -1,7 +1,7 @@
 // The Rig — OpenCode prompt/context and compaction observation (Cap 3 + 4),
 // plus bounded one-tip delivery (#897).
 //
-// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin registers the prompt,
+// Runtime contract: OpenCode 2.5.0 (pinned), 2.4.2, 2.4.5, and 2.4.6 (tested). This plugin registers the prompt,
 // context, and compaction session hooks plus an event subscription, normalizes
 // their payloads with the pure logic in ../rig-lifecycle/core.mjs, and writes
 // validated observation records (JSONL) to

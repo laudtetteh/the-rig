@@ -1,6 +1,6 @@
 // The Rig — OpenCode session-binding adapter (Capability 2).
 //
-// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin binds the native OpenCode
+// Runtime contract: OpenCode 2.5.0 (pinned), 2.4.2, 2.4.5, and 2.4.6 (tested). This plugin binds the native OpenCode
 // session identity to a Rig session record so that `bin/rig session
 // resolve/list/index/archive --agent opencode` can consume it. It observes the
 // session ID from the `prompt` hook (the session-admission boundary) and hands

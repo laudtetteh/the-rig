@@ -19,7 +19,7 @@ setup() {
 @test "session adapter accepts the tested OpenCode releases and registers one prompt hook" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'ctx?.session?.hook' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -79,9 +79,9 @@ for (const bad of ["", "   ", "abc123", "ses_", "ses_abc def", 42, null, undefin
 }
 
 // Unknown versions must never bind, even with a well-formed native id.
-const unsupported = core.decide({ sessionID: native, version: "2.5.0", supported: false })
+const unsupported = core.decide({ sessionID: native, version: "2.5.1", supported: false })
 if (unsupported.bind) throw new Error("bound an unsupported version")
-if (unsupported.reason !== "unsupported_version:2.5.0") throw new Error(unsupported.reason)
+if (unsupported.reason !== "unsupported_version:2.5.1") throw new Error(unsupported.reason)
 
 const malformed = core.decide({ sessionID: "not-a-session", version: "2.4.2", supported: true })
 if (malformed.bind || malformed.reason !== "malformed_session_id") throw new Error("bound a malformed id")

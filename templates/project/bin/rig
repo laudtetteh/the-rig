@@ -2447,6 +2447,10 @@ def opencode_tested_versions():
     # Assuming a version set here would claim support the installed adapter refuses.
     return versions or None
 
+def opencode_adapter_version_label():
+    versions = opencode_tested_versions()
+    return "/".join(versions) if versions else "an unreadable version set"
+
 def opencode_runtime_classification(version, tested):
     if version in tested:
         return "tested"
@@ -2455,7 +2459,8 @@ def opencode_runtime_classification(version, tested):
         minimum = tuple(int(part) for part in tested[0].split("."))
     except (AttributeError, ValueError):
         return "unsupported"
-    if len(detected) == 3 and len(minimum) == 3 and detected[:2] == minimum[:2] and detected >= minimum:
+    tested_minors = {tuple(int(part) for part in item.split(".")[:2]) for item in tested}
+    if len(detected) == 3 and len(minimum) == 3 and detected[:2] in tested_minors and detected >= minimum:
         return "untested"
     return "unsupported"
 
@@ -2490,7 +2495,7 @@ if isinstance(state_agents, list) and "opencode" in state_agents:
                       f"OpenCode {version} is a tested runtime ({tested_label})")
             elif classification == "untested":
                 check("opencode_runtime_version", True,
-                      f"OpenCode {version} is an untested runtime inside the tested {'.'.join(tested_versions[0].split('.')[:2])}.x line; "
+                      f"OpenCode {version} is an untested runtime inside the tested {'.'.join(version.split('.')[:2])}.x line; "
                       f"the adapters accept {tested_label} and will record nothing on {version}",
                       fix="install a tested OpenCode release", state=ADVISORY)
             else:
@@ -2686,7 +2691,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_guard_adapter", True,
-              "pre-write enforcement installed for OpenCode 2.4.2/2.4.5; session binding is reported separately")
+              f"pre-write enforcement installed for OpenCode {opencode_adapter_version_label()}; session binding is reported separately")
 
 # Capability 2 of #752 binds the native OpenCode session to a Rig session
 # record. It is independent of the pre-write guard: a project can have one
@@ -2774,7 +2779,7 @@ else:
                         if isinstance((opencode_entries or {}).get(rel), dict)
                         and (opencode_entries or {})[rel].get("owner") == "rig"
                         and rel in manifest_paths]
-    binding_detail = ("session binding installed for OpenCode 2.4.2/2.4.5 (root sessions plus native "
+    binding_detail = (f"session binding installed for OpenCode {opencode_adapter_version_label()} (root sessions plus native "
                       "fork/child parentage when the runtime reports it); exact resolution and wrap "
                       "work when OPENCODE_SESSION_ID resolves to a bound active record; prompt/context "
                       "and compaction are observed but not injected, the recorded end is consumed "
@@ -2832,7 +2837,7 @@ else:
               state=ADVISORY)
     else:
         check("opencode_lifecycle_consumer", True,
-              "prompt/context + compaction observer installed for OpenCode 2.4.2/2.4.5 (writes $RIG_DIR/memory/opencode-lifecycle.jsonl by default with 1 MiB rotation; RIG_OPENCODE_LIFECYCLE_LOG overrides); exact session resolution and wrap come from the session binding adapter, and durable end is recorded separately")
+              f"prompt/context + compaction observer installed for OpenCode {opencode_adapter_version_label()} (writes $RIG_DIR/memory/opencode-lifecycle.jsonl by default with 1 MiB rotation; RIG_OPENCODE_LIFECYCLE_LOG overrides); exact session resolution and wrap come from the session binding adapter, and durable end is recorded separately")
 
 # Capabilities 5 and 6 of #752 are observation-only: a version-pinned observer
 # records the durable end signal and subagent lineage. It runs no wrap

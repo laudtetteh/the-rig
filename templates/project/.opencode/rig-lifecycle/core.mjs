@@ -12,15 +12,15 @@
 // capability. The only side effect a consumer is expected to attach is an
 // observation log (see rig-lifecycle.ts).
 //
-// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
-// previously tested release. The plugin reads the runtime version and never
+// Version contract: OpenCode 2.5.0 is pinned; 2.4.2, 2.4.5, and
+// 2.4.6 are also tested releases. The plugin reads the runtime version and never
 // registers on a release outside TESTED_VERSIONS.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export const PINNED_VERSION = "2.4.5";
-export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const PINNED_VERSION = "2.5.0";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"]);
 export const SUPPORTED_VERSION = PINNED_VERSION;
 
 /** Whether this runtime release was exercised by the shipped contract probes. */
