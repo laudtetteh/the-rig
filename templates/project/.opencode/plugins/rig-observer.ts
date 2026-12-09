@@ -1,6 +1,6 @@
 // The Rig — OpenCode event observer (Capabilities 5 and 6).
 //
-// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin subscribes to the plugin
+// Runtime contract: OpenCode 2.5.0 (pinned), 2.4.2, 2.4.5, and 2.4.6 (tested). This plugin subscribes to the plugin
 // event stream and records two durable signals to
 // `$RIG_DIR/memory/opencode-observations.jsonl`:
 //

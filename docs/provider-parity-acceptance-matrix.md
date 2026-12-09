@@ -80,7 +80,7 @@ Pin the channel, not `latest`. Record the binary SHA-256, OS, and architecture w
 |---|---|---|
 | Claude Code | `2.1.332` stable | `latest`/`next` 2.1.337 (2026-12-04) is the canary; #6305 is open on it. |
 | Codex CLI | `0.174.0` | Depth: alpha `rust-v0.176.0-alpha.26` (2026-12-06) is not a support target; alpha.9→alpha.26 added no new slash command. |
-| OpenCode | `@opencode/cli@2.4.5` | V2 only, project tier. `2.4.5` is pinned and tested: the runtime, guard, identity, and lifecycle fixtures were re-run against it, the capability manifest declares it, and all four adapter cores list `2.4.2` and `2.4.5` in `TESTED_VERSIONS` (#985, #989). `2.4.2` is retained as a previously tested release; any other `2.4.x` is `untested`. `opencode-ai@1.19.6` is V1. |
+| OpenCode | `@opencode/cli@2.5.0` | V2 only, project tier. `2.5.0` is pinned after isolated runtime and four-adapter probes; `2.4.2`, `2.4.5`, and `2.4.6` remain tested exact releases. Other releases in the tested `2.4` or `2.5` minor lines are `untested`; other lines are unsupported (#985, #989, #1032). `opencode-ai@1.19.6` is V1. |
 | GitHub Copilot CLI | `1.0.121` | Prerelease `1.0.122-1` and an `unstable` tag exist; the VS Code extension version is unverified. |
 | Cursor | desktop `3.33` | Record `cursor-agent --version` and `grok version` separately; hook `cursor_version` may name a different component. |
 | Gemini CLI | `0.72.0` | Preview `0.73.0-preview.2` and nightly are canaries. Pre-1.0, weekly churn. |
@@ -93,7 +93,7 @@ Pin the channel, not `latest`. Record the binary SHA-256, OS, and architecture w
 
 - **Claude Code.** The support claim is real but the hook-firing bug is the one that undermines every gate: a post-upgrade no-op looks identical to an installed guard. The canary and doctor assertion are Wave 1 work, not a doc fix.
 - **Codex.** Hook trust is a safety feature and a new silent-inert path. "Installed" and "skipped" must be distinguished by a canary, not by the absence of an error.
-- **OpenCode.** The project tier is tested on `2.4.5` (pinned) and `2.4.2` (retained); any other `2.4.x` is `untested` — not supported, not a failure. Do not widen the claim to the whole minor line or to unprobed modes: a patch release is not evidence, and adding a version to `TESTED_VERSIONS` requires the four probes. The detail view is authoritative over this row (#985, #989).
+- **OpenCode.** The project tier is tested on `2.5.0` (pinned), `2.4.6`, `2.4.5`, and `2.4.2`; other `2.4.x`/`2.5.x` releases are `untested` — not supported, not a failure. Do not widen the claim to a whole minor line or unprobed modes: a patch release is not evidence, and adding a version to `TESTED_VERSIONS` requires the four probes. The detail view is authoritative over this row (#985, #989, #1032).
 - **GitHub Copilot.** The coexistence question is unresolved, not merely "double-fire": dropped `.claude` nested hooks mean zero enforcement, honoured hooks mean duplicates plus a Windows fail-closed path that can deny every call. Probe before choosing an integration order.
 - **Cursor.** Both Cursor surfaces import `.claude/settings.json` hooks by default, so an existing Rig install may already run the guard there — unmeasured, and possibly doubled. Enforcement is a mistake filter, not a security boundary.
 - **Gemini CLI.** The recommended `GEMINI.md` shim is unsafe in stealth mode because imports must resolve inside the project root; the `@$RIG_DIR` lines vanish without a warning. Resolve this before any stealth delivery claim.
@@ -123,7 +123,7 @@ Each row names the probe that would close it. These are planning blockers, not b
 |---|---|---|
 | Claude Code | Whether hooks fire on the claimed stable build (#6305). | Install a counting `PreToolUse`, run one tool call, and assert the canary line appears on `2.1.332` and `2.1.337`. |
 | Codex | Whether a hook is trusted and firing, not merely installed. | Run with a deliberately untrusted hook and with a trusted one; record the startup diagnostic and the fire count. |
-| OpenCode | Whether a future `2.4.x` preserves the tested contract. | Re-run the runtime, guard, identity, and lifecycle fixtures against that `2.4.x` release and diff raw payloads against the `2.4.5` record before adding it to `TESTED_VERSIONS`. |
+| OpenCode | Whether a later V2 release preserves the tested contract. | Re-run the runtime and four adapter probes against that exact release and diff raw payloads against the `2.5.0` record before adding it to `TESTED_VERSIONS`. |
 | Copilot | Whether `.claude` nested hooks are dropped, honoured, or fail closed. | Claude-only install plus a counting hook, one Copilot tool call; then a native `.github/hooks` counter. |
 | Cursor | Whether a documented deny actually blocks on each of the three runtimes. | Deny plus allow control for write and shell on Agents Window, `grok`, and `cursor-agent`; include crash, timeout, and malformed stdout. |
 | Gemini CLI | Whether the stealth shim loads any Rig rule. | `/memory show` in a stealth-style project; count each rule and each raw absolute `@` import line. |

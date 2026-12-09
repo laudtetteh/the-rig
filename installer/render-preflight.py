@@ -48,11 +48,11 @@ def opencode_version():
     return match.group(1) if match else None
 OPCODE_OBSERVATION = ("prompt_context_observation", "compaction_observation", "end_observed")
 OPENCODE_MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opencode-capabilities.json")
-DEFAULT_TESTED_VERSIONS = ("2.4.2", "2.4.5")
+DEFAULT_TESTED_VERSIONS = ("2.4.2", "2.4.5", "2.4.6", "2.5.0")
 
 
 def opencode_runtime_contract():
-    """Pinned release, tested releases, and tested minor line (#985).
+    """Pinned release, tested releases, and tested minor lines (#985/#1032).
 
     The same manifest that declares capability rows owns the runtime contract
     so preflight, doctor, and the adapters cannot disagree about it.
@@ -62,11 +62,12 @@ def opencode_runtime_contract():
             data = json.load(handle)
         pinned = str(data.get("pinned_version") or data.get("runtime") or DEFAULT_TESTED_VERSIONS[-1])
         tested = tuple(str(version) for version in data.get("tested_versions") or DEFAULT_TESTED_VERSIONS)
-        minor = str(data.get("tested_minor") or ".".join(pinned.split(".")[:2]))
+        minors = tuple(str(value) for value in data.get("tested_minors") or
+                       sorted({".".join(version.split(".")[:2]) for version in tested}))
         minimum = str(data.get("minimum_tested_version") or tested[0])
-        return pinned, tested, minor, minimum
+        return pinned, tested, minors, minimum
     except (OSError, ValueError, TypeError, AttributeError):
-        return DEFAULT_TESTED_VERSIONS[-1], DEFAULT_TESTED_VERSIONS, "2.4", DEFAULT_TESTED_VERSIONS[0]
+        return DEFAULT_TESTED_VERSIONS[-1], DEFAULT_TESTED_VERSIONS, ("2.4", "2.5"), DEFAULT_TESTED_VERSIONS[0]
 
 
 def _version_tuple(value):
@@ -78,12 +79,12 @@ def _version_tuple(value):
 
 def opencode_version_status(detected):
     """Classify a detected runtime: tested, untested patch line, or unsupported."""
-    pinned, tested, minor, minimum = opencode_runtime_contract()
+    pinned, tested, minors, minimum = opencode_runtime_contract()
     if detected in tested:
         return "ok"
     detected_tuple, minimum_tuple = _version_tuple(detected), _version_tuple(minimum)
     detected_minor = ".".join(detected.split(".")[:2]) if detected else ""
-    if (detected_minor == minor and detected_tuple and minimum_tuple
+    if (detected_minor in minors and detected_tuple and minimum_tuple
             and detected_tuple >= minimum_tuple):
         return "untested"
     return "unsupported"
@@ -156,13 +157,13 @@ def provider_remediation(agent):
     return (f"Install and authenticate the {agent} CLI, or select a provider you have: "
             f"--global-agent {'|'.join(global_flags + ['both', 'none'])} "
             f"(project: --project-agent {'|'.join(project_flags)}).")
-_OPENCODE_PINNED, _OPENCODE_TESTED, _OPENCODE_MINOR, _OPENCODE_MINIMUM = opencode_runtime_contract()
+_OPENCODE_PINNED, _OPENCODE_TESTED, _OPENCODE_MINORS, _OPENCODE_MINIMUM = opencode_runtime_contract()
 OPENCODE_REMEDIATION = (
     f"Install OpenCode {' or '.join(_OPENCODE_TESTED)}; other versions are outside the "
     "supported project delivery tier"
 )
 OPENCODE_UNTESTED_REMEDIATION = (
-    "OpenCode {version} is inside the tested {minor}.x line but has not been probed; the "
+    "OpenCode {version} is inside a tested minor line but has not been probed; the "
     "adapters will not record. Install a tested release ("
     + " or ".join(_OPENCODE_TESTED) + ") or run the four contract probes before relying on OpenCode."
 )
@@ -183,7 +184,7 @@ for agent in ("claude", "codex", "opencode"):
             present = available("opencode")
             detected = opencode_version() if present else None
             status = "missing" if not present else opencode_version_status(detected)
-            remediation = (OPENCODE_UNTESTED_REMEDIATION.format(version=detected, minor=_OPENCODE_MINOR)
+            remediation = (OPENCODE_UNTESTED_REMEDIATION.format(version=detected)
                            if status == "untested" else OPENCODE_REMEDIATION)
             deps.append({"id":agent,"classification":"required","scope":"project","agents":[agent],"status":status,"version":detected,"tested_versions":list(_OPENCODE_TESTED),"required_for":["opencode-project-delivery"],"remediation":remediation})
             if status == "untested":
@@ -253,8 +254,9 @@ for agent in sorted(set(selected)):
     if provider_ready.get(agent): next_steps.append(f"Launch {agent}")
     elif agent == "opencode":
         opencode_dep = next((dep for dep in deps if dep["id"] == "opencode"), {})
-        next_steps.append(OPENCODE_UNTESTED_REMEDIATION.format(version=opencode_dep.get("version"), minor=_OPENCODE_MINOR)
-                          if opencode_dep.get("status") == "untested" else OPENCODE_REMEDIATION)
+        next_steps.append(
+            OPENCODE_UNTESTED_REMEDIATION.format(version=opencode_dep.get("version"))
+            if opencode_dep.get("status") == "untested" else OPENCODE_REMEDIATION)
     else:
         hint = selector_hint(agent)
         if hint not in next_steps: next_steps.append(hint)

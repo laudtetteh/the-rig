@@ -34,24 +34,27 @@ PY
 
 @test "doctor distinguishes an untested OpenCode runtime from a missing adapter" {
   fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
-  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.3\\n"\n' > "$fake_bin/opencode"
-  chmod +x "$fake_bin/opencode"
-  run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
-  JSON_OUTPUT="$output" python3 - <<'PY'
+  for version in 2.4.3 2.5.1; do
+    printf '#!/usr/bin/env bash\nprintf "opencode v%s\\n"\n' "$version" > "$fake_bin/opencode"
+    chmod +x "$fake_bin/opencode"
+    run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
+    JSON_OUTPUT="$output" VERSION="$version" python3 - <<'PY'
 import json, os
 checks = {item["name"]: item for item in json.loads(os.environ["JSON_OUTPUT"])["checks"]}
 runtime = checks["opencode_runtime_version"]
 assert runtime["state"] == "advisory", runtime
 assert "untested runtime" in runtime["detail"], runtime
+assert os.environ["VERSION"] in runtime["detail"], runtime
 assert "missing" not in runtime["detail"].lower(), runtime
 # The adapter checks still report their own absence, independently.
 assert checks["opencode_guard_adapter"]["state"] != "pass" or "recorded" in checks["opencode_guard_adapter"]["detail"]
 PY
+  done
 }
 
 @test "doctor passes a tested OpenCode runtime and fails an unsupported one" {
   fake_bin="$BATS_TEST_TMPDIR/bin"; mkdir -p "$fake_bin"
-  for version in 2.4.2 2.4.5; do
+  for version in 2.4.2 2.4.5 2.4.6 2.5.0; do
     printf '#!/usr/bin/env bash\nprintf "opencode v%s\\n"\n' "$version" > "$fake_bin/opencode"
     chmod +x "$fake_bin/opencode"
     run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
@@ -63,7 +66,7 @@ assert runtime["state"] == "pass", runtime
 assert os.environ["VERSION"] in runtime["detail"], runtime
 PY
   done
-  printf '#!/usr/bin/env bash\nprintf "opencode v2.5.0\\n"\n' > "$fake_bin/opencode"
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.6.0\\n"\n' > "$fake_bin/opencode"
   run env PATH="$fake_bin:$PATH" "$PROJECT/bin/rig" doctor --json
   JSON_OUTPUT="$output" python3 - <<'PY'
 import json, os

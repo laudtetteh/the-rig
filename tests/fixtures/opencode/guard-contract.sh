@@ -4,11 +4,11 @@
 # model are used; no real credentials are supplied.
 set -euo pipefail
 
-usage() { printf 'Usage: OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2|2.4.5 bash %s\n' "$0" >&2; }
+usage() { printf 'Usage: OPENCODE_BIN=/path/to/opencode EXPECTED_VERSION=2.4.2|2.4.5|2.4.6|2.5.0 bash %s\n' "$0" >&2; }
 if [[ -z "${OPENCODE_BIN:-}" || -z "${EXPECTED_VERSION:-}" ]]; then usage; exit 64; fi
 if [[ ! -x "$OPENCODE_BIN" ]]; then printf 'OpenCode executable is not executable: %s\n' "$OPENCODE_BIN" >&2; exit 66; fi
 case "$EXPECTED_VERSION" in
-  2.4.2|2.4.5) ;;
+  2.4.2|2.4.5|2.4.6|2.5.0) ;;
   *) printf 'No guard contract is defined for OpenCode %s\n' "$EXPECTED_VERSION" >&2; exit 65 ;;
 esac
 

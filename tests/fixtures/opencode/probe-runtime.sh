@@ -15,7 +15,7 @@ if [[ ! -x "$OPENCODE_BIN" ]]; then
   exit 66
 fi
 case "$EXPECTED_VERSION" in
-  1.18.10|2.4.2) ;;
+  1.18.10|2.4.2|2.4.6|2.5.0) ;;
   *) printf 'No fixture contract is defined for OpenCode %s\n' "$EXPECTED_VERSION" >&2; exit 65 ;;
 esac
 

@@ -1,6 +1,6 @@
 // The Rig — OpenCode pre-write enforcement (Capability 1).
 //
-// Runtime contract: OpenCode 2.4.5 (pinned) and 2.4.2 (previously tested). This plugin registers a single
+// Runtime contract: OpenCode 2.5.0 (pinned), 2.4.2, 2.4.5, and 2.4.6 (tested). This plugin registers a single
 // `execute.before` hook and throws when a mutation targets a Rig-protected
 // path. It does not implement, imply, or advertise lifecycle events, session
 // binding, compaction, wrap, subagents, global delivery, or protected-path

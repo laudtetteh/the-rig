@@ -27,8 +27,8 @@
 //     the runtime emits. The observer records the parent→child edge; it does
 //     not control or wait on subagents.
 //
-// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
-// previously tested release. Versions outside TESTED_VERSIONS and malformed
+// Version contract: OpenCode 2.5.0 is pinned; 2.4.2, 2.4.5, and
+// 2.4.6 are also tested releases. Versions outside TESTED_VERSIONS and malformed
 // events produce no record and never throw into the runtime.
 //
 // Replay boundary (probed under #785): the event stream is a live fan-out.
@@ -43,8 +43,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export const PINNED_VERSION = "2.4.5";
-export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const PINNED_VERSION = "2.5.0";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"]);
 export const SUPPORTED_VERSION = PINNED_VERSION;
 
 /** Whether this runtime release was exercised by the shipped contract probes. */
