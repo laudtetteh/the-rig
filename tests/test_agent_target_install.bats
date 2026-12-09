@@ -152,9 +152,9 @@ teardown() { rm -rf "$TEST_ROOT"; }
   printf '%s' "$output" | jq -e 'all(.warnings[]; .code != "opencode-agents-precedence")' >/dev/null
 }
 
-@test "OpenCode preflight accepts both tested releases and labels an in-range release untested" {
+@test "OpenCode preflight accepts exact tested releases and labels both tested minor gaps untested" {
   fake_bin="$TEST_ROOT/bin"; mkdir -p "$fake_bin"
-  for version in 2.4.2 2.4.5; do
+  for version in 2.4.2 2.4.5 2.4.6 2.5.0; do
     printf '#!/usr/bin/env bash\nprintf "opencode v%s\\n"\n' "$version" > "$fake_bin/opencode"
     chmod +x "$fake_bin/opencode"
     run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
@@ -169,6 +169,12 @@ teardown() { rm -rf "$TEST_ROOT"; }
     any(.warnings[]; .code == "untested-opencode-runtime") and
     (.degraded_features | index("opencode-untested-runtime")) and
     all(.errors[]; .code != "missing-opencode")' >/dev/null
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.5.1\\n"\n' > "$fake_bin/opencode"
+  run env HOME="$TEST_HOME" PATH="$fake_bin:$PATH" bash "$INSTALLER" --project-only --project-agent opencode --target "$TEST_PROJECT" --preflight --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e 'any(.dependencies[]; .id == "opencode" and .status == "untested" and .version == "2.5.1") and
+    any(.warnings[]; .code == "untested-opencode-runtime") and
+    (.degraded_features | index("opencode-untested-runtime"))' >/dev/null
 }
 
 @test "OpenCode preflight rejects versions outside the tested releases" {

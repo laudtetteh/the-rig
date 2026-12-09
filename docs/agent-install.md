@@ -1,6 +1,6 @@
 # Agent install guide
 
-> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the tested V2.4.2/V2.4.5 runtimes. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no Rig global layer, wrap obligation, or subagent control policy.
+> The Rig installs Claude Code and Codex integrations plus a project-only OpenCode delivery tier for the tested V2.4.2/V2.4.5/V2.4.6/V2.5.0 runtimes. OpenCode receives generated commands and skills plus the `rig-guard`, `rig-session`, `rig-lifecycle`, and `rig-observer` project adapters; it has no Rig global layer, wrap obligation, or subagent control policy.
 
 How to install The Rig non-interactively — exact flag combinations for every scenario.
 
@@ -88,23 +88,19 @@ reports the path and the trust action in its summary. Grant trust by opening
 `trust_level` updated in `$CODEX_HOME/config.toml` instead, because `--trust`
 does not override an explicit untrusted decision.
 
-For an OpenCode project target, the installer accepts the tested V2.4.2/V2.4.5
-releases, reports any other `2.4.x` release as untested with a warning (it is
-not rejected), keeps the transitional project brain in `CLAUDE.md`, and
-generates Rig commands
-and skills at exact `.opencode/commands/rig-*.md` and
-`.opencode/skills/rig-*/SKILL.md` paths. It also installs the project-scoped
-pre-write guard at `.opencode/plugins/rig-guard.ts` and
-`.opencode/rig-guard/core.mjs`. The tested V2.4.2/V2.4.5
-`opencode --standalone run` fixture loaded `CLAUDE.md` without an explicit
-`instructions` setting when no `AGENTS.md` file took precedence. The installer
-does not write `opencode.json`, `opencode.jsonc`, user plugins, or MCP settings.
-OpenCode is project-only: `--global-agent opencode` is rejected. Its native
-session, lifecycle, and commit-policy capabilities are
-unavailable; `bin/rig doctor --json` reports delivery health separately from
-these limits. TUI hook and session-identity behavior is verified for
-`--standalone`; TUI instruction loading, global installation, and other OpenCode
-versions are not verified by the project tier. See the
+For an OpenCode project target, the installer accepts exact V2.4.2/V2.4.5/V2.4.6/V2.5.0
+releases, reports other `2.4.x` and `2.5.x` releases as untested with a warning,
+keeps the transitional project brain in `CLAUDE.md`, and generates Rig commands
+and skills at `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`.
+It installs the project-scoped guard, native session binding, lifecycle observer,
+and durable event observer. The V2.4.2/V2.4.5 standalone instruction fixtures
+loaded `CLAUDE.md` without an explicit `instructions` setting when no
+`AGENTS.md` file took precedence; the 2.4.6/2.5.0 probes did not recheck that
+instruction behavior or command and skill discovery. The installer does not
+write `opencode.json`, `opencode.jsonc`, user plugins, or MCP settings. OpenCode
+is project-only: `--global-agent opencode` is rejected. Wrap obligations,
+commit-policy parity, TUI instruction loading, and global installation remain
+unverified or gated. `bin/rig doctor --json` reports those limits separately. See the
 [runtime contract](opencode-runtime-contract.md) and
 [parity matrix](opencode-parity-acceptance-matrix.md).
 
@@ -168,7 +164,7 @@ was chosen instead of blocking. Destructive questions default to keeping data:
 
 ---
 
-### OpenCode-only project (tested V2.4.2/V2.4.5)
+### OpenCode-only project (tested V2.4.2/V2.4.5/V2.4.6/V2.5.0)
 
 ```bash
 ./install.sh --project-only --project-agent opencode \

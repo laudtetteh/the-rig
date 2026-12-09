@@ -1,0 +1,16 @@
+{
+  "file": "tests/test_opencode_upgrade_250.bats",
+  "measurements": [
+    {
+      "seconds": 180.0,
+      "sources": {
+        "analysis_head": "fced8238c6163f0af7f3d6fa8c3aaaba31f72b5c",
+        "run_ids": ["47727778839", "47733074128"],
+        "method": "provisional conservative shard placement from measured comparable historical upgrade file",
+        "reference_file": "tests/test_upgrade_base_branch.bats",
+        "reference_measured_seconds": 139.6,
+        "selection": "replace with measured hosted per-file TAP timing after first CI run; local install-heavy gate intentionally skipped"
+      }
+    }
+  ]
+}

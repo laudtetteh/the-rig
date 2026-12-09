@@ -140,10 +140,10 @@ def compose_boundary(capabilities: dict[str, dict] | None = None) -> str:
     """Build the OpenCode boundary from each capability's own status."""
     capabilities = capabilities or effective_capabilities()
     paragraphs: list[str] = [
-        "**OpenCode project delivery boundary (V2.4.2/V2.4.5).** The Rig installs a "
+        "**OpenCode project delivery boundary (V2.4.2/V2.4.5/V2.4.6/V2.5.0).** The Rig installs a "
         "project-scoped pre-write guard that denies protected-path mutations for "
         "`write` and `edit` calls and denies `shell` calls whose raw command text "
-        "references a protected path in the pinned V2.4.2/V2.4.5 runtimes. Shell detection "
+        "references a protected path in the tested V2.4.2/V2.4.5/V2.4.6/V2.5.0 runtimes. Shell detection "
         "is conservative text matching, not a parsed target list, so a shell "
         "command that merely reads a protected path is also refused; use the "
         "`read` tool instead."

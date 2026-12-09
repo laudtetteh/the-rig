@@ -5,8 +5,8 @@
 // compaction, or subagent logic. The only capability it implements is
 // refusing a mutation whose target resolves to a Rig-protected path.
 //
-// Version contract: OpenCode 2.4.5 is the pinned release; 2.4.2 is the
-// previously tested release. `rig-guard.ts` reads the runtime version from
+// Version contract: OpenCode 2.5.0 is pinned; 2.4.2, 2.4.5, and
+// 2.4.6 are also tested releases. `rig-guard.ts` reads the runtime version from
 // `ctx.app.version` and passes it here; unknown versions are still checked
 // conservatively but are never reported as supported. Preflight classifies a
 // runtime inside the tested minor line but outside TESTED_VERSIONS as
@@ -17,8 +17,8 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const PINNED_VERSION = "2.4.5";
-export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"]);
+export const PINNED_VERSION = "2.5.0";
+export const TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"]);
 // Kept for record/evidence consumers that name the adapter contract version.
 export const SUPPORTED_VERSION = PINNED_VERSION;
 

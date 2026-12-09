@@ -14,7 +14,7 @@ teardown() { rm -rf "$CASE_DIR"; }
   [ "$status" -eq 0 ]
   [ -f "$CASE_DIR/out/rig-example.md" ]
   grep -F 'description: Run The Rig rig-example workflow' "$CASE_DIR/out/rig-example.md"
-  grep -F 'OpenCode project delivery boundary (V2.4.2/V2.4.5)' "$CASE_DIR/out/rig-example.md"
+  grep -F 'OpenCode project delivery boundary (V2.4.2/V2.4.5/V2.4.6/V2.5.0)' "$CASE_DIR/out/rig-example.md"
   grep -F 'Run ${1} against main.' "$CASE_DIR/out/rig-example.md"
 }
 
@@ -61,7 +61,7 @@ import sys
 files = {path.stem: path.read_text() for path in Path(sys.argv[1]).glob("rig-*.md")}
 assert files
 for name, body in files.items():
-    assert "OpenCode project delivery boundary (V2.4.2/V2.4.5)" in body, name
+    assert "OpenCode project delivery boundary (V2.4.2/V2.4.5/V2.4.6/V2.5.0)" in body, name
     for awk_body in re.findall(r"\bawk\s+'([^']*)'", body):
         assert not re.search(r"\$\{[0-9]+\}", awk_body), (name, awk_body)
 for name in ("rig-wrap", "rig-post-merge", "rig-session-name", "rig-handoff", "rig-connector-preflight"):

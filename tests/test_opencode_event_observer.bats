@@ -18,7 +18,7 @@ setup() {
 @test "event observer accepts the tested OpenCode releases and subscribes to the event stream" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'ctx?.event?.subscribe' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -127,7 +127,7 @@ for (const bad of [
   const result = core.classify(bad, opts)
   if (result.record !== null) throw new Error(`malformed accepted: ${JSON.stringify(bad)}`)
 }
-const wrongVersion = core.classify(records.durable_end, { version: "2.5.0", supported: true })
+const wrongVersion = core.classify(records.durable_end, { version: "2.5.1", supported: true })
 if (wrongVersion.record !== null) throw new Error("unsupported version recorded")
 JS
   [ "$status" -eq 0 ]
