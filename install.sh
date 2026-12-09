@@ -596,10 +596,16 @@ global_manifest_digest() {
 recover_global_transactions() {
   local base recovered="${UPGRADE_RECOVERY_PERFORMED:-false}"
   base="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
+  recover_upgrade_layer "$HOME" "$base" "$CLAUDE_CONFIG_ROOT" "$CODEX_GLOBAL_BASE" || return 2
+  [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && recovered=true
   recover_upgrade_transaction "$base" || return 2
   [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && recovered=true
   if [[ "$CLAUDE_CONFIG_ROOT" != "$base" ]]; then
     recover_upgrade_transaction "$CLAUDE_CONFIG_ROOT" || return 2
+    [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && recovered=true
+  fi
+  if [[ "$CODEX_GLOBAL_BASE" != "$base" && "$CODEX_GLOBAL_BASE" != "$CLAUDE_CONFIG_ROOT" ]]; then
+    recover_upgrade_transaction "$CODEX_GLOBAL_BASE" || return 2
     [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && recovered=true
   fi
   UPGRADE_RECOVERY_PERFORMED="$recovered"
@@ -636,8 +642,8 @@ recover_upgrade_transaction() {
     return 2
   fi
   warn "Interrupted Rig upgrade detected; restoring its last transaction."
-  local operation rel destination backup recovery_failed=false
-  while IFS=$'\t' read -r operation rel; do
+  local operation rel evidence destination backup recovery_failed=false
+  while IFS=$'\t' read -r operation rel evidence; do
     [[ -n "$operation" && -n "$rel" ]] || continue
     if ! upgrade_relpath_safe "$base" "$rel" || ! upgrade_relpath_safe "$transaction" "$rel"; then
       error "Unsafe path in interrupted upgrade journal; recovery stopped: $rel"
@@ -659,6 +665,21 @@ recover_upgrade_transaction() {
       created)
         if [[ -f "$destination" || -L "$destination" ]]; then rm -f "$destination"; fi
         ;;
+      claimed)
+        # Legacy adoption links a prepared owner record exclusively. Its
+        # inode is journaled before ln, so a losing race never deletes the
+        # other writer's record during recovery.
+        if [[ ! "$evidence" =~ ^[0-9]+:[0-9]+$ ]]; then
+          error "Invalid owner identity in interrupted upgrade journal: $rel"
+          recovery_failed=true
+        elif [[ -f "$destination" && ! -L "$destination" ]]; then
+          if [[ "$(legacy_owner_identity "$destination" 2>/dev/null || true)" == "$evidence" ]]; then
+            rm -f "$destination"
+          else
+            warn "Preserved a different owner record during interrupted upgrade recovery: $rel"
+          fi
+        fi
+        ;;
       *)
         error "Unknown operation in interrupted upgrade journal: $operation"
         recovery_failed=true
@@ -671,7 +692,42 @@ recover_upgrade_transaction() {
   fi
   rm -rf "$transaction"
   UPGRADE_RECOVERY_PERFORMED=true
-  success "Interrupted upgrade restored; rerun Upgrade to converge safely."
+  success "Interrupted upgrade restored (rolled back); rerun Upgrade to converge safely."
+}
+
+# A coordinator is present only for the new multi-base protocol. Historical
+# per-base journals still use recover_upgrade_transaction() below it.
+recover_upgrade_layer() {
+  local anchor="$1" record="$1/.rig-backup/.layer-in-progress" state bases base index
+  shift
+  [[ -e "$record" || -L "$record" ]] || return 0
+  python3 "$SCRIPT_DIR/installer/upgrade-journal.py" repair-begin "$record" || return 2
+  [[ -e "$record" || -L "$record" ]] || return 0
+  local allow=()
+  for base in "$@"; do
+    [[ -n "$base" ]] && allow+=(--allow-base "$base")
+  done
+  state="$(python3 "$SCRIPT_DIR/installer/upgrade-journal.py" state "$record" "${allow[@]}")" || return 2
+  bases="$(python3 "$SCRIPT_DIR/installer/upgrade-journal.py" bases "$record" "${allow[@]}")" || return 2
+  if [[ "$state" == committed ]]; then
+    python3 "$SCRIPT_DIR/installer/upgrade-journal.py" verify "$record" "${allow[@]}" || return 2
+    python3 "$SCRIPT_DIR/installer/upgrade-journal.py" finalize "$record" "${allow[@]}" || return 2
+    UPGRADE_RECOVERY_PERFORMED=true
+    success "Interrupted Rig upgrade completed forward; committed poststates matched."
+  else
+    local transaction_bases=()
+    while IFS= read -r base; do
+      [[ -n "$base" ]] && transaction_bases+=("$base")
+    done <<< "$bases"
+    for ((index=${#transaction_bases[@]}-1; index>=0; index--)); do
+      python3 "$SCRIPT_DIR/installer/upgrade-journal.py" repair-empty-base \
+        "$record" "${transaction_bases[$index]}" "${allow[@]}" || return 2
+      recover_upgrade_transaction "${transaction_bases[$index]}" || return 2
+    done
+    python3 "$SCRIPT_DIR/installer/upgrade-journal.py" cleanup "$record" "${allow[@]}" || return 2
+    UPGRADE_RECOVERY_PERFORMED=true
+    success "Interrupted Rig upgrade rolled back across its transaction bases."
+  fi
 }
 
 manifest_artifact_source() {
@@ -1077,8 +1133,14 @@ audit_global_stale_manifests() {
 
 repair_stale_manifest_entry() {
   local metadata_file="$1" manifest_file="$2" rel="$3"
+  local journal_paths=()
   if ! upgrade_manifest_mutation_allowed "$manifest_file" "$rel"; then
     return 0
+  fi
+  [[ ! -f "$metadata_file" ]] || journal_paths+=("$metadata_file")
+  [[ ! -f "$manifest_file" ]] || journal_paths+=("$manifest_file")
+  if [[ "${#journal_paths[@]}" -gt 0 ]]; then
+    journal_manifest_mutation "$manifest_file" "${journal_paths[@]}" || return 1
   fi
   python3 - "$metadata_file" "$manifest_file" "$rel" <<'PYEOF'
 import json, os, sys, tempfile
@@ -1277,6 +1339,7 @@ write_manifest_entry() {
   if ! upgrade_manifest_mutation_allowed "$manifest_file" "$rel"; then
     return 0
   fi
+  journal_manifest_mutation "$manifest_file" "$manifest_file" "${manifest_file}.json" || return 1
   # Capture the pre-run manifest pair before the FIRST entry is written, not
   # just before the first file write (issue #562). An up-to-date artifact
   # refreshes its manifest entry without ever calling _upgrade_write(), so
@@ -1311,6 +1374,7 @@ record_manifest_local_content() {
   [[ "$AGENT_DRY_RUN" == true ]] && return 0
   local metadata_file="${manifest_file}.json" hash mode
   [[ -f "$metadata_file" ]] || return 0
+  journal_manifest_mutation "$manifest_file" "$metadata_file" || return 1
   hash="$(sha256_file "$artifact")"
   [[ -n "$hash" ]] || return 0
   mode="$(manifest_artifact_mode "$artifact")"
@@ -1384,6 +1448,7 @@ write_manifest_carry_marker() {
   [[ -n "$old_rel" && -n "$to" && -n "$manifest_file" ]] || return 0
   [[ "$AGENT_DRY_RUN" == true ]] && return 0
   upgrade_manifest_mutation_allowed "$manifest_file" "$to" || return 0
+  journal_manifest_mutation "$manifest_file" "${manifest_file}.json" || return 1
   snapshot_upgrade_metadata
   metadata_file="${manifest_file}.json"
   mkdir -p "$(dirname "$metadata_file")"
@@ -1453,6 +1518,7 @@ stamp_manifest_last_run() {
   [[ -n "${INSTALLER_VERSION:-}" && "$INSTALLER_VERSION" != unknown ]] || return 0
   # agent-plan: classification only, never write the sidecar.
   [[ "${AGENT_DRY_RUN:-false}" == true ]] && return 0
+  journal_manifest_mutation "$manifest_file" "$metadata_file" || return 1
   python3 - "$metadata_file" "$INSTALLER_VERSION" <<'PYEOF'
 import json, os, sys, tempfile
 
@@ -2098,6 +2164,13 @@ PYEOF
     # legacy-adoption validation, even if another installer raced this one.
     LEGACY_ADOPTION_OWNER_ID="$(legacy_owner_identity "$tmp")"
     LEGACY_ADOPTION_OWNER_SHA="$(sha256_file "$tmp")"
+    if [[ "$COLLISION_STRATEGY" == upgrade && -n "$UPGRADE_TRANSACTION_BASE" ]]; then
+      if ! journal_append claimed "${state_file#"$UPGRADE_TRANSACTION_BASE"/}" \
+        "$LEGACY_ADOPTION_OWNER_ID"; then
+        rm -f "$tmp"
+        return 1
+      fi
+    fi
     if ! ln "$tmp" "$state_file"; then
       rm -f "$tmp"
       return 1
@@ -2782,6 +2855,21 @@ upgrade_manifest_base() {
   esac
 }
 
+# Manifest bookkeeping is part of the layer's crash state, even when an
+# artifact itself was already current and only its metadata row is refreshed.
+# Existing paths are backed up once; a missing pair member is recorded as a
+# creation before its first write. Call only immediately before a real writer.
+journal_manifest_mutation() {
+  local manifest_file="$1" base destination rel
+  shift
+  [[ "$COLLISION_STRATEGY" == upgrade && "$AGENT_DRY_RUN" != true ]] || return 0
+  base="$(upgrade_manifest_base "$manifest_file")"
+  for destination in "$@"; do
+    rel="${destination#"$base"/}"
+    guard_destination_before_write "$base" "$destination" "$rel" || return 1
+  done
+}
+
 # Strategy-agnostic on purpose, matching guard_destination_before_write() --
 # called from write_manifest_entry() on nearly every write this script
 # performs, under every strategy (merge is the default for every fresh
@@ -3397,6 +3485,8 @@ BACKUP_TS="$(date +%Y%m%d_%H%M%S)"
 UPGRADE_JOURNAL=""
 UPGRADE_TRANSACTION_ACTIVE=false
 UPGRADE_TRANSACTION_BASE=""
+UPGRADE_LAYER=global
+UPGRADE_LAYER_STARTED=false
 LEGACY_ADOPTION_CREATED=false
 LEGACY_ADOPTION_OWNER_SHA=""
 LEGACY_ADOPTION_OWNER_ID=""
@@ -3576,6 +3666,7 @@ ensure_upgrade_artifacts_ignored() {
   [[ -f "$ignore_file" && ! -L "$ignore_file" ]] || return 0
   for entry in '/upgrade-reports/' '/upgrade-conflicts/' '/.rig-backup/'; do
     grep -qxF "$entry" "$ignore_file" && continue
+    guard_destination_before_write "$TARGET" "$ignore_file" "$rel" || return 1
     if [[ -s "$ignore_file" ]] && [[ -n "$(tail -c 1 "$ignore_file")" ]]; then
       printf '\n' >> "$ignore_file"
     fi
@@ -3888,11 +3979,15 @@ PYEOF
 # discoverable on the next invocation; successful runs are renamed to the
 # timestamped backup directory below.
 journal_append() {
-  local operation="$1" rel="$2" tmp
+  local operation="$1" rel="$2" evidence="${3:-}" tmp
   [[ -n "$UPGRADE_JOURNAL" ]] || return 0
   tmp="$(mktemp "${UPGRADE_JOURNAL}.tmp.XXXXXX")"
   if [[ -f "$UPGRADE_JOURNAL" ]]; then cat "$UPGRADE_JOURNAL" > "$tmp"; fi
-  printf '%s\t%s\n' "$operation" "$rel" >> "$tmp"
+  if [[ -n "$evidence" ]]; then
+    printf '%s\t%s\t%s\n' "$operation" "$rel" "$evidence" >> "$tmp"
+  else
+    printf '%s\t%s\n' "$operation" "$rel" >> "$tmp"
+  fi
   mv "$tmp" "$UPGRADE_JOURNAL"
 }
 
@@ -3902,19 +3997,26 @@ init_backup_dir() {
     if [[ "$UPGRADE_TRANSACTION_ACTIVE" == true && "$UPGRADE_TRANSACTION_BASE" == "$base" ]]; then
       return
     fi
-    if [[ "$UPGRADE_TRANSACTION_ACTIVE" == true ]]; then finish_upgrade_transaction; fi
+    if [[ "$UPGRADE_LAYER_STARTED" != true ]]; then
+      if [[ "$UPGRADE_LAYER" == global ]]; then
+        UPGRADE_LAYER_RECORD="$HOME/.rig-backup/.layer-in-progress"
+      else
+        UPGRADE_LAYER_RECORD="$TARGET/.rig-backup/.layer-in-progress"
+      fi
+      mkdir -p "$(dirname "$UPGRADE_LAYER_RECORD")" || return 1
+      python3 "$SCRIPT_DIR/installer/upgrade-journal.py" begin "$UPGRADE_LAYER_RECORD" || return 1
+      UPGRADE_LAYER_STARTED=true
+    fi
+    python3 "$SCRIPT_DIR/installer/upgrade-journal.py" register "$UPGRADE_LAYER_RECORD" "$base" || return 1
     BACKUP_DIR="${base}/.rig-backup/.in-progress"
-    if [[ -e "$BACKUP_DIR" ]]; then
-      error "An interrupted upgrade transaction exists at $BACKUP_DIR; recovery is required."
-      exit 1
-    fi
-    if ! mkdir -p "$BACKUP_DIR"; then
-      error "Could not create the upgrade backup directory: $BACKUP_DIR"
-      return 1
-    fi
     UPGRADE_JOURNAL="$BACKUP_DIR/.journal"
-    if ! : > "$UPGRADE_JOURNAL"; then
-      error "Could not initialize the upgrade journal: $UPGRADE_JOURNAL"
+    if [[ ! -e "$BACKUP_DIR" ]]; then
+      if ! mkdir -p "$BACKUP_DIR" || ! : > "$UPGRADE_JOURNAL"; then
+        error "Could not initialize the upgrade journal: $UPGRADE_JOURNAL"
+        return 1
+      fi
+    elif [[ -L "$BACKUP_DIR" || ! -f "$UPGRADE_JOURNAL" || -L "$UPGRADE_JOURNAL" ]]; then
+      error "Unsafe upgrade transaction: $BACKUP_DIR"
       return 1
     fi
     UPGRADE_TRANSACTION_ACTIVE=true
@@ -4112,6 +4214,9 @@ ensure_upgrade_transaction() {
 }
 
 finish_upgrade_transaction() {
+  # The layer coordinator retains every base until one durable decision is
+  # recorded. Calls inside a layer only release the old single-base pointer.
+  [[ "$UPGRADE_LAYER_STARTED" == true ]] && return 0
   [[ "$UPGRADE_TRANSACTION_ACTIVE" == true && -n "$BACKUP_DIR" ]] || return 0
   local final_dir final_parent suffix=0
   final_parent="$(dirname "$BACKUP_DIR")"
@@ -4139,6 +4244,23 @@ finish_upgrade_transaction() {
   UPGRADE_JOURNAL=""
   UPGRADE_TRANSACTION_ACTIVE=false
   UPGRADE_TRANSACTION_BASE=""
+}
+
+finalize_upgrade_layer() {
+  [[ "$UPGRADE_LAYER_STARTED" == true ]] || return 0
+  local final_backup=""
+  if [[ -n "$UPGRADE_TRANSACTION_BASE" ]]; then
+    final_backup="$(python3 "$SCRIPT_DIR/installer/upgrade-journal.py" \
+      final-path "$UPGRADE_LAYER_RECORD" "$UPGRADE_TRANSACTION_BASE")" || return 2
+  fi
+  python3 "$SCRIPT_DIR/installer/upgrade-journal.py" commit "$UPGRADE_LAYER_RECORD" || return 2
+  python3 "$SCRIPT_DIR/installer/upgrade-journal.py" verify "$UPGRADE_LAYER_RECORD" || return 2
+  python3 "$SCRIPT_DIR/installer/upgrade-journal.py" finalize "$UPGRADE_LAYER_RECORD" || return 2
+  UPGRADE_LAYER_STARTED=false
+  UPGRADE_TRANSACTION_ACTIVE=false
+  UPGRADE_TRANSACTION_BASE=""
+  UPGRADE_JOURNAL=""
+  BACKUP_DIR="$final_backup"
 }
 
 # ── PRE-FLIGHT SNAPSHOT (issue #472) ──────────────────────────────────────────
@@ -7333,7 +7455,7 @@ fi
 # earlier global-layer run (predating this fix) sat unfinalized for days,
 # invisibly, until the next such run hit it and refused with "recovery is
 # required."
-[[ "$UPGRADE_TRANSACTION_ACTIVE" == true ]] && finish_upgrade_transaction
+finalize_upgrade_layer
 BACKUP_DIR=""
 # The run-level stamp is deferred until project work finishes. Remember the
 # exact global sidecars before releasing the lock, then refuse to stamp a
@@ -7352,6 +7474,8 @@ UPGRADE_GLOBAL_SKIPPED_CUSTOMIZED_COUNT="$UPGRADE_SKIPPED_CUSTOMIZED_COUNT"
 
 # ── PROJECT LAYER ─────────────────────────────────────────────────────────────
 if [[ "$DO_PROJECT" == true ]]; then
+  UPGRADE_LAYER=project
+  UPGRADE_LAYER_STARTED=false
   bold "── Project layer ──"
   blank
 
@@ -7396,6 +7520,9 @@ if [[ "$DO_PROJECT" == true ]]; then
     error "Directory does not exist: $TARGET"
     exit 1
   fi
+  # The layer coordinator persists transaction bases for the next process.
+  # Resolve a relative --target before any journal can record that path.
+  TARGET="$(cd "$TARGET" && pwd -P)"
 
   # This user-level setting is never inferred from --target, including test
   # targets. A flag or interactive answer is the only write authorization.
@@ -7845,6 +7972,11 @@ PYEOF
   if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     # agent-plan: classification only, never recover an interrupted transaction.
     if [[ "$AGENT_DRY_RUN" != true ]]; then
+      _RECOVERY_GIT_COMMON=""
+      if [[ "$RIG_TRACKING" == stealth ]]; then
+        _RECOVERY_GIT_COMMON="$(git_common_dir "$TARGET" || true)"
+      fi
+      recover_upgrade_layer "$TARGET" "$TARGET" "${EXTERNAL_RIG_DIR:-}" "$_RECOVERY_GIT_COMMON" || exit 2
       recover_upgrade_transaction "$TARGET"
       if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
         recover_upgrade_transaction "$EXTERNAL_RIG_DIR"
@@ -8150,10 +8282,8 @@ PYEOF
       error "Legacy Rig adoption lost the owner-record race; no owner was overwritten."
       exit 1
     fi
-    # Journal creation only after the exclusive link succeeds. A losing
-    # installer must not leave a `created` entry that recovery could use to
-    # delete the winner's record.
-    record_created "$EXTERNAL_RIG_DIR" "$PROJECT_TARGET_STATE"
+    # write_agent_state journaled the prepared inode before the exclusive
+    # link; recovery removes only that exact owner record.
     mark_written_this_run "$PROJECT_TARGET_STATE"
     finish_direct_writer_report
     success "Adopted legacy Rig directory for this project: $EXTERNAL_RIG_DIR"
@@ -9088,7 +9218,9 @@ PYEOF
     success "Postflight targets: project=$PROJECT_AGENT; smoke=$_project_smoke"
   fi
 
-  finish_upgrade_transaction
+  # The project layer has completed its final state write. Commit before the
+  # report is assembled so its backup path names the finalized directory.
+  finalize_upgrade_layer
 
   if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
@@ -9264,12 +9396,18 @@ if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
     error "A global manifest changed while this run worked on the project layer; refusing to stamp an intervening writer's result. Rerun the upgrade."
     exit 2
   fi
+  # This late stamp is a separate global transaction after project work.
+  # Coordinate it under HOME while the global writer lock is held; a crash
+  # here must never leave a HOME base registered under the project decision.
+  UPGRADE_LAYER=global
+  UPGRADE_LAYER_STARTED=false
   if has_agent "$GLOBAL_AGENT" claude; then
     stamp_manifest_last_run "$GLOBAL_MANIFEST_FILE"
   fi
   if has_agent "$GLOBAL_AGENT" codex; then
     stamp_manifest_last_run "$CODEX_GLOBAL_MANIFEST_FILE"
   fi
+  finalize_upgrade_layer || exit 2
   release_global_writer_lock
 fi
 
@@ -9730,21 +9868,11 @@ except Exception:
   blank
 fi
 
-# Unconditional safety net: finalize any transaction still open at this
-# point, regardless of which specific write path last touched it. Retro-
-# audit finding, found by re-running the full suite after fixing
-# upgrade_prepare_mutation()'s missing-branch journal gap above: that fix
-# made install-targets.json's first-ever write (after the global Codex
-# skills loop's own explicit finish_upgrade_transaction call) open a *new*
-# transaction with nothing left in the script to finalize it, leaving
-# .rig-backup/.in-progress on disk and causing every subsequent upgrade run
-# to fail closed with "interrupted upgrade transaction exists." Explicit
-# per-call-site finalize calls are easy to miss when a fix adds a new
-# transaction-opening write path partway through the script; one
-# unconditional call at the very end, after all layers have finished,
-# closes this class of gap structurally instead of per call site.
-# finish_upgrade_transaction() already no-ops safely when nothing is open.
-finish_upgrade_transaction
+# Safety net for a transaction opened by a future late metadata writer. The
+# project layer normally commits before the report so backup paths are stable.
+# Keeping this final call prevents a newly added writer from leaving a live
+# coordinator behind after a successful run.
+finalize_upgrade_layer
 
 # Commit the explicit user-level selection only after a successful install.
 if [[ "$DO_PROJECT" == true && -n "$_FLAG_PROJECTS_ROOT" && "$AGENT_DRY_RUN" != true && "$PREFLIGHT_ONLY" != true ]]; then
