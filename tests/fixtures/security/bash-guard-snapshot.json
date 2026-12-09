@@ -1255,14 +1255,14 @@
   {
    "command": "cd \"$REPO\"\nUPGRADE_BRANCH=\"chore/rig-upgrade-$EXPECTED_VERSION\"\ngit checkout -b \"$UPGRADE_BRANCH\"",
    "hook": "allow",
-   "line": 2137,
+   "line": 2140,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\nRIG_STAGE_PATHS=()\n_rig_stage_candidate() {\n  local p=\"$1\"\n  case \"$p\" in\n    \"\"|.git/*) return 0 ;;\n    .rig/*) [[ \"$TRACKING\" == \"repo\" ]] || return 0 ;;\n  esac\n  # Keep a path that exists, or one git still tracks (a Rig-removed file).\n  if [[ ! -e \"$p\" && -z \"$(git ls-files -- \"$p\")\" ]]; then return 0; fi\n  if git check-ignore -q -- \"$p\"; then return 0; fi\n  if [[ -z \"$(git status --porcelain -- \"$p\")\" ]]; then return 0; fi\n  RIG_STAGE_PATHS+=(\"$p\")\n}\nfor p in ${RIG_WRITTEN_PATHS[@]+\"${RIG_WRITTEN_PATHS[@]}\"}; do\n  _rig_stage_candidate \"$p\"\ndone\nRIG_REAL_STAGED=${#RIG_STAGE_PATHS[@]}\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  for p in .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\\n           .rig/install-targets.json .rig/contextual-tips.sh; do\n    _rig_stage_candidate \"$p\"\n  done\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 && \"$RIG_REAL_STAGED\" -eq 0 ]]; then\n  # RIG_WRITTEN_PATHS named nothing that changed (e.g. the accumulators were\n  # lost between shell sessions), so only VERSION/manifest bookkeeping would\n  # be committed without the content it describes.\n  echo \"❌ Only .rig bookkeeping files would be staged; RIG_WRITTEN_PATHS names none of the upgraded files.\"\n  echo \"   Nothing staged. Re-derive RIG_WRITTEN_PATHS from Phase 2, or stage the upgrade's files explicitly.\"\n  RIG_STAGE_PATHS=()\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 ]]; then\n  git add -A -- \"${RIG_STAGE_PATHS[@]}\"\nfi\ngit diff --cached --stat\n\n# Anything else changed under Rig-managed paths is listed, never auto-staged:\n# installer edits that print no path (settings.json hook wiring, [REPO_ROOT]\n# substitution, CLAUDE.md rewrites, the .codex/config.toml fallback merge,\n# executable-bit fixes) as well as unrelated user edits. The user decides.\nRIG_MANAGED_PATHSPECS=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\\n  ':(glob).opencode/commands/rig-*.md' ':(glob).opencode/skills/rig-*/SKILL.md' \\\n  CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  RIG_MANAGED_PATHSPECS+=(.rig)\nfi\nRIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${RIG_MANAGED_PATHSPECS[@]}\" \\\n  ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\\n  | awk 'substr($(0), 2, 1) != \" \"' || true)\nif [[ -n \"$RIG_LEFTOVER\" ]]; then\n  echo \"Not staged — other changes under Rig-managed paths (review each; stage only what you intend):\"\n  printf '%s\\n' \"$RIG_LEFTOVER\"\nfi",
    "hook": "allow",
-   "line": 2155,
+   "line": 2158,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
@@ -1270,14 +1270,14 @@
    "command": "cd \"$REPO\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]\"",
    "gate": "commit",
    "hook": "deny",
-   "line": 2222,
+   "line": 2225,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\ngit push -u origin \"$UPGRADE_BRANCH\"\ngh pr create --base \"$BASE_BRANCH\" --head \"$UPGRADE_BRANCH\" \\\n  --title \"chore(rig): upgrade to $EXPECTED_VERSION\" \\\n  --body \"Upgrades The Rig from $CURRENT_VERSION to $EXPECTED_VERSION. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 2232,
+   "line": 2235,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
@@ -1593,7 +1593,7 @@
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" add .rig/tasks/done/TASK_[name].md\nif git -C \"$ROOT\" ls-files --error-unmatch -- .rig/tasks/active/TASK_[name].md >/dev/null 2>&1; then\n  git -C \"$ROOT\" add -u -- .rig/tasks/active/TASK_[name].md\nfi",
    "hook": "allow",
-   "line": 271,
+   "line": 272,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1601,7 +1601,7 @@
    "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$ROOT/.rig/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push origin [BASE_BRANCH]",
    "gate": "commit",
    "hook": "deny",
-   "line": 281,
+   "line": 282,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1609,14 +1609,14 @@
    "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" checkout -b chore/post-merge-[N]\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$ROOT/.rig/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push -u origin chore/post-merge-[N]",
    "gate": "commit",
    "hook": "deny",
-   "line": 293,
+   "line": 294,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
   {
    "command": "gh pr create --title \"chore: post-merge housekeeping for PR #N\" \\\n  --body \"Memory updates and task file move for merged PR #N.\" \\\n  --label \"type: chore\" --base [BASE_BRANCH]",
    "hook": "allow",
-   "line": 313,
+   "line": 314,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1851,56 +1851,56 @@
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\ncd \"$ROOT\"\nGIT_EXCLUDE=$(git rev-parse --git-path info/exclude)\n[[ \"$GIT_EXCLUDE\" == /* ]] || GIT_EXCLUDE=\"$ROOT/$GIT_EXCLUDE\"\nTRACKING=\"repo\"\nif [[ -f .rigpath ]]; then\n  IFS= read -r RIGPATH_DIR < .rigpath || true\n  RIGPATH_DIR=\"${RIGPATH_DIR%$'\\r'}\"\n  TRACKING=\"external\"\n  [[ \"$RIGPATH_DIR\" == \"$HOME/.rig/projects/\"* ]] && TRACKING=\"stealth\"\nelif [[ -z \"$(git ls-files -- .rig/)\" ]] && \\\n     { grep -qF '.rig/' \"$GIT_EXCLUDE\" 2>/dev/null || grep -qF '.rig/' .gitignore 2>/dev/null; }; then\n  TRACKING=\"local\"\nfi\necho \"Tracking mode: $TRACKING\"",
    "hook": "allow",
-   "line": 578,
+   "line": 583,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "git checkout -b chore/rig-upgrade-vX.Y.Z",
    "hook": "allow",
-   "line": 600,
+   "line": 605,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\ncd \"$ROOT\"\nGIT_EXCLUDE=$(git rev-parse --git-path info/exclude)\n[[ \"$GIT_EXCLUDE\" == /* ]] || GIT_EXCLUDE=\"$ROOT/$GIT_EXCLUDE\"\nTRACKING=\"repo\"\nRIG_DIR=\"$ROOT/.rig\"\nif [[ -f .rigpath ]]; then\n  TRACKING=\"external\"\n  IFS= read -r RIG_DIR < .rigpath || true\n  RIG_DIR=\"${RIG_DIR%$'\\r'}\"\nelif [[ -z \"$(git ls-files -- .rig/)\" ]] && \\\n     { grep -qF '.rig/' \"$GIT_EXCLUDE\" 2>/dev/null || grep -qF '.rig/' .gitignore 2>/dev/null; }; then\n  TRACKING=\"local\"\nfi\nUPGRADE_LOG=$(git rev-parse --git-path rig-upgrade.log)\n[[ \"$UPGRADE_LOG\" == /* ]] || UPGRADE_LOG=\"$ROOT/$UPGRADE_LOG\"\nif [[ ! -f \"$UPGRADE_LOG\" ]]; then\n  echo \"❌ No installer log at $UPGRADE_LOG — re-run Step 4 before staging.\"\nelif [[ -f \"$UPGRADE_LOG.failed\" ]]; then\n  echo \"❌ The last Step 4 installer run failed — fix it and re-run Step 4 before staging.\"\nelif [[ -f \"$RIG_DIR/VERSION\" && \"$UPGRADE_LOG\" -ot \"$RIG_DIR/VERSION\" ]]; then\n  echo \"❌ $UPGRADE_LOG is older than $RIG_DIR/VERSION (stale log) — re-run Step 4 before staging.\"\nelse\n  ESC=$(printf '\\033')\n  WRITTEN=()\n  while IFS= read -r line; do\n    msg=\"${line#*✓ }\"\n    path=\"\"\n    case \"$msg\" in\n      \"Merged .claude/settings.json\"*|\"Updated moved-project paths in .claude/settings.json\"*)\n        path=\".claude/settings.json\" ;;\n      \"Updated (overwritten): \"*) path=\"${msg#Updated (overwritten): }\" ;;\n      \"Updated: \"*)               path=\"${msg#Updated: }\" ;;\n      \"Converged: \"*)             path=\"${msg#Converged: }\" ;;\n      \"Created: \"*)               path=\"${msg#Created: }\" ;;\n      \"Removed obsolete legacy hook: \"*) path=\"${msg#Removed obsolete legacy hook: }\" ;;\n      \"Created \"*)                path=\"${msg#Created }\" ;;\n      \"Updated \"*)                path=\"${msg#Updated }\" ;;\n      \"Overwrote \"*)              path=\"${msg#Overwrote }\" ;;\n    esac\n    # Project-layer copy helpers print paths relative to the external Rig\n    # dir in stealth/external mode (\"Created processes/X.md\"); never let such a\n    # line stage a same-named project file.\n    if [[ -n \"$path\" && \"$RIG_DIR\" != \"$ROOT/.rig\" && \"$path\" != .rig/* && -e \"$RIG_DIR/$path\" ]]; then\n      path=\"\"\n    fi\n    [[ -n \"$path\" ]] && WRITTEN+=(\"$path\")\n  done < <(sed \"s/${ESC}\\[[0-9;]*m//g\" \"$UPGRADE_LOG\")\n  if [[ \"$TRACKING\" == \"repo\" ]]; then\n    WRITTEN+=(.rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\\n      .rig/install-targets.json .rig/contextual-tips.sh)\n  fi\n  BOOKKEEPING=\" .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json .rig/install-targets.json .rig/contextual-tips.sh \"\n  STAGE=()\n  REAL_CHANGES=0\n  for p in ${WRITTEN[@]+\"${WRITTEN[@]}\"}; do\n    case \"$p\" in\n      .git/*) continue ;;\n      .rig/*) [[ \"$TRACKING\" == \"repo\" ]] || continue ;;\n    esac\n    if [[ ! -e \"$p\" && -z \"$(git ls-files -- \"$p\")\" ]]; then continue; fi\n    if git check-ignore -q -- \"$p\"; then continue; fi\n    if [[ -z \"$(git status --porcelain -- \"$p\")\" ]]; then continue; fi\n    STAGE+=(\"$p\")\n    [[ \"$BOOKKEEPING\" == *\" $p \"* ]] || REAL_CHANGES=$((REAL_CHANGES + 1))\n  done\n  if [[ ${#STAGE[@]} -gt 0 && \"$REAL_CHANGES\" -eq 0 ]]; then\n    # Only installer bookkeeping would be committed: the log no longer names\n    # the files this upgrade changed (e.g. it was rotated), so staging now\n    # would commit VERSION/manifest without the content they describe.\n    echo \"❌ Only .rig bookkeeping files would be staged; the installer log names none of the upgraded files.\"\n    echo \"   Nothing staged. Review 'git status', then stage the upgrade's files explicitly.\"\n    STAGE=()\n  fi\n  if [[ ${#STAGE[@]} -gt 0 ]]; then\n    git add -A -- \"${STAGE[@]}\"\n  fi\n  git diff --cached --stat\n  MANAGED=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\\n    CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')\n  if [[ \"$TRACKING\" == \"repo\" ]]; then MANAGED+=(.rig); fi\n  LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${MANAGED[@]}\" \\\n    ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\\n    | awk 'substr($0, 2, 1) != \" \"' || true)\n  if [[ -n \"$LEFTOVER\" ]]; then\n    echo \"Not staged — other changes under Rig-managed paths (review each; stage only what you intend):\"\n    printf '%s\\n' \"$LEFTOVER\"\n  fi\nfi",
    "hook": "allow",
-   "line": 618,
+   "line": 623,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\nRIG_DIR=\"$ROOT/.rig\"\nif [ -f \"$ROOT/.rigpath\" ]; then IFS= read -r RIG_DIR < \"$ROOT/.rigpath\"; RIG_DIR=\"${RIG_DIR%$'\\r'}\"; fi\nUPGRADE_LOG=$(git rev-parse --git-path rig-upgrade.log)\n[[ \"$UPGRADE_LOG\" == /* ]] || UPGRADE_LOG=\"$ROOT/$UPGRADE_LOG\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig vX.Y.Z [#N]\" \\\n  && rm -f \"$UPGRADE_LOG\" \"$UPGRADE_LOG.failed\"",
    "hook": "allow",
-   "line": 719,
+   "line": 724,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\nBASE_BRANCH=$(grep \"^base-branch:\" \"$ROOT/CLAUDE.md\" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]' || true)\nBASE_BRANCH=\"${BASE_BRANCH:-main}\"\ngit push -u origin chore/rig-upgrade-vX.Y.Z\ngh pr create --base \"$BASE_BRANCH\" --head chore/rig-upgrade-vX.Y.Z \\\n  --title \"chore(rig): upgrade to vX.Y.Z\" \\\n  --body \"Upgrades The Rig from vOLD to vNEW. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 732,
+   "line": 737,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "install.sh --project-only --target \"$(pwd)\" --tracking repo --strategy agent-plan",
    "hook": "allow",
-   "line": 823,
+   "line": 828,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "install.sh --project-only --target \"$(pwd)\" --tracking repo --strategy agent-upgrade",
    "hook": "allow",
-   "line": 840,
+   "line": 845,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "bin/rig upgrade rollback --last --dry-run\nbin/rig upgrade rollback --id <rollback-id> --dry-run\nbin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>",
    "hook": "allow",
-   "line": 1017,
+   "line": 1022,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   }

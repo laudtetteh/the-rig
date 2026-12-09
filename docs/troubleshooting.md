@@ -466,6 +466,12 @@ For other guarded commits on those branches:
   to choose `direct-push` for this commit or a feature branch and PR. A malformed
   or duplicate value is refused.
 
+The `housekeeping: ask` commit-msg branch error is:
+
+```
+ERROR: Commit to 'main' blocked by housekeeping: ask. Ask the user, then set housekeeping: direct-push for this commit or use a feature branch and PR.
+```
+
 Ordinary terminal commits without `RIG_COMMIT_POLICY=guarded` are not checked by
 this guard. The `commit-msg` hook consumes the one-use approval before its branch
 check, so an attempt it blocks needs fresh approval before retrying; the
