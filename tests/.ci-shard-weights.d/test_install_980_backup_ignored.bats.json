@@ -1,0 +1,23 @@
+{
+  "file": "tests/test_install_980_backup_ignored.bats",
+  "measurements": [
+    {
+      "seconds": 112.1,
+      "sources": {
+        "analysis_head": "0116ac23e78685a63ef0657ccbb0041ec4c2843d",
+        "run_ids": [
+          "48114427535"
+        ],
+        "job_ids": [
+          147648006688
+        ],
+        "matrix": "planned:15 at 0116ac23e78685a63ef0657ccbb0041ec4c2843d",
+        "tap_result_interval_seconds": 112.149404,
+        "test_count": 5,
+        "method": "sum of preceding TAP result intervals, starting at the plan",
+        "run_conclusion": "success",
+        "selection": "current five-test version only; four-test runs 48111469271 and 48123078420 excluded"
+      }
+    }
+  ]
+}

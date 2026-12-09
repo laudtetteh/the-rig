@@ -224,6 +224,30 @@ _prepend_customization() {
   mv "$file.new" "$file"
 }
 
+@test "v1.35.0 legacy baseline converges a retargeted base branch (#1014)" {
+  local old_source="$TEMP_DIR/rig-v1.35.0"
+  mkdir -p "$old_source"
+  git -C "$REPO_ROOT" archive v1.35.0 | tar -x -C "$old_source"
+  run bash "$old_source/install.sh" --project-only --target "$TEST_PROJECT" \
+    --project-name Test --project-agent claude --base-branch main \
+    --tracking repo --strategy merge </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+
+  local f="$TEST_PROJECT/.claude/commands/rig-ship.md"
+  _prepend_customization "$f" '<!-- legacy local note: keep -->'
+  sed 's/^base-branch: main$/base-branch: develop/' \
+    "$TEST_PROJECT/CLAUDE.md" > "$TEMP_DIR/claude-retargeted.md"
+  cp "$TEMP_DIR/claude-retargeted.md" "$TEST_PROJECT/CLAUDE.md"
+
+  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --project-agent claude --tracking repo --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -20; return 1; }
+  [[ "$output" == *"Converged: .claude/commands/rig-ship.md"* ]] || return 1
+  [[ "$output" != *"RIG_UPGRADE_REVIEW_REQUIRED=1"* ]] || return 1
+  grep -Fq 'legacy local note: keep' "$f"
+  grep -Fq -- '--base develop' "$f"
+}
+
 @test "upgrade converges a customized command after the base branch changes" {
   install_project repo develop
   local f="$TEST_PROJECT/.claude/commands/rig-ship.md"

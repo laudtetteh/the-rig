@@ -494,6 +494,10 @@ The resolver tries, after the ordinary project values:
 - for a legacy entry with no `render` values, each candidate release tag's own
   `installer/upstream-repo.txt` slug, so a fork that retargeted after install
   can still recover the install-time slug;
+- for a legacy entry whose template substitutes `[BASE_BRANCH]`, the old
+  branch value inferred from unchanged template lines in the installed file,
+  plus the historical installer's `main` default. Each rendering must match
+  the manifest's recorded SHA256 before it can be used as a merge base;
 - for a retired or renamed path, the legacy unrestricted rendering as a second
   attempt after the path's current placeholder policy fails. A path that still
   ships is never widened.

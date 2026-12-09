@@ -19,12 +19,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Weighted by tests/.ci-shard-weights.json and planned dynamically from the
-  # freshly globbed tests/*.bats inventory. Every Bats file must have an
-  # explicit weight entry, so new tests cannot silently inherit the old 5s
-  # default and skew the hosted wall-clock target.
+  # Weighted by the frozen tests/.ci-shard-weights.json baseline plus per-file
+  # measurements in tests/.ci-shard-weights.d/, and planned dynamically from
+  # the freshly globbed tests/*.bats inventory. Every Bats file must have an
+  # explicit weight in either source, so new tests cannot silently inherit
+  # the old 5s default and skew the hosted wall-clock target.
   #
-  # The weights are per-file medians of two green 18-shard runs on main
+  # The baseline weights are per-file medians of two green 18-shard runs on main
   # (47727778839 at 4f519dd, 47733074128 at fced823), taken from the per-test
   # TAP timestamps. The 1.46-1.73x drift that once justified a larger count was
   # the old table's error, not runner variance: against the measured table the

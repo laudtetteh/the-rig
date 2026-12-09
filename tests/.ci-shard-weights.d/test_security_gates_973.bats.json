@@ -1,0 +1,23 @@
+{
+  "file": "tests/test_security_gates_973.bats",
+  "measurements": [
+    {
+      "seconds": 92.0,
+      "sources": {
+        "analysis_head": "5e46d1e8a952075292e99ecf9f25659d37c92202",
+        "run_ids": [
+          "48123078420"
+        ],
+        "job_ids": [
+          147678759707
+        ],
+        "matrix": "planned:15 at 5e46d1e8a952075292e99ecf9f25659d37c92202",
+        "tap_result_interval_seconds": 91.955736,
+        "test_count": 28,
+        "method": "sum of preceding TAP result intervals, starting at the plan",
+        "run_conclusion": "success",
+        "selection": "final green 28-test #1016 run"
+      }
+    }
+  ]
+}

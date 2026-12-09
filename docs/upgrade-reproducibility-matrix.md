@@ -42,7 +42,7 @@ say "the upgrade failed" ([§5.5](#55-failure-reporting)).
 |---|---|---|---|
 | Converges | A1 | Yes for `none`, `overlapping`, and `renamed`, with the substantive spelling "no byte-changing action remains". The "classifier reports nothing" spelling is still not the contract (a converged customization is re-reported every run, §6.4) | `#924` only for the `rig plan` spelling |
 | Idempotent | A2 | Yes for `none`, `overlapping`, and `renamed` | — |
-| No evidence stageable | A3 | Reports yes; backups yes in `repo`/`local` (#980) and **no** in `external` (#1013); `stealth` is clean | `#1013` for the external backup tree |
+| No evidence stageable | A3 | Reports yes; backups are ignored in `repo`/`local` (#980), `external` (#1013), and `stealth` | — |
 | Path independent | A4 | Normalization designed and reproduced; unproven until the first case | `#924` for the plan hash half |
 | Failure names the case | A5 | Not applicable until the matrix exists | — |
 
@@ -107,7 +107,7 @@ an oversight.
 | `repo` | `.rig/` tracked; reports under `.rig/`; project-root backup base | every class |
 | `local` | `.rig/` via `.git/info/exclude`; same roots, different git visibility | `none`, `structural`, a `paths` pair |
 | `stealth` | RIG_DIR outside the checkout; ignored adapter paths; `.rigpath` written | `none`, `non-overlapping`, `overlapping`, a `paths` pair |
-| `external` | explicit `--rig-dir` outside; `.rigpath` written; different backup base | `backup-ignore` on PR; every class nightly |
+| `external` | explicit `--rig-dir` outside; `.rigpath` written; different backup base | `backup-ignore` advisory on PR until hosted green; every class nightly |
 
 The report and backup roots themselves are documented once, in the
 [upgrade runbook §3](upgrade-runbook.md#3-where-reports-and-backups-live).
@@ -155,40 +155,35 @@ the real-tag fixture ([§4.1](#41-fixture-tiers)). Cases are split by **expected
 outcome**, because a job cannot be required if one of its cases is expected to
 fail ([§5.1](#51-workflow)):
 
-**Required cases — green on `main` today (20)**
+**Required cases — green after `#1014` (21)**
 
 | Job | Cases | Composition |
 |---|---|---|
 | `class:none` | 7 | `L`,`A`,`N` × `repo`; `A` × `local`; `A` × `stealth`; `A`×`repo` `T1`; `A`×`repo` `T2` |
-| `class:non-overlapping` | 4 | `A` × `repo`,`stealth`; `A`×`repo` `T1`; `A`×`repo` `T0` `retarget-t0` |
+| `class:non-overlapping` | 5 | `A` × `repo`,`stealth`; `A`×`repo` `T1`; `A`×`repo` `T0` `retarget-t0`; `A`×`repo` `T2` `retarget-t2` |
 | `class:overlapping` | 7 | `L`,`A`,`N` × `repo`; `A` × `stealth`; `A`×`repo` `--conflicts=markers`; `A`×`repo` `T1`; `A`×`repo` `T2` |
 | `paths` | 2 | A4 pairs at two absolute roots: `repo` and `stealth`, `A` → `HEAD`, `non-overlapping` |
 
-**Promotion-pending cases — build now, required after one hosted green (12)**
+**Promotion-pending cases — build now, required after one hosted green (13)**
 
 | Job | Cases | Composition |
 |---|---|---|
 | `class:structural` | 5 | `A` × `repo`,`local`; `N` × `repo`; `A`×`repo` `T1`; `A`×`repo` `codex` |
 | `providers` | 4 | `A`×`repo`×`codex`,`opencode`,`all` (`none` class); `all`×`structural` |
 | `class:renamed` | 3 | `L`×`repo` `T2` (`task.md` → `rig-task.md`); `A`×`repo` `T0`,`T1` (synthetic rename) |
+| `backup-ignore` | 1 | `A`×`external` A3b, with a real `v1.35.0` baseline |
 
-**Expected-red cases — advisory job, one named open issue each (2)**
+**Expected-red cases — advisory job, one named open issue each (0)**
 
-| Case id | Why it fails today | Issue |
-|---|---|---|
-| `non-overlapping/v1.35.0-HEAD/repo/claude/retarget-t2` | a real baseline without recorded `render` values (v1.35.0 and older), so a still-shipping converted file refuses a base-branch retarget; the `T0` form passes because that baseline records `render` (§6.2) | `#1014` |
-| `backup-ignore/v1.35.0-HEAD/external/claude/a3b` | `--tracking external` leaves a stageable `.rig-backup/` in the project; `repo`/`local` are green after `#980` (§6.1) | `#1013` |
+No current case is expected red. Keep the bidirectional `red:<issue>` contract
+for future defects; a closed issue cannot support an expected-red case.
 
-`#963`, `#984`, and `#980` are closed and shipped in v1.36.0. No `red` case may
-cite a closed issue: the three `renamed` cases are green and live in the
-promotion-pending `class:renamed` job, the `repo`/`local` backup cases are green,
-and the surviving red cases cite the two open follow-ups above.
+`#963`, `#984`, and `#980` are closed and shipped in v1.36.0. The three
+`renamed` cases are green and live in the promotion-pending `class:renamed`
+job. After #1013, the external backup case is green and promotion-pending too.
 
-A3b is still asserted inside every `repo`/`local` class case, because the ignore
-fix landed (#980) and those modes are green; a red there is now a regression, not
-a known defect. `external` is the exception: its backup base is inside the
-worktree and is not ignored (#1013), so it stays in one dedicated expected-red
-case until that lands.
+A3b is asserted inside every `repo`/`local` class case. The dedicated external
+case exercises its distinct code path and becomes required after a hosted green.
 
 `local` keeps its own cases because it is a different code path: `.rig/` is
 excluded wholesale via `info/exclude`, so `.rig/.rig-backup` cannot be staged
@@ -280,8 +275,8 @@ the apply side:
   `user-owned-preserved`/`user-owned-untracked` rows; those are passes.
   `no trusted historical base` is **not** an accepted outcome for the `T0`/`T1`
   fixtures this matrix uses; if it appears, the case fails and names the path.
-  The real-baseline `T2` retarget case is the one deliberate exception, and it is
-  expected-red on `#1014` (§6.2).
+  The real-baseline `T2` retarget case is green after `#1014`: its legacy
+  baseline is proven by the manifest hash (§6.2).
 
 ### A2 — Apply is idempotent
 
@@ -328,9 +323,8 @@ assertion to each. A mode or layer that gains a new root is covered without a do
 change.
 
 The matrix-specific fact is which of those roots are stageable, not where they
-are: after `#980`, `repo` and `local` leave no stageable backup path, `stealth`
-is clean, and `external` still leaves the project-root `.rig-backup/` untracked
-and unignored (`#1013`, §6.1). The assertion is per-root rather than per-mode,
+are: after `#980` and `#1013`, `repo`, `local`, and `external` leave no stageable
+backup path; `stealth` is clean. The assertion is per-root rather than per-mode,
 so the next mode-specific ignore gap cannot hide behind another mode's green.
 
 **Journal lifecycle.** A successful upgrade *renames* `.in-progress` to
@@ -366,10 +360,8 @@ git -C "$target" check-ignore -q .rig/upgrade-conflicts/x.json
   directory.
 - This asserts only. It does not re-plan the ignore entries (#903, #920, #919,
   #980 shipped those); a missing entry is a product bug, fixed in product code.
-- **Status: `A3b` is green in `repo`, `local`, and `stealth`; red only in
-  `external` (`#1013`)** — see §6.1. Splitting the assertion is what lets the
-  green modes be enforced now while the one red mode is a named blocker rather
-  than a weakened check.
+- **Status: `A3b` is green in `repo`, `local`, `external`, and `stealth`** —
+  see §6.1. The dedicated external case stays advisory until a hosted green.
 
 ### A4 — Identical inputs produce an identical tree
 
@@ -638,16 +630,21 @@ deviation from the epic's named `.github/workflows/ci.yml` +
 `tests/version-matrix/cases.json` is the single source of the case list:
 
 ```json
-{"id":"non-overlapping/v1.35.0-HEAD/repo/claude/retarget-t2",
+[{"id":"non-overlapping/v1.35.0-HEAD/repo/claude/retarget-t2",
  "class":"non-overlapping","install":"v1.35.0","target":"HEAD",
  "tracking":"repo","providers":"claude","variant":"retarget-t2","tier":"T2",
- "file":"expected-red.bats","job":"expected-red",
+ "file":"class-non-overlapping.bats","job":"class:non-overlapping",
  "trigger":{"kind":"text","path":".claude/commands/rig-ship.md"},
  "base_branch":"develop",
- "expect":"red:#1014",
- "expect_detail":{"exit":0,"classification":"skipped-customized",
-                  "path":".claude/commands/rig-ship.md","review":1},
- "issue":"#1014"}
+ "expect":"pass",
+ "expect_detail":{"exit":0,"classification":"converged",
+                  "path":".claude/commands/rig-ship.md","review":0}},
+{"id":"backup-ignore/v1.35.0-HEAD/external/claude/a3b",
+ "class":"backup-ignore","install":"v1.35.0","target":"HEAD",
+ "tracking":"external","providers":"claude","variant":"a3b","tier":"T2",
+ "file":"backup-ignore.bats","job":"backup-ignore",
+ "trigger":null,"expect":"pass",
+ "expect_detail":{"assertion":"A3b","path":".rig-backup/","stageable":false}}]
 ```
 
 Fields that the inventory enforces:
@@ -675,11 +672,9 @@ Fields that the inventory enforces:
   code, the classification (or reason string) and the path, plus the review flag
   where the run exits 0 with a preservation. The harness compares it, so a case
   that fails for an unrelated reason — or a *different* case that starts failing
-  — does not count as the expected red (N9). For an **assertion-red** case (the
-  external `backup-ignore` case, `#1013`), the failure is an assertion rather
-  than an installer classification, and the staged count is **not** pinned: it
-  tracks how many files the version delta rewrites. Its `expect_detail` states
-  the run's own shape instead:
+  — does not count as the expected red (N9). A future **assertion-red** case
+  should state its run's own shape rather than pinning a staged count, because
+  that count changes with the version delta. For example:
   `{"assertion":"A3b","path":".rig-backup/","all_staged_under_run_id":true,"staged_equals_run_backup_set":true}`.
   Every staged path must be under `.rig-backup/<this run's id>` or its `_<n>`
   direct-writer suffixes, and the number of staged backup paths must equal the
@@ -706,14 +701,15 @@ expected-red mapping:
   "class:structural":      {"file":"class-structural.bats","check":"version-matrix (class: structural)","required":false},
   "providers":             {"file":"providers.bats","check":"version-matrix (providers)","required":false},
   "class:renamed":         {"file":"class-renamed.bats","check":"version-matrix (class: renamed)","required":false},
+  "backup-ignore":         {"file":"backup-ignore.bats","check":"version-matrix (backup ignore)","required":false},
   "expected-red":          {"file":"expected-red.bats","check":"version-matrix (expected red)","required":false}
  }}
 ```
 
 - Every `job` in `cases.json` must be a key here, and every `file` must exist.
-  A case's `job` is independent of its `class`: a `backup-ignore` case lives in
-  `expected-red.bats` because it is expected-red, while the `renamed` cases live
-  in `class-renamed.bats` because they are green.
+  A case's `job` is independent of its `class`: `backup-ignore` has its own
+  advisory job until a hosted green, while the `renamed` cases live in
+  `class-renamed.bats`.
 - `check` is the workflow job's `name:` verbatim. `required` records intent; the
   branch-protection list is still the authority, and promotion updates both.
 - `matrix-inventory` rejects `required: true` on a job that owns any `red` case,
@@ -780,8 +776,9 @@ a job's exit status is the check's status.
 | `matrix-inventory` | `version-matrix (class: structural)` — after first hosted green |
 | `version-matrix (class: none)` | `version-matrix (providers)` — after first hosted green |
 | `version-matrix (class: non-overlapping)` | `version-matrix (class: renamed)` — after first hosted green |
-| `version-matrix (class: overlapping)` | `version-matrix (expected red)` — until `#1014` and `#1013` close; no promotion path for those two cases while the issues are open |
+| `version-matrix (class: overlapping)` | `version-matrix (backup ignore)` — after first hosted green |
 | `version-matrix (paths)` | |
+| | `version-matrix (expected red)` — reserved for a future open issue |
 
 Rules:
 
@@ -852,25 +849,19 @@ $ git -C project check-ignore -q .rig/.rig-backup/x; echo $?
 ```
 
 The project-root tree is covered by `/.rig-backup/` in `.git/info/exclude`
-(written by the installer for `repo`/`local`), and the legacy in-`.rig` base is
+(written by the installer for `repo`/`local`/`external`), and the legacy in-`.rig` base is
 covered by `/.rig-backup/` in `templates/project/.rig/.gitignore` (plus the
 idempotent repair in `ensure_upgrade_artifacts_ignored`). `stealth` is clean
 because it excludes the project root as well.
 
-The remaining defect is `external` (`#1013`). Reproduced with
-`--tracking external --rig-dir <outside>`: the upgrade leaves `?? .rig-backup/`,
-`git check-ignore .rig-backup/x` exits 1, and `git add -A` stages the whole
-tree. The staged count is the run's own delta, not a constant: a fresh HEAD
-install with one forced update stages 9 paths, while the `v1.35.0` → HEAD
-external case reports `Updated: 17` and stages the resulting tree — 17 paths by
-the reviewer's count, 18 in a rerun once the three `.journal` files are included.
-That is why A3b asserts that every staged path is under this run's
-`<id>`/`_1`/`_2` and that the count matches that run's backup set. That is a
-product change (decide whether the external contract keeps project-root backups
-and ignore them, or move them outside the project); this docs lane does not fix
-it. It is the single `backup-ignore` expected-red case.
+External tracking once left a stageable project-root backup tree (#1013). Its
+installer path now writes `/.rig-backup/` to the per-clone `.git/info/exclude`
+on install and upgrade. The focused regression removes that entry from an
+existing external install, upgrades, and proves `git add -A` stages no backup
+path. A3b retains the exact no-stageable-path assertion in the dedicated
+`backup-ignore` case; the case is advisory until a hosted green, then required.
 
-### 6.2 Retarget: the synthetic form converges, a real legacy baseline refuses
+### 6.2 Retarget: synthetic and real legacy baselines converge
 
 `#963` is closed, and the render recording that makes a retarget recoverable
 shipped in v1.36.0. A baseline installed by the **current** installer records
@@ -878,9 +869,10 @@ shipped in v1.36.0. A baseline installed by the **current** installer records
 customize a converted file, upgrade with `--base-branch develop`) converges. That
 is the green `non-overlapping/v1.35.0-HEAD/repo/claude/retarget-t0` case.
 
-A real legacy baseline has no `render` values. Reproduced on a real `v1.35.0`
-tree with its own installer: append a line to `.claude/commands/rig-ship.md`,
-then upgrade with `--base-branch develop`. The run exits 0 but reports
+A real legacy baseline has no `render` values. Before #1014, a real `v1.35.0`
+tree installed with its own installer, followed by an appended line in
+`.claude/commands/rig-ship.md` and an upgrade with `--base-branch develop`,
+exited 0 but reported
 `Skipped customized: 1`, `RIG_UPGRADE_REVIEW_REQUIRED=1`, and:
 
 ```
@@ -890,9 +882,11 @@ record; the base branch or installer/upstream-repo.txt changed after this
 baseline was recorded.
 ```
 
-That is the red `retarget-t2` case (#1014). A retired path can still converge
-through the legacy unrestricted rendering, so do not generalize the refusal to
-every legacy file; the `T2` case names the still-shipping path.
+After #1014, an unchanged placeholder-bearing line in the installed command
+reveals the old branch value. The resolver tries that value and the historical
+`main` default, but accepts a base only when the complete rendered content
+matches the manifest's recorded SHA256. The `retarget-t2` case is green. A
+legacy file whose old value cannot be recovered still refuses without guessing.
 
 ### 6.3 What an `L` (v1.27.1) case actually does
 
@@ -991,24 +985,25 @@ criterion is unreachable for any customized project.
 | `L` `none`/`overlapping`/`renamed` cases (green today, §6.3) | — | Yes | — |
 | `A`/`N` synthetic `renamed` cases | — | Yes at `T0`/`T1`; a real `T2` injection is not a rename | — |
 | `retarget-t0` case green | `#963` — **shipped in v1.36.0** | Yes, because the `T0` baseline records `render` | — |
-| `retarget-t2` case green | `#1014` (open) | Expected-red | legacy render-value recovery |
+| `retarget-t2` case green | `#1014` | Yes, with hash-proven legacy base recovery | — |
 | `--no-tags` migration case (nightly, not in `cases.json` yet) | `#925` | No; the case does not exist until `#925` lands | `#925` chain |
 | Journal-level idempotence (op-level, not tree-level) and recovery cases at the four kill points | `#926` | Tree-level A2 only; `.in-progress` ignore assertion only | `#926` injection points |
 | `structural` TOML/frontmatter cases | `#927` — **shipped in v1.35.0** | Build now; promote after first green | — |
 | `renamed` general-lineage support | `#927` + `#984` — **both shipped in v1.36.0** | Build the class job now; promote after first green | — |
 | Provider capability manifest | `#933` — **closed; `installer/opencode-capabilities.json` exists** | Read it now; no wait | — |
 | Backup ignore (A3b green), `repo`/`local` | `#980` — **shipped in v1.36.0** | Yes | — |
-| Backup ignore (A3b green), `external` | `#1013` (open) | Expected-red | external backup contract |
+| Backup ignore (A3b green), `external` | `#1013` | Advisory until first hosted green | — |
 | Required-check list in `docs/release-verification.md` | docs | No | first promotion |
 | `docs/INDEX.md` row | this PR | Yes — added with this document | — |
 
 **Land now, in this order:** `cases.json` + inventory job; `T0` fixture builder
 with the four drift guards; the required class jobs (`none`, `overlapping`,
 `non-overlapping`) and `paths`; A5 reporting; then the advisory jobs
-(`structural`, `providers`, `renamed`) and the expected-red job. Promote each per
+(`structural`, `providers`, `renamed`, `backup-ignore`) and the reserved
+expected-red job. Promote each green advisory job per
 §5.4.
 
-**Do not land now:** the two expected-red cases as required (`#1014`, `#1013`);
+**Do not land now:** the external-backup case as required before a hosted green;
 the nightly full-product expansion; a `--conflicts=ask` case (needs a pty, and
 agent mode never prompts); downgrade cases.
 
@@ -1067,7 +1062,7 @@ adds no link assertion of its own.
 | A default-branch rename or tag rewrite breaks `T2` | Real-tag cases fail for a reason unrelated to the change | `T2` pins tags by name and asserts the tag list it expected | `T2` failure names the missing tag |
 | Matrix files outside the shard planner are forgotten | No cases run, checks stay green | Static job matrix + inventory job asserts files exist and ids are claimed | Inventory job |
 | Adverse selection in "empty plan" | A1 passes vacuously on a project that re-merges forever | Define A1 by effective change (report journal + tree digest), not by classifier rows | A case with an injected no-op write fails A1 |
-| External `.rig-backup` defect lingers as expected-red forever | A3b never enforces the external contract | `expect: "red:<issue>"` requires an open issue; inventory fails on a closed issue | Inventory job |
+| A fixed defect lingers as expected-red forever | The expected-red test absorbs a regression | `expect: "red:<issue>"` requires an open issue; inventory fails on a closed issue | Inventory job |
 
 ---
 
@@ -1098,11 +1093,10 @@ adds no link assertion of its own.
    one `T0` case.
 5. **Nightly target.** `main` or the last tag? *Recommendation:* both — `main`
    catches drift early, the tag proves the released artifact.
-6. **Who owns the external backup defect?** It is filed as `#1013`; the
-   `backup-ignore` expected-red case cites it, so the expected-red job can land
-   without a placeholder. *Recommendation:* fix it in product code, scoped to
-   external tracking, with the A3b case as its regression; `repo`/`local` are
-   already green from `#980` and stay asserted in the class jobs.
+6. **Who owns the external backup contract?** `#1013` fixes external tracking
+   in product code, and the dedicated `backup-ignore` A3b case pins its
+   no-stageable-path behavior. Promote that case after a hosted green;
+   `repo`/`local` remain asserted in the class jobs after `#980`.
 7. **Do we need more than two `T2` PR cases?** Every class wants one; cost says
    two on PR and the rest nightly. *Recommendation:* as specified, revisit if
    fixture drift is ever observed.
@@ -1159,11 +1153,10 @@ The follow-up lane is done when:
 - [ ] `renamed` cases are green in `class:renamed` (the real `L` rename at `T2`,
       the synthetic `A` forms at `T0`/`T1`) and promoted after the first hosted
       green; no `renamed` case cites a closed issue.
-- [ ] The single `backup-ignore` expected-red case covers `external` and cites
-      `#1013`; `repo`/`local` A3b is asserted in their class jobs and is green.
-- [ ] The `retarget` cases are split: `retarget-t0` green and required,
-      `retarget-t2` expected-red on `#1014` with exit/classification/path in
-      `expect_detail`.
+- [ ] The dedicated `backup-ignore` case covers `external`, is green, and
+      promotes after a hosted run; `repo`/`local` A3b remains in class jobs.
+- [ ] Both `retarget` cases are green and required: `retarget-t0` records
+      `render`, while `retarget-t2` proves the legacy base from its hash.
 - [ ] An expected-red case that passes fails with "unexpectedly green"; one that
       fails for another reason fails with "wrong reason".
 - [ ] A failing run names the case id in the test title, the annotation, the
