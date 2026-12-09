@@ -566,7 +566,7 @@ import hashlib, json, pathlib, sys
 entry = json.loads(pathlib.Path(sys.argv[1]).read_text())["entries"]["CLAUDE.md"]
 actual = hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()
 assert entry["sha256"] != actual, "template baseline must remain off"
-assert entry["local_sha256"] == actual, "explicit opt-in must be recorded as local content"
+assert entry["owner"] == "user", "project brain must remain user-owned"
 PY
   run_installer --strategy upgrade --tracking external --rig-dir "$external_rig"
   [ "$status" -eq 0 ]

@@ -27,7 +27,6 @@ setup() {
   mkdir -p "$TEST_PROJECT/bin"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$TEST_PROJECT/bin/rig-path.py"
   cp "$REPO_ROOT/templates/project/bin/rig-config" "$TEST_PROJECT/bin/rig-config"
-  printf 'auto-approve-md: on\n' > "$TEST_PROJECT/CLAUDE.md"
   cp "$REPO_ROOT/templates/project/.codex/hooks/rig-adapter.sh" \
     "$TEST_PROJECT/.codex/hooks/rig-adapter.sh"
   cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" "$RIG_DIR/contextual-tips.sh"
@@ -43,6 +42,12 @@ teardown() {
 # Pipe a PermissionRequest payload into the installed Claude hook.
 perm_request() {
   local tool="$1" key="$2" value="$3" payload
+  # Permission-scope cases exercise opt-in enforcement by default. Tests that
+  # explicitly write off or an empty config keep that choice; protected-path
+  # cases do not call this helper and retain their missing CLAUDE.md fixture.
+  if [[ ! -e "$TEST_PROJECT/CLAUDE.md" ]]; then
+    printf 'auto-approve-md: on\n' > "$TEST_PROJECT/CLAUDE.md"
+  fi
   payload=$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PermissionRequest","tool_name":sys.argv[1],"tool_input":{sys.argv[2]:sys.argv[3]}}))' "$tool" "$key" "$value")
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/permission-request.sh' \
     _ "$TEST_PROJECT" "$payload"

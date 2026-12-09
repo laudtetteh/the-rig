@@ -25,6 +25,7 @@
 # Keep consumers free of line numbers: they rot. Keep probe titles exact:
 # tests/test_settings_registry.bats checks them against the bats file.
 key	layer	documented_default	consumer_kind	consumers	probe_test
+auto-approve-md	project	off	code	templates/project/.claude/hooks/permission-request.sh,templates/project/bin/rig	tests/test_permission_scope.bats::permission scope: Markdown notes in memory, tasks, and docs are auto-approved
 base-branch	project	main	code	templates/project/.claude/hooks/pre-tool.sh,templates/project/.husky/commit-msg,templates/project/.claude/commands/rig-review.md,templates/project/.claude/commands/rig-ship.md,templates/project/.claude/commands/rig-status.md,templates/project/.claude/commands/rig-sweep.md,templates/project/.claude/commands/rig-upgrade.md,templates/project/.rig/contextual-tips.sh,templates/project/.rig/processes/SHIP_WORKFLOW.md	tests/test_commit_policy_runtime.bats::commit-msg protects the configured base branch like main
 git-remote	project	origin	code	templates/project/bin/rig,install.sh	tests/test_git_remote_setting.bats::base-remote reads absent, explicit, quoted, duplicate, and invalid settings
 housekeeping	project	direct-push	code	templates/project/.claude/hooks/pre-tool.sh,templates/project/.husky/commit-msg,templates/project/.claude/commands/rig-post-merge.md,templates/project/.rig/processes/POST_MERGE_WORKFLOW.md	tests/test_commit_policy_runtime.bats::commit-msg protects the configured base branch like main

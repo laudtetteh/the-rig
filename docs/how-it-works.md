@@ -1128,6 +1128,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | `issue-creator:` | `user` | `user` \| `agent` | GitHub only: `agent` drafts the exact issue and files it after separate approval; `user` waits for the user to provide a number |
 | `secret-scanner:` | `gitleaks` | `gitleaks` \| `none` | Secret scanning on commit; `none` makes `.husky/pre-commit` skip it, and any other value runs gitleaks |
 | `commit-cleanup:` | `yes` | `yes` \| `no` | Whether auto-injected tool footers are stripped from commit messages |
+| `auto-approve-md:` | `off` | `off` \| `on` | Safe Rig Markdown note auto-approval through PermissionRequest; opt in explicitly |
 | `progress-keep:` | `20` | `off` or a positive integer | Newest `PROGRESS.md` entries kept; older entries move to `PROGRESS_archive.md` |
 | `errors-keep:` | `30` | `off` or a positive integer | Newest `ERRORS.md` entries kept; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on` \| `off` | `off` suppresses label proposals and every `--label` flag; `on` warns and skips a missing expected label; unset keeps `type:`/`area:` labels required |

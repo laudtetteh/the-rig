@@ -8758,13 +8758,12 @@ PYEOF
 
   # Apply a fresh user's explicit opt-in after every Rig-owned CLAUDE.md
   # substitution, including the external/stealth path rewrite above. Its
-  # template-off manifest baseline stays intact; the local hash records the
-  # user's choice so an upgrade preserves it in every tracking mode.
+  # template-off manifest baseline stays intact. CLAUDE.md is user-owned, so
+  # its explicit local value is preserved by the upgrade ownership rule.
   if [[ "$INSTALL_AUTO_APPROVE_MD" == true && "$_CLAUDE_MD_PREEXISTED" != true &&
         "$AGENT_DRY_RUN" != true && -f "$TARGET/CLAUDE.md" ]] &&
      guard_destination_before_write "$TARGET" "$TARGET/CLAUDE.md" "CLAUDE.md"; then
     sed_inplace 's/^auto-approve-md: off\([[:space:]]*#.*\)\{0,1\}$/auto-approve-md: on\1/' "$TARGET/CLAUDE.md"
-    record_manifest_local_content "CLAUDE.md" "$TARGET/CLAUDE.md" "$MANIFEST_FILE"
     record_report_artifact "refresh" "$TARGET" "CLAUDE.md" \
       "" "" "" "$(sha256_file "$TARGET/CLAUDE.md")" \
       "$(manifest_artifact_mode "$TARGET/CLAUDE.md")" "file" ""
