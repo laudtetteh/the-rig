@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import stat
 import sys
 import tempfile
@@ -54,12 +53,17 @@ def read(path):
             for base in data['bases']):
         fail('invalid transaction bases')
     token = data.get('id')
-    if not isinstance(token, str) or not token or '/' in token or token.startswith('.'):
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9]{8}_[0-9]{6}_[0-9]+', token):
         fail('invalid layer decision identifier')
-    if data.get('finals') != {
-            base: os.path.join(base, '.rig-backup', token)
-            for base in data['bases']}:
+    finals = data.get('finals')
+    if not isinstance(finals, dict) or set(finals) != set(data['bases']):
         fail('invalid finalized backup paths')
+    for base, final in finals.items():
+        expected_root = os.path.join(base, '.rig-backup')
+        if not isinstance(final, str) or os.path.dirname(final) != expected_root:
+            fail('invalid finalized backup path')
+        if not re.fullmatch(re.escape(token) + r'(?:_[0-9]+)?', os.path.basename(final)):
+            fail('invalid finalized backup name')
     return data
 
 
@@ -152,6 +156,7 @@ def main():
     parser.add_argument('record')
     parser.add_argument('base', nargs='?')
     parser.add_argument('--allow-base', action='append', default=[])
+    parser.add_argument('--rollback-id')
     args = parser.parse_args()
     allowed = [os.path.realpath(base) for base in args.allow_base]
     if args.command == 'repair-begin':
@@ -178,10 +183,13 @@ def main():
         if os.path.islink(os.path.dirname(args.record)):
             fail('symlinked layer decision parent')
         os.mkdir(args.record, 0o700)
+        rollback_id = args.rollback_id or '%s_%s' % (
+            time.strftime('%Y%m%d_%H%M%S'), os.getpid())
+        if not re.fullmatch(r'[0-9]{8}_[0-9]{6}_[0-9]+', rollback_id):
+            fail('invalid rollback id')
         atomic_json(os.path.join(args.record, 'decision.json'),
                     {'version': 1, 'state': 'open', 'bases': [], 'finals': {},
-                     'id': '%s_%s_%s' % (time.strftime('%Y%m%d_%H%M%S'),
-                                            os.getpid(), secrets.token_hex(6))})
+                     'id': rollback_id})
         return
     if (os.path.islink(args.record) or
             os.path.islink(os.path.dirname(args.record)) or
@@ -218,8 +226,12 @@ def main():
             fail('transaction base is outside this layer')
         if base not in data['bases']:
             data['bases'].append(base)
-            data['finals'][base] = os.path.join(
-                base, '.rig-backup', data['id'])
+            candidate = os.path.join(base, '.rig-backup', data['id'])
+            suffix = 0
+            while os.path.lexists(candidate):
+                suffix += 1
+                candidate = os.path.join(base, '.rig-backup', '%s_%s' % (data['id'], suffix))
+            data['finals'][base] = candidate
             atomic_json(path, data)
     elif args.command == 'commit':
         if data['state'] != 'open':

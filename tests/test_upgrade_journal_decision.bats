@@ -340,3 +340,14 @@ PY
   [ -f "$TEST_PROJECT/.rig-backup/.in-progress/.journal" ]
   [[ "$output" == *"poststate mismatch"* ]]
 }
+
+@test "finalized backup names retain the rollback id and avoid a later collision" {
+  local rollback_id=20261209_010203_4242 final
+  mkdir "$TEST_PROJECT/.rig-backup/$rollback_id"
+  python3 "$JOURNAL_HELPER" begin "$DECISION" --rollback-id "$rollback_id"
+  python3 "$JOURNAL_HELPER" register "$DECISION" "$TEST_PROJECT"
+  final="$(python3 "$JOURNAL_HELPER" final-path "$DECISION" "$TEST_PROJECT")"
+
+  [ "$final" = "$(cd "$TEST_PROJECT" && pwd -P)/.rig-backup/${rollback_id}_1" ]
+  [ -d "$TEST_PROJECT/.rig-backup/$rollback_id" ]
+}

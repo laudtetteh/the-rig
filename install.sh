@@ -4008,7 +4008,8 @@ init_backup_dir() {
         UPGRADE_LAYER_RECORD="$TARGET/.rig-backup/.layer-in-progress"
       fi
       mkdir -p "$(dirname "$UPGRADE_LAYER_RECORD")" || return 1
-      python3 "$SCRIPT_DIR/installer/upgrade-journal.py" begin "$UPGRADE_LAYER_RECORD" || return 1
+      python3 "$SCRIPT_DIR/installer/upgrade-journal.py" begin "$UPGRADE_LAYER_RECORD" \
+        --rollback-id "${BACKUP_TS}_$$" || return 1
       UPGRADE_LAYER_STARTED=true
     fi
     python3 "$SCRIPT_DIR/installer/upgrade-journal.py" register "$UPGRADE_LAYER_RECORD" "$base" || return 1
