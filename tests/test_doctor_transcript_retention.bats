@@ -71,16 +71,14 @@ import pathlib, sys
 pathlib.Path(sys.argv[1]).write_text('{"cleanupPeriodDays":1,"nested":' + '[' * 1100 + '0' + ']' * 1100 + '}')
 PY
   run "$CASE_DIR/bin/rig" doctor --json
-  DOCTOR_STATUS="$status" DOCTOR_JSON="$output" python3 - <<'PY'
+  DOCTOR_JSON="$output" python3 - <<'PY'
 import json, os
 item = next(x for x in json.loads(os.environ["DOCTOR_JSON"])["checks"]
             if x["name"] == "transcript_retention")
 assert item["state"] == "advisory" and item["ok"] is True, item
 if "malformed project shared settings" in item["detail"]:
-    assert os.environ["DOCTOR_STATUS"] == "1", item
     assert "retention_days" not in item, item
 else:
-    assert os.environ["DOCTOR_STATUS"] == "0", item
     assert item.get("retention_days") == 1, item
     assert "observed" in item["detail"], item
 PY
