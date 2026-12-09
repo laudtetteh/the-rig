@@ -231,7 +231,7 @@ is_rig_owned() {
     return 0
   fi
   case "$rel" in
-    bin/rig|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
+    bin/rig|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
@@ -501,6 +501,108 @@ global_guard_base() {
     "$HOME"|"$HOME"/*) printf '%s\n' "$HOME" ;;
     *) printf '%s\n' "$(dirname "$claude_dir")" ;;
   esac
+}
+
+# File locks survive only while this shell holds descriptors 7–9. Python's
+# flock uses the inherited descriptors; neither stale lock directories nor a
+# platform-specific flock command are needed (Bash 3.2 and macOS compatible).
+# HOME always carries global target state. External Claude/Codex roots need
+# their own lock as another HOME can still point to the same shared root.
+GLOBAL_WRITER_LOCK_HELD=false
+GLOBAL_WRITER_LOCK_FILES=()
+global_writer_lock_candidates() {
+  python3 "$SCRIPT_DIR/installer/upgrade-lock.py" paths \
+    "$HOME" \
+    "$(global_guard_base "$CLAUDE_CONFIG_ROOT")" \
+    "$(global_guard_base "$CODEX_GLOBAL_ROOT")"
+}
+
+acquire_global_writer_lock() {
+  [[ "$GLOBAL_WRITER_LOCK_HELD" != true ]] || return 0
+  local lockfile timeout project slot=0 fd candidates
+  timeout="${RIG_GLOBAL_LOCK_TIMEOUT_SEC:-10}"
+  project="${_FLAG_TARGET:-$PWD}"
+  candidates="$(global_writer_lock_candidates)" || return 2
+  [[ -n "$candidates" ]] || { error "No global upgrade lock roots resolved"; return 2; }
+  while IFS= read -r lockfile; do
+    slot=$((slot + 1))
+    case "$slot" in
+      1) fd=7 ;;
+      2) fd=8 ;;
+      3) fd=9 ;;
+      *) error "Too many global upgrade lock roots"; release_global_writer_lock; return 2 ;;
+    esac
+    if ! python3 "$SCRIPT_DIR/installer/upgrade-lock.py" prepare "$lockfile"; then
+      release_global_writer_lock
+      return 2
+    fi
+    case "$slot" in
+      1) if ! exec 7<"$lockfile"; then release_global_writer_lock; return 2; fi ;;
+      2) if ! exec 8<"$lockfile"; then release_global_writer_lock; return 2; fi ;;
+      3) if ! exec 9<"$lockfile"; then release_global_writer_lock; return 2; fi ;;
+    esac
+    if ! python3 "$SCRIPT_DIR/installer/upgrade-lock.py" acquire \
+        "$lockfile" "$project" "$$" "$timeout" "$fd"; then
+      case "$slot" in
+        1) exec 7<&- ;;
+        2) exec 8<&- ;;
+        3) exec 9<&- ;;
+      esac
+      release_global_writer_lock
+      return 2
+    fi
+    GLOBAL_WRITER_LOCK_FILES+=("$lockfile")
+    GLOBAL_WRITER_LOCK_HELD=true
+  done <<< "$candidates"
+}
+
+release_global_writer_lock() {
+  if [[ "$GLOBAL_WRITER_LOCK_HELD" == true ]]; then
+    local release_status=0 index fd
+    # An ordinary release clears owner metadata. A crash leaves it behind so
+    # the next writer can name the dead owner and print reclamation evidence.
+    for ((index=${#GLOBAL_WRITER_LOCK_FILES[@]}-1; index>=0; index--)); do
+      case "$index" in
+        0) fd=7 ;;
+        1) fd=8 ;;
+        2) fd=9 ;;
+      esac
+      python3 "$SCRIPT_DIR/installer/upgrade-lock.py" release \
+        "${GLOBAL_WRITER_LOCK_FILES[$index]}" "$fd" || release_status=2
+      case "$index" in
+        0) exec 7<&- ;;
+        1) exec 8<&- ;;
+        2) exec 9<&- ;;
+      esac
+    done
+    GLOBAL_WRITER_LOCK_HELD=false
+    GLOBAL_WRITER_LOCK_FILES=()
+    return "$release_status"
+  fi
+}
+
+global_manifest_digest() {
+  local file="$1"
+  if [[ -f "$file" ]]; then
+    sha256_file "$file"
+  else
+    printf 'absent\n'
+  fi
+}
+
+# Recovery writes both historical global transaction bases. Every call must
+# happen under the same writer lock as the global layer, including a recheck
+# after preflight had a chance to let another installer run.
+recover_global_transactions() {
+  local base recovered="${UPGRADE_RECOVERY_PERFORMED:-false}"
+  base="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
+  recover_upgrade_transaction "$base" || return 2
+  [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && recovered=true
+  if [[ "$CLAUDE_CONFIG_ROOT" != "$base" ]]; then
+    recover_upgrade_transaction "$CLAUDE_CONFIG_ROOT" || return 2
+    [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && recovered=true
+  fi
+  UPGRADE_RECOVERY_PERFORMED="$recovered"
 }
 
 # ── INTERRUPTED TRANSACTION RECOVERY (#893) ──────────────────────────────────
@@ -3129,15 +3231,9 @@ warn_orphaned_global_layers
 # the guard base first, so neither historical layout is left interrupted.
 if [[ "$DO_GLOBAL" == true && "$COLLISION_STRATEGY" == upgrade && "$AGENT_DRY_RUN" != true ]] &&
    { [[ "$RECOVER_ONLY" == true ]] || [[ "$GLOBAL_AGENT" != none ]]; }; then
-  _global_recovery_base="$(global_guard_base "$CLAUDE_CONFIG_ROOT")"
-  _global_recovered=false
-  recover_upgrade_transaction "$_global_recovery_base" || exit 2
-  [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && _global_recovered=true
-  if [[ "$CLAUDE_CONFIG_ROOT" != "$_global_recovery_base" ]]; then
-    recover_upgrade_transaction "$CLAUDE_CONFIG_ROOT" || exit 2
-    [[ "$UPGRADE_RECOVERY_PERFORMED" == true ]] && _global_recovered=true
-  fi
-  UPGRADE_RECOVERY_PERFORMED="$_global_recovered"
+  acquire_global_writer_lock || exit 2
+  recover_global_transactions || exit 2
+  release_global_writer_lock
   if [[ "$RECOVER_ONLY" == true ]]; then
     DO_GLOBAL=false
     if [[ "$DO_PROJECT" != true ]]; then
@@ -3273,6 +3369,7 @@ _all_enabled_none=true
 # is deleted. This must run before the all-none fast path below, which used to
 # exit without writing the metadata or reaching the orphan warning at all.
 if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" == none && "$AGENT_DRY_RUN" != true ]]; then
+  acquire_global_writer_lock || exit 2
   # write_agent_state() is atomic (temp file + rename in the same directory).
   # The destination guard is not defined yet this early; that matters here
   # because the all-none fast path below exits before postflight, so this is
@@ -3287,6 +3384,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" == none && "$AGENT_DRY_RUN" != tru
     write_agent_state "$GLOBAL_TARGET_STATE" global none \
       || { error "Could not record the global deselection in $GLOBAL_TARGET_STATE."; exit 1; }
   fi
+  release_global_writer_lock
 fi
 
 if [[ "$_all_enabled_none" == true ]]; then
@@ -4127,7 +4225,7 @@ preflight_snapshot_project() {
   local -a rel_paths=(
     "CLAUDE.md" "PROJECT_BRIEF.md" ".claude" ".agents" ".codex" ".opencode" ".mcp.json"
     ".playwright-mcp" ".github" ".gitleaks.toml" "docs/INDEX.md" "docs/features/README.md"
-    ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig-session-reap.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks" "bin/rig-capture"
+    ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-watch-board.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig-session-reap.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks" "bin/rig-capture"
   )
   # Tracked .rig/ lives at $base/.rig for repo/exclude tracking, so it's just
   # another base-relative path. external/stealth tracking is handled below —
@@ -6846,6 +6944,12 @@ fi
 
 # ── GLOBAL LAYER ─────────────────────────────────────────────────────────────
 if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
+  if [[ "$AGENT_DRY_RUN" != true ]]; then
+    acquire_global_writer_lock || exit 2
+    if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
+      recover_global_transactions || exit 2
+    fi
+  fi
   bold "── Global layer ──"
   blank
 
@@ -7235,6 +7339,16 @@ fi
 # required."
 [[ "$UPGRADE_TRANSACTION_ACTIVE" == true ]] && finish_upgrade_transaction
 BACKUP_DIR=""
+# The run-level stamp is deferred until project work finishes. Remember the
+# exact global sidecars before releasing the lock, then refuse to stamp a
+# different writer's result when we reacquire at the end of the run.
+_GLOBAL_CLAUDE_META_AFTER_LAYER=""
+_GLOBAL_CODEX_META_AFTER_LAYER=""
+if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none && "$AGENT_DRY_RUN" != true ]]; then
+  _GLOBAL_CLAUDE_META_AFTER_LAYER="$(global_manifest_digest "${GLOBAL_MANIFEST_FILE}.json")"
+  _GLOBAL_CODEX_META_AFTER_LAYER="$(global_manifest_digest "${CODEX_GLOBAL_MANIFEST_FILE}.json")"
+fi
+release_global_writer_lock
 
 # The global layer runs before the project layer. Keep its skip count so the
 # final guidance offers a project-only route only for project customizations.
@@ -9161,12 +9275,24 @@ if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then _global_stamp_allowed=false; fi
 if [[ -n "$AGENT_MODE" && "$UPGRADE_REVIEW_REQUIRED" -eq 1 ]]; then _global_stamp_allowed=false; fi
 if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
       "$GLOBAL_AGENT" != none && "$AGENT_DRY_RUN" != true ]]; then
+  # Project work ran after the global layer. Reacquire briefly for this final
+  # shared write; never hold the global lock across the project layer.
+  acquire_global_writer_lock || exit 2
+  if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
+    recover_global_transactions || exit 2
+  fi
+  if [[ "$(global_manifest_digest "${GLOBAL_MANIFEST_FILE}.json")" != "$_GLOBAL_CLAUDE_META_AFTER_LAYER" ||
+        "$(global_manifest_digest "${CODEX_GLOBAL_MANIFEST_FILE}.json")" != "$_GLOBAL_CODEX_META_AFTER_LAYER" ]]; then
+    error "A global manifest changed while this run worked on the project layer; refusing to stamp an intervening writer's result. Rerun the upgrade."
+    exit 2
+  fi
   if has_agent "$GLOBAL_AGENT" claude; then
     stamp_manifest_last_run "$GLOBAL_MANIFEST_FILE"
   fi
   if has_agent "$GLOBAL_AGENT" codex; then
     stamp_manifest_last_run "$CODEX_GLOBAL_MANIFEST_FILE"
   fi
+  release_global_writer_lock
 fi
 
 if [[ -n "$AGENT_MODE" ]]; then

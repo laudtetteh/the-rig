@@ -126,6 +126,11 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |
 | `/rig-wrap` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 
+When a wave has more than two open PRs and you are about to poll a third PR by
+hand, run `/rig-watch --board --once` for one classification pass. This is a
+manual usage tip; the session-start catalog does not infer the open GitHub board
+from local files.
+
 Two capabilities have tips without owning a single command row, and one more
 row records why the tips themselves have none:
 

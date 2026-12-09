@@ -18,6 +18,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | File | What it covers |
 |---|---|
 | [`how-it-works.md`](how-it-works.md) | End-to-end architecture: components, data flow, install mechanics, upgrade strategy |
+| [`rig-watch-board.md`](rig-watch-board.md) | Board queue classification, review gate, work orders, and ordered merges |
 | [`brain-injection-budget.md`](brain-injection-budget.md) | Always-on brain budget: before/after injected sizes, the core/on-demand split, and the checks that enforce it (#798/#799) |
 | [`glossary.md`](glossary.md) | Short definitions of Rig storage, identity, manifest, checkpoint, obligation, provider adapter, and documentation-class terms |
 | [`customizing.md`](customizing.md) | Configuring and extending The Rig: hooks, commands, rules, settings, tracking modes |

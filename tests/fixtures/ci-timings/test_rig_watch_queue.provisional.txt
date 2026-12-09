@@ -1,0 +1,10 @@
+#1004 local focused timing evidence, 2026-12-09
+Command: /usr/bin/time -p bats tests/test_rig_watch_queue.bats
+TAP plan: 1..22
+Result: ok 1 through ok 22; exit 0
+Timer: real 1900.00, user 44.70, sys 22.89
+
+The wall timer includes tool-session suspension and is not representative of
+execution time. User plus system CPU is 67.59 seconds. The 120-second weight
+is provisional and conservative relative to that CPU total. Replace it with
+the first green hosted TAP-derived per-file measurement.

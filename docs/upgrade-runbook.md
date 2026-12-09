@@ -341,6 +341,28 @@ and exits `1`. `--recover` cannot clear that: it exits `0` and leaves the
 directory in place. Inspect the directory, preserve anything you need, and move
 it aside before re-running. Do not delete it blindly when a journal is present.
 
+#### Global writer lock
+
+Global recovery and global-layer writes use a per-root writer lock so two
+projects cannot interleave changes to the same user-level files. The installer
+locks the HOME state root and the guard bases covering Claude or Codex global
+roots in a fixed order. It releases those locks before project-layer work,
+then briefly reacquires them for the final global version stamp. A read-only
+`agent-plan` does not acquire a lock.
+
+If another installer holds a lock, the waiting run names its project, PID,
+and start time. The default wait is 10 seconds **per lock**; set
+`RIG_GLOBAL_LOCK_TIMEOUT_SEC` to an integer from 1 through 60 to change it.
+An expired wait exits `2` before entering the contested global phase. The lock
+files are private regular files under `/tmp`, keyed by the canonical global
+roots. Do not remove one while an installer is running.
+
+The operating-system lock is released when the holding installer exits, even
+after a crash. A later run detects owner metadata left by a dead process or
+reused PID, prints the evidence, reclaims the lock, and continues. Ordinary
+release clears that metadata. A symlinked, non-private, or replaced lock file
+is refused with exit `2`; inspect the named path before retrying.
+
 ### 6.2 A completed upgrade: rollback
 
 Use rollback when the upgrade finished and you have decided against it.
@@ -382,7 +404,7 @@ Two limits matter:
 |---|---|
 | `0` | Success. A classic upgrade can still have left review work; read `RIG_UPGRADE_REVIEW_REQUIRED` (`1` means review is required) and the conflict reports |
 | `1` | General fatal error: invalid `--tracking`, missing target, unsafe path, backup that could not be written, malformed project or global target metadata, or an interrupted transaction directory with no journal |
-| `2` | Invalid `--global-agent`/`--project-agent` value, OpenCode global selection, invalid `--conflicts`, future target metadata that requires an explicit selector, or a failed/unsafe recovery |
+| `2` | Invalid `--global-agent`/`--project-agent` value, OpenCode global selection, invalid `--conflicts`, future target metadata that requires an explicit selector, failed/unsafe recovery, or an unavailable/unsafe global writer lock |
 | `3` | `agent-plan` / `agent-upgrade` only: `status: "refused"` — at least one artifact still needs review |
 
 A plain `--strategy upgrade` never exits `3`; it converges, reports, prints
