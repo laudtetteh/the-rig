@@ -1310,65 +1310,79 @@
    "path": "templates/project/.claude/commands/rig-version.md"
   },
   {
+   "command": "REPO=$(git rev-parse --show-toplevel) || exit 1\npython3 \"$REPO/bin/rig-watch-board.py\" --board --once\npython3 \"$REPO/bin/rig-watch-board.py\" --board --merge --order 123,456 \\\n  --required-check '[CI_JOB_GLOB]' --min-checks [EXPECTED_CHECK_COUNT] --max-ticks 30",
+   "hook": "allow",
+   "line": 46,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-watch.md"
+  },
+  {
+   "command": "REPO=$(git rev-parse --show-toplevel) || exit 1\nif [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then\n  RIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\nelse\n  RIG_DIR=\"$REPO/.rig\"\nfi\nnohup python3 \"$REPO/bin/rig-watch-board.py\" --board --interval 60 \\\n  --max-ticks 60 > \"$RIG_DIR/memory/rig-watch-board.log\" 2>&1 &",
+   "hook": "allow",
+   "line": 112,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-watch.md"
+  },
+  {
    "command": "REPO=$(git rev-parse --show-toplevel)\nif [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then\n  RIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\nelse\n  RIG_DIR=\"$REPO/.rig\"\nfi\nTRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |\n  sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)\nTRACKER=${TRACKER:-github}",
    "hook": "allow",
-   "line": 54,
+   "line": 132,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "HEAD_BRANCH=$(git branch --show-current)\ngh pr list --head \"$HEAD_BRANCH\" --json number,headRefOid,url --limit 1",
    "hook": "allow",
-   "line": 73,
+   "line": 151,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "gh pr view <N> --json number,state,isDraft,headRefOid,headRefName,url,title,closingIssuesReferences",
    "hook": "allow",
-   "line": 83,
+   "line": 161,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "   grep -rlF -- \"#<issue>\" \"$RIG_DIR/tasks/active\" 2>/dev/null",
    "hook": "allow",
-   "line": 105,
+   "line": 183,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "POLLER=\"${TMPDIR:-/tmp}/rig-watch-poller\"\n# Write the Poller source block below to \"$POLLER\" once, then:\nchmod 700 \"$POLLER\"\n\"$POLLER\" --pr 123 --pr 456 --interval 60 --timeout 3600",
    "hook": "allow",
-   "line": 150,
+   "line": 228,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "gh pr view <N> --json state,headRefOid --jq '{state: .state, head: .headRefOid}'",
    "hook": "allow",
-   "line": 180,
+   "line": 258,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "gh pr checks <N> --json name,state,bucket,link,description",
    "hook": "allow",
-   "line": 203,
+   "line": 281,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "   gh pr view <N> --json number,state,isDraft,headRefOid,title,body,labels,commits > /tmp/pr-<N>.json\n   gh pr diff <N> --name-only > /tmp/pr-<N>-files.txt\n   PR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {\n     status=$?\n     [ \"$status\" -eq 3 ] || exit 1\n     PR_LABELS=\n   }\n   REVIEW_ARGS=(--pr /tmp/pr-<N>.json --files /tmp/pr-<N>-files.txt)\n   if [ -n \"$PR_LABELS\" ]; then\n     REVIEW_ARGS+=(--pr-labels \"$PR_LABELS\")\n   fi\n   \"$REPO/bin/rig\" pr review-metadata \"${REVIEW_ARGS[@]}\"",
    "hook": "allow",
-   "line": 275,
+   "line": 353,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
   {
    "command": "#!/usr/bin/env bash\n# Portable review-loop poller for the rig-watch command.\n# Exit: 0 all green, 1 failed check or unreadable gh response, 2 timeout, 64 usage.\nset -u\n\nPRS=()\nINTERVAL=60\nTIMEOUT=3600\nJSON=0\n\nwhile [ \"$#\" -gt 0 ]; do\n  case \"$1\" in\n    --pr)\n      [ \"$#\" -ge 2 ] || { echo \"rig-watch: --pr needs a value\" >&2; exit 64; }\n      PRS+=(\"$2\"); shift 2 ;;\n    --interval)\n      [ \"$#\" -ge 2 ] || { echo \"rig-watch: --interval needs a value\" >&2; exit 64; }\n      INTERVAL=\"$2\"; shift 2 ;;\n    --timeout)\n      [ \"$#\" -ge 2 ] || { echo \"rig-watch: --timeout needs a value\" >&2; exit 64; }\n      TIMEOUT=\"$2\"; shift 2 ;;\n    --json)\n      JSON=1; shift ;;\n    *)\n      echo \"rig-watch: unknown argument: $1\" >&2; exit 64 ;;\n  esac\ndone\n\n[ \"${#PRS[@]}\" -gt 0 ] || { echo \"rig-watch: at least one --pr is required\" >&2; exit 64; }\n\nfor PR in \"${PRS[@]}\"; do\n  case \"$PR\" in\n    ''|*[!0-9]*) echo \"rig-watch: --pr wants a PR number, got: $PR\" >&2; exit 64 ;;\n  esac\ndone\ncase \"$INTERVAL\" in\n  ''|*[!0-9]*) echo \"rig-watch: --interval must be a whole number of seconds\" >&2; exit 64 ;;\nesac\ncase \"$TIMEOUT\" in\n  ''|*[!0-9]*) echo \"rig-watch: --timeout must be a whole number of seconds\" >&2; exit 64 ;;\nesac\n\n# Keep the executable name out of a slash-delimited path literal: the Codex\n# generator rewrites `/rig-<name>` tokens inside fenced examples too, which\n# turns this assignment into `...$rig-watch.$$` and breaks under `set -u`.\nWATCH_NAME=rig-watch\nSTATE_DIR=\"${TMPDIR:-/tmp}/${WATCH_NAME}.$$\"\nmkdir -p \"$STATE_DIR\" || exit 69\ntrap 'rm -rf \"$STATE_DIR\"' EXIT HUP INT TERM\n\ncheck_state() {\n  # \"$1\" is a PR number. Prints \"<state>|<counts>\"; state is\n  # pass, pending, fail, or error. The counts are gh's own buckets.\n  local raw\n  if ! raw=\"$(gh pr checks \"$1\" --json bucket 2>\"$STATE_DIR/stderr\")\"; then\n    printf 'error|%s\\n' \"$(tr '\\n' ' ' < \"$STATE_DIR/stderr\" | cut -c1-200)\"\n    return 0\n  fi\n  printf '%s' \"$raw\" | python3 -c '\nimport json, sys\n\ntry:\n    checks = json.load(sys.stdin)\nexcept ValueError:\n    print(\"error|unreadable gh JSON\")\n    raise SystemExit(0)\nif not isinstance(checks, list):\n    print(\"error|gh returned a non-list payload\")\n    raise SystemExit(0)\nbuckets = [str(item.get(\"bucket\") or \"\") for item in checks]\nknown = (\"pass\", \"fail\", \"pending\", \"skipping\", \"cancel\")\nif any(bucket in (\"fail\", \"cancel\") for bucket in buckets):\n    state = \"fail\"\nelif buckets and all(bucket in (\"pass\", \"skipping\") for bucket in buckets):\n    state = \"pass\"\nelse:\n    # Empty, pending, or an unrecognised bucket: never report green.\n    state = \"pending\"\ncounts = \" \".join(\n    \"%s=%d\" % (name, buckets.count(name))\n    for name in known\n    if buckets.count(name)\n)\nextra = sorted(bucket for bucket in set(buckets) if bucket not in known)\nif extra:\n    counts = (counts + \" \" if counts else \"\") + \" \".join(\n        \"%s=%d\" % (name, buckets.count(name)) for name in extra\n    )\nprint(\"%s|%s\" % (state, counts or \"no checks reported\"))\n'\n}\n\njson_string() {\n  python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' \"$1\"\n}\n\nprint_summary() {\n  # \"$1\" is the summary text and \"$2\" the exit code.\n  if [ \"$JSON\" -eq 1 ]; then\n    printf '{\"summary\":%s,\"exit\":%s}\\n' \"$(json_string \"$1\")\" \"$2\"\n  else\n    printf 'rig-watch summary: %s\\n' \"$1\"\n  fi\n}\n\nSTART=$SECONDS\nwhile :; do\n  ALL_PASS=1\n  SUMMARY=\"\"\n  for PR in \"${PRS[@]}\"; do\n    RESULT=\"$(check_state \"$PR\")\"\n    STATE=\"${RESULT%%|*}\"\n    DETAIL=\"${RESULT#*|}\"\n    PREVIOUS=\"\"\n    [ -f \"$STATE_DIR/$PR.previous\" ] && PREVIOUS=\"$(cat \"$STATE_DIR/$PR.previous\")\"\n    if [ \"$STATE\" != \"$PREVIOUS\" ]; then\n      if [ \"$JSON\" -eq 1 ]; then\n        printf '{\"pr\":%s,\"state\":\"%s\",\"detail\":%s}\\n' \"$PR\" \"$STATE\" \"$(json_string \"$DETAIL\")\"\n      else\n        printf '#%s %s - %s\\n' \"$PR\" \"$STATE\" \"$DETAIL\"\n      fi\n      printf '%s\\n' \"$STATE\" > \"$STATE_DIR/$PR.previous\"\n    fi\n    SUMMARY=\"${SUMMARY}#${PR} ${STATE} (${DETAIL}) \"\n    [ \"$STATE\" = \"pass\" ] || ALL_PASS=0\n  done\n\n  if [ \"$ALL_PASS\" -eq 1 ]; then\n    print_summary \"${SUMMARY% }\" 0\n    exit 0\n  fi\n  case \"$SUMMARY\" in\n    *\" error (\"*|*\" fail (\"*)\n      print_summary \"${SUMMARY% }\" 1\n      exit 1\n      ;;\n  esac\n  if [ \"$((SECONDS - START))\" -ge \"$TIMEOUT\" ]; then\n    print_summary \"timeout after ${TIMEOUT}s - ${SUMMARY% }\" 2\n    exit 2\n  fi\n  sleep \"$INTERVAL\"\ndone",
    "hook": "deny",
-   "line": 349,
+   "line": 427,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-watch.md"
   },
