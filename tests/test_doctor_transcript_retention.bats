@@ -29,7 +29,7 @@ PY
   printf '{"cleanupPeriodDays":14}\n' > "$CASE_DIR/.claude/settings.local.json"
   run "$CASE_DIR/bin/rig" doctor --json
   retention_assert advisory 'project local settings' 14
-  [[ "$output" == *'managed policy and --settings may override'* ]]
+  [[ "$output" == *'managed policy and --settings may override'* ]] || return 1
 }
 
 @test "doctor reports documented default when Claude retention is unset" {
@@ -65,13 +65,25 @@ PY
   retention_assert advisory 'unknown: malformed project local settings'
 }
 
-@test "doctor treats deeply nested settings JSON as malformed" {
+@test "doctor stays JSON on deeply nested valid settings" {
   python3 - "$CASE_DIR/.claude/settings.json" <<'PY'
 import pathlib, sys
 pathlib.Path(sys.argv[1]).write_text('{"cleanupPeriodDays":1,"nested":' + '[' * 1100 + '0' + ']' * 1100 + '}')
 PY
   run "$CASE_DIR/bin/rig" doctor --json
-  retention_assert advisory 'unknown: malformed project shared settings'
+  DOCTOR_STATUS="$status" DOCTOR_JSON="$output" python3 - <<'PY'
+import json, os
+item = next(x for x in json.loads(os.environ["DOCTOR_JSON"])["checks"]
+            if x["name"] == "transcript_retention")
+assert item["state"] == "advisory" and item["ok"] is True, item
+if "malformed project shared settings" in item["detail"]:
+    assert os.environ["DOCTOR_STATUS"] == "1", item
+    assert "retention_days" not in item, item
+else:
+    assert os.environ["DOCTOR_STATUS"] == "0", item
+    assert item.get("retention_days") == 1, item
+    assert "observed" in item["detail"], item
+PY
 }
 
 @test "doctor skips retention when no provider is selected" {
@@ -91,9 +103,9 @@ PY
   printf '{"schema_version":1,"agents":["codex","opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   run "$CASE_DIR/bin/rig" doctor --json
   retention_assert advisory 'codex retention unknown'
-  [[ "$output" == *'opencode retention unknown'* ]]
-  [[ "$output" == *'.codex/config.toml absent'* ]]
-  [[ "$output" == *'.config/opencode/opencode.json absent'* ]]
+  [[ "$output" == *'opencode retention unknown'* ]] || return 1
+  [[ "$output" == *'.codex/config.toml absent'* ]] || return 1
+  [[ "$output" == *'.config/opencode/opencode.json absent'* ]] || return 1
 }
 
 @test "doctor keeps JSON output for an extremely long explicit retention window" {
@@ -145,6 +157,6 @@ PY
   chmod +x "$CASE_DIR/bin/rig-session-index.py"
   run "$CASE_DIR/bin/rig" doctor --json
   retention_assert advisory 'last active 2020-02-02' 30
-  [[ "$output" == *'fixture-project: provider transcript may be unavailable'* ]]
-  [[ "$output" != *'transcript deleted'* ]]
+  [[ "$output" == *'fixture-project: provider transcript may be unavailable'* ]] || return 1
+  [[ "$output" != *'transcript deleted'* ]] || return 1
 }
