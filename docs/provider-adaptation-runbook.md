@@ -700,7 +700,7 @@ claims ride stable; canaries ride `latest`/preview and are recorded separately.
 | Provider | Pin | Released | Record separately |
 |---|---|---|---|
 | Claude Code | **2.1.332** (`stable`) | 2026-11-24 | `latest`/`next` 2.1.337 (2026-12-04) as canary |
-| Codex CLI | **0.174.0** | 2026-12-04 | alpha `rust-v0.176.0-alpha.26` (2026-12-06) |
+| Codex CLI | **[0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)** (`stable`) | 2026-12-09 | Installed here: `codex --version` → `0.174.0` (observed 2026-12-09); latest prerelease: [0.177.0-alpha.3](https://github.com/openai/codex/releases/tag/rust-v0.177.0-alpha.3), published 2026-12-09 20:14 UTC |
 | OpenCode | **`@opencode/cli@2.4.5`** (npm), GitHub `v2.4.5` | 2026-12-04 | `opencode-ai@1.19.6` is V1 (2026-11-17) — record the package name in every fixture |
 | Gemini CLI | **0.72.0** | 2026-12-02 | preview 0.73.0-preview.2; nightly |
 | Copilot CLI | **1.0.121** | 2026-12-04 | prerelease 1.0.122-1 |
