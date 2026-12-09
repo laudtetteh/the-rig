@@ -1856,7 +1856,7 @@ doctor() {
   RIG_ROOT="$_doctor_root" RIG_DIR="$(rig_dir)" RIG_BOOTSTRAP_PATHS="$_doctor_paths" \
     RIG_BASE_REMOTE="$_doctor_base_remote" RIG_BASE_REMOTE_STATUS="$_doctor_remote_status" \
     python3 - "$@" <<'PY'
-import hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys, tempfile, uuid
+import datetime, hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys, tempfile, uuid
 sys.dont_write_bytecode = True
 
 try:
@@ -1900,6 +1900,7 @@ def check(name, ok, detail, fix=None, state=None):
     if fix and state in ("fail", ADVISORY):
         item["fix"] = str(fix)
     checks.append(item)
+    return item
 
 roots_helper = root / "bin" / "rig_project_roots.py"
 if roots_helper.is_file() and not roots_helper.is_symlink():
@@ -2264,7 +2265,8 @@ check("rig_directory", rig.is_dir() and os.access(rig, os.R_OK) and marker.is_di
 # settings or commands.
 target_state = rig / "install-targets.json"
 target_metadata_invalid = False
-if not target_state.exists() and not target_state.is_symlink():
+target_metadata_absent = not target_state.exists() and not target_state.is_symlink()
+if target_metadata_absent:
     target_agents = []
     check("install_targets", True, "legacy install: no target metadata; infer providers from present files and manifest", state=SKIPPED)
 else:
@@ -2855,7 +2857,7 @@ for path in json_files:
         if handle is None:
             raise ValueError("not a regular file")
         with handle: json.load(handle)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         bad_json.append(f"{path.relative_to(root)}: {exc}")
 if json_files:
     check("settings_json", not bad_json, "valid" if not bad_json else "; ".join(bad_json),
@@ -2864,6 +2866,119 @@ else:
     reason = ("requires valid install-target metadata or present settings evidence" if target_metadata_invalid else
               "no Claude or Codex settings selected or present")
     check("settings_json", True, reason, state=SKIPPED)
+
+# This is an observation of persistent Claude settings, not a claim about a
+# running process: managed policy and --settings may take precedence. Never
+# inspect provider transcripts, and never infer another provider's policy.
+def retention_setting(path):
+    if not path.exists() and not path.is_symlink():
+        return "absent", None
+    try:
+        if root in path.parents:
+            for parent in path.parents:
+                if parent == root:
+                    break
+                if not stat.S_ISDIR(parent.lstat().st_mode):
+                    return "malformed", None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_size > 1024 * 1024:
+            os.close(fd)
+            return "malformed", None
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            return "malformed", None
+        if "cleanupPeriodDays" not in data:
+            return "unset", None
+        value = data["cleanupPeriodDays"]
+        if type(value) is not int or value < 1:
+            return "malformed", None
+        return "explicit", value
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return "malformed", None
+
+claude_selected = ("claude" in target_agents or
+                   (target_metadata_absent and (claude_settings.exists() or
+                    ".claude/settings.json" in manifest_paths)))
+other_selected = [name for name in ("codex", "opencode") if name in target_agents]
+if target_metadata_invalid:
+    check("transcript_retention", True, "unknown: install-target metadata is invalid", state=ADVISORY)
+elif not claude_selected and not other_selected:
+    check("transcript_retention", True, "no provider selected or detected", state=SKIPPED)
+else:
+    retention_days = None
+    source = "unknown"
+    detail_parts = []
+    if claude_selected:
+        config_dir = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+        candidates = [(root / ".claude" / "settings.local.json", "project local"),
+                      (claude_settings, "project shared"),
+                      (config_dir / "settings.json", "user")]
+        for path, label in candidates:
+            status, days = retention_setting(path)
+            if status == "malformed":
+                source = str(path)
+                detail_parts.append(f"Claude Code unknown: malformed {label} settings at {path}")
+                break
+            if status == "explicit":
+                retention_days = days
+                source = str(path)
+                detail_parts.append(f"Claude Code observed {days} days from {label} settings at {path}")
+                break
+        else:
+            retention_days = 30
+            source = "Claude Code documented default (persistent settings unset)"
+            detail_parts.append("Claude Code observed default 30 days; cleanupPeriodDays is unset")
+        detail_parts.append("managed policy and --settings may override this observation")
+    for provider in other_selected:
+        if provider == "codex":
+            probe = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex") / "config.toml"
+        else:
+            probe = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "opencode" / "opencode.json"
+        evidence = "present" if probe.exists() or probe.is_symlink() else "absent"
+        detail_parts.append(f"{provider} retention unknown; settings path {probe} {evidence}")
+    item = check("transcript_retention", True, "; ".join(detail_parts), state=ADVISORY)
+    item["source"] = source
+    if retention_days is not None:
+        item["retention_days"] = retention_days
+        index = root / "bin" / "rig-session-index.py"
+        if index.is_file() and not index.is_symlink():
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(index), "--json", "--root", str(root),
+                     "--project", "current", "--provider", "claude"],
+                    env={**os.environ, "RIG_ROOT": str(root), "RIG_DIR": str(rig)},
+                    capture_output=True, text=True, encoding="utf-8", timeout=10)
+                if result.returncode != 0:
+                    raise ValueError("session index failed")
+                payload = json.loads(result.stdout)
+                if not isinstance(payload, dict) or not isinstance(payload.get("sessions"), list):
+                    raise ValueError("malformed session index")
+                rows = payload["sessions"]
+                now = datetime.datetime.now(datetime.timezone.utc)
+                # A provider can accept a very large integer. No representable
+                # session date predates a window longer than Python's calendar.
+                cutoff = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+                          if retention_days > (now.date() - datetime.date.min).days
+                          else now - datetime.timedelta(days=retention_days))
+                old = []
+                for row in rows:
+                    if not isinstance(row, dict) or row.get("provider") != "claude":
+                        continue
+                    activity = row.get("last_activity_at")
+                    try:
+                        when = datetime.datetime.fromisoformat(activity.replace("Z", "+00:00"))
+                        if when.tzinfo is not None and when < cutoff:
+                            project = row.get("project")
+                            old.append((when, project if isinstance(project, str) and project else str(root)))
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                if old:
+                    oldest, project = min(old, key=lambda pair: pair[0])
+                    item["detail"] += (f"; oldest Rig Claude session last active {oldest.date()} "
+                                       f"in {project}: provider transcript may be unavailable")
+            except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+                item["detail"] += "; Rig session index unavailable for age comparison"
 
 # The per-install manifest records exactly which optional commands were selected.
 expected = []
