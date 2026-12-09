@@ -150,12 +150,13 @@ OLD_COMMANDS="status code-review debug run ship"
 @test "guard: the inventory is refreshed to the reviewed Claude and Codex releases" {
   # Header versions come from the upstream release audit; a stale header means
   # the lists below it were not re-read against the reviewed tags.
-  grep -Fq 'Reviewed 2026-12-06 against Claude Code 2.1.337.' "$RESERVED"
-  grep -Fq 'Reviewed 2026-12-06 against rust-v0.176.0-alpha.26.' "$RESERVED"
+  grep -Fq 'Reviewed 2026-12-09 against Claude Code 2.1.340.' "$RESERVED"
+  grep -Fq 'Reviewed 2026-12-09 against rust-v0.177.0-alpha.1.' "$RESERVED"
   local name
   for name in access claude-approvals motion ship:review ship:steward whiteboard; do
     grep -Fxq "claude $name" "$RESERVED" || { echo "claude list missing $name"; return 1; }
   done
+  grep -Fxq "codex dot" "$RESERVED"
   # OpenCode ships TUI built-ins but The Rig has no reviewed inventory of them.
   # The file must say so instead of implying coverage it does not have.
   grep -q '^#   opencode (V2) has no reviewed built-in command inventory' "$RESERVED"
