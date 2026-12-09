@@ -400,11 +400,11 @@ git diff --stat
 - **4+ files changed** (hooks, commands, process files): use a branch + PR —
   `git checkout -b chore/rig-upgrade-vX.Y.Z` — even if `housekeeping: direct-push` is set.
   Rig upgrades that rewrite hook scripts warrant review.
-- **1–3 files changed** (VERSION, settings.json only): a direct `chore(rig):` commit is fine
-  if `housekeeping: direct-push` is set.
+- **1–3 files changed**: a direct `chore(rig):` commit is permitted only if
+  `housekeeping: direct-push` is set. With `ask`, get a user choice first.
 
-> `housekeeping: direct-push` applies to memory commits (PROGRESS.md, task file moves) — not
-> to upgrades that modify hooks and commands.
+> `housekeeping:` governs every direct push to the base branch, upgrades included.
+> A four-file or larger upgrade always needs a branch and PR.
 
 ---
 

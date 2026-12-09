@@ -15,7 +15,7 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 |---|---|---|---|
 | `base-branch:` | `main` | any branch name | Integration branch all PRs target |
 | `git-remote:` | `origin` | any git remote name | Remote used for base fetches, base-branch detection, and `$REMOTE/$BASE` comparisons; branch pushes keep the branch's own upstream |
-| `housekeeping:` | `direct-push` | `direct-push`, `pr-required` | How `/rig-post-merge` commits memory updates |
+| `housekeeping:` | `pr-required` | `direct-push`, `pr-required`, `ask` | Whether guarded housekeeping and small upgrades may commit directly to the base branch |
 | `issue-tracking:` | `github` | `github`, `none`, or any tracker name | Which tracker is required and the commit reference format |
 | `issue-ref-pattern:` | *(unset)* | any extended regular expression | Optional full-reference validation for other trackers |
 | `issue-ref-example:` | *(unset)* | any reference example | Example shown in instructions and errors |
@@ -267,22 +267,26 @@ and offers it as the default.
 
 ## Configuring the housekeeping commit convention
 
-By default, `/rig-post-merge` commits memory updates directly to the base branch — no branch,
-no PR. For repos that require a PR for every change, set `pr-required` in the
-project `CLAUDE.md`:
+By default, `/rig-post-merge` creates a branch and PR for stageable memory
+updates. To permit direct housekeeping commits, set `direct-push` explicitly
+in the project `CLAUDE.md`:
 
 ```markdown
 ## Git workflow convention
 
-housekeeping: pr-required
+housekeeping: direct-push
 ```
 
 | Value | Behaviour |
 |---|---|
-| `direct-push` | Commits and pushes directly to the base branch. Default. |
-| `pr-required` | Creates `chore/post-merge-[N]` branch and opens a small PR. |
+| `direct-push` | Explicit opt-in: permits guarded `chore` and `docs` commits directly on the base branch. |
+| `pr-required` | Default: creates `chore/post-merge-[N]` branch and opens a small PR. |
+| `ask` | Blocks a guarded base-branch commit with an instruction to ask the user, then set `direct-push` for that commit or use a branch and PR. |
 
-Change this once per project and `/rig-post-merge` respects it every time.
+The setting also governs Rig upgrades. A direct `chore(rig):` commit for a
+1–3-file upgrade is allowed only with `direct-push`; 4+ changed files use a
+branch and PR regardless. If resolving `ask` changes `CLAUDE.md`, count that
+file before choosing the small-upgrade path.
 
 ---
 
