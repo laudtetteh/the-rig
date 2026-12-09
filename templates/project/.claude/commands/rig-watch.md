@@ -14,6 +14,10 @@ waiting on a remote, asynchronous result.
 
 ```
 /rig-watch --pr 123 [--pr 456] [--interval 60] [--timeout 3600] [--json]
+/rig-watch --board [--once] [--merge --order 123,456
+           --required-check '[CI_JOB_GLOB]' --min-checks [EXPECTED_CHECK_COUNT]]
+           [--hold-label hold]
+           [--max-ticks 30 | --expires 1h] [--dry-run] [--interval 60] [--json]
 ```
 
 | Flag | Meaning |
@@ -22,10 +26,63 @@ waiting on a remote, asynchronous result.
 | `--interval N` | Seconds between polls. Default 60. |
 | `--timeout N` | Seconds before the poller gives up. Default 3600. |
 | `--json` | Emit one JSON object per change plus a final summary object. |
+| `--board` | Classify every open PR in this repository. Do not combine with `--pr`. |
+| `--merge --order N,N` | Merge at most one listed, eligible PR per tick, in order. Unlisted PRs are watched but never merged. |
+| `--hold-label LABEL` | Exclude labelled PRs from automatic merge (default `hold`). |
+| `--require-review` | Require the current reviewed-commit record; always on for `--merge`. |
+| `--required-check GLOB` | Require a passing check whose name matches this shell-style pattern; repeat for every CI job family that must exist before merge. |
+| `--min-checks N` | Require at least this many reported checks. Required with `--required-check` for an actual `--merge` run. |
+| `--once` | Classify once, print work orders, and make no merge call. |
+| `--dry-run` | Show a proposed merge without making the merge call. |
+| `--max-ticks N`, `--expires DURATION` | Bound a board run; duration accepts seconds or `s`, `m`, `h`, `d`. |
 
 The poller prints one line per change, never one line per poll, and exits `0`
 when every watched PR is green, `1` on a failed check (or an unreadable `gh`
 response), `2` on timeout, and `64` on bad usage.
+
+Board mode is the same command with a portable helper in `bin/rig-watch-board.py`.
+Run it from the repository root:
+
+```bash
+REPO=$(git rev-parse --show-toplevel) || exit 1
+python3 "$REPO/bin/rig-watch-board.py" --board --once
+python3 "$REPO/bin/rig-watch-board.py" --board --merge --order 123,456 \
+  --required-check '[CI_JOB_GLOB]' --min-checks [EXPECTED_CHECK_COUNT] --max-ticks 30
+```
+
+Board mode classifies drafts, holds, conflicts, red checks, pending checks,
+stale review labels, and green reviewed heads. A failed check yields a short
+work order with the check, test ID/title when the failed job log exposes one,
+and a cause line. A conflict work order reports actual paths when the base and
+head commits are available for a read-only `git merge-tree`; otherwise it says
+paths are unavailable and requires the owning lane to inspect a scratch merge.
+The watcher never resolves a conflict. `--once` never merges, even alongside
+`--merge`, and never comments. An active `--merge` run comments once per PR/head when a
+`status: reviewed` label is stale; the marker in that comment prevents a
+duplicate after a session restart. `--dry-run` makes no comment or merge call.
+The loop stops when the board is empty or a supplied bound is met.
+
+The newest `Reviewed commit:` or `Reviewed-SHA:` line in the PR body, comments,
+or review bodies must match `headRefOid`, and the PR needs `status: reviewed`.
+The label alone is never evidence. GitHub review commit IDs corroborate and
+can veto a dismissed or changes-requested review; they are not mandatory in
+this repository. Before unattended merge, the watcher also requires a
+reviewer-attributed comment or review record from an actor different from the
+PR author, naming the head and carrying `Review verdict: CLEAN`. Finding-bearing
+reviews require the normal human merge gate after author revalidation. If
+independence cannot be established from GitHub data, the watcher reports the
+gate and refuses automatic merge. This single-account repository may therefore
+use board mode for classification while its reviewed PRs are merged manually.
+Set `[CI_JOB_GLOB]` and `[EXPECTED_CHECK_COUNT]` from this repository's hosted
+CI contract before an automatic merge run. A lightweight-only green check set
+must never be treated as complete CI. `--once` stays read-only and does not
+require those values, even when `--merge` appears in the invocation.
+
+Queue order is declared by the caller. The helper re-reads the selected PR
+and its checks immediately before any merge, uses `--match-head-commit`, and
+never rebases, force-pushes, or deletes a branch. Keep the review obligation in
+the owning active task card as in Step 2 below; a board tick does not replace
+that durable record.
 
 ## What is portable and what is not
 
@@ -48,6 +105,27 @@ still leaves a recoverable record.
 
 The harness tick is optional; the poller is the portable core. No shipped
 command depends on an OpenCode automation.
+
+For Claude Code and Codex, start the same helper in a background shell from
+the project root, for example:
+
+```bash
+REPO=$(git rev-parse --show-toplevel) || exit 1
+if [ -e "$REPO/.rigpath" ] || [ -L "$REPO/.rigpath" ]; then
+  RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+else
+  RIG_DIR="$REPO/.rig"
+fi
+nohup python3 "$REPO/bin/rig-watch-board.py" --board --interval 60 \
+  --max-ticks 60 > "$RIG_DIR/memory/rig-watch-board.log" 2>&1 &
+```
+
+In OpenCode, run the same `nohup` recipe in its terminal; this uses only the
+verified portable shell path. An OpenCode interval automation may invoke the
+same command if that harness exposes one, but its API is not part of the shipped
+workflow. If the session ends before the tick returns, leave the review
+obligation in the task card and report the running command and log path in the
+handoff.
 
 ## Step 1 — Resolve the queue
 
