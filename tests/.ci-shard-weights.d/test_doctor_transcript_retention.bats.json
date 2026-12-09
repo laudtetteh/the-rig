@@ -1,0 +1,23 @@
+{
+  "file": "tests/test_doctor_transcript_retention.bats",
+  "measurements": [
+    {
+      "seconds": 30.0,
+      "sources": {
+        "analysis_head": "3d940a972652c485a94954817d75106d2bf2c81d",
+        "run_ids": [
+          "48138594880"
+        ],
+        "job_ids": [
+          147737005315
+        ],
+        "matrix": "planned:15 at 3d940a972652c485a94954817d75106d2bf2c81d",
+        "tap_result_interval_seconds": 4.55,
+        "test_count": 13,
+        "method": "conservative provisional weight from 22.622 s local focused wall time; hosted shard 8 TAP interval provides additional timing evidence",
+        "run_conclusion": "cancelled; this shard had one platform-dependent assertion failure, corrected in this PR",
+        "selection": "replace provisional weight with a measured value from the first green hosted run"
+      }
+    }
+  ]
+}

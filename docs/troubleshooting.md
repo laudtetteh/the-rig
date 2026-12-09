@@ -209,6 +209,9 @@ refuses any commit that stages a path inside it. Those copies can contain
 local-only customizations and secrets. This check is independent of the ignore
 entry: an older install, a fresh clone before its first upgrade, or an edited
 `.git/info/exclude` can all leave the tree stageable.
+The `--no-verify` option bypasses this pre-commit check in a plain terminal.
+Do not use it while backup paths are staged; the hook is a workflow guard,
+not a physical restriction.
 
 ```bash
 # See what is staged
@@ -513,6 +516,39 @@ the old and new spellings to the same ref path.
 a collision-checked `tmp/<slug>-rename` ref and then to the desired spelling. If the
 second move fails, it attempts to restore the original name and reports any retained
 temporary ref. A rename to a genuinely different existing branch remains an error.
+
+---
+
+## `gh pr edit` fails with a Projects (classic) GraphQL error
+
+**Symptom:** `gh pr edit` exits with a `projectCards` or Projects (classic)
+deprecation error while changing a pull request's title, body, or labels.
+
+**Fix:** Use the GitHub REST API through `gh api`. Send title and body changes
+to `repos/OWNER/REPO/pulls/NUMBER` with `--method PATCH --input FILE`. Add
+labels with a JSON payload sent to `repos/OWNER/REPO/issues/NUMBER/labels`
+using `--method POST --input FILE`. Read the PR back after each change to
+verify the result. For a multiline body, write exact JSON to a file and pass
+that file to `--input`.
+
+```bash
+gh api repos/OWNER/REPO/pulls/NUMBER --method PATCH --input pr-update.json
+gh pr view NUMBER --json title,body,labels,isDraft
+printf '%s\n' '{"labels":["LABEL_NAME"]}' > labels.json
+gh api repos/OWNER/REPO/issues/NUMBER/labels --method POST --input labels.json
+gh pr view NUMBER --json title,body,labels,isDraft
+```
+
+---
+
+## A pull request has reviewed labels but is still not mergeable
+
+**Check:** `gh pr view NUMBER --json isDraft,mergeable,headRefOid`.
+
+A draft PR is not mergeable while `isDraft` is `true`, regardless of its review
+labels or the `mergeable` conflict result. Once the PR is ready for review,
+mark it ready with `gh pr ready NUMBER` and recheck the reviewed head and
+required CI before merging.
 
 ---
 

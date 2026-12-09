@@ -2,21 +2,25 @@
 """Measure per-file Bats wall clock from GitHub Actions logs.
 
 Bats prints TAP (`ok N <title>`), and GitHub attaches a timestamp to every log
-line, so the gap between consecutive results is each test's duration. Tests are
+line. A result marks the end of its test, so the gap from the preceding result
+(or the TAP plan for the first test) is its duration. Tests are
 numbered continuously across the files of one shard, so cumulative `@test`
 counts in the planner's current matrix map a test number back to its file.
 
 Usage:
     python3 tests/measure-ci-timings.py --run 46555478796 --run 46558924499
     python3 tests/measure-ci-timings.py --log /tmp/a.log --log /tmp/b.log
-    python3 tests/measure-ci-timings.py --run <id> --write-weights
+    python3 tests/measure-ci-timings.py --run <id> --file tests/a.bats --write-weights
 
 The shard count defaults to SHARD_COUNT in .github/workflows/ci.yml. A log from
 an older plan has to name the count that produced it (`--shards 12`, or
 `--matrix <saved plan>`), because TAP numbering only maps onto that plan.
 
-Median across runs is reported; `--write-weights` rewrites
-tests/.ci-shard-weights.json in place (keep a reviewed diff).
+Median across runs is reported; `--write-weights` appends sourced measurements
+to per-file overrides in tests/.ci-shard-weights.d/. The baseline JSON is frozen.
+Each record names the analysis checkout head used to map TAP numbers, which
+must match the historical plan for its input logs; it is not a claim that every
+hosted run used that head.
 """
 
 import argparse
@@ -28,6 +32,8 @@ import subprocess
 import sys
 from collections import defaultdict
 from datetime import datetime
+
+from ci_shard_weights import append_measurements, load_weights
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -51,6 +57,7 @@ def resolve_repo(override):
 REPO = resolve_repo(None)
 TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+)Z (.*)$")
 TAP = re.compile(r"^(?:not ok|ok) (\d+) ")
+TAP_PLAN = re.compile(r"^1\.\.\d+(?:\s|$)")
 SHARD_JOB = re.compile(r"bats test suite \(shard (\d+),")
 
 
@@ -135,9 +142,10 @@ def file_seconds(log_text, matrix):
         if not results:
             continue
         per_test = {}
-        for index, (number, when) in enumerate(results):
-            following = results[index + 1][1] if index + 1 < len(results) else events[-1][0]
-            per_test[number] = max(0.0, (following - when).total_seconds())
+        previous = next((when for when, text in events if TAP_PLAN.match(text)), events[0][0])
+        for number, when in results:
+            per_test[number] = max(0.0, (when - previous).total_seconds())
+            previous = when
         counts = test_counts(files)
         cursor = 1
         for name in files:
@@ -181,6 +189,8 @@ def main():
         help="saved shard plan JSON for a historical log; defaults to planning the current tree",
     )
     parser.add_argument("--write-weights", action="store_true")
+    parser.add_argument("--file", action="append", default=[],
+                        help="report one Bats file; required and repeatable with --write-weights")
     args = parser.parse_args()
 
     global REPO
@@ -197,9 +207,19 @@ def main():
         for name, values in file_seconds(text, matrix).items():
             merged[name].extend(values)
     medians = {name: statistics.median(values) for name, values in merged.items()}
+    if args.write_weights and not args.file:
+        raise SystemExit("--write-weights requires at least one --file")
+    if args.file:
+        missing = sorted(set(args.file) - set(medians))
+        if missing:
+            raise SystemExit(f"no TAP measurements for requested file(s): {', '.join(missing)}")
+        medians = {name: medians[name] for name in dict.fromkeys(args.file)}
 
     weights_path = REPO / "tests/.ci-shard-weights.json"
-    current = json.loads(weights_path.read_text())
+    try:
+        _, current = load_weights(weights_path)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"invalid CI shard weights: {exc}") from exc
     print(f"{'file':60s} {'median':>8s} {'weight':>8s} {'ratio':>6s}")
     for name, seconds in sorted(medians.items(), key=lambda item: -item[1])[:30]:
         weight = current.get(name, 0.0)
@@ -207,15 +227,27 @@ def main():
         print(f"{name:60s} {seconds:8.1f} {weight:8.1f} {ratio:6.2f}")
 
     if args.write_weights:
-        updated = {"_default": current.get("_default", 5.0)}
-        if "_method" in current:
-            updated["_method"] = current["_method"]
-        for name in sorted(medians):
-            updated[name] = round(medians[name], 1)
-        weights_path.write_text(
-            "{\n" + ",\n".join(f'  "{key}": {value}' for key, value in updated.items()) + "\n}\n"
-        )
-        print(f"wrote {weights_path}")
+        if not medians:
+            raise SystemExit("no TAP measurements found; no weights written")
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        sources = {
+            "analysis_head": head,
+            "run_ids": args.run,
+            "log_files": [pathlib.Path(path).name for path in args.log],
+            "matrix": pathlib.Path(args.matrix).name if args.matrix else f"planned:{shards}",
+            "method": "median of preceding TAP result intervals, starting at the plan",
+        }
+        try:
+            written = append_measurements(weights_path, medians, sources)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"cannot write CI shard weights: {exc}") from exc
+        for path in written:
+            print(f"wrote {path}")
+        if not written:
+            print("measurements already recorded; no weights changed")
 
 
 if __name__ == "__main__":
