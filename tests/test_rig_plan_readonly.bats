@@ -9,8 +9,8 @@ setup() {
   chmod +x "$CASE_ROOT/bin/rig"
   cat > "$SOURCE/install.sh" <<'SH'
 #!/usr/bin/env bash
-[[ " $* " == *" --project-only "* ]]
-[[ " $* " == *" --strategy agent-plan "* ]]
+[[ " $* " == *" --project-only "* ]] || exit 1
+[[ " $* " == *" --strategy agent-plan "* ]] || exit 1
 cat "$RIG_TEST_PLAN_DOC"
 exit "${RIG_TEST_STATUS:-0}"
 SH
