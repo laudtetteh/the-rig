@@ -9,7 +9,7 @@ setup() {
 @test "guard adapter accepts the tested OpenCode releases and registers one execute-before hook" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'ctx?.tool?.hook' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -49,7 +49,7 @@ setup() {
 
 @test "guard live fixture is pinned and makes no lifecycle or parity claim" {
   FIXTURE="$REPO_ROOT/tests/fixtures/opencode/guard-contract.sh"
-  run grep -F '2.4.2|2.4.5)' "$FIXTURE"
+  run grep -F '2.4.2|2.4.5|2.4.6|2.5.0)' "$FIXTURE"
   [ "$status" -eq 0 ]
   run grep -F '"version": os.environ["EXPECTED_VERSION"]' "$FIXTURE"
   [ "$status" -eq 0 ]
@@ -256,7 +256,7 @@ const expectations = [
   ["symlink escape", decide("write", { path: "linkdir/escape.md" }), true],
   ["external protected", decide("write", { path: path.join(external, "processes", "x.md") }), true],
   ["rigpath pointer", decide("write", { path: ".rigpath" }), true],
-  ["unknown version protected", decide("write", { path: "CLAUDE.md" }, "2.5.0"), true],
+  ["unknown version protected", decide("write", { path: "CLAUDE.md" }, "2.5.1"), true],
   ["unknown tool", decide("read", { path: "CLAUDE.md" }), false],
 ]
 for (const [name, result, expected] of expectations) {

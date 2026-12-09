@@ -2,7 +2,7 @@
 
 > Coexistence: The Rig’s shared `.rig` processes run across Claude Code, Codex, and the OpenCode project tier. Provider adapters expose the same workflows through Claude commands/hooks, Codex skills/hooks, and generated OpenCode commands/skills; provider-specific mechanics below are labeled explicitly.
 
-OpenCode V2.4.2/V2.4.5 currently receive a project delivery tier: the installer renders
+OpenCode V2.4.2/V2.4.5/V2.4.6/V2.5.0 currently receive a project delivery tier: the installer renders
 Rig commands and skills from the canonical command sources into `.opencode/`, and
 installs four project-scoped adapters — a pre-write guard, native session binding
 (root plus runtime-reported fork/child parentage), a prompt/context and compaction
@@ -145,7 +145,7 @@ and doctor reports that the installed layers match it.
 For an OpenCode project target, generated `.opencode/commands/rig-*.md` and
 `.opencode/skills/rig-*/SKILL.md` are rendered from the same canonical
 workflow commands, and four project-scoped adapters install for the pinned
-tested V2.4.2/V2.4.5 runtimes: `rig-guard` (pre-write enforcement), `rig-session` (native
+tested V2.4.2/V2.4.5/V2.4.6/V2.5.0 runtimes: `rig-guard` (pre-write enforcement), `rig-session` (native
 session binding, including the fork/child parentage the runtime reports),
 `rig-lifecycle` (prompt/context and compaction observation), and `rig-observer`
 (durable end and subagent-lineage observation). The guard refuses

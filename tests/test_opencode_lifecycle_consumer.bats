@@ -10,7 +10,7 @@ setup() {
 @test "lifecycle consumer accepts the tested OpenCode releases and registers the proven hooks" {
   [ -f "$PLUGIN" ]
   [ -f "$CORE" ]
-  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5"])' "$CORE"
+  run grep -F 'TESTED_VERSIONS = Object.freeze(["2.4.2", "2.4.5", "2.4.6", "2.5.0"])' "$CORE"
   [ "$status" -eq 0 ]
   run grep -F 'session.hook("prompt"' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -369,7 +369,7 @@ PY
   fake="$BATS_TEST_TMPDIR/opencode"
   cat >"$fake" <<'SH'
 #!/usr/bin/env bash
-if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.5.0\n'; fi
+if [[ "${1:-}" == "--version" ]]; then printf 'opencode v2.5.1\n'; fi
 SH
   chmod +x "$fake"
   run python3 "$REPO_ROOT/tests/fixtures/opencode/prompt-compaction-contract.py" "$fake"

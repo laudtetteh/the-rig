@@ -1,0 +1,377 @@
+{
+  "binary_sha256": "ba031fe0379a768cda5e9c14c664313e31295935c9433727a547d03649b8163a",
+  "limitations": [
+    "One mock-provider run per surface; behavior outside the probed payloads and TUI/global modes is not claimed.",
+    "Compaction success was not observed from the mock model; only the documented failed observation was exercised.",
+    "The session-binding probe checks root binding and API child relation; full fork/resume parentage remains older-version evidence."
+  ],
+  "mode": "four existing Rig adapter contract probes with isolated HOME/XDG/project roots and a loopback mock model; no real credentials",
+  "platform": "Darwin 24.4.0 x86_64",
+  "plugin_use_review": "The shipped project plugins are local .opencode/plugins/*.ts files; Rig does not declare an npm/Git/URL plugin.use source. The 2.5.0 upstream policy change therefore did not block these isolated project-plugin probes. A user-supplied external plugin policy is outside this probe.",
+  "reviewed_on": "2026-12-09",
+  "runtime_probe": {
+    "expected_version": "2.5.0",
+    "isolated_home": true,
+    "mode": "background-service+standalone",
+    "observed": "V2 JSONC config parsing and empty session lists observed in background-service and standalone modes; command and skill discovery remain inconclusive",
+    "platform": "Darwin 24.4.0 x86_64",
+    "version": "opencode v2.5.0"
+  },
+  "schema_version": 1,
+  "source": "@opencode/cli@2.5.0 from npm (https://www.npmjs.com/package/@opencode/cli/v/2.5.0)",
+  "surfaces": {
+    "guard": {
+      "cases": {
+        "edit_protected": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "malformed_write": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "shell_external": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "shell_protected": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "write_allowed": {
+          "deny_observed": false,
+          "expected_deny": false,
+          "mutation_prevented": null,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        },
+        "write_protected": {
+          "deny_observed": true,
+          "expected_deny": true,
+          "mutation_prevented": true,
+          "postcondition_met": true,
+          "provider_requests": 2,
+          "run_exit_status": 0
+        }
+      },
+      "denial_log_entries": 5,
+      "isolated_home": true,
+      "lifecycle_claim": false,
+      "mode": "standalone",
+      "protected_path_parity_claim": false,
+      "provider": "loopback mock; no real credentials",
+      "session_claim": false,
+      "version": "2.5.0"
+    },
+    "lifecycle": {
+      "binary_sha256": "ba031fe0379a768cda5e9c14c664313e31295935c9433727a547d03649b8163a",
+      "capability3": {
+        "admission_replay": {
+          "alpha_prompt_hook_count": 1,
+          "first_status": 200,
+          "persisted_alpha_message_count": 1,
+          "replay_status": 200,
+          "same_item_id": true
+        },
+        "context_hook": {
+          "count": 2,
+          "first": {
+            "agent": "build",
+            "messageCount": 1,
+            "model": {
+              "id": "coder",
+              "providerID": "local"
+            },
+            "tools_count": 9
+          },
+          "observed": true
+        },
+        "prompt_hook": {
+          "count": 2,
+          "first": {
+            "delivery": "steer",
+            "messageID": "msg_lifecycle_alpha",
+            "sessionID": "ses_da5087448ffeg95wMVTpV6luRh",
+            "text": "rig-lifecycle-alpha"
+          },
+          "observed": true
+        }
+      },
+      "capability4": {
+        "compact_http_status": 200,
+        "compaction_events": [
+          {
+            "errorMessage": null,
+            "errorType": null,
+            "inputID": null,
+            "kind": "compaction.context",
+            "reason": null,
+            "sessionID": "ses_da5087448ffeg95wMVTpV6luRh",
+            "status": null
+          },
+          {
+            "errorMessage": null,
+            "errorType": null,
+            "inputID": "msg_lifecycle_compact",
+            "kind": "compaction.started",
+            "reason": "manual",
+            "sessionID": "ses_da5087448ffeg95wMVTpV6luRh",
+            "status": null
+          },
+          {
+            "errorMessage": null,
+            "errorType": null,
+            "inputID": null,
+            "kind": "compaction.delta",
+            "reason": null,
+            "sessionID": "ses_da5087448ffeg95wMVTpV6luRh",
+            "status": null
+          },
+          {
+            "errorMessage": null,
+            "errorType": null,
+            "inputID": null,
+            "kind": "compaction.delta",
+            "reason": null,
+            "sessionID": "ses_da5087448ffeg95wMVTpV6luRh",
+            "status": null
+          },
+          {
+            "errorMessage": "Compaction summary did not match the required template",
+            "errorType": "compaction.failed",
+            "inputID": "msg_lifecycle_compact",
+            "kind": "compaction.failed",
+            "reason": "manual",
+            "sessionID": "ses_da5087448ffeg95wMVTpV6luRh",
+            "status": null
+          }
+        ],
+        "compaction_hook": {
+          "count": 1,
+          "observed": true
+        },
+        "durable_compaction_records": [
+          {
+            "cost": 0,
+            "error_message": "Compaction summary did not match the required template",
+            "error_type": "compaction.failed",
+            "id": "msg_lifecycle_compact",
+            "reason": "manual",
+            "status": "failed",
+            "summary_present": false,
+            "tokens": {
+              "cache": {
+                "read": 0,
+                "write": 0
+              },
+              "input": 0,
+              "output": 0,
+              "reasoning": 0
+            }
+          }
+        ],
+        "message_http_status": 200
+      },
+      "error_records": [],
+      "event_order": [
+        "prompt",
+        "context",
+        "prompt",
+        "context",
+        "compaction.context",
+        "compaction.started",
+        "compaction.delta",
+        "compaction.delta",
+        "compaction.failed"
+      ],
+      "isolated_home": true,
+      "mode": "isolated foreground serve + loopback mock model",
+      "provider": "loopback mock; no real credentials",
+      "version": "2.5.0"
+    },
+    "observer": {
+      "end_records": [
+        {
+          "durable": true,
+          "durableKey": "ses_da5087e8cffeNQFvcGEMmj8Ixi:12",
+          "kind": "end",
+          "sessionID": "ses_da5087e8cffeNQFvcGEMmj8Ixi",
+          "signal": "session.deleted",
+          "time": "2026-12-09T13:22:01.136Z"
+        }
+      ],
+      "ended_while_idle": false,
+      "get_after_delete_status": 404,
+      "malformed_records": [],
+      "messages_before_delete": 2,
+      "session_id": "ses_da5087e8cffeNQFvcGEMmj8Ixi",
+      "subagent_control_claim": false,
+      "version": "2.5.0",
+      "wrap_claim": false
+    },
+    "session": {
+      "api_identity": {
+        "child": {
+          "id": "ses_da5094ce4ffe453gj0p6PvajOi",
+          "parent_id": "ses_da5094e53ffe8HGJlNRBQxV4St"
+        },
+        "fork": {
+          "error": "Cannot fork empty session: ses_da5094e53ffe8HGJlNRBQxV4St",
+          "status": 400
+        },
+        "root": {
+          "fork": null,
+          "id": "ses_da5094e53ffe8HGJlNRBQxV4St",
+          "parent_id": null
+        }
+      },
+      "binding_signal": "session ID is exposed to plugin hooks (prompt/context/title and execute.before); no ambient env var carries it",
+      "compaction_claim": false,
+      "end_claim": false,
+      "fork_note": "forking an empty session returns 400 'Cannot fork empty session'; a successful fork's source sessionID is proven by tests/fixtures/opencode/session-contract.sh after a real user message is persisted",
+      "lifecycle_claim": false,
+      "lineage_in_plugin": "ROOT ONLY: a root session reports no parentID and no fork. Derived sessions are covered by identity-lineage-contract.py, which proves a child reports parentID and a fork reports fork.sessionID",
+      "lineage_in_storage": "session_v2 columns parent_id / fork_session_id / fork_boundary distinguish root, child, and fork in the native store",
+      "mode": "isolated foreground API + standalone CLI with loopback mock",
+      "persistence": {
+        "exists": true,
+        "session_v2_columns": [
+          "id",
+          "project_id",
+          "workspace_id",
+          "parent_id",
+          "fork_session_id",
+          "fork_boundary",
+          "slug",
+          "directory",
+          "path",
+          "title",
+          "version",
+          "share_url",
+          "summary_additions",
+          "summary_deletions",
+          "summary_files",
+          "summary_diffs",
+          "metadata",
+          "cost",
+          "tokens_input",
+          "tokens_output",
+          "tokens_reasoning",
+          "tokens_cache_read",
+          "tokens_cache_write",
+          "revert",
+          "permission",
+          "agent",
+          "model",
+          "time_created",
+          "time_updated",
+          "time_busy",
+          "time_idle",
+          "time_viewed",
+          "idle_outcome",
+          "time_compacting",
+          "time_archived",
+          "time_suspended",
+          "resume_attempts"
+        ],
+        "session_v2_rows": [
+          [
+            "ses_da5094e53ffe8HGJlNRBQxV4St",
+            null,
+            null,
+            null
+          ],
+          [
+            "ses_da5094ce4ffe453gj0p6PvajOi",
+            "ses_da5094e53ffe8HGJlNRBQxV4St",
+            null,
+            null
+          ]
+        ],
+        "tables": [
+          "account_state",
+          "account",
+          "control_account",
+          "artifact",
+          "automation",
+          "blob_v2",
+          "codemode_repl_blob_ref",
+          "codemode_repl_blob",
+          "codemode_repl_session",
+          "credential",
+          "event_sequence",
+          "event",
+          "job",
+          "kv",
+          "machine",
+          "permission",
+          "project_directory",
+          "project",
+          "blob_ref",
+          "blob",
+          "instruction_blob",
+          "instruction_entry",
+          "instruction_state",
+          "session_inbox",
+          "session_message",
+          "session_part",
+          "session_v2",
+          "space",
+          "workspace",
+          "worktree",
+          "migration"
+        ]
+      },
+      "plugin_identity": {
+        "ambient_env_session_keys": [
+          "OPENCODE_SERVER_USERNAME",
+          "OPENCODE_DISABLE_MODELS_FETCH",
+          "OPENCODE_AUTOUPDATE"
+        ],
+        "app_version": "2.5.0",
+        "context_hook_fired": true,
+        "execute_before_matches_prompt": true,
+        "execute_before_session_id": "ses_da5091f13ffeWkGQGMOsn6f4m3",
+        "output_tail": "\":\"step_finish\",\"timestamp\":1796822463867,\"sessionID\":\"ses_da5091f13ffeWkGQGMOsn6f4m3\",\"part\":{\"id\":\"prt_25af6f57b001GKLOokiXaQlCFu\",\"sessionID\":\"ses_da5091f13ffeWkGQGMOsn6f4m3\",\"messageID\":\"msg_25af6f47b001pm7scQa5b5Tt53\",\"type\":\"step-finish\",\"reason\":\"stop\",\"snapshot\":\"46dfd62e6b623af1a550c55f68c604b4a14c4e5a\",\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+        "prompt_hook_session_id": "ses_da5091f13ffeWkGQGMOsn6f4m3",
+        "prompt_hook_session_id_is_native": true,
+        "run_exit": 0,
+        "session_get_fork": null,
+        "session_get_keys": [
+          "cost",
+          "id",
+          "location",
+          "model",
+          "projectID",
+          "time",
+          "tokens"
+        ],
+        "session_get_parentID": null,
+        "title_hook_fired": true
+      },
+      "provider": "loopback mock; no real credentials",
+      "resume_command": "opencode --continue (last) or opencode --session <id> (specific); --fork forks before continuing",
+      "session_claim": false,
+      "subagent_claim": false,
+      "version": "2.5.0"
+    }
+  },
+  "version": "2.5.0"
+}
