@@ -223,6 +223,9 @@ OLD_COMMANDS="status code-review debug run ship"
     [ -f "$TEST_PROJECT/.claude/commands/$name.md" ] || { echo "fixture lacks $name.md"; return 1; }
     [ -f "$TEST_PROJECT/.agents/skills/$name/SKILL.md" ] || { echo "fixture lacks Codex $name"; return 1; }
   done
+  # v1.29.2 predates the capture wrapper; this same upgrade also exercises its
+  # creation and rollback without repeating the expensive installer pair.
+  [ ! -e "$TEST_PROJECT/bin/rig-capture" ]
 
   install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy upgrade --project-agent both
@@ -238,10 +241,25 @@ OLD_COMMANDS="status code-review debug run ship"
     [ -f "$TEST_PROJECT/.claude/commands/$name.md" ] || return 1
     [ -f "$TEST_PROJECT/.agents/skills/$name/SKILL.md" ] || return 1
   done
+  [ -x "$TEST_PROJECT/bin/rig-capture" ]
   # The retirement is recorded for rollback: the backup holds the old bytes.
   local backup
   backup="$(find "$TEST_PROJECT/.rig-backup" -name ship.md -type f | head -1)"
   [ -n "$backup" ]
+
+  local dry rollback_id
+  dry="$("$TEST_PROJECT/bin/rig" upgrade rollback --last --dry-run --json 2>/dev/null)"
+  rollback_id="$(printf '%s' "$dry" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rollback_id"])')"
+  [ -n "$rollback_id" ]
+  printf '%s' "$dry" | python3 -c '
+import json, sys
+refused = json.load(sys.stdin)["refused"]
+assert refused == [], refused
+'
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --last --confirm "$rollback_id"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"path is not a Rig-managed rollback target"* ]] || return 1
+  [ ! -e "$TEST_PROJECT/bin/rig-capture" ]
 }
 
 @test "upgrade: rollback restores retired commands" {
