@@ -113,6 +113,19 @@ to the legacy Claude path, and setting `CODEX_HOME` stops writes to the legacy
 Codex paths. See
 [agent-install.md](agent-install.md#provider-configuration-roots).
 
+Global and project selectors choose delivery roots independently: the global
+selector chooses providers for the machine-wide layer, and the project
+selector chooses providers for the repository layer. Selecting the same
+provider in both layers deliberately places Rig skills in both of that
+provider's discoverable scopes. These selectors do not make the provider hide
+one scope while using the other. Codex and OpenCode can discover global and
+project skill roots together, so both sets may appear in the same skill
+selector; OpenCode's Rig delivery remains project-only. Slash-command completion
+may draw from a separate command or built-in catalog, rather than the skill
+catalog. Once the Rig inventory update lands, `/rig-skills` (Codex
+`$rig-skills`) will identify each Rig-provided skill's source scope and
+installed path.
+
 ### Switching global agents
 
 The global agent selection is single-valued: `--global-agent claude`, `codex`,

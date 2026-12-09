@@ -244,6 +244,44 @@ files are still preserved instead of being treated as untracked. `rig doctor`
 fails `provider_config_roots` when a manifest and the provider config root
 disagree.
 
+#### Delivery roots and runtime skill discovery
+
+`--global-agent` and `--project-agent` independently select which providers
+receive The Rig's global and project delivery layers. They select install
+destinations; they do not filter the skill sources a provider discovers at
+runtime. To install both layers, omit `--global-only` and `--project-only`; when
+the same provider is selected in both layers, it receives Rig skills at both
+its global and project roots. The word `both` in either provider selector means
+both providers for that layer, not both runtime skill scopes.
+
+`--global-only` and `--project-only` skip the other layer for that run; they do
+not remove files installed by an earlier run. The Rig preserves those files and
+reports their paths so you can review them before changing the selected scopes.
+
+| Host | Global/user skill roots | Project skill roots | Picker and visibility controls |
+|---|---|---|---|
+| Codex | `$HOME/.agents/skills` (the discovery guide's user root; `CODEX_HOME` can relocate Codex state) | `.agents/skills` in the current directory and its ancestors through the repository root | Type `$name` to mention a skill or `/skills` to browse skills. `skills.config` disables by exact name (all matching skills) or absolute `SKILL.md` path (one file); the last matching rule wins. Project `.codex/config.toml` is read only for trusted projects. [Skill discovery and controls](https://learn.chatgpt.com/docs/build-skills?kbid=111697) · [Config reference](https://learn.chatgpt.com/docs/config-file/config-reference) |
+| Claude Code | `~/.claude/skills` for local terminal sessions, plus managed and account-synced sources where configured | `.claude/skills` from the current directory through its parents to the repository root | The `/` menu combines skills, legacy `.claude/commands/` files, and built-in commands. `skillOverrides` visibility is name-level; a personal same-name skill takes precedence over a project skill. [Skill locations and precedence](https://code.claude.com/docs/en/skills) |
+| OpenCode | `~/.config/opencode/skills`, plus global compatibility roots `~/.claude/skills` and `~/.agents/skills` | `.opencode/skills`, plus project compatibility roots `.claude/skills` and `.agents/skills` in the directory tree | Slash commands come from command definitions; skills are advertised to the model and loaded by ID or `@skill-id`. Visibility controls are ID-level: `opencode/autoinvoke: false` hides from the model list but permits explicit loading; a denied `skill` permission hides and blocks that ID. [Skill discovery and visibility](https://opencode.ai/docs/skills/) · [Slash commands](https://opencode.ai/docs/commands/) · [Permissions](https://opencode.ai/docs/permissions/) |
+
+These hosts can combine global/user and project skill sources, so a skill
+selector may show entries from both. A slash-command list may instead combine
+commands and built-ins; it is not necessarily a skill inventory. The Rig reads
+its own install manifests for `/rig-skills` (Codex `$rig-skills`) and will show
+each Rig-provided skill's source scope, manifest-recorded path, and saved global
+and project provider targets. It does not inventory unrelated user or plugin
+skills and does not write host-owned skill preferences.
+
+When OpenCode finds the same skill ID in multiple roots, the later-registered
+source supplies the loaded definition; a project `.opencode/skills` entry can
+therefore override an earlier global or compatibility entry. Different IDs,
+such as a legacy name and its `rig-` prefixed name, remain separate. Codex may
+list same-name skills from project and user roots separately, while Claude's
+same-name personal skill takes precedence over a project skill in its combined
+slash menu. The inventory reports Rig manifest and saved installer-target
+state, but it does not evaluate each host's visibility preferences or predict
+the final selector contents.
+
 ---
 
 ### 2 — New project (committed `.rig/`)
