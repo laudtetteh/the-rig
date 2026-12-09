@@ -7977,19 +7977,17 @@ PYEOF
   if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     # agent-plan: classification only, never recover an interrupted transaction.
     if [[ "$AGENT_DRY_RUN" != true ]]; then
-      _RECOVERY_GIT_COMMON=""
-      if [[ "$RIG_TRACKING" == stealth ]]; then
-        _RECOVERY_GIT_COMMON="$(git_common_dir "$TARGET" || true)"
-      fi
+      # Upgrade bookkeeping can journal .git/info/exclude under the common
+      # directory for repo, external, and stealth tracking. A linked worktree
+      # keeps that directory outside TARGET, so recovery must allow it even
+      # when the project is not in stealth mode.
+      _RECOVERY_GIT_COMMON="$(git_common_dir "$TARGET" || true)"
       recover_upgrade_layer "$TARGET" "$TARGET" "${EXTERNAL_RIG_DIR:-}" "$_RECOVERY_GIT_COMMON" || exit 2
       recover_upgrade_transaction "$TARGET"
       if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
         recover_upgrade_transaction "$EXTERNAL_RIG_DIR"
       fi
-      if [[ "$RIG_TRACKING" == "stealth" ]]; then
-        _GIT_COMMON_PATH="$(git_common_dir "$TARGET" || true)"
-        [[ -z "$_GIT_COMMON_PATH" ]] || recover_upgrade_transaction "$_GIT_COMMON_PATH"
-      fi
+      [[ -z "$_RECOVERY_GIT_COMMON" ]] || recover_upgrade_transaction "$_RECOVERY_GIT_COMMON"
     fi
     if [[ "$RECOVER_ONLY" == true ]]; then exit 0; fi
     # Take the whole-tree "known good before" snapshot only after any

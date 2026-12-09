@@ -38,7 +38,7 @@ recover() {
   [ ! -e "$DECISION" ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
   [ "$(find "$TEST_PROJECT/.rig-backup" -name CLAUDE.md -type f | wc -l | tr -d ' ')" -eq 1 ]
-  [[ "$output" == *"completed forward"* ]]
+  [[ "$output" == *"completed forward"* ]] || return 1
 }
 
 @test "open layer decision rolls back both existing and created paths" {
@@ -55,7 +55,7 @@ recover() {
   grep -Fxq old "$TEST_PROJECT/CLAUDE.md"
   [ ! -e "$TEST_PROJECT/new-file" ]
   [ ! -e "$DECISION" ]
-  [[ "$output" == *"rolled back across"* ]]
+  [[ "$output" == *"rolled back across"* ]] || return 1
 }
 
 @test "committed poststate mismatch refuses and preserves recovery evidence" {
@@ -73,7 +73,7 @@ recover() {
   grep -Fxq 'user edit' "$TEST_PROJECT/CLAUDE.md"
   [ -f "$DECISION/decision.json" ]
   [ -f "$TEST_PROJECT/.rig-backup/.in-progress/.journal" ]
-  [[ "$output" == *"poststate mismatch"* ]]
+  [[ "$output" == *"poststate mismatch"* ]] || return 1
 }
 
 @test "open external layer rolls back both registered bases" {
@@ -98,6 +98,47 @@ recover() {
   [ ! -e "$DECISION" ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
   [ ! -e "$external/.rig-backup/.in-progress" ]
+}
+
+@test "repo tracking recovery allows a linked-worktree Git common directory base" {
+  local common_repo="$TEST_ROOT/common-repo" linked_project="$TEST_ROOT/linked-project"
+  local common_dir decision
+  mkdir -p "$common_repo"
+  git -C "$common_repo" init -q
+  git -C "$common_repo" config user.email test@test.com
+  git -C "$common_repo" config user.name Test
+  printf 'initial\n' > "$common_repo/README.md"
+  git -C "$common_repo" add README.md
+  git -C "$common_repo" commit -qm initial
+  git -C "$common_repo" worktree add -q --detach "$linked_project" HEAD
+
+  common_dir="$(git -C "$linked_project" rev-parse --git-common-dir)"
+  [[ "$common_dir" == /* ]] || common_dir="$linked_project/$common_dir"
+  common_dir="$(cd "$common_dir" && pwd -P)"
+  decision="$linked_project/.rig-backup/.layer-in-progress"
+
+  mkdir -p "$linked_project/.rig-backup/.in-progress" \
+    "$common_dir/.rig-backup/.in-progress/info" "$common_dir/info"
+  printf 'project before\n' > "$linked_project/.rig-backup/.in-progress/CLAUDE.md"
+  printf 'backup\tCLAUDE.md\n' > "$linked_project/.rig-backup/.in-progress/.journal"
+  printf 'project partial\n' > "$linked_project/CLAUDE.md"
+  printf 'exclude before\n' > "$common_dir/.rig-backup/.in-progress/info/exclude"
+  printf 'backup\tinfo/exclude\n' > "$common_dir/.rig-backup/.in-progress/.journal"
+  printf 'exclude partial\n' > "$common_dir/info/exclude"
+  python3 "$JOURNAL_HELPER" begin "$decision"
+  python3 "$JOURNAL_HELPER" register "$decision" "$linked_project"
+  python3 "$JOURNAL_HELPER" register "$decision" "$common_dir"
+
+  run bash "$INSTALLER" --project-only --target "$linked_project" \
+    --project-name Test --tracking repo --recover
+
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" >&3; return 1; }
+  grep -Fxq 'project before' "$linked_project/CLAUDE.md"
+  grep -Fxq 'exclude before' "$common_dir/info/exclude"
+  [ ! -e "$decision" ]
+  [ ! -e "$linked_project/.rig-backup/.in-progress" ]
+  [ ! -e "$common_dir/.rig-backup/.in-progress" ]
+  [[ "$output" == *"rolled back across"* ]] || return 1
 }
 
 @test "committed external layer finishes a partially finalized pair" {
@@ -125,7 +166,7 @@ recover() {
   [ -f "$finished/CLAUDE.md" ]
   [ ! -e "$external/.rig-backup/.in-progress" ]
   [ ! -e "$DECISION" ]
-  [[ "$output" == *"completed forward"* ]]
+  [[ "$output" == *"completed forward"* ]] || return 1
 }
 
 @test "open decision restores the manifest pair with its artifact" {
@@ -160,7 +201,7 @@ recover() {
 
   [ "$status" -eq 2 ]
   [ ! -e "$TEST_ROOT/backup-target/.layer-in-progress" ]
-  [[ "$output" == *"symlinked layer decision parent"* ]]
+  [[ "$output" == *"symlinked layer decision parent"* ]] || return 1
 }
 
 @test "recovery clears an empty decision directory left before begin published" {
@@ -213,8 +254,8 @@ recover() {
   grep -Fxq 'project before' "$TEST_PROJECT/CLAUDE.md"
   [ ! -e "$global_decision" ]
   [ ! -e "$DECISION" ]
-  [[ "$output" == *"completed forward"* ]]
-  [[ "$output" == *"rolled back across"* ]]
+  [[ "$output" == *"completed forward"* ]] || return 1
+  [[ "$output" == *"rolled back across"* ]] || return 1
 }
 
 @test "SIGKILL before global two-base finalization completes forward on retry" {
@@ -274,7 +315,7 @@ SH
   [ ! -e "$global_decision" ]
   [ ! -e "$fake_home/.rig-backup/.in-progress" ]
   [ ! -e "$claude/.rig-backup/.in-progress" ]
-  [[ "$output" == *"completed forward"* ]]
+  [[ "$output" == *"completed forward"* ]] || return 1
 }
 
 @test "open claimed-owner intent removes only the inode linked by this run" {
@@ -319,7 +360,7 @@ PY
 
   [ "$status" -eq 0 ]
   grep -Fxq '{"owner":"winner"}' "$owner"
-  [[ "$output" == *"Preserved a different owner record"* ]]
+  [[ "$output" == *"Preserved a different owner record"* ]] || return 1
   [ ! -e "$DECISION" ]
 }
 
@@ -338,7 +379,7 @@ PY
   [ "$status" -eq 2 ]
   [ -f "$DECISION/decision.json" ]
   [ -f "$TEST_PROJECT/.rig-backup/.in-progress/.journal" ]
-  [[ "$output" == *"poststate mismatch"* ]]
+  [[ "$output" == *"poststate mismatch"* ]] || return 1
 }
 
 @test "finalized backup names retain the rollback id and avoid a later collision" {

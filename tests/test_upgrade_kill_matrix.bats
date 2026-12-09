@@ -14,7 +14,9 @@ setup_file() {
 }
 
 setup() {
-  TEST_ROOT="$BATS_TEST_TMPDIR"
+  # The installer resolves its target through the physical /private/var path
+  # on macOS; the copy shim must compare against that same destination.
+  TEST_ROOT="$(cd "$BATS_TEST_TMPDIR" && pwd -P)"
   TEST_PROJECT="$TEST_ROOT/project"
   cp -R "$BATS_FILE_TMPDIR/baseline" "$TEST_PROJECT"
   mkdir -p "$TEST_ROOT/shim"
@@ -161,10 +163,11 @@ PY
   kill_at_copy_barrier before
 
   run install_project --recover
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -n 60 >&3; return 1; }
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.claude/commands/rig-status.md" ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
-  [[ "$output" == *"rolled back across"* ]]
+  [[ "$output" == *"rolled back across"* ]] || return 1
   assert_next_upgrade_converges
 }
 
@@ -200,7 +203,7 @@ PY
   [ -s "$TEST_PROJECT/.claude/commands/rig-status.md" ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.layer-in-progress" ]
-  [[ "$output" == *"completed forward"* ]]
+  [[ "$output" == *"completed forward"* ]] || return 1
 }
 
 @test "SIGKILL during an existing-file replacement restores its prior bytes and backup" {
@@ -213,5 +216,5 @@ PY
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
   cmp -s "$destination" <(git -C "$REPO_ROOT" show \
     v1.36.0:templates/project/.claude/commands/rig-watch.md)
-  [[ "$output" == *"rolled back across"* ]]
+  [[ "$output" == *"rolled back across"* ]] || return 1
 }
