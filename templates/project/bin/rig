@@ -2537,6 +2537,25 @@ else:
         check("task_intake_policy", False, detail,
               fix="set task-intake to required, suggest, or off in the project CLAUDE.md; an absent key behaves as required")
 
+# The Markdown note permission is opt-in. Keep the legacy strict sentinel as
+# an overriding refusal so upgraded projects cannot silently become permissive.
+if not task_intake_reader.is_file() or not task_intake_config.is_file():
+    check("auto_approve_md", True, "off (no project settings reader or CLAUDE.md)", state=SKIPPED)
+else:
+    md_mode = run([sys.executable, str(task_intake_reader), "get", str(task_intake_config),
+                   "auto-approve-md", "--default", "off", "--choices", "off,on"])
+    if md_mode is None:
+        check("auto_approve_md", False, f"could not read auto-approve-md: {RUN_ERROR}",
+              fix="inspect bin/rig-config and the project CLAUDE.md")
+    elif md_mode.returncode != 0:
+        check("auto_approve_md", False, md_mode.stderr.strip() or "invalid auto-approve-md setting",
+              fix="set auto-approve-md to off or on in the project CLAUDE.md")
+    else:
+        configured_mode = md_mode.stdout.strip()
+        strict_sentinel = rig / "memory" / ".rig-strict-permissions"
+        effective_mode = "off (strict sentinel)" if strict_sentinel.exists() else configured_mode
+        check("auto_approve_md", True, f"Markdown note auto-approval: {effective_mode}")
+
 # Stealth exclusions are required only for stealth installs. Future Codex paths
 # become required when the corresponding integration is detectable.
 if rigpath.exists():

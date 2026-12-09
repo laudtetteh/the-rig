@@ -26,6 +26,7 @@ setup() {
   done
   mkdir -p "$TEST_PROJECT/bin"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$TEST_PROJECT/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-config" "$TEST_PROJECT/bin/rig-config"
   cp "$REPO_ROOT/templates/project/.codex/hooks/rig-adapter.sh" \
     "$TEST_PROJECT/.codex/hooks/rig-adapter.sh"
   cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" "$RIG_DIR/contextual-tips.sh"
@@ -41,6 +42,12 @@ teardown() {
 # Pipe a PermissionRequest payload into the installed Claude hook.
 perm_request() {
   local tool="$1" key="$2" value="$3" payload
+  # Permission-scope cases exercise opt-in enforcement by default. Tests that
+  # explicitly write off or an empty config keep that choice; protected-path
+  # cases do not call this helper and retain their missing CLAUDE.md fixture.
+  if [[ ! -e "$TEST_PROJECT/CLAUDE.md" ]]; then
+    printf 'auto-approve-md: on\n' > "$TEST_PROJECT/CLAUDE.md"
+  fi
   payload=$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PermissionRequest","tool_name":sys.argv[1],"tool_input":{sys.argv[2]:sys.argv[3]}}))' "$tool" "$key" "$value")
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/permission-request.sh' \
     _ "$TEST_PROJECT" "$payload"
@@ -93,6 +100,16 @@ assert_not_allowed() {
   assert_allowed
   perm_request Write file_path "$RIG_DIR/docs/plan.md"
   assert_allowed
+}
+
+@test "permission scope: Markdown note approval is off without opt-in" {
+  grep -q '^auto-approve-md: off' "$REPO_ROOT/templates/project/CLAUDE.md" || return 1
+  printf 'auto-approve-md: off\n' > "$TEST_PROJECT/CLAUDE.md"
+  perm_request Write file_path "$RIG_DIR/memory/PROGRESS.md"
+  assert_not_allowed
+  : > "$TEST_PROJECT/CLAUDE.md"
+  perm_request Write file_path "$RIG_DIR/memory/PROGRESS.md"
+  assert_not_allowed
 }
 
 @test "permission scope: hook-sourced catalog write is not auto-approved" {
