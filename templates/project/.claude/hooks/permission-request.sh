@@ -16,7 +16,8 @@
 #                (Rig's own notes), except PROJECT_CONVENTIONS.md; every
 #                other path, including scripts and data files that hooks
 #                read or source, prompts as usual
-#                opt-out: touch $RIG_DIR/memory/.rig-strict-permissions
+#                opt-in: set auto-approve-md: on in project CLAUDE.md
+#                legacy opt-out: touch $RIG_DIR/memory/.rig-strict-permissions
 #
 # Commands that execute project code (test runners, build tools) are never
 # auto-approved here; allow them explicitly in .claude/settings.json if wanted.
@@ -40,14 +41,21 @@ fi
 
 # Resolve RIG_DIR — check for .rigpath (stealth mode) first.
 # _RIG_TEST_RIG_DIR overrides for test injection.
+REPO=$(git rev-parse --show-toplevel 2>/dev/null || true)
 if [[ -n "${_RIG_TEST_RIG_DIR:-}" ]]; then
   RIG_DIR="$_RIG_TEST_RIG_DIR"
 else
-  REPO=$(git rev-parse --show-toplevel 2>/dev/null || true)
   RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 2
 fi
 
-DECISION=$(printf '%s' "$INPUT" | RIG_DIR="$RIG_DIR" python3 -c "
+# A missing or malformed setting fails closed. Existing strict projects keep
+# their sentinel as an overriding opt-out during migration.
+RIG_AUTO_APPROVE_MD=off
+if [[ -n "$REPO" && -f "$REPO/bin/rig-config" ]]; then
+  RIG_AUTO_APPROVE_MD=$(python3 "$REPO/bin/rig-config" get "$REPO/CLAUDE.md" auto-approve-md --default off --choices on,off 2>/dev/null) || RIG_AUTO_APPROVE_MD=off
+fi
+
+DECISION=$(printf '%s' "$INPUT" | RIG_DIR="$RIG_DIR" RIG_AUTO_APPROVE_MD="$RIG_AUTO_APPROVE_MD" python3 -c "
 import json, sys, re, os, shlex
 
 try:
@@ -163,7 +171,7 @@ if tool_name == 'Bash':
 # Paths are resolved first so '..' segments and symlinks cannot reach other
 # files. Only .md files qualify: nothing a hook sources or executes is ever
 # covered by this rule.
-# Opt-out: touch \$RIG_DIR/memory/.rig-strict-permissions to disable.
+# Opt in with auto-approve-md: on; the legacy strict sentinel still disables it.
 owner_approved_notes = ('project_conventions.md',)
 
 def rig_note_path(file_path):
@@ -184,7 +192,7 @@ def rig_note_path(file_path):
 
 if tool_name in ('Edit', 'Write') and rig_dir:
     strict_sentinel = os.path.join(rig_dir, 'memory', '.rig-strict-permissions')
-    if not os.path.exists(strict_sentinel) and rig_note_path(tool_input.get('file_path')):
+    if os.environ.get('RIG_AUTO_APPROVE_MD') == 'on' and not os.path.exists(strict_sentinel) and rig_note_path(tool_input.get('file_path')):
         allow()
 
 # Not an approved pattern: fall through to normal permission handling

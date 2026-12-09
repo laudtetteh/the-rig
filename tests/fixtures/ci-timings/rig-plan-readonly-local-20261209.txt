@@ -1,0 +1,10 @@
+1..6
+ok 1 rig plan projects the existing installer classifier into stable actions and holds
+ok 2 rig plan fingerprint ignores artifact order and absolute project path
+ok 3 rig plan preserves review-required exit and reports held paths
+ok 4 rig plan refuses missing installer source and unknown flags
+ok 5 rig plan preview hash changes with source version and status
+ok 6 rig plan rejects malformed duplicate and unknown artifact rows
+real 44.18
+user 18.74
+sys 12.37

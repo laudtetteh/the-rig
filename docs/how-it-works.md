@@ -370,6 +370,14 @@ Seven files, seven purposes:
   manifest metadata field reference, and the agent-driven `agent-plan`/
   `agent-upgrade` contract
 
+`bin/rig plan --json` is a project-only, read-only view of that same
+`agent-plan` classifier. It sorts actions and held paths, and returns a
+`preview_hash` bound to the reported rows, status, installer version, and
+installer source files. The hash is informational: it does not seal target
+file contents and cannot authorize a later apply. Set `RIG_INSTALLER_SRC` to
+an up-to-date installer checkout when running from an installed project;
+`rig plan` never writes an upgrade state file or applies changes.
+
 ---
 
 ## The process system
@@ -675,9 +683,9 @@ Agent requests a permission
              Read; Bash read-only inspection (cat/head/tail/wc/grep/find,
                read-only git queries, bash -n syntax checks)
              Edit/Write of Markdown (.md) notes under RIG_DIR/memory/,
-               RIG_DIR/tasks/, RIG_DIR/docs/ (resolved path; excludes
-               PROJECT_CONVENTIONS.md; opt out with
-               RIG_DIR/memory/.rig-strict-permissions)
+               RIG_DIR/tasks/, RIG_DIR/docs/ only when auto-approve-md: on
+               (resolved path; excludes PROJECT_CONVENTIONS.md; the legacy
+               RIG_DIR/memory/.rig-strict-permissions overrides the opt-in)
            Never auto-approves commands that execute project code (test
              runners, build tools) or writes to scripts and data files
            Returns {"behavior": "allow"} for matched patterns — no prompt shown
@@ -1128,6 +1136,7 @@ These sit alongside the existing `base-branch:` and `housekeeping:` fields:
 | `issue-creator:` | `user` | `user` \| `agent` | GitHub only: `agent` drafts the exact issue and files it after separate approval; `user` waits for the user to provide a number |
 | `secret-scanner:` | `gitleaks` | `gitleaks` \| `none` | Secret scanning on commit; `none` makes `.husky/pre-commit` skip it, and any other value runs gitleaks |
 | `commit-cleanup:` | `yes` | `yes` \| `no` | Whether auto-injected tool footers are stripped from commit messages |
+| `auto-approve-md:` | `off` | `off` \| `on` | Safe Rig Markdown note auto-approval through PermissionRequest; opt in explicitly |
 | `progress-keep:` | `20` | `off` or a positive integer | Newest `PROGRESS.md` entries kept; older entries move to `PROGRESS_archive.md` |
 | `errors-keep:` | `30` | `off` or a positive integer | Newest `ERRORS.md` entries kept; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on` \| `off` | `off` suppresses label proposals and every `--label` flag; `on` warns and skips a missing expected label; unset keeps `type:`/`area:` labels required |
