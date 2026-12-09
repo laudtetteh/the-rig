@@ -260,6 +260,14 @@ def board():
     return [gh_json("pr", "view", str(item["number"]), "--json", fields) for item in listed]
 
 
+def metadata_inputs(scratch, document, paths):
+    """Write only temporary PR inputs for the local metadata CLI."""
+    pr_file, files_file = Path(scratch) / "pr.json", Path(scratch) / "files.txt"
+    pr_file.write_text(json.dumps(document))
+    files_file.write_text(paths)
+    return pr_file, files_file
+
+
 def merge_metadata(number):
     """Require the normal local merge-boundary metadata check to pass."""
     repo = Path.cwd()
@@ -272,9 +280,7 @@ def merge_metadata(number):
     document = gh_json("pr", "view", str(number), "--json", fields)
     paths = command("gh", "pr", "diff", str(number), "--name-only").stdout
     with tempfile.TemporaryDirectory(prefix="rig-watch-board-") as scratch:
-        pr_file, files_file = Path(scratch) / "pr.json", Path(scratch) / "files.txt"
-        pr_file.write_text(json.dumps(document))
-        files_file.write_text(paths)
+        pr_file, files_file = metadata_inputs(scratch, document, paths)
         args = [str(rig), "pr", "review-metadata", "--pr", str(pr_file),
                 "--files", str(files_file)]
         brain = repo / "CLAUDE.md"

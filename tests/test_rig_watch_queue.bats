@@ -116,7 +116,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 2,1 --once' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'#1 green-reviewed'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: missing independent reviewer evidence refuses automatic merge" {
@@ -124,7 +124,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1 --json' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"independent": false'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: a review record without a clean verdict refuses automatic merge" {
@@ -132,7 +132,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1 --json' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"independent": false'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: an old clean verdict cannot bless a newer record in one source" {
@@ -140,7 +140,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1 --json' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"independent": false'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: lightweight-only checks cannot satisfy required suite" {
@@ -148,7 +148,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'required checks absent: tests'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: a skipped required suite does not satisfy CI completeness" {
@@ -156,7 +156,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'required checks absent: tests'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: merge mode requires a declared CI signature" {
@@ -171,8 +171,8 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --once' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'#1 label-stale'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
-  ! grep -q '^pr comment ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
+  if grep -q '^pr comment ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: active watcher comments on stale label once per PR head" {
@@ -190,8 +190,8 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --max-ticks 1' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'#1 label-stale'* ]] || return 1
-  ! grep -q '^pr comment ' "$GH_CALLS"
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr comment ' "$GH_CALLS"; then return 1; fi
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: needs-review label refuses a green PR" {
@@ -199,7 +199,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --once' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'#1 needs-review'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: a head move at the merge boundary refuses merge" {
@@ -207,7 +207,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [[ "$output" == *'merge refused; head, checks, review, or reviewer evidence changed'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: draft and hold states cannot merge" {
@@ -217,7 +217,7 @@ PY
   change_fixture hold
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --once' _ "$CASE_DIR"
   [[ "$output" == *'#1 held'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: failed check work order names test and cause without full log" {
@@ -226,7 +226,7 @@ PY
   [ "$status" -eq 0 ]
   [[ "$output" == *'17 review is current'* ]] || return 1
   [[ "$output" == *'AssertionError: stale head failed'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: conflict lists actual paths when merge-tree can inspect commits" {
@@ -266,7 +266,7 @@ SH
   [ "$status" -eq 0 ]
   [[ "$output" == *'#1: dry-run; would merge head'* ]] || return 1
   grep -q '^metadata ' "$GH_CALLS"
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: metadata findings fail closed before merge" {
@@ -274,14 +274,14 @@ SH
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
   [ "$status" -eq 1 ]
   [[ "$output" == *'merge metadata gate refused'* ]] || return 1
-  ! grep -q '^pr merge ' "$GH_CALLS"
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: empty board completes without waiting" {
   change_fixture empty
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --max-ticks 2' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
-  ! grep -q '^pr view ' "$GH_CALLS"
+  if grep -q '^pr view ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: command, help, README, and docs index expose the same mode" {
