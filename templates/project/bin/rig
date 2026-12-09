@@ -6602,7 +6602,7 @@ def expected_metadata_source_dir(snapshot_dir):
 
 
 def load_snapshot_entries():
-    """Return (ownership, pre_run_paths) from this rollback's metadata snapshot.
+    """Return (ownership, pre_run_paths, pre_run_parsed) from metadata.
 
     Two files are read, newest intent first:
 
@@ -6615,6 +6615,8 @@ def load_snapshot_entries():
 
     pre_run_paths is the key set of the pre-run manifest alone: a path there
     existed before this upgrade, so it can never be treated as a creation.
+    Parsing success must be separate from an empty key set: a missing or
+    corrupt pre-run manifest cannot prove that a reported creation was absent.
 
     Neither file is the live manifest. A later edit to the project's manifest
     must not make a path from this upgrade deletable.
@@ -6629,9 +6631,10 @@ def load_snapshot_entries():
         or not under_anchor(snapshot_dir)
         or not expected_metadata_source_dir(snapshot_dir)
     ):
-        return {}, frozenset()
+        return {}, frozenset(), False
     ownership = {}
     pre_run_paths = set()
+    pre_run_parsed = False
     for name in (".rig-manifest.after.json", ".rig-manifest.json"):
         path = os.path.join(snapshot_dir, name)
         if not os.path.isfile(path) or os.path.islink(path):
@@ -6646,16 +6649,20 @@ def load_snapshot_entries():
         entries = record.get("entries")
         if not isinstance(entries, dict):
             continue
+        if name == ".rig-manifest.json":
+            pre_run_parsed = True
         for rel, entry in entries.items():
+            # A malformed entry still proves this path was present before the
+            # upgrade; only its ownership is unknown.
+            if name == ".rig-manifest.json" and isinstance(rel, str):
+                pre_run_paths.add(rel)
             if isinstance(rel, str) and isinstance(entry, dict):
                 # The after snapshot wins for a path present in both.
                 ownership.setdefault(rel, entry)
-                if name == ".rig-manifest.json":
-                    pre_run_paths.add(rel)
-    return ownership, frozenset(pre_run_paths)
+    return ownership, frozenset(pre_run_paths), pre_run_parsed
 
 
-SNAPSHOT_OWNERSHIP, PRE_UPGRADE_PATHS = load_snapshot_entries()
+SNAPSHOT_OWNERSHIP, PRE_UPGRADE_PATHS, PRE_RUN_MANIFEST_PARSED = load_snapshot_entries()
 
 # Every project-layer row of install.sh's RENAMED_RIG_ARTIFACTS and
 # RETIRED_RIG_ARTIFACTS must be listed here, or rollback refuses to restore it
@@ -6799,6 +6806,7 @@ def created_user_file_removable(rel, operation):
     so nothing outside this rollback's own metadata snapshot is widened:
 
       - the report records `operation: created` for it;
+      - the pre-run manifest parsed successfully;
       - the pre-run snapshot has no entry for it (it did not exist before);
       - the post-run snapshot does have an entry (the upgrade recorded it).
 
@@ -6808,6 +6816,7 @@ def created_user_file_removable(rel, operation):
     """
     return (
         operation == "created"
+        and PRE_RUN_MANIFEST_PARSED
         and rel in SNAPSHOT_OWNERSHIP
         and rel not in PRE_UPGRADE_PATHS
     )

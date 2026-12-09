@@ -353,6 +353,41 @@ assert match[0]["reason"] == "path is recorded as user-owned", match
   [ "$(cat "$TEST_PROJECT/$rel")" = "fixture content for $rel" ]
 }
 
+@test "rollback: missing or corrupt pre-run manifest cannot authorize created user-file deletion (#1008)" {
+  _upgraded_project
+  local rel="bin/user-owned.sh" report snapshot id
+  _seed_created_change "$rel" user
+  _set_live_manifest_owner "$rel" rig
+  report="$(_latest_report)"
+  snapshot="${report%.json}.metadata/.rig-manifest.json"
+  id="$(_rollback_id)"
+
+  printf '{corrupt\n' > "$snapshot"
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$id" --dry-run --json
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/$rel" ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert any(r["path"] == "bin/user-owned.sh" for r in d["refused"]), d
+'
+
+  printf '{"schema_version":1,"entries":{"bin/user-owned.sh":"invalid"}}\n' > "$snapshot"
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$id" --dry-run --json
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/$rel" ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert any(r["path"] == "bin/user-owned.sh" for r in d["refused"]), d
+'
+
+  rm "$snapshot"
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$id" --confirm "$id" --json
+  [ "$status" -eq 3 ]
+  [ -f "$TEST_PROJECT/$rel" ]
+}
+
 @test "rollback: a user file outside the metadata snapshot is never touched (#1015)" {
   _upgraded_project
   local rel="docs/preexisting-notes.md" id
