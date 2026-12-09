@@ -5,6 +5,7 @@ INSTALLER="$REPO_ROOT/install.sh"
 
 setup() {
   TEMP_DIR="$(mktemp -d)"
+  LOCK_TEST_FILES=()
   TEST_PROJECT="$TEMP_DIR/project"
   mkdir -p "$TEST_PROJECT"
   git -C "$TEST_PROJECT" init -q
@@ -12,7 +13,15 @@ setup() {
   git -C "$TEST_PROJECT" config user.name Test
 }
 
-teardown() { rm -rf "$TEMP_DIR"; }
+teardown() {
+  if [[ -n "${LOCK_HOLDER_PID:-}" ]]; then
+    kill "$LOCK_HOLDER_PID" 2>/dev/null || true
+    wait "$LOCK_HOLDER_PID" 2>/dev/null || true
+  fi
+  local lock_path
+  for lock_path in "${LOCK_TEST_FILES[@]}"; do rm -f "$lock_path"; done
+  rm -rf "$TEMP_DIR"
+}
 
 recover() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
@@ -292,4 +301,110 @@ json.dump(d, open(p, 'w'), indent=2)
   run find "$TEST_PROJECT/.rig-backup" -name ".in-progress"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "global writer lock names the live owner and refuses a second upgrade on timeout" {
+  local global_home="$TEMP_DIR/global-home"
+  local helper="$REPO_ROOT/installer/upgrade-lock.py"
+  local lock
+  mkdir -p "$global_home"
+  lock="$(python3 "$helper" paths "$global_home")"
+  LOCK_TEST_FILES+=("$lock")
+  python3 "$helper" prepare "$lock"
+
+  bash -c 'exec 9<"$1"; python3 "$2" acquire "$1" first-project "$$" 2; exec sleep 90' \
+    _ "$lock" "$helper" > "$TEMP_DIR/lock-holder.log" 2>&1 &
+  LOCK_HOLDER_PID=$!
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    grep -Fq first-project "$lock" && break
+    sleep 0.1
+  done
+  grep -Fq first-project "$lock"
+
+  run env HOME="$global_home" RIG_GLOBAL_LOCK_TIMEOUT_SEC=1 \
+    bash "$INSTALLER" --global-only --global-agent claude --strategy upgrade \
+      --target "$TEST_PROJECT"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Global upgrade lock busy"* ]] || return 1
+  [[ "$output" == *"first-project"* ]] || return 1
+  [[ "$output" == *"timed out waiting"* ]] || return 1
+  [ ! -e "$global_home/.claude/CLAUDE.md" ]
+}
+
+@test "global writer lock coordinates a shared external root across different homes" {
+  local helper="$REPO_ROOT/installer/upgrade-lock.py"
+  local shared_root="$TEMP_DIR/shared-claude"
+  local other_home="$TEMP_DIR/other-home"
+  local lock
+  mkdir -p "$other_home"
+  lock="$(python3 "$helper" paths "$shared_root")"
+  LOCK_TEST_FILES+=("$lock")
+  python3 "$helper" prepare "$lock"
+
+  bash -c 'exec 9<"$1"; python3 "$2" acquire "$1" shared-root-holder "$$" 2; exec sleep 90' \
+    _ "$lock" "$helper" > "$TEMP_DIR/lock-holder.log" 2>&1 &
+  LOCK_HOLDER_PID=$!
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    grep -Fq shared-root-holder "$lock" && break
+    sleep 0.1
+  done
+  grep -Fq shared-root-holder "$lock"
+
+  run env HOME="$other_home" CLAUDE_CONFIG_DIR="$shared_root/.claude" \
+    RIG_GLOBAL_LOCK_TIMEOUT_SEC=1 bash "$INSTALLER" --global-only \
+      --global-agent claude --strategy upgrade --recover
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"shared-root-holder"* ]] || return 1
+  [[ "$output" == *"timed out waiting"* ]] || return 1
+  [ ! -e "$shared_root" ]
+}
+
+@test "global writer lock reclaims dead-owner metadata with evidence" {
+  local lock="$TEMP_DIR/.rig-global-upgrade.lock"
+  local helper="$REPO_ROOT/installer/upgrade-lock.py"
+  python3 "$helper" prepare "$lock"
+  printf '{"project":"dead-project","pid":99999999,"started_at":"old","process_start":"old"}\n' > "$lock"
+
+  run bash -c 'exec 9<"$1"; python3 "$2" acquire "$1" next-project "$$" 2' \
+    _ "$lock" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Reclaimed stale global upgrade lock"* ]] || return 1
+  [[ "$output" == *"dead-project"* ]] || return 1
+  [[ "$output" == *"recorded process is no longer running"* ]] || return 1
+  grep -Fq next-project "$lock"
+}
+
+@test "global writer lock clears metadata on an ordinary release" {
+  local lock="$TEMP_DIR/.rig-global-upgrade.lock"
+  local helper="$REPO_ROOT/installer/upgrade-lock.py"
+  python3 "$helper" prepare "$lock"
+
+  run bash -c 'exec 9<"$1"; python3 "$2" acquire "$1" first-project "$$" 2; python3 "$2" release "$1"' \
+    _ "$lock" "$helper"
+  [ "$status" -eq 0 ]
+  [ ! -s "$lock" ]
+
+  run bash -c 'exec 9<"$1"; python3 "$2" acquire "$1" second-project "$$" 2' \
+    _ "$lock" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Reclaimed stale global upgrade lock"* ]] || return 1
+}
+
+@test "global writer lock refuses a symlink without changing its target" {
+  local global_home="$TEMP_DIR/global-home"
+  local helper="$REPO_ROOT/installer/upgrade-lock.py"
+  local lock
+  mkdir -p "$global_home"
+  lock="$(python3 "$helper" paths "$global_home")"
+  LOCK_TEST_FILES+=("$lock")
+  printf 'keep outside\n' > "$TEMP_DIR/outside-lock"
+  ln -s "$TEMP_DIR/outside-lock" "$lock"
+
+  run env HOME="$global_home" bash "$INSTALLER" --global-only \
+    --global-agent claude --strategy upgrade --recover
+  [ "$status" -eq 2 ]
+  [ "$(cat "$TEMP_DIR/outside-lock")" = "keep outside" ]
+  [[ "$output" == *"Global upgrade lock"* ]] || return 1
 }
