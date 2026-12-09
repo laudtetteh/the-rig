@@ -162,8 +162,9 @@ branch-prefixes: feat/,fix/,chore/,refactor/,docs/,devops/
 commit-subject-max-length: 72
 issue-tracking: github
 task-intake: required   # required | suggest | off
-progress-keep: 20   # positive int | off
-errors-keep: 30     # positive int | off
+auto-approve-md: off
+progress-keep: 20   # >0 | off
+errors-keep: 30     # >0 | off
 git-remote: origin
 pr-host: github
 ```
