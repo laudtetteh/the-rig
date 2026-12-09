@@ -4046,13 +4046,46 @@ finish_upgrade_transaction() {
 # ── PRE-FLIGHT SNAPSHOT (issue #472) ──────────────────────────────────────────
 # Independent of and prior to the per-file backup_file()/_upgrade_write()
 # mechanism above, which only ever backs up a file the copy loop actually
-# decides to touch: takes one full recursive "before" snapshot of the target
-# project's entire Rig/provider footprint into its own timestamped
-# location, so a full-tree diff is possible regardless of what the copy loop
-# touches. Runs once per real (non-dry-run) upgrade-family invocation, before
+# decides to touch: takes one recursive "before" snapshot of the target
+# project's Rig/provider footprint into its timestamped location. Capture
+# logs are excluded, while the remaining tree can be diffed regardless of
+# what the copy loop touches. Runs once per real upgrade-family invocation, before
 # any project-layer write begins. agent-plan (AGENT_DRY_RUN=true) mutates
 # nothing, so there is nothing to protect and no snapshot is taken.
 PREFLIGHT_SNAPSHOT_DIR=""
+# Capture logs are generated evidence, not installer inputs. Copy the rest of
+# Rig's memory into a preflight snapshot without first copying large logs and
+# deleting the duplicate. The source captures directory is never changed.
+preflight_copy_rig_memory() {
+  local src="$1" dst="$2" entry name mode
+  mkdir -p "$dst" || return 1
+  while IFS= read -r -d '' entry; do
+    name="${entry##*/}"
+    [[ "$name" == captures && -d "$entry" && ! -L "$entry" ]] && continue
+    cp -R "$entry" "$dst/$name" || return 1
+  done < <(find "$src" -mindepth 1 -maxdepth 1 -print0)
+  mode="$(stat -c '%a' "$src" 2>/dev/null || stat -f '%Lp' "$src" 2>/dev/null)" || return 1
+  chmod "$mode" "$dst" || return 1
+}
+
+preflight_copy_rig_tree() {
+  local src="$1" dst="$2" skip_internal="$3" entry name mode
+  mkdir -p "$dst" || return 1
+  while IFS= read -r -d '' entry; do
+    name="${entry##*/}"
+    if [[ "$skip_internal" == true ]]; then
+      case "$name" in backups|preflight-snapshots|.rig-backup) continue ;; esac
+    fi
+    if [[ "$name" == memory && -d "$entry" && ! -L "$entry" ]]; then
+      preflight_copy_rig_memory "$entry" "$dst/memory" || return 1
+    else
+      cp -R "$entry" "$dst/$name" || return 1
+    fi
+  done < <(find "$src" -mindepth 1 -maxdepth 1 -print0)
+  mode="$(stat -c '%a' "$src" 2>/dev/null || stat -f '%Lp' "$src" 2>/dev/null)" || return 1
+  chmod "$mode" "$dst" || return 1
+}
+
 preflight_snapshot_project() {
   local base="$1"
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
@@ -4103,7 +4136,11 @@ preflight_snapshot_project() {
     [[ -e "$src" || -L "$src" ]] || continue
     dst="${snap_dir}/${rel}"
     mkdir -p "$(dirname "$dst")" || { error "Cannot create pre-flight snapshot directory: $(dirname "$dst")"; exit 1; }
-    cp -R "$src" "$dst" 2>/dev/null || { error "Pre-flight snapshot failed copying $src"; exit 1; }
+    if [[ "$rel" == .rig && -d "$src" && ! -L "$src" ]]; then
+      preflight_copy_rig_tree "$src" "$dst" false || { error "Pre-flight snapshot failed copying $src"; exit 1; }
+    else
+      cp -R "$src" "$dst" 2>/dev/null || { error "Pre-flight snapshot failed copying $src"; exit 1; }
+    fi
   done
 
   # External/stealth .rig/ lives outside $base entirely, at $EXTERNAL_RIG_DIR
@@ -4115,17 +4152,13 @@ preflight_snapshot_project() {
   # contents in under snap_dir/.rig, skipping all three so the snapshot never
   # recurses into the snapshot/backup mechanism itself or balloons in size by
   # re-embedding the separately-accumulating, retention-less per-file
-  # backup/transaction history on every run.
+  # backup/transaction history on every run. Capture logs are omitted by the
+  # same helper used for in-repo .rig/; their originals remain in Rig memory.
   if [[ ( "$RIG_TRACKING" == "stealth" || "$RIG_TRACKING" == "external" ) && -n "$EXTERNAL_RIG_DIR" && -d "$EXTERNAL_RIG_DIR" ]]; then
-    mkdir -p "${snap_dir}/.rig" || { error "Cannot create pre-flight snapshot directory: ${snap_dir}/.rig"; exit 1; }
-    local entry name
-    while IFS= read -r -d '' entry; do
-      name="$(basename "$entry")"
-      case "$name" in
-        backups|preflight-snapshots|.rig-backup) continue ;;
-      esac
-      cp -R "$entry" "${snap_dir}/.rig/${name}" 2>/dev/null || { error "Pre-flight snapshot failed copying $entry"; exit 1; }
-    done < <(find "$EXTERNAL_RIG_DIR" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+    preflight_copy_rig_tree "$EXTERNAL_RIG_DIR" "${snap_dir}/.rig" true || {
+      error "Pre-flight snapshot failed copying $EXTERNAL_RIG_DIR"
+      exit 1
+    }
   fi
 
   # Deliberately left for a future consumer (issue #473's post-upgrade
