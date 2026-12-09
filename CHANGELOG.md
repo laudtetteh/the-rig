@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- Fresh project scaffolds default to `housekeeping: pr-required`; `direct-push` is an explicit opt-in, and `ask` blocks guarded base-branch commits with a user-choice instruction. Both commit guards read the shared config parser, and the small-upgrade direct-commit allowance now has consistent wording across the shipped workflows (#699).
+
 ## [1.36.0] — 2026-12-07
 
 ### Added

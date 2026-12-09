@@ -127,7 +127,9 @@ SUBJECT=$(head -1 "$COMMIT_MSG_FILE" | sed 's/\r//')
 CONFIG_READER="${ROOT}/bin/rig-config"
 read_config_setting() {
   if [ -f "$CONFIG_READER" ] && command -v python3 >/dev/null 2>&1; then
-    if [ "$#" -ge 2 ]; then
+    if [ "$#" -ge 3 ]; then
+      python3 "$CONFIG_READER" get "$ROOT/CLAUDE.md" "$1" --default "$2" --choices "$3"
+    elif [ "$#" -ge 2 ]; then
       python3 "$CONFIG_READER" get "$ROOT/CLAUDE.md" "$1" --default "$2"
     else
       python3 "$CONFIG_READER" get "$ROOT/CLAUDE.md" "$1"
@@ -228,11 +230,21 @@ if [ "${RIG_COMMIT_POLICY:-}" = guarded ] && [ "$REPLAY" -eq 0 ]; then
   fi
   case "$PROTECTED_BRANCH" in
     main|master)
-      HOUSEKEEPING=$(sed -n 's/^housekeeping:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$ROOT/CLAUDE.md" 2>/dev/null | head -1)
-      if [ "$HOUSEKEEPING" != direct-push ]; then
-        echo "ERROR: Commit to '$BRANCH' blocked by The Rig; create a feature branch." >&2
+      HOUSEKEEPING=$(read_config_setting housekeeping pr-required direct-push,pr-required,ask)
+      CONFIG_STATUS=$?
+      if [ "$CONFIG_STATUS" -ne 0 ]; then
+        echo "ERROR: Invalid housekeeping setting in CLAUDE.md; choose direct-push, pr-required, or ask." >&2
         exit 1
       fi
+      case "$HOUSEKEEPING" in
+        direct-push) ;;
+        ask)
+          echo "ERROR: Commit to '$BRANCH' blocked by housekeeping: ask. Ask the user, then set housekeeping: direct-push for this commit or use a feature branch and PR." >&2
+          exit 1 ;;
+        *)
+          echo "ERROR: Commit to '$BRANCH' blocked by The Rig; create a feature branch." >&2
+          exit 1 ;;
+      esac
       if ! printf '%s\n' "$SUBJECT" | grep -Eq '^(chore|docs)(\([^)]*\))?: .+'; then
         echo "ERROR: Direct-to-$BRANCH commit blocked; only chore/docs subjects are allowed." >&2
         exit 1

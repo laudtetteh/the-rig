@@ -3097,9 +3097,17 @@ sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\
         sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" || true)
       if [[ "$CURRENT_BRANCH" == main || "$CURRENT_BRANCH" == master ]] ||
          { [[ -n "$CURRENT_BRANCH" ]] && printf '%s\n' "$CONFIGURED_BASES" | grep -Fxq -- "$CURRENT_BRANCH"; }; then
-        HOUSEKEEPING=$(sed -n 's/^housekeeping:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$COMMIT_REPO/CLAUDE.md" 2>/dev/null | head -1)
-        [[ "$HOUSEKEEPING" == direct-push ]] || \
-          fail_closed "Commit to '$CURRENT_BRANCH' blocked by The Rig; create a feature branch."
+        HOUSEKEEPING=pr-required
+        if [[ -f "$COMMIT_REPO/bin/rig-config" ]]; then
+          HOUSEKEEPING=$(python3 "$COMMIT_REPO/bin/rig-config" get "$COMMIT_REPO/CLAUDE.md" \
+            housekeeping --default pr-required --choices direct-push,pr-required,ask 2>/dev/null) || \
+            fail_closed "Invalid housekeeping setting in CLAUDE.md; choose direct-push, pr-required, or ask."
+        fi
+        case "$HOUSEKEEPING" in
+          direct-push) ;;
+          ask) fail_closed "Commit to '$CURRENT_BRANCH' blocked by housekeeping: ask. Ask the user, then set housekeeping: direct-push for this commit or use a feature branch and PR." ;;
+          *) fail_closed "Commit to '$CURRENT_BRANCH' blocked by The Rig; create a feature branch." ;;
+        esac
         [[ "$DIRECT_COMMIT_TYPE" == chore || "$DIRECT_COMMIT_TYPE" == docs ]] || \
           fail_closed "Direct-to-$CURRENT_BRANCH commit blocked; only chore/docs subjects are allowed."
       fi

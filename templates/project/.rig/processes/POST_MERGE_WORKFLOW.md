@@ -14,7 +14,7 @@
 
 ## PR label setting
 
-Housekeeping only touches labels when `housekeeping: pr-required` opens its PR.
+Housekeeping only touches labels when `pr-required` or an `ask` choice opens a PR.
 Read the optional setting once from the project root:
 
 <!-- pr-labels-read:start -->
@@ -253,8 +253,9 @@ range or list using the configured tracker reference syntax, for example
 **First, read the `## Git workflow convention` field from the project `CLAUDE.md`.**
 It will be one of:
 
-- `housekeeping: direct-push` — commit and push directly to `[BASE_BRANCH]` (default)
-- `housekeeping: pr-required` — create a short-lived branch and open a PR
+- `housekeeping: direct-push` — commit and push directly to `[BASE_BRANCH]` (explicit opt-in)
+- `housekeeping: pr-required` — create a short-lived branch and open a PR (default)
+- `housekeeping: ask` — ask the user to choose `direct-push` for this commit or a branch and PR; do not commit until they choose
 
 The user's request to run post-merge authorizes its housekeeping commit. Create
 one-use approval in the current worktree's Rig directory only after staging
@@ -276,7 +277,7 @@ if git -C "$ROOT" ls-files --error-unmatch -- .rig/tasks/active/TASK_[name].md >
 fi
 ```
 
-### If `direct-push` (default)
+### If `direct-push` (including an `ask` choice after setting `direct-push`)
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
@@ -288,7 +289,7 @@ git -C "$ROOT" push origin [BASE_BRANCH]
 
 No branch, no PR. Done.
 
-### If `pr-required`
+### If `pr-required` (or `ask` resolved to a branch and PR)
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
