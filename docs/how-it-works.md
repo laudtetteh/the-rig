@@ -391,6 +391,12 @@ file contents and cannot authorize a later apply. Set `RIG_INSTALLER_SRC` to
 an up-to-date installer checkout when running from an installed project;
 `rig plan` never writes an upgrade state file or applies changes.
 
+The [upgrade reproducibility matrix](upgrade-reproducibility-matrix.md)
+specifies the version, tracking, provider, and customization combinations used
+to validate upgrades. Operators can follow the [upgrade runbook](upgrade-runbook.md)
+for strategy defaults, report and backup locations, conflict resolution,
+recovery, rollback, and exit codes.
+
 ---
 
 ## The process system

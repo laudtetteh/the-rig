@@ -6,6 +6,14 @@ Handles all known upgrade scenarios: repo, local, external, and stealth tracking
 files; global layer; VERSION staleness; and settings.json deduplication. Each phase is
 gated — survey before touching anything, confirm before committing.
 
+For consolidated operator guidance on strategy defaults, report and backup
+locations, conflict resolution, recovery, rollback, and exit codes, consult the
+[upgrade runbook](../../../../docs/upgrade-runbook.md) in the refreshed
+installer source at `$INSTALLER_SRC/docs/upgrade-runbook.md`. The repository's
+[upgrade reproducibility matrix](../../../../docs/upgrade-reproducibility-matrix.md)
+defines the validation cases; it is a CI specification, not a per-project
+procedure.
+
 > **Global-first bootstrap:** when a global Rig command is available, prefer it.
 > A project-installed `/rig-upgrade` can be older than the incoming release it is
 > about to install. Before running project-layer upgrade steps, refresh the
