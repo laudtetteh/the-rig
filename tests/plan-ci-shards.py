@@ -7,13 +7,7 @@ import json
 import math
 import sys
 
-
-def load_weights(path):
-    with open(path) as fh:
-        data = json.load(fh)
-    default = float(data.get("_default", 5.0))
-    weights = {key: float(value) for key, value in data.items() if not key.startswith("_")}
-    return default, weights
+from ci_shard_weights import load_weights
 
 
 def verify_explicit_weights(files, weights):
@@ -78,7 +72,11 @@ def main():
     if not files:
         raise SystemExit("no Bats test files matched")
 
-    default_weight, weights = load_weights(args.weights)
+    try:
+        default_weight, weights = load_weights(args.weights)
+    except (OSError, ValueError) as exc:
+        print(f"invalid CI shard weights: {exc}", file=sys.stderr)
+        return 1
     if not verify_explicit_weights(files, weights):
         return 1
 
