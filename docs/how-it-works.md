@@ -370,6 +370,14 @@ Seven files, seven purposes:
   manifest metadata field reference, and the agent-driven `agent-plan`/
   `agent-upgrade` contract
 
+`bin/rig plan --json` is a project-only, read-only view of that same
+`agent-plan` classifier. It sorts actions and held paths, and returns a
+`preview_hash` bound to the reported rows, status, installer version, and
+installer source files. The hash is informational: it does not seal target
+file contents and cannot authorize a later apply. Set `RIG_INSTALLER_SRC` to
+an up-to-date installer checkout when running from an installed project;
+`rig plan` never writes an upgrade state file or applies changes.
+
 ---
 
 ## The process system
@@ -1049,7 +1057,7 @@ table. The OpenCode guard, session, and observation adapters are described above
 |---|---|---|
 | `/rig-pre-release-review` | Full review sweep | Covers regressions, test coverage, security, docs accuracy, maintainability, edge cases, and version bump readiness. Outputs a scored Markdown report with a SHIP / HOLD / SHIP WITH FIXES recommendation. |
 | `/rig-review` | Rig review workflow | Reviews the current diff for bugs, regressions, risks, and missing tests before summary. Requires a reviewer who did not write the change, reproduces each finding before calling it blocking, pins the reviewed commit so a moved head is re-reviewed with `--delta`, never runs the project's full local suite, and closes with an evidence block. `--dispatch`/`--collect` split the review across independent reviewers and merge their results. |
-| `/rig-watch` | Review loop | Records a review obligation for one or more PRs in the owning task file, polls `gh pr checks` with a provider-neutral shell poller, restarts it on every push, re-reviews any head that moved after review, and merges only when the reviewed commit is the shipping commit and two independent reviews exist. The optional harness tick is not required; the poller is the portable core. Distinct from `/rig-review` (one pass at one commit). |
+| `/rig-watch` | Review loop | Records a review obligation for one or more PRs in the owning task file, polls `gh pr checks` with a provider-neutral shell poller, restarts it on every push, re-reviews any head that moved after review, and merges only when the reviewed commit is the shipping commit and two independent reviews exist. `--board` classifies the open queue, emits short failure/conflict work orders, and merges at most one explicitly ordered PR per tick after exact-head review and metadata gates. The optional harness tick is not required; the poller is the portable core. Distinct from `/rig-review` (one pass at one commit). |
 | `/rig-redteam` | Adversarial audit | Three phases: an adversary writes numbered claims with reproducers, a blind corroborator reproduces each from the reproducer alone and marks CONFIRMED / FALSE / UNREPRODUCIBLE, and only CONFIRMED items are filed. FALSE items go into a "checked, not a problem" appendix. Distinct from `/rig-review` (balanced diff review), `/rig-audit` (whether claimed fixes are real), and `/rig-sweep` (what was never claimed or left dirty). |
 | `/rig-review-comments` | Review-comment assessment | Collects PR review comments (inline threads, review summaries, conversation) and pasted comments, verifies each claim at the PR's pinned head SHA, and sorts it into Blockers, Nits or Pushbacks with evidence or a named pushback reason. Read-only until the user approves each reply, thread resolution, PR edit or follow-up ticket. |
 | `/rig-connector-preflight` | Connector verification | Checks MCP/app connector readiness before workflows rely on external tool access. |
