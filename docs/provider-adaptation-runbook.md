@@ -700,7 +700,7 @@ claims ride stable; canaries ride `latest`/preview and are recorded separately.
 | Provider | Pin | Released | Record separately |
 |---|---|---|---|
 | Claude Code | **2.1.332** (`stable`) | 2026-11-24 | `latest`/`next` 2.1.337 (2026-12-04) as canary |
-| Codex CLI | **[0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)** (`stable`) | 2026-12-09 | Installed here: `codex --version` → `0.174.0` (observed 2026-12-09); latest prerelease: [0.177.0-alpha.3](https://github.com/openai/codex/releases/tag/rust-v0.177.0-alpha.3), published 2026-12-09 20:14 UTC |
+| Codex CLI | **[0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)** (`stable`); [x86_64 Darwin package](https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-apple-darwin.tar.gz) SHA-256 `35674209c472b04fb458ca4d02f46652b29de25d537cd7eea3cf21b8031e3356` | 2026-12-09 | Installed here: `codex --version` → `0.174.0` (observed 2026-12-09); latest published prerelease by time: [0.176.0-alpha.10.1](https://github.com/openai/codex/releases/tag/rust-v0.176.0-alpha.10.1), published 2026-12-09 20:29 UTC; [x86_64 Darwin package](https://github.com/openai/codex/releases/download/rust-v0.176.0-alpha.10.1/codex-x86_64-apple-darwin.tar.gz) SHA-256 `03167332e368ed92e9eeb2aa4d1bc4c060923532c0d4300fb00a5446ee0228ef` |
 | OpenCode | **`@opencode/cli@2.4.5`** (npm), GitHub `v2.4.5` | 2026-12-04 | `opencode-ai@1.19.6` is V1 (2026-11-17) — record the package name in every fixture |
 | Gemini CLI | **0.72.0** | 2026-12-02 | preview 0.73.0-preview.2; nightly |
 | Copilot CLI | **1.0.121** | 2026-12-04 | prerelease 1.0.122-1 |
