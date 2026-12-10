@@ -67,6 +67,32 @@ _seed_backup() {
   _touch_age "$base/.rig-backup/$id" "$days"
 }
 
+# The merged #926 record shape, written by installer/upgrade-journal.py:
+# <anchor>/.rig-backup/.layer-in-progress/ is a DIRECTORY containing
+# decision.json, whose `bases` list and `finals` map name the bases and the
+# finalized transaction directory this layer owns.
+_seed_layer_record() {
+  local base="$1" anchor="$2" state="$3"
+  shift 3
+  local record="$anchor/.rig-backup/.layer-in-progress"
+  mkdir -p "$record"
+  python3 - "$record/decision.json" "$base" "$state" "$@" <<'PY'
+import json, os, sys
+path, base, state = sys.argv[1], sys.argv[2], sys.argv[3]
+finals = sys.argv[4:]
+real = os.path.realpath(base)
+document = {
+    "version": 1,
+    "state": state,
+    "bases": [real],
+    "finals": {real: os.path.join(real, ".rig-backup", name) for name in finals},
+    "id": "20261210_120000_4242",
+}
+with open(path, "w") as handle:
+    json.dump(document, handle)
+PY
+}
+
 # Twelve reports, all past the 14d floor. The newest is always exempt, which
 # leaves eleven eligible against the default keep 10, so exactly one report is
 # a prune candidate. OLDEST_REPORT holds it.
@@ -77,6 +103,10 @@ _seed_twelve_old_reports() {
   for index in 1 2 3 4 5 6 7 8 9 10 11; do
     _seed_report "$(_id $((50 - index)) $((4100 + index)))" $((50 - index))
   done
+}
+
+_stamp_of() {
+  python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["stamp"])' <<< "$1"
 }
 
 # ── Dry run is the default and writes nothing ───────────────────────────────
@@ -90,7 +120,7 @@ _seed_twelve_old_reports() {
   [ "$status" -eq 0 ]
 
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 entries = d["plan"]
 assert d["dry_run"] is True, d
@@ -118,7 +148,7 @@ print("ok")
   rig upgrade reports prune --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 assert d["counts"]["prune"] == 0, d["counts"]
 assert "only 2 eligible" in " ".join(e["reason"] for e in d["plan"]), d["plan"]
@@ -137,7 +167,7 @@ print("ok")
   rig upgrade reports prune --keep 2 --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 assert d["counts"]["prune"] == 0, d["counts"]
 reasons = " ".join(e["reason"] for e in d["plan"])
@@ -163,9 +193,8 @@ print("ok")
   rig upgrade reports prune --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
-bypath = {e["path"]: e for e in d["plan"]}
 newest = [e for e in d["plan"] if e["path"].endswith("/" + sys.argv[1] + ".json")]
 assert newest and newest[0]["decision"] == "exempt", newest
 assert "newest report" in newest[0]["reason"], newest[0]
@@ -177,16 +206,13 @@ print("ok")
   [ "$output" = "ok" ]
 }
 
-@test "retention: backups prune exempts the journal, layer journal, named final dirs, preflight snapshots and unknown names" {
-  local index protected named
+@test "retention: backups prune exempts the journal, preflight snapshots and unknown names" {
+  local index
   for index in 1 2 3 4 5 6 7 8; do
     _seed_backup "$(_id $((40 - index)) $((3000 + index)))" $((40 - index))
   done
-  protected="$(_id 39 3500)"
-  _seed_backup "$protected" 39
   mkdir -p "$CASE_DIR/.rig-backup/.in-progress"
   printf 'backup\t.claude/x.md\n' > "$CASE_DIR/.rig-backup/.in-progress/.journal"
-  printf '{"finalized":["%s"]}\n' "$protected" > "$CASE_DIR/.rig-backup/.layer-in-progress"
   mkdir -p "$CASE_DIR/.rig-backup/preflight-snapshots/20260101_000000_1"
   mkdir -p "$CASE_DIR/.rig-backup/my-notes"
   printf 'my own notes\n' > "$CASE_DIR/.rig-backup/my-notes/README"
@@ -195,7 +221,7 @@ print("ok")
   rig upgrade backups prune --keep 1 --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 assert d["counts"]["prune"] == 0, d["counts"]
 reasons = " ".join(e["reason"] for e in d["plan"])
@@ -208,22 +234,99 @@ print("ok")
   rig upgrade backups prune --keep 1 --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 bypath = {e["path"]: e for e in d["plan"]}
-protected = sys.argv[1]
-base = sys.argv[2]
-entry = bypath["%s/.rig-backup/%s" % (base, protected)]
-assert entry["decision"] == "exempt", entry
-assert "layer-in-progress" in entry["reason"], entry
+base = sys.argv[1]
 assert bypath["%s/.rig-backup/preflight-snapshots" % base]["decision"] == "exempt"
 assert bypath["%s/.rig-backup/preflight-snapshots" % base]["category"] == "preflight-snapshot"
 assert bypath["%s/.rig-backup/my-notes" % base]["decision"] == "exempt"
 assert bypath["%s/.rig-backup/my-notes" % base]["category"] == "unknown"
 assert d["counts"]["prune"] > 0, d["counts"]
 print("ok")
-' "$protected" "$CASE_REAL" <<< "$output"
+' "$CASE_REAL" <<< "$output"
   [ "$output" = "ok" ]
+}
+
+@test "retention: a confirmed prune moves nothing while an in-progress transaction exists" {
+  local index
+  for index in 1 2 3; do
+    _seed_backup "$(_id "$index" $((4900 + index)))" "$index"
+  done
+  mkdir -p "$CASE_DIR/.rig-backup/.in-progress"
+  printf 'backup\t.claude/x.md\n' > "$CASE_DIR/.rig-backup/.in-progress/.journal"
+
+  rig upgrade backups prune --keep 1 --older-than 0s --confirm
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--recover"* ]] || return 1
+  [ ! -e "$CASE_DIR/.rig-backup/.quarantine" ]
+  [ "$(find "$CASE_DIR/.rig-backup" -maxdepth 1 -type d -name '2026*' | wc -l | tr -d ' ')" -eq 3 ]
+}
+
+@test "retention: the merged #926 layer record blocks its base and protects the finalized dir" {
+  local named index
+  named="$(_id 30 4501)"
+  _seed_backup "$named" 30
+  for index in 1 2 3; do
+    _seed_backup "$(_id "$index" $((4510 + index)))" "$index"
+  done
+  _seed_layer_record "$CASE_REAL" "$CASE_REAL" committed "$named"
+
+  rig upgrade backups prune --keep 1 --older-than 0s --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+base = sys.argv[1]
+assert d["counts"]["prune"] == 0, d["counts"]
+entry = [e for e in d["plan"] if e["path"] == "%s/.rig-backup/%s" % (base, sys.argv[2])][0]
+assert entry["decision"] == "exempt", entry
+assert "layer transaction record" in entry["reason"], entry
+print("ok")
+' "$CASE_REAL" "$named" <<< "$output"
+  [ "$output" = "ok" ]
+
+  rig upgrade backups prune --keep 1 --older-than 0s --confirm
+  [ "$status" -eq 0 ]
+  [ -d "$CASE_DIR/.rig-backup/$named" ]
+
+  # Once recovery has removed the record, the same directories age out.
+  rm -rf "$CASE_DIR/.rig-backup/.layer-in-progress"
+  rig upgrade backups prune --keep 1 --older-than 0s --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d["counts"]["prune"] > 0, d["counts"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+}
+
+@test "retention: a stealth project's layer record at the target root blocks the external base" {
+  local external="$BATS_TEST_TMPDIR/external-rig" named index
+  mkdir -p "$external/.rig-backup" "$external/upgrade-reports"
+  printf '%s\n' "$external" > "$CASE_DIR/.rigpath"
+  named="$(_id 30 4601)"
+  _seed_backup "$named" 30 "$external"
+  for index in 1 2 3; do
+    _seed_backup "$(_id "$index" $((4610 + index)))" "$index" "$external"
+  done
+  _seed_layer_record "$external" "$CASE_REAL" open "$named"
+
+  rig upgrade backups prune --keep 1 --older-than 0s --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d["bases"] == [sys.argv[1]], d["bases"]
+assert d["counts"]["prune"] == 0, d["counts"]
+reasons = " ".join(e["reason"] for e in d["plan"])
+assert "layer transaction record" in reasons, reasons
+print("ok")
+' "$(cd "$external" && pwd -P)" <<< "$output"
+  [ "$output" = "ok" ]
+  [ -d "$external/.rig-backup/$named" ]
 }
 
 @test "retention: backups prune protects a finalized dir a report still references, _n included" {
@@ -243,7 +346,7 @@ print("ok")
   rig upgrade backups prune --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 bypath = {e["path"]: e for e in d["plan"]}
 base = sys.argv[2]
@@ -271,28 +374,37 @@ print("ok")
 
   rig upgrade reports prune --json --confirm
   [ "$status" -eq 0 ]
+  local stamp
+  stamp="$(_stamp_of "$output")"
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 assert d["dry_run"] is False, d
 assert d["stamp"], d
 assert d["failed"] == [], d["failed"]
 assert any(path.endswith(".json") for path in d["quarantined"]), d["quarantined"]
-print(d["stamp"])
+print("ok")
 ' <<< "$output"
-  local stamp="$output"
+  [ "$output" = "ok" ]
 
   [ ! -e "$CASE_DIR/.rig/upgrade-reports/$OLDEST_REPORT.json" ]
   [ -f "$CASE_DIR/.rig-backup/.quarantine/$stamp/reports/$OLDEST_REPORT.json" ]
   [ -f "$CASE_DIR/.rig-backup/.quarantine/$stamp/manifest.json" ]
+  # The move is journalled: every entry is a resolved intent, not a bare path.
+  run python3 -c '
+import json, sys
+entries = json.load(open(sys.argv[1]))["entries"]
+assert entries and all(entry["state"] == "moved" for entry in entries), entries
+print("ok")
+' "$CASE_DIR/.rig-backup/.quarantine/$stamp/manifest.json"
+  [ "$output" = "ok" ]
 
   rig upgrade quarantine list --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
-stamp = sys.argv[1]
-matches = [s for s in d["stashes"] if s["stamp"] == stamp]
+matches = [s for s in d["stashes"] if s["stamp"] == sys.argv[1]]
 assert matches, d["stashes"]
 assert matches[0]["entries"] >= 2, matches[0]
 print("ok")
@@ -312,14 +424,19 @@ print("ok")
   rig upgrade reports prune --json --confirm
   [ "$status" -eq 0 ]
   local stamp
-  stamp="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["stamp"])' <<< "$output")"
+  stamp="$(_stamp_of "$output")"
 
   printf 'a new report now owns this name\n' > "$CASE_DIR/.rig/upgrade-reports/$OLDEST_REPORT.json"
+
+  # A dry run reaches the same status as the real run: a refused restore is
+  # not a clean plan.
+  rig upgrade quarantine restore "$stamp" --dry-run --json
+  [ "$status" -eq 3 ]
 
   rig upgrade quarantine restore "$stamp" --json
   [ "$status" -eq 3 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 assert d["ok"] is False, d
 assert any("destination exists again" in item["reason"] for item in d["refused"]), d["refused"]
@@ -328,6 +445,56 @@ print("ok")
   [ "$output" = "ok" ]
   [ "$(cat "$CASE_DIR/.rig/upgrade-reports/$OLDEST_REPORT.json")" = "a new report now owns this name" ]
   [ -f "$CASE_DIR/.rig-backup/.quarantine/$stamp/reports/$OLDEST_REPORT.json" ]
+}
+
+@test "retention: an interrupted move is reconciled from its write-ahead intent" {
+  local stamp="20261210_120000"
+  local stash="$CASE_DIR/.rig-backup/.quarantine/20261210_120000"
+  local moved="$CASE_REAL/.rig/upgrade-reports/20200101_000000_1.json"
+  local untouched="$CASE_REAL/.rig/upgrade-reports/20200102_000000_2.json"
+  local lost="$CASE_REAL/.rig/upgrade-reports/20200103_000000_3.json"
+  mkdir -p "$stash/reports"
+  printf 'moved before the crash\n' > "$stash/reports/20200101_000000_1.json"
+  printf 'never moved\n' > "$untouched"
+  python3 - "$stash/manifest.json" "$moved" "$untouched" "$lost" "$CASE_REAL" <<'PY'
+import json, os, sys
+path, moved, untouched, lost, base = sys.argv[1:6]
+entries = [
+    {"path": moved, "stored_as": "reports/20200101_000000_1.json",
+     "category": "report", "base": base, "state": "pending"},
+    {"path": untouched, "stored_as": "reports/20200102_000000_2.json",
+     "category": "report", "base": base, "state": "pending"},
+    {"path": lost, "stored_as": "reports/20200103_000000_3.json",
+     "category": "report", "base": base, "state": "pending"},
+]
+document = {"schema_version": 1, "kind": "rig-upgrade-quarantine",
+            "stamp": "20261210_120000", "base": base,
+            "created_at": "2026-12-10T12:00:00Z", "entries": entries}
+with open(path, "w") as handle:
+    json.dump(document, handle)
+PY
+
+  rig upgrade quarantine restore "$stamp" --json
+  [ "$status" -eq 3 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d["restored"] == [sys.argv[1]], d
+assert any("both missing" in item["reason"] for item in d["refused"]), d["refused"]
+print("ok")
+' "$moved" <<< "$output"
+  [ "$output" = "ok" ]
+  [ -f "$CASE_DIR/.rig/upgrade-reports/20200101_000000_1.json" ]
+  [ -f "$CASE_DIR/.rig/upgrade-reports/20200102_000000_2.json" ]
+
+  # The never-moved intent is dropped; the lost one is kept as evidence.
+  run python3 -c '
+import json, os, sys
+entries = json.load(open(sys.argv[1]))["entries"]
+assert len(entries) == 1 and entries[0]["state"] == "lost", entries
+print("ok")
+' "$stash/manifest.json"
+  [ "$output" = "ok" ]
 }
 
 @test "retention: quarantine refuses an unknown stamp, an unknown name, and a stash without a manifest" {
@@ -354,7 +521,7 @@ print("ok")
   rig upgrade quarantine list --json
   [ "$status" -eq 0 ]
   run python3 -c '
-import json, sys
+import json, os, sys
 d = json.loads(sys.stdin.read())
 stamps = [s["stamp"] for s in d["stashes"]]
 assert "20260101_000000" in stamps, stamps
@@ -369,7 +536,7 @@ print("ok")
   rig upgrade reports prune --json --confirm
   [ "$status" -eq 0 ]
   local stamp
-  stamp="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["stamp"])' <<< "$output")"
+  stamp="$(_stamp_of "$output")"
 
   rig upgrade quarantine purge "$stamp" --confirm wrong-stamp
   [ "$status" -eq 64 ]
@@ -402,6 +569,103 @@ print("ok")
   ls "$other/.rig-backup/.quarantine/"*/manifest.json >/dev/null
 }
 
+@test "retention: a --base stash is discoverable, restorable and purgeable by naming the base" {
+  local other="$BATS_TEST_TMPDIR/other-base" stamp index
+  mkdir -p "$other/.rig-backup"
+  for index in 1 2 3; do
+    _seed_backup "$(_id "$index" $((4800 + index)))" "$index" "$other"
+  done
+
+  rig upgrade backups prune --base "$other" --keep 1 --older-than 0s --confirm
+  [ "$status" -eq 0 ]
+  stamp="$(printf '%s\n' "$output" | sed -n 's/.*quarantine restore \([0-9][0-9_]*\) --base .*/\1/p' | head -1)"
+  [ -n "$stamp" ]
+  [[ "$output" == *"--base $(cd "$other" && pwd -P)"* ]] || return 1
+
+  # The default list only sees the project base; --all-bases follows the
+  # index the prune recorded.
+  rig upgrade quarantine list --json
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert all(s["stamp"] != sys.argv[1] for s in d["stashes"]), d["stashes"]
+print("ok")
+' "$stamp" <<< "$output"
+  [ "$output" = "ok" ]
+
+  rig upgrade quarantine list --all-bases --json
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+matches = [s for s in d["stashes"] if s["stamp"] == sys.argv[1]]
+assert matches, d["stashes"]
+assert matches[0]["base"] == os.path.realpath(sys.argv[2]), matches
+print("ok")
+' "$stamp" "$other" <<< "$output"
+  [ "$output" = "ok" ]
+
+  # A copy under the project base makes the search ambiguous when both bases
+  # are selected, and the refusal names both.
+  cp -R "$other/.rig-backup/.quarantine/$stamp" "$CASE_DIR/.rig-backup/.quarantine/$stamp"
+  rig upgrade quarantine purge "$stamp" --base "$other" --base "$CASE_DIR" --confirm "$stamp"
+  [ "$status" -eq 64 ]
+  [[ "$output" == *"more than one base"* ]] || return 1
+  [ -d "$other/.rig-backup/.quarantine/$stamp" ]
+
+  rm -rf "$CASE_DIR/.rig-backup/.quarantine/$stamp"
+  rig upgrade quarantine purge "$stamp" --base "$other" --confirm "$stamp"
+  [ "$status" -eq 0 ]
+  [ ! -e "$other/.rig-backup/.quarantine/$stamp" ]
+}
+
+@test "retention: --include-global prunes HOME and the parent of a relocated CLAUDE_CONFIG_DIR" {
+  local fake_home="$BATS_TEST_TMPDIR/home" relocated_parent="$BATS_TEST_TMPDIR/relocated"
+  local relocated="$relocated_parent/claude" index
+  mkdir -p "$fake_home/.rig-backup" "$relocated"
+  for index in 1 2; do
+    _seed_backup "$(_id "$index" $((4700 + index)))" "$index" "$fake_home"
+    _seed_backup "$(_id "$index" $((4710 + index)))" "$index" "$relocated_parent"
+  done
+
+  run env HOME="$fake_home" CLAUDE_CONFIG_DIR="$relocated" \
+    "$CASE_DIR/bin/rig" upgrade backups prune --include-global --keep 1 --older-than 0s --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+expected = sorted(os.path.realpath(value) for value in sys.argv[1:4])
+assert sorted(d["bases"]) == expected, (d["bases"], expected)
+pruned = [e["path"] for e in d["plan"] if e["decision"] == "prune"]
+# The project base has no transactions; each global base keeps one and
+# prunes its oldest.
+for value in sys.argv[2:4]:
+    real = os.path.realpath(value)
+    assert any(path.startswith(real + "/.rig-backup/") for path in pruned), (value, pruned)
+print("ok")
+' "$CASE_DIR" "$fake_home" "$relocated_parent" <<< "$output"
+  [ "$output" = "ok" ]
+}
+
+@test "retention: a prune that cannot create its stash reports the failure and exits 70" {
+  [ "$(id -u)" -ne 0 ] || skip "permission bits do not apply to root"
+  _seed_twelve_old_reports
+  chmod 500 "$CASE_DIR/.rig-backup"
+
+  rig upgrade reports prune --confirm --json
+  [ "$status" -eq 70 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is False, d
+assert d["failed"], d
+assert d["quarantined"] == [], d["quarantined"]
+print("ok")
+' <<< "$output"
+  chmod 700 "$CASE_DIR/.rig-backup"
+  [ "$output" = "ok" ]
+  [ -f "$CASE_DIR/.rig/upgrade-reports/$OLDEST_REPORT.json" ]
+}
+
 @test "retention: prune refuses contradictory or invalid arguments" {
   _seed_report "$(_id 30 7101)" 30
 
@@ -419,7 +683,11 @@ print("ok")
 
   rig upgrade reports prune --base "$CASE_DIR"
   [ "$status" -eq 64 ]
-  [[ "$output" == *"--base and --include-global apply to backups"* ]] || return 1
+  [[ "$output" == *"apply to backups and quarantine"* ]] || return 1
+
+  rig upgrade quarantine list --all-bases --keep 1
+  [ "$status" -eq 64 ]
+  [[ "$output" == *"--keep and --older-than apply"* ]] || return 1
 
   rig upgrade reports list
   [ "$status" -eq 64 ]
