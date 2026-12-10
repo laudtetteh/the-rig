@@ -1034,6 +1034,55 @@ uses that report to undo one completed upgrade after a dry-run review. It is
 not a replacement for `install.sh --recover`, which only handles interrupted
 transactions. Your customizations are safe.
 
+### Upgrade state retention
+
+Reports under `upgrade-reports/` and finalized transaction directories under
+`.rig-backup/` accumulate on every upgrade. Neither is aged out automatically;
+retention is a manual command, and its default is a dry run:
+
+```bash
+bin/rig upgrade reports prune                     # plan: keep 10, older than 14d
+bin/rig upgrade reports prune --keep 20 --older-than 30d
+bin/rig upgrade reports prune --confirm           # move the planned entries
+bin/rig upgrade backups prune                     # plan: keep 5, older than 14d
+bin/rig upgrade backups prune --include-global --confirm
+bin/rig upgrade quarantine list
+bin/rig upgrade quarantine restore 20261210_120000
+bin/rig upgrade quarantine purge 20261210_120000 --confirm 20261210_120000
+```
+
+A confirmed prune never deletes. It moves each entry into
+`<base>/.rig-backup/.quarantine/<stamp>/`, records where it came from in that
+stamp's `manifest.json`, and leaves `quarantine restore` able to put it back
+byte for byte. `purge` is the only destructive step: it applies only to a
+quarantine stash, and it requires the stamp as its confirmation token.
+
+The defaults, all changeable on the command line, are `--keep 10` reports,
+`--keep 5` backup transactions, and `--older-than 14d` (also accepts `s`, `m`
+and `h`). An entry is pruned only when the number of eligible entries is above
+`--keep` *and* that entry's age — measured from its modification time — is
+above the floor. `--json` turns either plan into `{path, category, age,
+decision, reason}` records.
+
+These entries are never pruned:
+
+- `.rig-backup/.in-progress` and its `.journal`, the crash journal recovery
+  reads;
+- `.rig-backup/.layer-in-progress` and every finalized directory it names;
+- any finalized directory an existing report's `rollback_id` still refers to,
+  including its `_n` siblings, because that report's rollback needs it;
+- the newest report, which is the one `rig upgrade rollback --last` selects;
+- `preflight-snapshots/`, which has its own cap in `install.sh`;
+- anything whose name is not a Rig-generated `<timestamp>_<pid>` id. An
+  unexpected name is treated as unknown and left alone.
+
+`--base PATH` adds another base directory whose `.rig-backup/` should be
+considered; the project base is always included. `--include-global` adds the
+global layer base — `$HOME` for the default `~/.claude` and `~/.agents`
+locations, or the parent of a relocated `CLAUDE_CONFIG_DIR`. Retention reads
+the same report and backup locations regardless of which provider is
+installed.
+
 ### Choosing the right intent
 
 The installer asks "What are you doing?" and derives the right strategy from your
