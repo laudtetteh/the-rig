@@ -1616,7 +1616,7 @@
   {
    "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
    "hook": "allow",
-   "line": 368,
+   "line": 369,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
