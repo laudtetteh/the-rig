@@ -25,7 +25,8 @@ Schema v1 is exactly these eight keys:
   tracking             project tracking mode, or null for a global layer
   providers            sorted subset of claude/codex/opencode
   placeholders         template tokens actually rendered (e.g. BASE_BRANCH)
-  last_successful_run  UTC timestamp, `YYYY-MM-DDTHH:MM:SSZ`
+  last_successful_run  UTC timestamp of the last run that changed any other
+                       field; a run that changes nothing else preserves it
   migrations           applied migration ids, `[]` until issue #925 lands
 
 The manifest remains the authority for per-file provenance; this record
@@ -41,6 +42,12 @@ Canonical output: keys sorted, separators `,` and `:`, ASCII escaping, one
 trailing newline. Writes are atomic (same-directory temp file, fsync, rename)
 and create the file with mode 0600. A write whose canonical bytes match the
 current file is skipped, so repeating identical input is a true no-op.
+
+`last_successful_run` is deliberately not a per-run heartbeat. When the only
+difference between the incoming and existing record is that timestamp, the
+existing value is preserved, so a no-op upgrade leaves the file byte-identical
+and the idempotence contract holds. Any other changed field (installer version,
+providers, tracking, placeholders) refreshes it.
 
 Failure is closed: an unsupported schema, malformed existing state, a
 non-regular destination, or invalid arguments writes nothing and exits
@@ -309,6 +316,15 @@ def build_document(args):
     }
 
 
+def same_record_except_run(existing, document):
+    """True when every field except the run timestamp already matches."""
+    return all(
+        existing[key] == document[key]
+        for key in STATE_KEYS
+        if key != "last_successful_run"
+    )
+
+
 def write_command(args):
     existing = read_existing(args.path)
     document = build_document(args)
@@ -326,6 +342,12 @@ def write_command(args):
         # Preserve the applied-migrations record a future writer (#925) may
         # have added. Schema v1 currently always starts empty.
         document["migrations"] = existing["migrations"]
+        # The timestamp records the last run that changed the record, not
+        # every successful run. Preserving it here is what makes a no-op
+        # upgrade byte-identical instead of dirtying the installed tree on
+        # every run (issue #924 / test_install_idempotence.bats).
+        if same_record_except_run(existing, document):
+            document["last_successful_run"] = existing["last_successful_run"]
     payload = canonical_bytes(document)
     if existing is not None:
         try:

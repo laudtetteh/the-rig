@@ -69,18 +69,22 @@ assert raw == canonical, (raw, canonical)
 PY
 
   local first="$TEST_ROOT/first-state.json"
+  local first_hash
+  first_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$state")"
   cp "$state" "$first"
 
   install_project
   [ "$status" -eq 0 ]
+
+  # A no-op run must leave the record byte-identical: last_successful_run is
+  # the last run that changed the record, not a per-run heartbeat.
+  [ "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$state")" = "$first_hash" ]
 
   RIG_STATE="$state" RIG_FIRST="$first" python3 - <<'PY'
 import json, os
 
 current = json.load(open(os.environ["RIG_STATE"]))
 first = json.load(open(os.environ["RIG_FIRST"]))
-current.pop("last_successful_run")
-first.pop("last_successful_run")
 assert current == first, (current, first)
 PY
 
@@ -335,6 +339,21 @@ PY
   python3 - "$state" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))
+assert doc["migrations"] == ["1.35.0-to-1.36.0"], doc
+PY
+
+  # A legitimate layer change refreshes the timestamp; only the no-op case
+  # preserves it. This also keeps the preserved migrations list.
+  run python3 "$REPO_ROOT/installer/rig-state.py" write \
+    --path "$state" --layer project --providers claude,codex --tracking repo \
+    --installer-version 1.36.0 --placeholder BASE_BRANCH=main \
+    --completed-at 2026-12-11T00:00:00Z
+  [ "$status" -eq 0 ]
+  python3 - "$state" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["providers"] == ["claude", "codex"], doc
+assert doc["last_successful_run"] == "2026-12-11T00:00:00Z", doc
 assert doc["migrations"] == ["1.35.0-to-1.36.0"], doc
 PY
 }

@@ -9279,7 +9279,9 @@ if [[ -n "$AGENT_MODE" && "$UPGRADE_REVIEW_REQUIRED" -eq 1 ]]; then _global_stam
 # agent-mode run or a refused backup must not claim a successful run). The
 # manifest remains the per-file provenance authority; this record carries only
 # layer-level facts. agent-plan and --preflight write nothing: agent-plan sets
-# AGENT_DRY_RUN, and --preflight exits long before this point.
+# AGENT_DRY_RUN, and --preflight exits long before this point. A run that
+# changes no layer fact preserves the existing last_successful_run, so a
+# converged upgrade leaves the record byte-identical (idempotence).
 #
 # No backup transaction is opened here. The state file is derived metadata
 # (install-targets.json and the manifest are untouched), and guard's
