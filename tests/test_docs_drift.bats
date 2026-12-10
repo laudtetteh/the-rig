@@ -763,3 +763,24 @@ if not has_963 and not pending:
     raise SystemExit("runbook presents #963 behavior without the pending label")
 PY
 }
+
+@test "capture retention doc matches the rig-capture constants" {
+  run python3 - "$REPO_ROOT" <<'PY'
+import pathlib
+import sys
+root = pathlib.Path(sys.argv[1])
+capture = (root / "templates/project/bin/rig-capture").read_text()
+doc = (root / "docs/customizing.md").read_text()
+for constant, value, phrase in (
+    ("CAPTURE_MAX_AGE_DAYS", "30", "at least 30 days old"),
+    ("CAPTURE_MAX_FILES", "20", "at most 20 files"),
+    ("CAPTURE_MAX_BYTES", "104857600", "100 MiB\n(104,857,600 bytes)"),
+):
+    if f"{constant}={value}" not in capture:
+        raise SystemExit(f"rig-capture {constant} is no longer {value}; update docs/customizing.md")
+    if phrase not in doc:
+        raise SystemExit(f"docs/customizing.md no longer states {phrase!r} for {constant}")
+print("ok: capture bounds match the code")
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
