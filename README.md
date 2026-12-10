@@ -91,7 +91,8 @@ rather than aborting the install.
 - **It supports only three providers.** Claude Code and Codex, plus OpenCode at
   the project tier only. Outside that tier: OpenCode global installation, TUI
   instruction loading, a subagent control policy, history replay (absent in the
-  runtime), and versions other than the pinned `2.5.0`.
+  runtime), and versions other than the tested `2.4.2`, `2.4.5`, `2.4.6`, and
+  `2.5.0`.
 
 ---
 
