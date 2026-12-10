@@ -926,343 +926,343 @@
   {
    "command": "if REPO=$(git rev-parse --show-toplevel 2>/dev/null); then\n  if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then\n    RIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\n  else\n    RIG_DIR=\"$REPO/.rig\"\n  fi\nelse\n  REPO=\"\"\n  RIG_DIR=\"\"\nfi\n\n# Project installed version\nif [[ -n \"$RIG_DIR\" ]]; then\n  PROJECT_VERSION=$(cat \"$RIG_DIR/VERSION\" 2>/dev/null || echo \"not installed\")\n  PROJECT_TS=$(stat -f \"%Sm\" -t \"%Y-%m-%d %H:%M\" \"$RIG_DIR/VERSION\" 2>/dev/null \\\n    || stat -c \"%y\" \"$RIG_DIR/VERSION\" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \\\n    || echo \"unknown\")\nelse\n  PROJECT_VERSION=\"not in project\"\n  PROJECT_TS=\"n/a\"\nfi\n\n# Provider configuration roots (#706/#852). Resolve exactly as install.sh does:\n# CLAUDE_CONFIG_DIR relocates the Claude global layer, CODEX_HOME the Codex one;\n# unset keeps the historical location. Every global path below uses these, so a\n# relocated install is measured where the provider actually reads.\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_DIR:-}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT%/}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT:-$HOME/.claude}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_HOME:-}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_GLOBAL_ROOT%/}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_GLOBAL_ROOT:-$HOME/.agents}\"\n\n# The global layer is per provider (#904). The version below checks each installed\n# provider independently: a Codex-only machine has a real layer at\n# $CODEX_GLOBAL_ROOT even when the Claude manifest does not exist, and one\n# combined verdict used to deny it. The global layer does not install a VERSION\n# file. The resolved root's .rig-global-manifest is the installed-artifact\n# provenance source, and its JSON sidecar (.rig-global-manifest.json, written by\n# write_manifest_metadata()) carries the version. The text manifest itself\n# records only SHA256 lines and its header carries no version, so it must never\n# be parsed as JSON (#865).\n\n# _rig_global_version MANIFEST SIDECAR -- print the layer version, \"unknown\" when\n# the layer exists but carries no readable version, or \"not installed\" when\n# neither file exists. A present layer whose sidecar is missing or corrupt\n# reports \"unknown\"; only a genuinely absent layer says \"not installed\".\n# Prefer last_run_version (the installer that last converged the layer) so a\n# no-op upgrade reports its own version even though no artifact was rewritten.\n# Older sidecars without that field fall back to the numerically newest\n# per-entry version -- never lexicographic, which would rank 1.9.0 above 1.10.0.\n_rig_global_version() {\n  python3 - \"$1\" \"$2\" <<'PY' 2>/dev/null || echo \"unknown\"\nimport json, os, sys\nmanifest, sidecar = sys.argv[1], sys.argv[2]\n\ndef version_key(value):\n    parts = []\n    for token in str(value).split(\".\"):\n        digits = \"\".join(ch for ch in token if ch.isdigit())\n        parts.append(int(digits) if digits else 0)\n    return (parts, str(value))\n\nversion = None\ntry:\n    with open(sidecar) as fh:\n        data = json.load(fh)\n    if isinstance(data, dict):\n        last_run = data.get(\"last_run_version\")\n        if isinstance(last_run, str) and last_run.strip() and last_run.strip() != \"unknown\":\n            version = last_run.strip()\n        else:\n            entries = data.get(\"entries\", {})\n            if isinstance(entries, dict):\n                candidates = [\n                    entry.get(\"base_revision\") or entry.get(\"installer_version\")\n                    for entry in entries.values()\n                    if isinstance(entry, dict)\n                    and (entry.get(\"base_revision\") or entry.get(\"installer_version\"))\n                ]\n                if candidates:\n                    version = max(candidates, key=version_key)\nexcept (OSError, ValueError, AttributeError):\n    pass\nif version:\n    print(version)\nelif os.path.exists(manifest) or os.path.exists(sidecar):\n    print(\"unknown\")\nelse:\n    print(\"not installed\")\nPY\n}\n\n# _rig_global_ts MANIFEST SIDECAR -- print the layer's last-modified stamp as\n# exactly one line. The BSD form must be gated on its exit status, not on\n# whether it printed: GNU stat reads \"%Sm\" as an operand, prints filesystem\n# info for the real path, and still exits non-zero, so a plain `||` fallback\n# would append a second stamp line (#904).\n_rig_global_ts() {\n  local source=\"$1\" ts=\"\"\n  [[ -f \"$source\" ]] || source=\"$2\"\n  if ts=$(stat -f \"%Sm\" -t \"%Y-%m-%d %H:%M\" \"$source\" 2>/dev/null); then\n    :\n  else\n    ts=$(stat -c \"%y\" \"$source\" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16) || ts=\"\"\n  fi\n  printf '%s\\n' \"${ts:-unknown}\"\n}\n\n# Claude global layer.\nGLOBAL_MANIFEST=\"$CLAUDE_CONFIG_ROOT/.rig-global-manifest\"\nGLOBAL_MANIFEST_JSON=\"$GLOBAL_MANIFEST.json\"\n# A relocated root may still hold only the legacy manifest until the next\n# upgrade rewrites it. Report that layer's provenance instead of \"not installed\".\nGLOBAL_MANIFEST_LEGACY=false\nif [[ ! -f \"$GLOBAL_MANIFEST\" && ! -f \"$GLOBAL_MANIFEST_JSON\" \\\n      && -n \"${CLAUDE_CONFIG_DIR:-}\" \\\n      && ( -f \"$HOME/.claude/.rig-global-manifest\" || -f \"$HOME/.claude/.rig-global-manifest.json\" ) ]]; then\n  GLOBAL_MANIFEST=\"$HOME/.claude/.rig-global-manifest\"\n  GLOBAL_MANIFEST_JSON=\"$GLOBAL_MANIFEST.json\"\n  GLOBAL_MANIFEST_LEGACY=true\nfi\nGLOBAL_LAYER_VERSION=$(_rig_global_version \"$GLOBAL_MANIFEST\" \"$GLOBAL_MANIFEST_JSON\")\nGLOBAL_LAYER_TS=$(_rig_global_ts \"$GLOBAL_MANIFEST\" \"$GLOBAL_MANIFEST_JSON\")\n\n# Codex global layer, resolved the same way: CODEX_HOME relocates it and the\n# legacy ~/.agents manifest is still reported when a relocated root is empty.\nCODEX_GLOBAL_MANIFEST=\"$CODEX_GLOBAL_ROOT/.rig-global-manifest\"\nCODEX_GLOBAL_MANIFEST_JSON=\"$CODEX_GLOBAL_MANIFEST.json\"\nCODEX_GLOBAL_MANIFEST_LEGACY=false\nif [[ ! -f \"$CODEX_GLOBAL_MANIFEST\" && ! -f \"$CODEX_GLOBAL_MANIFEST_JSON\" \\\n      && -n \"${CODEX_HOME:-}\" \\\n      && ( -f \"$HOME/.agents/.rig-global-manifest\" || -f \"$HOME/.agents/.rig-global-manifest.json\" ) ]]; then\n  CODEX_GLOBAL_MANIFEST=\"$HOME/.agents/.rig-global-manifest\"\n  CODEX_GLOBAL_MANIFEST_JSON=\"$CODEX_GLOBAL_MANIFEST.json\"\n  CODEX_GLOBAL_MANIFEST_LEGACY=true\nfi\nCODEX_GLOBAL_LAYER_VERSION=$(_rig_global_version \"$CODEX_GLOBAL_MANIFEST\" \"$CODEX_GLOBAL_MANIFEST_JSON\")\nCODEX_GLOBAL_LAYER_TS=$(_rig_global_ts \"$CODEX_GLOBAL_MANIFEST\" \"$CODEX_GLOBAL_MANIFEST_JSON\")\n\n# \"not installed\" is the only state that means the provider has no layer at all;\n# \"unknown\" still proves the layer exists. Report one line per installed\n# provider -- never collapse the two into a single verdict. Claude alone keeps\n# the historical single line byte for byte.\nCLAUDE_GLOBAL_INSTALLED=false\n[[ \"$GLOBAL_LAYER_VERSION\" == \"not installed\" ]] || CLAUDE_GLOBAL_INSTALLED=true\nCODEX_GLOBAL_INSTALLED=false\n[[ \"$CODEX_GLOBAL_LAYER_VERSION\" == \"not installed\" ]] || CODEX_GLOBAL_INSTALLED=true\nif [[ \"$CLAUDE_GLOBAL_INSTALLED\" == true && \"$CODEX_GLOBAL_INSTALLED\" == true ]]; then\n  GLOBAL_LAYER_REPORT=\"Global installed layer (claude): $GLOBAL_LAYER_VERSION   (manifest: $GLOBAL_LAYER_TS)\nGlobal installed layer (codex):  $CODEX_GLOBAL_LAYER_VERSION   (manifest: $CODEX_GLOBAL_LAYER_TS)\"\nelif [[ \"$CLAUDE_GLOBAL_INSTALLED\" == true ]]; then\n  GLOBAL_LAYER_REPORT=\"Global installed layer:         $GLOBAL_LAYER_VERSION   (manifest: $GLOBAL_LAYER_TS)\"\nelif [[ \"$CODEX_GLOBAL_INSTALLED\" == true ]]; then\n  GLOBAL_LAYER_REPORT=\"Global installed layer (codex):  $CODEX_GLOBAL_LAYER_VERSION   (manifest: $CODEX_GLOBAL_LAYER_TS)\"\nelse\n  GLOBAL_LAYER_REPORT=\"Global installed layer:         not installed (manifest: unknown)\"\nfi\n\n# Configured installer checkout version. This supplies future upgrades; it\n# does not prove which version is already installed globally.\nINSTALLER_CHECKOUT=\"${RIG_INSTALLER_SRC:-}\"\nif [[ -z \"$INSTALLER_CHECKOUT\" && -n \"$REPO\" && -f \"$REPO/install.sh\" && -d \"$REPO/templates/project\" ]]; then\n  INSTALLER_CHECKOUT=\"$REPO\"\nfi\nif [[ -n \"$INSTALLER_CHECKOUT\" && -f \"$INSTALLER_CHECKOUT/install.sh\" ]]; then\n  INSTALLER_VERSION=$(cat \"$INSTALLER_CHECKOUT/VERSION\" 2>/dev/null || echo \"unknown\")\n  INSTALLER_TS=$(stat -f \"%Sm\" -t \"%Y-%m-%d %H:%M\" \"$INSTALLER_CHECKOUT/VERSION\" 2>/dev/null \\\n    || stat -c \"%y\" \"$INSTALLER_CHECKOUT/VERSION\" 2>/dev/null | cut -d' ' -f1-2 | cut -c1-16 \\\n    || echo \"unknown\")\n  INSTALLER_BRANCH=$(git -C \"$INSTALLER_CHECKOUT\" rev-parse --abbrev-ref HEAD 2>/dev/null || echo \"unknown\")\n  if git -C \"$INSTALLER_CHECKOUT\" diff --quiet --ignore-submodules -- 2>/dev/null \\\n    && git -C \"$INSTALLER_CHECKOUT\" diff --cached --quiet --ignore-submodules -- 2>/dev/null; then\n    INSTALLER_DIRTY=\"clean\"\n  else\n    INSTALLER_DIRTY=\"dirty\"\n  fi\nelse\n  INSTALLER_CHECKOUT=\"not configured\"\n  INSTALLER_VERSION=\"not configured\"\n  INSTALLER_TS=\"unknown\"\n  INSTALLER_BRANCH=\"unknown\"\n  INSTALLER_DIRTY=\"unknown\"\nfi\n\n# Latest GitHub release (requires gh CLI; graceful fallback if unavailable)\nGITHUB_VERSION=\"\"\nGITHUB_DATE=\"\"\nif command -v gh >/dev/null 2>&1; then\n  _gh_json=$(gh release view --repo [UPSTREAM_REPO] --json tagName,publishedAt 2>/dev/null || true)\n  if [[ -n \"$_gh_json\" ]]; then\n    GITHUB_VERSION=$(echo \"$_gh_json\" | python3 -c \"import sys,json; d=json.load(sys.stdin); print(d['tagName'])\" 2>/dev/null || true)\n    GITHUB_DATE=$(echo \"$_gh_json\" | python3 -c \"import sys,json; d=json.load(sys.stdin); print(d['publishedAt'][:10])\" 2>/dev/null || true)\n  fi\nfi\n\n# Installed agent target metadata (agent support, not just VERSION files)\nif [[ -n \"$RIG_DIR\" ]]; then\n  PROJECT_TARGETS_FILE=\"$RIG_DIR/install-targets.json\"\n  PROJECT_AGENTS=$(python3 - \"$PROJECT_TARGETS_FILE\" <<'PY' 2>/dev/null || echo \"unknown\"\nimport json, sys\nwith open(sys.argv[1]) as fh:\n    print(\",\".join(json.load(fh).get(\"agents\", [])) or \"none\")\nPY\n)\nelse\n  PROJECT_TARGETS_FILE=\"\"\n  PROJECT_AGENTS=\"not in project\"\nfi\nGLOBAL_TARGETS_FILE=\"$HOME/.rig/install-targets.json\"\nGLOBAL_AGENTS=$(python3 - \"$GLOBAL_TARGETS_FILE\" <<'PY' 2>/dev/null || echo \"unknown\"\nimport json, sys\nwith open(sys.argv[1]) as fh:\n    print(\",\".join(json.load(fh).get(\"agents\", [])) or \"none\")\nPY\n)\n\nCODEX_INFRA_STATUS=\"not selected\"\nif [[ -n \"$REPO\" && \",$PROJECT_AGENTS,\" == *\",codex,\"* ]]; then\n  missing_codex=()\n  [[ -f \"$REPO/.codex/hooks.json\" ]] || missing_codex+=(\".codex/hooks.json\")\n  [[ -x \"$REPO/.codex/hooks/rig-adapter.sh\" ]] || missing_codex+=(\".codex/hooks/rig-adapter.sh executable\")\n  [[ -f \"$REPO/.codex/config.toml\" ]] || missing_codex+=(\".codex/config.toml\")\n  [[ -d \"$REPO/.agents/skills\" ]] || missing_codex+=(\".agents/skills\")\n  if [[ \"${#missing_codex[@]}\" -eq 0 ]]; then\n    CODEX_INFRA_STATUS=\"complete\"\n  else\n    CODEX_INFRA_STATUS=\"missing: ${missing_codex[*]}\"\n  fi\nfi\n\nif [[ \"${GLOBAL_MANIFEST_LEGACY:-false}\" == true ]]; then\n  echo \"⚠️ Global manifest is only at $GLOBAL_MANIFEST; the next upgrade writes it to $CLAUDE_CONFIG_ROOT/.rig-global-manifest.\"\nfi\nif [[ \"${CODEX_GLOBAL_MANIFEST_LEGACY:-false}\" == true ]]; then\n  echo \"⚠️ Codex global manifest is only at $CODEX_GLOBAL_MANIFEST; the next upgrade writes it to $CODEX_GLOBAL_ROOT/.rig-global-manifest.\"\nfi",
    "hook": "allow",
-   "line": 65,
+   "line": 71,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "[[ -f \"$RIG_DIR/memory/.wrap-needed\" ]] && echo \"WRAP NEEDED\"\n[[ -f \"$RIG_DIR/memory/.post-merge-pending\" ]] && echo \"POST-MERGE NEEDED\"",
    "hook": "allow",
-   "line": 439,
+   "line": 445,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "CURRENT_VERSION=$(cat \"$RIG_DIR/VERSION\" 2>/dev/null || echo \"unknown\")\necho \"Current Rig version: $CURRENT_VERSION\"",
    "hook": "allow",
-   "line": 452,
+   "line": 458,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# Use an explicit installer checkout when configured.\nif [[ -n \"${RIG_INSTALLER_SRC:-}\" ]]; then\n  if [[ -f \"$RIG_INSTALLER_SRC/install.sh\" && -d \"$RIG_INSTALLER_SRC/templates/project\" ]]; then\n    INSTALLER_SRC=\"$RIG_INSTALLER_SRC\"\n  else\n    echo \"❌ RIG_INSTALLER_SRC must point to a checkout containing install.sh and templates/project/.\"\n    # Stop and ask the user to provide a valid path\n  fi\n\n# The current repository can be the installer source when it contains its files.\nelif [[ -n \"$REPO\" && -f \"$REPO/install.sh\" && -d \"$REPO/templates/project\" ]]; then\n  INSTALLER_SRC=\"$REPO\"\n\nelse\n  echo \"❌ Cannot locate installer source.\"\n  echo \"   Set RIG_INSTALLER_SRC to a checkout containing install.sh and templates/project/.\"\n  # Stop and ask the user to provide the path\nfi\n\nif [[ -n \"${INSTALLER_SRC:-}\" ]]; then\n  echo \"Installer source: $INSTALLER_SRC\"\nfi",
    "hook": "allow",
-   "line": 461,
+   "line": 467,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "INSTALLER_BRANCH=$(git -C \"$INSTALLER_SRC\" branch --show-current 2>/dev/null || echo \"\")\nINSTALLER_VERSION=$(cat \"$INSTALLER_SRC/VERSION\" 2>/dev/null || echo \"unknown\")",
    "hook": "allow",
-   "line": 492,
+   "line": 498,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "CLAUDE_MD=\"$REPO/CLAUDE.md\"\nif [[ -f \"$CLAUDE_MD\" ]]; then\n  # Local, self-contained tracking-mode detection (Phase 1c computes the\n  # same value later for the rest of the command; duplicated here rather\n  # than referenced forward, since Phase 0e always runs first). Mirrors\n  # install.sh's own upgrade auto-detection: a .rigpath under\n  # $HOME/.rig/projects/ is stealth, any other .rigpath is external; without\n  # a .rigpath, a git-tracked .rig/ is repo and a .rig/ excluded via\n  # .git/info/exclude or .gitignore is local. The exclude file is resolved\n  # through git so a linked worktree (where .git is a file) still works.\n  _git_exclude=$(git -C \"$REPO\" rev-parse --git-path info/exclude 2>/dev/null || echo \".git/info/exclude\")\n  [[ \"$_git_exclude\" == /* ]] || _git_exclude=\"$REPO/$_git_exclude\"\n  if [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then\n    _rigpath_dir=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\n    _rigpath_dir=\"${_rigpath_dir%$'\\r'}\"\n    if [[ \"$_rigpath_dir\" == \"$HOME/.rig/projects/\"* ]]; then\n      TRACKING=\"stealth\"\n    else\n      TRACKING=\"external\"\n    fi\n  elif [[ -n \"$(git -C \"$REPO\" ls-files -- .rig/ 2>/dev/null)\" ]]; then\n    TRACKING=\"repo\"\n  elif grep -qF '.rig/' \"$_git_exclude\" 2>/dev/null \\\n       || grep -qF '.rig/' \"$REPO/.gitignore\" 2>/dev/null; then\n    TRACKING=\"local\"\n  else\n    TRACKING=\"repo\"\n  fi\n\n  # Check for stealth-style absolute paths (e.g. /Users/name/.rig/projects/)\n  STEALTH_PATHS=$(grep -E '/\\.rig/projects/' \"$CLAUDE_MD\" 2>/dev/null || true)\n\n  if [[ -n \"$STEALTH_PATHS\" && ( \"$TRACKING\" == \"repo\" || \"$TRACKING\" == \"local\" ) ]]; then\n    echo \"⚠️  Path mismatch in CLAUDE.md:\"\n    echo \"   CLAUDE.md contains absolute stealth paths but this is a $TRACKING-tracked install (Rig state is at $REPO/.rig).\"\n    echo \"   These paths point to a directory that likely does not exist:\"\n    echo \"$STEALTH_PATHS\" | head -5\n    echo \"\"\n    echo \"   This causes the agent to fail silently when Bash is unavailable.\"\n    echo \"   Options:\"\n    echo \"   [f] Fix — rewrite context-loading and @import paths to use repository-relative $REPO/.rig paths\"\n    echo \"   [s] Skip — leave CLAUDE.md unchanged (mismatch persists)\"\n  fi\nfi",
    "hook": "allow",
-   "line": 525,
+   "line": 531,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# rig-upgrade 0f: resolve provider layers from install-targets.json\nPROJECT_TARGETS_FILE=\"$RIG_DIR/install-targets.json\"\nPROJECT_AGENTS=\"\"\nif [[ -f \"$PROJECT_TARGETS_FILE\" ]]; then\n  if ! PROJECT_AGENTS=$(python3 - \"$PROJECT_TARGETS_FILE\" <<'PY' 2>/dev/null\nimport json, sys\nwith open(sys.argv[1]) as fh:\n    print(\",\".join(json.load(fh).get(\"agents\", [])))\nPY\n  ); then\n    PROJECT_AGENTS=\"__invalid__\"\n  fi\nelse\n  # Metadata predates agent targets: Claude was the only provider such an\n  # install could have used. Never assume Codex or OpenCode the same way.\n  PROJECT_AGENTS=\"claude\"\n  echo \"Project targets: no install-targets.json — assuming Claude (pre-metadata install).\"\nfi\nif [[ \"$PROJECT_AGENTS\" == \"__invalid__\" ]]; then\n  echo \"⚠️ $PROJECT_TARGETS_FILE could not be read — assuming Claude (pre-metadata install).\"\n  PROJECT_AGENTS=\"claude\"\nfi\n\nCLAUDE_PROJECT=false\nCODEX_PROJECT=false\nOPENCODE_PROJECT=false\ncase \",$PROJECT_AGENTS,\" in *\",claude,\"*)   CLAUDE_PROJECT=true ;; esac\ncase \",$PROJECT_AGENTS,\" in *\",codex,\"*)    CODEX_PROJECT=true ;; esac\ncase \",$PROJECT_AGENTS,\" in *\",opencode,\"*) OPENCODE_PROJECT=true ;; esac\n\n# A global layer is proven by its manifest, not by the target selection:\n# install.sh writes the manifest under the resolved provider root\n# (CLAUDE_CONFIG_DIR, default ~/.claude; CODEX_HOME, default ~/.agents).\n# OpenCode has no Rig global layer, and a project-only or \"--global-agent none\"\n# install has neither. Resolve the roots exactly as install.sh does (#706): a\n# check that only looks at ~/.claude reports \"none\" for a working relocated\n# install (#852).\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_DIR:-}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT%/}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT:-$HOME/.claude}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_HOME:-}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_GLOBAL_ROOT%/}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_GLOBAL_ROOT:-$HOME/.agents}\"\n\nCLAUDE_GLOBAL=false\nCODEX_GLOBAL=false\nCLAUDE_GLOBAL_LEGACY=false\nCODEX_GLOBAL_LEGACY=false\nif [[ -f \"$CLAUDE_CONFIG_ROOT/.rig-global-manifest\" ]]; then\n  CLAUDE_GLOBAL=true\nelif [[ -n \"${CLAUDE_CONFIG_DIR:-}\" && -f \"$HOME/.claude/.rig-global-manifest\" ]]; then\n  # The provider reads only $CLAUDE_CONFIG_ROOT, so a manifest solely at the\n  # legacy root is a split install. Report the layer rather than \"none\"; the\n  # refresh writes it to the resolved root.\n  CLAUDE_GLOBAL=true\n  CLAUDE_GLOBAL_LEGACY=true\nfi\nif [[ -f \"$CODEX_GLOBAL_ROOT/.rig-global-manifest\" ]]; then\n  CODEX_GLOBAL=true\nelif [[ -n \"${CODEX_HOME:-}\" && -f \"$HOME/.agents/.rig-global-manifest\" ]]; then\n  CODEX_GLOBAL=true\n  CODEX_GLOBAL_LEGACY=true\nfi\nHAVE_GLOBAL=false\nif [[ \"$CLAUDE_GLOBAL\" == true || \"$CODEX_GLOBAL\" == true ]]; then\n  HAVE_GLOBAL=true\nfi\n\n# Names of the layers that actually exist. Every Phase 4 prompt and the Phase 5\n# summary use these strings, so the command never advertises a layer the\n# install does not have.\nGLOBAL_LAYERS=\"\"\nif [[ \"$CLAUDE_GLOBAL\" == true ]]; then\n  GLOBAL_LAYERS=\"Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)\"\nfi\nif [[ \"$CODEX_GLOBAL\" == true ]]; then\n  GLOBAL_LAYERS=\"${GLOBAL_LAYERS:+$GLOBAL_LAYERS; }Codex ($CODEX_GLOBAL_ROOT/skills)\"\nfi\nif [[ \"$CLAUDE_GLOBAL_LEGACY\" == true ]]; then\n  echo \"⚠️ Claude global manifest is only at ~/.claude/.rig-global-manifest; CLAUDE_CONFIG_DIR resolves to $CLAUDE_CONFIG_ROOT. The upgrade writes the layer to the resolved root.\"\nfi\nif [[ \"$CODEX_GLOBAL_LEGACY\" == true ]]; then\n  echo \"⚠️ Codex global manifest is only at ~/.agents/.rig-global-manifest; CODEX_HOME resolves to $CODEX_GLOBAL_ROOT. The upgrade writes the layer to the resolved root.\"\nfi\nPROJECT_LAYERS=\"\"\nif [[ \"$CLAUDE_PROJECT\" == true ]]; then PROJECT_LAYERS=\"Claude\"; fi\nif [[ \"$CODEX_PROJECT\" == true ]]; then\n  PROJECT_LAYERS=\"${PROJECT_LAYERS:+$PROJECT_LAYERS, }Codex\"\nfi\nif [[ \"$OPENCODE_PROJECT\" == true ]]; then\n  PROJECT_LAYERS=\"${PROJECT_LAYERS:+$PROJECT_LAYERS, }OpenCode\"\nfi\n\necho \"Project layers: ${PROJECT_LAYERS:-none} (targets: ${PROJECT_AGENTS:-none})\"\necho \"Global layers:  ${GLOBAL_LAYERS:-none}\"",
    "hook": "allow",
-   "line": 598,
+   "line": 604,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# Always -C the installer checkout: a bare `git pull` here would run in the\n# project and fast-forward the user's own branch instead.\nif ! git -C \"$INSTALLER_SRC\" pull --ff-only origin main 2>&1; then\n  echo \"❌ Could not fast-forward $INSTALLER_SRC to origin/main.\"\nfi\nINSTALLER_VERSION=$(cat \"$INSTALLER_SRC/VERSION\" 2>/dev/null || echo \"unknown\")\necho \"Installer now at: $INSTALLER_VERSION\"",
    "hook": "allow",
-   "line": 710,
+   "line": 716,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "CHANGELOG=\"$INSTALLER_SRC/CHANGELOG.md\"",
    "hook": "allow",
-   "line": 737,
+   "line": 743,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# Tracking mode\n# Read .rigpath's first line verbatim (CR/LF stripped only): interior spaces\n# are part of the path, and passing a mangled path as --rig-dir would make\n# install.sh write into the wrong directory and rewrite .rigpath.\n# The git exclude file is resolved through git so linked worktrees work too.\nGIT_EXCLUDE=$(git -C \"$REPO\" rev-parse --git-path info/exclude 2>/dev/null || echo \".git/info/exclude\")\n[[ \"$GIT_EXCLUDE\" == /* ]] || GIT_EXCLUDE=\"$REPO/$GIT_EXCLUDE\"\nif [[ -e \"$REPO/.rigpath\" || -L \"$REPO/.rigpath\" ]]; then\n  RIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\n  if [[ \"$RIG_DIR\" == \"$HOME/.rig/projects/\"* ]]; then\n    TRACKING=\"stealth\"\n    HOOKS_DIR=\"$REPO/.git/hooks\"\n  else\n    TRACKING=\"external\"\n    HOOKS_DIR=\"$REPO/.husky\"\n  fi\nelse\n  RIG_DIR=\"$REPO/.rig\"\n  HOOKS_DIR=\"$REPO/.husky\"\n  if [[ -n \"$(git -C \"$REPO\" ls-files -- .rig/ 2>/dev/null)\" ]]; then\n    TRACKING=\"repo\"\n  elif grep -qF '.rig/' \"$GIT_EXCLUDE\" 2>/dev/null \\\n       || grep -qF '.rig/' \"$REPO/.gitignore\" 2>/dev/null; then\n    TRACKING=\"local\"\n  else\n    TRACKING=\"repo\"\n  fi\nfi\n\n# install.sh requires --rig-dir for external tracking, and without it would\n# default a stealth install to $HOME/.rig/projects/<project-name> instead of\n# the directory .rigpath already points at -- always pass the resolved one.\nTRACKING_ARGS=(--tracking \"$TRACKING\")\nif [[ \"$TRACKING\" == \"stealth\" || \"$TRACKING\" == \"external\" ]]; then\n  TRACKING_ARGS+=(--rig-dir \"$RIG_DIR\")\nfi\n\nTEMPLATES=\"$INSTALLER_SRC/templates/project\"\n# The repository slug is the other placeholder the installer renders. Reading\n# it from the single source keeps this survey from reporting a pristine\n# converted file as changed (#887). The survey pattern is assembled from two\n# pieces because install.sh replaces every contiguous upstream-repo\n# placeholder in this file; a literal one here would be rewritten into the slug.\nUPSTREAM_REPO=$(grep -v '^[[:space:]]*#' \"$INSTALLER_SRC/installer/upstream-repo.txt\" 2>/dev/null \\\n  | grep -v '^[[:space:]]*$' | head -1)\nUPSTREAM_SLOT_PATTERN='\\[UPSTREAM_'\nUPSTREAM_SLOT_PATTERN+='REPO\\]'\n# The base branch every workflow file is rendered with. Resolve it with the\n# installer's own precedence (exactly one CLAUDE.md `base-branch:` line, then\n# the configured git-remote's HEAD, then origin/HEAD, then main) and pass it\n# explicitly to every install.sh call below, so an upgrade can never substitute\n# a different branch.\n# On duplicate lines BASE_BRANCH stays empty: `--base-branch \"\"` counts as no\n# flag, so install.sh itself stops with its ambiguity error.\nREMOTE=$(\"$REPO/bin/rig\" base-remote) || exit 1\nBASE_BRANCH_VALUES=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#][^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null |\n  sed -e 's/^\"\\(..*\\)\"$/\\1/' -e \"s/^'\\(..*\\)'\\$/\\1/\" || true)\nBASE_BRANCH_COUNT=$(grep -c '^base-branch:' \"$REPO/CLAUDE.md\" 2>/dev/null || true)\nBASE_BRANCH=\"\"\nif [[ \"$BASE_BRANCH_COUNT\" -gt 1 ]]; then\n  echo \"❌ $REPO/CLAUDE.md sets base-branch: more than once:\"\n  grep -n '^base-branch:' \"$REPO/CLAUDE.md\"\nelse\n  BASE_BRANCH=\"$BASE_BRANCH_VALUES\"\n  if [[ -z \"$BASE_BRANCH\" || \"$BASE_BRANCH\" == \"[BASE_BRANCH]\" ]]; then\n    BASE_BRANCH=$(git -C \"$REPO\" symbolic-ref --quiet \"refs/remotes/$REMOTE/HEAD\" 2>/dev/null | sed \"s|^refs/remotes/$REMOTE/||\" || true)\n    if [[ -z \"$BASE_BRANCH\" && \"$REMOTE\" != \"origin\" ]]; then\n      BASE_BRANCH=$(git -C \"$REPO\" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's|^refs/remotes/origin/||' || true)\n    fi\n  fi\n  BASE_BRANCH=\"${BASE_BRANCH:-main}\"\nfi",
    "hook": "allow",
-   "line": 772,
+   "line": 778,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "AGENT_PLAN_JSON=$(bash \"$INSTALLER_SRC/install.sh\" --project-only \\\n  --target \"$REPO\" \"${TRACKING_ARGS[@]}\" --base-branch \"$BASE_BRANCH\" \\\n  --strategy agent-plan)\nAGENT_PLAN_STATUS=$?",
    "hook": "deny",
-   "line": 863,
+   "line": 869,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# The converted command files install with only the slug rendered (#887).\n_tpl_renders_base() {\n  case \"${1##*/}\" in\n    rig-gaps.md|rig-help.md|rig-review.md|rig-upgrade.md) return 1 ;;\n  esac\n  return 0\n}\n\n_diff_tpl() {\n  local rel=\"$1\" tpl_path=\"$2\" installed_path=\"$3\"\n  if [[ ! -f \"$tpl_path\" ]]; then echo \"NO_TEMPLATE: $rel\"; return; fi\n  if [[ ! -f \"$installed_path\" ]]; then echo \"MISSING:     $rel\"; return; fi\n  local tmp; tmp=$(mktemp)\n  if _tpl_renders_base \"$rel\"; then\n    sed \"s/\\[BASE_BRANCH\\]/${BASE_BRANCH}/g; s|\\[REPO_ROOT\\]|${REPO}|g; s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g\" \"$tpl_path\" > \"$tmp\"\n  else\n    # Slug only: install writes no [BASE_BRANCH] or [REPO_ROOT] into these.\n    sed \"s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g\" \"$tpl_path\" > \"$tmp\"\n  fi\n  if diff -q \"$installed_path\" \"$tmp\" >/dev/null 2>&1; then\n    echo \"up-to-date:  $rel\"\n  else\n    echo \"CHANGED:     $rel\"\n  fi\n  rm -f \"$tmp\"\n}",
    "hook": "allow",
-   "line": 918,
+   "line": 924,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ \"${CLAUDE_PROJECT:-false}\" != true ]]; then\n  echo \"=== Surveying Claude hooks: skipped (Claude is not a project target) ===\"\nelse\n  for tpl in \"$TEMPLATES/.claude/hooks/\"*.sh; do\n    [[ -f \"$tpl\" ]] || continue\n    f=$(basename \"$tpl\")\n    if [[ \"$f\" == \"subagent-start.sh\" && ! -f \"$REPO/.claude/hooks/$f\" ]]; then\n      if grep -Fq '\"SubagentStart\"' \"$REPO/.claude/settings.json\" 2>/dev/null || \\\n         grep -Fq 'subagent-start.sh' \"$REPO/CLAUDE.md\" 2>/dev/null; then\n        : # was opted into but the hook file itself is missing -- a real gap, fall through\n      else\n        echo \"skip (opt-in, not installed): .claude/hooks/$f\"\n        continue\n      fi\n    fi\n    _diff_tpl \".claude/hooks/$f\" \"$tpl\" \"$REPO/.claude/hooks/$f\"\n  done\nfi",
    "hook": "allow",
-   "line": 960,
+   "line": 966,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ \"${CLAUDE_PROJECT:-false}\" != true ]]; then\n  echo \"=== Surveying Claude commands: skipped (Claude is not a project target) ===\"\nelse\n  for tpl in \"$TEMPLATES/.claude/commands/\"*.md; do\n    [[ -f \"$tpl\" ]] || continue\n    f=$(basename \"$tpl\")\n    _diff_tpl \".claude/commands/$f\" \"$tpl\" \"$REPO/.claude/commands/$f\"\n  done\nfi",
    "hook": "allow",
-   "line": 982,
+   "line": 988,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "echo \"=== Surveying git hooks (${TRACKING} mode) ===\"\nfor f in pre-commit commit-msg post-commit post-merge filter-commit-message-inplace.sh; do\n  if [[ \"$TRACKING\" == \"stealth\" ]]; then\n    _diff_tpl \".husky/$f\" \"$TEMPLATES/.husky/$f\" \"$REPO/.git/hooks/$f\"\n  else\n    _diff_tpl \".husky/$f\" \"$TEMPLATES/.husky/$f\" \"$REPO/.husky/$f\"\n  fi\ndone",
    "hook": "allow",
-   "line": 995,
+   "line": 1001,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "echo \"=== Surveying process files ===\"\nfor tpl in \"$TEMPLATES/.rig/processes/\"*.md; do\n  [[ -f \"$tpl\" ]] || continue\n  f=$(basename \"$tpl\")\n  _diff_tpl \".rig/processes/$f\" \"$tpl\" \"$RIG_DIR/processes/$f\"\ndone",
    "hook": "allow",
-   "line": 1007,
+   "line": 1013,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "_diff_tpl \".rig/VERSION\" \"$TEMPLATES/.rig/VERSION\" \"$RIG_DIR/VERSION\"\n_diff_tpl \".gitleaks.toml\" \"$TEMPLATES/.gitleaks.toml\" \"$REPO/.gitleaks.toml\"",
    "hook": "allow",
-   "line": 1033,
+   "line": 1039,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "MANIFEST=\"$RIG_DIR/memory/.rig-manifest\"\nif [[ -f \"$MANIFEST\" ]]; then\n  while IFS= read -r line; do\n    [[ \"$line\" =~ ^# ]] && continue; [[ -z \"$line\" ]] && continue\n    manifest_hash=$(echo \"$line\" | awk '{print $(1)}')\n    rel_path=$(echo \"$line\" | awk '{print $(2)}')\n    # .rig/-prefixed entries live at the external $RIG_DIR in stealth/external\n    # tracking, not $REPO/.rig/ -- resolving them as $REPO/$rel_path silently\n    # skips every one of them (the -f check finds nothing there and the loop\n    # just continues), undercounting real customizations. For repo/local\n    # tracking $RIG_DIR already equals $REPO/.rig, so this resolves to the\n    # same path either way.\n    if [[ \"$rel_path\" == .rig/* ]]; then\n      installed_path=\"$RIG_DIR/${rel_path#.rig/}\"\n    else\n      installed_path=\"$REPO/$rel_path\"\n    fi\n    [[ -f \"$installed_path\" ]] || continue\n    if command -v sha256sum >/dev/null 2>&1; then\n      current_hash=$(sha256sum \"$installed_path\" 2>/dev/null | awk '{print $(1)}')\n    elif command -v shasum >/dev/null 2>&1; then\n      current_hash=$(shasum -a 256 \"$installed_path\" 2>/dev/null | awk '{print $(1)}')\n    else\n      echo \"ERROR: sha256sum or shasum is required to inspect the manifest.\" >&2\n      exit 1\n    fi\n    [[ -n \"$current_hash\" ]] || { echo \"ERROR: Could not hash $installed_path.\" >&2; exit 1; }\n    [[ \"$current_hash\" != \"$manifest_hash\" ]] && echo \"USER-MODIFIED: $rel_path\"\n  done < \"$MANIFEST\"\nfi",
    "hook": "allow",
-   "line": 1043,
+   "line": 1049,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "UPGRADE_MODE=\"\"          # \"agent\" or \"classic\" — set in Phase 2, 2-mode\nUPGRADED=()              # files applied: classic mode's auto-updates, or agent\n                         # mode's update/merge/remove actions\nCONVERGED=()             # agent mode only: customized files merged via\n                         # structure-aware/three-way convergence\nAGENT_CONFLICTS=()       # agent mode only: paths still needing manual review\n                         # (classification \"customized\" or \"conflict\")\nCUSTOMIZED_ACCEPTED=()   # classic mode only: user-modified files where user chose [a]ccept\nCUSTOMIZED_KEPT=()       # classic mode only: user-modified files where user chose [k]eep\nSKIPPED_BASE_BRANCH=()   # classic mode only: files skipped due to [BASE_BRANCH] false-positive\nFIXED=()                 # manual corrections (VERSION, settings.json, commands)\nDOCTOR_FAILURES=()       # bin/rig doctor gate names that failed post-upgrade\nGLOBAL_UPDATED=()        # global layer sections/skills updated\nGLOBAL_SKIPPED=()        # global layer sections/skills kept by user\nRIG_WRITTEN_PATHS=()     # exact project-relative paths this run wrote, created,\n                         # merged, or removed -- the only paths Phase 5a stages",
    "hook": "allow",
-   "line": 1115,
+   "line": 1121,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "AGENT_UPGRADE_JSON=$(bash \"$INSTALLER_SRC/install.sh\" --project-only \\\n  --target \"$REPO\" \"${TRACKING_ARGS[@]}\" --base-branch \"$BASE_BRANCH\" \\\n  --strategy agent-upgrade)\nAGENT_UPGRADE_STATUS=$?\necho \"$AGENT_UPGRADE_JSON\" | python3 -m json.tool  # pretty-print for the user",
    "hook": "deny",
-   "line": 1178,
+   "line": 1184,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "UPGRADE_REPORT_PATH=\"$(echo \"$AGENT_UPGRADE_JSON\" | python3 -c \"\nimport json, sys\nprint(json.load(sys.stdin).get('report_path', ''))\n\")\"\nUPGRADE_ROLLBACK_ID=\"$(echo \"$AGENT_UPGRADE_JSON\" | python3 -c \"\nimport json, sys\nprint(json.load(sys.stdin).get('rollback_id', ''))\n\")\"",
    "hook": "allow",
-   "line": 1212,
+   "line": 1218,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "echo \"$AGENT_UPGRADE_JSON\" | python3 -c \"\nimport json, sys\nd = json.load(sys.stdin)\nfor a in d['artifacts']:\n    if a['classification'] in ('converged', 'converged-partial'):\n        print('CONVERGED\\t' + a['path'])\n    elif a['action'] in ('update', 'merge', 'remove', 'rewrite'):\n        print('UPGRADED\\t' + a['path'] + ' (' + a['action'] + ')')\n    if a['action'] in ('update', 'merge', 'remove', 'rewrite'):\n        print('WRITTEN\\t' + a['path'])\nfor c in d['conflicts']:\n    print('CONFLICT\\t' + c['path'])\n\"",
    "hook": "allow",
-   "line": 1225,
+   "line": 1231,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "INSTALLER_STATUS=0\ninstaller_output=$(\"$INSTALLER_SRC/install.sh\" \\\n  --project-only \\\n  --strategy upgrade \\\n  \"${TRACKING_ARGS[@]}\" \\\n  --base-branch \"$BASE_BRANCH\" \\\n  --target \"$REPO\" 2>&1) || INSTALLER_STATUS=$?\necho \"$installer_output\"  # show full output to user\necho \"install.sh exit status: $INSTALLER_STATUS\"",
    "hook": "allow",
-   "line": 1284,
+   "line": 1290,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "ESC=$(printf '\\033')\nplain_output=$(printf '%s\\n' \"$installer_output\" | sed \"s/${ESC}\\[[0-9;]*m//g\")\nwhile IFS= read -r line; do\n  msg=\"${line#*✓ }\"\n  written=\"\"\n  case \"$msg\" in\n    \"Merged .claude/settings.json\"*|\"Updated moved-project paths in .claude/settings.json\"*)\n      written=\".claude/settings.json\" ;;\n    \"Updated (overwritten): \"*) written=\"${msg#Updated (overwritten): }\" ;;\n    \"Updated: \"*)               written=\"${msg#Updated: }\" ;;\n    \"Converged: \"*)             written=\"${msg#Converged: }\" ;;\n    \"Created: \"*)               written=\"${msg#Created: }\" ;;\n    \"Removed obsolete legacy hook: \"*) written=\"${msg#Removed obsolete legacy hook: }\" ;;\n    \"Created \"*)                written=\"${msg#Created }\" ;;\n    \"Updated \"*)                written=\"${msg#Updated }\" ;;\n    \"Overwrote \"*)              written=\"${msg#Overwrote }\" ;;\n  esac\n  [[ -n \"$written\" ]] || continue\n  # In stealth/external mode the project-layer copy helpers print paths\n  # relative to the external Rig dir (\"Created processes/X.md\"); never let\n  # such a line stand for a same-named project file.\n  if [[ \"$RIG_DIR\" != \"$REPO/.rig\" && \"$written\" != .rig/* && -e \"$RIG_DIR/$written\" ]]; then\n    continue\n  fi\n  case \"$written\" in\n    .rig/*) [[ -e \"$RIG_DIR/${written#.rig/}\" ]] || continue ;;\n    *) [[ -e \"$REPO/$written\" || -n \"$(git -C \"$REPO\" ls-files -- \"$written\")\" ]] || continue ;;\n  esac\n  UPGRADED+=(\"$written\")\n  RIG_WRITTEN_PATHS+=(\"$written\")\ndone <<< \"$plain_output\"",
    "hook": "allow",
-   "line": 1309,
+   "line": 1315,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "   tmp=$(mktemp)\n   if _tpl_renders_base \"$rel\"; then\n     sed \"s/\\[BASE_BRANCH\\]/${BASE_BRANCH}/g; s|\\[REPO_ROOT\\]|${REPO}|g; s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g\" \\\n       \"$TEMPLATES/$rel\" > \"$tmp\"\n   else\n     sed \"s|${UPSTREAM_SLOT_PATTERN}|${UPSTREAM_REPO}|g\" \\\n       \"$TEMPLATES/$rel\" > \"$tmp\"\n   fi\n   if [[ \"$rel\" == .rig/* ]]; then\n     installed_path=\"$RIG_DIR/${rel#.rig/}\"\n   else\n     installed_path=\"$REPO/$rel\"\n   fi\n   diff \"$installed_path\" \"$tmp\"\n   rm -f \"$tmp\"",
    "hook": "allow",
-   "line": 1360,
+   "line": 1366,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "MANIFEST=\"$RIG_DIR/memory/.rig-manifest\"\nREL=\"$rel\"\nif python3 - \"$MANIFEST\" \"$REL\" \"$installed_path\" <<'PY'\nimport hashlib, json, os, sys, tempfile\n\nmanifest, rel, artifact = sys.argv[1:]\nwith open(artifact, \"rb\") as fh:\n    digest = hashlib.sha256(fh.read()).hexdigest()\n\ndef write_atomic(path, text):\n    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))\n    with os.fdopen(fd, \"w\") as fh:\n        fh.write(text)\n    os.chmod(tmp, os.stat(path).st_mode & 0o777)\n    os.replace(tmp, path)\n\nif not os.path.isfile(manifest):\n    sys.exit(\"error: manifest not found at \" + manifest + \" -- re-run install.sh \"\n             \"--strategy upgrade instead of editing the manifest by hand\")\n\n# Flat manifest: \"<sha256>  <rel>\" lines. Match the path field exactly --\n# never as a regex -- so \"/\" and \".\" in $REL cannot corrupt other entries.\nout, found = [], False\nwith open(manifest) as fh:\n    for line in fh.read().splitlines():\n        fields = line.split(None, 1)\n        if not line.startswith(\"#\") and len(fields) == 2 and fields[1] == rel:\n            if not found:\n                out.append(digest + \"  \" + rel)\n            found = True\n            continue\n        out.append(line)\nif not found:\n    # Never invent a flat-only entry: install.sh writes the flat line and the\n    # .rig-manifest.json sidecar together, and a half-entry confuses doctor.\n    sys.exit(\"error: \" + rel + \" has no manifest entry; re-run install.sh \"\n             \"--strategy upgrade so the installer records it\")\nwrite_atomic(manifest, \"\\n\".join(out) + \"\\n\")\n\n# Metadata sidecar (.rig-manifest.json), when present: keep its hash in sync\n# so bin/rig doctor's manifest_mode_hash gate agrees with the flat manifest.\nmeta = manifest + \".json\"\nif os.path.exists(meta):\n    with open(meta) as fh:\n        data = json.load(fh)\n    entry = data.get(\"entries\", {}).get(rel)\n    if isinstance(entry, dict):\n        entry[\"sha256\"] = digest\n        write_atomic(meta, json.dumps(data, indent=2, sort_keys=True) + \"\\n\")\nprint(\"manifest: \" + rel + \" -> \" + digest)\nPY\nthen\n  CUSTOMIZED_ACCEPTED+=(\"$rel\")\n  RIG_WRITTEN_PATHS+=(\"$rel\")\nelse\n  echo \"Manifest not updated for $rel -- not recording it as accepted.\"\nfi",
    "hook": "allow",
-   "line": 1395,
+   "line": 1401,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "   CUSTOMIZED_KEPT+=(\"$rel\")",
    "hook": "allow",
-   "line": 1456,
+   "line": 1462,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "   SKIPPED_BASE_BRANCH+=(\"$rel\")",
    "hook": "allow",
-   "line": 1464,
+   "line": 1470,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ \"$TRACKING\" == \"stealth\" ]]; then\n  for f in pre-commit commit-msg post-commit post-merge filter-commit-message-inplace.sh; do\n    tpl=\"$TEMPLATES/.husky/$f\"\n    dest=\"$REPO/.git/hooks/$f\"\n    [[ -f \"$tpl\" ]] || continue\n    if [[ ! -f \"$dest\" ]]; then\n      echo \"missing:    .git/hooks/$f\"\n    elif cmp -s \"$tpl\" \"$dest\"; then\n      echo \"up-to-date: .git/hooks/$f\"\n    else\n      echo \"differs:    .git/hooks/$f\"\n    fi\n  done\nfi",
    "hook": "allow",
-   "line": 1481,
+   "line": 1487,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "INSTALLED_VERSION=$(cat \"$RIG_DIR/VERSION\" 2>/dev/null || echo \"missing\")\nEXPECTED_VERSION=$(cat \"$INSTALLER_SRC/VERSION\")",
    "hook": "allow",
-   "line": 1520,
+   "line": 1526,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "echo \"$EXPECTED_VERSION\" > \"$RIG_DIR/VERSION\"\nMANIFEST=\"$RIG_DIR/memory/.rig-manifest\"\nREL=\".rig/VERSION\"\ninstalled_path=\"$RIG_DIR/VERSION\"\nif python3 - \"$MANIFEST\" \"$REL\" \"$installed_path\" <<'PY'\nimport hashlib, json, os, sys, tempfile\n\nmanifest, rel, artifact = sys.argv[1:]\nwith open(artifact, \"rb\") as fh:\n    digest = hashlib.sha256(fh.read()).hexdigest()\n\ndef write_atomic(path, text):\n    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))\n    with os.fdopen(fd, \"w\") as fh:\n        fh.write(text)\n    os.chmod(tmp, os.stat(path).st_mode & 0o777)\n    os.replace(tmp, path)\n\nif not os.path.isfile(manifest):\n    sys.exit(\"error: manifest not found at \" + manifest + \" -- re-run install.sh \"\n             \"--strategy upgrade instead of editing the manifest by hand\")\n\n# Flat manifest: \"<sha256>  <rel>\" lines. Match the path field exactly --\n# never as a regex -- so \"/\" and \".\" in $REL cannot corrupt other entries.\nout, found = [], False\nwith open(manifest) as fh:\n    for line in fh.read().splitlines():\n        fields = line.split(None, 1)\n        if not line.startswith(\"#\") and len(fields) == 2 and fields[1] == rel:\n            if not found:\n                out.append(digest + \"  \" + rel)\n            found = True\n            continue\n        out.append(line)\nif not found:\n    # Never invent a flat-only entry: install.sh writes the flat line and the\n    # .rig-manifest.json sidecar together, and a half-entry confuses doctor.\n    sys.exit(\"error: \" + rel + \" has no manifest entry; re-run install.sh \"\n             \"--strategy upgrade so the installer records it\")\nwrite_atomic(manifest, \"\\n\".join(out) + \"\\n\")\n\n# Metadata sidecar (.rig-manifest.json), when present: keep its hash in sync\n# so bin/rig doctor's manifest_mode_hash gate agrees with the flat manifest.\nmeta = manifest + \".json\"\nif os.path.exists(meta):\n    with open(meta) as fh:\n        data = json.load(fh)\n    entry = data.get(\"entries\", {}).get(rel)\n    if isinstance(entry, dict):\n        entry[\"sha256\"] = digest\n        write_atomic(meta, json.dumps(data, indent=2, sort_keys=True) + \"\\n\")\nprint(\"manifest: \" + rel + \" -> \" + digest)\nPY\nthen\n  echo \"Fixed .rig/VERSION: $INSTALLED_VERSION → $EXPECTED_VERSION\"\n  FIXED+=(\".rig/VERSION: $INSTALLED_VERSION → $EXPECTED_VERSION\")\n  RIG_WRITTEN_PATHS+=(\".rig/VERSION\")\nelse\n  echo \"VERSION written but its manifest entry was not updated -- see the error above.\"\nfi",
    "hook": "allow",
-   "line": 1530,
+   "line": 1536,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ \"${CLAUDE_PROJECT:-false}\" != true ]]; then\n  echo \"settings.json: not selected (Claude is not a project target; nothing to deduplicate)\"\nelif [[ ! -f \"$REPO/.claude/settings.json\" ]]; then\n  echo \"settings.json: not present (Claude is a project target but .claude/settings.json is missing; re-run the project upgrade)\"\nelse\npython3 -c \"\nimport json\nwith open('$REPO/.claude/settings.json') as f:\n    s = json.load(f)\nissues = []\nfor event, entries in s.get('hooks', {}).items():\n    if len(entries) > 1:\n        issues.append(f'{event}: {len(entries)} entries (expected 1)')\nif issues:\n    for i in issues: print('DUPLICATE:', i)\nelse:\n    print('settings.json: OK (1 entry per event)')\n\"\nfi",
    "hook": "allow",
-   "line": 1598,
+   "line": 1604,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "FIXED+=(\"settings.json: removed duplicate hook entries\")\nRIG_WRITTEN_PATHS+=(\".claude/settings.json\")",
    "hook": "allow",
-   "line": 1623,
+   "line": 1629,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ \"${CLAUDE_PROJECT:-false}\" != true ]]; then\n  echo \"commands: not selected (Claude is not a project target; no .claude/commands/ inventory)\"\nelif [[ ! -d \"$REPO/.claude/commands\" ]]; then\n  echo \"commands: no .claude/commands/ directory (Claude is a project target but the command set is missing; re-run the project upgrade)\"\nelse\n  ls \"$REPO/.claude/commands/\"\nfi",
    "hook": "allow",
-   "line": 1635,
+   "line": 1641,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "FIXED+=(\"commands: installed $name\")\nRIG_WRITTEN_PATHS+=(\".claude/commands/$name\")",
    "hook": "allow",
-   "line": 1648,
+   "line": 1654,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ -x \"$REPO/bin/rig\" ]]; then\n  DOCTOR_JSON=$(\"$REPO/bin/rig\" doctor --json)\n  DOCTOR_STATUS=$?\nelse\n  DOCTOR_JSON=\"\"\n  DOCTOR_STATUS=127\nfi",
    "hook": "allow",
-   "line": 1666,
+   "line": 1672,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "echo \"$DOCTOR_JSON\" | python3 -c \"\nimport json, sys\nd = json.load(sys.stdin)\nfor c in d['checks']:\n    if not c['ok']:\n        print('FAIL\\t' + c['name'] + '\\t' + c['detail'])\nprint('OVERALL\\t' + str(d['ok']))\n\"",
    "hook": "allow",
-   "line": 1683,
+   "line": 1689,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# rig-upgrade Phase 4 gate: which global layers exist, and can this project use them?\nGLOBAL_UPDATED=()\nGLOBAL_SKIPPED=()\n# Resolve the provider roots exactly as install.sh does (#706): the manifest\n# follows CLAUDE_CONFIG_DIR / CODEX_HOME, so a legacy-only probe reports \"none\"\n# for a relocated install (#852).\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_DIR:-}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT%/}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT:-$HOME/.claude}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_HOME:-}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_GLOBAL_ROOT%/}\"\nCODEX_GLOBAL_ROOT=\"${CODEX_GLOBAL_ROOT:-$HOME/.agents}\"\nCLAUDE_GLOBAL=false\nCODEX_GLOBAL=false\nCLAUDE_GLOBAL_LEGACY=false\nCODEX_GLOBAL_LEGACY=false\nif [[ -f \"$CLAUDE_CONFIG_ROOT/.rig-global-manifest\" ]]; then\n  CLAUDE_GLOBAL=true\nelif [[ -n \"${CLAUDE_CONFIG_DIR:-}\" && -f \"$HOME/.claude/.rig-global-manifest\" ]]; then\n  CLAUDE_GLOBAL=true\n  CLAUDE_GLOBAL_LEGACY=true\nfi\nif [[ -f \"$CODEX_GLOBAL_ROOT/.rig-global-manifest\" ]]; then\n  CODEX_GLOBAL=true\nelif [[ -n \"${CODEX_HOME:-}\" && -f \"$HOME/.agents/.rig-global-manifest\" ]]; then\n  CODEX_GLOBAL=true\n  CODEX_GLOBAL_LEGACY=true\nfi\nHAVE_GLOBAL=false\nif [[ \"$CLAUDE_GLOBAL\" == true || \"$CODEX_GLOBAL\" == true ]]; then\n  HAVE_GLOBAL=true\nfi\n\n# Project selection. 0f already resolved it when the project phase ran; a\n# --scope=global invocation skips Phase 0, so read the metadata here too.\nif [[ -z \"${PROJECT_AGENTS:-}\" && -n \"${RIG_DIR:-}\" && -f \"$RIG_DIR/install-targets.json\" ]]; then\n  PROJECT_AGENTS=$(python3 - \"$RIG_DIR/install-targets.json\" <<'PY' 2>/dev/null || true\nimport json, sys\nwith open(sys.argv[1]) as fh:\n    print(\",\".join(json.load(fh).get(\"agents\", [])))\nPY\n)\nfi\nPROJECT_HAS_GLOBAL_AGENT=false\ncase \",${PROJECT_AGENTS:-},\" in\n  *\",claude,\"*|*\",codex,\"*) PROJECT_HAS_GLOBAL_AGENT=true ;;\nesac\n\n# An explicit --scope=global also skips Phase 0, which leaves SKIP_PROJECT=true\n# and no project selection; honor the explicit request rather than inferring a\n# skip from a missing project.\nGLOBAL_EXPLICIT=false\nif [[ \"${SKIP_PROJECT:-false}\" == true ]]; then GLOBAL_EXPLICIT=true; fi\n\nif [[ \"${SKIP_GLOBAL:-false}\" == true ]]; then\n  echo \"GLOBAL_PHASE=skip: project scope selected (--scope=project)\"\nelif [[ \"$CLAUDE_GLOBAL\" != true && \"$CODEX_GLOBAL\" != true ]]; then\n  echo \"GLOBAL_PHASE=skip: no global Rig layer installed for this project's agents\"\n  SKIP_GLOBAL=true\nelif [[ \"$GLOBAL_EXPLICIT\" != true && \"$PROJECT_HAS_GLOBAL_AGENT\" != true ]]; then\n  echo \"GLOBAL_PHASE=skip: project agents (${PROJECT_AGENTS:-none}) have no global layer\"\n  SKIP_GLOBAL=true\nelse\n  GLOBAL_LAYERS=\"\"\n  if [[ \"$CLAUDE_GLOBAL\" == true ]]; then\n    GLOBAL_LAYERS=\"Claude ($CLAUDE_CONFIG_ROOT/CLAUDE.md + $CLAUDE_CONFIG_ROOT/skills)\"\n  fi\n  if [[ \"$CODEX_GLOBAL\" == true ]]; then\n    GLOBAL_LAYERS=\"${GLOBAL_LAYERS:+$GLOBAL_LAYERS; }Codex ($CODEX_GLOBAL_ROOT/skills)\"\n  fi\n  if [[ \"$CLAUDE_GLOBAL_LEGACY\" == true ]]; then\n    echo \"⚠️ Claude global manifest is only at ~/.claude/.rig-global-manifest; CLAUDE_CONFIG_DIR resolves to $CLAUDE_CONFIG_ROOT. Refresh writes the layer to the resolved root.\"\n  fi\n  if [[ \"$CODEX_GLOBAL_LEGACY\" == true ]]; then\n    echo \"⚠️ Codex global manifest is only at ~/.agents/.rig-global-manifest; CODEX_HOME resolves to $CODEX_GLOBAL_ROOT. Refresh writes the layer to the resolved root.\"\n  fi\n  echo \"GLOBAL_PHASE=run layers=$GLOBAL_LAYERS\"\nfi",
    "hook": "allow",
-   "line": 1720,
+   "line": 1726,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "# rig-upgrade 4a: refresh the global layer through install.sh\nif [[ \"${HAVE_GLOBAL:-false}\" != true ]]; then\n  echo \"Global refresh: no global layer installed (skipping)\"\nelse\n  if [[ \"${CLAUDE_GLOBAL:-false}\" == true && \"${CODEX_GLOBAL:-false}\" == true ]]; then\n    GLOBAL_SELECTION=\"both\"\n  elif [[ \"${CLAUDE_GLOBAL:-false}\" == true ]]; then\n    GLOBAL_SELECTION=\"claude\"\n  else\n    GLOBAL_SELECTION=\"codex\"\n  fi\n  if bash \"$INSTALLER_SRC/install.sh\" --global-only \\\n      --global-agent \"$GLOBAL_SELECTION\" --strategy agent-upgrade; then\n    GLOBAL_REFRESH_STATUS=0\n  else\n    GLOBAL_REFRESH_STATUS=$?\n  fi\n  case \"$GLOBAL_REFRESH_STATUS\" in\n    0) GLOBAL_UPDATED+=(\"global layer: $GLOBAL_LAYERS\") ;;\n    3) GLOBAL_UPDATED+=(\"global layer: refreshed; customized files need review (see the installer's conflicts[] above)\") ;;\n    *) echo \"⚠️ Global refresh failed (exit $GLOBAL_REFRESH_STATUS); the installed global files were left as they were.\" ;;\n  esac\nfi",
    "hook": "deny",
-   "line": 1842,
+   "line": 1848,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "CLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_DIR:-}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT%/}\"\nCLAUDE_CONFIG_ROOT=\"${CLAUDE_CONFIG_ROOT:-$HOME/.claude}\"\nif [[ \"${CLAUDE_GLOBAL:-false}\" != true ]]; then\n  echo \"Global CLAUDE.md: not installed (no Claude global layer; skipping)\"\nelse\n  diff -u \"$CLAUDE_CONFIG_ROOT/CLAUDE.md\" \"$INSTALLER_SRC/templates/global/CLAUDE.md\" || true\nfi",
    "hook": "allow",
-   "line": 1877,
+   "line": 1883,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "GLOBAL_UPDATED+=(\"CLAUDE.md: ## $section_name\")",
    "hook": "allow",
-   "line": 1899,
+   "line": 1905,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "GLOBAL_SKIPPED+=(\"CLAUDE.md: ## $section_name\")",
    "hook": "allow",
-   "line": 1903,
+   "line": 1909,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "if [[ \"${SKIP_PROJECT:-false}\" == true ]]; then\n  echo \"=== Global Rig upgrade complete ===\"\n  echo \"\"\n  if [[ ${#GLOBAL_UPDATED[@]} -gt 0 || ${#GLOBAL_SKIPPED[@]} -gt 0 ]]; then\n    echo \"Global layer:\"\n    for f in \"${GLOBAL_UPDATED[@]}\"; do printf '  updated: %s\\n' \"$f\"; done\n    for f in \"${GLOBAL_SKIPPED[@]}\"; do printf '  kept:    %s\\n' \"$f\"; done\n  else\n    echo \"Global layer: already current\"\n  fi\n  # Stop here for global-only runs.\nelse\n\necho \"=== Upgrade complete: $CURRENT_VERSION → $EXPECTED_VERSION (mode: $UPGRADE_MODE) ===\"\necho \"\"\n\nif [[ ${#UPGRADED[@]} -gt 0 ]]; then\n  echo \"Auto-updated (${#UPGRADED[@]}):\"\n  printf '  %s\\n' \"${UPGRADED[@]}\"\nelse\n  echo \"Auto-updated: (none — all files already current)\"\nfi\necho \"\"\n\nif [[ \"$UPGRADE_MODE\" == \"agent\" ]]; then\n  if [[ ${#CONVERGED[@]} -gt 0 ]]; then\n    echo \"Converged (structure-aware/three-way merge, customization preserved):\"\n    printf '  %s\\n' \"${CONVERGED[@]}\"\n  else\n    echo \"Converged: (none)\"\n  fi\n  echo \"\"\n  if [[ ${#AGENT_CONFLICTS[@]} -gt 0 ]]; then\n    echo \"Needs manual review (${#AGENT_CONFLICTS[@]} — see repair guidance presented in 2b-agent):\"\n    printf '  %s\\n' \"${AGENT_CONFLICTS[@]}\"\n  else\n    echo \"Needs manual review: (none — status was success)\"\n  fi\nelse\n  if [[ ${#CUSTOMIZED_ACCEPTED[@]} -gt 0 || ${#CUSTOMIZED_KEPT[@]} -gt 0 || ${#SKIPPED_BASE_BRANCH[@]} -gt 0 ]]; then\n    echo \"Reviewed (customized files):\"\n    for f in \"${CUSTOMIZED_ACCEPTED[@]}\"; do printf '  accepted: %s\\n' \"$f\"; done\n    for f in \"${CUSTOMIZED_KEPT[@]}\";    do printf '  kept:     %s\\n' \"$f\"; done\n    for f in \"${SKIPPED_BASE_BRANCH[@]}\"; do printf '  skipped (BASE_BRANCH only): %s\\n' \"$f\"; done\n  else\n    echo \"Reviewed: (no customized files)\"\n  fi\nfi\necho \"\"\n\nif [[ ${#FIXED[@]} -gt 0 ]]; then\n  echo \"Fixed (${#FIXED[@]}):\"\n  printf '  %s\\n' \"${FIXED[@]}\"\nfi\necho \"\"\n\nif [[ ${#DOCTOR_FAILURES[@]} -gt 0 ]]; then\n  echo \"bin/rig doctor: ${#DOCTOR_FAILURES[@]} gate failure(s):\"\n  printf '  %s\\n' \"${DOCTOR_FAILURES[@]}\"\nelse\n  echo \"bin/rig doctor: all gates passed (or unavailable — see Phase 3d)\"\nfi\necho \"\"\n\nif [[ ${#GLOBAL_UPDATED[@]} -gt 0 || ${#GLOBAL_SKIPPED[@]} -gt 0 ]]; then\n  echo \"Global layer:\"\n  for f in \"${GLOBAL_UPDATED[@]}\"; do printf '  updated: %s\\n' \"$f\"; done\n  for f in \"${GLOBAL_SKIPPED[@]}\"; do printf '  kept:    %s\\n' \"$f\"; done\nelif [[ \"${HAVE_GLOBAL:-false}\" == true ]]; then\n  echo \"Global layer: skipped\"\nelse\n  echo \"Global layer: none installed for this project's agents\"\nfi\nfi",
    "hook": "allow",
-   "line": 1913,
+   "line": 1919,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "test -d \"$REPO/.agents/skills\"\ntest -f \"$REPO/.agents/skills/rig-wrap/SKILL.md\"\ntest -f \"$REPO/.agents/skills/rig-wrap/references/command.md\"\ntest -f \"$REPO/.agents/skills/rig-post-merge/SKILL.md\"\ntest -f \"$REPO/.agents/skills/rig-post-merge/references/command.md\"",
    "hook": "allow",
-   "line": 2005,
+   "line": 2011,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "_rig_optin_installed() {\n  local name\n  for name in \"$@\"; do\n    if [[ -f \"$REPO/.claude/commands/$name.md\" || -f \"$REPO/.agents/skills/$name/SKILL.md\" ]]; then\n      return 0\n    fi\n  done\n  return 1\n}\nFEATURE_DOCS=false\nCONTRIBUTE=false\n_rig_optin_installed rig-doc-feature rig-doc-list rig-feature-context rig-refresh-feature-doc && FEATURE_DOCS=true\n_rig_optin_installed rig-gaps rig-propose && CONTRIBUTE=true\n\nCODEX_COMMAND_SOURCES=()\nfor src in \"$INSTALLER_SRC/templates/project/.claude/commands/\"*.md; do\n  [[ -f \"$src\" ]] || continue\n  case \"$(basename \"$src\" .md)\" in\n    rig-doc-feature|rig-doc-list|rig-feature-context|rig-refresh-feature-doc)\n      [[ \"$FEATURE_DOCS\" == true ]] || continue ;;\n    rig-gaps|rig-propose)\n      [[ \"$CONTRIBUTE\" == true ]] || continue ;;\n  esac\n  CODEX_COMMAND_SOURCES+=(\"$src\")\ndone\n\nCODEX_STAGE=$(mktemp -d)\npython3 \"$INSTALLER_SRC/installer/generate-codex-skills.py\" \\\n  --output \"$CODEX_STAGE\" \\\n  --base-branch \"$BASE_BRANCH\" \\\n  --skills-source \"$INSTALLER_SRC/templates/project/.claude/skills\" \\\n  \"${CODEX_COMMAND_SOURCES[@]}\"\n\n(cd \"$CODEX_STAGE\" && find . -type f | sed 's|^\\./||' | sort) | while IFS= read -r rel; do\n  if [[ ! -f \"$REPO/.agents/skills/$rel\" ]]; then\n    echo \"missing: .agents/skills/$rel\"\n  elif ! cmp -s \"$CODEX_STAGE/$rel\" \"$REPO/.agents/skills/$rel\"; then\n    echo \"differs: .agents/skills/$rel\"\n  fi\ndone\nrm -rf \"$CODEX_STAGE\"",
    "hook": "deny",
-   "line": 2023,
+   "line": 2029,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "REPAIR_ARGS=()\n[[ \"$FEATURE_DOCS\" == true ]] && REPAIR_ARGS+=(--feature-docs)\n[[ \"$CONTRIBUTE\" == true ]] && REPAIR_ARGS+=(--contribute)\nbash \"$INSTALLER_SRC/install.sh\" --project-only --target \"$REPO\" \\\n  \"${TRACKING_ARGS[@]}\" --base-branch \"$BASE_BRANCH\" \\\n  ${REPAIR_ARGS[@]+\"${REPAIR_ARGS[@]}\"} --strategy agent-upgrade",
    "hook": "deny",
-   "line": 2071,
+   "line": 2077,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "TOTAL_CHANGED=$((${#UPGRADED[@]} + ${#CONVERGED[@]} + ${#CUSTOMIZED_ACCEPTED[@]} + ${#FIXED[@]}))",
    "hook": "allow",
-   "line": 2091,
+   "line": 2097,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\nUPGRADE_BRANCH=\"chore/rig-upgrade-$EXPECTED_VERSION\"\ngit checkout -b \"$UPGRADE_BRANCH\"",
    "hook": "allow",
-   "line": 2140,
+   "line": 2146,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\nRIG_STAGE_PATHS=()\n_rig_stage_candidate() {\n  local p=\"$1\"\n  case \"$p\" in\n    \"\"|.git/*) return 0 ;;\n    .rig/*) [[ \"$TRACKING\" == \"repo\" ]] || return 0 ;;\n  esac\n  # Keep a path that exists, or one git still tracks (a Rig-removed file).\n  if [[ ! -e \"$p\" && -z \"$(git ls-files -- \"$p\")\" ]]; then return 0; fi\n  if git check-ignore -q -- \"$p\"; then return 0; fi\n  if [[ -z \"$(git status --porcelain -- \"$p\")\" ]]; then return 0; fi\n  RIG_STAGE_PATHS+=(\"$p\")\n}\nfor p in ${RIG_WRITTEN_PATHS[@]+\"${RIG_WRITTEN_PATHS[@]}\"}; do\n  _rig_stage_candidate \"$p\"\ndone\nRIG_REAL_STAGED=${#RIG_STAGE_PATHS[@]}\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  for p in .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\\n           .rig/install-targets.json .rig/contextual-tips.sh; do\n    _rig_stage_candidate \"$p\"\n  done\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 && \"$RIG_REAL_STAGED\" -eq 0 ]]; then\n  # RIG_WRITTEN_PATHS named nothing that changed (e.g. the accumulators were\n  # lost between shell sessions), so only VERSION/manifest bookkeeping would\n  # be committed without the content it describes.\n  echo \"❌ Only .rig bookkeeping files would be staged; RIG_WRITTEN_PATHS names none of the upgraded files.\"\n  echo \"   Nothing staged. Re-derive RIG_WRITTEN_PATHS from Phase 2, or stage the upgrade's files explicitly.\"\n  RIG_STAGE_PATHS=()\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 ]]; then\n  git add -A -- \"${RIG_STAGE_PATHS[@]}\"\nfi\ngit diff --cached --stat\n\n# Anything else changed under Rig-managed paths is listed, never auto-staged:\n# installer edits that print no path (settings.json hook wiring, [REPO_ROOT]\n# substitution, CLAUDE.md rewrites, the .codex/config.toml fallback merge,\n# executable-bit fixes) as well as unrelated user edits. The user decides.\nRIG_MANAGED_PATHSPECS=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\\n  ':(glob).opencode/commands/rig-*.md' ':(glob).opencode/skills/rig-*/SKILL.md' \\\n  CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  RIG_MANAGED_PATHSPECS+=(.rig)\nfi\nRIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${RIG_MANAGED_PATHSPECS[@]}\" \\\n  ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\\n  | awk 'substr($(0), 2, 1) != \" \"' || true)\nif [[ -n \"$RIG_LEFTOVER\" ]]; then\n  echo \"Not staged — other changes under Rig-managed paths (review each; stage only what you intend):\"\n  printf '%s\\n' \"$RIG_LEFTOVER\"\nfi",
    "hook": "allow",
-   "line": 2158,
+   "line": 2164,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
@@ -1270,14 +1270,14 @@
    "command": "cd \"$REPO\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]\"",
    "gate": "commit",
    "hook": "deny",
-   "line": 2225,
+   "line": 2231,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\ngit push -u origin \"$UPGRADE_BRANCH\"\ngh pr create --base \"$BASE_BRANCH\" --head \"$UPGRADE_BRANCH\" \\\n  --title \"chore(rig): upgrade to $EXPECTED_VERSION\" \\\n  --body \"Upgrades The Rig from $CURRENT_VERSION to $EXPECTED_VERSION. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 2235,
+   "line": 2241,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
