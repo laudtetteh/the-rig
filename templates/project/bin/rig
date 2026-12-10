@@ -7459,7 +7459,7 @@ sys.exit(3 if refusals else 0)
 PY
 }
 
-# ── Upgrade state retention (issue #928) ─────────────────────────────────────
+# ── Upgrade state retention ───────────────────────────────────────────────────
 # Upgrade reports and per-file backups accumulate on every upgrade and, until
 # this command existed, had no retention policy at all.
 #
