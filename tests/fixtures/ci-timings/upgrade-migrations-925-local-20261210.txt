@@ -1,0 +1,19 @@
+1..15
+ok 1 a three-step chain applies in order and records every id
+ok 2 replaying a completed chain is a true no-op
+ok 3 a gap in the record is filled by the unrecorded older steps
+ok 4 a layer below a step's floor stops with that step and the range
+ok 5 a precondition mismatch stops before applying and records only what ran
+ok 6 applied ids are recorded canonically without changing other state facts
+ok 7 dry run reports decisions and writes nothing
+ok 8 an unknown recorded id refuses the run as state-from-newer-installer
+ok 9 malformed or duplicate state is refused as structured JSON
+ok 10 a concurrent state change is refused and partial application stays truthful
+ok 11 a symlinked state file is refused
+ok 12 a realistic post-#924 record still selects the pre-split step
+ok 13 the pre-split brain step is provider-neutral across claude, codex and opencode
+ok 14 a symlinked global brain is skipped, not a chain halt
+ok 15 a customized global brain is preserved beside the split core and recorded once
+real 11.36
+user 7.41
+sys 3.34

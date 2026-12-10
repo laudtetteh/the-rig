@@ -69,7 +69,7 @@ def reserved_names(path: Path | None) -> set[str]:
         if explicit:
             raise FileNotFoundError(
                 f"reserved-name inventory not found: {path}") from None
-        return {"init"}  # Observed in the pinned V2.4.2 fixture.
+        return {"init"}  # Observed in the 2.4.2 fixture.
     names: set[str] = set()
     for raw in text.splitlines():
         entry = raw.split("#", 1)[0].strip()
