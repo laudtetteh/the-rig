@@ -682,10 +682,10 @@ PY
   python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-session-name.md" > "$snippet" <<'PY'
 import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
-start = content.index("then refresh every captured identity field")
+start = content.index("already have attached its native ID through UserPromptSubmit")
 start = content.index("```bash\n", start) + len("```bash\n")
-end = content.index("\n```", start)
-print(content[start:end])
+end = content.index("```", start)
+print(content[start:end].rstrip())
 PY
   cat >> "$snippet" <<'SH'
 CURRENT_JSON=$("$REPO/bin/rig" session current --json) || exit 1

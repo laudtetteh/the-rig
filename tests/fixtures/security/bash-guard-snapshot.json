@@ -12,14 +12,14 @@
   {
    "command": "\"$REPO/bin/rig\" --help            # /rig-do --help\n\"$REPO/bin/rig\" <verb> --help     # /rig-do <verb> --help",
    "hook": "allow",
-   "line": 112,
+   "line": 113,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-do.md"
   },
   {
    "command": "cd <REPO> && bin/rig claude <args...>\ncd <REPO> && bin/rig codex <args...>",
    "hook": "allow",
-   "line": 137,
+   "line": 138,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-do.md"
   },
@@ -213,30 +213,30 @@
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
   {
-   "command": "REPO=$(git rev-parse --show-toplevel 2>/dev/null)\nSESSION_JSON=$(\"$REPO/bin/rig\" session resolve --json) || {\n  echo \"Unable to resolve this session unambiguously; stop before writing session state.\"\n  exit 1\n}\nSESSION_FILE=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"session_file\"])')\nSESSION_UUID=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\nTENTATIVE_NAME=$(SESSION_F=\"$SESSION_FILE\" python3 -c 'import json,os; d=json.load(open(os.environ[\"SESSION_F\"])); print(d.get(\"names\",{}).get(\"tentative\") or d.get(\"tentative_name\") or \"\")')\nNAMING_EVIDENCE=$(SESSION_F=\"$SESSION_FILE\" python3 -c 'import json,os; d=json.load(open(os.environ[\"SESSION_F\"])); e=d.get(\"naming_evidence\",{}).get(\"progress_titles\",[]) if isinstance(d.get(\"naming_evidence\",{}),dict) else []; print(\"\\n\".join(str(x) for x in e if str(x).strip()))' 2>/dev/null || true)",
-   "hook": "allow",
-   "line": 407,
-   "opencode": "allow",
-   "path": "templates/project/.claude/commands/rig-post-merge.md"
-  },
-  {
-   "command": "grep \"^## .*<!-- sid:${SESSION_UUID} -->\" \"$RIG_DIR/memory/PROGRESS.md\" 2>/dev/null || true",
-   "hook": "allow",
-   "line": 426,
-   "opencode": "allow",
-   "path": "templates/project/.claude/commands/rig-post-merge.md"
-  },
-  {
    "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
    "hook": "allow",
-   "line": 445,
+   "line": 405,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
   {
-   "command": "# Final completion is separate from the already performed exact-SHA merge\n# acknowledgement. Confirm that this session record still shows it and that\n# no newer reminder arrived while the user considered the suggested name.\nCURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || {\n  exit 1\n}\nCURRENT_UUID=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"$SESSION_UUID\" && \"$CURRENT_UUID\" == \"$SESSION_UUID\" ]] || {\n  echo \"Session identity changed; stop before clearing or completing it.\" >&2\n  exit 1\n}\nSESSION_F=\"$SESSION_FILE\" MERGE_SHA=\"$POST_MERGE_ACK_SHA\" RIG_DIR=\"$RIG_DIR\" python3 -c '\nimport json,os,sys\nrecord=json.load(open(os.environ[\"SESSION_F\"]))\nobligation=record.get(\"obligations\",{}).get(\"post_merge\",{})\nmarker=os.path.join(os.environ[\"RIG_DIR\"],\"memory\",\".post-merge-pending\")\nif os.path.lexists(marker):\n    sys.exit(\"A merge reminder appeared after acknowledgement; leave this session active.\")\nacknowledged=(obligation.get(\"merge_sha\")==os.environ[\"MERGE_SHA\"] and\n              obligation.get(\"pending\") is False and obligation.get(\"acknowledged_at\"))\nno_obligation=(not obligation.get(\"merge_sha\") and obligation.get(\"pending\") is not True and\n               record.get(\"flags\",{}).get(\"post_merge_pending\") is not True)\nif not (acknowledged or no_obligation):\n    sys.exit(\"Exact processed merge is not acknowledged; leave this session active.\")' || exit 1\n\"$REPO/bin/rig\" session-name set --final --complete \\\n  --post-merge-ack-sha=\"$POST_MERGE_ACK_SHA\" \"$CONFIRMED_NAME\"",
+   "command": "if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n  \"$REPO/bin/rig\" session-name suggest --json); then\n  printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n  exit 1\nfi\nNAMING_ANCHOR=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\nNAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\nprintf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"\nif [[ -z \"${POST_MERGE_SESSION_ANCHOR:-}\" || \"$NAMING_ANCHOR\" != \"$POST_MERGE_SESSION_ANCHOR\" ]]; then\n  echo \"Conversation-only suggestion: no exact acknowledged session anchor. Retain the post-merge obligation; do not call session-name set or write session state. Stop here.\"\n  exit 1\nfi",
    "hook": "allow",
-   "line": 484,
+   "line": 431,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-post-merge.md"
+  },
+  {
+   "command": "CURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\nCURRENT_ANCHOR=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"${POST_MERGE_SESSION_ANCHOR:-}\" && \"$CURRENT_ANCHOR\" == \"$POST_MERGE_SESSION_ANCHOR\" ]] || exit 1",
+   "hook": "allow",
+   "line": 456,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-post-merge.md"
+  },
+  {
+   "command": "\"$REPO/bin/rig\" session-name set --final --complete \\\n  --post-merge-ack-sha=\"$POST_MERGE_ACK_SHA\" \"$CONFIRMED_NAME\"",
+   "hook": "allow",
+   "line": 464,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
@@ -472,30 +472,30 @@
    "path": "templates/project/.claude/commands/rig-review.md"
   },
   {
-   "command": "REPO=$(git rev-parse --show-toplevel 2>/dev/null)\nSESSION_JSON=$(\"$REPO/bin/rig\" session current --json 2>/dev/null || true)\nSESSION_FILE=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get(\"session_file\") or \"\")' 2>/dev/null || true)\nSESSION_UUID=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get(\"anchor\") or \"\")' 2>/dev/null || true)\nTENTATIVE_NAME=\"\"\nif [[ -n \"$SESSION_FILE\" ]]; then\n  TENTATIVE_NAME=$(SESSION_F=\"$SESSION_FILE\" python3 -c 'import json,os; d=json.load(open(os.environ[\"SESSION_F\"])); print(d.get(\"names\",{}).get(\"tentative\") or d.get(\"tentative_name\") or \"\")')\nfi",
-   "hook": "allow",
-   "line": 49,
-   "opencode": "allow",
-   "path": "templates/project/.claude/commands/rig-session-name.md"
-  },
-  {
-   "command": "SESSION_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\nSESSION_FILE=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_file\") or \"\")')\nSESSION_UUID=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"$SESSION_FILE\" && -n \"$SESSION_UUID\" ]] || exit 1\nTENTATIVE_NAME=$(SESSION_F=\"$SESSION_FILE\" python3 -c 'import json,os; d=json.load(open(os.environ[\"SESSION_F\"])); print(d.get(\"names\",{}).get(\"tentative\") or d.get(\"tentative_name\") or \"\")')",
-   "hook": "allow",
-   "line": 66,
-   "opencode": "allow",
-   "path": "templates/project/.claude/commands/rig-session-name.md"
-  },
-  {
    "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
    "hook": "allow",
-   "line": 116,
+   "line": 20,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-session-name.md"
   },
   {
-   "command": "CURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\nCURRENT_UUID=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"$SESSION_UUID\" && \"$CURRENT_UUID\" == \"$SESSION_UUID\" ]] || {\n  echo \"Session identity changed; stop before naming another session.\" >&2\n  exit 1\n}\n\"$REPO/bin/rig\" session-name set --tentative \"$CONFIRMED_NAME\" # early\n\"$REPO/bin/rig\" session-name set --final \"$CONFIRMED_NAME\"     # mid-session/final",
+   "command": "   if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n     \"$REPO/bin/rig\" session-name suggest --json); then\n     printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n     exit 1\n   fi\n   NAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\n   NAMING_ANCHOR=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\n   printf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"",
    "hook": "allow",
-   "line": 211,
+   "line": 47,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-session-name.md"
+  },
+  {
+   "command": "   SESSION_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\n   SESSION_FILE=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_file\") or \"\")')\n   SESSION_UUID=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n   [[ -n \"$SESSION_FILE\" && -n \"$SESSION_UUID\" ]] || exit 1",
+   "hook": "allow",
+   "line": 72,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-session-name.md"
+  },
+  {
+   "command": "   [[ -n \"$NAMING_ANCHOR\" && \"$SESSION_UUID\" == \"$NAMING_ANCHOR\" ]] || exit 1\n   \"$REPO/bin/rig\" session-name set --tentative \"$CONFIRMED_NAME\" # early\n   \"$REPO/bin/rig\" session-name set --final \"$CONFIRMED_NAME\"     # later",
+   "hook": "allow",
+   "line": 83,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-session-name.md"
   },
@@ -1255,14 +1255,14 @@
   {
    "command": "cd \"$REPO\"\nUPGRADE_BRANCH=\"chore/rig-upgrade-$EXPECTED_VERSION\"\ngit checkout -b \"$UPGRADE_BRANCH\"",
    "hook": "allow",
-   "line": 2137,
+   "line": 2140,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\nRIG_STAGE_PATHS=()\n_rig_stage_candidate() {\n  local p=\"$1\"\n  case \"$p\" in\n    \"\"|.git/*) return 0 ;;\n    .rig/*) [[ \"$TRACKING\" == \"repo\" ]] || return 0 ;;\n  esac\n  # Keep a path that exists, or one git still tracks (a Rig-removed file).\n  if [[ ! -e \"$p\" && -z \"$(git ls-files -- \"$p\")\" ]]; then return 0; fi\n  if git check-ignore -q -- \"$p\"; then return 0; fi\n  if [[ -z \"$(git status --porcelain -- \"$p\")\" ]]; then return 0; fi\n  RIG_STAGE_PATHS+=(\"$p\")\n}\nfor p in ${RIG_WRITTEN_PATHS[@]+\"${RIG_WRITTEN_PATHS[@]}\"}; do\n  _rig_stage_candidate \"$p\"\ndone\nRIG_REAL_STAGED=${#RIG_STAGE_PATHS[@]}\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  for p in .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\\n           .rig/install-targets.json .rig/contextual-tips.sh; do\n    _rig_stage_candidate \"$p\"\n  done\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 && \"$RIG_REAL_STAGED\" -eq 0 ]]; then\n  # RIG_WRITTEN_PATHS named nothing that changed (e.g. the accumulators were\n  # lost between shell sessions), so only VERSION/manifest bookkeeping would\n  # be committed without the content it describes.\n  echo \"❌ Only .rig bookkeeping files would be staged; RIG_WRITTEN_PATHS names none of the upgraded files.\"\n  echo \"   Nothing staged. Re-derive RIG_WRITTEN_PATHS from Phase 2, or stage the upgrade's files explicitly.\"\n  RIG_STAGE_PATHS=()\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 ]]; then\n  git add -A -- \"${RIG_STAGE_PATHS[@]}\"\nfi\ngit diff --cached --stat\n\n# Anything else changed under Rig-managed paths is listed, never auto-staged:\n# installer edits that print no path (settings.json hook wiring, [REPO_ROOT]\n# substitution, CLAUDE.md rewrites, the .codex/config.toml fallback merge,\n# executable-bit fixes) as well as unrelated user edits. The user decides.\nRIG_MANAGED_PATHSPECS=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\\n  ':(glob).opencode/commands/rig-*.md' ':(glob).opencode/skills/rig-*/SKILL.md' \\\n  CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  RIG_MANAGED_PATHSPECS+=(.rig)\nfi\nRIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${RIG_MANAGED_PATHSPECS[@]}\" \\\n  ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\\n  | awk 'substr($(0), 2, 1) != \" \"' || true)\nif [[ -n \"$RIG_LEFTOVER\" ]]; then\n  echo \"Not staged — other changes under Rig-managed paths (review each; stage only what you intend):\"\n  printf '%s\\n' \"$RIG_LEFTOVER\"\nfi",
    "hook": "allow",
-   "line": 2155,
+   "line": 2158,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
@@ -1270,14 +1270,14 @@
    "command": "cd \"$REPO\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]\"",
    "gate": "commit",
    "hook": "deny",
-   "line": 2222,
+   "line": 2225,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\ngit push -u origin \"$UPGRADE_BRANCH\"\ngh pr create --base \"$BASE_BRANCH\" --head \"$UPGRADE_BRANCH\" \\\n  --title \"chore(rig): upgrade to $EXPECTED_VERSION\" \\\n  --body \"Upgrades The Rig from $CURRENT_VERSION to $EXPECTED_VERSION. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 2232,
+   "line": 2235,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
@@ -1486,58 +1486,51 @@
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
-   "command": "REPO=$(git rev-parse --show-toplevel 2>/dev/null)\nTASK_INVENTORY_JSON=$(\"$REPO/bin/rig\" task inventory --json) || exit 1\nRIG_DIR=$(printf '%s' \"$TASK_INVENTORY_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"rig_dir\"])')\nSESSION_JSON=$(\"$REPO/bin/rig\" session resolve --json) || {\n  echo \"Unable to resolve this session unambiguously; stop before writing snapshot state.\"\n  exit 1\n}\nSESSION_FILE=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"session_file\"])')\nSESSION_UUID=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\nTENTATIVE_NAME=$(SESSION_F=\"$SESSION_FILE\" python3 -c 'import json,os; d=json.load(open(os.environ[\"SESSION_F\"])); print(d.get(\"names\",{}).get(\"tentative\") or d.get(\"tentative_name\") or \"\")')\nNAMING_EVIDENCE=$(SESSION_F=\"$SESSION_FILE\" python3 -c 'import json,os; d=json.load(open(os.environ[\"SESSION_F\"])); e=d.get(\"naming_evidence\",{}).get(\"progress_titles\",[]) if isinstance(d.get(\"naming_evidence\",{}),dict) else []; print(\"\\n\".join(str(x) for x in e if str(x).strip()))' 2>/dev/null || true)",
+   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
    "hook": "allow",
    "line": 2361,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
-   "command": "grep \"^## .*<!-- sid:${SESSION_UUID} -->\" \"$RIG_DIR/memory/PROGRESS.md\" 2>/dev/null || true",
+   "command": "if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n  \"$REPO/bin/rig\" session-name suggest --json); then\n  printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n  exit 1\nfi\nSESSION_UUID=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\nNAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\nprintf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"\nif [[ -z \"$SESSION_UUID\" ]]; then\n  echo \"Conversation-only suggestion: session identity is unresolved. Do not clear the wrap obligation, call session-name set, or write session state. Stop here.\"\n  exit 1\nfi",
    "hook": "allow",
-   "line": 2389,
+   "line": 2387,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
-   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "command": "CURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\nCURRENT_UUID=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"$SESSION_UUID\" && \"$CURRENT_UUID\" == \"$SESSION_UUID\" ]] || exit 1\nWRAP_CLEAR_JSON=$(\"$REPO/bin/rig\" session obligation clear --kind wrap \\\n  --adopt-legacy-if-marker-token \"${WRAP_MARKER_TOKEN:-}\" --json) || exit 1\nprintf '%s\\n' \"$WRAP_CLEAR_JSON\"\n\"$REPO/bin/rig\" session-name set --final --complete \"$CONFIRMED_NAME\"",
    "hook": "allow",
-   "line": 2413,
-   "opencode": "allow",
-   "path": "templates/project/.claude/commands/rig-wrap.md"
-  },
-  {
-   "command": "# Clear only this exact session's wrap obligation while its active record is\n# still resolvable. Adopt an older unscoped marker only if it has not changed\n# since the workflow lock was acquired and no unexpanded untagged stub remains;\n# another session may add one while this session waits for name confirmation.\nCURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || {\n  exit 1\n}\nCURRENT_UUID=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"$SESSION_UUID\" && \"$CURRENT_UUID\" == \"$SESSION_UUID\" ]] || {\n  echo \"Session identity changed; stop before clearing or completing it.\" >&2\n  exit 1\n}\nWRAP_CLEAR_JSON=$(\"$REPO/bin/rig\" session obligation clear --kind wrap \\\n  --adopt-legacy-if-marker-token \"${WRAP_MARKER_TOKEN:-}\" --json) || exit 1\nprintf '%s\\n' \"$WRAP_CLEAR_JSON\"\n\"$REPO/bin/rig\" session-name set --final --complete \"$CONFIRMED_NAME\"",
-   "hook": "allow",
-   "line": 2454,
+   "line": 2411,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# orphan-session-scan:start\nSESSION_DIR=\"$RIG_DIR/memory/sessions\"\nDONE_DIR=\"$SESSION_DIR/done\"\nfor f in \"$SESSION_DIR\"/session-*.json; do\n  [[ -f \"$f\" ]] || continue\n  STATUS=$(python3 - \"$f\" <<'PY'\nimport json, sys\nd = json.load(open(sys.argv[1]))\nprint(d.get('lifecycle', {}).get('state') or d.get('status', ''))\nPY\n  ) || continue\n  STARTED=$(python3 - \"$f\" <<'PY'\nimport json, sys\nd = json.load(open(sys.argv[1]))\nprint(d.get('created_at') or d.get('started_at') or '?')\nPY\n  ) || continue\n  NAME=$(python3 - \"$f\" <<'PY'\nimport json, sys\nd = json.load(open(sys.argv[1]))\nprint(d.get('names', {}).get('tentative') or d.get('tentative_name') or d.get('anchor', '?'))\nPY\n  ) || continue\n  if [[ \"$STATUS\" == \"active\" ]]; then\n    echo \"⚠ Orphan session (active, unwrapped): $NAME (started $STARTED, file: $(basename \"$f\"))\"\n  elif [[ \"$STATUS\" == \"complete\" ]]; then\n    # complete but not moved to done/ — write step finished but rename was interrupted\n    echo \"⚠ Orphan session (complete, not moved to done/): $NAME (file: $(basename \"$f\"))\"\n    echo \"   Move manually: mv '$f' '$DONE_DIR/'\"\n  fi\ndone\n# orphan-session-scan:end",
    "hook": "allow",
-   "line": 2491,
+   "line": 2433,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# The exact wrap obligation was cleared in Step 5 before the record moved to done/.\n\n# Clear this session's compact checkpoint — the full snapshot supersedes it\nrm -f \"$RIG_DIR/memory/.compact-checkpoint-${PPID}.md\" 2>/dev/null || true\n\n# Clear /tmp UUID sentinel (session file already moved to done/ by naming step)\n# The atomic session-name writer removes the matching legacy sentinel on completion.",
    "hook": "allow",
-   "line": 2538,
+   "line": 2480,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# transcript-pruning:start\nTRANSCRIPT_AGENT=\"CURRENT_AGENT\"\n\nif [[ \"$TRANSCRIPT_AGENT\" == \"claude\" ]]; then\n  echo \"Transcript pruning skipped: Claude project directory mapping can collide between repositories.\"\nelif [[ \"$TRANSCRIPT_AGENT\" == \"codex\" ]]; then\n  echo \"Transcript pruning skipped: Codex has no documented project-scoped transcript directory.\"\nelse\n  echo \"Transcript pruning skipped: current agent identity is unavailable.\"\nfi\n# transcript-pruning:end",
    "hook": "allow",
-   "line": 2580,
+   "line": 2522,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# permission-scan:start\nif [[ -f \"$RIG_DIR/memory/.fewer-prompts-enabled\" ]]; then\n  echo \"Permission scan skipped: Claude transcript directory mapping can collide between repositories; no project-owned transcript binding is available.\"\nfi\n# permission-scan:end",
    "hook": "allow",
-   "line": 2625,
+   "line": 2567,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
@@ -1593,7 +1586,7 @@
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" add .rig/tasks/done/TASK_[name].md\nif git -C \"$ROOT\" ls-files --error-unmatch -- .rig/tasks/active/TASK_[name].md >/dev/null 2>&1; then\n  git -C \"$ROOT\" add -u -- .rig/tasks/active/TASK_[name].md\nfi",
    "hook": "allow",
-   "line": 271,
+   "line": 272,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1601,7 +1594,7 @@
    "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$ROOT/.rig/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push origin [BASE_BRANCH]",
    "gate": "commit",
    "hook": "deny",
-   "line": 281,
+   "line": 282,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1609,14 +1602,21 @@
    "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" checkout -b chore/post-merge-[N]\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$ROOT/.rig/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push -u origin chore/post-merge-[N]",
    "gate": "commit",
    "hook": "deny",
-   "line": 293,
+   "line": 294,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
   {
    "command": "gh pr create --title \"chore: post-merge housekeeping for PR #N\" \\\n  --body \"Memory updates and task file move for merged PR #N.\" \\\n  --label \"type: chore\" --base [BASE_BRANCH]",
    "hook": "allow",
-   "line": 313,
+   "line": 314,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
+  },
+  {
+   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 369,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1851,56 +1851,56 @@
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\ncd \"$ROOT\"\nGIT_EXCLUDE=$(git rev-parse --git-path info/exclude)\n[[ \"$GIT_EXCLUDE\" == /* ]] || GIT_EXCLUDE=\"$ROOT/$GIT_EXCLUDE\"\nTRACKING=\"repo\"\nif [[ -f .rigpath ]]; then\n  IFS= read -r RIGPATH_DIR < .rigpath || true\n  RIGPATH_DIR=\"${RIGPATH_DIR%$'\\r'}\"\n  TRACKING=\"external\"\n  [[ \"$RIGPATH_DIR\" == \"$HOME/.rig/projects/\"* ]] && TRACKING=\"stealth\"\nelif [[ -z \"$(git ls-files -- .rig/)\" ]] && \\\n     { grep -qF '.rig/' \"$GIT_EXCLUDE\" 2>/dev/null || grep -qF '.rig/' .gitignore 2>/dev/null; }; then\n  TRACKING=\"local\"\nfi\necho \"Tracking mode: $TRACKING\"",
    "hook": "allow",
-   "line": 578,
+   "line": 583,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "git checkout -b chore/rig-upgrade-vX.Y.Z",
    "hook": "allow",
-   "line": 600,
+   "line": 605,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\ncd \"$ROOT\"\nGIT_EXCLUDE=$(git rev-parse --git-path info/exclude)\n[[ \"$GIT_EXCLUDE\" == /* ]] || GIT_EXCLUDE=\"$ROOT/$GIT_EXCLUDE\"\nTRACKING=\"repo\"\nRIG_DIR=\"$ROOT/.rig\"\nif [[ -f .rigpath ]]; then\n  TRACKING=\"external\"\n  IFS= read -r RIG_DIR < .rigpath || true\n  RIG_DIR=\"${RIG_DIR%$'\\r'}\"\nelif [[ -z \"$(git ls-files -- .rig/)\" ]] && \\\n     { grep -qF '.rig/' \"$GIT_EXCLUDE\" 2>/dev/null || grep -qF '.rig/' .gitignore 2>/dev/null; }; then\n  TRACKING=\"local\"\nfi\nUPGRADE_LOG=$(git rev-parse --git-path rig-upgrade.log)\n[[ \"$UPGRADE_LOG\" == /* ]] || UPGRADE_LOG=\"$ROOT/$UPGRADE_LOG\"\nif [[ ! -f \"$UPGRADE_LOG\" ]]; then\n  echo \"❌ No installer log at $UPGRADE_LOG — re-run Step 4 before staging.\"\nelif [[ -f \"$UPGRADE_LOG.failed\" ]]; then\n  echo \"❌ The last Step 4 installer run failed — fix it and re-run Step 4 before staging.\"\nelif [[ -f \"$RIG_DIR/VERSION\" && \"$UPGRADE_LOG\" -ot \"$RIG_DIR/VERSION\" ]]; then\n  echo \"❌ $UPGRADE_LOG is older than $RIG_DIR/VERSION (stale log) — re-run Step 4 before staging.\"\nelse\n  ESC=$(printf '\\033')\n  WRITTEN=()\n  while IFS= read -r line; do\n    msg=\"${line#*✓ }\"\n    path=\"\"\n    case \"$msg\" in\n      \"Merged .claude/settings.json\"*|\"Updated moved-project paths in .claude/settings.json\"*)\n        path=\".claude/settings.json\" ;;\n      \"Updated (overwritten): \"*) path=\"${msg#Updated (overwritten): }\" ;;\n      \"Updated: \"*)               path=\"${msg#Updated: }\" ;;\n      \"Converged: \"*)             path=\"${msg#Converged: }\" ;;\n      \"Created: \"*)               path=\"${msg#Created: }\" ;;\n      \"Removed obsolete legacy hook: \"*) path=\"${msg#Removed obsolete legacy hook: }\" ;;\n      \"Created \"*)                path=\"${msg#Created }\" ;;\n      \"Updated \"*)                path=\"${msg#Updated }\" ;;\n      \"Overwrote \"*)              path=\"${msg#Overwrote }\" ;;\n    esac\n    # Project-layer copy helpers print paths relative to the external Rig\n    # dir in stealth/external mode (\"Created processes/X.md\"); never let such a\n    # line stage a same-named project file.\n    if [[ -n \"$path\" && \"$RIG_DIR\" != \"$ROOT/.rig\" && \"$path\" != .rig/* && -e \"$RIG_DIR/$path\" ]]; then\n      path=\"\"\n    fi\n    [[ -n \"$path\" ]] && WRITTEN+=(\"$path\")\n  done < <(sed \"s/${ESC}\\[[0-9;]*m//g\" \"$UPGRADE_LOG\")\n  if [[ \"$TRACKING\" == \"repo\" ]]; then\n    WRITTEN+=(.rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\\n      .rig/install-targets.json .rig/contextual-tips.sh)\n  fi\n  BOOKKEEPING=\" .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json .rig/install-targets.json .rig/contextual-tips.sh \"\n  STAGE=()\n  REAL_CHANGES=0\n  for p in ${WRITTEN[@]+\"${WRITTEN[@]}\"}; do\n    case \"$p\" in\n      .git/*) continue ;;\n      .rig/*) [[ \"$TRACKING\" == \"repo\" ]] || continue ;;\n    esac\n    if [[ ! -e \"$p\" && -z \"$(git ls-files -- \"$p\")\" ]]; then continue; fi\n    if git check-ignore -q -- \"$p\"; then continue; fi\n    if [[ -z \"$(git status --porcelain -- \"$p\")\" ]]; then continue; fi\n    STAGE+=(\"$p\")\n    [[ \"$BOOKKEEPING\" == *\" $p \"* ]] || REAL_CHANGES=$((REAL_CHANGES + 1))\n  done\n  if [[ ${#STAGE[@]} -gt 0 && \"$REAL_CHANGES\" -eq 0 ]]; then\n    # Only installer bookkeeping would be committed: the log no longer names\n    # the files this upgrade changed (e.g. it was rotated), so staging now\n    # would commit VERSION/manifest without the content they describe.\n    echo \"❌ Only .rig bookkeeping files would be staged; the installer log names none of the upgraded files.\"\n    echo \"   Nothing staged. Review 'git status', then stage the upgrade's files explicitly.\"\n    STAGE=()\n  fi\n  if [[ ${#STAGE[@]} -gt 0 ]]; then\n    git add -A -- \"${STAGE[@]}\"\n  fi\n  git diff --cached --stat\n  MANAGED=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\\n    CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')\n  if [[ \"$TRACKING\" == \"repo\" ]]; then MANAGED+=(.rig); fi\n  LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${MANAGED[@]}\" \\\n    ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\\n    | awk 'substr($0, 2, 1) != \" \"' || true)\n  if [[ -n \"$LEFTOVER\" ]]; then\n    echo \"Not staged — other changes under Rig-managed paths (review each; stage only what you intend):\"\n    printf '%s\\n' \"$LEFTOVER\"\n  fi\nfi",
    "hook": "allow",
-   "line": 618,
+   "line": 623,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\nRIG_DIR=\"$ROOT/.rig\"\nif [ -f \"$ROOT/.rigpath\" ]; then IFS= read -r RIG_DIR < \"$ROOT/.rigpath\"; RIG_DIR=\"${RIG_DIR%$'\\r'}\"; fi\nUPGRADE_LOG=$(git rev-parse --git-path rig-upgrade.log)\n[[ \"$UPGRADE_LOG\" == /* ]] || UPGRADE_LOG=\"$ROOT/$UPGRADE_LOG\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig vX.Y.Z [#N]\" \\\n  && rm -f \"$UPGRADE_LOG\" \"$UPGRADE_LOG.failed\"",
    "hook": "allow",
-   "line": 719,
+   "line": 724,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "ROOT=$(git rev-parse --show-toplevel)\nBASE_BRANCH=$(grep \"^base-branch:\" \"$ROOT/CLAUDE.md\" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]' || true)\nBASE_BRANCH=\"${BASE_BRANCH:-main}\"\ngit push -u origin chore/rig-upgrade-vX.Y.Z\ngh pr create --base \"$BASE_BRANCH\" --head chore/rig-upgrade-vX.Y.Z \\\n  --title \"chore(rig): upgrade to vX.Y.Z\" \\\n  --body \"Upgrades The Rig from vOLD to vNEW. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 732,
+   "line": 737,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "install.sh --project-only --target \"$(pwd)\" --tracking repo --strategy agent-plan",
    "hook": "allow",
-   "line": 823,
+   "line": 828,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "install.sh --project-only --target \"$(pwd)\" --tracking repo --strategy agent-upgrade",
    "hook": "allow",
-   "line": 840,
+   "line": 845,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
    "command": "bin/rig upgrade rollback --last --dry-run\nbin/rig upgrade rollback --id <rollback-id> --dry-run\nbin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>",
    "hook": "allow",
-   "line": 1017,
+   "line": 1022,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   }

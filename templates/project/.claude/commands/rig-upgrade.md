@@ -2122,13 +2122,16 @@ For `repo`, `local`, and `external`, recommend the branch strategy first:
 
 - `$TOTAL_CHANGED` > 3: "**Commit strategy:** `$TOTAL_CHANGED` files were
   modified — use a branch and PR, even if `housekeeping: direct-push` is set.
-  `housekeeping: direct-push` applies to memory commits (PROGRESS.md, task
-  file moves) — not to upgrades that modify hooks, commands, and process
-  files."
+  The setting governs every direct push to the base branch, upgrades included;
+  the small-upgrade allowance below does not apply to four or more files."
 - `$TOTAL_CHANGED` <= 3: "**Commit strategy:** Only `$TOTAL_CHANGED` file(s)
   changed — a direct `chore(rig): upgrade to $EXPECTED_VERSION [#N]` commit to
-  `$BASE_BRANCH` is acceptable if `housekeeping: direct-push` is set;
-  otherwise use a branch and PR."
+  `$BASE_BRANCH` is acceptable only if `housekeeping: direct-push` is set.
+  With `pr-required`, use a branch and PR. With `ask`, ask the user to choose
+  `direct-push` for this commit or a branch and PR before committing."
+
+If the choice changes `CLAUDE.md`, include it in `$TOTAL_CHANGED` and recount
+before applying the 1–3-file allowance. Four or more files still require a PR.
 
 When the user wants to commit, run these steps in order.
 

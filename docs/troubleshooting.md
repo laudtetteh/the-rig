@@ -328,19 +328,23 @@ omitting work from the current one.
 **Cause:** The current conversation or exact session record was resolved
 incorrectly, or evidence from another session entered the suggestion.
 
-**How naming works:** The current conversation is authoritative. `/rig-wrap` resolves
-the exact active Rig session and may cross-check only PROGRESS entries tagged with
-that session's UUID and a compact checkpoint with the matching anchor. Legacy
-`<!-- session-end -->` ranges and snapshot dates are housekeeping signals, not
-naming boundaries.
+**How naming works:** Every naming entry point calls the shared session-name
+generator with evidence reconciled for the exact current session, including
+completed work carried across validated continuations and compactions. The
+generator applies one naming contract to `/rig-session-name`, `/rig-wrap`,
+`/rig-post-merge`, aliases, and provider surfaces. Progress entries, snapshots,
+markers, branch history, and other session records are not independent evidence;
+only session-tagged records reached through the validated continuation chain may
+help recover work already established by the current conversation.
 
 **Fixes:**
 
 - Check `bin/rig session current --json` and `bin/rig session doctor --json` for
   unresolved identity or ambiguous records. Repair the reported identity problem
   before completing a session record.
-- Compare the proposed name with work actually done in this conversation. Discard
-  unrelated PROGRESS entries, checkpoints, and project history as naming evidence.
+- Compare the proposed name with work completed across this exact session, including
+  earlier segments carried through compaction. Discard unrelated PROGRESS entries,
+  checkpoints, and project history as naming evidence.
 - If exact recovery is unavailable, `/rig-wrap` may refresh shared project memory
   and `CONTEXT_SNAPSHOT.md` but skips final session-record mutation. Ambiguous,
   duplicate, malformed, or unsafe records stop the write workflow entirely.
@@ -456,12 +460,21 @@ same text prefixed with `Blocked:` instead of `ERROR:`.
 replaying history (rebase, cherry-pick, revert, or another sequencer run).
 For other guarded commits on those branches:
 
-- Without `housekeeping: direct-push` in the project `CLAUDE.md`, every guarded
-  direct commit is blocked with the first message.
+- With the fresh `housekeeping: pr-required` default, every guarded direct
+  commit is blocked with the first message.
 - With `housekeeping: direct-push`, a guarded direct commit is allowed only when
   its subject is a `chore` or `docs` Conventional Commit (for example
   `chore(rig): log session progress`). Any other type, such as `feat` or `fix`,
   is blocked with the second message.
+- With `housekeeping: ask`, the hook blocks with an instruction to ask the user
+  to choose `direct-push` for this commit or a feature branch and PR. A malformed
+  or duplicate value is refused.
+
+The `housekeeping: ask` commit-msg branch error is:
+
+```
+ERROR: Commit to 'main' blocked by housekeeping: ask. Ask the user, then set housekeeping: direct-push for this commit or use a feature branch and PR.
+```
 
 Ordinary terminal commits without `RIG_COMMIT_POLICY=guarded` are not checked by
 this guard. The `commit-msg` hook consumes the one-use approval before its branch
@@ -489,18 +502,18 @@ ERROR: Branch 'wip/no-prefix' does not use a configured branch prefix.
 Correct the setting to a comma-separated list of valid prefixes, or rename the
 branch to start with one of the configured prefixes.
 
-**Fix for solo or housekeeping projects** that legitimately commit housekeeping
-changes directly to `main` (e.g. post-merge memory updates): make sure your
-project's `CLAUDE.md` contains this line. The scaffolded `CLAUDE.md` ships with
-it, so it is only missing if it was removed or changed:
+**Fix for projects** that deliberately commit housekeeping changes directly to
+`main` (e.g. post-merge memory updates): set this explicit opt-in in the
+project's `CLAUDE.md`:
 
 ```
 housekeeping: direct-push
 ```
 
 This setting permits direct guarded commits only for `chore` and `docs`
-subjects. Feature and fix work still needs a branch. To block every guarded
-direct commit, set `housekeeping: pr-required` instead.
+subjects. Feature and fix work still needs a branch. Keep the default
+`housekeeping: pr-required` to require a PR, or set `housekeeping: ask` to
+require an explicit choice before a base-branch housekeeping commit.
 
 ---
 
@@ -637,10 +650,12 @@ paths, then preview a project-only upgrade before applying it:
 Use your project's actual tracking mode (`repo`, `local`, `external`, or
 `stealth`) and pass `--rig-dir` for a custom external Rig directory. The
 installer preserves user-owned `.opencode` files and does not edit OpenCode
-project config, plugins, or MCP settings. OpenCode global installation and
-native Rig session or protected-path hook support are unavailable in this
-project tier; installing again cannot enable them. The pinned runtime and
-tested modes are listed in the [runtime contract](opencode-runtime-contract.md).
+project config or MCP settings; it does install the four Rig-owned plugins
+under `.opencode/plugins/`. OpenCode global installation, a subagent control
+policy, commit-policy parity, and a wrap obligation remain unavailable in this
+project tier; native session binding and protected-path pre-write enforcement
+ship as project adapters. The pinned runtime and tested modes are listed in the
+[runtime contract](opencode-runtime-contract.md).
 
 ---
 

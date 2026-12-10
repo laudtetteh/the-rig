@@ -35,7 +35,7 @@ Follows `$RIG_DIR/processes/POST_MERGE_WORKFLOW.md`:
 6. Checks `$RIG_DIR/memory/ERRORS.md` and `$RIG_DIR/memory/RIG_GAPS.md` — prompts you to log anything unexpected or any workflow friction observed
 7. Makes a housekeeping commit if memory updates weren't included in the PR
 8. Acknowledges the exact processed merge SHA after housekeeping, independently of session naming
-9. **Suggests a session name** based on the merged PR via `/rig-session-name` logic (see below)
+9. **Suggests a complete session name** through the shared exact-session generator (see below)
 10. Surfaces the next priority and asks: **"What's next?"**
 
 ---
@@ -51,8 +51,8 @@ which PR merged if it's not clear from context.
 
 ### PR label setting
 
-Post-merge only touches labels when `housekeeping: pr-required` opens its
-housekeeping PR. Read the optional setting once:
+Post-merge only touches labels when a housekeeping PR is selected by
+`pr-required` or an `ask` choice. Read the optional setting once:
 
 <!-- pr-labels-read:start -->
 ```bash
@@ -393,131 +393,81 @@ fi
 
 ## Session naming step
 
-After the housekeeping commit (Step 6) and exact acknowledgement (Step 7),
-derive a session name suggestion using the same logic as `/rig-session-name`.
-The merged PR number is always known here, which
-makes this the most reliable naming signal in the system. Do **not** apply it
-automatically — present it for the user to confirm or tweak.
+After housekeeping and the exact merge acknowledgement in Step 7, derive the name
+using `$RIG_DIR/rules/session-naming.md`. Include the just-merged PR and every other
+completed work unit attributable to this active session, including work recovered
+after compaction.
 
-### Step 1 — Find this session's UUID and tentative name
+#### Ticket references
 
-Read `$RIG_DIR/rules/session-naming.md` completely first. Its session-local
-evidence rules are authoritative for this suggestion.
-
-```bash
-REPO=$(git rev-parse --show-toplevel 2>/dev/null)
-SESSION_JSON=$("$REPO/bin/rig" session resolve --json) || {
-  echo "Unable to resolve this session unambiguously; stop before writing session state."
-  exit 1
-}
-SESSION_FILE=$(printf '%s' "$SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])')
-SESSION_UUID=$(printf '%s' "$SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
-TENTATIVE_NAME=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); print(d.get("names",{}).get("tentative") or d.get("tentative_name") or "")')
-NAMING_EVIDENCE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); e=d.get("naming_evidence",{}).get("progress_titles",[]) if isinstance(d.get("naming_evidence",{}),dict) else []; print("\n".join(str(x) for x in e if str(x).strip()))' 2>/dev/null || true)
-```
-
-### Step 2 — Collect this session's work
-
-**Conversation context first** — enumerate PRs, tasks, and work you know about.
-The merged PR number is always known at this point. A tentative name and
-`naming_evidence.progress_titles` in the exact active session file are
-same-session pre-compaction anchors. File signals are cross-reference:
-
-```bash
-grep "^## .*<!-- sid:${SESSION_UUID} -->" "$RIG_DIR/memory/PROGRESS.md" 2>/dev/null || true
-```
-
-**Every `## ` entry header written to PROGRESS.md must include `<!-- sid:UUID -->`
-at the end of the line.** Read UUID from the resolver output above.
-
-If tentative_name is set, use it as the base (refine based on actual outcome).
-For compacted sessions, read only
-`$RIG_DIR/memory/.compact-checkpoint-${SESSION_UUID}.md`, and use its
-`Session naming evidence` only when that file's `Session anchor` equals
-`SESSION_UUID`. Never use `CONTEXT_SNAPSHOT.md`, checkpoints for another anchor,
-legacy markers, unrelated session files, other-session UUID entries, or general
-project history as naming evidence. An unresolved raw launch fails closed before any name is proposed or written.
-
-### Step 3 — Build the name
-
-Ticket references follow the project's tracker. Read it before writing a name:
+Ticket references follow the project's tracker. Read it before writing evidence:
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
 python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"
 ```
 
-`REF` is one ticket reference in that tracker's format, without brackets, and
-`RANGE` is the lowest-to-highest span of references, or a short list for
-trackers whose IDs are not ordered:
+`REF` is one ticket reference in that tracker's format, without brackets. `RANGE`
+is what the shared generator emits for the evidence list: GitHub `#` references
+collapse to a lowest-to-highest span, while other trackers list up to three
+ordered references and then `+N more`.
 
 | `issue-tracking:` | `REF` example | `RANGE` example |
 |---|---|---|
 | `github` (or absent) | `#184` | `#130–#152` |
-| `linear` | `ENG-184` | `ENG-130–ENG-152` |
+| `linear` | `ENG-184` | `ENG-130, ENG-131, ENG-132 +3 more` |
 | `trello` | `trello:a1B2c3` | up to three card references, then `+N more` |
-| `gus` | `W-1234567` | `W-1234501–W-1234567` |
+| `gus` | `W-1234567` | `W-1234501, W-1234502, W-1234503 +3 more` |
 | Any other tracker | Configured `issue-ref-example:`, or the user's actual reference | Up to three references, then `+N more` |
 | `none` | omit it | omit it |
 
-A merged pull request may still be named as `PR 12` under any tracker.
+Collect one reference per evidence unit in the unit format `type short-desc REF`
+(for example `fix step accordion layout ENG-184` on `linear`); the shared generator
+renders the final tier from the evidence you submit. A merged pull request may
+still be named as `PR 12` under any tracker.
 
-Use the **tiered format** from `/rig-session-name`:
-
-- **≤5 units:** `type short-desc REF | type short-desc REF | ...`
-- **6–15 units:** `type(area, area) | type(area) x3 | type x2`
-- **16+ units:** `sprint: N issues · feat/X fix/Y chore/Z · RANGE`
-
-Keep under ~100 characters.
-
-### Step 4 — Present and confirm
-
-> **Suggested session name:**
-> `feat user-auth magic-link flow #91` (github; `ENG-91` for linear)
-
-> To apply: say "use that name" or "lgtm".
-
-### Step 5 — After confirmation: write to session file, move to done/
-
-Use the shared atomic writer, passing the confirmed name as one opaque argument.
+Submit the complete evidence list to the shared generator:
 
 ```bash
-# Final completion is separate from the already performed exact-SHA merge
-# acknowledgement. Confirm that this session record still shows it and that
-# no newer reminder arrived while the user considered the suggested name.
-CURRENT_JSON=$("$REPO/bin/rig" session current --json) || {
+if ! NAMING_JSON=$(printf '%s\n' "$NAMING_EVIDENCE_JSON" | \
+  "$REPO/bin/rig" session-name suggest --json); then
+  printf 'Session naming stopped: %s\n' "$NAMING_JSON" >&2
   exit 1
-}
-CURRENT_UUID=$(printf '%s' "$CURRENT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
-[[ -n "$SESSION_UUID" && "$CURRENT_UUID" == "$SESSION_UUID" ]] || {
-  echo "Session identity changed; stop before clearing or completing it." >&2
+fi
+NAMING_ANCHOR=$(printf '%s' "$NAMING_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("session_anchor") or "")')
+NAMING_NAME=$(printf '%s' "$NAMING_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+printf '**Suggested session name:**\n`%s`\n' "$NAMING_NAME"
+if [[ -z "${POST_MERGE_SESSION_ANCHOR:-}" || "$NAMING_ANCHOR" != "$POST_MERGE_SESSION_ANCHOR" ]]; then
+  echo "Conversation-only suggestion: no exact acknowledged session anchor. Retain the post-merge obligation; do not call session-name set or write session state. Stop here."
   exit 1
-}
-SESSION_F="$SESSION_FILE" MERGE_SHA="$POST_MERGE_ACK_SHA" RIG_DIR="$RIG_DIR" python3 -c '
-import json,os,sys
-record=json.load(open(os.environ["SESSION_F"]))
-obligation=record.get("obligations",{}).get("post_merge",{})
-marker=os.path.join(os.environ["RIG_DIR"],"memory",".post-merge-pending")
-if os.path.lexists(marker):
-    sys.exit("A merge reminder appeared after acknowledgement; leave this session active.")
-acknowledged=(obligation.get("merge_sha")==os.environ["MERGE_SHA"] and
-              obligation.get("pending") is False and obligation.get("acknowledged_at"))
-no_obligation=(not obligation.get("merge_sha") and obligation.get("pending") is not True and
-               record.get("flags",{}).get("post_merge_pending") is not True)
-if not (acknowledged or no_obligation):
-    sys.exit("Exact processed merge is not acknowledged; leave this session active.")' || exit 1
+fi
+```
+
+Do not calculate tiers or format names here. The generator is the only naming
+implementation; it accumulates evidence only on the exact active session and follows
+only validated continuation parents. If evidence is ambiguous or incomplete, stop
+before proposing a complete name. Present its returned `name` for user confirmation
+and preserve any user-supplied edit verbatim.
+
+After confirmation, re-resolve and verify the current anchor still equals
+`POST_MERGE_SESSION_ANCHOR`, then verify `POST_MERGE_ACK_SHA` is still acknowledged
+and no newer `.post-merge-pending` marker exists:
+
+```bash
+CURRENT_JSON=$("$REPO/bin/rig" session current --json) || exit 1
+CURRENT_ANCHOR=$(printf '%s' "$CURRENT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
+[[ -n "${POST_MERGE_SESSION_ANCHOR:-}" && "$CURRENT_ANCHOR" == "$POST_MERGE_SESSION_ANCHOR" ]] || exit 1
+```
+
+Complete only through the guarded writer:
+
+```bash
 "$REPO/bin/rig" session-name set --final --complete \
   --post-merge-ack-sha="$POST_MERGE_ACK_SHA" "$CONFIRMED_NAME"
 ```
 
-If this is a continuation after `/rig-wrap`, name only the post-merge work in this
-active record. Preserve the completed parent record and its final name.
-
-**Do NOT write Session name to CONTEXT_SNAPSHOT.md.** Session names live in session files.
-
-If no meaningful work shipped (pure exploration, no merges), skip this step silently.
-
----
+If this is a continuation after `/rig-wrap`, name only work in this active record;
+preserve the completed parent record and its final name.
 
 ## Flag cleanup
 
@@ -543,8 +493,9 @@ concurrent `/rig-wrap` or `/rig-post-merge` waiting to run.
   `/rig-post-merge` runs, note it and skip the move. An omitted task component is
   reported separately; a missing installed directory is an inventory error.
 - **Housekeeping commit convention** is controlled by `## Git workflow convention` in
-  the project `CLAUDE.md`. Default is `direct-push` (no branch, no PR). Change to
-  `pr-required` for repos that require PRs for all changes to main.
+  the project `CLAUDE.md`. Default is `pr-required` (branch and PR). Set
+  `direct-push` explicitly to allow direct housekeeping commits; `ask` requires
+  a user choice before committing.
 - At the very end of the response, after every other report or chained command,
   repeat the session block: anchor, final or suggested name, and whether the
   record was completed or remains unresolved.

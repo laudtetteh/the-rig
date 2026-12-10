@@ -14,10 +14,9 @@
 #                                 runtime, legacy-artifact retirement, and the
 #                                 install/upgrade reports
 #
-# No test was changed, dropped or reordered relative to the original file: the
-# @test blocks below are byte-identical moves. setup(), teardown(),
-# run_installer() and _sha256() live in tests/install_d_helpers.bash, which both
-# halves load, so they stay self-contained and independently runnable.
+# setup(), teardown(), run_installer() and _sha256() live in
+# tests/install_d_helpers.bash, which both halves load, so they stay
+# self-contained and independently runnable.
 #
 # Run with: bats tests/test_install_d.bats
 # Install bats: brew install bats-core  (macOS)
@@ -88,51 +87,23 @@ load install_d_helpers
   [ -f "$TEST_PROJECT/.claude/settings.json" ]
 }
 
-# ── Hook behavior: main-branch commit guard ───────────────────────────────────
-# pre-tool.sh blocks git commit on main/master unless CLAUDE.md sets
-# housekeeping: direct-push. Tested independently of the sentinel check.
+# ── Fresh scaffold policy ─────────────────────────────────────────────────────
+# The actual commit guards are exercised in test_commit_policy_runtime.bats
+# and test_pre_tool_hot_path.bats; this install test pins the shipped default.
 
-_main_branch_check() {
-  # Mirrors the main-branch guard logic in pre-tool.sh.
-  # Returns 0 (allow) or 1 (block).
-  local current_branch="$1"
-  local repo_dir="$2"
-
-  if [[ "$current_branch" == "main" || "$current_branch" == "master" ]]; then
-    local housekeeping
-    housekeeping=$(grep "^housekeeping:" "$repo_dir/CLAUDE.md" 2>/dev/null \
-      | awk '{print $2}' | tr -d '[:space:]' || echo "")
-    if [[ "$housekeeping" != "direct-push" ]]; then
-      return 1  # blocked
-    fi
-  fi
-  return 0  # allowed
-}
-
-@test "main-branch guard: commit to main blocked when housekeeping is not direct-push" {
-  local repo_dir="$TEMP_DIR/repo"
-  mkdir -p "$repo_dir"
-  echo "# CLAUDE.md" > "$repo_dir/CLAUDE.md"
-
-  run _main_branch_check "main" "$repo_dir"
-  [ "$status" -ne 0 ]
-}
-
-@test "main-branch guard: commit to main allowed when housekeeping is direct-push" {
-  local repo_dir="$TEMP_DIR/repo"
-  mkdir -p "$repo_dir"
-  echo "housekeeping: direct-push" > "$repo_dir/CLAUDE.md"
-
-  run _main_branch_check "main" "$repo_dir"
+@test "fresh project defaults housekeeping to pr-required and upgrade preserves user choice" {
+  run_installer --strategy skip
   [ "$status" -eq 0 ]
-}
-
-@test "main-branch guard: commit to non-main branch always passes" {
-  local repo_dir="$TEMP_DIR/repo"
-  mkdir -p "$repo_dir"
-
-  run _main_branch_check "feat/my-feature" "$repo_dir"
+  grep -q '^housekeeping: pr-required' "$TEST_PROJECT/CLAUDE.md"
+  python3 - "$TEST_PROJECT/CLAUDE.md" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace("housekeeping: pr-required", "housekeeping: direct-push"))
+PY
+  run_installer --strategy upgrade
   [ "$status" -eq 0 ]
+  grep -q '^housekeeping: direct-push' "$TEST_PROJECT/CLAUDE.md"
 }
 
 # ── --tracking flag ───────────────────────────────────────────────────────────

@@ -28,6 +28,7 @@ setup() {
   cp "$REPO_ROOT/templates/project/.claude/hooks/pre-tool.sh" \
     "$TEST_PROJECT/.claude/hooks/pre-tool.sh"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$TEST_PROJECT/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-config" "$TEST_PROJECT/bin/rig-config"
   cp "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" \
     "$RIG_DIR/rules/protected-paths.txt"
   cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" \
@@ -151,6 +152,31 @@ elif kind == "legacy":
   run_pretool "$(payload bash "git commit -m feat:x")"
   [ "$status" -eq 2 ]
   [[ "$output" == *"Commit blocked by The Rig"* ]] || return 1
+}
+
+@test "hookless guarded commit reads housekeeping policy and asks before base commit" {
+  git -C "$TEST_PROJECT" branch -m main
+  local commit_payload
+  commit_payload="$(payload bash "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'docs: policy [#699]'")"
+  printf 'base-branch: main\nhousekeeping: ask\nissue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
+  touch "$RIG_DIR/memory/.rig-commit-ok"
+  run_pretool "$commit_payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'Ask the user'* ]] || return 1
+
+  printf 'base-branch: main\nhousekeeping: pr-required\nissue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
+  run_pretool "$commit_payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Commit to 'main' blocked"* ]] || return 1
+
+  printf 'base-branch: main\nhousekeeping: direct-push\nhousekeeping: ask\nissue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
+  run_pretool "$commit_payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'Invalid housekeeping setting'* ]] || return 1
+
+  printf 'base-branch: main\nhousekeeping: direct-push\nissue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
+  run_pretool "$commit_payload"
+  [ "$status" -eq 0 ]
 }
 
 @test "hot path: a plain Bash call is still allowed with one interpreter" {

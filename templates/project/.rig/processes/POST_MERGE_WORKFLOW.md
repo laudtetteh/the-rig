@@ -14,7 +14,7 @@
 
 ## PR label setting
 
-Housekeeping only touches labels when `housekeeping: pr-required` opens its PR.
+Housekeeping only touches labels when `pr-required` or an `ask` choice opens a PR.
 Read the optional setting once from the project root:
 
 <!-- pr-labels-read:start -->
@@ -253,8 +253,9 @@ range or list using the configured tracker reference syntax, for example
 **First, read the `## Git workflow convention` field from the project `CLAUDE.md`.**
 It will be one of:
 
-- `housekeeping: direct-push` — commit and push directly to `[BASE_BRANCH]` (default)
-- `housekeeping: pr-required` — create a short-lived branch and open a PR
+- `housekeeping: direct-push` — commit and push directly to `[BASE_BRANCH]` (explicit opt-in)
+- `housekeeping: pr-required` — create a short-lived branch and open a PR (default)
+- `housekeeping: ask` — ask the user to choose `direct-push` for this commit or a branch and PR; do not commit until they choose
 
 The user's request to run post-merge authorizes its housekeeping commit. Create
 one-use approval in the current worktree's Rig directory only after staging
@@ -276,7 +277,7 @@ if git -C "$ROOT" ls-files --error-unmatch -- .rig/tasks/active/TASK_[name].md >
 fi
 ```
 
-### If `direct-push` (default)
+### If `direct-push` (including an `ask` choice after setting `direct-push`)
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
@@ -288,7 +289,7 @@ git -C "$ROOT" push origin [BASE_BRANCH]
 
 No branch, no PR. Done.
 
-### If `pr-required`
+### If `pr-required` (or `ask` resolved to a branch and PR)
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
@@ -349,48 +350,44 @@ for the user to confirm or tweak.
 
 ### How to determine what belongs to this session
 
-Read `$RIG_DIR/rules/session-naming.md` completely. Current conversation context is
-authoritative. A tentative name from the resolver-selected current session file and
-PROGRESS entries tagged with that same session UUID may cross-check it. Never use
-`CONTEXT_SNAPSHOT.md`, legacy marker ranges, unrelated session files, other UUIDs,
-or general project history as naming evidence. Write-capable workflows fail closed
-when the current session cannot be resolved unambiguously.
+Read `$RIG_DIR/rules/session-naming.md` and use the shared generator; do not
+reimplement name tiers in this workflow. Enumerate all completed work attributable
+to the exact active session, including work recovered after compaction and the
+just-merged PR. Submit complete schema-version-1 evidence to
+`"$REPO/bin/rig" session-name suggest --json` on stdin. The generator records only
+to the exact active session and follows validated continuation parents. If evidence
+is incomplete or ambiguous, stop without a complete suggestion and show the generator failure JSON to the user. Present the returned
+name for confirmation and preserve any user-supplied name verbatim. After confirmation,
+use the guarded `session-name set --final --complete --post-merge-ack-sha="$POST_MERGE_ACK_SHA"`
+writer with the confirmed name as one opaque argument. Keep the exact acknowledgement
+and workflow lock release ahead of naming; never write the name to the snapshot.
 
-### Format
+### Ticket references
 
+Ticket references follow the project's tracker. Read it before writing evidence:
+
+```bash
+REPO=$(git rev-parse --show-toplevel)
+python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"
 ```
-type short-desc REF | type short-desc REF | ...
-```
 
-- `type` matches the git commit type (`fix`, `feat`, `chore`, `refactor`, `devops`, `docs`, `test`)
-- `short-desc` — 3–6 words; enough to identify the work at a glance
-- `REF` — run `python3 bin/rig-tracker-config.py show CLAUDE.md` and use
-  the configured tracker reference without brackets. GitHub (or absent) uses
-  `#91`; `linear`, `trello`, and `gus` have preset examples. For any other
-  tracker, use the actual reference or `issue-ref-example:` when configured.
-  Omit it for `none`. A merged pull request may be named `PR 12` under any
-  tracker.
-- Keep the full string under ~100 characters
+`REF` is one ticket reference in that tracker's format, without brackets. `RANGE`
+is what the shared generator emits for the evidence list: GitHub `#` references
+collapse to a lowest-to-highest span, while other trackers list up to three
+ordered references and then `+N more`.
 
-### Output
+| `issue-tracking:` | `REF` example | `RANGE` example |
+|---|---|---|
+| `github` (or absent) | `#184` | `#130–#152` |
+| `linear` | `ENG-184` | `ENG-130, ENG-131, ENG-132 +3 more` |
+| `trello` | `trello:a1B2c3` | up to three card references, then `+N more` |
+| `gus` | `W-1234567` | `W-1234501, W-1234502, W-1234503 +3 more` |
+| Any other tracker | Configured `issue-ref-example:`, or the user's actual reference | Up to three references, then `+N more` |
+| `none` | omit it | omit it |
 
-> **Suggested session name:**
-> `feat user-auth magic-link flow #91` (github; `ENG-91` for linear)
-
-Then invite the user to apply it:
-
-> To apply: run the `rig-session-name` command or say "use that name".
-
-After the user confirms, use `bin/rig session-name set --final --complete` with the
-confirmed name as one opaque argument only after Step 7 acknowledged this
-session's processed SHA. Recheck that no newer `.post-merge-pending` reminder
-appeared during name confirmation; if one did, leave the session active until
-that merge has been processed. Pass `--post-merge-ack-sha=SHA` to the shared
-session-name writer when completing the session; it checks the marker and
-record while holding the obligation lock. Session names belong in session
-files; never write them to `CONTEXT_SNAPSHOT.md`.
-
-If no meaningful work shipped (pure housekeeping, no PRs), skip this step silently.
+Collect one reference per evidence unit in the unit format `type short-desc REF`
+(for example `fix step accordion layout ENG-184` on `linear`). A merged pull
+request may still be named as `PR 12` under any tracker.
 
 ---
 

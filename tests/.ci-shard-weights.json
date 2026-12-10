@@ -182,5 +182,7 @@
   "tests/test_pr_host_setting.bats": 70.4,
   "tests/test_upgrade_structured_partial_927.bats": 1.5,
   "tests/test_provider_governance_coverage.bats": 12.4,
-  "tests/test_security_gates_973.bats": 350.0
+  "tests/test_security_gates_973.bats": 350.0,
+  "tests/test_upgrade_journal_decision.bats": 45.0,
+  "tests/test_upgrade_kill_matrix.bats": 300.0
 }
