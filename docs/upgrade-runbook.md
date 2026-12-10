@@ -137,7 +137,8 @@ tracking, or the external directory named by `.rigpath` for `external` /
 | Upgrade report | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` mutation; never by `agent-plan` |
 | Report metadata | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` | Beside the report; holds the pre-run manifest pair and `$RIG_DIR/VERSION` |
 | Conflict reports | `$RIG_DIR/upgrade-conflicts/YYYYMMDD_HHMMSS_PID/` | One directory per run; one bounded JSON file per affected artifact |
-| Backup transaction | `<base>/.rig-backup/.in-progress/` while running, renamed to `<base>/.rig-backup/YYYYMMDD_HHMMSS_PID/` on success | `upgrade` / `agent-upgrade` writes |
+| Backup transaction | `<base>/.rig-backup/.in-progress/` while running, renamed to a timestamped directory after the layer commits | `upgrade` / `agent-upgrade` writes |
+| Layer decision | `$HOME/.rig-backup/.layer-in-progress/` for global writes or `<project>/.rig-backup/.layer-in-progress/` for project writes, removed after recovery or finalization | Coordinates all bases in one layer |
 | Preflight snapshot | `<project>/.rig-backup/preflight-snapshots/<timestamp>_<pid>/` for `repo` / `local`, or `$EXTERNAL_RIG_DIR/preflight-snapshots/` | Once per real `upgrade` / `agent-upgrade` run, before the first project write |
 | Non-upgrade backups | `<base>/.rig-backup/<timestamp>/`, or `$EXTERNAL_RIG_DIR/backups/<timestamp>/` | `merge`, `overwrite`, `interactive` |
 
@@ -302,21 +303,43 @@ by design.
 ### 6.1 An interrupted upgrade: the journal and `--recover`
 
 Use recovery when a run died partway — killed, full disk, permission error.
-The crash journal is `<base>/.rig-backup/.in-progress/`, which also holds the
-backups needed to restore it.
+Each transaction base keeps its journal and backups in
+`<base>/.rig-backup/.in-progress/`. A new upgrade also keeps one layer decision
+at `<layer-root>/.rig-backup/.layer-in-progress/`: `$HOME` for the global layer
+and the project root for the project layer. It names every transaction base
+used by that layer.
 
-The next ordinary upgrade detects a readable `.journal`, prints
-`Interrupted Rig upgrade detected; restoring its last transaction.`, restores
-the recorded backups and removes the files the dead run created (in reverse),
-drops the `.in-progress` directory, and continues the run. Recovery adds no
-failure of its own; the run then reports its normal result. You do not need
-`--recover` for that path.
+The next ordinary upgrade recovers before writing. If the layer decision is
+still open, it restores all recorded backups, removes created files, and says
+**rolled back**. If the decision was committed, it verifies every recorded
+poststate, finishes moving the backup directories, and says **completed
+forward**. It then continues the requested upgrade. `--recover` makes the
+same decision and stops without applying a new version. An older per-base
+journal without a layer decision remains rollback-only.
 
-An unsafe path in the journal or a missing backup stops recovery with exit `2`
-and leaves the journal for inspection. Fix the reported path and retry.
+The commit record captures each journaled destination's final type, SHA-256,
+and mode after all layer writes finish. An exclusive legacy owner claim also
+captures its inode identity. A crash before that record always rolls back;
+forward completion is allowed only when the recorded poststates still match.
+The journal reaches destination writes through these paths:
 
-Run `--recover` to replay the journal on its own — it restores the interrupted
-transaction without applying a new version:
+| Writer | Pre-write recovery record |
+|---|---|
+| Template copies and generated files | `copy_file`, `_copy_global_file_upgrade`, and `_upgrade_write` record creation or backup before copy. |
+| Settings, hooks, pointer blocks, placeholder rewrites, target state, and `.rig/.gitignore` repairs | `guard_destination_before_write` records creation or backup before the direct write. |
+| Flat manifests, JSON sidecars, carry markers, stale-row repair, and the final global version stamp | `journal_manifest_mutation` records the manifest member before its write. The late global stamp uses a fresh global decision while holding the global writer lock. |
+| Exclusive legacy owner claim | A `claimed` entry records the prepared inode before `ln`; rollback removes only that inode and preserves a different winner. |
+
+Commit-time capture replaces per-write applied records because no forward
+decision is made while a writer is active. Unjournaled diagnostics such as
+upgrade reports are not destination files and cannot make an incomplete
+layer eligible for forward completion.
+
+An unsafe path, missing backup, or committed poststate mismatch stops recovery
+with exit `2` and preserves the decision and journals for inspection. Resolve
+the reported conflict before retrying.
+
+Run `--recover` to process an interrupted layer without applying a new version:
 
 ```bash
 # Project layer. Tracking is auto-detected from .rigpath / the existing .rig/.
@@ -326,11 +349,10 @@ transaction without applying a new version:
 ./install.sh --global-only --recover
 ```
 
-It replays the same journal and exits `0`; it does not apply a new version, and
-it exits `0` when there is nothing to restore.
+It exits `0` after a safe decision, including when there is nothing to recover.
 
-If `.in-progress` exists **without** a readable `.journal`, there is nothing to
-replay. The ordinary upgrade refuses with:
+If a legacy `.in-progress` exists **without** a readable `.journal`, there is
+nothing to replay. The ordinary upgrade refuses with:
 
 ```
 An interrupted upgrade transaction exists at <base>/.rig-backup/.in-progress;
@@ -658,8 +680,9 @@ The runbook ships now; two adjacent safeguards are still in flight on #928:
 - **Retention and pruning.** Documented, configurable retention for
   `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, and
   `.rig-backup/`: keep the last N plus anything a rollback id references, with
-  a dry-run and confirmation, never silently. `.rig-backup/.in-progress` is
-  exempt — it is the crash journal recovery depends on — and a `doctor`
+  a dry-run and confirmation, never silently. `.rig-backup/.in-progress` and
+  `.rig-backup/.layer-in-progress` are
+  exempt — recovery depends on both — and a `doctor`
   advisory will report oversized directories.
 
 Until that lands, nothing prunes these directories except the five-snapshot
