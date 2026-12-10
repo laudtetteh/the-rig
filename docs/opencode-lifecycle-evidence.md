@@ -40,7 +40,7 @@ The foreground server stream did not capture events from the separate standalone
 - Event replay, total order across processes, delivery after restart, and retry/idempotency semantics. Sequence metadata on three events is insufficient to establish those guarantees.
 - Provider-native compaction boundaries and context payloads.
 - Actual subagent creation/execution and native parent-child lineage during that execution. The tested child was explicitly API-created.
-- Session identity for resumed TUI/background-service modes or versions other than the pinned V2.4.2 binary.
+- Session identity for resumed TUI/background-service modes or versions other than the V2.4.2 binary.
 - Any protected-path or commit-policy enforcement; the separate mutation fixture covers only its own calls.
 
 Consequently, #752 can use the verified root, successful standalone continuation, API child, and fork identities as inputs for a future adapter design. Rig doctor and documentation must continue to report session lifecycle, end/wrap, retry, compaction, and subagent support as unavailable until their own fixtures pass. In particular, an inactive-session query must never set a wrap obligation.
