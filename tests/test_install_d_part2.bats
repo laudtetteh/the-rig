@@ -317,6 +317,9 @@ SH
     --strategy upgrade --project-agent opencode --yes </dev/null
   [ "$status" -eq 0 ]
   [[ "$output" == *"project AGENTS.md takes precedence over CLAUDE.md"* ]] || return 1
+  # The next-step text names the full verified precedence scope (#1048): the
+  # finding was probed on 2.4.2 and 2.4.5, not 2.4.2 alone.
+  [[ "$output" == *"v2.4.2/v2.4.5 CLI"* ]] || return 1
 }
 
 @test "next steps: a Claude project install keeps its existing numbered lines" {

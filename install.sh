@@ -10097,12 +10097,12 @@ if [[ "$DO_PROJECT" == true ]]; then
     echo "  $_next_step. Open an OpenCode session in your project and run /rig-kickoff or /rig-task"
     echo "     Generated commands: .opencode/commands; generated skills: .opencode/skills"
     blank
-    # Provider-aware remediation: OpenCode's verified project mode (v2.4.2 CLI)
+    # Provider-aware remediation: OpenCode's verified project mode (v2.4.2/v2.4.5 CLI)
     # reads a project AGENTS.md before CLAUDE.md, so the Rig brain can be
     # hidden unless it is included there too.
     if [[ -n "${TARGET:-}" && -f "$TARGET/AGENTS.md" ]]; then
       echo "  OpenCode: project AGENTS.md takes precedence over CLAUDE.md in the verified"
-      echo "  v2.4.2 CLI. Include the Rig brain in AGENTS.md explicitly."
+      echo "  v2.4.2/v2.4.5 CLI. Include the Rig brain in AGENTS.md explicitly."
       blank
     fi
   fi
