@@ -460,12 +460,21 @@ same text prefixed with `Blocked:` instead of `ERROR:`.
 replaying history (rebase, cherry-pick, revert, or another sequencer run).
 For other guarded commits on those branches:
 
-- Without `housekeeping: direct-push` in the project `CLAUDE.md`, every guarded
-  direct commit is blocked with the first message.
+- With the fresh `housekeeping: pr-required` default, every guarded direct
+  commit is blocked with the first message.
 - With `housekeeping: direct-push`, a guarded direct commit is allowed only when
   its subject is a `chore` or `docs` Conventional Commit (for example
   `chore(rig): log session progress`). Any other type, such as `feat` or `fix`,
   is blocked with the second message.
+- With `housekeeping: ask`, the hook blocks with an instruction to ask the user
+  to choose `direct-push` for this commit or a feature branch and PR. A malformed
+  or duplicate value is refused.
+
+The `housekeeping: ask` commit-msg branch error is:
+
+```
+ERROR: Commit to 'main' blocked by housekeeping: ask. Ask the user, then set housekeeping: direct-push for this commit or use a feature branch and PR.
+```
 
 Ordinary terminal commits without `RIG_COMMIT_POLICY=guarded` are not checked by
 this guard. The `commit-msg` hook consumes the one-use approval before its branch
@@ -493,18 +502,18 @@ ERROR: Branch 'wip/no-prefix' does not use a configured branch prefix.
 Correct the setting to a comma-separated list of valid prefixes, or rename the
 branch to start with one of the configured prefixes.
 
-**Fix for solo or housekeeping projects** that legitimately commit housekeeping
-changes directly to `main` (e.g. post-merge memory updates): make sure your
-project's `CLAUDE.md` contains this line. The scaffolded `CLAUDE.md` ships with
-it, so it is only missing if it was removed or changed:
+**Fix for projects** that deliberately commit housekeeping changes directly to
+`main` (e.g. post-merge memory updates): set this explicit opt-in in the
+project's `CLAUDE.md`:
 
 ```
 housekeeping: direct-push
 ```
 
 This setting permits direct guarded commits only for `chore` and `docs`
-subjects. Feature and fix work still needs a branch. To block every guarded
-direct commit, set `housekeeping: pr-required` instead.
+subjects. Feature and fix work still needs a branch. Keep the default
+`housekeeping: pr-required` to require a PR, or set `housekeeping: ask` to
+require an explicit choice before a base-branch housekeeping commit.
 
 ---
 

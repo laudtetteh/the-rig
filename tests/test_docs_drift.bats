@@ -355,8 +355,8 @@ hook = pathlib.Path(sys.argv[1]).read_text()
 docs = pathlib.Path(sys.argv[2]).read_text()
 
 messages = re.findall(r'echo "(ERROR: [^"]*\$BRANCH[^"]*)"', hook)
-if len(messages) != 4:
-    raise SystemExit(f"expected four branch guard messages in commit-msg, found {messages!r}")
+if len(messages) != 5:
+    raise SystemExit(f"expected five branch guard messages in commit-msg, found {messages!r}")
 for message in messages:
     if "$BRANCH_PREFIX" in message:
         rendered = message.replace("$BRANCH_PREFIX", "feature//")
@@ -373,8 +373,8 @@ if not prefix:
 if f"prefixed with `{prefix.group(1).strip()}`" not in docs:
     raise SystemExit(f"troubleshooting does not name the PreToolUse prefix {prefix.group(1)!r}")
 pretool_messages = re.findall(r'fail_closed "([^"]*\$CURRENT_BRANCH[^"]*)"', pretool)
-if len(pretool_messages) != 2:
-    raise SystemExit(f"expected two PreToolUse branch guard messages, found {pretool_messages!r}")
+if len(pretool_messages) != 3:
+    raise SystemExit(f"expected three PreToolUse branch guard messages, found {pretool_messages!r}")
 core_hook_messages = [m for m in messages if "Commit to " in m or "Direct-to-" in m]
 hook_rendered = sorted(m.replace("ERROR: ", "", 1).replace("$BRANCH", "main") for m in core_hook_messages)
 pretool_rendered = sorted(m.replace("$CURRENT_BRANCH", "main") for m in pretool_messages)

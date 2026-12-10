@@ -132,20 +132,19 @@ worktree-writes: in-place
 -->
 
 ```
-housekeeping: direct-push
+housekeeping: pr-required
 ```
 
 | Value | Behaviour |
 |---|---|
-| `direct-push` | Commits and pushes directly to `[BASE_BRANCH]`. No branch, no PR. Default for solo projects. **Scope:** `chore(memory)`, `chore(release)`, `chore(post-merge)`, `docs(...)` only. Code-change types (`feat`, `fix`, `refactor`, `test`, `perf`, `devops`) are blocked even with this setting — they must go through a PR. |
-| `pr-required` | Creates a short-lived `chore/post-merge-[N]` branch and opens a PR. Use when your team requires PRs for all changes. |
+| `direct-push` | Explicit opt-in: commits and pushes `chore` or `docs` changes directly to `[BASE_BRANCH]`. Code-change types (`feat`, `fix`, `refactor`, `test`, `perf`, `devops`) still require a PR. |
+| `pr-required` | Default: creates a short-lived branch and opens a PR for housekeeping. |
+| `ask` | Blocks a base-branch commit with instructions to ask the user, then set `direct-push` for that commit or use a branch and PR. |
 
-Change this value to match your project's branching convention.
-
-**Upgrade commits are not covered by this setting.** When the `rig-upgrade` command modifies
-more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z`
-branch and PR regardless of this value. `housekeeping: direct-push` applies to
-memory and post-merge commits only — not to Rig upgrades.
+`housekeeping:` governs any direct push to `[BASE_BRANCH]`, including upgrades.
+A 1–3-file Rig upgrade may commit directly only with `direct-push`; 4+ changed
+files require a branch and PR regardless. With `ask`, obtain a user choice and
+set `direct-push` for that commit or use a branch and PR.
 
 ---
 

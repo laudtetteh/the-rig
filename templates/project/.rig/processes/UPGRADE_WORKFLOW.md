@@ -557,8 +557,13 @@ git diff --stat   # count the modified files
 
 | Files changed | Strategy |
 |---|---|
-| 1–3 files | Direct `chore(rig):` commit to the configured base branch acceptable if `housekeeping: direct-push` |
+| 1–3 files | Direct `chore(rig):` commit to the configured base branch acceptable only if `housekeeping: direct-push`; with `ask`, ask the user to choose `direct-push` for this commit or a branch and PR |
 | 4+ files | **Branch + PR** — regardless of `housekeeping:` setting |
+
+`housekeeping:` governs every direct push to the base branch, upgrades
+included. The small-upgrade direct-commit allowance comes from `direct-push`;
+`pr-required` uses a branch and PR. If resolving `ask` changes `CLAUDE.md`,
+count that change too; four or more changed files still require a PR.
 
 What can be committed depends on the tracking mode (install.sh's rules):
 
@@ -739,10 +744,10 @@ gh pr create --base "$BASE_BRANCH" --head chore/rig-upgrade-vX.Y.Z \
   --body "Upgrades The Rig from vOLD to vNEW. See CHANGELOG for details."
 ```
 
-> **Why branch + PR for upgrades?** `housekeeping: direct-push` governs memory commits
-> (`PROGRESS.md`, task file moves, `chore(post-merge)`) — not upgrades that rewrite hook
-> scripts, commands, and process files. Those changes affect every session going forward and
-> warrant review, even on solo projects.
+> **Why branch + PR for larger upgrades?** `housekeeping:` governs all direct
+> pushes to the base branch, including upgrades. Even with `direct-push`, four
+> or more changed files require a branch and PR because changes to hooks,
+> commands, and process files affect every future session.
 
 ---
 

@@ -51,8 +51,8 @@ which PR merged if it's not clear from context.
 
 ### PR label setting
 
-Post-merge only touches labels when `housekeeping: pr-required` opens its
-housekeeping PR. Read the optional setting once:
+Post-merge only touches labels when a housekeeping PR is selected by
+`pr-required` or an `ask` choice. Read the optional setting once:
 
 <!-- pr-labels-read:start -->
 ```bash
@@ -493,8 +493,9 @@ concurrent `/rig-wrap` or `/rig-post-merge` waiting to run.
   `/rig-post-merge` runs, note it and skip the move. An omitted task component is
   reported separately; a missing installed directory is an inventory error.
 - **Housekeeping commit convention** is controlled by `## Git workflow convention` in
-  the project `CLAUDE.md`. Default is `direct-push` (no branch, no PR). Change to
-  `pr-required` for repos that require PRs for all changes to main.
+  the project `CLAUDE.md`. Default is `pr-required` (branch and PR). Set
+  `direct-push` explicitly to allow direct housekeeping commits; `ask` requires
+  a user choice before committing.
 - At the very end of the response, after every other report or chained command,
   repeat the session block: anchor, final or suggested name, and whether the
   record was completed or remains unresolved.

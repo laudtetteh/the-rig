@@ -229,6 +229,37 @@ commit_count() { git -C "$TEST_PROJECT" rev-list --count HEAD; }
   [ "$status" -eq 0 ]
 }
 
+@test "commit-msg enforces pr-required, ask, and direct-push on the base branch" {
+  git -C "$TEST_PROJECT" switch -q main
+  printf 'issue-tracking: none\nhousekeeping: pr-required\n' > "$TEST_PROJECT/CLAUDE.md"
+  approval
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'docs: blocked [#699]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Commit to 'main' blocked"* ]] || return 1
+
+  printf 'issue-tracking: none\nhousekeeping: ask\n' > "$TEST_PROJECT/CLAUDE.md"
+  approval
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'docs: ask [#699]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Ask the user'* ]] || return 1
+  [[ "$output" == *'set housekeeping: direct-push'* ]] || return 1
+
+  printf 'issue-tracking: none\nhousekeeping: direct-push\n' > "$TEST_PROJECT/CLAUDE.md"
+  approval
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'docs: allowed [#699]'
+  [ "$status" -eq 0 ]
+  approval
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'feat: blocked [#699]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Direct-to-main commit blocked'* ]] || return 1
+
+  printf 'issue-tracking: none\nhousekeeping: direct-push\nhousekeeping: ask\n' > "$TEST_PROJECT/CLAUDE.md"
+  approval
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'docs: duplicate [#699]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Invalid housekeeping setting'* ]] || return 1
+}
+
 @test "commit-msg protects a configured base branch containing a slash" {
   git -C "$TEST_PROJECT" switch -qc release/v2
   printf 'issue-tracking: none\nbase-branch: release/v2\n' > "$TEST_PROJECT/CLAUDE.md"
