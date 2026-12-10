@@ -328,19 +328,23 @@ omitting work from the current one.
 **Cause:** The current conversation or exact session record was resolved
 incorrectly, or evidence from another session entered the suggestion.
 
-**How naming works:** The current conversation is authoritative. `/rig-wrap` resolves
-the exact active Rig session and may cross-check only PROGRESS entries tagged with
-that session's UUID and a compact checkpoint with the matching anchor. Legacy
-`<!-- session-end -->` ranges and snapshot dates are housekeeping signals, not
-naming boundaries.
+**How naming works:** Every naming entry point calls the shared session-name
+generator with evidence reconciled for the exact current session, including
+completed work carried across validated continuations and compactions. The
+generator applies one naming contract to `/rig-session-name`, `/rig-wrap`,
+`/rig-post-merge`, aliases, and provider surfaces. Progress entries, snapshots,
+markers, branch history, and other session records are not independent evidence;
+only session-tagged records reached through the validated continuation chain may
+help recover work already established by the current conversation.
 
 **Fixes:**
 
 - Check `bin/rig session current --json` and `bin/rig session doctor --json` for
   unresolved identity or ambiguous records. Repair the reported identity problem
   before completing a session record.
-- Compare the proposed name with work actually done in this conversation. Discard
-  unrelated PROGRESS entries, checkpoints, and project history as naming evidence.
+- Compare the proposed name with work completed across this exact session, including
+  earlier segments carried through compaction. Discard unrelated PROGRESS entries,
+  checkpoints, and project history as naming evidence.
 - If exact recovery is unavailable, `/rig-wrap` may refresh shared project memory
   and `CONTEXT_SNAPSHOT.md` but skips final session-record mutation. Ambiguous,
   duplicate, malformed, or unsafe records stop the write workflow entirely.

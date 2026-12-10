@@ -592,7 +592,7 @@ Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
 /rig-memory        →  validate memory files; --repair repositions unambiguous Rig memory markers
 /rig-task-inventory →  classify the task lifecycle as installed, omitted, or uncertain from the install manifest
 /rig-propose       →  submit a change to governance files for human approval before anything is touched
-/rig-session-name      →  derive a name strictly from the current conversation/session and present it as a suggestion
+/rig-session-name      →  derive a complete name from this session's reconciled work (including continuations) and present it for confirmation
 /rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, trim memory to progress-keep/errors-keep, review session-owned artifacts and pending helpers (`--register-helper`, `--retain-helper [--digest <sha256>]`)
 /rig-gaps          →  compile workflow friction from RIG_GAPS.md + ERRORS.md; format for submission
 /rig-gaps --push   →  append unsubmitted entries to local Rig repo (requires rig-gaps-push-target: in CLAUDE.md)

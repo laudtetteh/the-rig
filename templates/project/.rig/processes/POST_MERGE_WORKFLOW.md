@@ -349,48 +349,17 @@ for the user to confirm or tweak.
 
 ### How to determine what belongs to this session
 
-Read `$RIG_DIR/rules/session-naming.md` completely. Current conversation context is
-authoritative. A tentative name from the resolver-selected current session file and
-PROGRESS entries tagged with that same session UUID may cross-check it. Never use
-`CONTEXT_SNAPSHOT.md`, legacy marker ranges, unrelated session files, other UUIDs,
-or general project history as naming evidence. Write-capable workflows fail closed
-when the current session cannot be resolved unambiguously.
-
-### Format
-
-```
-type short-desc REF | type short-desc REF | ...
-```
-
-- `type` matches the git commit type (`fix`, `feat`, `chore`, `refactor`, `devops`, `docs`, `test`)
-- `short-desc` — 3–6 words; enough to identify the work at a glance
-- `REF` — run `python3 bin/rig-tracker-config.py show CLAUDE.md` and use
-  the configured tracker reference without brackets. GitHub (or absent) uses
-  `#91`; `linear`, `trello`, and `gus` have preset examples. For any other
-  tracker, use the actual reference or `issue-ref-example:` when configured.
-  Omit it for `none`. A merged pull request may be named `PR 12` under any
-  tracker.
-- Keep the full string under ~100 characters
-
-### Output
-
-> **Suggested session name:**
-> `feat user-auth magic-link flow #91` (github; `ENG-91` for linear)
-
-Then invite the user to apply it:
-
-> To apply: run the `rig-session-name` command or say "use that name".
-
-After the user confirms, use `bin/rig session-name set --final --complete` with the
-confirmed name as one opaque argument only after Step 7 acknowledged this
-session's processed SHA. Recheck that no newer `.post-merge-pending` reminder
-appeared during name confirmation; if one did, leave the session active until
-that merge has been processed. Pass `--post-merge-ack-sha=SHA` to the shared
-session-name writer when completing the session; it checks the marker and
-record while holding the obligation lock. Session names belong in session
-files; never write them to `CONTEXT_SNAPSHOT.md`.
-
-If no meaningful work shipped (pure housekeeping, no PRs), skip this step silently.
+Read `$RIG_DIR/rules/session-naming.md` and use the shared generator; do not
+reimplement name tiers in this workflow. Enumerate all completed work attributable
+to the exact active session, including work recovered after compaction and the
+just-merged PR. Submit complete schema-version-1 evidence to
+`"$REPO/bin/rig" session-name suggest --json` on stdin. The generator records only
+to the exact active session and follows validated continuation parents. If evidence
+is incomplete or ambiguous, stop without a complete suggestion and show the generator failure JSON to the user. Present the returned
+name for confirmation and preserve any user-supplied name verbatim. After confirmation,
+use the guarded `session-name set --final --complete --post-merge-ack-sha="$POST_MERGE_ACK_SHA"`
+writer with the confirmed name as one opaque argument. Keep the exact acknowledgement
+and workflow lock release ahead of naming; never write the name to the snapshot.
 
 ---
 

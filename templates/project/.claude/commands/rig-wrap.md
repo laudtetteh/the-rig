@@ -18,7 +18,7 @@ between sessions:
 8. **Trims `$RIG_DIR/memory/ERRORS.md`** when it exceeds `errors-keep` entries (default 30, or `off`) (see Trim steps below)
 9. Reports installed active tasks, or that this install omitted task lifecycle
 10. **Reviews session-owned agent artifacts** — reports registered scratch files, scratch directories, worktrees, and branches with their provenance; quarantines only provably session-owned scratch into a recoverable trash directory, and only after confirmation. It also surfaces registered helpers awaiting review and retains one only after the user confirms the reviewed digest (see Agent artifact cleanup step below)
-11. **Suggests a session name** — derives a name from this session's work via `/rig-session-name` logic (see Session naming step below)
+11. **Suggests a session name** — uses the shared exact-session name generator (see Session naming step below)
 12. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
 13. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
 14. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
@@ -2349,138 +2349,50 @@ gh pr view "$PR_NUMBER" --json body
 
 ## Session naming step
 
-After reporting active tasks, derive a final session name from this session's work
-and output it as a suggestion. Do **not** apply it automatically — present it for
-the user to confirm or tweak.
-
-### Step 1 — Find this session's UUID and tentative name
-
-Read `$RIG_DIR/rules/session-naming.md` completely first. Its session-local
-evidence rules are authoritative for this suggestion.
+After the snapshot and memory workflow lock are complete and released, derive the
+name with the canonical contract in `$RIG_DIR/rules/session-naming.md`. Enumerate
+all work attributable to this session from the conversation, including work before
+compaction, then submit the complete JSON evidence list to:
 
 ```bash
-REPO=$(git rev-parse --show-toplevel 2>/dev/null)
-TASK_INVENTORY_JSON=$("$REPO/bin/rig" task inventory --json) || exit 1
-RIG_DIR=$(printf '%s' "$TASK_INVENTORY_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rig_dir"])')
-SESSION_JSON=$("$REPO/bin/rig" session resolve --json) || {
-  echo "Unable to resolve this session unambiguously; stop before writing snapshot state."
+if ! NAMING_JSON=$(printf '%s\n' "$NAMING_EVIDENCE_JSON" | \
+  "$REPO/bin/rig" session-name suggest --json); then
+  printf 'Session naming stopped: %s\n' "$NAMING_JSON" >&2
   exit 1
-}
-SESSION_FILE=$(printf '%s' "$SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])')
-SESSION_UUID=$(printf '%s' "$SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
-TENTATIVE_NAME=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); print(d.get("names",{}).get("tentative") or d.get("tentative_name") or "")')
-NAMING_EVIDENCE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); e=d.get("naming_evidence",{}).get("progress_titles",[]) if isinstance(d.get("naming_evidence",{}),dict) else []; print("\n".join(str(x) for x in e if str(x).strip()))' 2>/dev/null || true)
-```
-
-### Step 2 — Collect this session's work
-
-**Primary signal: your conversation context.** Enumerate directly what was done
-this session — PRs merged or opened, tasks completed, issues resolved. This is
-always the most accurate signal. The tentative name (if set) and
-`naming_evidence.progress_titles` in the exact active session file are
-pre-compaction anchors from earlier in this session — use them as starting points
-if context was lost.
-
-**Every `## ` entry header you write to PROGRESS.md must include `<!-- sid:UUID -->`
-at the end of the line** (read UUID from the resolver output above). This is
-what enables UUID-keyed session attribution.
-
-**File signal — UUID-keyed PROGRESS entries:**
-```bash
-grep "^## .*<!-- sid:${SESSION_UUID} -->" "$RIG_DIR/memory/PROGRESS.md" 2>/dev/null || true
-```
-
-**File signal — compact checkpoint Session naming evidence:** read only
-`$RIG_DIR/memory/.compact-checkpoint-${SESSION_UUID}.md`, and use its
-`Session naming evidence` only when the same file's `Session anchor` equals
-`SESSION_UUID`.
-
-**If conversation context and file signals conflict, trust the conversation.**
-Never use `CONTEXT_SNAPSHOT.md`, checkpoints for another anchor, legacy markers,
-unrelated session files, other-session UUID entries, or general project history
-as naming evidence. An unresolved raw launch fails closed before any name is proposed or written.
-
-### Step 3 — Build the name
-
-If a `tentative_name` exists: use it as the base. If the session delivered exactly
-what it described, confirm it (drop `[tentative]`). If scope changed, update it.
-If no tentative name: derive from scratch.
-
-Count one "unit" per merged PR, completed task, or significant fix.
-
-Ticket references follow the project's tracker. Read it before writing a name:
-
-```bash
-REPO=$(git rev-parse --show-toplevel)
-python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"
-```
-
-`REF` is one ticket reference in that tracker's format, without brackets, and
-`RANGE` is the lowest-to-highest span of references, or a short list for
-trackers whose IDs are not ordered:
-
-| `issue-tracking:` | `REF` example | `RANGE` example |
-|---|---|---|
-| `github` (or absent) | `#184` | `#130–#152` |
-| `linear` | `ENG-184` | `ENG-130–ENG-152` |
-| `trello` | `trello:a1B2c3` | up to three card references, then `+N more` |
-| `gus` | `W-1234567` | `W-1234501–W-1234567` |
-| Any other tracker | Configured `issue-ref-example:`, or the user's actual reference | Up to three references, then `+N more` |
-| `none` | omit it | omit it |
-
-A merged pull request may still be named as `PR 12` under any tracker.
-
-Use the tiered format:
-
-- **≤5 units:** `type short-desc REF | type short-desc REF | ...`
-- **6–15 units:** `type(area, area) | type(area) x3 | type x2`
-- **16+ units:** `sprint: N issues · feat/X fix/Y chore/Z · RANGE`
-
-Keep under ~100 characters.
-
-### Step 4 — Present and confirm
-
-> **Suggested session name:**
-> `fix mobile Expo Go runtime fixes #359 | chore merge PR 360` (github)
-> `fix mobile Expo Go runtime fixes ENG-359 | chore merge PR 360` (linear)
-
-> To apply: say "use that name", "ship it", or "lgtm".
-
-### Step 5 — After confirmation: write to session file, move to done/
-
-Use the shared atomic writer. Pass the confirmed name as one opaque argument;
-never interpolate it into shell or Python source.
-
-```bash
-# Clear only this exact session's wrap obligation while its active record is
-# still resolvable. Adopt an older unscoped marker only if it has not changed
-# since the workflow lock was acquired and no unexpanded untagged stub remains;
-# another session may add one while this session waits for name confirmation.
-CURRENT_JSON=$("$REPO/bin/rig" session current --json) || {
+fi
+SESSION_UUID=$(printf '%s' "$NAMING_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("session_anchor") or "")')
+NAMING_NAME=$(printf '%s' "$NAMING_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+printf '**Suggested session name:**\n`%s`\n' "$NAMING_NAME"
+if [[ -z "$SESSION_UUID" ]]; then
+  echo "Conversation-only suggestion: session identity is unresolved. Do not clear the wrap obligation, call session-name set, or write session state. Stop here."
   exit 1
-}
+fi
+```
+
+Do not derive tiers or formatting in this command. The shared generator accumulates
+evidence only on the exact active record, validates continuation parents, and fails
+closed when evidence is incomplete or ambiguous. For an unresolved launch, use only
+complete evidence from this conversation and do not write a session name. Present the
+returned `name` for user confirmation; preserve any user-edited name verbatim.
+
+After confirmation, verify the current anchor is still `SESSION_UUID`, then clear
+only this session's wrap obligation while its record is active:
+
+```bash
+CURRENT_JSON=$("$REPO/bin/rig" session current --json) || exit 1
 CURRENT_UUID=$(printf '%s' "$CURRENT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
-[[ -n "$SESSION_UUID" && "$CURRENT_UUID" == "$SESSION_UUID" ]] || {
-  echo "Session identity changed; stop before clearing or completing it." >&2
-  exit 1
-}
+[[ -n "$SESSION_UUID" && "$CURRENT_UUID" == "$SESSION_UUID" ]] || exit 1
 WRAP_CLEAR_JSON=$("$REPO/bin/rig" session obligation clear --kind wrap \
   --adopt-legacy-if-marker-token "${WRAP_MARKER_TOKEN:-}" --json) || exit 1
 printf '%s\n' "$WRAP_CLEAR_JSON"
 "$REPO/bin/rig" session-name set --final --complete "$CONFIRMED_NAME"
 ```
 
-If `WRAP_CLEAR_JSON` reports `"legacy_preserved": true`, state that another
-project reminder remains pending. Do not report that `.wrap-needed` was cleared.
-If clear returns `owned_progress_unexpanded`, keep the session active and its
-name unfinalized. Expand the new SID-tagged stub, refresh the snapshot under a
-new workflow lock, and retry with that lock's reminder baseline.
-
-If this is a continuation after an earlier wrap, name only work done since
-that wrap. Preserve the completed parent record and its final name.
-
-**Do NOT write Session name to CONTEXT_SNAPSHOT.md.** CONTEXT_SNAPSHOT contains
-project state only (branch, PRs, roadmap, key facts). Session names live in session files.
+If the clear reports `legacy_preserved:true`, report that a project reminder remains.
+If it reports `owned_progress_unexpanded`, leave the session active, expand that
+entry, refresh the snapshot under a new workflow lock, and retry. A continuation
+name covers work since the parent wrap; the parent remains complete. Never write the
+session name to `CONTEXT_SNAPSHOT.md`.
 
 ### Step 6 — Surface orphan sessions
 
