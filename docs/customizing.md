@@ -625,6 +625,16 @@ wrapped command's own status, and it creates `$RIG_DIR/memory/captures/.gitignor
 directory is first used, so capture logs are never staged. It bounds only the
 command it runs; it does not intercept output produced outside it.
 
+Each run also bounds the capture collection it writes to. After the command
+finishes, it deletes logs whose modification time is at least 30 days old, then
+trims the oldest remaining logs until at most 20 files and 100 MiB
+(104,857,600 bytes) are left. The log
+from the current run is always kept even if it alone exceeds the size or file
+cap, and logs modified within the past hour are spared from trimming so another
+concurrent capture is never truncated. The bounds are the `CAPTURE_MAX_AGE_DAYS`,
+`CAPTURE_MAX_FILES`, and `CAPTURE_MAX_BYTES` constants in `bin/rig-capture`;
+they are fixed and not configurable through an environment variable.
+
 The command is provider-neutral. Invoke `/rig-capture` from a provider that
 offers slash commands, or call `bin/rig-capture` directly from any provider's
 shell tool.

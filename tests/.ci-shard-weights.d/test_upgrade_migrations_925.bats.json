@@ -1,0 +1,19 @@
+{
+  "file": "tests/test_upgrade_migrations_925.bats",
+  "measurements": [
+    {
+      "seconds": 28.4,
+      "sources": {
+        "analysis_head": "e7beccd5e1973b3661ab92bcde9b5e7a1b64b8c9",
+        "log_files": [
+          "tests/fixtures/ci-timings/upgrade-migrations-925-local-20261210.txt"
+        ],
+        "method": "provisional weight from focused local Bats wall time on the uncommitted #925 diff: `time bats tests/test_upgrade_migrations_925.bats` measured 11.36 s real (15 tests, exit 0; the cited log is that run; an earlier 7-test revision measured 6.79 s). 28.4 s = 11.36 s x 2.5 headroom. The adjacent test_rig_plan_readonly override projects 1.24x local->provisional; this file doubles that margin deliberately because its wall time is dominated by python3 process starts, which hosted runners spawn slower than this host. No hosted per-file TAP timing exists yet.",
+        "local_wall_seconds": 11.36,
+        "test_count": 15,
+        "margin_multiplier": 2.5,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}

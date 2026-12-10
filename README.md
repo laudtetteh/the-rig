@@ -6,7 +6,7 @@ The Rig wraps Claude Code, Codex, and project-level OpenCode workflows with shar
 
 Built and refined across 100+ pull requests on a real production project.
 
-> **OpenCode scope.** The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.4.2 has a project-only tier with generated commands and skills, a pre-write guard, root and derived session binding, lifecycle and compaction observation, and static permission enforcement; global installation and TUI instruction loading are not part of it. OpenCode receives the project workflow files described below. The global layer and provider hook lifecycle in the architecture diagram apply to Claude Code and Codex.
+> **OpenCode scope.** The Rig supports Claude Code and Codex lifecycle integrations. OpenCode V2.5.0 has a project-only tier with generated commands and skills, a pre-write guard, root and derived session binding, lifecycle and compaction observation, and static permission enforcement; global installation and TUI instruction loading are not part of it. OpenCode receives the project workflow files described below. The global layer and provider hook lifecycle in the architecture diagram apply to Claude Code and Codex.
 
 ---
 
@@ -91,7 +91,8 @@ rather than aborting the install.
 - **It supports only three providers.** Claude Code and Codex, plus OpenCode at
   the project tier only. Outside that tier: OpenCode global installation, TUI
   instruction loading, a subagent control policy, history replay (absent in the
-  runtime), and versions other than the pinned `2.4.2`.
+  runtime), and versions other than the tested `2.4.2`, `2.4.5`, `2.4.6`, and
+  `2.5.0`.
 
 ---
 
@@ -146,7 +147,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Memory system | `templates/project/.rig/memory/` | `PROGRESS.md` (log), `ERRORS.md` (pitfalls), `DECISIONS.md` (decisions), `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (session state), `RIG_GAPS.md` (improvement feedback) |
 | Task lifecycle | `templates/project/.rig/tasks/` | Structured task files through backlog → active → done |
 | Claude/Codex adapters | `templates/project/.claude/`, `.codex/`, generated `.agents/skills/` | Shared command behavior and protected-path enforcement across both agents |
-| OpenCode project delivery | Generated `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`, plus the `.opencode/plugins/{rig-guard,rig-session,rig-lifecycle,rig-observer}.ts` adapters | Project workflows rendered from the canonical Claude commands for V2 `2.4.2`, with protected-path pre-write enforcement, native session binding (root plus runtime-reported fork/child parentage), and prompt/context, compaction, durable-end, and subagent-lineage observation; wrap obligations and a subagent control policy remain gated |
+| OpenCode project delivery | Generated `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`, plus the `.opencode/plugins/{rig-guard,rig-session,rig-lifecycle,rig-observer}.ts` adapters | Project workflows rendered from the canonical Claude commands for V2 `2.5.0`, with protected-path pre-write enforcement, native session binding (root plus runtime-reported fork/child parentage), and prompt/context, compaction, durable-end, and subagent-lineage observation; wrap obligations and a subagent control policy remain gated |
 | Skill inventory | `templates/project/.claude/commands/rig-skills.md` (generated Codex `$rig-skills` and OpenCode `rig-skills`) | Lists the Rig-provided skills installed in the project — purpose, source scope, opt-in status, and per-provider availability — read from the install manifest |
 | Feature docs | `templates/project/docs/features/` | README index + `/rig-doc-feature` and `/rig-refresh-feature-doc` commands for capturing and maintaining business-critical feature knowledge |
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
@@ -236,7 +237,7 @@ what to do when a check fails.
 
 ### OpenCode project delivery
 
-The OpenCode project tier targets the pinned `2.4.2` runtime. Select it explicitly:
+The OpenCode project tier targets the pinned `2.5.0` runtime. Select it explicitly:
 
 ```bash
 ~/tools/the-rig/install.sh --project-only --project-agent opencode \

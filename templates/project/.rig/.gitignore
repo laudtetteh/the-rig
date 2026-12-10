@@ -13,3 +13,10 @@
 # Pre-upgrade copies of the project's own files. They can contain local-only
 # customizations and secrets, so they must never be stageable (#980).
 /.rig-backup/
+
+# The per-layer install state record (#924) changes on every successful run.
+# It describes this machine's install, not project history, so it must never
+# be stageable -- otherwise every repo-tracked run dirties the tree. The
+# wildcard catches a crash between the atomic writer's mkstemp and rename.
+/.rig-state.json
+/.rig-state.json.*

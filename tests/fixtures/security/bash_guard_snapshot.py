@@ -122,12 +122,35 @@ def looks_executable(body):
     return bool(UNTAGGED_SIGNAL.search(body))
 
 
+def shipped_paths(root):
+    """Enumerate the committed command and process files.
+
+    The snapshot describes the committed tree, not the working directory. An
+    untracked stray under templates/ (for example a restored pre-rename source
+    tree) must not change the inventory, or a local check can demand fences CI
+    will never see. Fall back to a filesystem glob when Git or the index is
+    unavailable, such as an unpacked release tarball.
+    """
+    dirs = ("templates/project/.claude/commands", "templates/project/.rig/processes")
+    try:
+        listed = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--", *dirs],
+            check=True, capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        listed = ""
+    paths = [os.path.join(root, rel) for rel in listed.split("\0")
+             if rel.endswith(".md") and os.path.isfile(os.path.join(root, rel))]
+    if paths:
+        return sorted(paths)
+    return sorted(glob.glob(os.path.join(root, dirs[0], "*.md"))
+                  + glob.glob(os.path.join(root, dirs[1], "*.md")))
+
+
 def shell_fences(root):
     # Every shell fence, tagged or an executable untagged block. The snapshot
     # Every shipped command is inventoried. A fence that names no protected
     # path must still be classified so additions and removals are reviewed.
-    paths = sorted(glob.glob(os.path.join(root, "templates/project/.claude/commands/*.md"))
-                   + glob.glob(os.path.join(root, "templates/project/.rig/processes/*.md")))
+    paths = shipped_paths(root)
     for path in paths:
         inside = False
         tag = ""
