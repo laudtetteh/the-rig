@@ -229,7 +229,7 @@ version() {
 command_help() {
   case "$1" in
     plan) printf 'Usage: rig plan [--json]\n\nPreview project upgrade actions using the installer\047s existing agent-plan classifier. Its preview_hash is informational, not an apply authorization. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when the project is not the installer source. Exit 3 means the preview contains review-required paths.\n';;
-    doctor) printf 'Usage: rig doctor [--json | --health]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only. --json prints the machine-readable report; --health prints\nonly failing and advisory checks with their fix hints (the /rig-status --health\nview). The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
+    doctor) printf 'Usage: rig doctor [--json | --health]\n       rig doctor fix --check worktree_bootstrap|codex_skill_parity [--confirm] [--json]\n\nDoctor is read-only apart from removing dead watcher registry entries. --json\nprints the machine-readable report; --health prints\nonly failing and advisory checks with their fix hints (the /rig-status --health\nview). The fix subcommand previews by default and writes only\nafter --confirm. worktree_bootstrap copies missing stealth worktree artifacts.\ncodex_skill_parity regenerates drifted Codex skills from .claude/commands and\n.claude/skills, backs up every replaced file under RIG_DIR/backups/doctor-fix/,\nnever deletes extra or user-owned files, and refuses files changed since the\npreview. Other checks have manual fix previews but no automatic repair.\n';;
     connector) printf 'Usage: rig connector preflight --skill ID [--evidence FILE|-] [--refresh] [--json]\n';;
     worktree) printf 'Usage: rig worktree bootstrap\n';;
     base-remote) printf 'Usage: rig base-remote [--json] [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. --json emits {"remote":"..."}. Exits 2 on a duplicate or invalid\nsetting.\n';;
@@ -4462,13 +4462,13 @@ else:
 
 # Watcher registry: /rig-watch's persistent poller registers itself at
 # $RIG_DIR/memory/.rig-watch/<pid>.json and removes the entry on a clean exit.
-# A dead pid means the watcher died without cleanup. That is an orphan, not a
-# failed install: wrap or a later doctor run cleans it, and no gate depends on
-# it. Keep this advisory so a finished session never turns red for a leftover
-# file it can safely ignore.
+# A dead pid means the watcher died without cleanup. That entry is inert state,
+# not project content, so doctor removes it here (the same thing wrap does) and
+# reports the removal as advisory. Unreadable entries are left in place and
+# reported: deleting a file doctor cannot parse is not this check's call.
 watch_registry = rig / "memory" / ".rig-watch"
 if watch_registry.is_dir() and not watch_registry.is_symlink():
-    live_watchers, orphaned_watchers = [], []
+    live_watchers, removed_watchers, unreadable_watchers = [], [], []
     for watch_entry in sorted(watch_registry.glob("*.json")):
         try:
             watch_data = json.loads(read(watch_entry))
@@ -4476,7 +4476,7 @@ if watch_registry.is_dir() and not watch_registry.is_symlink():
             watch_data = None
         watch_pid = watch_data.get("pid") if isinstance(watch_data, dict) else None
         if not isinstance(watch_pid, int) or watch_pid <= 0:
-            orphaned_watchers.append(watch_entry.name + " (unreadable)")
+            unreadable_watchers.append(watch_entry.name)
             continue
         try:
             os.kill(watch_pid, 0)
@@ -4488,16 +4488,27 @@ if watch_registry.is_dir() and not watch_registry.is_symlink():
             watch_alive = True
         if watch_alive:
             live_watchers.append(watch_pid)
-        else:
-            orphaned_watchers.append("%s (pid %d)" % (watch_entry.name, watch_pid))
-    if orphaned_watchers:
-        listed = ", ".join(orphaned_watchers[:3])
-        if len(orphaned_watchers) > 3:
-            listed += " and %d more" % (len(orphaned_watchers) - 3)
-        check("rig_watch_registry", True,
-              "%d orphaned watcher entr%s (dead pid): %s" % (
-                  len(orphaned_watchers),
-                  "y" if len(orphaned_watchers) == 1 else "ies", listed),
+            continue
+        try:
+            watch_entry.unlink()
+            removed_watchers.append("%s (pid %d)" % (watch_entry.name, watch_pid))
+        except OSError:
+            unreadable_watchers.append(watch_entry.name + " (dead pid, could not remove)")
+    details = []
+    if removed_watchers:
+        listed = ", ".join(removed_watchers[:3])
+        if len(removed_watchers) > 3:
+            listed += " and %d more" % (len(removed_watchers) - 3)
+        details.append("removed %d orphaned watcher entr%s (dead pid): %s" % (
+            len(removed_watchers),
+            "y" if len(removed_watchers) == 1 else "ies", listed))
+    if unreadable_watchers:
+        details.append("%d unreadable watcher entr%s left in place: %s" % (
+            len(unreadable_watchers),
+            "y" if len(unreadable_watchers) == 1 else "ies",
+            ", ".join(unreadable_watchers[:3])))
+    if details:
+        check("rig_watch_registry", True, "; ".join(details),
               fix="run /rig-wrap, or remove the dead entries under " + str(watch_registry),
               state=ADVISORY)
     else:

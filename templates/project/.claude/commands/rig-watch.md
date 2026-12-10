@@ -41,7 +41,7 @@ waiting on a remote, asynchronous result.
 | `--interval N` | Pending cadence in seconds: used while any watched PR is pending. Default 120. |
 | `--idle-interval N` | Terminal cadence in seconds: used when every watched PR is terminal (green or failed). Default 300. |
 | `--timeout N` | Stop after N seconds. Default 0, meaning no timeout. With `--once`, an unset timeout means the old 3600. |
-| `--max-age N` | Hard stop after N seconds, so a session that never wraps cannot leave an unkillable watcher. Default 28800 (8 h). |
+| `--max-age N` | Hard stop after N seconds, so a session that never wraps cannot leave an unkillable watcher. Default 28800 (8 h); `0` disables the bound, mirroring `--timeout 0`. |
 | `--once` | Settle and exit with the scripted contract: `0` all green, `1` any failure or unreadable response, `2` timeout. With `--board`, classify once and make no merge call. |
 | `--json` | One JSON object per change plus a final summary object. For scripted callers, not for every cycle by eye. |
 | `--quiet` | Write the artifacts and exit codes; print nothing to stdout. |
@@ -65,6 +65,16 @@ The status artifacts are the token discipline. The current-state table is
 rewritten each cycle and read on demand; the change log is append-only and
 survives the session. A background watcher's stdout can be discarded: the files
 carry the state.
+
+A `skipped` or `neutral` conclusion is reported as `skipping`, the same bucket
+`gh pr checks` uses. It is never counted as green: an all-skipped suite is not
+green, and a mixed pass/skipping suite is reported as `skipping` so the merge
+gate decides whether the skip matches a path filter or a conditional job. The
+watcher reports that state; it does not resolve it.
+
+Each `gh` call is bounded at 30 s, and a stop request kills the call in flight.
+Check-run pages are followed up to five pages; a list that is still truncated is
+reported as an error, never as green.
 
 Board mode is the same command with a portable helper in `bin/rig-watch-board.py`.
 Run it from the repository root:
@@ -154,7 +164,7 @@ else
   RIG_DIR="$REPO/.rig"
 fi
 TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' "$REPO/CLAUDE.md" 2>/dev/null |
-  sed -e 's/[[:space:]]]#.*$//' -e 's/[[:space:]]*$//' | head -1)
+  sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)
 TRACKER=${TRACKER:-github}
 ```
 
@@ -529,6 +539,8 @@ JSON=0
 QUIET=0
 STATUS_FILE=""
 LOG_FILE=""
+GH_TIMEOUT=30
+PAGE_LIMIT=5
 
 usage_error() {
   printf 'rig-watch: %s\n' "$1" >&2
@@ -734,47 +746,140 @@ for row in rows:
 '
 }
 
-check_state() {
-  # "$1" is a head SHA. Prints "<state>|<counts>"; state is pass, pending,
-  # fail, or error. One REST read per PR; the commit-status endpoint is the
-  # fallback only when check-runs reports nothing.
-  local raw total
-  if ! raw="$(gh api "repos/{owner}/{repo}/commits/$1/check-runs?per_page=100" 2>"$STATE_DIR/stderr")"; then
-    printf 'error|%s\n' "$(tr '\n' ' ' < "$STATE_DIR/stderr" | cut -c1-200 | sed -e 's/[[:space:]]*$//')"
-    return 0
+run_gh() {
+  # "$@" is the gh command. stdout lands in $STATE_DIR/gh.out and stderr in
+  # $STATE_DIR/gh.err. Returns gh's status, 124 on the per-call timeout, or 130
+  # when a stop request interrupted the call. A trap on TERM/INT/HUP kills the
+  # child, so a stop never waits for a slow gh.
+  local status=0
+  rm -f "$STATE_DIR/gh.timeout"
+  : > "$STATE_DIR/gh.out"
+  : > "$STATE_DIR/gh.err"
+  "$@" > "$STATE_DIR/gh.out" 2> "$STATE_DIR/gh.err" &
+  GH_PID=$!
+  (
+    sleep "$GH_TIMEOUT"
+    : > "$STATE_DIR/gh.timeout"
+    kill "$GH_PID" 2>/dev/null
+  ) >/dev/null 2>&1 &
+  WATCHDOG_PID=$!
+  wait "$GH_PID" || status=$?
+  kill "$WATCHDOG_PID" 2>/dev/null || true
+  wait "$WATCHDOG_PID" 2>/dev/null || true
+  GH_PID=""
+  WATCHDOG_PID=""
+  if [ "$GOING" -eq 0 ]; then
+    return 130
   fi
-  total="$(printf '%s' "$raw" | python3 -c '
-import json, sys
+  if [ -f "$STATE_DIR/gh.timeout" ]; then
+    rm -f "$STATE_DIR/gh.timeout"
+    return 124
+  fi
+  return "$status"
+}
 
-try:
-    payload = json.load(sys.stdin)
-except ValueError:
-    print(-1)
-    raise SystemExit(0)
-if not isinstance(payload, dict):
-    print(-1)
-    raise SystemExit(0)
-runs = payload.get("check_runs")
-if isinstance(runs, list):
-    print(len(runs))
-else:
-    print(payload.get("total_count") or 0)
-')"
-  if [ "$total" = "-1" ]; then
-    printf 'error|unreadable check-runs JSON\n'
-    return 0
-  fi
-  if [ "$total" -eq 0 ]; then
-    if ! raw="$(gh api "repos/{owner}/{repo}/commits/$1/status?per_page=100" 2>"$STATE_DIR/stderr")"; then
-      printf 'error|%s\n' "$(tr '\n' ' ' < "$STATE_DIR/stderr" | cut -c1-200 | sed -e 's/[[:space:]]*$//')"
+fetch_check_runs() {
+  # "$1" is a head SHA. Writes one JSON run per line to $STATE_DIR/runs.jsonl.
+  # Follows pages up to PAGE_LIMIT; a list that is still truncated is an error,
+  # never green. Prints "ok", "empty", or "error|<detail>".
+  local sha="$1" page=1 collected=0 total=0 counts page_len status
+  : > "$STATE_DIR/runs.jsonl"
+  while :; do
+    run_gh gh api \
+      "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100&filter=latest&page=$page"
+    status=$?
+    if [ "$status" -eq 130 ]; then printf 'error|stopped\n'; return 0; fi
+    if [ "$status" -eq 124 ]; then
+      printf 'error|check-runs timed out after %ss\n' "$GH_TIMEOUT"
       return 0
     fi
-    printf '%s' "$raw" | python3 -c '
-import json, sys
+    if [ "$status" -ne 0 ]; then
+      printf 'error|%s\n' "$(tr '\n' ' ' < "$STATE_DIR/gh.err" | cut -c1-200 | sed -e 's/[[:space:]]*$//')"
+      return 0
+    fi
+    counts="$(python3 - "$STATE_DIR/gh.out" "$STATE_DIR/runs.jsonl" <<'PY'
+import json
+import sys
 
 try:
-    payload = json.load(sys.stdin)
-except ValueError:
+    payload = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    print("-1 -1")
+    raise SystemExit(0)
+if not isinstance(payload, dict):
+    print("-1 -1")
+    raise SystemExit(0)
+runs = payload.get("check_runs")
+if not isinstance(runs, list):
+    print("-1 -1")
+    raise SystemExit(0)
+with open(sys.argv[2], "a", encoding="utf-8") as handle:
+    for run in runs:
+        handle.write(json.dumps(run) + "\n")
+try:
+    total = int(payload.get("total_count") or 0)
+except (TypeError, ValueError):
+    total = 0
+print("%d %d" % (len(runs), total))
+PY
+)"
+    page_len="${counts%% *}"
+    total="${counts##* }"
+    if [ "$page_len" = "-1" ] || [ "$total" = "-1" ]; then
+      printf 'error|unreadable check-runs JSON\n'
+      return 0
+    fi
+    collected=$((collected + page_len))
+    if [ "$page_len" -eq 0 ]; then
+      if [ "$collected" -lt "$total" ]; then
+        printf 'error|check list truncated (%d of %s)\n' "$collected" "$total"
+        return 0
+      fi
+      break
+    fi
+    if [ "$collected" -ge "$total" ]; then
+      break
+    fi
+    if [ "$page" -ge "$PAGE_LIMIT" ]; then
+      printf 'error|check list truncated (%d of %s)\n' "$collected" "$total"
+      return 0
+    fi
+    page=$((page + 1))
+  done
+  if [ "$collected" -eq 0 ]; then
+    printf 'empty\n'
+    return 0
+  fi
+  printf 'ok\n'
+}
+
+check_state() {
+  # "$1" is a head SHA. Prints "<state>|<counts>"; state is pass, skipping,
+  # pending, fail, error, or stop. One REST read per PR, newest run per name.
+  local sha="$1" fetched status
+  fetched="$(fetch_check_runs "$sha")"
+  if [ "$GOING" -eq 0 ]; then printf 'stop|signal\n'; return 0; fi
+  case "$fetched" in
+    error\|*) printf '%s\n' "$fetched"; return 0 ;;
+    empty)
+      run_gh gh api "repos/{owner}/{repo}/commits/$sha/status?per_page=100"
+      status=$?
+      if [ "$status" -eq 130 ]; then printf 'stop|signal\n'; return 0; fi
+      if [ "$status" -eq 124 ]; then
+        printf 'error|status timed out after %ss\n' "$GH_TIMEOUT"
+        return 0
+      fi
+      if [ "$status" -ne 0 ]; then
+        printf 'error|%s\n' "$(tr '\n' ' ' < "$STATE_DIR/gh.err" | cut -c1-200 | sed -e 's/[[:space:]]*$//')"
+        return 0
+      fi
+      python3 - "$STATE_DIR/gh.out" <<'PY'
+import json
+import sys
+
+try:
+    payload = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
     print("error|unreadable status JSON")
     raise SystemExit(0)
 if not isinstance(payload, dict):
@@ -794,56 +899,69 @@ elif state in ("failure", "error"):
 else:
     result = "pending"
 print("%s|%s" % (result, detail or "no checks reported"))
-'
-    return 0
-  fi
-  printf '%s' "$raw" | python3 -c '
-import json, sys
+PY
+      return 0
+      ;;
+  esac
+  python3 - "$STATE_DIR/runs.jsonl" <<'PY'
+import json
+import sys
 
-try:
-    payload = json.load(sys.stdin)
-except ValueError:
-    print("error|unreadable check-runs JSON")
-    raise SystemExit(0)
-runs = payload.get("check_runs") if isinstance(payload, dict) else None
-if not isinstance(runs, list):
-    print("error|gh returned an unexpected check-runs payload")
-    raise SystemExit(0)
+# Superseded attempts share a check name. Keep the newest by (started_at, id)
+# before classifying, so an old failure cannot outlive the rerun that replaced it.
+latest = {}
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for line in handle:
+        try:
+            run = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(run, dict):
+            continue
+        name = str(run.get("name") or "")
+        try:
+            run_id = int(run.get("id") or 0)
+        except (TypeError, ValueError):
+            run_id = 0
+        key = (str(run.get("started_at") or ""), run_id)
+        previous = latest.get(name)
+        if previous is None or key > previous[0]:
+            latest[name] = (key, run)
+
 buckets = []
-for run in runs:
-    if not isinstance(run, dict):
-        buckets.append("pending")
-        continue
+for key, run in latest.values():
     status = str(run.get("status") or "")
     conclusion = str(run.get("conclusion") or "")
     if status != "completed":
         buckets.append("pending")
-    elif conclusion in ("success", "neutral", "skipped"):
+    elif conclusion == "success":
         buckets.append("pass")
+    elif conclusion in ("neutral", "skipped"):
+        # gh pr checks calls this `skipping`; it is reported, never inferred green.
+        buckets.append("skipping")
     elif conclusion in ("failure", "cancelled", "timed_out",
                         "action_required", "startup_failure"):
         buckets.append("fail")
     else:
         # An unrecognised conclusion is never green.
         buckets.append("pending")
+
 if "fail" in buckets:
     state = "fail"
-elif buckets and all(bucket == "pass" for bucket in buckets):
-    state = "pass"
-else:
+elif "pending" in buckets or not buckets:
     state = "pending"
+elif "skipping" in buckets:
+    state = "skipping"
+else:
+    state = "pass"
+
 counts = " ".join(
     "%s=%d" % (name, buckets.count(name))
-    for name in ("pass", "pending", "fail")
+    for name in ("pass", "skipping", "pending", "fail")
     if buckets.count(name)
 )
-extra = sorted(set(buckets) - {"pass", "pending", "fail"})
-if extra:
-    counts = (counts + " " if counts else "") + " ".join(
-        "%s=%d" % (name, buckets.count(name)) for name in extra
-    )
 print("%s|%s" % (state, counts or "no checks reported"))
-'
+PY
 }
 
 write_status() {
@@ -870,13 +988,15 @@ lines = [
     "- updated: %s" % now,
     "- pid: %s" % pid,
     "- queue: %s (%s open)" % (queue, selected),
-    "- cadence: %ss" % (cadence or "pending"),
+    "- cadence: %s" % (("%ss" % cadence) if cadence else "pending"),
     "",
     "| PR | head | checks | mergeable | review label |",
     "| --- | --- | --- | --- | --- |",
 ]
 for number, sha, state, detail, mergeable, labels in rows:
-    review = labels if labels and labels != "-" else "-"
+    review = ",".join(
+        label for label in labels.split(",") if label.startswith("status:")
+    ) or "-"
     lines.append("| #%s | %s | %s (%s) | %s | %s |" % (
         number, sha[:7] or "-", state, detail, mergeable, review))
 if not rows:
@@ -958,6 +1078,32 @@ pause() {
   SLEEP_PID=""
 }
 
+START=$SECONDS
+CYCLES=0
+GOING=1
+STOP_REASON=""
+CADENCE=""
+LAST_SUMMARY="starting"
+SELECTED=0
+GH_PID=""
+WATCHDOG_PID=""
+SLEEP_PID=""
+
+check_bound() {
+  # Sets STOP_REASON and returns 0 when a persistent bound is reached.
+  [ "$ONCE" -eq 1 ] && return 1
+  local elapsed=$((SECONDS - START))
+  if [ "$TIMEOUT" -gt 0 ] && [ "$elapsed" -ge "$TIMEOUT" ]; then
+    STOP_REASON="timeout after ${TIMEOUT}s"
+    return 0
+  fi
+  if [ "$MAX_AGE" -gt 0 ] && [ "$elapsed" -ge "$MAX_AGE" ]; then
+    STOP_REASON="max-age reached (${MAX_AGE}s)"
+    return 0
+  fi
+  return 1
+}
+
 cap_pause() {
   # "$1" is the requested cadence. --timeout and --max-age are hard bounds, so
   # sleep only until the nearest one and never past a stop request.
@@ -974,14 +1120,6 @@ cap_pause() {
   [ "$GOING" -eq 1 ] && pause "$nap"
 }
 
-START=$SECONDS
-CYCLES=0
-GOING=1
-STOP_REASON=""
-CADENCE=""
-LAST_SUMMARY="starting"
-SELECTED=0
-
 finish() {
   # "$1" exit code, "$2" stop reason, "$3" summary text.
   write_status "stopped ($2)"
@@ -992,9 +1130,13 @@ finish() {
 }
 
 on_signal() {
-  # Finish the cycle in progress so the final snapshot is current, then stop.
+  # A stop request ends the cycle at the next safe point and kills any child
+  # gh call, so wrap's SIGTERM wait is never spent on a slow subprocess.
   STOP_REASON="signal:$1"
   GOING=0
+  if [ -n "${GH_PID:-}" ]; then
+    kill -KILL "$GH_PID" 2>/dev/null || true
+  fi
   if [ -n "${SLEEP_PID:-}" ]; then
     kill "$SLEEP_PID" 2>/dev/null || true
   fi
@@ -1009,25 +1151,24 @@ write_status "starting"
 
 while [ "$GOING" -eq 1 ]; do
   CYCLES=$((CYCLES + 1))
-  if [ "$ONCE" -eq 0 ]; then
-    ELAPSED=$((SECONDS - START))
-    if [ "$TIMEOUT" -gt 0 ] && [ "$ELAPSED" -ge "$TIMEOUT" ]; then
-      finish 0 "timeout after ${TIMEOUT}s" "$LAST_SUMMARY"
-    fi
-    if [ "$ELAPSED" -ge "$MAX_AGE" ]; then
-      finish 0 "max-age reached (${MAX_AGE}s)" "$LAST_SUMMARY"
-    fi
+  if check_bound; then
+    GOING=0
+    break
   fi
   QUEUE_ERROR=""
-  if ! LIST="$(gh pr list --state open --limit 200 \
-      --json number,headRefOid,headRefName,isDraft,labels,mergeable \
-      2>"$STATE_DIR/stderr")"; then
-    QUEUE_ERROR="$(tr '\n' ' ' < "$STATE_DIR/stderr" | cut -c1-200 |
+  run_gh gh pr list --state open --limit 200 \
+    --json number,headRefOid,headRefName,isDraft,labels,mergeable
+  GH_STATUS=$?
+  if [ "$GOING" -eq 0 ]; then break; fi
+  if [ "$GH_STATUS" -eq 124 ]; then
+    QUEUE_ERROR="gh pr list timed out after ${GH_TIMEOUT}s"
+  elif [ "$GH_STATUS" -ne 0 ]; then
+    QUEUE_ERROR="$(tr '\n' ' ' < "$STATE_DIR/gh.err" | cut -c1-200 |
       sed -e 's/[[:space:]]*$//')"
     [ -n "$QUEUE_ERROR" ] || QUEUE_ERROR="gh pr list failed"
-  elif ! printf '%s' "$LIST" | normalize_pr_list > "$STATE_DIR/list.tsv" \
-      2>"$STATE_DIR/stderr"; then
-    QUEUE_ERROR="$(tr '\n' ' ' < "$STATE_DIR/stderr" | cut -c1-200 |
+  elif ! normalize_pr_list < "$STATE_DIR/gh.out" > "$STATE_DIR/list.tsv" \
+      2>"$STATE_DIR/parse.err"; then
+    QUEUE_ERROR="$(tr '\n' ' ' < "$STATE_DIR/parse.err" | cut -c1-200 |
       sed -e 's/[[:space:]]*$//')"
     [ -n "$QUEUE_ERROR" ] || QUEUE_ERROR="unreadable gh JSON"
   fi
@@ -1102,18 +1243,26 @@ while [ "$GOING" -eq 1 ]; do
 
   SELECTED=0
   PENDING=0
+  SKIPPING=0
   FAILED=0
   ERRORED=0
   SUMMARY=""
   : > "$STATE_DIR/rows"
   while IFS=$'\t' read -r NUMBER SHA DRAFT MERGEABLE ROW_LABELS BRANCH; do
     [ -n "$NUMBER" ] || continue
+    if [ "$GOING" -eq 0 ]; then break; fi
+    if check_bound; then
+      GOING=0
+      break
+    fi
     SELECTED=$((SELECTED + 1))
     RESULT="$(check_state "$SHA")"
+    if [ "$GOING" -eq 0 ]; then break; fi
     STATE="${RESULT%%|*}"
     DETAIL="${RESULT#*|}"
     case "$STATE" in
       pending) PENDING=$((PENDING + 1)) ;;
+      skipping) SKIPPING=$((SKIPPING + 1)) ;;
       fail) FAILED=$((FAILED + 1)) ;;
       error) ERRORED=$((ERRORED + 1)) ;;
     esac
@@ -1143,6 +1292,12 @@ while [ "$GOING" -eq 1 ]; do
       printf '%s\n' "$KEY" > "$STATE_DIR/prev.$NUMBER"
     fi
   done < "$STATE_DIR/selected"
+
+  if [ "$GOING" -eq 0 ]; then
+    LAST_SUMMARY="${SUMMARY% }"
+    [ -n "$LAST_SUMMARY" ] || LAST_SUMMARY="no cycle completed"
+    finish 0 "$STOP_REASON" "$LAST_SUMMARY"
+  fi
 
   cut -f1 "$STATE_DIR/selected" | tr '\n' ' ' > "$STATE_DIR/numbers"
   NUMBERS=" $(cat "$STATE_DIR/numbers") "
@@ -1196,7 +1351,7 @@ while [ "$GOING" -eq 1 ]; do
       emit_summary "$LAST_SUMMARY" 1
       exit 1
     fi
-    if [ "$PENDING" -eq 0 ]; then
+    if [ "$PENDING" -eq 0 ] && [ "$SKIPPING" -eq 0 ]; then
       if [ "$SELECTED" -gt 0 ]; then
         emit_summary "$LAST_SUMMARY" 0
         exit 0
@@ -1212,9 +1367,10 @@ while [ "$GOING" -eq 1 ]; do
       emit_summary "timeout after ${TIMEOUT}s - ${LAST_SUMMARY}" 2
       exit 2
     fi
+    cap_pause "$INTERVAL"
+  else
+    cap_pause "$CADENCE"
   fi
-
-  cap_pause "$CADENCE"
 done
 
 finish 0 "$STOP_REASON" "$LAST_SUMMARY"
