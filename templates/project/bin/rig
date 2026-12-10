@@ -8029,14 +8029,25 @@ def collect_backups(base, records, referenced):
         return units, exempt
     names = sorted(os.listdir(root))
     blocked = None
-    if ".in-progress" in names:
+    # A record this version cannot read proves a layer owns *some* base but not
+    # which one. In a stealth project the record sits beside the project while
+    # its finalized directories sit beside the external rig dir, so honouring
+    # only the record's anchor would leave those directories eligible. Unknown
+    # ownership therefore blocks every selected base; a quarantine is
+    # recoverable, a pruned recovery directory may not be.
+    unreadable = [record for record in records if not record["readable"]]
+    if unreadable:
+        blocked = ("layer transaction record %s could not be read, so its bases are unknown; "
+                   "run install.sh --recover before pruning any base" % unreadable[0]["path"])
+    elif ".in-progress" in names:
         # Either a live run or an interrupted one. Either way the base holds
         # recovery evidence that install.sh, not this command, must resolve.
         blocked = "base has an in-progress upgrade transaction; run install.sh --recover first"
-    for record in records:
-        if base in record["bases"] or base in record["blocks"]:
-            blocked = "layer transaction record %s owns this base; run install.sh --recover first" % record["path"]
-            break
+    else:
+        for record in records:
+            if base in record["bases"] or base in record["blocks"]:
+                blocked = "layer transaction record %s owns this base; run install.sh --recover first" % record["path"]
+                break
     protected_names = set()
     for record in records:
         protected_names.update(record["names"])

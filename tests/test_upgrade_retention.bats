@@ -329,6 +329,28 @@ print("ok")
   [ -d "$external/.rig-backup/$named" ]
 }
 
+@test "retention: an unreadable layer record in a stealth project blocks the external base too" {
+  local external="$BATS_TEST_TMPDIR/external-rig" named index
+  mkdir -p "$external/.rig-backup" "$external/upgrade-reports"
+  printf '%s\n' "$external" > "$CASE_DIR/.rigpath"
+  named="$(_id 30 4651)"
+  _seed_backup "$named" 30 "$external"
+  for index in 1 2 3; do
+    _seed_backup "$(_id "$index" $((4651 + index)))" "$index" "$external"
+  done
+  # The record's owner cannot be determined. Its anchor is the target root while
+  # the finalized directories live beside the external rig dir, so blocking only
+  # the anchor would leave these eligible. Unknown ownership blocks every base.
+  mkdir -p "$CASE_DIR/.rig-backup/.layer-in-progress"
+  printf 'not a layer decision\n' > "$CASE_DIR/.rig-backup/.layer-in-progress/decision.json"
+
+  rig upgrade backups prune --keep 1 --older-than 0s --confirm
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not be read"* ]] || return 1
+  [ ! -e "$external/.rig-backup/.quarantine" ]
+  [ "$(find "$external/.rig-backup" -maxdepth 1 -type d -name '2026*' | wc -l | tr -d ' ')" -eq 4 ]
+}
+
 @test "retention: backups prune protects a finalized dir a report still references, _n included" {
   local referenced unrelated
   referenced="$(_id 60 5001)"
