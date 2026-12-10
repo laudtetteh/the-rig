@@ -221,9 +221,14 @@ git diff --cached --name-only | grep '.rig-backup/'
 git restore --staged -- .rig-backup .rig/.rig-backup
 
 # Repair the ignore entry, then confirm both layouts are covered
-~/tools/the-rig/install.sh --project-only --target "$PWD" --tracking repo --strategy upgrade
+~/tools/the-rig/install.sh --project-only --target "$PWD" --strategy upgrade
 git check-ignore -v .rig-backup/example .rig/.rig-backup/example
 ```
+
+Pass `--tracking repo` only for a repo-tracked project whose `.rig/` is not
+committed yet: otherwise the installer infers the mode from `.rigpath` or from
+git, and forcing the flag on a stealth install creates a second, in-repo `.rig/`
+while `.rigpath` still resolves to the external one.
 
 Repo and local tracking write `/.rig-backup/` to `.git/info/exclude`; repo
 tracking also carries `/.rig-backup/` in the tracked `.rig/.gitignore` for the

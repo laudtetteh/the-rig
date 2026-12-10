@@ -233,7 +233,8 @@ bin/rig doctor --json
 On a fresh scaffold this exits `1` with two expected failures:
 `template_placeholder_content` (`CLAUDE.md` and `PROJECT_BRIEF.md` still hold
 raw placeholders until `/rig-kickoff`) and `github_auth` (until `gh auth
-login`). Every other check should pass.
+login`); the remaining checks pass, are skipped by their conditions, or are
+advisory.
 
 Then, inside Claude Code or OpenCode, run `/rig-status --health`, or inside Codex
 `$rig-status --health`, for the provider-neutral check — hooks, memory files,
