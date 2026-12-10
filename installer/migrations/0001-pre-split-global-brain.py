@@ -18,9 +18,19 @@ Decisions for one layer root:
   anything else             apply  keep the file, write the split core beside
                                    it as CLAUDE.md.rig-new for a manual merge
 
-The rewrite leaves `.rig-manifest` alone on purpose: the manifest is per-file
-provenance and the installer run that follows re-derives the entry from the
-file it now sees. Written atomically in the same directory, preserving mode.
+A symlinked or non-regular `CLAUDE.md` is a skip, matching #835: that function
+bails out and lets the copy loop classify the destination as a conflict. The
+chain must not halt on a shape it cannot write through.
+
+Wiring slice (not this one): this step writes atomically in place and opens no
+backup/journal entry, because `install.sh` still owns the upgrade transaction.
+It also deliberately writes no manifest entry. The next slice must, for this
+step, do both the way #835 does -- `_upgrade_write` under the guard base and
+`write_manifest_entry` with the new hash -- because the global `CLAUDE.md` is
+user-owned: the ordinary upgrade path preserves user-owned files and will not
+re-derive a fresh baseline for a file it did not copy. Without that wiring the
+migrated brain keeps a stale manifest baseline and the next upgrade reports it
+as customized.
 """
 
 import hashlib
@@ -78,15 +88,16 @@ def precondition(context):
 
     if os.path.islink(path):
         return _decision(
-            "mismatch",
-            "the global brain is a symlink; refusing to write through it",
+            "skip",
+            "the global brain is a symlink; leaving the copy path to report it",
             path=path,
         )
     if not os.path.lexists(path):
         return _decision("skip", "no global brain at this layer")
     if not os.path.isfile(path):
         return _decision(
-            "mismatch", "the global brain is not a regular file", path=path
+            "skip", "the global brain is not a regular file; leaving it alone",
+            path=path,
         )
     if not os.path.isfile(_template_path(context)):
         return _decision(

@@ -7,18 +7,22 @@
 #   * a three-step chain applies in filename order and records every id in the
 #     #924 state record;
 #   * replaying a completed chain calls no migration and rewrites nothing;
-#   * a chain that would skip a step stops with the exact version range;
+#   * a gap in the record is filled by the unrecorded older steps, and a layer
+#     below a step's FLOOR stops with that step and the exact range;
 #   * a precondition mismatch stops before applying, keeping only the ids that
 #     actually ran;
-#   * applied ids are the only state field that changes, written canonically at
-#     mode 0600 through the state writer;
+#   * a state that cannot be trusted (unknown id, malformed or duplicate
+#     record, concurrent writer, symlink) is refused as one JSON object with
+#     exit 2, never a traceback;
+#   * a realistic post-#924 record (installer_version already at the new
+#     release, migrations empty) still selects the pre-split step;
 #   * the pre-split global-brain step is provider-neutral: Claude and Codex
-#     global roots and an OpenCode-only project layer all record it, and a
-#     customized brain is preserved beside the new core.
+#     global roots and an OpenCode-only project layer all record it, a
+#     customized brain is preserved beside the new core, and a symlinked brain
+#     is skipped rather than halting the chain.
 #
 # No installer run is needed: each test seeds a schema-v1 state record and
-# drives installer/migrations.py directly. That keeps the file cheap enough to
-# run in one CI shard. Run with:
+# drives installer/migrations.py directly. Run with:
 #
 #   bats tests/test_upgrade_migrations_925.bats
 
@@ -68,16 +72,17 @@ with open(path, "w", encoding="utf-8") as handle:
 PY
 }
 
-# make_step DIR NUMBER ID VERSION [DECISION]
+# make_step DIR NUMBER ID VERSION [DECISION] [FLOOR]
 # The generated step appends its id to <root>/chain.log so order is observable.
 make_step() {
   local dir="$1" number="$2" id="$3" version="$4" decision="${5:-apply}"
+  local floor="${6:-1.0.0}"
   cat > "$dir/$number-$id.py" <<EOF
 import os
 
 ID = "$number-$id"
 INTRODUCED_IN = "$version"
-FLOOR = "1.0.0"
+FLOOR = "$floor"
 DECISION = "$decision"
 
 
@@ -116,6 +121,21 @@ assert document["migrations"] == expected, (document["migrations"], expected)
 PY
 }
 
+# Every refusal must be exactly one canonical JSON object on stderr.
+assert_structured_refusal() { # OUTPUT CODE
+  JSON_OUTPUT="$1" JSON_CODE="$2" python3 - <<'PY'
+import json
+import os
+
+raw = os.environ["JSON_OUTPUT"]
+assert "Traceback" not in raw, raw
+document = json.loads(raw)
+assert document["ok"] is False, document
+assert document["error"]["code"] == os.environ["JSON_CODE"], document
+assert document["error"]["message"], document
+PY
+}
+
 @test "a three-step chain applies in order and records every id" {
   [ -f "$RUNNER" ]
   three_steps
@@ -145,7 +165,8 @@ PY
   cmp -s "$LAYER/chain.log" "$TEST_ROOT/expected" || {
     echo "chain.log is not in chain order:"; cat "$LAYER/chain.log"; return 1
   }
-  assert_state_migrations "$STATE" '["0001-step-one","0002-step-two","0003-step-three"]'
+  assert_state_migrations "$STATE" \
+    '["0001-step-one","0002-step-two","0003-step-three"]'
 }
 
 @test "replaying a completed chain is a true no-op" {
@@ -158,8 +179,6 @@ PY
 
   cp "$STATE" "$TEST_ROOT/state.first"
   cp "$LAYER/chain.log" "$TEST_ROOT/chain.first"
-  sleep 1
-  touch "$LAYER/chain.log"
 
   run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
     --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
@@ -176,45 +195,90 @@ assert [step["status"] for step in result["steps"]] == [
 PY
 
   cmp -s "$STATE" "$TEST_ROOT/state.first" || {
-    echo "replay rewrote the state record"; diff -u "$TEST_ROOT/state.first" "$STATE"; return 1
+    echo "replay rewrote the state record"
+    diff -u "$TEST_ROOT/state.first" "$STATE"
+    return 1
   }
   cmp -s "$LAYER/chain.log" "$TEST_ROOT/chain.first" || {
     echo "replay re-ran a migration"; return 1
   }
 }
 
-@test "a missing step stops with the exact version range" {
+@test "a gap in the record is filled by the unrecorded older steps" {
   [ -f "$RUNNER" ]
   three_steps
-  # A later step recorded while an earlier one is absent cannot be replayed.
-  seed_state "$STATE" project opencode repo 1.0.0 \
-    '["0001-step-one","0003-step-three"]'
-  cp "$STATE" "$TEST_ROOT/state.seeded"
+  # 0003 is recorded but 0001/0002 are not, so the record alone cannot be a
+  # replay. The older steps must run, not be filtered out by the record's
+  # version, and not be refused as a gap.
+  seed_state "$STATE" project opencode repo 1.3.0 \
+    '["0003-step-three"]'
 
   run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
-    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
-  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
-  [[ "$output" == *'"code":"missing-migration"'* ]] || { echo "$output"; return 1; }
-  [[ "$output" == *'"migration":"0002-step-two"'* ]] || { echo "$output"; return 1; }
-  [[ "$output" == *'1.1.0 -> 1.2.0'* ]] || { echo "$output"; return 1; }
-  [ ! -e "$LAYER/chain.log" ]
-  cmp -s "$STATE" "$TEST_ROOT/state.seeded" || {
-    echo "a refused run rewrote the state record"; return 1
+    --migrations-dir "$CHAIN" --from 1.3.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert result["applied"] == ["0001-step-one", "0002-step-two"], result
+assert [step["status"] for step in result["steps"]] == [
+    "applied", "applied", "already-applied"], result
+PY
+
+  printf '0001-step-one\n0002-step-two\n' > "$TEST_ROOT/expected"
+  cmp -s "$LAYER/chain.log" "$TEST_ROOT/expected" || {
+    echo "the filled steps did not run in chain order:"
+    cat "$LAYER/chain.log"
+    return 1
   }
+  # The record is an application log, so the late steps append after 0003.
+  assert_state_migrations "$STATE" \
+    '["0003-step-three","0001-step-one","0002-step-two"]'
+}
 
-  # A request below the chain floor names the uncovered range too.
+@test "a layer below a step's floor stops with that step and the range" {
+  [ -f "$RUNNER" ]
+  make_step "$CHAIN" 0001 step-one 1.1.0 apply 1.0.0
+  make_step "$CHAIN" 0002 step-two 1.2.0 apply 1.5.0
+  seed_state "$STATE" project opencode repo 1.1.0
+
   run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
-    --migrations-dir "$CHAIN" --from 0.9.0 --to 1.4.0 --json
+    --migrations-dir "$CHAIN" --from 1.1.0 --to 1.4.0 --json
   [ "$status" -eq 2 ] || { echo "$output"; return 1; }
-  [[ "$output" == *'"code":"missing-migration"'* ]] || { echo "$output"; return 1; }
-  [[ "$output" == *'0.9.0 -> 1.0.0'* ]] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "below-floor"
+  [[ "$output" == *'"migration":"0002-step-two"'* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *'1.1.0 -> 1.5.0'* ]] || { echo "$output"; return 1; }
+
+  # The floor is checked before anything is applied or recorded.
+  [ ! -e "$LAYER/chain.log" ]
+  assert_state_migrations "$STATE" '[]'
 
   # An inverted range is refused before any chain reasoning.
   run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
     --migrations-dir "$CHAIN" --from 2.0.0 --to 1.4.0 --json
   [ "$status" -eq 2 ] || { echo "$output"; return 1; }
-  [[ "$output" == *'"code":"invalid-range"'* ]] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "invalid-range"
   [[ "$output" == *'2.0.0 -> 1.4.0'* ]] || { echo "$output"; return 1; }
+
+  # A step above the target is not needed, so its floor cannot block.
+  local future="$TEST_ROOT/future-chain"
+  mkdir -p "$future"
+  make_step "$future" 0001 step-one 1.1.0 apply 1.0.0
+  make_step "$future" 0002 step-future 3.0.0 apply 2.9.0
+  seed_state "$STATE" project opencode repo 1.0.0
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$future" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert result["applied"] == ["0001-step-one"], result
+assert [step["id"] for step in result["steps"]] == ["0001-step-one"], result
+PY
 }
 
 @test "a precondition mismatch stops before applying and records only what ran" {
@@ -227,7 +291,7 @@ PY
   run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
     --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
   [ "$status" -eq 2 ] || { echo "$output"; return 1; }
-  [[ "$output" == *'"code":"precondition-mismatch"'* ]] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "precondition-mismatch"
   [[ "$output" == *'"migration":"0002-step-two"'* ]] || { echo "$output"; return 1; }
   [[ "$output" == *'seeded conflict at 0002-step-two'* ]] || { echo "$output"; return 1; }
   [[ "$output" == *'"applied":["0001-step-one"]'* ]] || { echo "$output"; return 1; }
@@ -275,6 +339,184 @@ PY
   run find "$LAYER" -maxdepth 1 -name '.rig-state.json.*'
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "dry run reports decisions and writes nothing" {
+  [ -f "$RUNNER" ]
+  three_steps
+  seed_state "$STATE" project opencode repo 1.0.0
+  cp "$STATE" "$TEST_ROOT/state.seeded"
+
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --dry-run --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert result["dry_run"] is True, result
+assert result["applied"] == [], result
+assert [step["status"] for step in result["steps"]] == [
+    "would-apply"] * 3, result
+PY
+  cmp -s "$STATE" "$TEST_ROOT/state.seeded" || {
+    echo "dry run rewrote the state record"; return 1
+  }
+  [ ! -e "$LAYER/chain.log" ]
+}
+
+@test "an unknown recorded id refuses the run as state-from-newer-installer" {
+  [ -f "$RUNNER" ]
+  three_steps
+  seed_state "$STATE" project opencode repo 1.0.0 \
+    '["0001-step-one","0009-future-step"]'
+
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "state-from-newer-installer"
+  [[ "$output" == *'0009-future-step'* ]] || { echo "$output"; return 1; }
+  [ ! -e "$LAYER/chain.log" ]
+}
+
+@test "malformed or duplicate state is refused as structured JSON" {
+  [ -f "$RUNNER" ]
+  make_step "$CHAIN" 0001 step-one 1.1.0
+
+  printf '{not json\n' > "$STATE"
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "malformed-state"
+
+  seed_state "$STATE" project opencode repo 1.0.0 \
+    '["0001-step-one","0001-step-one"]'
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "invalid-state"
+  [ ! -e "$LAYER/chain.log" ]
+}
+
+@test "a concurrent state change is refused and partial application stays truthful" {
+  [ -f "$RUNNER" ]
+  cat > "$CHAIN/0001-concurrent-writer.py" <<'EOF'
+import json
+
+ID = "0001-concurrent-writer"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "seeded"}
+
+
+def apply(context):
+    # A second installer finishes between this run's load and its append.
+    path = context["state_path"]
+    with open(path, encoding="utf-8") as handle:
+        document = json.load(handle)
+    document["last_successful_run"] = "2026-12-10T01:00:00Z"
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(document, sort_keys=True,
+                               separators=(",", ":")) + "\n")
+    return {"action": "interleaved", "reason": "simulated concurrent writer"}
+
+
+def postcondition(context):
+    return True
+EOF
+  seed_state "$STATE" project opencode repo 1.0.0
+
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "state-changed"
+  [[ "$output" == *'"applied":[]'* ]] || { echo "$output"; return 1; }
+
+  # The other writer's field survives and no id was claimed.
+  RIG_STATE="$STATE" python3 - <<'PY'
+import json
+import os
+
+document = json.load(open(os.environ["RIG_STATE"]))
+assert document["last_successful_run"] == "2026-12-10T01:00:00Z", document
+assert document["migrations"] == [], document
+PY
+
+  # A writer that leaves unparseable state behind is a structured refusal too.
+  cat > "$CHAIN/0001-concurrent-writer.py" <<'EOF'
+ID = "0001-concurrent-writer"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "seeded"}
+
+
+def apply(context):
+    with open(context["state_path"], "w", encoding="utf-8") as handle:
+        handle.write("{broken\n")
+    return {"action": "interleaved", "reason": "simulated corruption"}
+
+
+def postcondition(context):
+    return True
+EOF
+  seed_state "$STATE" project opencode repo 1.0.0
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "invalid-state"
+  [[ "$output" == *'"cause":"malformed-state"'* ]] || { echo "$output"; return 1; }
+}
+
+@test "a symlinked state file is refused" {
+  [ -f "$RUNNER" ]
+  make_step "$CHAIN" 0001 step-one 1.1.0
+  seed_state "$TEST_ROOT/real-state.json" project opencode repo 1.0.0
+  ln -s "$TEST_ROOT/real-state.json" "$STATE"
+
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  assert_structured_refusal "$output" "destination-symlink"
+
+  assert_state_migrations "$TEST_ROOT/real-state.json" '[]'
+  [ ! -e "$LAYER/chain.log" ]
+}
+
+@test "a realistic post-#924 record still selects the pre-split step" {
+  [ -f "$RUNNER" ]
+  local root="$TEST_ROOT/claude"
+  mkdir -p "$root"
+  # #924 writes installer_version as the version that completed the run, so
+  # the first record an upgraded layer gets already names the new release.
+  seed_state "$root/.rig-state.json" global claude - 1.40.0 '[]'
+  cp "$OLD_BRAIN" "$root/CLAUDE.md"
+
+  run python3 "$RUNNER" apply --state "$root/.rig-state.json" --root "$root" \
+    --migrations-dir "$MIGRATIONS_DIR" --to 1.40.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert result["from"] == "1.40.0", result
+assert result["applied"] == ["0001-pre-split-global-brain"], result
+assert [step["status"] for step in result["steps"]] == ["applied"], result
+PY
+  cmp -s "$root/CLAUDE.md" "$REPO_ROOT/templates/global/CLAUDE.md" || {
+    echo "the pre-split brain was not migrated"; return 1
+  }
+  assert_state_migrations "$root/.rig-state.json" \
+    '["0001-pre-split-global-brain"]'
 }
 
 @test "the pre-split brain step is provider-neutral across claude, codex and opencode" {
@@ -340,6 +582,35 @@ PY
   cmp -s "$claude_root/CLAUDE.md" "$before"
 }
 
+@test "a symlinked global brain is skipped, not a chain halt" {
+  [ -f "$RUNNER" ]
+  local root="$TEST_ROOT/claude"
+  mkdir -p "$root"
+  seed_state "$root/.rig-state.json" global claude - 1.32.1
+  cp "$OLD_BRAIN" "$TEST_ROOT/dotfiles-CLAUDE.md"
+  ln -s "$TEST_ROOT/dotfiles-CLAUDE.md" "$root/CLAUDE.md"
+
+  run python3 "$RUNNER" apply --state "$root/.rig-state.json" --root "$root" \
+    --migrations-dir "$MIGRATIONS_DIR" --from 1.32.1 --to 1.33.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert [step["status"] for step in result["steps"]] == ["skipped"], result
+assert "symlink" in result["steps"][0]["reason"], result
+PY
+  [ -L "$root/CLAUDE.md" ]
+  cmp -s "$TEST_ROOT/dotfiles-CLAUDE.md" "$OLD_BRAIN" || {
+    echo "the symlink target was modified"; return 1
+  }
+  [ ! -e "$root/CLAUDE.md.rig-new" ]
+  assert_state_migrations "$root/.rig-state.json" \
+    '["0001-pre-split-global-brain"]'
+}
+
 @test "a customized global brain is preserved beside the split core and recorded once" {
   [ -f "$RUNNER" ]
   local root="$TEST_ROOT/claude"
@@ -360,7 +631,8 @@ PY
     echo "the split core sidecar is missing or wrong"; return 1
   }
   grep -q '# my local addition' "$root/CLAUDE.md"
-  assert_state_migrations "$root/.rig-state.json" '["0001-pre-split-global-brain"]'
+  assert_state_migrations "$root/.rig-state.json" \
+    '["0001-pre-split-global-brain"]'
 
   cp "$root/CLAUDE.md.rig-new" "$TEST_ROOT/sidecar.first"
   run python3 "$RUNNER" apply --state "$root/.rig-state.json" --root "$root" \
@@ -368,5 +640,6 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   cmp -s "$root/CLAUDE.md.rig-new" "$TEST_ROOT/sidecar.first"
   cmp -s "$root/CLAUDE.md" "$TEST_ROOT/brain.customized"
-  assert_state_migrations "$root/.rig-state.json" '["0001-pre-split-global-brain"]'
+  assert_state_migrations "$root/.rig-state.json" \
+    '["0001-pre-split-global-brain"]'
 }
