@@ -1,0 +1,674 @@
+#!/usr/bin/env python3
+"""Apply ordered, idempotent upgrade migrations (issue #925, first slice).
+
+A migration is one file in `installer/migrations/`, named
+`NNNN-kebab-id.py`, that declares exactly these module attributes:
+
+  ID             the applied-migrations id; must equal the filename stem
+  INTRODUCED_IN  the release that introduced the change, `X.Y.Z`
+  FLOOR          optional oldest installed version the step understands
+  precondition(context)   read-only; returns a decision dict
+  apply(context)          performs the step; returns a result dict
+  postcondition(context)  read-only; returns True or a result dict
+
+`precondition` returns one of:
+
+  {"decision": "apply", "reason": "..."}   the step is needed
+  {"decision": "skip",  "reason": "..."}   already satisfied for this layer
+  {"decision": "mismatch", "reason": "..."} the layer is in a shape the step
+                                            will not touch; stop the chain
+
+Selection is by release: for a request `--from A --to B`, every step whose
+`INTRODUCED_IN` lies in `(A, B]` must run, in chain order. A step already
+listed in the state record's `migrations` list is reported `already-applied`
+and its functions are not called, so replaying a completed chain is a true
+no-op.
+
+State is the #924 record and nothing else. This runner loads
+`installer/rig-state.py` and reuses its validator, canonical serializer and
+atomic writer; it appends ids to the existing document's `migrations` list and
+leaves every other key untouched. The `.rig-manifest` sidecar stays the
+per-file provenance authority; a migration that rewrites a file must not write
+a manifest entry, because the following installer run re-derives it.
+
+Failure is closed and structured: one canonical JSON object on stderr, exit 2,
+and no step is recorded unless its postcondition held.
+
+  python3 installer/migrations.py list
+  python3 installer/migrations.py plan  --state PATH [--from V] [--to V]
+  python3 installer/migrations.py apply --state PATH [--from V] [--to V] [--root DIR]
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import sys
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_MIGRATIONS_DIR = os.path.join(SCRIPT_DIR, "migrations")
+STATE_MODULE_PATH = os.path.join(SCRIPT_DIR, "rig-state.py")
+
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+MIGRATION_FILENAME_RE = re.compile(r"^(\d{4})-[a-z0-9][a-z0-9-]*\.py$")
+DECISIONS = ("apply", "skip", "mismatch")
+
+
+class MigrationError(Exception):
+    """A refused run. `code` is a stable machine-readable reason."""
+
+    def __init__(self, code, message, **details):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    """Emit structured JSON for usage errors instead of a usage paragraph."""
+
+    def error(self, message):
+        raise MigrationError("invalid-arguments", message)
+
+
+def canonical_json(document):
+    return json.dumps(
+        document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+
+
+def load_state_module(path=STATE_MODULE_PATH):
+    """Load installer/rig-state.py by path so its writer is the only writer."""
+    spec = importlib.util.spec_from_file_location("rig_state", path)
+    if spec is None or spec.loader is None:
+        raise MigrationError(
+            "state-module-missing", f"cannot load the state writer at {path}"
+        )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def parse_version(value, label="version"):
+    if not isinstance(value, str) or not VERSION_RE.match(value):
+        raise MigrationError(
+            "invalid-version",
+            f"{label} must be a numeric X.Y.Z version, got {value!r}",
+        )
+    return tuple(int(part) for part in VERSION_RE.match(value).groups())
+
+
+def migration_id_from_filename(name):
+    match = MIGRATION_FILENAME_RE.match(name)
+    return name[:-3] if match else None
+
+
+def load_module(path):
+    name = "rig_migration_" + re.sub(r"[^A-Za-z0-9_]", "_", os.path.basename(path)[:-3])
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise MigrationError("migration-load-failed", f"cannot load migration {path}")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # a broken step must not look like a missing one
+        raise MigrationError(
+            "migration-load-failed",
+            f"cannot import migration {os.path.basename(path)}: {exc}",
+        )
+    return module
+
+
+def load_chain(directory):
+    """Return migrations ordered by filename, validating the declared shape."""
+    if not os.path.isdir(directory):
+        raise MigrationError(
+            "migrations-dir-missing", f"no migrations directory at {directory}"
+        )
+    chain = []
+    for name in sorted(os.listdir(directory)):
+        if name.startswith(".") or not name.endswith(".py"):
+            continue
+        stem = migration_id_from_filename(name)
+        if stem is None:
+            raise MigrationError(
+                "invalid-migration-name",
+                f"migration filename must be NNNN-kebab-id.py: {name}",
+            )
+        path = os.path.join(directory, name)
+        module = load_module(path)
+        declared = getattr(module, "ID", None)
+        if declared != stem:
+            raise MigrationError(
+                "invalid-migration-id",
+                f"{name} declares ID {declared!r}; it must equal {stem!r}",
+            )
+        introduced = getattr(module, "INTRODUCED_IN", None)
+        floor = getattr(module, "FLOOR", None)
+        for attribute in ("precondition", "apply", "postcondition"):
+            if not callable(getattr(module, attribute, None)):
+                raise MigrationError(
+                    "invalid-migration",
+                    f"migration {stem} has no callable {attribute}()",
+                )
+        step = {
+            "id": stem,
+            "introduced_in": parse_version(
+                introduced, f"INTRODUCED_IN of {stem}"
+            ),
+            "floor": parse_version(floor, f"FLOOR of {stem}") if floor else None,
+            "module": module,
+            "path": path,
+        }
+        if chain and step["introduced_in"] <= chain[-1]["introduced_in"]:
+            raise MigrationError(
+                "invalid-chain",
+                f"migration {stem} is not introduced after "
+                f"{chain[-1]['id']}; chain order must match filename order",
+            )
+        chain.append(step)
+    if not chain:
+        raise MigrationError(
+            "migrations-dir-empty", f"no migrations found in {directory}"
+        )
+    return chain
+
+
+def format_version(version):
+    return "%d.%d.%d" % version
+
+
+def floor_of(chain):
+    """The oldest installed version the chain understands, when declared."""
+    floors = [step["floor"] for step in chain if step["floor"] is not None]
+    return min(floors) if floors else None
+
+
+def check_floor(chain, requested_from, requested_to):
+    floor = floor_of(chain)
+    if floor is not None and requested_from < floor:
+        raise MigrationError(
+            "missing-migration",
+            f"no migration covers {format_version(requested_from)} -> "
+            f"{format_version(floor)}; the chain starts at "
+            f"{format_version(floor)}",
+            range=f"{format_version(requested_from)} -> {format_version(floor)}",
+            requested=f"{format_version(requested_from)} -> "
+            f"{format_version(requested_to)}",
+        )
+
+
+def read_state(state_module, path):
+    if not os.path.lexists(path):
+        raise MigrationError(
+            "missing-state",
+            f"no state record at {path}; migrations are recorded only in the "
+            "installer's per-layer state file",
+        )
+    try:
+        document = state_module.read_existing(path)
+    except state_module.StateError as exc:
+        raise MigrationError(exc.code, exc.message)
+    if document is None:
+        raise MigrationError("missing-state", f"no state record at {path}")
+    return document
+
+
+def applied_ids(document):
+    return list(document["migrations"])
+
+
+def validate_applied(chain, document, requested_from, requested_to):
+    """Refuse a record this chain cannot explain, and name the gap.
+
+    The applied list must be a prefix of the chain. A later step recorded while
+    an earlier one is absent is the dangerous case #925 calls out: the layer was
+    produced by a chain this installer cannot replay, so continuing would skip
+    a real transformation instead of stopping.
+    """
+    known = {step["id"]: index for index, step in enumerate(chain)}
+    recorded = []
+    for applied in applied_ids(document):
+        if applied not in known:
+            raise MigrationError(
+                "state-from-newer-installer",
+                f"state records migration {applied}, which this installer does "
+                f"not ship; the layer was written by a newer Rig",
+                migration=applied,
+            )
+        recorded.append(known[applied])
+    if len(set(recorded)) != len(recorded):
+        raise MigrationError(
+            "invalid-state",
+            "state migrations repeat an id: " + ", ".join(applied_ids(document)),
+        )
+    if recorded != sorted(recorded):
+        raise MigrationError(
+            "invalid-state",
+            "state migrations are not in chain order: "
+            + ", ".join(applied_ids(document)),
+        )
+    if recorded:
+        for expected in range(recorded[-1] + 1):
+            if expected in recorded:
+                continue
+            missing = chain[expected]
+            previous = chain[expected - 1] if expected else None
+            range_from = (
+                format_version(previous["introduced_in"])
+                if previous
+                else format_version(requested_from)
+            )
+            range_to = format_version(missing["introduced_in"])
+            raise MigrationError(
+                "missing-migration",
+                f"migration {missing['id']} (introduced in {range_to}) is not "
+                f"applied but {chain[recorded[-1]]['id']} is; the chain cannot "
+                f"skip the step covering {range_from} -> {range_to}",
+                migration=missing["id"],
+                range=f"{range_from} -> {range_to}",
+                requested=f"{format_version(requested_from)} -> "
+                f"{format_version(requested_to)}",
+            )
+
+
+def select_steps(chain, document, requested_from, requested_to):
+    """Steps in `(from, to]` that this layer has not recorded yet."""
+    recorded = set(applied_ids(document))
+    return [
+        step
+        for step in chain
+        if requested_from < step["introduced_in"] <= requested_to
+    ], recorded
+
+
+def step_report(step, status, reason, details=None):
+    report = {
+        "id": step["id"],
+        "introduced_in": format_version(step["introduced_in"]),
+        "status": status,
+        "reason": reason,
+    }
+    if details:
+        report["details"] = details
+    return report
+
+
+def decision_of(step, context):
+    try:
+        raw = step["module"].precondition(context)
+    except MigrationError:
+        raise
+    except Exception as exc:
+        raise MigrationError(
+            "precondition-failed",
+            f"migration {step['id']} precondition() failed: {exc}",
+            migration=step["id"],
+        )
+    if not isinstance(raw, dict) or raw.get("decision") not in DECISIONS:
+        raise MigrationError(
+            "invalid-migration",
+            f"migration {step['id']} precondition() must return a dict with "
+            f"decision in {'/'.join(DECISIONS)}",
+        )
+    return raw["decision"], str(raw.get("reason") or ""), raw.get("details")
+
+
+def apply_step(step, context):
+    try:
+        result = step["module"].apply(context)
+    except MigrationError:
+        raise
+    except Exception as exc:
+        raise MigrationError(
+            "apply-failed",
+            f"migration {step['id']} apply() failed: {exc}",
+            migration=step["id"],
+        )
+    return result if isinstance(result, dict) else {}
+
+
+def postcondition_ok(step, context):
+    try:
+        raw = step["module"].postcondition(context)
+    except Exception as exc:
+        raise MigrationError(
+            "postcondition-failed",
+            f"migration {step['id']} postcondition() failed: {exc}",
+            migration=step["id"],
+        )
+    if isinstance(raw, bool):
+        return raw, ""
+    if isinstance(raw, dict):
+        return bool(raw.get("ok")), str(raw.get("reason") or "")
+    raise MigrationError(
+        "invalid-migration",
+        f"migration {step['id']} postcondition() must return a bool or dict",
+    )
+
+
+def write_migrations(state_module, state_path, document, expected, updated):
+    """Append through rig-state.py's canonical atomic writer.
+
+    Re-read first: a concurrent writer could have touched the record since this
+    run loaded it, and overwriting that silently would lose a layer fact. The
+    only field this runner may change is `migrations`.
+    """
+    current = state_module.read_existing(state_path)
+    if current is None:
+        raise MigrationError("missing-state", f"state record vanished: {state_path}")
+    comparison = dict(current)
+    comparison["migrations"] = expected
+    if comparison != document:
+        raise MigrationError(
+            "state-changed",
+            f"state record changed during the run: {state_path}",
+        )
+    write_document(state_module, state_path, current, updated)
+
+
+def write_document(state_module, state_path, document, migrations):
+    updated = dict(document)
+    updated["migrations"] = list(migrations)
+    try:
+        state_module.atomic_write(state_path, state_module.canonical_bytes(updated))
+    except state_module.StateError as exc:
+        raise MigrationError(exc.code, exc.message)
+
+
+def prepare(args):
+    """Shared setup: load the chain and state, resolve and validate the range."""
+    state_module = load_state_module()
+    chain = load_chain(args.migrations_dir)
+    document = read_state(state_module, args.state)
+    requested_to = parse_version(args.to or _version_file(args.repo_root), "--to")
+    requested_from = parse_version(
+        args.migrating_from or document["installer_version"], "--from"
+    )
+    if requested_to < requested_from:
+        raise MigrationError(
+            "invalid-range",
+            f"--to {format_version(requested_to)} is older than --from "
+            f"{format_version(requested_from)}",
+            range=f"{format_version(requested_from)} -> "
+            f"{format_version(requested_to)}",
+        )
+    check_floor(chain, requested_from, requested_to)
+    validate_applied(chain, document, requested_from, requested_to)
+    selected, recorded = select_steps(
+        chain, document, requested_from, requested_to
+    )
+    setup = {
+        "state_module": state_module,
+        "chain": chain,
+        "document": document,
+        "from": requested_from,
+        "to": requested_to,
+        "root": args.root or os.path.dirname(os.path.abspath(args.state)),
+        "selected": selected,
+        "recorded": recorded,
+    }
+    return setup
+
+
+def context_for(args, setup, step, dry_run):
+    return {
+        "root": setup["root"],
+        "state_path": args.state,
+        "state": setup["document"],
+        "from_version": format_version(setup["from"]),
+        "to_version": format_version(setup["to"]),
+        "migration_id": step["id"],
+        "repo_root": args.repo_root,
+        "dry_run": dry_run,
+    }
+
+
+def result_of(command, args, setup, reports, applied, dry_run):
+    return {
+        "ok": True,
+        "command": command,
+        "state": os.path.abspath(args.state),
+        "root": os.path.abspath(setup["root"]),
+        "from": format_version(setup["from"]),
+        "to": format_version(setup["to"]),
+        "chain": [step["id"] for step in setup["chain"]],
+        "applied": applied,
+        "steps": reports,
+        "dry_run": dry_run,
+    }
+
+
+def run_apply(args):
+    setup = prepare(args)
+    state_module = setup["state_module"]
+    document = setup["document"]
+    reports = []
+    applied_now = []
+    for step in setup["selected"]:
+        if step["id"] in setup["recorded"]:
+            reports.append(
+                step_report(step, "already-applied", "recorded in the state file")
+            )
+            continue
+        context = context_for(args, setup, step, bool(args.dry_run))
+        decision, reason, details = decision_of(step, context)
+        if decision == "mismatch":
+            raise MigrationError(
+                "precondition-mismatch",
+                f"migration {step['id']} refuses this layer: {reason}",
+                migration=step["id"],
+                reason=reason,
+                requested=f"{format_version(setup['from'])} -> "
+                f"{format_version(setup['to'])}",
+                applied=applied_now,
+            )
+        if decision == "skip":
+            if args.dry_run:
+                reports.append(step_report(step, "would-record", reason, details))
+                continue
+            updated = list(document["migrations"]) + [step["id"]]
+            write_migrations(
+                state_module,
+                args.state,
+                document,
+                list(document["migrations"]),
+                updated,
+            )
+            document["migrations"] = updated
+            applied_now.append(step["id"])
+            reports.append(step_report(step, "skipped", reason, details))
+            continue
+
+        if args.dry_run:
+            reports.append(step_report(step, "would-apply", reason, details))
+            continue
+
+        result = apply_step(step, context)
+        ok, post_reason = postcondition_ok(step, context)
+        if not ok:
+            raise MigrationError(
+                "postcondition-failed",
+                f"migration {step['id']} applied but its postcondition did not "
+                f"hold: {post_reason or 'no reason given'}",
+                migration=step["id"],
+                reason=post_reason,
+                applied=applied_now,
+            )
+        updated = list(document["migrations"]) + [step["id"]]
+        write_migrations(
+            state_module,
+            args.state,
+            document,
+            list(document["migrations"]),
+            updated,
+        )
+        document["migrations"] = updated
+        applied_now.append(step["id"])
+        reports.append(
+            step_report(
+                step,
+                "applied",
+                str(result.get("reason") or reason),
+                result.get("details") or details,
+            )
+        )
+
+    return result_of("apply", args, setup, reports, applied_now, bool(args.dry_run))
+
+
+def run_plan(args):
+    setup = prepare(args)
+    reports = []
+    for step in setup["selected"]:
+        if step["id"] in setup["recorded"]:
+            reports.append(
+                step_report(step, "already-applied", "recorded in the state file")
+            )
+            continue
+        decision, reason, details = decision_of(
+            step, context_for(args, setup, step, True)
+        )
+        reports.append(step_report(step, decision, reason, details))
+    return result_of("plan", args, setup, reports, [], True)
+
+
+def run_list(args):
+    chain = load_chain(args.migrations_dir)
+    floor = floor_of(chain)
+    return {
+        "ok": True,
+        "command": "list",
+        "floor": format_version(floor) if floor else None,
+        "migrations": [
+            {
+                "id": step["id"],
+                "introduced_in": format_version(step["introduced_in"]),
+                "floor": (
+                    format_version(step["floor"]) if step["floor"] else None
+                ),
+            }
+            for step in chain
+        ],
+    }
+
+
+def _version_file(repo_root):
+    path = os.path.join(repo_root, "VERSION")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except OSError as exc:
+        raise MigrationError(
+            "invalid-arguments",
+            f"cannot read {path}: {exc}; pass --to explicitly",
+        )
+    parse_version(value, "--to")
+    return value
+
+
+def render_text(result):
+    if result["command"] == "list":
+        lines = [f"chain floor: {result['floor'] or 'unbounded'}"]
+        for step in result["migrations"]:
+            lines.append(
+                f"{step['id']}  introduced-in {step['introduced_in']}"
+                + (f"  floor {step['floor']}" if step["floor"] else "")
+            )
+        return "\n".join(lines) + "\n"
+    lines = [
+        f"{result['command']}: {result['from']} -> {result['to']} "
+        f"(state {result['state']})"
+    ]
+    for step in result["steps"]:
+        detail = f" — {step['reason']}" if step.get("reason") else ""
+        lines.append(f"  {step['status']:16} {step['id']}{detail}")
+    if not result["steps"]:
+        lines.append("  no steps required")
+    return "\n".join(lines) + "\n"
+
+
+def _add_shared_options(parser):
+    """Allow the shared flags before or after the subcommand.
+
+    SUPPRESS on the subparser copies is load-bearing: argparse writes every
+    subparser default into the same namespace, so a plain default would clobber
+    a value given before the subcommand.
+    """
+    parser.add_argument(
+        "--migrations-dir",
+        default=argparse.SUPPRESS,
+        help="directory holding NNNN-kebab-id.py migrations",
+    )
+    parser.add_argument(
+        "--repo-root",
+        default=argparse.SUPPRESS,
+        help="installer checkout root; supplies VERSION and templates/",
+    )
+    parser.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS,
+        help="machine-readable output",
+    )
+
+
+def build_parser():
+    parser = JsonArgumentParser(
+        prog="migrations.py",
+        description="Apply ordered, idempotent upgrade migrations.",
+        allow_abbrev=False,
+    )
+    _add_shared_options(parser)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    listing = subparsers.add_parser("list", allow_abbrev=False)
+    _add_shared_options(listing)
+    listing.set_defaults(handler=run_list)
+
+    for name, handler in (("plan", run_plan), ("apply", run_apply)):
+        sub = subparsers.add_parser(name, allow_abbrev=False)
+        _add_shared_options(sub)
+        sub.add_argument("--state", required=True,
+                         help="the #924 state record for this layer")
+        sub.add_argument("--root", default=None,
+                         help="layer root the migrations operate on "
+                              "(default: the state file's directory)")
+        sub.add_argument("--from", dest="migrating_from", default=None,
+                         help="installed version (default: state installer_version)")
+        sub.add_argument("--to", default=None,
+                         help="target version (default: the checkout's VERSION)")
+        if name == "apply":
+            sub.add_argument("--dry-run", action="store_true",
+                             help="report decisions without writing")
+        sub.set_defaults(handler=handler)
+    return parser
+
+
+def main(argv):
+    try:
+        parser = build_parser()
+        args = parser.parse_args(argv)
+        # Suppressed defaults keep the flags usable on either side of the
+        # subcommand; restore the real defaults here.
+        for attribute, value in (
+            ("migrations_dir", DEFAULT_MIGRATIONS_DIR),
+            ("repo_root", os.path.dirname(SCRIPT_DIR)),
+            ("json", False),
+        ):
+            if not hasattr(args, attribute):
+                setattr(args, attribute, value)
+        result = args.handler(args)
+    except MigrationError as exc:
+        error = {"ok": False, "error": {"code": exc.code, "message": exc.message}}
+        error["error"].update(exc.details)
+        sys.stderr.write(canonical_json(error) + "\n")
+        return 2
+    if args.json:
+        sys.stdout.write(canonical_json(result) + "\n")
+    else:
+        sys.stdout.write(render_text(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

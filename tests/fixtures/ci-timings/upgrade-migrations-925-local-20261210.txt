@@ -1,0 +1,11 @@
+1..7
+ok 1 a three-step chain applies in order and records every id
+ok 2 replaying a completed chain is a true no-op
+ok 3 a missing step stops with the exact version range
+ok 4 a precondition mismatch stops before applying and records only what ran
+ok 5 applied ids are recorded canonically without changing other state facts
+ok 6 the pre-split brain step is provider-neutral across claude, codex and opencode
+ok 7 a customized global brain is preserved beside the split core and recorded once
+real 6.79
+user 3.73
+sys 1.79

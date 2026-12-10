@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Adopt the #835 pre-split global-brain migration as an idempotent step.
+
+The #819 split shipped a smaller always-on core plus on-demand `rig-rules/`
+files. Fresh installs got it; upgrades kept the pre-split core because the
+global `CLAUDE.md` is structurally user-owned and the upgrade preserves it.
+#835 fixed that in `install.sh` with a content-hash rule; this step is the same
+rule in the #925 chain, so the sequence is replayable and recorded rather than
+a special case inside the copy loop.
+
+Decisions for one layer root:
+
+  no CLAUDE.md              skip   this layer never had a global brain
+  known pre-split hash      apply  replace with the shipped split core, because
+                                   the bytes prove the file is an unmodified
+                                   shipped template, not user content
+  already the split core    skip   replay is a no-op
+  anything else             apply  keep the file, write the split core beside
+                                   it as CLAUDE.md.rig-new for a manual merge
+
+The rewrite leaves `.rig-manifest` alone on purpose: the manifest is per-file
+provenance and the installer run that follows re-derives the entry from the
+file it now sees. Written atomically in the same directory, preserving mode.
+"""
+
+import hashlib
+import os
+import tempfile
+
+ID = "0001-pre-split-global-brain"
+# The split shipped in v1.33.0. Every installed version after it already has
+# the new shape, so the step is only selected for `(installer_version, 1.33.0]`
+# requests from a tree at or above FLOOR.
+INTRODUCED_IN = "1.33.0"
+# The hashes below are the complete set of distinct upstream global-brain
+# templates shipped between v1.16.0 and v1.32.1, the last pre-split release.
+FLOOR = "1.16.0"
+
+BRAIN = "CLAUDE.md"
+SIDECAR_SUFFIX = ".rig-new"
+PRE_SPLIT_HASHES = (
+    "f427b05b86f837b91fe8d963b89c4a10c247acad221c7084c10c7c6ef2aa618b",
+    "64548c2c0d30ee7b6ecb870da5494e01d3780a08e0a05d9c07cf16f4d75b2cba",
+    "c3e47f7723575299a6204ce5deb5174b3441138a08b0cc398bd73aaf8b6e2f02",
+    "2d578878dca84094348afa7a911e3934a4ae477d26b201925d6bd7562c52d463",
+)
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _template_path(context):
+    return os.path.join(
+        context["repo_root"], "templates", "global", BRAIN
+    )
+
+
+def _template_hash(context):
+    return _sha256_file(_template_path(context))
+
+
+def _decision(decision, reason, **details):
+    result = {"decision": decision, "reason": reason}
+    if details:
+        result["details"] = details
+    return result
+
+
+def precondition(context):
+    root = context["root"]
+    path = os.path.join(root, BRAIN)
+    sidecar = path + SIDECAR_SUFFIX
+
+    if os.path.islink(path):
+        return _decision(
+            "mismatch",
+            "the global brain is a symlink; refusing to write through it",
+            path=path,
+        )
+    if not os.path.lexists(path):
+        return _decision("skip", "no global brain at this layer")
+    if not os.path.isfile(path):
+        return _decision(
+            "mismatch", "the global brain is not a regular file", path=path
+        )
+    if not os.path.isfile(_template_path(context)):
+        return _decision(
+            "mismatch",
+            "the installer ships no global template to migrate to",
+            template=_template_path(context),
+        )
+
+    installed = _sha256_file(path)
+    template = _template_hash(context)
+    if installed == template:
+        return _decision("skip", "already the split core")
+    if installed in PRE_SPLIT_HASHES:
+        return _decision(
+            "apply", "installed brain is a known unmodified pre-split template"
+        )
+    if os.path.isfile(sidecar) and _sha256_file(sidecar) == template:
+        return _decision("skip", "the split core is already written beside it")
+    return _decision(
+        "apply",
+        "brain is customized or not a known shipped template; keeping it",
+    )
+
+
+def _atomic_replace(path, payload, mode):
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    descriptor, temporary = tempfile.mkstemp(prefix=BRAIN + ".", dir=directory)
+    try:
+        os.fchmod(descriptor, mode)
+        with os.fdopen(descriptor, "wb") as handle:
+            descriptor = None
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
+def apply(context):
+    root = context["root"]
+    path = os.path.join(root, BRAIN)
+    sidecar = path + SIDECAR_SUFFIX
+    with open(_template_path(context), "rb") as handle:
+        core = handle.read()
+
+    installed = _sha256_file(path)
+    if installed in PRE_SPLIT_HASHES:
+        mode = os.stat(path).st_mode & 0o777
+        _atomic_replace(path, core, mode)
+        return {
+            "action": "migrated",
+            "reason": "replaced the unmodified pre-split core with the split core",
+            "details": {"path": path, "previous_sha256": installed},
+        }
+
+    core_hash = hashlib.sha256(core).hexdigest()
+    sidecar_is_current = (
+        os.path.isfile(sidecar) and _sha256_file(sidecar) == core_hash
+    )
+    if not sidecar_is_current:
+        mode = os.stat(path).st_mode & 0o777
+        _atomic_replace(sidecar, core, mode)
+    return {
+        "action": "preserved",
+        "reason": "kept the customized brain and wrote the split core beside it",
+        "details": {
+            "path": path,
+            "sidecar": sidecar,
+            "merge": f'diff -u "{path}" "{sidecar}"',
+        },
+    }
+
+
+def postcondition(context):
+    root = context["root"]
+    path = os.path.join(root, BRAIN)
+    if not os.path.isfile(path):
+        return {"ok": False, "reason": "the global brain is missing after the step"}
+    template = _template_hash(context)
+    sidecar = path + SIDECAR_SUFFIX
+    if _sha256_file(path) == template:
+        return True
+    if os.path.isfile(sidecar) and _sha256_file(sidecar) == template:
+        return True
+    return {
+        "ok": False,
+        "reason": "neither the brain nor its .rig-new sidecar is the split core",
+    }
