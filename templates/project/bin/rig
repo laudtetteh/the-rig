@@ -35,6 +35,7 @@ Commands:
   rig sprint                Audit, plan, or inspect a durable sprint
   rig task inventory        Identify installed, omitted, or uncertain task lifecycle
   rig pr review-metadata    Review PR metadata read-only before merge
+  rig session-name suggest  Accumulate exact-session work evidence and derive its name
   rig session-name set      Set the current session name atomically
   rig memory validate       Validate Rig memory files
   rig memory repair-markers Reposition unambiguous Rig memory markers
@@ -244,7 +245,7 @@ project reminder with no unexpanded untagged progress stub. Other reminders rema
 pending while this session clears. A current-session tagged stub blocks clear.
 EOF
       ;;
-    session-name) printf 'Usage: rig session-name set [--tentative|--final] [--complete] [--json] <name>\n';;
+    session-name) printf 'Usage: rig session-name suggest [--json] < evidence.json\n       rig session-name set [--tentative|--final] [--complete] [--json] <name>\n\nSuggest uses the canonical naming contract, accumulates evidence only on the exact active session, and never writes a session name. set preserves the confirmed name verbatim.\n';;
     sprint) printf 'Usage: rig sprint <audit|plan|status> [options] --json\n';;
     pr) cat <<'EOF'
 Usage: rig pr review-metadata --pr FILE [--closing FILE] [--files FILE] [--issue N]... [--not-closing N]...
@@ -6290,6 +6291,18 @@ emit(True,"repair_applied",{"anchor":anchor,"revision":d["revision"],"audit":"re
 PY
 }
 
+session_name_suggest() {
+  local bin_dir helper
+  bin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  helper="$bin_dir/rig-session-name.py"
+  [[ -f "$helper" && ! -L "$helper" ]] || {
+    printf 'session-name suggestion unavailable: shared generator is missing\n' >&2
+    return "$RIG_EXIT_UNAVAILABLE"
+  }
+  RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" RIG_BIN="$bin_dir/rig" \
+    python3 "$helper" "$@"
+}
+
 session_name_set() {
   local tentative=false complete=false json=false name="" arg resolved resolve_status=0 writer_status=0 file anchor done_dir dest="" end_options=false post_merge_ack_sha="" post_merge_ack_guard=false
   for arg in "$@"; do
@@ -7792,7 +7805,7 @@ main() {
       subcommand="${1:-}"; shift || true
       # Help never runs the subcommand, so it cannot resolve, bind or write.
       if help_requested "$@" && subcommand_help "$command" "$subcommand"; then return; fi
-      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
+      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:suggest) session_name_suggest "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
     *) shift; usage_error "unknown command: $command" "$@";;
   esac
 }

@@ -547,15 +547,17 @@ PY
 }
 
 @test "session naming commands share compact-safe evidence model" {
-  grep -Fq 'naming_evidence.progress_titles' "$COMMAND_DIR/rig-session-name.md"
-  grep -Fq 'Session naming evidence' "$COMMAND_DIR/rig-session-name.md"
-  grep -Fq 'checkpoints for another anchor' "$COMMAND_DIR/rig-session-name.md"
-  grep -Fq 'naming_evidence.progress_titles' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Session naming evidence' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'checkpoints for another anchor' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'naming_evidence.progress_titles' "$COMMAND_DIR/rig-post-merge.md"
-  grep -Fq 'Session naming evidence' "$COMMAND_DIR/rig-post-merge.md"
-  grep -Fq 'checkpoints for another anchor' "$COMMAND_DIR/rig-post-merge.md"
+  local rule="$REPO_ROOT/templates/project/.rig/rules/session-naming.md" file
+  # The compact-safe evidence contract lives in the shared rule; each caller
+  # delegates to it instead of restating the guarantees inline (#1041).
+  grep -Fq 'work completed before compaction' "$rule"
+  grep -Fq 'snapshots, unrelated checkpoints' "$rule"
+  grep -Fq 'validated `kind=continuation` parent' "$rule"
+  for file in rig-session-name rig-wrap rig-post-merge; do
+    grep -Fq '$RIG_DIR/rules/session-naming.md' "$COMMAND_DIR/$file.md"
+    grep -Fq 'session-name suggest --json' "$COMMAND_DIR/$file.md"
+    grep -Fq 'Session naming stopped:' "$COMMAND_DIR/$file.md"
+  done
 }
 
 @test "rig-upgrade.md: --version separates installed layers from installer checkout" {
