@@ -22,6 +22,7 @@ between sessions:
 12. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
 13. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
 14. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
+15. **Stops this session's watchers** — sends SIGTERM to `/rig-watch` watchers registered under `$RIG_DIR/memory/.rig-watch/` with this session's exact anchor, waits for them to exit, reports them, and removes their entries. A live watcher owned by another session is reported and never killed silently; an entry with a dead pid is cleaned (see Watcher shutdown below)
 
 `/rig-wrap` is scoped to the current project only. Do not update another project's
 Rig memory, task files, or session records during this workflow. If the
@@ -148,10 +149,11 @@ later to perform all finalization gates.
    Report the saved snapshot and the
    still-active anchor. **Stop here.** Do not run PR freshness, final naming,
    obligation clear, session completion, orphan scan, flag or compact-checkpoint
-   cleanup, agent artifact registration or cleanup, transcript pruning, or the
-   permission scan. Also skip the ordinary "What's next?" prompt. Leave wrap and
-   post-merge reminders, record bytes, names, and continuation lineage untouched.
-   A later ordinary `/rig-wrap` still performs every finalization gate.
+   cleanup, agent artifact registration or cleanup, transcript pruning, the
+   permission scan, or the watcher shutdown. Also skip the ordinary "What's next?"
+   prompt. Leave wrap and post-merge reminders, record bytes, names, and
+   continuation lineage untouched. A later ordinary `/rig-wrap` still performs
+   every finalization gate.
 
 If any checkpoint step fails after lock acquisition, release only the exact
 token this invocation received. Never infer a replacement owner from another
@@ -243,6 +245,10 @@ Gather all findings silently — no output yet:
     report. Register reusable helper scripts with `WRAP_ARTIFACT_ROLE=helper`; the same
     report lists each registered helper as pending review or retained. Never register or
     clean an artifact you cannot attribute to this exact session.
+11. **Watchers** — read `$RIG_DIR/memory/.rig-watch/*.json` before the report. Count the
+    entries owned by this session's exact anchor, entries owned by another session, and
+    entries whose pid is already dead. Record the counts and the artifact paths for the
+    report. Do not signal anything during collection; the shutdown runs after the report.
 
 ### Report
 
@@ -266,6 +272,7 @@ Print a single structured report before executing anything:
 **Feature docs:** [⚠ overlap detected — run /rig-refresh-feature-doc X | no overlaps]
 **Agent artifacts:** [N candidate ([K] scratch ready to quarantine, [L] worktree/branch needing a separate command) | nothing registered | session identity unresolved — nothing moved]
 **Helpers:** [N registered, K retained, M pending review | nothing registered]
+**Watchers:** [N stopped (pids …) | N live owned by another session, not stopped | N stale entries removed | none registered | session identity unresolved — nothing stopped]
 **Active tasks:** [task-slug | none]
 **Post-merge:** [skipped — reason and next action | not requested]
 
@@ -310,6 +317,7 @@ After printing the report, **execute all automatic actions without further promp
 - Add inferred DECISIONS.md entries (if any)
 - Trim ERRORS.md when it exceeds `errors-keep` (default 30; `off` disables)
 - Write CONTEXT_SNAPSHOT.md (project state only — no Session name field)
+- Stop this session's registered watchers and remove their registry entries (see Watcher shutdown)
 - Write final session name to session file and move to `sessions/done/` — only if user confirms the suggested name
 
 The session name, the optional PR description update, and any agent-artifact
@@ -317,6 +325,138 @@ quarantine are the only actions requiring explicit user input. Ask about the PR
 description after releasing the workflow lock; execute memory housekeeping
 immediately after the report. Report the artifact list in that report and run the
 clean pass only after the user confirms the exact paths.
+
+---
+
+## Watcher shutdown — this session's watchers only
+
+`/rig-watch` starts one persistent watcher per session and registers it at
+`$RIG_DIR/memory/.rig-watch/<pid>.json` with its `pid`, `anchor`, and artifact
+paths. Wrap stops only the watchers whose recorded anchor equals this session's
+exact anchor. Another session's live watcher is reported with its pid and
+artifact paths and is never signaled. An entry whose pid is already dead is
+removed, because that watcher died without cleanup.
+
+Use the exact anchor from `bin/rig session current --json`. When session identity
+is unresolved, pass an empty anchor: the block then stops nothing and reports
+every live watcher as unattributed. Do not guess an anchor and do not signal a
+process from a hand-copied pid.
+
+Run this after the Wrap report, alongside the other automatic housekeeping:
+
+```bash
+WATCH_REGISTRY="$RIG_DIR/memory/.rig-watch"
+WRAP_ANCHOR="<exact anchor from bin/rig session current --json, or empty>"
+if [ -d "$WATCH_REGISTRY" ]; then
+  python3 - "$WATCH_REGISTRY" "$WRAP_ANCHOR" <<'PY'
+import json
+import os
+import signal
+import sys
+import time
+
+registry, anchor = sys.argv[1], sys.argv[2]
+STOP_WAIT_SECONDS = 10
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+signaled, foreign, stale, problems = [], [], [], []
+try:
+    names = sorted(os.listdir(registry))
+except OSError:
+    names = []
+
+for name in names:
+    if not name.endswith(".json"):
+        continue
+    path = os.path.join(registry, name)
+    data = load(path)
+    pid = data.get("pid") if data else None
+    if not isinstance(pid, int) or pid <= 0:
+        problems.append("%s has no readable pid; left in place" % name)
+        continue
+    if not alive(pid):
+        try:
+            os.unlink(path)
+        except OSError as error:
+            problems.append("%s is dead but its entry could not be removed (%s)" % (name, error))
+            continue
+        stale.append("%s (pid %d)" % (name, pid))
+        continue
+    owner = str(data.get("anchor") or "")
+    if anchor and owner == anchor:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError as error:
+            problems.append("%s (pid %d) could not be signaled (%s)" % (name, pid, error))
+            continue
+        signaled.append((name, pid))
+    else:
+        foreign.append((name, pid, owner[:8] or "unattributed",
+                        data.get("status_file") or "-"))
+
+deadline = time.time() + STOP_WAIT_SECONDS
+remaining = list(signaled)
+while remaining and time.time() < deadline:
+    remaining = [item for item in remaining if alive(item[1])]
+    if remaining:
+        time.sleep(0.2)
+
+for name, pid in signaled:
+    if alive(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+            problems.append("%s (pid %d) ignored SIGTERM; sent SIGKILL" % (name, pid))
+        except OSError:
+            pass
+    path = os.path.join(registry, name)
+    if os.path.exists(path):
+        try:
+            os.unlink(path)
+        except OSError as error:
+            problems.append("%s exited but its entry could not be removed (%s)" % (name, error))
+
+print("Watcher shutdown:")
+if signaled:
+    print("- stopped: " + ", ".join("%s (pid %d)" % item for item in signaled))
+if foreign:
+    for name, pid, owner, status in foreign:
+        print("- left running: %s (pid %d, session %s) — status %s" % (name, pid, owner, status))
+if stale:
+    print("- removed stale entries: " + ", ".join(stale))
+if problems:
+    for problem in problems:
+        print("- attention: " + problem)
+if not (signaled or foreign or stale or problems):
+    print("- no registered watchers")
+PY
+fi
+```
+
+A signal is not a silent kill: report every stopped watcher with its pid, its
+status file, and its log path, so the final snapshot survives the session. A
+watcher that ignores SIGTERM is killed only after the wait and is named as such.
+If a recorded anchor belongs to a session that already ended, the entry is
+another session's by record, not by guess: report it; the next wrap or
+`rig doctor` reports it again rather than removing a live process.
 
 ---
 
@@ -421,8 +561,10 @@ the candidates eligible for the same session's later clean pass.
 
 - Task cards under `$RIG_DIR/tasks/` — task lifecycle owns them; wrap reports
   active tasks but never archives a card as an "artifact".
-- Background shells and processes started by the agent harness — wrap cannot
-  prove it owns them, and stopping one can destroy running work.
+- Background shells and processes started by the agent harness — except a
+  `/rig-watch` watcher registered with this exact session's anchor (see Watcher
+  shutdown), wrap cannot prove it owns them, and stopping one can destroy
+  running work.
 - Provider transcripts, caches, and rollout data — no project-scoped ownership
   binding exists (see Transcript pruning).
 - Unregistered paths, other sessions' rows, shared worktrees, user-created

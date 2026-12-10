@@ -18,7 +18,7 @@ Run the close-out sequence only with the user's existing permission for each wri
 
 ## Step 1 — Decide whether this is a stopping point
 
-Use the current conversation and `/rig-next` to list unfinished work, open approvals, unresolved decision-ledger entries, and the next action. Say whether the session is at a logical stopping point. If it is not, identify what must finish first and stop before finalizing the session.
+Use the current conversation and `/rig-next` to list unfinished work, open approvals, unresolved decision-ledger entries, live `/rig-watch` watchers, and the next action. Say whether the session is at a logical stopping point. If it is not, identify what must finish first and stop before finalizing the session.
 
 ## Step 2 — Resolve every unfinished item
 
@@ -66,5 +66,54 @@ Example shape (illustrative; do not copy these items):
 This section is display-only, exactly like the handoff prompt: it never edits `PROJECT_CONVENTIONS.md`, a skill, a rule, or any other file. Offering `/rig-learn` is an offer, not a write; saving an item requires the user's separate approval through that command.
 
 The handoff prompt is display-only: write a short prompt in chat that points the next agent to the repository's resolved `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` and active task cards. Include only the scope the user actually stated and any exact pending approval. Do not restate the full snapshot, create a new issue, or write a prompt file by default.
+
+A handoff is also where a still-running watcher becomes visible. Read the registry before writing the prompt:
+
+```bash
+WATCH_REGISTRY="$RIG_DIR/memory/.rig-watch"
+if [ -d "$WATCH_REGISTRY" ]; then
+  python3 - "$WATCH_REGISTRY" <<'PY'
+import json
+import os
+import sys
+
+registry = sys.argv[1]
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+for name in sorted(os.listdir(registry)):
+    if not name.endswith(".json"):
+        continue
+    try:
+        with open(os.path.join(registry, name), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        print("- %s: unreadable entry" % name)
+        continue
+    pid = data.get("pid")
+    owner = str(data.get("anchor") or "")[:8] or "unattributed"
+    state = "running" if isinstance(pid, int) and alive(pid) else "stale (dead pid)"
+    print("- %s: pid %s, session %s, %s; status %s; log %s" % (
+        name, pid, owner, state,
+        data.get("status_file") or "-", data.get("log_file") or "-"))
+PY
+fi
+```
+
+Name each live watcher, its owner, and its artifact paths in the handoff prompt so
+the next session can read the current state or stop it deliberately. Report a
+watcher owned by another session as that session's; never stop it from a handoff.
+A stale entry (dead pid) is reported as stale and left for `/rig-wrap` or
+`rig doctor` to clean. The handoff never signals a process and never removes a
+registry entry.
 
 If the user explicitly asks to save the prompt, overwrite only `$RIG_DIR/memory/NEXT_SESSION_PROMPT.md` after showing the exact content. Never create dated copies or save the prompt elsewhere.
