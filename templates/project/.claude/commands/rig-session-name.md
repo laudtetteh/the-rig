@@ -12,6 +12,35 @@ command can run at any point; it does not wrap or complete the session.
    milestone only when established in this session. Do not infer missing facts from
    project history. If the current session is a continuation, the generator may add
    evidence only from its validated exact parent chain.
+
+#### Ticket references
+
+Ticket references follow the project's tracker. Read it before writing evidence:
+
+```bash
+REPO=$(git rev-parse --show-toplevel)
+python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"
+```
+
+`REF` is one ticket reference in that tracker's format, without brackets. `RANGE`
+is what the shared generator emits for the evidence list: GitHub `#` references
+collapse to a lowest-to-highest span, while other trackers list up to three
+ordered references and then `+N more`.
+
+| `issue-tracking:` | `REF` example | `RANGE` example |
+|---|---|---|
+| `github` (or absent) | `#184` | `#130–#152` |
+| `linear` | `ENG-184` | `ENG-130, ENG-131, ENG-132 +3 more` |
+| `trello` | `trello:a1B2c3` | up to three card references, then `+N more` |
+| `gus` | `W-1234567` | `W-1234501, W-1234502, W-1234503 +3 more` |
+| Any other tracker | Configured `issue-ref-example:`, or the user's actual reference | Up to three references, then `+N more` |
+| `none` | omit it | omit it |
+
+Collect one reference per evidence unit in the unit format `type short-desc REF`
+(for example `fix step accordion layout ENG-184` on `linear`); the shared generator
+renders the final tier from the evidence you submit. A merged pull request may
+still be named as `PR 12` under any tracker.
+
 3. Confirm the evidence list is complete. Capture the shared generator result; do
    not construct a name or tier yourself:
 
@@ -26,19 +55,33 @@ command can run at any point; it does not wrap or complete the session.
    printf '**Suggested session name:**\n`%s`\n' "$NAMING_NAME"
    ```
 
-   The JSON has `complete:true`, optional `milestone`, and `units` with `id`,
-   `type`, `area`, `summary`, and `refs`. If the tool fails closed or the list
+   The input carries `schema_version:1`, `complete`, optional `milestone`, and
+   `units` with `id`, `type`, `area`, `summary`, and `refs`. The generator returns
+   `ok`, `name`, `milestone`, `work_unit_count`, `persisted`, `session_anchor`, and
+   the merged `units`. If the tool fails closed or the list
    cannot be verified as complete, explain what is missing and do not suggest a
    complete name. If `NAMING_ANCHOR` is empty, label this as a conversation-only
    suggestion; do not offer a session-file update or call the writer.
 4. For an exact active anchor, present the returned `name` for confirmation or
    editing. Never apply it automatically. Preserve any user-supplied name verbatim.
 5. After confirmation, if and only if `NAMING_ANCHOR` is nonempty, resolve again
-   and verify the identity is unchanged. Use only the atomic writer, passing the
-   confirmed string as one opaque argument:
+   and verify the identity is unchanged before writing. A resumed client may
+   already have attached its native ID through UserPromptSubmit, so refresh every
+   captured identity field rather than trusting the earlier anchor:
 
    ```bash
-   [[ -n "$NAMING_ANCHOR" ]] || exit 1
+   SESSION_JSON=$("$REPO/bin/rig" session current --json) || exit 1
+   SESSION_FILE=$(printf '%s' "$SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("session_file") or "")')
+   SESSION_UUID=$(printf '%s' "$SESSION_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
+   [[ -n "$SESSION_FILE" && -n "$SESSION_UUID" ]] || exit 1
+   ```
+
+   Then confirm the refreshed anchor still matches the generator's `NAMING_ANCHOR`
+   and use only the atomic writer, passing the confirmed string as one opaque
+   argument:
+
+   ```bash
+   [[ -n "$NAMING_ANCHOR" && "$SESSION_UUID" == "$NAMING_ANCHOR" ]] || exit 1
    "$REPO/bin/rig" session-name set --tentative "$CONFIRMED_NAME" # early
    "$REPO/bin/rig" session-name set --final "$CONFIRMED_NAME"     # later
    ```

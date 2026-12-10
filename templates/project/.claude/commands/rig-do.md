@@ -92,6 +92,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `task inventory` | yes | Install-manifest task classification. |
 | `pr review-metadata` | yes | Requires caller-fetched `--pr FILE`. |
 | `session-name set` | yes | `-- -- -name` for a leading dash; `--json` is inserted before the literal `--`. |
+| `session-name suggest` | yes | Shared naming generator; fails closed with JSON evidence diagnostics. |
 | `memory validate` | yes | Read-only. |
 | `memory repair-markers` | yes | Repositions unambiguous markers only. |
 | `memory append-gap` | yes | Appends one `RIG_GAPS.md` entry. |

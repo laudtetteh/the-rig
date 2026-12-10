@@ -8,13 +8,116 @@ setup() {
   TEST_PROJECT="$TEST_ROOT/project"
   mkdir -p "$TEST_HOME" "$TEST_PROJECT"
   git -C "$TEST_PROJECT" init -q
+  # Preflight requires each selected provider's CLI on PATH. Hosted CI has none
+  # of them installed, so stub all three the way test_agent_target_install does.
+  FAKE_BIN="$TEST_ROOT/bin"
+  mkdir -p "$FAKE_BIN"
+  for provider in claude codex; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE_BIN/$provider"
+    chmod +x "$FAKE_BIN/$provider"
+  done
+  printf '#!/usr/bin/env bash\nprintf "opencode v2.4.2\\n"\n' > "$FAKE_BIN/opencode"
+  chmod +x "$FAKE_BIN/opencode"
 }
 
 teardown() { rm -rf "$TEST_ROOT"; }
 
+@test "malformed session evidence returns JSON instead of a traceback" {
+  helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  for test_case in \
+    'invalid_input|{"schema_version":true,"complete":true,"units":[{"id":"a","type":"fix","area":"fix","summary":"edge","refs":[]}]}' \
+    'invalid_unit|{"schema_version":1,"complete":true,"units":[{"id":"a","type":[],"area":"fix","summary":"edge","refs":[]}]}' \
+    'invalid_unit|{"schema_version":1,"complete":true,"units":[{"id":"a","type":{},"area":"fix","summary":"edge","refs":[]}]}' \
+    'invalid_unit|{"schema_version":1,"complete":true,"units":[{"id":"a","type":"fix","area":[],"summary":"edge","refs":[]}]}' \
+    'invalid_unit|{"schema_version":1,"complete":true,"units":[{"id":"\ud800","type":"fix","area":"fix","summary":"edge","refs":[]}]}' \
+    'invalid_unit|{"schema_version":1,"complete":true,"units":[{"id":"a","type":"fix","area":"fix","summary":"\ud800","refs":[]}]}' \
+    'invalid_input|{"schema_version":1,"complete":true,"milestone":"\ud800","units":[{"id":"a","type":"fix","area":"fix","summary":"edge","refs":[]}]}' \
+    'invalid_input|{"schema_version":1,"complete":true,"units":"x"}' \
+    'invalid_input|{"schema_version":1,"complete":true,"milestone":"\r","units":[{"id":"a","type":"fix","area":"fix","summary":"edge","refs":[]}]}'; do
+    IFS='|' read -r expected_reason payload <<< "$test_case"
+    run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN=/bin/false python3 "$3" --json' _ \
+      "$payload" "$TEST_ROOT/rig" "$helper"
+    [ "$status" -eq 64 ]
+    [[ "$output" == *'"ok":false'* ]] || return 1
+    [[ "$output" == *'"reason":"'"$expected_reason"'"'* ]] || return 1
+    [[ "$output" != *"Traceback"* ]] || return 1
+  done
+}
+
+@test "malformed active session record is rejected without a traceback" {
+  rig_dir="$TEST_ROOT/rig"
+  sessions="$rig_dir/memory/sessions"
+  record="$sessions/session-anchor.json"
+  resolver="$TEST_ROOT/rig-resolver"
+  mkdir -p "$sessions"
+  cat > "$record" <<'JSON'
+{"schema_version":1,"anchor":"anchor","lifecycle":{"state":"active"},"lineage":[],"revision":0}
+JSON
+  cat > "$resolver" <<EOF
+#!/bin/sh
+printf '%s\\n' '{"ok":true,"confidence":"exact","state":"active","session_file":"$record","anchor":"anchor"}'
+EOF
+  chmod +x "$resolver"
+  run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[{"id":"a","type":"fix","area":"fix","summary":"edge","refs":[]}]}' \
+    "$rig_dir" "$resolver" "$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason":"invalid_session_record"'* ]] || return 1
+  [[ "$output" != *"Traceback"* ]] || return 1
+}
+
+@test "deeply nested continuation candidate is ignored without a traceback" {
+  rig_dir="$TEST_ROOT/rig"
+  sessions="$rig_dir/memory/sessions"
+  record="$sessions/session-anchor.json"
+  resolver="$TEST_ROOT/rig-resolver"
+  mkdir -p "$sessions"
+  cat > "$record" <<'JSON'
+{"schema_version":1,"anchor":"anchor","lifecycle":{"state":"active"},"lineage":{"kind":"continuation","parent_anchor":"parent"},"project":{"identity":"project"},"revision":0}
+JSON
+  python3 - "$sessions/session-parent.json" <<'PY'
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_text("[" * 1200 + "0" + "]" * 1200, encoding="utf-8")
+PY
+  cat > "$resolver" <<EOF
+#!/bin/sh
+printf '%s\n' '{"ok":true,"confidence":"exact","state":"active","session_file":"$record","anchor":"anchor"}'
+EOF
+  chmod +x "$resolver"
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[{"id":"a","type":"fix","area":"fix","summary":"edge","refs":[]}]}' \
+    "$rig_dir" "$resolver" "$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason":"incomplete_continuation_evidence"'* ]] || return 1
+  [[ "$output" != *"Traceback"* ]] || return 1
+}
+
+@test "unsupported persisted naming evidence schema is rejected" {
+  rig_dir="$TEST_ROOT/rig"
+  sessions="$rig_dir/memory/sessions"
+  record="$sessions/session-anchor.json"
+  resolver="$TEST_ROOT/rig-resolver"
+  mkdir -p "$sessions"
+  cat > "$record" <<'JSON'
+{"schema_version":1,"anchor":"anchor","lifecycle":{"state":"active"},"naming_evidence":{"schema_version":true,"milestone":"","units":[]},"revision":0}
+JSON
+  cat > "$resolver" <<EOF
+#!/bin/sh
+printf '%s\n' '{"ok":true,"confidence":"exact","state":"active","session_file":"$record","anchor":"anchor"}'
+EOF
+  chmod +x "$resolver"
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[{"id":"a","type":"fix","area":"fix","summary":"edge","refs":[]}]}' \
+    "$rig_dir" "$resolver" "$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason":"invalid_session_record"'* ]] || return 1
+  [[ "$output" != *"Traceback"* ]] || return 1
+}
+
 run_install() {
   local strategy="${1:-merge}"
-  run env HOME="$TEST_HOME" bash "$INSTALLER" --project-only \
+  run env HOME="$TEST_HOME" PATH="$FAKE_BIN:$PATH" bash "$INSTALLER" --project-only \
     --project-agent "${2:-both}" --target "$TEST_PROJECT" --tracking repo \
     --strategy "$strategy"
 }
@@ -133,7 +236,7 @@ EOF
     grep -Fiq 'conversation-only' "$surface"
     grep -Fiq 'do not' "$surface"
   done
-  grep -Fq '[[ -n "$NAMING_ANCHOR" ]] || exit 1' \
+  grep -Fq '[[ -n "$NAMING_ANCHOR" && "$SESSION_UUID" == "$NAMING_ANCHOR" ]] || exit 1' \
     "$TEST_PROJECT/.claude/commands/rig-session-name.md"
   grep -Fq 'if [[ -z "$SESSION_UUID" ]]' \
     "$TEST_PROJECT/.claude/commands/rig-wrap.md"
@@ -183,7 +286,7 @@ EOF
   run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
     "$before_compaction" "$rig_dir" "$resolver" "$helper"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"work_unit_count":2'* ]]
+  [[ "$output" == *'"work_unit_count":2'* ]] || return 1
   grep -Fq 'issue-202' "$active"
 
   # After compaction, submit only newly recovered conversation evidence. The
@@ -200,18 +303,18 @@ PAYLOAD
   run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
     "$payload" "$rig_dir" "$resolver" "$helper"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"work_unit_count":17'* ]]
-  [[ "$output" == *'17 issues'* ]]
-  [[ "$output" == *'docs/16 fix/1'* ]]
-  [[ "$output" == *'milestone: v1.36.0'* ]]
-  [[ "$output" == *'#201–#217'* ]]
+  [[ "$output" == *'"work_unit_count":17'* ]] || return 1
+  [[ "$output" == *'17 issues'* ]] || return 1
+  [[ "$output" == *'docs/16 fix/1'* ]] || return 1
+  [[ "$output" == *'milestone: v1.36.0'* ]] || return 1
+  [[ "$output" == *'#201–#217'* ]] || return 1
   grep -Fq 'issue-201' "$active"
   grep -Fq 'issue-202' "$active"
 
   run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
     '{"schema_version":1,"complete":false,"units":[]}' "$rig_dir" "$resolver" "$helper"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'"reason":"incomplete_evidence"'* ]]
+  [[ "$output" == *'"reason":"incomplete_evidence"'* ]] || return 1
 }
 
 
@@ -239,15 +342,15 @@ EOF
     '{"schema_version":1,"complete":true,"units":[{"id":"trello-card","type":"fix","area":"upgrade","summary":"keep custom references","refs":["trello:a1B2c3","custom:Work.42","PR 12"]}]}' \
     "$rig_dir" "$resolver" "$helper"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'trello:a1B2c3'* ]]
-  [[ "$output" == *'custom:Work.42'* ]]
-  [[ "$output" == *'PR 12'* ]]
+  [[ "$output" == *'trello:a1B2c3'* ]] || return 1
+  [[ "$output" == *'custom:Work.42'* ]] || return 1
+  [[ "$output" == *'PR 12'* ]] || return 1
 
   run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
     '{"schema_version":1,"complete":true,"units":[{"id":"untracked-task","type":"chore","area":"housekeeping","summary":"record no tracker reference","refs":[]}]}' \
     "$rig_dir" "$resolver" "$helper"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'chore record no tracker reference'* ]]
+  [[ "$output" == *'chore record no tracker reference'* ]] || return 1
 
   unresolved_payload=$(python3 - <<'PAYLOAD'
 import json
@@ -260,7 +363,7 @@ PAYLOAD
   run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
     "$unresolved_payload" "$rig_dir" "$TEST_ROOT/missing-rig" "$helper"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"persisted":false'* ]]
-  [[ "$output" == *'"name":"16 work units · docs/16"'* ]]
-  [[ "$output" != *'docs/16 · "'* ]]
+  [[ "$output" == *'"persisted":false'* ]] || return 1
+  [[ "$output" == *'"name":"16 work units · docs/16"'* ]] || return 1
+  [[ "$output" != *'docs/16 · "'* ]] || return 1
 }

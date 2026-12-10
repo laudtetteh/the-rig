@@ -7,17 +7,25 @@ render the returned name; they must not implement naming tiers or format strings
 
 ## Evidence contract
 
-Send one JSON object on stdin:
+Send one JSON object on stdin. The `refs` example uses GitHub's `#123`; substitute
+your configured tracker's reference format:
 
 ```json
 {"schema_version":1,"complete":true,"milestone":"...","units":[{"id":"issue-123","type":"fix","area":"upgrade","summary":"preserve tracked files","refs":["#123"]}]}
 ```
 
+`REF` is one ticket reference in the project's tracker format, without brackets.
+`issue-tracking: linear` uses `ENG-123`, `trello` uses `trello:CARD-ID`, and `gus`
+uses `W-1234567`. Any other tracker uses its configured `issue-ref-example:` or the
+user's actual reference; `none` omits references. Run
+`python3 bin/rig-tracker-config.py show CLAUDE.md` to read the configured tracker.
+
 `complete` must be true only after reconciling the current conversation, including
 work completed before compaction. A unit is one merged PR, completed task, or
 significant issue; use a stable id, one supported type (`feat`, `fix`, `chore`,
 `docs`, `test`, `refactor`, `devops`), a lowercase area, a concise summary, and
-one or more real tracker/PR references. Include only work attributable to this
+the tracker references when the project has a tracker (`none` may omit them).
+Include only work attributable to this
 exact session. Conversation evidence is primary. On an exact active session the
 generator accumulates units in that session record under lock, and a continuation
 may inherit only records reached through validated `kind=continuation` parent

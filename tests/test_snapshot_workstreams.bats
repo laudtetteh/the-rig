@@ -50,7 +50,7 @@ import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
 start = content.index('```bash\n"$REPO/bin/rig" memory workflow-lock release --token "$SNAP_LOCK_TOKEN" --json || exit 1') + len('```bash\n')
 end = content.index('\n```', start)
-assert end < content.index('> **Suggested session name:**'), "lock release must precede user confirmation"
+assert end < content.index('**Suggested session name:**'), "lock release must precede user confirmation"
 print(content[start:end])
 PY
 }
@@ -71,8 +71,8 @@ post_merge_completion_block() {
   python3 - "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-post-merge.md" <<'PY'
 import pathlib, sys
 content = pathlib.Path(sys.argv[1]).read_text()
-section = content.index('### Step 5 — After confirmation: write to session file')
-start = content.index('```bash\n', section) + len('```bash\n')
+section = content.index('## Session naming step')
+start = content.index('```bash\n"$REPO/bin/rig" session-name set --final --complete', section) + len('```bash\n')
 end = content.index('\n```', start)
 print(content[start:end])
 PY
@@ -124,7 +124,7 @@ first_write = s.index('## Trim step — PROGRESS.md')
 release = s.index('"$REPO/bin/rig" memory workflow-lock release --token "$SNAP_LOCK_TOKEN" --json || exit 1')
 guarded_clear = s.index('--adopt-legacy-if-marker-token "${WRAP_MARKER_TOKEN:-}"')
 pr_prompt = s.index('If the body is stale, show the exact proposed correction and ask before')
-name_prompt = s.index('### Step 4 — Present and confirm')
+name_prompt = s.index('returned `name` for user confirmation')
 assert git < dirty < report < acquire < baseline < first_write < release < pr_prompt < name_prompt < guarded_clear
 assert 'After printing the Wrap report' in s[acquire:first_write]
 PY
@@ -143,7 +143,7 @@ acquire = s.index('## Concurrent session guard')
 snapshot = s.index('For the snapshot step, write')
 release = s.index('"$REPO/bin/rig" memory workflow-lock release --token "$SNAP_LOCK_TOKEN" --json || exit 1')
 ack = s.index('"$REPO/bin/rig" session obligation clear --kind post-merge')
-name_prompt = s.index('### Step 4 — Present and confirm')
+name_prompt = s.index('returned `name` for user confirmation')
 assert git < gate < report < skip < acquire < snapshot < release < ack < name_prompt
 assert 'before the first\nPOST_MERGE_WORKFLOW step' in s[report:acquire]
 PY

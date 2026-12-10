@@ -361,6 +361,33 @@ use the guarded `session-name set --final --complete --post-merge-ack-sha="$POST
 writer with the confirmed name as one opaque argument. Keep the exact acknowledgement
 and workflow lock release ahead of naming; never write the name to the snapshot.
 
+### Ticket references
+
+Ticket references follow the project's tracker. Read it before writing evidence:
+
+```bash
+REPO=$(git rev-parse --show-toplevel)
+python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"
+```
+
+`REF` is one ticket reference in that tracker's format, without brackets. `RANGE`
+is what the shared generator emits for the evidence list: GitHub `#` references
+collapse to a lowest-to-highest span, while other trackers list up to three
+ordered references and then `+N more`.
+
+| `issue-tracking:` | `REF` example | `RANGE` example |
+|---|---|---|
+| `github` (or absent) | `#184` | `#130–#152` |
+| `linear` | `ENG-184` | `ENG-130, ENG-131, ENG-132 +3 more` |
+| `trello` | `trello:a1B2c3` | up to three card references, then `+N more` |
+| `gus` | `W-1234567` | `W-1234501, W-1234502, W-1234503 +3 more` |
+| Any other tracker | Configured `issue-ref-example:`, or the user's actual reference | Up to three references, then `+N more` |
+| `none` | omit it | omit it |
+
+Collect one reference per evidence unit in the unit format `type short-desc REF`
+(for example `fix step accordion layout ENG-184` on `linear`). A merged pull
+request may still be named as `PR 12` under any tracker.
+
 ---
 
 ## Step 9 — Surface what's next

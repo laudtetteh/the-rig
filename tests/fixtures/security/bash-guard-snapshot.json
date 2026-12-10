@@ -12,14 +12,14 @@
   {
    "command": "\"$REPO/bin/rig\" --help            # /rig-do --help\n\"$REPO/bin/rig\" <verb> --help     # /rig-do <verb> --help",
    "hook": "allow",
-   "line": 112,
+   "line": 113,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-do.md"
   },
   {
    "command": "cd <REPO> && bin/rig claude <args...>\ncd <REPO> && bin/rig codex <args...>",
    "hook": "allow",
-   "line": 137,
+   "line": 138,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-do.md"
   },
@@ -213,23 +213,30 @@
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
   {
+   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 405,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-post-merge.md"
+  },
+  {
    "command": "if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n  \"$REPO/bin/rig\" session-name suggest --json); then\n  printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n  exit 1\nfi\nNAMING_ANCHOR=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\nNAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\nprintf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"\nif [[ -z \"${POST_MERGE_SESSION_ANCHOR:-}\" || \"$NAMING_ANCHOR\" != \"$POST_MERGE_SESSION_ANCHOR\" ]]; then\n  echo \"Conversation-only suggestion: no exact acknowledged session anchor. Retain the post-merge obligation; do not call session-name set or write session state. Stop here.\"\n  exit 1\nfi",
    "hook": "allow",
-   "line": 401,
+   "line": 431,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
   {
    "command": "CURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\nCURRENT_ANCHOR=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"${POST_MERGE_SESSION_ANCHOR:-}\" && \"$CURRENT_ANCHOR\" == \"$POST_MERGE_SESSION_ANCHOR\" ]] || exit 1",
    "hook": "allow",
-   "line": 426,
+   "line": 456,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
   {
    "command": "\"$REPO/bin/rig\" session-name set --final --complete \\\n  --post-merge-ack-sha=\"$POST_MERGE_ACK_SHA\" \"$CONFIRMED_NAME\"",
    "hook": "allow",
-   "line": 434,
+   "line": 464,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
@@ -465,16 +472,30 @@
    "path": "templates/project/.claude/commands/rig-review.md"
   },
   {
-   "command": "   if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n     \"$REPO/bin/rig\" session-name suggest --json); then\n     printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n     exit 1\n   fi\n   NAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\n   NAMING_ANCHOR=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\n   printf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"",
+   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
    "hook": "allow",
-   "line": 18,
+   "line": 20,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-session-name.md"
   },
   {
-   "command": "   [[ -n \"$NAMING_ANCHOR\" ]] || exit 1\n   \"$REPO/bin/rig\" session-name set --tentative \"$CONFIRMED_NAME\" # early\n   \"$REPO/bin/rig\" session-name set --final \"$CONFIRMED_NAME\"     # later",
+   "command": "   if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n     \"$REPO/bin/rig\" session-name suggest --json); then\n     printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n     exit 1\n   fi\n   NAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\n   NAMING_ANCHOR=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\n   printf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"",
    "hook": "allow",
-   "line": 40,
+   "line": 47,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-session-name.md"
+  },
+  {
+   "command": "   SESSION_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\n   SESSION_FILE=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_file\") or \"\")')\n   SESSION_UUID=$(printf '%s' \"$SESSION_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n   [[ -n \"$SESSION_FILE\" && -n \"$SESSION_UUID\" ]] || exit 1",
+   "hook": "allow",
+   "line": 72,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-session-name.md"
+  },
+  {
+   "command": "   [[ -n \"$NAMING_ANCHOR\" && \"$SESSION_UUID\" == \"$NAMING_ANCHOR\" ]] || exit 1\n   \"$REPO/bin/rig\" session-name set --tentative \"$CONFIRMED_NAME\" # early\n   \"$REPO/bin/rig\" session-name set --final \"$CONFIRMED_NAME\"     # later",
+   "hook": "allow",
+   "line": 83,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-session-name.md"
   },
@@ -1465,44 +1486,51 @@
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
+   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 2361,
+   "opencode": "allow",
+   "path": "templates/project/.claude/commands/rig-wrap.md"
+  },
+  {
    "command": "if ! NAMING_JSON=$(printf '%s\\n' \"$NAMING_EVIDENCE_JSON\" | \\\n  \"$REPO/bin/rig\" session-name suggest --json); then\n  printf 'Session naming stopped: %s\\n' \"$NAMING_JSON\" >&2\n  exit 1\nfi\nSESSION_UUID=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_anchor\") or \"\")')\nNAMING_NAME=$(printf '%s' \"$NAMING_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"name\"])')\nprintf '**Suggested session name:**\\n`%s`\\n' \"$NAMING_NAME\"\nif [[ -z \"$SESSION_UUID\" ]]; then\n  echo \"Conversation-only suggestion: session identity is unresolved. Do not clear the wrap obligation, call session-name set, or write session state. Stop here.\"\n  exit 1\nfi",
    "hook": "allow",
-   "line": 2357,
+   "line": 2387,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "CURRENT_JSON=$(\"$REPO/bin/rig\" session current --json) || exit 1\nCURRENT_UUID=$(printf '%s' \"$CURRENT_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n[[ -n \"$SESSION_UUID\" && \"$CURRENT_UUID\" == \"$SESSION_UUID\" ]] || exit 1\nWRAP_CLEAR_JSON=$(\"$REPO/bin/rig\" session obligation clear --kind wrap \\\n  --adopt-legacy-if-marker-token \"${WRAP_MARKER_TOKEN:-}\" --json) || exit 1\nprintf '%s\\n' \"$WRAP_CLEAR_JSON\"\n\"$REPO/bin/rig\" session-name set --final --complete \"$CONFIRMED_NAME\"",
    "hook": "allow",
-   "line": 2381,
+   "line": 2411,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# orphan-session-scan:start\nSESSION_DIR=\"$RIG_DIR/memory/sessions\"\nDONE_DIR=\"$SESSION_DIR/done\"\nfor f in \"$SESSION_DIR\"/session-*.json; do\n  [[ -f \"$f\" ]] || continue\n  STATUS=$(python3 - \"$f\" <<'PY'\nimport json, sys\nd = json.load(open(sys.argv[1]))\nprint(d.get('lifecycle', {}).get('state') or d.get('status', ''))\nPY\n  ) || continue\n  STARTED=$(python3 - \"$f\" <<'PY'\nimport json, sys\nd = json.load(open(sys.argv[1]))\nprint(d.get('created_at') or d.get('started_at') or '?')\nPY\n  ) || continue\n  NAME=$(python3 - \"$f\" <<'PY'\nimport json, sys\nd = json.load(open(sys.argv[1]))\nprint(d.get('names', {}).get('tentative') or d.get('tentative_name') or d.get('anchor', '?'))\nPY\n  ) || continue\n  if [[ \"$STATUS\" == \"active\" ]]; then\n    echo \"⚠ Orphan session (active, unwrapped): $NAME (started $STARTED, file: $(basename \"$f\"))\"\n  elif [[ \"$STATUS\" == \"complete\" ]]; then\n    # complete but not moved to done/ — write step finished but rename was interrupted\n    echo \"⚠ Orphan session (complete, not moved to done/): $NAME (file: $(basename \"$f\"))\"\n    echo \"   Move manually: mv '$f' '$DONE_DIR/'\"\n  fi\ndone\n# orphan-session-scan:end",
    "hook": "allow",
-   "line": 2403,
+   "line": 2433,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# The exact wrap obligation was cleared in Step 5 before the record moved to done/.\n\n# Clear this session's compact checkpoint — the full snapshot supersedes it\nrm -f \"$RIG_DIR/memory/.compact-checkpoint-${PPID}.md\" 2>/dev/null || true\n\n# Clear /tmp UUID sentinel (session file already moved to done/ by naming step)\n# The atomic session-name writer removes the matching legacy sentinel on completion.",
    "hook": "allow",
-   "line": 2450,
+   "line": 2480,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# transcript-pruning:start\nTRANSCRIPT_AGENT=\"CURRENT_AGENT\"\n\nif [[ \"$TRANSCRIPT_AGENT\" == \"claude\" ]]; then\n  echo \"Transcript pruning skipped: Claude project directory mapping can collide between repositories.\"\nelif [[ \"$TRANSCRIPT_AGENT\" == \"codex\" ]]; then\n  echo \"Transcript pruning skipped: Codex has no documented project-scoped transcript directory.\"\nelse\n  echo \"Transcript pruning skipped: current agent identity is unavailable.\"\nfi\n# transcript-pruning:end",
    "hook": "allow",
-   "line": 2492,
+   "line": 2522,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
   {
    "command": "# permission-scan:start\nif [[ -f \"$RIG_DIR/memory/.fewer-prompts-enabled\" ]]; then\n  echo \"Permission scan skipped: Claude transcript directory mapping can collide between repositories; no project-owned transcript binding is available.\"\nfi\n# permission-scan:end",
    "hook": "allow",
-   "line": 2537,
+   "line": 2567,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
   },
@@ -1582,6 +1610,13 @@
    "command": "gh pr create --title \"chore: post-merge housekeeping for PR #N\" \\\n  --body \"Memory updates and task file move for merged PR #N.\" \\\n  --label \"type: chore\" --base [BASE_BRANCH]",
    "hook": "allow",
    "line": 313,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
+  },
+  {
+   "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
+   "hook": "allow",
+   "line": 368,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
