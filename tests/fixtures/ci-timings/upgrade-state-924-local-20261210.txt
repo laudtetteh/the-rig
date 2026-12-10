@@ -1,0 +1,10 @@
+1..5
+ok 1 project-only install writes one canonical project record and a second run keeps it stable
+ok 2 global selection writes one record per selected provider root and no project record
+ok 3 agent-plan and preflight write no state record
+ok 4 unsupported or malformed state fails closed without touching the file
+ok 5 an identical write is a true no-op and preserves applied migrations
+
+real	45m48.525s
+user	8m44.537s
+sys	6m6.428s

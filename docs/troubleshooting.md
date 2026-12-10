@@ -650,10 +650,12 @@ paths, then preview a project-only upgrade before applying it:
 Use your project's actual tracking mode (`repo`, `local`, `external`, or
 `stealth`) and pass `--rig-dir` for a custom external Rig directory. The
 installer preserves user-owned `.opencode` files and does not edit OpenCode
-project config, plugins, or MCP settings. OpenCode global installation and
-native Rig session or protected-path hook support are unavailable in this
-project tier; installing again cannot enable them. The pinned runtime and
-tested modes are listed in the [runtime contract](opencode-runtime-contract.md).
+project config or MCP settings; it does install the four Rig-owned plugins
+under `.opencode/plugins/`. OpenCode global installation, a subagent control
+policy, commit-policy parity, and a wrap obligation remain unavailable in this
+project tier; native session binding and protected-path pre-write enforcement
+ship as project adapters. The pinned runtime and tested modes are listed in the
+[runtime contract](opencode-runtime-contract.md).
 
 ---
 
