@@ -221,14 +221,16 @@ git diff --cached --name-only | grep '.rig-backup/'
 git restore --staged -- .rig-backup .rig/.rig-backup
 
 # Repair the ignore entry, then confirm both layouts are covered
-bin/rig upgrade
+~/tools/the-rig/install.sh --project-only --target "$PWD" --tracking repo --strategy upgrade
 git check-ignore -v .rig-backup/example .rig/.rig-backup/example
 ```
 
 Repo and local tracking write `/.rig-backup/` to `.git/info/exclude`; repo
 tracking also carries `/.rig-backup/` in the tracked `.rig/.gitignore` for the
-legacy in-repo layout. Stealth and external tracking keep Rig-owned backups in
-the external directory and add no project ignore file.
+legacy in-repo layout. External tracking adds the same per-clone exclude entry,
+and stealth adds it from its own per-clone block. Backups land in two places
+regardless of mode: in-repo files under `<project>/.rig-backup/<timestamp>/`
+and Rig-dir files under `$RIG_DIR/.rig-backup/`.
 
 ### Codex hooks or generated skills are missing
 

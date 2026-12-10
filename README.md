@@ -230,6 +230,11 @@ cd ~/code/my-project
 bin/rig doctor --json
 ```
 
+On a fresh scaffold this exits `1` with two expected failures:
+`template_placeholder_content` (`CLAUDE.md` and `PROJECT_BRIEF.md` still hold
+raw placeholders until `/rig-kickoff`) and `github_auth` (until `gh auth
+login`). Every other check should pass.
+
 Then, inside Claude Code or OpenCode, run `/rig-status --health`, or inside Codex
 `$rig-status --health`, for the provider-neutral check — hooks, memory files,
 provider wiring, and pending flags in one pass. `docs/troubleshooting.md` covers
@@ -305,10 +310,11 @@ export RIG_INSTALLER_SRC=/path/to/the-rig
 
 `RIG_INSTALLER_SRC` is read by the `/rig-upgrade` and `$rig-upgrade` commands
 and by `.rig/processes/UPGRADE_WORKFLOW.md`, not by `install.sh` itself. The
-commands use it only when `$RIG_INSTALLER_SRC/install.sh` exists; otherwise they
-fall back to `~/tools/the-rig` (the project-level command also accepts the
-current repo when it is itself a Rig source checkout). `UPGRADE_WORKFLOW.md`
-uses the value as given whenever it is set, without that existence check. The global bootstrap re-exports the resolved
+commands use it only when `$RIG_INSTALLER_SRC/install.sh` exists. Only the
+global bootstrap falls back to `~/tools/the-rig` when it does not; the
+project-level command errors instead, unless the current repo is itself a Rig
+source checkout, which it then accepts. `UPGRADE_WORKFLOW.md` uses the value as
+given whenever it is set, without that existence check. The global bootstrap re-exports the resolved
 path so the delegated project workflow uses the same checkout, and it never
 switches that checkout's branch without asking. When you run `install.sh`
 directly, the checkout you invoke is the installer source.
@@ -392,7 +398,11 @@ every upgrade strategy and its default, where reports and backups live, how to
 read a conflict report and resolve `ours`/`markers`, recovery and rollback, exit
 codes, and the per-provider limits of the global layer.
 
-**After the installer runs:** check how many files changed before committing.
+**After the installer runs — repo and local tracking only:** check how many
+files changed before committing. Under stealth tracking the Rig-owned files are
+git-excluded or live in `$RIG_DIR`, so `git diff --stat` is always empty and
+this rule cannot fire; external tracking behaves the same until you commit its
+in-repo adapters. Review the upgrade report instead.
 
 ```bash
 git diff --stat
@@ -405,7 +415,8 @@ git diff --stat
   `housekeeping: direct-push` is set. With `ask`, get a user choice first.
 
 > `housekeeping:` governs every direct push to the base branch, upgrades included.
-> A four-file or larger upgrade always needs a branch and PR.
+> Under repo or local tracking, a four-file or larger upgrade always needs a branch
+> and PR.
 
 ---
 
