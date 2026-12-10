@@ -16,5 +16,7 @@
 
 # The per-layer install state record (#924) changes on every successful run.
 # It describes this machine's install, not project history, so it must never
-# be stageable -- otherwise every repo-tracked run dirties the tree.
+# be stageable -- otherwise every repo-tracked run dirties the tree. The
+# wildcard catches a crash between the atomic writer's mkstemp and rename.
 /.rig-state.json
+/.rig-state.json.*

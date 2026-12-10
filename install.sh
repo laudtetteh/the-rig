@@ -9285,21 +9285,37 @@ if [[ -n "$AGENT_MODE" && "$UPGRADE_REVIEW_REQUIRED" -eq 1 ]]; then _global_stam
 # (install-targets.json and the manifest are untouched), and guard's
 # transaction machinery would repoint BACKUP_DIR away from the project layer
 # just before the upgrade report and summary read it. installer/rig-state.py
-# itself refuses a symlink or a non-regular destination, and writes atomically
-# at mode 0600.
+# itself refuses a symlinked or non-regular state file and writes atomically
+# at mode 0600; a symlinked layer directory (dotfile-managed ~/.claude, an
+# exported $CODEX_HOME) is resolved and allowed.
 write_layer_state() {
   local path="$1" layer="$2" providers="$3" tracking="$4"
   local -a state_args
   state_args=(write --path "$path" --layer "$layer" --providers "$providers" \
     --installer-version "$INSTALLER_VERSION")
   [[ -n "$tracking" ]] && state_args+=(--tracking "$tracking")
-  [[ -n "${BASE_BRANCH:-}" ]] && state_args+=(--placeholder "BASE_BRANCH=$BASE_BRANCH")
-  [[ -n "${UPSTREAM_REPO:-}" ]] && state_args+=(--placeholder "UPSTREAM_REPO=$UPSTREAM_REPO")
   if [[ "$layer" == project ]]; then
+    # The global templates render neither token, so a global record must not
+    # carry placeholders that describe no file it installed.
+    [[ -n "${BASE_BRANCH:-}" ]] && state_args+=(--placeholder "BASE_BRANCH=$BASE_BRANCH")
+    [[ -n "${UPSTREAM_REPO:-}" ]] && state_args+=(--placeholder "UPSTREAM_REPO=$UPSTREAM_REPO")
     [[ -n "${PROJECT_NAME:-}" ]] && state_args+=(--placeholder "PROJECT_NAME=$PROJECT_NAME")
     state_args+=(--placeholder "RIG_DIR=$(dirname "$path")")
   fi
   python3 "$SCRIPT_DIR/installer/rig-state.py" "${state_args[@]}"
+}
+
+# Every state write happens before any manifest stamp below, so a refused
+# state write cannot leave a sidecar claiming this run succeeded. When both
+# layers run, the project record is written after the global state record
+# succeeds: a global-step failure must leave no project record behind.
+write_project_state() {
+  local providers="$PROJECT_AGENT" state_path
+  [[ "$providers" == both ]] && providers="claude,codex"
+  [[ "$providers" == all ]] && providers="claude,codex,opencode"
+  state_path="$(dirname "$PROJECT_TARGET_STATE")/.rig-state.json"
+  write_layer_state "$state_path" project "$providers" "${RIG_TRACKING:-}" \
+    || { error "Could not record the project state at $state_path."; return 1; }
 }
 
 if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
@@ -9316,30 +9332,27 @@ if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
     exit 2
   fi
   if has_agent "$GLOBAL_AGENT" claude; then
-    stamp_manifest_last_run "$GLOBAL_MANIFEST_FILE"
     write_layer_state "$CLAUDE_CONFIG_ROOT/.rig-state.json" global claude "" \
       || { error "Could not record the Claude global state at $CLAUDE_CONFIG_ROOT/.rig-state.json."; exit 1; }
   fi
   if has_agent "$GLOBAL_AGENT" codex; then
-    stamp_manifest_last_run "$CODEX_GLOBAL_MANIFEST_FILE"
     write_layer_state "$CODEX_GLOBAL_ROOT/.rig-state.json" global codex "" \
       || { error "Could not record the Codex global state at $CODEX_GLOBAL_ROOT/.rig-state.json."; exit 1; }
   fi
+  if [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]]; then
+    write_project_state || exit 1
+  fi
+  # Both layer records are durable; only now may the sidecars claim success.
+  if has_agent "$GLOBAL_AGENT" claude; then
+    stamp_manifest_last_run "$GLOBAL_MANIFEST_FILE"
+  fi
+  if has_agent "$GLOBAL_AGENT" codex; then
+    stamp_manifest_last_run "$CODEX_GLOBAL_MANIFEST_FILE"
+  fi
   release_global_writer_lock
-fi
-
-# The project record is written after the global gate above so a run that
-# exits 2 on an intervening global writer does not leave a fresh project
-# state behind. A project-only run has no global gate to clear.
-if [[ "$_global_stamp_allowed" == true && "$AGENT_DRY_RUN" != true &&
-      "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]]; then
-  _state_providers="$PROJECT_AGENT"
-  [[ "$_state_providers" == both ]] && _state_providers="claude,codex"
-  [[ "$_state_providers" == all ]] && _state_providers="claude,codex,opencode"
-  _state_path="$(dirname "$PROJECT_TARGET_STATE")/.rig-state.json"
-  write_layer_state "$_state_path" project "$_state_providers" \
-    "${RIG_TRACKING:-}" \
-    || { error "Could not record the project state at $_state_path."; exit 1; }
+elif [[ "$_global_stamp_allowed" == true && "$AGENT_DRY_RUN" != true &&
+        "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]]; then
+  write_project_state || exit 1
 fi
 
 if [[ -n "$AGENT_MODE" ]]; then

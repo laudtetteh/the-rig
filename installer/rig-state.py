@@ -31,6 +31,12 @@ Schema v1 is exactly these eight keys:
 The manifest remains the authority for per-file provenance; this record
 deliberately does not copy per-file hashes.
 
+A1 scope: these files carry layer facts only. They do not supersede
+`install-targets.json`, which remains authoritative for the combined
+layer/provider selection, and they do not supersede the `.rig-manifest`
+sidecar, which remains authoritative for per-file provenance. Consumers must
+not treat the three views as interchangeable until A2 nominates one authority.
+
 Canonical output: keys sorted, separators `,` and `:`, ASCII escaping, one
 trailing newline. Writes are atomic (same-directory temp file, fsync, rename)
 and create the file with mode 0600. A write whose canonical bytes match the
@@ -200,10 +206,13 @@ def read_existing(path):
 
 def atomic_write(path, payload):
     """Write bytes atomically with mode 0600, never leaving a partial file."""
-    directory = os.path.dirname(os.path.abspath(path)) or "."
-    if os.path.islink(directory):
-        raise StateError("destination-symlink",
-                         "state directory is a symlink; refusing to write", path)
+    # A symlinked directory root is legitimate (dotfile-managed ~/.claude, an
+    # exported $CODEX_HOME). Resolve it so the temp file and the rename target
+    # live on the same filesystem; only the state file itself must not be a
+    # symlink (checked by read_existing()).
+    directory = os.path.realpath(
+        os.path.dirname(os.path.abspath(path)) or "."
+    )
     try:
         os.makedirs(directory, exist_ok=True)
     except OSError as exc:
