@@ -152,7 +152,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('command', choices=(
         'begin', 'register', 'commit', 'verify', 'bases', 'state', 'final-path',
-        'finalize', 'cleanup', 'repair-begin', 'repair-empty-base'))
+        'finalize', 'cleanup', 'repair-begin', 'repair-empty-base',
+        'repair-unregistered-empty-base'))
     parser.add_argument('record')
     parser.add_argument('base', nargs='?')
     parser.add_argument('--allow-base', action='append', default=[])
@@ -205,7 +206,11 @@ def main():
         base = os.path.realpath(args.base) if args.base else None
         if data['state'] != 'open' or base not in data['bases']:
             fail('invalid empty-base repair')
-        pending = os.path.join(base, '.rig-backup', '.in-progress')
+        backup_root = os.path.join(base, '.rig-backup')
+        if os.path.islink(backup_root) or (
+                os.path.lexists(backup_root) and not os.path.isdir(backup_root)):
+            fail('unsafe transaction backup root: ' + backup_root)
+        pending = os.path.join(backup_root, '.in-progress')
         if not os.path.lexists(pending):
             return
         if os.path.islink(pending) or not os.path.isdir(pending):
@@ -214,6 +219,43 @@ def main():
             return
         if os.listdir(pending):
             fail('pending transaction lacks a journal and is not empty: ' + pending)
+        os.rmdir(pending)
+        return
+    if args.command == 'repair-unregistered-empty-base':
+        base = os.path.realpath(args.base) if args.base else None
+        if data['state'] != 'open' or base not in allowed:
+            fail('invalid unregistered empty-base repair')
+        if base in data['bases']:
+            return
+        owner_pid = int(data['id'].rsplit('_', 1)[1])
+        try:
+            os.kill(owner_pid, 0)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            fail('layer decision owner is still active')
+        except OSError as error:
+            fail('cannot verify layer decision owner: ' + str(error))
+        else:
+            fail('layer decision owner is still active')
+        backup_root = os.path.join(base, '.rig-backup')
+        if os.path.islink(backup_root) or (
+                os.path.lexists(backup_root) and not os.path.isdir(backup_root)):
+            fail('unsafe unregistered backup root: ' + backup_root)
+        pending = os.path.join(backup_root, '.in-progress')
+        if not os.path.lexists(pending):
+            return
+        if os.path.islink(pending) or not os.path.isdir(pending):
+            fail('unsafe unregistered pending transaction: ' + pending)
+        names = os.listdir(pending)
+        if names == ['.journal']:
+            journal = os.path.join(pending, '.journal')
+            if (os.path.islink(journal) or not os.path.isfile(journal) or
+                    os.path.getsize(journal) != 0):
+                fail('unsafe unregistered pending journal: ' + journal)
+            os.unlink(journal)
+        elif names:
+            fail('unregistered pending transaction is not empty: ' + pending)
         os.rmdir(pending)
         return
     if args.command == 'register':

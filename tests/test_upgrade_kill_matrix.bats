@@ -159,6 +159,37 @@ PY
     "$TEST_PROJECT/.rig/memory/.rig-manifest"
 }
 
+@test "recovery removes an empty pending directory left before journal creation" {
+  local record="$TEST_PROJECT/.rig-backup/.layer-in-progress"
+  mkdir -p "$TEST_PROJECT/.rig-backup/.in-progress"
+  python3 "$REPO_ROOT/installer/upgrade-journal.py" begin "$record" \
+    --rollback-id 20261210_120000_999999
+
+  run install_project --recover
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" | tail -n 60 >&3; return 1; }
+  [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
+  [ ! -e "$record" ]
+  assert_next_upgrade_converges
+}
+
+@test "recovery refuses to remove an unregistered pending directory through a symlinked backup root" {
+  local record="$TEST_PROJECT/.rig-backup/.layer-in-progress"
+  local outside="$TEST_ROOT/outside-backup"
+  local existing="$TEST_ROOT/existing-rig-backup"
+  mkdir -p "$outside/.in-progress"
+  python3 "$REPO_ROOT/installer/upgrade-journal.py" begin "$record" \
+    --rollback-id 20261210_120000_999999
+  mv "$TEST_PROJECT/.rig/.rig-backup" "$existing"
+  ln -s "$outside" "$TEST_PROJECT/.rig/.rig-backup"
+
+  run install_project --recover
+  [ "$status" -eq 2 ] || { printf '%s\n' "$output" | tail -n 60 >&3; return 1; }
+  [ -d "$outside/.in-progress" ]
+  [ -L "$TEST_PROJECT/.rig/.rig-backup" ]
+  rm "$TEST_PROJECT/.rig/.rig-backup"
+  mv "$existing" "$TEST_PROJECT/.rig/.rig-backup"
+}
+
 @test "SIGKILL before a selected copy rolls back the created-file intent" {
   kill_at_copy_barrier before
 

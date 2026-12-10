@@ -704,10 +704,18 @@ recover_upgrade_layer() {
   python3 "$SCRIPT_DIR/installer/upgrade-journal.py" repair-begin "$record" || return 2
   [[ -e "$record" || -L "$record" ]] || return 0
   local allow=()
+  local allowed_bases=("$@")
   for base in "$@"; do
     [[ -n "$base" ]] && allow+=(--allow-base "$base")
   done
   state="$(python3 "$SCRIPT_DIR/installer/upgrade-journal.py" state "$record" "${allow[@]}")" || return 2
+  if [[ "$state" == open ]]; then
+    for base in "${allowed_bases[@]}"; do
+      [[ -n "$base" ]] || continue
+      python3 "$SCRIPT_DIR/installer/upgrade-journal.py" \
+        repair-unregistered-empty-base "$record" "$base" "${allow[@]}" || return 2
+    done
+  fi
   bases="$(python3 "$SCRIPT_DIR/installer/upgrade-journal.py" bases "$record" "${allow[@]}")" || return 2
   if [[ "$state" == committed ]]; then
     python3 "$SCRIPT_DIR/installer/upgrade-journal.py" verify "$record" "${allow[@]}" || return 2
@@ -4012,7 +4020,6 @@ init_backup_dir() {
         --rollback-id "${BACKUP_TS}_$$" || return 1
       UPGRADE_LAYER_STARTED=true
     fi
-    python3 "$SCRIPT_DIR/installer/upgrade-journal.py" register "$UPGRADE_LAYER_RECORD" "$base" || return 1
     BACKUP_DIR="${base}/.rig-backup/.in-progress"
     UPGRADE_JOURNAL="$BACKUP_DIR/.journal"
     if [[ ! -e "$BACKUP_DIR" ]]; then
@@ -4024,6 +4031,11 @@ init_backup_dir() {
       error "Unsafe upgrade transaction: $BACKUP_DIR"
       return 1
     fi
+    # Register only after the per-base transaction directory and journal are
+    # usable. Otherwise a permission failure leaves a base in the layer
+    # decision with no recoverable transaction, masking the original
+    # backup-failed result as an unsafe recovery error on the next pass.
+    python3 "$SCRIPT_DIR/installer/upgrade-journal.py" register "$UPGRADE_LAYER_RECORD" "$base" || return 1
     UPGRADE_TRANSACTION_ACTIVE=true
     UPGRADE_TRANSACTION_BASE="$base"
     return
@@ -7982,7 +7994,9 @@ PYEOF
       # keeps that directory outside TARGET, so recovery must allow it even
       # when the project is not in stealth mode.
       _RECOVERY_GIT_COMMON="$(git_common_dir "$TARGET" || true)"
-      recover_upgrade_layer "$TARGET" "$TARGET" "${EXTERNAL_RIG_DIR:-}" "$_RECOVERY_GIT_COMMON" || exit 2
+      _RECOVERY_MANIFEST_BASE="$(upgrade_manifest_base "$MANIFEST_FILE")"
+      recover_upgrade_layer "$TARGET" "$TARGET" "${EXTERNAL_RIG_DIR:-}" \
+        "$_RECOVERY_GIT_COMMON" "$_RECOVERY_MANIFEST_BASE" || exit 2
       recover_upgrade_transaction "$TARGET"
       if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
         recover_upgrade_transaction "$EXTERNAL_RIG_DIR"
@@ -9402,6 +9416,7 @@ fi
 # stamp.
 _global_stamp_allowed=true
 if [[ "$BACKUP_FAILURE_COUNT" -gt 0 ]]; then _global_stamp_allowed=false; fi
+if [[ "$UPGRADE_SKIPPED_CONFLICT_COUNT" -gt 0 ]]; then _global_stamp_allowed=false; fi
 if [[ -n "$AGENT_MODE" && "$UPGRADE_REVIEW_REQUIRED" -eq 1 ]]; then _global_stamp_allowed=false; fi
 if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
       "$GLOBAL_AGENT" != none && "$AGENT_DRY_RUN" != true ]]; then
