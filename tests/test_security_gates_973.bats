@@ -668,7 +668,10 @@ PY
   git -C "$scratch" init -q
   printf '# Command: /rig-tracked\n' > "$scratch/templates/project/.claude/commands/rig-tracked.md"
   printf '# Command: /wrap\n\n```bash\nrm -rf /\n```\n' > "$scratch/templates/project/.claude/commands/wrap.md"
-  git -C "$scratch" add templates/project/.claude/commands/rig-tracked.md
+  printf '# Command: /rig-deleted\n' > "$scratch/templates/project/.claude/commands/rig-deleted.md"
+  git -C "$scratch" add templates/project/.claude/commands/rig-tracked.md \
+    templates/project/.claude/commands/rig-deleted.md
+  rm "$scratch/templates/project/.claude/commands/rig-deleted.md"
   run python3 - "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" "$scratch" <<'PY'
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("snapshot", sys.argv[1])
@@ -676,7 +679,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 paths = [os.path.relpath(path, sys.argv[2]) for path in module.shipped_paths(sys.argv[2])]
 assert paths == ["templates/project/.claude/commands/rig-tracked.md"], paths
-print("ok: untracked stray ignored")
+print("ok: untracked stray and tracked-but-deleted file ignored")
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

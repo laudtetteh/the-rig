@@ -138,7 +138,8 @@ def shipped_paths(root):
             check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError):
         listed = ""
-    paths = [os.path.join(root, rel) for rel in listed.split("\0") if rel.endswith(".md")]
+    paths = [os.path.join(root, rel) for rel in listed.split("\0")
+             if rel.endswith(".md") and os.path.isfile(os.path.join(root, rel))]
     if paths:
         return sorted(paths)
     return sorted(glob.glob(os.path.join(root, dirs[0], "*.md"))
