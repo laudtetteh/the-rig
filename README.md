@@ -399,11 +399,10 @@ every upgrade strategy and its default, where reports and backups live, how to
 read a conflict report and resolve `ours`/`markers`, recovery and rollback, exit
 codes, and the per-provider limits of the global layer.
 
-**After the installer runs — repo and local tracking only:** check how many
-files changed before committing. Under stealth tracking the Rig-owned files are
-git-excluded or live in `$RIG_DIR`, so `git diff --stat` is always empty and
-this rule cannot fire; external tracking behaves the same until you commit its
-in-repo adapters. Review the upgrade report instead.
+**After the installer runs — repo, local, and external tracking:** check how
+many files changed before committing. Under stealth tracking every Rig-owned
+file is git-excluded or lives in `$RIG_DIR`, so `git diff --stat` is empty and
+this rule does not fire; review the upgrade report instead.
 
 ```bash
 git diff --stat
@@ -416,8 +415,8 @@ git diff --stat
   `housekeeping: direct-push` is set. With `ask`, get a user choice first.
 
 > `housekeeping:` governs every direct push to the base branch, upgrades included.
-> Under repo or local tracking, a four-file or larger upgrade always needs a branch
-> and PR.
+> Under repo, local, or external tracking, a four-file or larger upgrade always
+> needs a branch and PR.
 
 ---
 
