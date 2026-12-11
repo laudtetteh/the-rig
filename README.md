@@ -142,7 +142,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
 | Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
 | Project brain | `templates/project/CLAUDE.md` | Project-specific identity, stack, conventions, off-limits paths |
-| Processes (9) | `templates/project/.rig/processes/` | Step-by-step workflows, including work modes, new-task, ship, debug, post-merge, sprint, connector preflight, Rig gaps triage, and upgrade |
+| Processes (10) | `templates/project/.rig/processes/` | Step-by-step workflows, including work modes, new-task, ship, debug, post-merge, sprint, multi-lane board operation, connector preflight, Rig gaps triage, and upgrade |
 | Rules (7) | `templates/project/.rig/rules/` | Coding, git, security, verification, session identity, session naming, and protected-path contracts |
 | Memory system | `templates/project/.rig/memory/` | `PROGRESS.md` (log), `ERRORS.md` (pitfalls), `DECISIONS.md` (decisions), `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (session state), `RIG_GAPS.md` (improvement feedback) |
 | Task lifecycle | `templates/project/.rig/tasks/` | Structured task files through backlog → active → done |

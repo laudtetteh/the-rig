@@ -2,13 +2,16 @@
 # Command: /usr/bin/time -p bats tests/test_rig_lanes.bats
 # Date: 2026-12-10
 # Host: macOS authoring machine (local, not hosted CI)
-# Result: 5/5 tests passed; real 14.46 s, user 6.72 s, sys 5.69 s
-1..5
+# Result: 8/8 tests passed; real 13.47 s, user 7.00 s, sys 5.67 s
+1..8
 ok 1 rig-lanes command is a thin adapter with every flag and hard rule
 ok 2 LANES_WORKFLOW carries the board schema, lifecycle, refill check, and every hard rule
 ok 3 generated Codex skill and OpenCode command carry rig-lanes, flags, and the refill rule
-ok 4 lanes-board tip has local evidence, suppression, and a provider-rendered invocation
-ok 5 rig-help, docs, and the docs index expose rig-lanes
-real 14.46
-user 6.72
-sys 5.69
+ok 4 lanes-board tip has a catalog row, suppression, and a provider-rendered invocation
+ok 5 lanes-board tip fires on two unpushed branches and a missing or stale board
+ok 6 lanes-board tip counts a pushed branch with an unpushed extra commit once
+ok 7 lanes-board tip ignores a stale local base and already-merged remote branches
+ok 8 rig-help, docs, and the docs index expose rig-lanes
+real 13.47
+user 7.00
+sys 5.67

@@ -11,7 +11,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `/rig-lanes`, a multi-lane board operator. It keeps 4–6 disjoint lanes active from a durable `$RIG_DIR/memory/LANES.md` and `$RIG_DIR/.lanes/state.json` board, refills a lane as soon as it frees, delegates one all-open-PR watcher to `/rig-watch`, and drives each lane through the commit gate, independent review at the exact head, and the merge gate. The command, generated Codex skill, and generated OpenCode command render from one body; `--dry-run` prints the plan and writes nothing, and `gh` is required for PR operations (#1068).
+- `/rig-lanes`, a multi-lane board operator. It keeps 4–6 disjoint lanes active from a durable `$RIG_DIR/memory/LANES.md` and `$RIG_DIR/.lanes/state.json` board, refills a lane as soon as it frees, delegates one all-open-PR watcher to the `/rig-watch` registry/dedupe form (#1069 or later), and drives each lane through the commit gate, independent review at the exact head, and the merge gate. The command, generated Codex skill, and generated OpenCode command render from one body; `--dry-run` prints the plan and writes nothing, and `gh` is required for PR operations (#1068).
 
 ### Changed
 

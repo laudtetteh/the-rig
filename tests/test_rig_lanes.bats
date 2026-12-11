@@ -34,12 +34,36 @@ make_branch() {
   git -C "$REPO" checkout -q main
 }
 
+add_remote() {
+  REMOTE="$TEST_ROOT/remote.git"
+  git init -q --bare "$REMOTE"
+  git -C "$REPO" remote add origin "$REMOTE"
+  git -C "$REPO" push -q -u origin main
+}
+
+commit_on_branch() {
+  local branch="$1" file="$2"
+  git -C "$REPO" checkout -q -b "$branch" main
+  printf '%s\n' "$branch" > "$REPO/$file"
+  git -C "$REPO" add "$file"
+  git -C "$REPO" commit -qm "$branch"
+}
+
+tip_fn() {
+  local fn="$1"
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
+    'source "$1"; "$2"' _ "$RIG_DIR/contextual-tips.sh" "$fn"
+}
+
 @test "rig-lanes command is a thin adapter with every flag and hard rule" {
   [ -f "$COMMAND" ]
   [ "$(head -1 "$COMMAND")" = "# Command: /rig-lanes" ]
   grep -Fq '$RIG_DIR/processes/LANES_WORKFLOW.md' "$COMMAND"
   grep -Fq '`gh` is required' "$COMMAND"
   grep -Fq 'never fall back to per-PR pollers' "$COMMAND"
+  grep -Fq 'requires #1069 or later' "$COMMAND"
+  grep -Fq 'newest-attempt dedupe' "$COMMAND"
+  grep -Fq 'maps to `/rig-watch --interval`' "$COMMAND"
   grep -Fq 'Never delete files' "$COMMAND"
 
   local flag
@@ -121,15 +145,32 @@ make_branch() {
     }
   done
 
-  grep -Fq '`/rig-watch`' "$WORKFLOW"
-  grep -Fq '#1053' "$WORKFLOW"
+  grep -Fq '`rig-watch` command from #1069 or later' "$WORKFLOW"
+  grep -Fq '#1069' "$WORKFLOW"
+  grep -Fq 'memory/.rig-watch/<pid>.json' "$WORKFLOW"
+  grep -Fq 'Superseded attempts share a check name' "$WORKFLOW"
+  grep -Fq 'does not implement newest-attempt dedupe' "$WORKFLOW"
+  grep -Fq 'lacks the all-open-PR watcher registry or newest-attempt dedupe' "$WORKFLOW"
+  grep -Fq -- '--interval' "$WORKFLOW"
+  grep -Fq -- '--idle-interval' "$WORKFLOW"
   grep -Fq 'Never run the full local test' "$WORKFLOW"
-  grep -Fq 'predates all-open-PR board mode; run /rig-upgrade' "$WORKFLOW"
   grep -Fq 'Never fall back to one poller per PR' "$WORKFLOW"
   grep -Fq '### Reconciliation rules' "$WORKFLOW"
   grep -Fq '### `LANES.md` template' "$WORKFLOW"
   grep -Fq '## The ten hard rules' "$WORKFLOW"
   grep -Fq '## Report format' "$WORKFLOW"
+
+  # Step bodies, not just headings: summarising any of these must fail.
+  grep -Fq 'A PR that is merged or closed moves the lane to `merged` or `abandoned` and' "$WORKFLOW"
+  grep -Fq 'frees the slot before any new dispatch' "$WORKFLOW"
+  grep -Fq 'A queue item whose `owned_files` overlap an active lane stays queued' "$WORKFLOW"
+  grep -Fq 'The board is wrong if it disagrees with `gh pr list`' "$WORKFLOW"
+  grep -Fq 'Run ONLY these focused checks' "$WORKFLOW"
+  grep -Fq 'Do NOT push, open a PR, or write GitHub until the parent approves' "$WORKFLOW"
+  grep -Fq 'Merge in declared order. Never merge a PR whose reviewed head is not the' "$WORKFLOW"
+  grep -Fq 'shipping head.' "$WORKFLOW"
+  grep -Fq 'cancel superseded runs' "$WORKFLOW"
+  grep -Fq 'After every merge' "$WORKFLOW"
 
   for rule in \
     'No lane without a named file it owns' \
@@ -176,7 +217,7 @@ make_branch() {
   grep -Fq '$rig-lanes' "$codex/rig-lanes/references/command.md"
 }
 
-@test "lanes-board tip has local evidence, suppression, and a provider-rendered invocation" {
+@test "lanes-board tip has a catalog row, suppression, and a provider-rendered invocation" {
   run bash -c 'source "$1"; declare -F evidence_lanes_board suppress_lanes' \
     _ "$TIPS"
   [ "$status" -eq 0 ]
@@ -189,39 +230,15 @@ make_branch() {
   [[ "$row" == *'|evidence_lanes_board|suppress_lanes|'* ]] || return 1
   [[ "$row" == *'{rig-lanes} --lanes 5'* ]] || return 1
 
-  # One unmerged branch is not enough.
-  make_branch one
-  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
-    'source "$1"; evidence_lanes_board' _ "$RIG_DIR/contextual-tips.sh"
-  [ "$status" -ne 0 ]
-
-  # Two unmerged branches and a missing board is evidence.
-  make_branch two
-  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
-    'source "$1"; evidence_lanes_board' _ "$RIG_DIR/contextual-tips.sh"
-  [ "$status" -eq 0 ]
-
-  # A fresh board suppresses it; a board older than the newest commit does not.
-  touch -t 203001010000 "$RIG_DIR/memory/LANES.md"
-  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
-    'source "$1"; evidence_lanes_board' _ "$RIG_DIR/contextual-tips.sh"
-  [ "$status" -ne 0 ]
-  touch -t 200001010000 "$RIG_DIR/memory/LANES.md"
-  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
-    'source "$1"; evidence_lanes_board' _ "$RIG_DIR/contextual-tips.sh"
-  [ "$status" -eq 0 ]
-
   # Suppression hides the tip when the command is not installed.
   mkdir -p "$REPO/.claude/commands"
   cat > "$REPO/.claude/commands/rig-lanes.md" <<'EOF'
 # Command: /rig-lanes
 EOF
-  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
-    'source "$1"; suppress_lanes' _ "$RIG_DIR/contextual-tips.sh"
+  tip_fn suppress_lanes
   [ "$status" -ne 0 ]
   rm -rf "$REPO/.claude"
-  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
-    'source "$1"; suppress_lanes' _ "$RIG_DIR/contextual-tips.sh"
+  tip_fn suppress_lanes
   [ "$status" -eq 0 ]
 
   run env RIG_AGENT=claude bash -c \
@@ -230,6 +247,60 @@ EOF
   run env RIG_AGENT=codex bash -c \
     'source "$1"; tip_render_copy "Run {rig-lanes} --lanes 5"' _ "$TIPS"
   [ "$output" = "Run \$rig-lanes --lanes 5" ]
+}
+
+@test "lanes-board tip fires on two unpushed branches and a missing or stale board" {
+  make_branch one
+  make_branch two
+
+  tip_fn tip_unpushed_branch_count
+  [ "$output" -eq 2 ]
+  tip_fn evidence_lanes_board
+  [ "$status" -eq 0 ]
+
+  # A fresh board suppresses it; a board older than the newest commit does not.
+  touch -t 203001010000 "$RIG_DIR/memory/LANES.md"
+  tip_fn evidence_lanes_board
+  [ "$status" -ne 0 ]
+  touch -t 200001010000 "$RIG_DIR/memory/LANES.md"
+  tip_fn evidence_lanes_board
+  [ "$status" -eq 0 ]
+}
+
+@test "lanes-board tip counts a pushed branch with an unpushed extra commit once" {
+  add_remote
+  commit_on_branch pushed-one one.txt
+  git -C "$REPO" push -q -u origin pushed-one
+  printf 'extra\n' >> "$REPO/one.txt"
+  git -C "$REPO" commit -qam extra
+  git -C "$REPO" checkout -q main
+
+  # The local branch and its remote tip are one unit, not two.
+  tip_fn tip_unpushed_branch_count
+  [ "$output" -eq 1 ]
+  tip_fn evidence_lanes_board
+  [ "$status" -ne 0 ]
+}
+
+@test "lanes-board tip ignores a stale local base and already-merged remote branches" {
+  add_remote
+  commit_on_branch merged-one merged-one.txt
+  git -C "$REPO" push -q -u origin merged-one
+  git -C "$REPO" checkout -q main
+  commit_on_branch merged-two merged-two.txt
+  git -C "$REPO" push -q -u origin merged-two
+  git -C "$REPO" checkout -q main
+
+  # Advance origin/main past both branches while local main stays stale.
+  git -C "$REPO" checkout -q -b integration main
+  git -C "$REPO" merge -q --no-ff merged-one merged-two -m "merge remote branches"
+  git -C "$REPO" push -q origin integration:main
+  git -C "$REPO" checkout -q main
+
+  tip_fn tip_unpushed_branch_count
+  [ "$output" -eq 0 ]
+  tip_fn evidence_lanes_board
+  [ "$status" -ne 0 ]
 }
 
 @test "rig-help, docs, and the docs index expose rig-lanes" {
@@ -242,7 +313,8 @@ EOF
   local doc="$REPO_ROOT/docs/rig-lanes.md"
   [ -f "$doc" ]
   for phrase in 'scope-to-ship' '/rig-sprint' '/rig-watch' 'LANES.md' \
-    'state.json' 'Claude Code' 'Codex' 'OpenCode' '`gh`'; do
+    'state.json' 'Claude Code' 'Codex' 'OpenCode' '`gh`' '#1069' \
+    'newest-attempt' 'rig-watch-board.py'; do
     grep -Fq "$phrase" "$doc" || {
       echo "docs/rig-lanes.md omits: $phrase"
       return 1

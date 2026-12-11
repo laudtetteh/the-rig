@@ -1,24 +1,26 @@
 # LANES_WORKFLOW — multi-lane board operation
 
-This file is the canonical contract for `/rig-lanes`. The Claude command, the
-generated Codex skill, and the generated OpenCode project command all render
-from the same command body and point here. Provider behavior is identical; only
-the invocation form differs.
+This file is the canonical contract for the `rig-lanes` command. The Claude
+command, the generated Codex skill, and the generated OpenCode project command
+all render from the same command body and point here. Provider behavior is
+identical; only the invocation form differs.
 
-`/rig-lanes` keeps a durable board of 4–6 disjoint work lanes, fills and refills
-them from the project's issues or task cards, runs one persistent watcher over
-every open PR for the whole session, and pushes each lane through review to
-merge. It orchestrates work that still passes through the project's commit gate,
-merge gate, tracker-write approval, protected-path rules, and ship workflow.
+The `rig-lanes` command keeps a durable board of 4–6 disjoint work lanes, fills
+and refills them from the project's issues or task cards, runs one persistent
+watcher over every open PR for the whole session, and pushes each lane through
+review to merge. It orchestrates work that still passes through the project's
+commit gate, merge gate, tracker-write approval, protected-path rules, and ship
+workflow.
 
 Composition:
 
 - `scope-to-ship` (when installed) turns a fuzzy ask into disjoint tickets before
   a board exists.
-- `/rig-sprint` plans a batch and delegates execution; `/rig-lanes` drives an
-  existing board to merged.
-- `/rig-watch` owns the PR poller, review obligation, and merge gate evidence.
-- `/rig-review` performs one review pass at one commit.
+- The `rig-sprint` command plans a batch and delegates execution; `rig-lanes`
+  drives an existing board to merged.
+- The `rig-watch` command owns the PR poller, review obligation, and merge gate
+  evidence.
+- The `rig-review` command performs one review pass at one commit.
 
 Resolve the repository and Rig state once, at the start, and use these values for
 every later step:
@@ -325,11 +327,21 @@ Decision: dispatch #<N> as <L> | cannot dispatch because <exact constraint>.
 
 ## Step 4 — Watch every open PR, all session
 
-Delegate to `/rig-watch`, which defaults to the all-open-PR board behavior
-(#1053). Do not ship or start a second poller.
+**Hard dependency:** the `rig-lanes` command requires the all-open-PR
+`rig-watch` command from #1069 or later. That watcher:
 
-Before starting it, verify that the installed `/rig-watch` surface is the
-all-open-PR form. Check every provider surface the project actually installed:
+- watches every open PR by default (no `--pr` selector) and re-reads the queue
+  every cycle, including PRs opened after startup;
+- registers `$RIG_DIR/memory/.rig-watch/<pid>.json` and removes it on stop, so
+  the `rig-wrap` command and close-out can stop exactly this session's watcher;
+- dedupes check runs to the newest attempt per check name;
+- honors `--interval`, `--idle-interval`, `--timeout`, and `--max-age`.
+
+Do not ship or start a second poller. Do not use `--board` as the lanes watcher:
+board mode classifies and merges through `rig-watch-board.py`, which does not implement newest-attempt dedupe. Scope the dedupe claim to the all-open-PR watcher; never claim it for `--board` mode.
+
+Before starting, verify every required capability on an installed surface the
+project actually has:
 
 ```bash
 WATCH_OK=0
@@ -337,27 +349,47 @@ for surface in \
   "$REPO/.claude/commands/rig-watch.md" \
   "$REPO/.agents/skills/rig-watch/references/command.md" \
   "$REPO/.opencode/commands/rig-watch.md"; do
-  if [ -f "$surface" ] && grep -Fq -- '--board' "$surface"; then
-    WATCH_OK=1
-    break
-  fi
+  [ -f "$surface" ] || continue
+  grep -Fq 'persistent watcher over every open PR' "$surface" || continue
+  grep -Fq 'memory/.rig-watch/<pid>.json' "$surface" || continue
+  grep -Fq 'Superseded attempts share a check name' "$surface" || continue
+  grep -Fq -- '--idle-interval' "$surface" || continue
+  WATCH_OK=1
+  break
 done
 if [ "$WATCH_OK" -ne 1 ]; then
-  echo "rig-lanes: installed /rig-watch predates all-open-PR board mode; run /rig-upgrade" >&2
+  echo "rig-lanes: installed rig-watch lacks the all-open-PR watcher registry or newest-attempt dedupe; run the rig-upgrade command (requires #1069 or later)" >&2
   exit 1
 fi
 ```
 
-If no installed surface carries `--board`, **fail closed**: stop the lane loop,
-tell the user to run `/rig-upgrade`, and do not start per-PR pollers. Never fall back to one poller per PR; that is the failure mode the all-open-PR default exists to prevent.
+If any marker is missing, **fail closed**: stop the lane loop, tell the user to
+run the `rig-upgrade` command, and do not start per-PR pollers. Never fall back to one poller per PR; that is the failure mode the all-open-PR default exists to prevent.
+
+Cadence mapping:
+
+- `--watch-interval N` maps to the `rig-watch` command's `--interval N` (pending
+  cadence, default 120 seconds).
+- `--idle-interval N` maps to the `rig-watch` command's `--idle-interval N`
+  (terminal cadence, default 300 seconds).
+
+Start exactly one watcher with the `rig-watch` command and these flags:
+
+```text
+--interval "$WATCH_INTERVAL" --idle-interval "$IDLE_INTERVAL" --max-age 28800
+```
+
+Never pass a cadence flag the installed watcher does not honor; the capability
+check above requires `--idle-interval`, and the same check fails closed for an
+older one-shot watcher.
 
 The watcher must:
 
 - discover every open PR each cycle, including PRs opened later;
 - use one `gh pr list` plus one check-runs query per PR, deduped to the newest
   attempt per check name;
-- poll at `--watch-interval` while anything is pending and at `--idle-interval`
-  when everything is terminal;
+- poll at `--interval` while anything is pending and at `--idle-interval` when
+  everything is terminal;
 - write a current-state table and an append-only change log;
 - never exit because a check failed; a failure is a state, not a stop;
 - register under `$RIG_DIR/memory/.rig-watch/` so close-out can stop it;

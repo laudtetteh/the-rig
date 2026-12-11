@@ -21,8 +21,8 @@ different:
 - One diff needs a review pass at one commit: use `/rig-review`.
 
 `/rig-lanes` composes with all of them rather than replacing them. It delegates
-the PR poller to `/rig-watch`, which already defaults to the all-open-PR board
-behavior.
+the PR poller to the canonical persistent `/rig-watch` default, which watches
+every open PR and re-reads the queue each cycle.
 
 ## Usage
 
@@ -45,7 +45,7 @@ for that session.
 | `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering | `--fixes-first` |
 | `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |
 | `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
-| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds | 120 / 300 |
+| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
 | `--max-open-prs N` | Stop opening PRs beyond N to protect CI throughput | 8 |
 | `--serialize` | One branch in CI at a time | off |
 | `--worktree` / `--in-place` | Isolated worktrees vs the current checkout | `--worktree` |
@@ -80,8 +80,8 @@ refill check live in
    named owned files that do not overlap an active lane.
 4. **Operate** — dispatch, focused checks only, commit gate, independent review
    at the exact head, merge gate.
-5. **Watch** — one `/rig-watch` watcher over every open PR; restart it before
-   reporting if it stopped.
+5. **Watch** — one canonical `/rig-watch` default watcher over every open PR;
+   restart it before reporting if it stopped.
 6. **Refill** — before every report, dispatch the next non-overlapping item or
    name the exact constraint that prevents it.
 7. **Close out** — stop this session's watchers, write the final board, and hand
@@ -96,9 +96,18 @@ missing, unauthenticated, too old, or the tracker is not GitHub, the command
 stops after recording the obligation and says what could not be checked. It does
 not query an unrelated repository or invent PR state.
 
-The watcher is delegated to the installed `/rig-watch` all-open-PR board mode. If
-the installed `/rig-watch` predates that mode, `/rig-lanes` fails closed and tells
-you to run `/rig-upgrade`; it never falls back to one poller per PR.
+The watcher is a **hard dependency**, not an interchangeable poller.
+`/rig-lanes` requires the all-open-PR `/rig-watch` from #1069 or later: every open
+PR by default, a `$RIG_DIR/memory/.rig-watch/<pid>.json` registry entry that
+close-out can stop, and newest-attempt check dedupe. Before starting it, the
+workflow verifies those capabilities on an installed `/rig-watch` surface. If
+any is missing, `/rig-lanes` fails closed and tells you to run `/rig-upgrade`; it
+never falls back to one poller per PR.
+
+`--watch-interval` maps to `/rig-watch --interval`; `--idle-interval` maps to
+`/rig-watch --idle-interval`. Do not use `--board` as the lanes watcher:
+`rig-watch-board.py` classifies and merges, and the newest-attempt dedupe claim
+applies only to the all-open-PR watcher, not board mode.
 
 ## Provider scope
 
@@ -135,5 +144,5 @@ authorization.
 ## Tips
 
 The `lanes-board` Rig tip offers `/rig-lanes` when the repository has at least two
-branches with unmerged commits and no current lanes board. Tips use local evidence
+branches with unpushed commits and no current lanes board. Tips use local evidence
 only, so they never call `gh` or the network.

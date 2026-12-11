@@ -404,25 +404,72 @@ evidence_watch_pending() {
 }
 suppress_watch() { ! tip_command_available rig-watch || tip_command_already_used rig-watch; }
 
-# Two or more branch refs carry commits not reachable from the base branch: the
-# local, offline signal that parallel work is in flight. Remote-tracking refs
-# count too because a pushed branch is the usual open-PR candidate; duplicate
-# tips are deduped by object name. No network call and no PR guess.
-tip_unmerged_branch_count() {
-  local base
-  base=$(tip_base_ref) || return 1
-  {
-    git -C "$REPO" branch --no-merged "$base" --format='%(objectname)' 2>/dev/null || true
-    git -C "$REPO" branch -r --no-merged "$base" --format='%(objectname)' 2>/dev/null || true
-  } | sort -u | grep -c . || true
+# Prefer the remote-tracking base over a possibly stale local base, so a local
+# checkout that has not fast-forwarded cannot make already-merged remote work
+# look in flight. Falls back to the local base when no remote ref exists.
+tip_lanes_base_ref() {
+  local base remote ref
+  base=$(tip_configured_base_branch)
+  remote=$("$REPO/bin/rig" base-remote 2>/dev/null || true)
+  remote=${remote:-origin}
+  if [[ -n "$base" ]]; then
+    for ref in "refs/remotes/$remote/$base" "refs/heads/$base" \
+      "refs/remotes/origin/$base"; do
+      git -C "$REPO" show-ref --verify --quiet "$ref" && {
+        printf '%s' "$ref"
+        return 0
+      }
+    done
+    return 1
+  fi
+  for ref in "refs/remotes/$remote/main" "refs/remotes/$remote/master" \
+    refs/heads/main refs/heads/master; do
+    git -C "$REPO" show-ref --verify --quiet "$ref" && {
+      printf '%s' "$ref"
+      return 0
+    }
+  done
+  return 1
+}
+
+# Count local branches that have commits not yet pushed to their upstream, or
+# not contained in the base when the branch has no upstream. Each branch is
+# counted once by name, so a pushed branch with an extra local commit is one
+# unit of work, not two. Remote-tracking refs are never counted directly, so a
+# stale local base cannot resurrect already-merged remote branches.
+tip_unpushed_branch_count() {
+  local base base_name branch upstream ahead count=0
+  base=$(tip_lanes_base_ref) || return 1
+  base_name=$(tip_configured_base_branch)
+  while IFS= read -r branch; do
+    [[ -n "$branch" ]] || continue
+    [[ "refs/heads/$branch" == "$base" ]] && continue
+    if [[ -n "$base_name" ]]; then
+      [[ "$branch" == "$base_name" ]] && continue
+    else
+      case "$branch" in main|master) continue ;; esac
+    fi
+    upstream=$(git -C "$REPO" rev-parse --abbrev-ref --symbolic-full-name \
+      "$branch@{upstream}" 2>/dev/null || true)
+    if [[ -n "$upstream" ]]; then
+      ahead=$(git -C "$REPO" rev-list --count "$upstream..refs/heads/$branch" \
+        2>/dev/null || printf '0')
+    else
+      ahead=$(git -C "$REPO" rev-list --count "$base..refs/heads/$branch" \
+        2>/dev/null || printf '0')
+    fi
+    [[ "$ahead" =~ ^[0-9]+$ ]] && [[ "$ahead" -gt 0 ]] && count=$((count + 1))
+  done < <(git -C "$REPO" for-each-ref --format='%(refname:short)' \
+    refs/heads 2>/dev/null)
+  printf '%s' "$count"
 }
 
 # The lanes board is missing, or older than the repository's newest commit.
 # Both are local facts; the tip never runs `gh`.
 evidence_lanes_board() {
   local board="$RIG_DIR/memory/LANES.md" newest mtime count
-  tip_base_ref >/dev/null || return 1
-  count=$(tip_unmerged_branch_count) || return 1
+  tip_lanes_base_ref >/dev/null || return 1
+  count=$(tip_unpushed_branch_count) || return 1
   [[ "${count:-0}" -ge 2 ]] || return 1
   [[ -f "$board" ]] || return 0
   newest=$(git -C "$REPO" log -1 --format=%ct 2>/dev/null || printf '0')
@@ -471,7 +518,7 @@ tip_catalog() {
 66|customized-rules|evidence_customized_rules|suppress_customization|Rig tip (capability): an installed Rig rule file differs from its manifest hash. Your edit is preserved and reported by {rig-upgrade}; see docs/customizing.md.
 60|task-tracking|evidence_task_tracking|suppress_task_tracking|Rig tip (workflow): multiple sessions exist with no active task. Run {rig-task} to give multi-file work a recovery anchor.
 58|sweep-done-task|evidence_sweep_done_task|suppress_sweep|Rig tip (workflow): a task was moved to tasks/done after the last PROGRESS.md write. Run {rig-sweep} to audit that nothing was left unrecorded.
-57|lanes-board|evidence_lanes_board|suppress_lanes|Rig tip (workflow): this repository has at least two branches with unmerged commits and no current lanes board. Run {rig-lanes} --lanes 5 to fill a durable multi-lane board and drive the work to merged.
+57|lanes-board|evidence_lanes_board|suppress_lanes|Rig tip (workflow): this repository has at least two branches with unpushed commits and no current lanes board. Run {rig-lanes} --lanes 5 to fill a durable multi-lane board and drive the work to merged.
 56|learn-repeated|evidence_learn_due|suppress_learn|Rig tip (workflow): ERRORS.md holds two or more dated failures. Run {rig-learn} to codify the correction as one narrow rule or skill.
 54|memory-markers|evidence_snapshot_marker_missing|suppress_memory|Rig tip (project): CONTEXT_SNAPSHOT.md is missing its Last updated marker. Run {rig-memory} to validate memory files and repair unambiguous markers.
 52|watch-obligation|evidence_watch_pending|suppress_watch|Rig tip (workflow): an active task has an open review obligation. Resume it with {rig-watch} so the pending checks are not lost.
