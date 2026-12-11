@@ -53,6 +53,16 @@ that session.
 | `--report short\|full` | One-line board vs full lane detail | `short` |
 | `--model <name>` | Subagent model for lanes | harness default |
 
+### CI staging
+
+Keeping lanes busy and running CI are separate budgets. Stage at most
+`--max-active-ci` **PR** matrix runs (default 3, range 1–6); main's post-merge
+run never counts. A finished lane commits locally and parks its branch until a
+slot frees. If a run waits longer than `--ci-queue-wait` minutes (default 5),
+stop staging and merge — do not raise the window. Merging one staged PR
+invalidates the others under the up-to-date rule, so merge the older/smaller
+first and expect one rebuild.
+
 ## Loop
 
 1. **Preflight** — resolve `$REPO` and `$RIG_DIR`, read project conventions and
