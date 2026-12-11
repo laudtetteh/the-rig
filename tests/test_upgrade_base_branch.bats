@@ -53,6 +53,11 @@ rig_dir() {
   fi
 }
 
+# install.sh resolves --target with `cd … && pwd -P`, so a mktemp path under
+# /var/folders/… on macOS is reported as /private/var/folders/… . Resolve the
+# expected path the same way before comparing it with installer output (#1062).
+physical_path() { (cd "$1" && pwd -P); }
+
 # Fails unless every base-branch-substituted workflow file and Codex mirror
 # carries "$1" and none fell back to `main` for the PR/merge base.
 assert_base_branch_kept() {
@@ -126,7 +131,9 @@ assert not doc.get("conflicts"), doc.get("conflicts")
   [[ "$output" == *"Base branch: trunk"* ]] || return 1
   [[ "$output" != *"from CLAUDE.md"* ]] || return 1
   [[ "$output" == *"CLAUDE.md still says base-branch: develop, but workflow files were rendered with --base-branch trunk"* ]] || return 1
-  [[ "$output" == *"Update base-branch: in $TEST_PROJECT/CLAUDE.md to trunk"* ]] || return 1
+  local project_path
+  project_path="$(physical_path "$TEST_PROJECT")"
+  [[ "$output" == *"Update base-branch: in $project_path/CLAUDE.md to trunk"* ]] || return 1
   # CLAUDE.md is user-owned: warned about, never rewritten.
   grep -q '^base-branch: develop$' "$TEST_PROJECT/CLAUDE.md"
   grep -Fq -- '--base trunk' "$TEST_PROJECT/.claude/commands/rig-ship.md"
