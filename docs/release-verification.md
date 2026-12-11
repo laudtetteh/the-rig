@@ -49,8 +49,9 @@ Branch protection requires exactly two contexts:
 The jobs behind the gate are: `plan bats shards`; `bats test suite` (sharded);
 `bats test suite (shard coverage check)`; `macOS bash 3.2 portability subset`
 (two groups, `install` and `hooks`); `shell and static checks`; and
-`security and recovery gates`. They are required *through* `ci gate`, never
-individually:
+`security and recovery gates` (focused path, symlink, permission, redaction,
+and upgrade-recovery tests plus gitleaks). They are required *through* `ci gate`,
+never individually:
 shard names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
 so a re-plan changes the name and a rule pinned to it silently stops matching.
 
