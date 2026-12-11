@@ -1,0 +1,24 @@
+{
+  "file": "tests/test_upgrade_global_report.bats",
+  "measurements": [
+    {
+      "seconds": 200.0,
+      "sources": {
+        "analysis_head": "7fbe848e96ed1408a370f427fa2c638452882dbd",
+        "log_files": [
+          "tests/fixtures/ci-timings/global-report-721-local-20261210.txt"
+        ],
+        "method": "Provisional hosted projection, not a hosted measurement. Focused local run on the uncommitted #721 diff (head 7fbe848 plus the diff under review): `time bats --tap tests/test_upgrade_global_report.bats` measured 991.77 s real and 865.78 s CPU (user 507.99 + sys 357.79) for 12 tests, exit 0; the cited TAP log is that run. Absolute wall time on this host is unusable for weighting (this repo already records one installer run at 245-1008 s here against 12 s hosted), so the value is projected from CPU cost per test against tests/test_upgrade_reports.bats, the nearest hosted-measured report suite: that file measured 4738.29 s CPU for 28 tests in a same-session run (10322.46 s real, 460.4 s hosted weight), so 460.4 x (865.78/12) / (4738.29/28) = 196.3 s, rounded up to 200.0 s. CPU time is the comparison basis because two agent sessions shared this host during both runs.",
+        "local_wall_seconds": 991.77,
+        "local_cpu_seconds": 865.78,
+        "test_count": 12,
+        "anchor_file": "tests/test_upgrade_reports.bats",
+        "anchor_hosted_seconds": 460.4,
+        "anchor_local_cpu_seconds": 4738.29,
+        "anchor_test_count": 28,
+        "projected_seconds": 196.3,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}
