@@ -9778,6 +9778,11 @@ PYEOF
         else
           _stealth_exclude "bin/rig"
         fi
+        # rig-vibe ships from templates/global/bin (it is copied into the
+        # project bin by the global-helper step), so the project-bin
+        # enumeration above cannot see it. Name it explicitly; do not add a
+        # bin/rig* glob, for the over-exclusion reason above.
+        [[ -f "$GLOBAL_TEMPLATES/bin/rig-vibe" ]] && _stealth_exclude "bin/rig-vibe"
         finish_direct_writer_report
       else
         info "Skipped stealth .git/info/exclude update due to a conflicting destination."
