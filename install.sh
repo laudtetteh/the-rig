@@ -231,7 +231,7 @@ is_rig_owned() {
     return 0
   fi
   case "$rel" in
-    bin/rig|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
+    bin/rig|bin/rig-vibe|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
@@ -241,6 +241,8 @@ is_rig_owned() {
     .codex/hooks.json|\
     .codex/hooks/*|\
     .rig/processes/*|\
+    .rig/contextual-tips.sh|\
+    .rig/VIBE.md|\
     .rig/.gitignore|\
     .rig/rules/protected-paths.txt|\
     .husky/*|\
@@ -263,8 +265,14 @@ is_rig_owned() {
       # The Codex global brain at rig/global.md (#828 slice 2). Scoped to the
       # Codex global manifest so no project path and no Claude-layer path gains
       # this classification. The `.agents/` form is the default layout (no
-      # CODEX_HOME override); the bare form is the override layout.
+      # CODEX_HOME override); the bare form is the override layout. The same
+      # tree ships the voice contract at rig/VIBE.md (#1074).
       [[ -n "${MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" ]] && return 0
+      return 1 ;;
+    VIBE.md)
+      # The voice contract at the Claude global root (#1074). Scoped to the
+      # Claude global manifest so no project file can claim the name.
+      [[ -n "${MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "${GLOBAL_MANIFEST_FILE:-}" ]] && return 0
       return 1 ;;
     .claude/rig-rules/*)
       # The same files recorded in the Codex global manifest so a both-agent
@@ -6317,6 +6325,86 @@ migrate_pre_split_global_brain() {
   return 1
 }
 
+# ── TIP CATALOG ADOPTION (#1076) ─────────────────────────────────────────────
+# The pre-CLI tip catalog shipped before issue #722. It was recorded as a
+# user-owned file, so a plain upgrade would preserve it forever. Adoption is
+# allowed only for this exact content, unmodified since the manifest recorded
+# it; any other catalog is preserved and the current one is written beside it.
+# The catalog is a shell script, so the incoming content is parsed before the
+# live file is replaced and restored from the upgrade backup if the installed
+# copy ever fails `bash -n`.
+CONTEXTUAL_TIPS_LEGACY_SHA256="52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8"
+
+migrate_contextual_tips_catalog() {
+  local src="$1" dest="$2" base="$3" rel="$4" manifest_file="${5:-$MANIFEST_FILE}"
+  local new_hash dest_hash manifest_hash owner sidecar check
+  new_hash="$(sha256_file "$src")"
+  manifest_hash="$(read_manifest_hash "$rel" "$manifest_file")"
+  owner="$(read_manifest_owner "$rel" "$manifest_file")"
+
+  # Already classified by this or a later installer: normal Rig-owned upgrade
+  # semantics (unchanged updates in place, a customization is preserved).
+  if [[ "$owner" == rig ]]; then
+    _copy_file_upgrade "$src" "$dest" "$base" "$rel"
+    return
+  fi
+
+  if [[ ! -e "$dest" && ! -L "$dest" ]]; then
+    copy_file "$src" "$dest" "$base" "$rel"
+    return
+  fi
+
+  # A symlinked catalog is never adopted or followed.
+  if [[ -L "$dest" ]]; then
+    warn "Customized symlink detected: ${rel}"
+    record_upgrade_result skipped-conflict "$rel"
+    return
+  fi
+
+  dest_hash="$(sha256_file "$dest")"
+
+  # Adoption requires both proofs: the known pre-CLI content and an identical
+  # manifest baseline. Anything else keeps the user's file.
+  if [[ -n "$dest_hash" && "$dest_hash" == "$CONTEXTUAL_TIPS_LEGACY_SHA256" &&
+        -n "$manifest_hash" && "$manifest_hash" == "$dest_hash" ]]; then
+    check="$(mktemp "${TMPDIR:-/tmp}/rig-tips-check.XXXXXX")" || return 0
+    if ! cp "$src" "$check" || ! bash -n "$check" 2>/dev/null; then
+      rm -f "$check"
+      warn "Refusing to install a tip catalog that fails bash -n: ${rel}"
+      record_upgrade_result skipped-customized "$rel"
+      return 0
+    fi
+    rm -f "$check"
+    if ! _upgrade_write "$src" "$dest" "$base"; then
+      return 0
+    fi
+    if ! bash -n "$dest" 2>/dev/null; then
+      warn "Installed tip catalog failed validation; restoring your file: ${rel}"
+      if [[ -n "${BACKUP_DIR:-}" && -f "$BACKUP_DIR/$rel" ]]; then
+        cp -p "$BACKUP_DIR/$rel" "$dest"
+      fi
+      record_upgrade_result skipped-customized "$rel"
+      return 0
+    fi
+    write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
+    success "Updated: ${rel}"
+    record_upgrade_result updated "$rel"
+    return
+  fi
+
+  # Customized, untracked, or no-manifest: preserve the live catalog and offer
+  # the current one beside it. No baseline is written, so a later upgrade
+  # cannot mistake the user's file for unmodified Rig content.
+  sidecar="${dest}.rig-new"
+  if [[ "$AGENT_DRY_RUN" != true && ! -L "$sidecar" ]] && ! cmp -s "$src" "$sidecar" 2>/dev/null; then
+    cp "$src" "$sidecar"
+  fi
+  warn "Preserved customized or unproven tip catalog: ${rel}"
+  info "New catalog written beside it: ${rel}.rig-new"
+  info "Review and merge with: diff -u \"$dest\" \"$sidecar\""
+  record_upgrade_result skipped-customized "$rel"
+}
+
 
 # ── RETIRED RIG ARTIFACTS (issues #714, #612) ───────────────────────────────
 # Upgrade removes an installed Rig artifact that the current release no
@@ -7781,6 +7869,42 @@ PYEOF
       fi
     done
   fi
+
+  # ── Voice CLI and contract (#1074) ────────────────────────────────────────
+  # The canonical CLI is copied byte-equal into every installed root; the
+  # contract ships beside the global brain so a machine without a project can
+  # still read the cast. No provider wrapper re-implements either.
+  _claude_vibe_rel="bin/rig-vibe"
+  _claude_vibe_dest="$CLAUDE_DIR/$_claude_vibe_rel"
+  if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+    _copy_global_file_upgrade "$GLOBAL_TEMPLATES/bin/rig-vibe" \
+      "$_claude_vibe_dest" "$CLAUDE_DIR" "$_claude_vibe_rel" "$GLOBAL_MANIFEST_FILE"
+    if [[ "$AGENT_DRY_RUN" != true && -f "$_claude_vibe_dest" && ! -L "$_claude_vibe_dest" ]]; then
+      chmod +x "$_claude_vibe_dest"
+      if upgrade_report_enabled; then
+        record_report_artifact "refresh" "$CLAUDE_DIR" "$_claude_vibe_rel" \
+          "" "" "" "$(sha256_file "$_claude_vibe_dest")" \
+          "$(manifest_artifact_mode "$_claude_vibe_dest")" "file" ""
+      fi
+    fi
+  elif guard_destination_before_write "$CLAUDE_GUARD_BASE" "$_claude_vibe_dest" "$_claude_vibe_rel"; then
+    if [[ "$AGENT_DRY_RUN" != true ]]; then
+      mkdir -p "$CLAUDE_DIR/bin"
+      cp "$GLOBAL_TEMPLATES/bin/rig-vibe" "$_claude_vibe_dest"
+      chmod +x "$_claude_vibe_dest"
+      success "Created $_claude_vibe_rel"
+      write_manifest_entry "$(sha256_file "$_claude_vibe_dest")" \
+        "$_claude_vibe_rel" "$GLOBAL_MANIFEST_FILE" "$_claude_vibe_dest"
+    fi
+  else
+    warn "Skipped the voice CLI due to a conflicting destination; voice injection will be unavailable."
+  fi
+  if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+    _copy_global_file_upgrade "$GLOBAL_TEMPLATES/rig/VIBE.md" "$CLAUDE_DIR/VIBE.md" \
+      "$CLAUDE_DIR" "VIBE.md" "$GLOBAL_MANIFEST_FILE"
+  else
+    copy_file "$GLOBAL_TEMPLATES/rig/VIBE.md" "$CLAUDE_DIR/VIBE.md" "$CLAUDE_DIR" "VIBE.md"
+  fi
   fi
 
   if has_agent "$GLOBAL_AGENT" codex; then
@@ -7888,6 +8012,48 @@ PYEOF
       done
     fi
     MANIFEST_FILE="$_codex_saved_manifest_file"
+
+    # ── Codex voice CLI and contract (#1074) ───────────────────────────────
+    _codex_vibe_rel="${CODEX_GLOBAL_REL_PREFIX}bin/rig-vibe"
+    _codex_vibe_dest="$CODEX_GLOBAL_BASE/$_codex_vibe_rel"
+    if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+      _copy_global_file_upgrade "$GLOBAL_TEMPLATES/bin/rig-vibe" \
+        "$_codex_vibe_dest" "$CODEX_GLOBAL_BASE" "$_codex_vibe_rel" \
+        "$CODEX_GLOBAL_MANIFEST_FILE"
+      if [[ "$AGENT_DRY_RUN" != true && -f "$_codex_vibe_dest" && ! -L "$_codex_vibe_dest" ]]; then
+        chmod +x "$_codex_vibe_dest"
+        if upgrade_report_enabled; then
+          record_report_artifact "refresh" "$CODEX_GLOBAL_BASE" "$_codex_vibe_rel" \
+            "" "" "" "$(sha256_file "$_codex_vibe_dest")" \
+            "$(manifest_artifact_mode "$_codex_vibe_dest")" "file" ""
+        fi
+      fi
+    elif guard_destination_before_write "$CODEX_GLOBAL_BASE" "$_codex_vibe_dest" "$_codex_vibe_rel"; then
+      if [[ "$AGENT_DRY_RUN" != true ]]; then
+        mkdir -p "$CODEX_GLOBAL_ROOT/bin"
+        cp "$GLOBAL_TEMPLATES/bin/rig-vibe" "$_codex_vibe_dest"
+        chmod +x "$_codex_vibe_dest"
+        success "Created $_codex_vibe_rel"
+        write_manifest_entry "$(sha256_file "$_codex_vibe_dest")" \
+          "$_codex_vibe_rel" "$CODEX_GLOBAL_MANIFEST_FILE" "$_codex_vibe_dest"
+      fi
+    else
+      warn "Skipped the Codex voice CLI due to a conflicting destination."
+    fi
+
+    _codex_vibe_doc_rel="$(codex_global_rel ".agents/rig/VIBE.md")"
+    _codex_saved_manifest_for_vibe="$MANIFEST_FILE"
+    MANIFEST_FILE="$CODEX_GLOBAL_MANIFEST_FILE"
+    if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+      _copy_global_file_upgrade "$GLOBAL_TEMPLATES/rig/VIBE.md" \
+        "$CODEX_GLOBAL_BASE/$_codex_vibe_doc_rel" "$CODEX_GLOBAL_BASE" \
+        "$_codex_vibe_doc_rel" "$CODEX_GLOBAL_MANIFEST_FILE"
+    else
+      copy_codex_owned_initial "$GLOBAL_TEMPLATES/rig/VIBE.md" \
+        "$CODEX_GLOBAL_BASE/$_codex_vibe_doc_rel" "$CODEX_GLOBAL_BASE" "$_codex_vibe_doc_rel" \
+        "$CODEX_GLOBAL_MANIFEST_FILE"
+    fi
+    MANIFEST_FILE="$_codex_saved_manifest_for_vibe"
 
     if [[ "$AGENT_DRY_RUN" != true ]]; then
       [[ -d "$CODEX_INSTRUCTION_ROOT" ]] || mkdir -p "$CODEX_INSTRUCTION_ROOT"
@@ -8836,6 +9002,21 @@ PYEOF
       continue
     fi
 
+    # The tip catalog needs provenance-aware adoption; the generic
+    # manifest-aware path would preserve or merge it without the required
+    # known-content proof (#1076).
+    if [[ "$rel" == ".rig/contextual-tips.sh" && "$COLLISION_STRATEGY" == upgrade ]]; then
+      if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
+        _tips_dest="$EXTERNAL_RIG_DIR/${rel#.rig/}"
+        _tips_base="$EXTERNAL_RIG_DIR"
+      else
+        _tips_dest="$TARGET/$rel"
+        _tips_base="$TARGET"
+      fi
+      migrate_contextual_tips_catalog "$src_file" "$_tips_dest" "$_tips_base" "$rel"
+      continue
+    fi
+
     # Route .rig/ files to the external directory when applicable.
     # In stealth mode: skip .husky/ entirely (hooks go to .git/hooks/ later).
     # Always pass $rel (the template-relative path) as the 4th arg so
@@ -8860,6 +9041,25 @@ PYEOF
   if [[ "$RIG_TRACKING" == repo ]]; then
     ensure_upgrade_artifacts_ignored "$TARGET/.rig/.gitignore" ".rig/.gitignore"
   fi
+
+  # The voice CLI is canonical in templates/global/bin and must stay byte-equal
+  # in every installed root (#1074). The project copy is what the session-start
+  # hook resolves first, so it is installed for every project regardless of the
+  # provider selection. VIBE.md travels with the project Rig directory.
+  copy_file "$GLOBAL_TEMPLATES/bin/rig-vibe" "$TARGET/bin/rig-vibe" "$TARGET" "bin/rig-vibe"
+  if [[ "$AGENT_DRY_RUN" != true && -f "$TARGET/bin/rig-vibe" && ! -L "$TARGET/bin/rig-vibe" ]]; then
+    chmod +x "$TARGET/bin/rig-vibe"
+  fi
+  refresh_executable_manifest_entry "$TARGET/bin/rig-vibe" "bin/rig-vibe"
+
+  if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
+    _vibe_doc_dest="$EXTERNAL_RIG_DIR/VIBE.md"
+    _vibe_doc_base="$EXTERNAL_RIG_DIR"
+  else
+    _vibe_doc_dest="$TARGET/.rig/VIBE.md"
+    _vibe_doc_base="$TARGET"
+  fi
+  copy_file "$GLOBAL_TEMPLATES/rig/VIBE.md" "$_vibe_doc_dest" "$_vibe_doc_base" ".rig/VIBE.md"
 
   # Codex discovers repository skills under .agents/skills/. Generate one
   # skill per selected Rig command from the canonical Claude command body so
@@ -10669,6 +10869,7 @@ if has_agent "$GLOBAL_AGENT" codex || has_agent "$PROJECT_AGENT" codex; then
   fi
   echo "  Codex: launch 'codex' and verify native project guidance."
   echo "  Codex hooks: open /hooks, review The Rig project hooks, and trust their current definitions."
+  echo "  Any change to .codex/hooks.json (including an upgrade) re-arms this review."
 fi
 
 echo "Documentation: https://github.com/$UPSTREAM_REPO"

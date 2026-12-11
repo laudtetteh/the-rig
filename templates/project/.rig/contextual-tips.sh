@@ -19,9 +19,9 @@
 # hand-maintained Codex skill (sprint), or an OpenCode command/skill. A
 # Codex-only install has no .claude/commands directory and an OpenCode-only
 # install has no .claude or .agents tree, so every layout must be checked.
-# Tips are delivered by the Claude Code and Codex session-start hooks; OpenCode
-# has no equivalent injection path yet (#897), so this availability check only
-# matters once that delivery decision changes.
+# Tips are delivered by the Claude Code and Codex session-start hooks, the
+# Claude/Codex prompt-submit hook mid-session, and the OpenCode lifecycle
+# adapter's context hook. All three share this availability check.
 tip_command_available() {
   [[ -f "$REPO/.claude/commands/$1.md" ||
     -f "$REPO/.agents/skills/$1/SKILL.md" ||
