@@ -375,10 +375,13 @@ nothing to replay. The ordinary upgrade refuses with:
 Unsafe upgrade transaction: <base>/.rig-backup/.in-progress
 ```
 
-and exits `1`. `--recover` does not replay a journal-less directory: when it is
-empty it is removed, and when it holds files it exits `0` and leaves them in
-place. Inspect the directory, preserve anything you need, and move it aside
-before re-running. Do not delete it blindly when a journal is present.
+and exits `1`. `--recover` does not replay a journal-less directory. In the
+legacy case, with no layer record, it exits `0` and leaves the directory in
+place whether it is empty or not. With an open layer record, an empty directory
+is removed and a non-empty one is refused with exit `2` and
+`pending transaction lacks a journal and is not empty`. Inspect the directory,
+preserve anything you need, and move it aside before re-running. Do not delete
+it blindly when a journal is present.
 
 #### Global writer lock
 
