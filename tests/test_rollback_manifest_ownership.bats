@@ -14,17 +14,33 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
-PRIOR_RELEASE="v1.35.0"
+
+# Shared install fixtures (#1077). Every test needs the same released-tag seed
+# plus the tree under test's upgrade — two full installer runs — so that state
+# is built once per file and each test restores a copy at the same absolute
+# path, keeping the absolute paths the upgrade recorded in its reports valid.
+# shellcheck source=tests/lib/rig_install_fixture.bash
+source "$REPO_ROOT/tests/lib/rig_install_fixture.bash"
+
+setup_file() {
+  export HOME="$BATS_FILE_TMPDIR/home"
+  mkdir -p "$HOME"
+  local old
+  old="$(rig_fixture_release_tree "$REPO_ROOT")/install.sh"
+  rig_fixture_init_project "$BATS_FILE_TMPDIR/project"
+  rig_fixture_seed_install "$old" "$BATS_FILE_TMPDIR/project"
+  # The #977 test upgrades the released seed with its own fixture installer, so
+  # the seed state is snapshotted before the tree under test upgrades it.
+  rig_fixture_snapshot "$BATS_FILE_TMPDIR/project" "$BATS_FILE_TMPDIR/seeded"
+  rig_fixture_upgrade "$INSTALLER" "$BATS_FILE_TMPDIR/project"
+  rig_fixture_snapshot "$BATS_FILE_TMPDIR/project" "$BATS_FILE_TMPDIR/upgraded"
+}
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
-  TEST_PROJECT="$BATS_TEST_TMPDIR/project"
-  mkdir -p "$TEST_PROJECT"
-  git -C "$TEST_PROJECT" init -q
-  git -C "$TEST_PROJECT" config user.email test@example.com
-  git -C "$TEST_PROJECT" config user.name Test
-  git -C "$TEST_PROJECT" commit -q --allow-empty -m init
+  TEST_PROJECT="$BATS_FILE_TMPDIR/project"
+  rig_fixture_restore "$BATS_FILE_TMPDIR/upgraded" "$TEST_PROJECT"
 }
 
 # Seed an install from a released tag, then upgrade with the tree under test so
@@ -33,17 +49,8 @@ setup() {
 # user-owned template the released tree does not have).
 _upgraded_project() {
   local installer="${1:-$INSTALLER}"
-  local old="$BATS_TEST_TMPDIR/installer-$PRIOR_RELEASE"
-  if [ ! -d "$old" ]; then
-    mkdir -p "$old"
-    git -C "$REPO_ROOT" archive "$PRIOR_RELEASE" | tar -xf - -C "$old"
-  fi
-  run bash "$old/install.sh" --project-only --target "$TEST_PROJECT" \
-    --project-name Fixture --tracking repo --strategy merge --project-agent claude </dev/null
-  [ "$status" -eq 0 ]
-  run bash "$installer" --project-only --target "$TEST_PROJECT" \
-    --project-name Fixture --tracking repo --strategy upgrade --project-agent claude </dev/null
-  [ "$status" -eq 0 ]
+  rig_fixture_restore "$BATS_FILE_TMPDIR/seeded" "$TEST_PROJECT"
+  rig_fixture_upgrade "$installer" "$TEST_PROJECT"
 }
 
 _latest_report() {
@@ -231,7 +238,6 @@ PY
 }
 
 @test "rollback: a Rig-owned file in a brand-new directory is deleted and exits 0" {
-  _upgraded_project
   local rel=".github/ISSUE_TEMPLATE/fixture.md" id
   _seed_created_change "$rel" rig
   # The snapshot, not the live manifest, is the authority.
@@ -259,7 +265,6 @@ assert d["refused"] == [], d["refused"]
 }
 
 @test "rollback: a created user-owned file the upgrade left untouched is deleted (#1015)" {
-  _upgraded_project
   local rel=".github/ISSUE_TEMPLATE/fixture.md" id
   # The installer created it in its own run and recorded owner: user because
   # issue templates are structurally user-owned. Nothing user-authored is in
@@ -290,7 +295,6 @@ assert d["refused"] == [], d["refused"]
 }
 
 @test "rollback: a created user-owned file edited after the upgrade is refused (#1015)" {
-  _upgraded_project
   local rel=".github/ISSUE_TEMPLATE/fixture.md" id
   _seed_created_change "$rel" user
   printf '\nlocal edit after the upgrade\n' >> "$TEST_PROJECT/$rel"
@@ -311,7 +315,6 @@ assert match[0]["reason"] == "edited since the upgrade", match
 }
 
 @test "rollback: a modified user-owned file keeps today's refusal (#1015)" {
-  _upgraded_project
   local rel="docs/user-notes.md" id
   _seed_modified_change "$rel" user
 
@@ -330,7 +333,6 @@ assert match[0]["reason"] == "path is recorded as user-owned", match
 }
 
 @test "rollback: a user file that predates the upgrade is never touched (#1015)" {
-  _upgraded_project
   local rel="bin/user-owned.sh" id
   # A report claiming `created` for a path the pre-run snapshot already lists
   # is not a creation this upgrade made. Explicit owner: user still refuses.
@@ -354,7 +356,6 @@ assert match[0]["reason"] == "path is recorded as user-owned", match
 }
 
 @test "rollback: missing or corrupt pre-run manifest cannot authorize created user-file deletion (#1008)" {
-  _upgraded_project
   local rel="bin/user-owned.sh" report snapshot id
   _seed_created_change "$rel" user
   _set_live_manifest_owner "$rel" rig
@@ -389,7 +390,6 @@ assert any(r["path"] == "bin/user-owned.sh" for r in d["refused"]), d
 }
 
 @test "rollback: a user file outside the metadata snapshot is never touched (#1015)" {
-  _upgraded_project
   local rel="docs/preexisting-notes.md" id
   # Nothing in either snapshot mentions it, so there is no proof the upgrade
   # created it. A report alone must not widen the rollback surface.
@@ -471,7 +471,6 @@ assert d["refused"] == [], d["refused"]
 }
 
 @test "rollback: an installer-written Codex config is managed even when untracked" {
-  _upgraded_project
   local rel=".codex/config.toml" id
   # The real Codex direct-writer upgrade creates this file without a manifest
   # entry: no owner and no source to consult. It is installer bookkeeping, not
@@ -491,7 +490,6 @@ assert d["refused"] == [], d["refused"]
 }
 
 @test "rollback: a Rig-writer source marker manages an entry with no owner" {
-  _upgraded_project
   local rel="bin/generated-codex.sh" id
   # Legacy/hand-edited metadata can omit owner while still naming the writer.
   _seed_created_change "$rel" none codex-native
@@ -510,7 +508,6 @@ assert d["refused"] == [], d["refused"]
 }
 
 @test "rollback: a snapshot entry without an owner fails closed" {
-  _upgraded_project
   local rel="bin/no-owner.sh" id
   _seed_created_change "$rel" none
   _set_live_manifest_owner "$rel" rig
