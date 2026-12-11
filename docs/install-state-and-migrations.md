@@ -63,9 +63,10 @@ Every state file has these eight keys and no others:
 | `last_successful_run` | UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) of the last run that changed another field |
 | `migrations` | Applied migration ids; an installer-written record currently carries `[]` |
 
-`last_successful_run` is not a per-run heartbeat. If a new run would change no
-field other than that timestamp, the existing value is preserved, so a no-op
-upgrade leaves the file byte-identical. Any other changed field refreshes it.
+`last_successful_run` is not a per-run heartbeat. If a new installer run would
+change no field other than that timestamp, the existing value is preserved, so a
+no-op upgrade leaves the file byte-identical. When a run changes any other
+field, that run's timestamp replaces it.
 
 `migrations` is the application log the migration runner appends to. Because the
 runner is not wired into `install.sh`, records written by the installer today
@@ -201,8 +202,9 @@ facts are not silently overwritten.
 - The installed file is already the split core: `skip`.
 - The installed file matches one of the four known unmodified pre-split
   templates: `apply` and replace it with the shipped split core.
-- Anything else (customized content): `apply`, keep the file, and write the
-  split core beside it as `CLAUDE.md.rig-new` for a manual merge.
+- Customized content: `apply`, keep the file, and write the split core beside it
+  as `CLAUDE.md.rig-new` for a manual merge; `skip` when that sidecar already
+  matches the current template.
 
 ### What the runner does not do yet
 
