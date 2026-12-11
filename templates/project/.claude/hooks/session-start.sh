@@ -465,6 +465,8 @@ session_state_message() {
 
 emit_context() {
   local ctx="$1" msg="${2:-}"
+  # Returns nonzero when no provider-facing JSON was written, so a caller can
+  # withhold a tip's sentinel until delivery actually happened.
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$ctx" | RIG_SYSTEM_MESSAGE="$msg" \
       RIG_SYSTEM_MESSAGE_CAP="$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" python3 -c "
@@ -492,8 +494,9 @@ if msg:
 # Write bytes, not locale-encoded text: json.dumps escapes non-ASCII, so the
 # payload is ASCII either way, but stdout must never depend on the caller.
 sys.stdout.buffer.write((json.dumps(out) + '\n').encode('utf-8'))
-" 2>/dev/null || true
+" 2>/dev/null && return 0
   fi
+  return 1
 }
 
 # Create a new session file and /tmp UUID sentinel for this process.
@@ -521,16 +524,6 @@ print(json.dumps({
 }, indent=2))
 " 2>/dev/null > "$SESSION_FILE" || true
   printf '%s' "$uuid" > "/tmp/.rig-session-${SESSION_PID}.uuid" 2>/dev/null || true
-}
-
-# Evaluates the shared deterministic catalog and emits at most one tip.
-# The catalog is project-local so future adapters can source the same lifecycle rules.
-collect_tips() {
-  local catalog="$RIG_DIR/contextual-tips.sh"
-  [[ -r "$catalog" ]] || return 0
-  # shellcheck source=/dev/null
-  source "$catalog" 2>/dev/null || return 0
-  RIG_TIP_SOURCE="$SOURCE" collect_contextual_tip 2>/dev/null || true
 }
 
 # Print the short `Rig voice:` line for a non-default active vibe, or nothing.
@@ -608,8 +601,6 @@ except Exception:
 
 case "$SOURCE" in
   startup|resume|fork)
-    [[ ! -f "$SNAPSHOT" ]] && exit 0
-
     # ── Create or restore session identity ───────────────────────────────────
     if [[ ! -f "$SESSION_FILE" ]]; then
       create_session_identity
@@ -622,27 +613,55 @@ case "$SOURCE" in
     # Passive cleanup: remove stale compact checkpoints older than 1 day.
     find "$RIG_DIR/memory" -name ".compact-checkpoint-*.md" -mtime +1 -delete 2>/dev/null || true
 
-    # Read the snapshot without command-substitution trimming its trailing
-    # newlines, so the size counted here matches the file the doctor measures.
-    CONTEXT=$(cat "$SNAPSHOT"; printf x)
-    CONTEXT=${CONTEXT%x}
-    SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
+    # A missing snapshot suppresses only the snapshot block. Tips, housekeeping
+    # warnings, and the voice line still emit, so a snapshot-less project is
+    # not silently denied every session-start surface (#1076).
+    CONTEXT=""
+    SNAPSHOT_WARNING=""
+    HAS_SNAPSHOT=false
+    if [[ -f "$SNAPSHOT" ]]; then
+      HAS_SNAPSHOT=true
+      # Read the snapshot without command-substitution trimming its trailing
+      # newlines, so the size counted here matches the file the doctor measures.
+      CONTEXT=$(cat "$SNAPSHOT"; printf x)
+      CONTEXT=${CONTEXT%x}
+      SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
+    fi
     WARNINGS=$(flag_warnings)
     VOICE=$(rig_vibe_line 2>/dev/null || true)
-    TIPS=$(collect_tips 2>/dev/null || true)
+
+    # Select the tip but do not mark it yet: the sentinel is spent only after
+    # the provider-facing JSON is written.
+    TIP_SELECTION=""
+    TIP_ID=""
+    TIPS=""
+    if [[ -r "$RIG_DIR/contextual-tips.sh" ]]; then
+      # shellcheck source=/dev/null
+      if source "$RIG_DIR/contextual-tips.sh" 2>/dev/null; then
+        TIP_SELECTION=$(RIG_TIP_SOURCE="$SOURCE" select_contextual_tip 2>/dev/null || true)
+        if [[ -n "$TIP_SELECTION" ]]; then
+          TIP_ID="${TIP_SELECTION%%$'\t'*}"
+          TIPS="${TIP_SELECTION#*$'\t'}"
+        fi
+      fi
+    fi
 
     FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING" "$VOICE")
-    # Computed only after the snapshot early exit above: a resume/fork notice
-    # must not resurrect a path that deliberately skips the snapshot. The cost
-    # note shares that suppression for the same reason — a snapshot-less
-    # project gets no session line at all rather than a cost line alone.
-    STATE_MESSAGE=$(session_state_message "$SOURCE" "$NATIVE_SESSION_ID" \
-      "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA" "$RESUME_COST_NOTE")
+    [[ -n "$FULL_CTX" ]] || exit 0
+    # Computed only when the snapshot exists: a snapshot-less project gets no
+    # session line, matching the pre-tips behaviour for that block.
+    STATE_MESSAGE=""
+    if [[ "$HAS_SNAPSHOT" == true ]]; then
+      STATE_MESSAGE=$(session_state_message "$SOURCE" "$NATIVE_SESSION_ID" \
+        "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA" "$RESUME_COST_NOTE")
+    fi
     if [[ -z "$AGENT_ID" && "${RIG_AGENT:-claude}" == "claude" && -f "$SESSION_FILE" ]]; then
       RIG_PUBLIC_SESSION_TITLE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); n=d.get("names",{}); print(n.get("display_title") or n.get("final") or n.get("tentative") or "")' 2>/dev/null || true)
       export RIG_PUBLIC_SESSION_TITLE
     fi
-    emit_context "$FULL_CTX" "$STATE_MESSAGE"
+    if emit_context "$FULL_CTX" "$STATE_MESSAGE"; then
+      [[ -n "$TIP_ID" ]] && mark_contextual_tip "$TIP_ID" 2>/dev/null || true
+    fi
     ;;
 
   compact)

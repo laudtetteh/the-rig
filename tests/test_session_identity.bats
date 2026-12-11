@@ -327,11 +327,20 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "resume: a missing snapshot suppresses the cost line with the rest of session start" {
+@test "resume: a missing snapshot suppresses the snapshot and cost line but not tips" {
   rm -f "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-6","context_tokens":120000,"prompt_cache_likely_expired":true,"estimated_cache_write_usd":0.42}'
   [ "$?" -eq 0 ]
-  [ ! -s "$RUN_OUTPUT_FILE" ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+assert "systemMessage" not in d, d
+ctx = d["hookSpecificOutput"]["additionalContext"]
+assert "Prompt cache" not in ctx, ctx
+assert "Context Snapshot" not in ctx, ctx
+PY
+  [ "$status" -eq 0 ]
 }
 
 # ── stop.sh ──────────────────────────────────────────────────────────────────
@@ -602,6 +611,56 @@ ctx = d['hookSpecificOutput']['additionalContext']
 assert '/rig-sprint' in ctx, f'/rig-sprint tip not fired with 3+ issue refs: {ctx[:300]}'
 "
   [ -f "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+}
+
+# ── #1076: tips are independent of the snapshot, and delivery precedes marking ─
+
+@test "tips: no snapshot still emits a tip and suppresses only the snapshot block" {
+  rm -f "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+
+  hook_output | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+ctx = d['hookSpecificOutput']['additionalContext']
+assert 'Rig tip (' in ctx, f'tip missing without a snapshot: {ctx[:300]}'
+assert 'Context Snapshot' not in ctx
+"
+  [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+}
+
+@test "tips: a failed emit spends no sentinel" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  local real_python fail_dir infile
+  real_python=$(command -v python3)
+  fail_dir="$TMPDIR/failpy"
+  mkdir -p "$fail_dir"
+  cat > "$fail_dir/python3" <<EOF
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  case "\$arg" in *additionalContext*|*hookSpecificOutput*) exit 1 ;; esac
+done
+exec "$real_python" "\$@"
+EOF
+  chmod +x "$fail_dir/python3"
+  infile=$(mktemp)
+  printf '%s' '{"source":"startup"}' > "$infile"
+  (cd "$REPO" && PATH="$fail_dir:$PATH" RIG_SESSION_PID="$$" \
+    exec bash "$HOOK_DIR/session-start.sh" < "$infile" > "$RUN_OUTPUT_FILE") 2>/dev/null
+  rm -f "$infile"
+
+  [ ! -s "$RUN_OUTPUT_FILE" ]
+  compgen -G "$RIG_DIR/memory/tips/.tip-*-shown" >/dev/null && {
+    echo "a failed emit spent a sentinel"
+    return 1
+  }
+  return 0
 }
 
 # ── #1074: the session-start voice line ──────────────────────────────────────

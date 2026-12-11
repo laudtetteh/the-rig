@@ -9,6 +9,8 @@ setup() {
     "$RIG_DIR/memory/sessions" "$RIG_DIR/tasks/active"
   cp "$BATS_TEST_DIRNAME/../templates/project/.claude/hooks/session-start.sh" \
     "$REPO/.claude/hooks/session-start.sh"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.claude/hooks/prompt-submit.sh" \
+    "$REPO/.claude/hooks/prompt-submit.sh"
   mkdir -p "$REPO/bin"
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$REPO/bin/rig-path.py"
   cp "$BATS_TEST_DIRNAME/../templates/project/.rig/contextual-tips.sh" \
@@ -24,6 +26,11 @@ EOF
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com \
     commit --allow-empty -m initial -q
   OUTPUT="$TEST_ROOT/output.json"
+  # Hermetic vibe state: an installed machine-wide CLI must not add a voice
+  # line to the context these tests assert on.
+  export RIG_VIBE_FILE="$TEST_ROOT/vibe.json"
+  # Prompt-submit's own once-only nudges are spent so a tip is the only output.
+  touch "$RIG_DIR/memory/.permission-nudge-offered" "$RIG_DIR/memory/.handoff-suggested"
 }
 
 teardown() {
@@ -42,6 +49,39 @@ context() {
 
 tip_count() {
   context | grep -c 'Rig tip (' || true
+}
+
+# Run UserPromptSubmit the way an agent does: a fresh hook process whose parent
+# is this test, with no native session ID, so the fallback session key is the
+# hook's PPID and stays stable across calls.
+run_prompt() {
+  local infile
+  infile=$(mktemp)
+  printf '%s' '{"hook_event_name":"UserPromptSubmit"}' > "$infile"
+  (cd "$REPO" && exec bash .claude/hooks/prompt-submit.sh \
+    < "$infile" > "$OUTPUT") 2>/dev/null
+  rm -f "$infile"
+}
+
+prompt_context() {
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("additionalContext",""))' "$OUTPUT" 2>/dev/null || true
+}
+
+# Make every python3 -c emit fail while script-file invocations still work, so
+# a hook reaches its emit step and the emit itself is the only failure.
+install_failing_emit_python() {
+  local real_python
+  real_python=$(command -v python3)
+  FAIL_PY_DIR="$TEST_ROOT/failpy"
+  mkdir -p "$FAIL_PY_DIR"
+  cat > "$FAIL_PY_DIR/python3" <<EOF
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  case "\$arg" in *additionalContext*|*hookSpecificOutput*) exit 1 ;; esac
+done
+exec "$real_python" "\$@"
+EOF
+  chmod +x "$FAIL_PY_DIR/python3"
 }
 
 @test "priority: one highest-priority tip emits and lower candidates remain unspent" {
@@ -276,12 +316,111 @@ EOF
   [ ! -e "$RIG_DIR/memory/tips/.tip-fewer-prompts-shown" ]
 }
 
-@test "mode relevance: catalog emits nothing outside startup and resume" {
+@test "mode relevance: catalog emits nothing outside startup, resume, prompt, and fork" {
   run bash -c 'source "$1"; REPO="$2" RIG_DIR="$3" RIG_TIP_SOURCE=compact collect_contextual_tip' \
     _ "$RIG_DIR/contextual-tips.sh" "$REPO" "$RIG_DIR"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ ! -d "$RIG_DIR/memory/tips" ]
+}
+
+@test "#1076: prompt and fork are delivery sources while compact stays silent" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  local source
+  for source in prompt fork; do
+    rm -rf "$RIG_DIR/memory/tips"
+    run bash -c 'source "$1"; REPO="$2" RIG_DIR="$3" RIG_TIP_SOURCE="$4" select_contextual_tip' \
+      _ "$RIG_DIR/contextual-tips.sh" "$REPO" "$RIG_DIR" "$source"
+    [ "$status" -eq 0 ]
+    [ "${output%%$'\t'*}" = "debug-errors" ] || {
+      echo "$source did not select the evidenced tip: $output"
+      return 1
+    }
+    [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+  done
+
+  rm -rf "$RIG_DIR/memory/tips"
+  run bash -c 'source "$1"; REPO="$2" RIG_DIR="$3" RIG_TIP_SOURCE=compact select_contextual_tip' \
+    _ "$RIG_DIR/contextual-tips.sh" "$REPO" "$RIG_DIR"
+  [ -z "$output" ]
+}
+
+# ── #1076: mid-session delivery through prompt-submit ────────────────────────
+
+@test "#1076: prompt-submit emits one tip per session and caps the session" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  cat > "$RIG_DIR/memory/RIG_GAPS.md" <<'EOF'
+## [2026-07-31] — observed workflow gap
+EOF
+
+  run_prompt
+  prompt_context | grep -Fq 'ERRORS.md contains a recorded failure'
+  prompt_context | grep -Fq 'Rig tip relay: say exactly this to the user before other work:'
+  [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+  compgen -G "$RIG_DIR/memory/tips/.tip-session-*" >/dev/null
+
+  # Expire the throttle so only the per-session cap can suppress the next tip.
+  rm -f "$RIG_DIR"/memory/tips/.tip-attempt-*
+  run_prompt
+  [ ! -s "$OUTPUT" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+
+  # Remove the cap: the next highest tip surfaces, proving the cap did the work.
+  rm -f "$RIG_DIR"/memory/tips/.tip-session-* "$RIG_DIR"/memory/tips/.tip-attempt-*
+  run_prompt
+  prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
+}
+
+@test "#1076: prompt-submit throttles the evidence probe within the window" {
+  # The fixture repo has a commit, so session-name is otherwise eligible and
+  # would make the "no evidence" first probe emit. Spend it.
+  mkdir -p "$RIG_DIR/memory/tips"
+  : > "$RIG_DIR/memory/tips/.tip-session-name-shown"
+
+  run_prompt
+  [ ! -s "$OUTPUT" ]
+  compgen -G "$RIG_DIR/memory/tips/.tip-attempt-*" >/dev/null
+
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  run_prompt
+  [ ! -s "$OUTPUT" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+
+  # Past the window the probe runs again and delivers the waiting tip.
+  rm -f "$RIG_DIR"/memory/tips/.tip-attempt-*
+  run_prompt
+  prompt_context | grep -Fq 'ERRORS.md contains a recorded failure'
+}
+
+@test "#1076: prompt-submit spends no sentinel when the emit fails" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  install_failing_emit_python
+  local infile
+  infile=$(mktemp)
+  printf '%s' '{"hook_event_name":"UserPromptSubmit"}' > "$infile"
+  (cd "$REPO" && PATH="$FAIL_PY_DIR:$PATH" exec bash .claude/hooks/prompt-submit.sh \
+    < "$infile" > "$OUTPUT") 2>/dev/null
+  rm -f "$infile"
+
+  [ ! -s "$OUTPUT" ]
+  if compgen -G "$RIG_DIR/memory/tips/.tip-*-shown" >/dev/null; then
+    echo "a failed emit spent a sentinel"
+    return 1
+  fi
+  if compgen -G "$RIG_DIR/memory/tips/.tip-session-*" >/dev/null; then
+    echo "a failed emit wrote the session cap"
+    return 1
+  fi
+  # The attempt is still throttled, so a broken emitter is not retried per prompt.
+  compgen -G "$RIG_DIR/memory/tips/.tip-attempt-*" >/dev/null
 }
 
 @test "adversarial local text remains inert and ambiguity stays deterministic" {
@@ -563,6 +702,42 @@ assert "OpenCode sessions do not receive tips" not in para, para
 print("ok")
 PY
   [ "$status" -eq 0 ]
+}
+
+@test "#1076: select returns a candidate without spending it and --mark spends it" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  # Spend the only other eligible tip (this fixture repo has a commit, so
+  # session-name would otherwise fire next) and leave debug-errors as the sole
+  # candidate.
+  mkdir -p "$RIG_DIR/memory/tips"
+  touch "$RIG_DIR/memory/tips/.tip-session-name-shown"
+
+  run bash -c 'REPO="$1" RIG_DIR="$2" RIG_TIP_SOURCE=startup
+    source "$2/contextual-tips.sh"; select_contextual_tip' _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+  [ "${output%%$'\t'*}" = "debug-errors" ]
+  [[ "${output#*$'\t'}" == "Rig tip ("* ]] || return 1
+  [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --mark debug-errors
+  [ "$status" -eq 0 ]
+  [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+
+  # Once marked, selection is empty and the cooldown holds.
+  run bash -c 'REPO="$1" RIG_DIR="$2" RIG_TIP_SOURCE=startup
+    source "$2/contextual-tips.sh"; select_contextual_tip' _ "$REPO" "$RIG_DIR"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "#1076: --mark rejects an unknown id and a missing id, and spends nothing" {
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --mark no-such-tip
+  [ "$status" -eq 4 ]
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash "$RIG_DIR/contextual-tips.sh" --mark
+  [ "$status" -eq 2 ]
+  [ ! -d "$RIG_DIR/memory/tips" ]
 }
 
 @test "#897: two collector processes deliver one tip because of the sentinel" {

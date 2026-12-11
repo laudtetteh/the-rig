@@ -127,6 +127,24 @@ NUDGE_FLAG="$RIG_DIR/memory/.permission-nudge-offered"
 HANDOFF_SUGGESTED="$RIG_DIR/memory/.handoff-suggested"
 WARNINGS=""
 
+# ── Mid-session contextual tip (#1076) ───────────────────────────────────────
+# A tip selected from the shared catalog is appended to the same
+# additionalContext payload as the housekeeping reminders. Selection happens
+# before the fast path because evidence can appear mid-session; marking happens
+# only after the provider accepted the JSON. One tip per session and a short
+# attempt throttle keep the evidence probe off the common path.
+
+# True when a marker file was touched within $2 seconds.
+tip_attempt_recent() {
+  local marker="$1" window="$2" now mtime
+  [[ -f "$marker" ]] || return 1
+  now=$(date +%s 2>/dev/null || printf '0')
+  mtime=$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker" 2>/dev/null || printf '0')
+  [[ "$now" =~ ^[0-9]+$ && "$mtime" =~ ^[0-9]+$ && "$window" =~ ^[0-9]+$ ]] || return 1
+  [[ $((now - mtime)) -lt "$window" ]]
+}
+# ── End mid-session contextual tip ───────────────────────────────────────────
+
 # ── Branch change under the exact active session ─────────────────────────────
 # Another terminal or session can switch a shared checkout's branch. Compare the
 # exactly resolved session's recorded branch with HEAD and warn once per change.
@@ -265,7 +283,38 @@ if [[ -n "$PROMPT_SESSION_FILE" && -n "$PROMPT_SESSION_ANCHOR" ]] && \
    [[ "$(sed -n '1p' "$HANDOFF_SUGGESTED" 2>/dev/null)" != "$PROMPT_SESSION_ANCHOR" ]]; then
   HANDOFF_PENDING=true
 fi
-if [[ -z "$WARNINGS" && ! -f "$WRAP_NEEDED" && ! -f "$POST_MERGE_PENDING" && "$NUDGE_PENDING" == false && "$HANDOFF_PENDING" == false ]]; then
+
+# Select a tip before the fast path exits. The session key is the exact Rig
+# anchor when the resolver found one, else the provider's native session ID,
+# else this hook's parent process. A selection is delivered but not marked
+# here: a failed emit must not spend the tip's 30-day cooldown.
+TIP_PENDING=""
+TIP_PENDING_ID=""
+TIP_SESSION_MARKER=""
+TIP_CATALOG="$RIG_DIR/contextual-tips.sh"
+if [[ -r "$TIP_CATALOG" && ! -f "$RIG_DIR/memory/.rig-tips-disabled" ]]; then
+  TIP_SESSION_KEY="${PROMPT_SESSION_ANCHOR:-${PROMPT_NATIVE_ID:-$PPID}}"
+  TIP_SESSION_KEY=$(printf '%s' "$TIP_SESSION_KEY" | tr -c 'A-Za-z0-9._-' '_')
+  TIP_SESSION_MARKER="$RIG_DIR/memory/tips/.tip-session-${TIP_SESSION_KEY}"
+  TIP_ATTEMPT_MARKER="$RIG_DIR/memory/tips/.tip-attempt-${TIP_SESSION_KEY}"
+  TIP_THROTTLE_SECONDS="${RIG_TIP_PROMPT_THROTTLE_SECONDS:-600}"
+  if [[ ! -f "$TIP_SESSION_MARKER" ]] &&
+    ! tip_attempt_recent "$TIP_ATTEMPT_MARKER" "$TIP_THROTTLE_SECONDS"; then
+    # Spend the throttle before the probe so a slow or failing probe does not
+    # run on every prompt in the window.
+    mkdir -p "$RIG_DIR/memory/tips" 2>/dev/null && touch "$TIP_ATTEMPT_MARKER" 2>/dev/null || true
+    # shellcheck source=/dev/null
+    if source "$TIP_CATALOG" 2>/dev/null; then
+      TIP_SELECTION=$(RIG_TIP_SOURCE=prompt select_contextual_tip 2>/dev/null || true)
+      if [[ -n "$TIP_SELECTION" ]]; then
+        TIP_PENDING_ID="${TIP_SELECTION%%$'\t'*}"
+        TIP_PENDING="${TIP_SELECTION#*$'\t'}"
+      fi
+    fi
+  fi
+fi
+
+if [[ -z "$WARNINGS" && ! -f "$WRAP_NEEDED" && ! -f "$POST_MERGE_PENDING" && "$NUDGE_PENDING" == false && "$HANDOFF_PENDING" == false && -z "$TIP_PENDING" ]]; then
   exit 0
 fi
 
@@ -337,12 +386,19 @@ except Exception:
   fi
 fi
 
+# Contextual tip — appended last so housekeeping warnings stay first
+if [[ -n "$TIP_PENDING" ]]; then
+  [[ -n "$WARNINGS" ]] && WARNINGS+=$'\n\n'
+  WARNINGS+="Rig tip relay: say exactly this to the user before other work: ${TIP_PENDING}"
+fi
+
 # Exit cleanly if nothing to report
 [[ -z "$WARNINGS" ]] && exit 0
 
-# Output JSON additionalContext
+# Output JSON additionalContext. The tip is marked only when this emit
+# succeeds; a provider that never received the context has not delivered it.
 if command -v python3 >/dev/null 2>&1; then
-  printf '%s' "$WARNINGS" | python3 -c "
+  if printf '%s' "$WARNINGS" | python3 -c "
 import json, sys
 # Bytes in, UTF-8 decoded explicitly: the warning text contains non-ASCII
 # (warning signs, em dashes), and a text read would use the process locale
@@ -350,7 +406,12 @@ import json, sys
 # encoding, which is ASCII under LC_ALL=C with PYTHONUTF8=0.
 warnings = sys.stdin.buffer.read().decode('utf-8', 'replace')
 sys.stdout.buffer.write((json.dumps({'additionalContext': warnings}) + '\n').encode('utf-8'))
-" 2>/dev/null || true
+" 2>/dev/null; then
+    if [[ -n "$TIP_PENDING_ID" ]] && declare -F mark_contextual_tip >/dev/null; then
+      mark_contextual_tip "$TIP_PENDING_ID" 2>/dev/null || true
+      [[ -n "$TIP_SESSION_MARKER" ]] && : > "$TIP_SESSION_MARKER" 2>/dev/null || true
+    fi
+  fi
 fi
 
 exit 0
