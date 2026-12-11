@@ -153,7 +153,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
 | GitHub templates | `templates/project/.github/` | PR template + 3 issue templates |
 | Installer | `install.sh` | Interactive setup script — handles both layers |
-| CI | `.github/workflows/ci.yml` | Runs the sharded Bats suite on pushes to main and PRs targeting main |
+| CI | `.github/workflows/ci.yml` | Plans and runs the sharded Bats suite plus the static, security, and macOS ports, and reports one aggregate `ci gate` on pushes to main and PRs targeting main |
 
 ---
 
