@@ -23,8 +23,12 @@ required = {
 actual = {item.strip() for item in needs.group(1).split(",")}
 assert actual == required, (sorted(actual), sorted(required))
 
-for key in ("PLAN", "TEST", "COVERAGE", "MACOS", "STATIC", "SECURITY"):
-    assert f"{key}: ${{{{ needs." in block, f"ci-gate does not read the {key} result"
+mapping = {
+    "PLAN": "plan-shards", "TEST": "test", "COVERAGE": "test-shard-coverage",
+    "MACOS": "macos-portability", "STATIC": "static", "SECURITY": "security-recovery",
+}
+for key, job in mapping.items():
+    assert f"{key}: ${{{{ needs.{job}.result }}}}" in block, f"ci-gate {key} does not read {job}.result"
 assert 'if [ "$result" != "success" ]' in block, "ci-gate does not fail on a non-success"
 assert 'exit "$fail"' in block, "ci-gate never exits with the failure status"
 print("ok")

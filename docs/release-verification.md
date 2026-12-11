@@ -107,7 +107,7 @@ settings, not code. An owner must, after this workflow is on `main`:
    the queue run appears under `gh-readonly-queue/main/pr-<n>-<sha>` with the
    full matrix, not just the PR's checks.
 
-The required list has two naming traps. Shard checks are named with their
+The required list has three naming traps: weight-bearing shard names, GitGuardian on `merge_group` refs, and `review label gate`. Shard checks are named with their
 planned weight (`bats test suite (shard 3, ~693.7s)`), so a re-plan that changes
 the shard count or any weight changes the name and a rule pinned to it silently
 stops matching — this is why `ci gate` exists as the single stable aggregate;
