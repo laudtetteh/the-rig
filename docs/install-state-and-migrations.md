@@ -1,0 +1,219 @@
+# Install state and upgrade migrations
+
+> Coexistence: the installer is provider-neutral. This page describes installer
+> internals that apply to every provider; provider roots are named explicitly
+> below. OpenCode is a project-tier target only.
+
+Two upgrade features shipped for issues #924 and #925: a per-layer install state
+record and an ordered migration runner. They are related but not yet a complete
+upgrade path.
+
+**Current status.** `install.sh` writes the state record after a successful run.
+The migration runner ships as a standalone tool but **is not wired into the
+install or upgrade path**: `install.sh` never invokes `installer/migrations.py`.
+Historical-base resolution (`resolve_historical_base()` in `install.sh` and
+`installer/resolve-historical-base.py`) is still the upgrade mechanism. The
+wiring slice for #925, and the authority decision for #924 A2, remain open.
+
+---
+
+## The per-layer state record
+
+### Where it lives
+
+One `.rig-state.json` file describes exactly one layer:
+
+| Layer | Path |
+|---|---|
+| Project | `$RIG_DIR/.rig-state.json` |
+| Global, Claude Code | `$CLAUDE_CONFIG_ROOT/.rig-state.json` |
+| Global, Codex | `$CODEX_GLOBAL_ROOT/.rig-state.json` |
+
+`$RIG_DIR` is the directory that also holds `install-targets.json`: `<target>/.rig`
+for `repo` and local (`exclude`) tracking, or the configured external directory
+for `external` and `stealth` tracking.
+
+The global paths follow the provider roots the installer already uses:
+
+- `$CLAUDE_CONFIG_ROOT` is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`.
+- `$CODEX_GLOBAL_ROOT` is `CODEX_HOME` when set, otherwise `~/.agents`. When
+  `CODEX_HOME` is unset, this is the root that holds the Codex brain, mirrored
+  rules, generated skills, and global manifest — separate from the instruction
+  root at `~/.codex` where the `AGENTS.md` pointer block lives. When
+  `CODEX_HOME` is set, it serves as both roots.
+
+A global layer is split by provider because each provider's files, manifest, and
+manifest sidecar live under a different root. A global state file therefore
+records exactly one provider and has no project tracking mode. The project
+record can name one or more providers, including `opencode`; there is no
+OpenCode global record because OpenCode is delivered at project scope only.
+
+### Schema v1
+
+Every state file has these eight keys and no others:
+
+| Key | Value |
+|---|---|
+| `schema_version` | `1` |
+| `installer_version` | The Rig `VERSION` that completed the run |
+| `layer` | `project` or `global` |
+| `tracking` | Project tracking mode (`repo`, `exclude`, `external`, `stealth`; `exclude` is the local-gitignore mode), or `null` for a global layer |
+| `providers` | Sorted subset of `claude`, `codex`, `opencode`; a global file has exactly one |
+| `placeholders` | Template tokens actually rendered, for example `BASE_BRANCH`; project records only |
+| `last_successful_run` | UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) of the last run that changed another field |
+| `migrations` | Applied migration ids; an installer-written record currently carries `[]` |
+
+`last_successful_run` is not a per-run heartbeat. If a new run would change no
+field other than that timestamp, the existing value is preserved, so a no-op
+upgrade leaves the file byte-identical. Any other changed field refreshes it.
+
+`migrations` is the application log the migration runner appends to. Because the
+runner is not wired into `install.sh`, records written by the installer today
+always start with an empty list.
+
+### Write behavior
+
+The writer (`installer/rig-state.py`) serializes one canonical form: sorted
+keys, `,`/`:` separators, ASCII escaping, and one trailing newline. A write is
+atomic — a same-directory temporary file, `fsync`, then `rename` — and the file
+is created with mode `0600`. A write whose canonical bytes match the current
+file is skipped, so repeating identical input is a true no-op.
+
+The project record is gitignored by the shipped Rig directory's `.gitignore`
+(`/.rig-state.json` and `/.rig-state.json.*`); it describes the local machine's
+install rather than project history. A global state file lives under the
+provider's global root, not the project checkout.
+
+Records are written only after a run that passed the same success gate as the
+manifest `last_run_version` stamp: a refused agent-mode run or a failed backup
+does not claim a successful run. `agent-plan` and `--preflight` write nothing.
+
+Failure is closed. An unsupported schema, malformed existing state, a
+non-regular destination, a symlinked state file, a layer mismatch, or invalid
+arguments writes nothing, exits `2`, and emits one structured JSON error on
+stderr. A symlinked layer root is allowed and resolved.
+
+### Relationship to the other install records
+
+The state record carries layer facts only. It does not replace either of the
+existing views:
+
+- `install-targets.json` — the project file at `$RIG_DIR/install-targets.json`
+  and the global selection at `~/.rig/install-targets.json` — remains the
+  combined authority for the layer/provider selection.
+- The global manifest (`.rig-global-manifest`) and the project manifest
+  (`.rig-manifest`) remain per-file provenance. Each has a JSON companion
+  (`.rig-global-manifest.json` for a global layer, `.rig-manifest.json` for a
+  project) that carries richer per-artifact metadata.
+
+The three views are not interchangeable today. A2 is expected to nominate a
+single authority; until then, no document or consumer should treat the state
+record as a replacement for the other two.
+
+---
+
+## The migration runner
+
+`installer/migrations.py` applies ordered, idempotent upgrade steps and records
+the result in the state file. It is a standalone command; nothing in
+`install.sh` calls it yet.
+
+### Commands
+
+```bash
+python3 installer/migrations.py list
+python3 installer/migrations.py plan  --state PATH [--from V] [--to V]
+python3 installer/migrations.py apply --state PATH [--from V] [--to V] [--root DIR] [--dry-run]
+```
+
+`--json` switches any subcommand to one machine-readable object on stdout.
+`--migrations-dir` overrides the step directory, and `--repo-root` supplies the
+installer checkout used for `VERSION` and `templates/`. `--to` defaults to the
+checkout's `VERSION`; `--from` defaults to the state record's
+`installer_version`; `--root` defaults to the state file's directory. `plan`
+never writes, and `apply --dry-run` reports the same decisions without writing.
+
+### Step selection
+
+A step is one file in `installer/migrations/` named `NNNN-kebab-id.py` and must
+declare:
+
+- `ID` — the applied-migrations id, which must equal the filename stem.
+- `INTRODUCED_IN` — the release that introduced the change, as `X.Y.Z`.
+- `FLOOR` — optional oldest installed version the step understands.
+- `precondition(context)` — read-only; returns `apply`, `skip`, or `mismatch`.
+- `apply(context)` — performs the step.
+- `postcondition(context)` — read-only; returns a bool or a result dict.
+
+The chain is loaded in filename order and refused unless filename order and
+`INTRODUCED_IN` order agree. Selection is by target, not by the installed
+version: every step whose `INTRODUCED_IN` is at or below `--to` is a candidate,
+and every candidate not already listed in the state record's `migrations` list
+is evaluated. A gap in the record is therefore healed by running the
+unrecorded older steps, not skipped.
+
+`--from` does not filter the selection. It is the installed version used for
+each selected step's `FLOOR` check and for the reported range. If an unrecorded
+step declares a `FLOOR` newer than `--from`, the runner refuses with
+`below-floor` and names the uncovered version range instead of guessing at the
+file's shape.
+
+A step's `precondition` decides what happens:
+
+- `apply` — run `apply()`, verify `postcondition()`, then record the id.
+- `skip` — record the id without calling `apply()`; the step is already
+  satisfied for this layer.
+- `mismatch` — stop the chain; the layer is in a shape the step will not touch.
+
+A recorded step is reported `already-applied` and its functions are not called.
+The `migrations` list is an application log, not a sorted set: ids are appended
+in the order they ran.
+
+### Refusals
+
+Every refusal is one canonical JSON object on stderr with exit `2`, and every
+refusal after the first step carries the ids already recorded by this run.
+Important codes include:
+
+| Code | Meaning |
+|---|---|
+| `missing-state` | No state record exists at `--state` |
+| `invalid-range` | `--to` is older than `--from` |
+| `below-floor` | An unrecorded step's `FLOOR` is newer than `--from`; the message names the step and uncovered range |
+| `state-from-newer-installer` | The record lists a migration id this installer does not ship |
+| `invalid-state` | The record repeats an id, or cannot be re-read before an append |
+| `precondition-mismatch` | A step declares the layer's shape unsupported and stops the chain |
+| `postcondition-failed` | A step ran but did not produce its required result; nothing is recorded for it |
+| `state-changed` | Another writer changed a non-`migrations` field during the run |
+
+The runner reuses `installer/rig-state.py`'s validator, canonical serializer,
+and atomic writer. It re-reads the record before appending and refuses
+`state-changed` if any field other than `migrations` moved, so concurrent layer
+facts are not silently overwritten.
+
+### The first step
+
+`0001-pre-split-global-brain.py` adopts the pre-split global-brain rule from
+#835 as a replayable step. It is introduced in `1.33.0` with a `FLOOR` of
+`1.16.0`:
+
+- No global `CLAUDE.md`, or a symlinked/non-regular one: `skip`.
+- The installed file is already the split core: `skip`.
+- The installed file matches one of the four known unmodified pre-split
+  templates: `apply` and replace it with the shipped split core.
+- Anything else (customized content): `apply`, keep the file, and write the
+  split core beside it as `CLAUDE.md.rig-new` for a manual merge.
+
+### What the runner does not do yet
+
+The shipped step rewrites files atomically but opens no backup/journal entry and
+writes no manifest entry. `install.sh` still owns the upgrade transaction, so the
+wiring slice must integrate the runner before the file-copy loop and, for any
+step that rewrites a file, write the manifest entry and journal the way #835
+does. Until then, a migrated global brain would keep a stale manifest baseline.
+
+---
+
+See [how-it-works.md](how-it-works.md) for the installer architecture, the
+manifest, and the upgrade strategies, and [customizing.md](customizing.md) for
+the operator-facing upgrade flow.
