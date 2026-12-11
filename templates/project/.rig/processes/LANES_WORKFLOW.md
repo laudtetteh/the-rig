@@ -192,7 +192,7 @@ For each candidate:
 - Fill to the target (`--lanes`, default 5) or to graph saturation, whichever is
   lower. `--lanes auto` means as many as the file graph allows. **CI throughput
   never caps the lane count**; it caps how many branches have an active run
-  (`--max-active-ci`, default 2).
+  (`--max-active-ci`, default 3, range 1–6; main runs excluded).
 
 ## Step 3 — Operate each lane
 
@@ -421,14 +421,20 @@ in the backlog is a process defect, not a pause.
 - Merge in declared order. Never merge a PR whose reviewed head is not the
   shipping head.
 - **Lane count and CI concurrency are separate budgets.** Keep lanes at the
-  target; cap only branches with an active matrix (`--max-active-ci`, default 2).
-  A finished lane commits locally and parks its branch; a push starts a run, so
-  the push waits for a slot. Parking does not count against `--lanes`.
+  target; stage at most `--max-active-ci` PR runs (default 3, range 1–6; main's
+  post-merge run is excluded from the count). A finished lane commits locally
+  and parks its branch; a push starts a run, so the push waits for a slot.
+  Parking does not count against `--lanes`.
 - Priority when slots compete: fix > release blocker > feature > docs. Merge the
   older/smaller PR first so the rest pay at most one up-to-date rebuild. At a
   free slot, only cancel superseded runs — never a near-complete one.
-- `--max-active-ci` must be at least 1; a value above the lane target is a no-op,
-  and `--serialize` sets it to 1. A parked branch keeps no idle run.
+- Stage up to `--max-active-ci` PR runs (default 3, hard max 6). Main's
+  post-merge run is authoritative and is never counted against the PR window.
+- Backpressure: if any run has waited longer than `--ci-queue-wait` minutes
+  (default 5), stop staging new PR runs until it starts. Do not raise the window
+  to compensate for a saturated pool.
+- `--max-active-ci` must be 1–6; a value above 6 is refused, and `--serialize`
+  sets it to 1. A parked branch keeps no idle run.
 - `--max-open-prs` is a review-queue guard. Reaching it is a signal to review and
   merge, not permission to stop refilling lanes or to lower `--lanes`.
 - After every merge: update the board, run the project's post-merge step, and

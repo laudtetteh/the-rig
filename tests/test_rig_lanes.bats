@@ -63,13 +63,14 @@ tip_fn() {
   grep -Fq 'never fall back to per-PR pollers' "$COMMAND"
   grep -Fq 'requires #1069 or later' "$COMMAND"
   grep -Fq 'newest-attempt dedupe' "$COMMAND"
+  grep -Fq 'Main/push runs do not count' "$COMMAND"
   grep -Fq 'maps to `/rig-watch --interval`' "$COMMAND"
   grep -Fq 'Never delete files' "$COMMAND"
 
   local flag
   for flag in --lanes --until --fixes-first --feature --chore --include \
     --exclude --watch --watch-interval --idle-interval --max-open-prs \
-    --serialize --worktree --in-place --dry-run --resume --report --model; do
+    --max-active-ci --ci-queue-wait --serialize --worktree --in-place --dry-run --resume --report --model; do
     grep -Fq -- "$flag" "$COMMAND" || {
       echo "command omits flag: $flag"
       return 1
@@ -170,6 +171,7 @@ tip_fn() {
   grep -Fq 'Merge in declared order. Never merge a PR whose reviewed head is not the' "$WORKFLOW"
   grep -Fq 'shipping head.' "$WORKFLOW"
   grep -Fq 'cancel superseded runs' "$WORKFLOW"
+  grep -Fq 'default 3, range 1–6; main runs excluded' "$WORKFLOW"
   grep -Fq 'After every merge' "$WORKFLOW"
 
   for rule in \

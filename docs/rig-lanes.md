@@ -31,7 +31,8 @@ every open PR and re-reads the queue each cycle.
            [--fixes-first] [--feature <slug>] [--chore]
            [--include #N,#M] [--exclude #N]
            [--watch always|off|once] [--watch-interval N] [--idle-interval N]
-           [--max-open-prs N] [--max-active-ci N] [--serialize]
+           [--max-open-prs N] [--max-active-ci N] [--ci-queue-wait N]
+           [--serialize]
            [--worktree|--in-place]
            [--dry-run] [--resume] [--report short|full] [--model <name>]
 ```
@@ -48,8 +49,9 @@ for that session.
 | `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
 | `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
 | `--max-open-prs N` | Stop *opening* PRs beyond N (review-queue guard); does not limit lanes or CI runs | 8 |
-| `--max-active-ci N` | Maximum branches with an active CI matrix; a finished lane parks its branch and pushes when a slot frees | 2 |
-| `--serialize` | One branch in CI at a time (equivalent to `--max-active-ci 1`) | off |
+| `--max-active-ci N` | Maximum concurrent **PR** matrix runs staged in CI (main/push runs excluded); a finished lane parks its branch until a slot frees; range 1–6 | 3 |
+| `--ci-queue-wait N` | Stop staging new PR runs when any run has waited more than N minutes | 5 |
+| `--serialize` | One PR run at a time (equivalent to `--max-active-ci 1`) | off |
 | `--worktree` / `--in-place` | Isolated worktrees vs the current checkout | `--worktree` |
 | `--dry-run` | Print the preflight and lane plan; write no board and dispatch nothing | off |
 | `--resume` | Read and reconcile the existing board before acting | off |
