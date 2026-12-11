@@ -1,7 +1,7 @@
 # Upgrade reproducibility matrix (#928)
 
 Status: **partially implemented.** The first CI slice now runs as
-`.github/workflows/reproducibility.yml`: 24 installer-level cells over the four
+`.github/workflows/reproducibility.yml`: 26 installer-level cells over the four
 axes, nightly and on manual dispatch. §1.1 records exactly what that workflow
 proves and what is still manual. The rest of this document is the **target
 contract** for the per-case `T0`/`T1`/`T2` harness, which is not implemented yet:
@@ -53,9 +53,10 @@ say "the upgrade failed" ([§5.5](#55-failure-reporting)).
 is **not** triggered by `pull_request`, and is **not** a required check. It
 exists so that "an upgrade preserves user work and then stops changing the
 tree" is proven against real installers, not only against the unit-level merge
-cases.
+cases. The workflow is designed to prove that; **no hosted cell has completed
+yet**, so the property remains unproven until the first green run.
 
-One job per cell, each bounded at 30 minutes and independent:
+One job per cell, each bounded at 20 minutes (15-minute design target) and independent:
 
 1. check out with tags, and archive one release baseline
    (`previous` = the newest tag below `VERSION`, or `current` = `HEAD`);
@@ -128,7 +129,7 @@ workflow's own wiring, with a seeded negative for each assertion.
 - **Runtimes.** No hosted measurement has been recorded yet. Locally the cell
   took 535–1046 s while another test suite ran in parallel on the same machine
   (installer runs are CPU-bound), so treat ~6–10 min per local cell as an upper
-  bound and expect hosted runners to be faster. 24 cells at the default 20-job
+  bound and expect hosted runners to be faster. 26 cells at the default 20-job
   concurrency should settle in two waves. Replace the estimate with the first
   hosted per-job wall clock, and do not promote anything to required before
   that.
@@ -669,7 +670,7 @@ Triggers: `pull_request` to `main`, `schedule` (nightly), `workflow_dispatch`.
 
 The first slice shipped under the same principle as
 `.github/workflows/reproducibility.yml` (§1.1): a separate, nightly/manual,
-24-cell installer-level matrix that is not a PR trigger. It is the bootstrap for
+26-cell installer-level matrix that is not a PR trigger. It is the bootstrap for
 the harness described in this section, not a replacement for it.
 
 Cases are grouped by expected outcome, not only by class, because a required
@@ -1229,7 +1230,7 @@ adds no link assertion of its own.
 ## 10. Acceptance for the implementation lane
 
 The checklist below is the harness acceptance, not the CI slice in §1.1. The
-slice is intentionally narrower (24 real-installer cells, no `T0`/`T1`/`T2`
+slice is intentionally narrower (26 real-installer cells, no `T0`/`T1`/`T2`
 tiers, no path-independence comparison) and does not close any item here.
 
 The follow-up lane is done when:

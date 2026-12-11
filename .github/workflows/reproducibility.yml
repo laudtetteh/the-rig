@@ -67,10 +67,10 @@ jobs:
     name: repro (${{ matrix.case }})
     needs: plan
     runs-on: ubuntu-24.04
-    # Per-cell hard stop. A cell is one baseline install plus three upgrades.
+    # Per-cell hard stop (documented budget: 20 min, 15-min design target).
     # A local cell measured 17.4 minutes on a machine also running the full
-    # test suite, so 20 minutes left no margin for a slower hosted runner.
-    timeout-minutes: 30
+    # test suite; the design target is tracked as a reduction item, not a claim.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}

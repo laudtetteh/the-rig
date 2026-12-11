@@ -95,8 +95,10 @@ for axis, key in (
     )
 
 need(
-    re.search(r"(?m)^    timeout-minutes: [1-9][0-9]?$", repro_job) is not None,
-    "reproduce job has no bounded timeout-minutes",
+    (lambda m: m is not None and 15 <= int(m.group(1)) <= 20)(
+        re.search(r"(?m)^    timeout-minutes: ([0-9]+)$", repro_job)
+    ),
+    "reproduce job timeout must be the documented 15-20 minute budget",
 )
 need("fail-fast: false" in repro_job, "reproduce job stops at the first failing cell")
 need(
