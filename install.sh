@@ -231,7 +231,7 @@ is_rig_owned() {
     return 0
   fi
   case "$rel" in
-    bin/rig|bin/rig-vibe|bin/rig-path.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
+    bin/rig|bin/rig-vibe|bin/rig-path.py|bin/rig-session-name.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
@@ -4839,7 +4839,7 @@ preflight_snapshot_project() {
   local -a rel_paths=(
     "CLAUDE.md" "PROJECT_BRIEF.md" ".claude" ".agents" ".codex" ".opencode" ".mcp.json"
     ".playwright-mcp" ".github" ".gitleaks.toml" "docs/INDEX.md" "docs/features/README.md"
-    ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-watch-board.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig-session-reap.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks" "bin/rig-capture"
+    ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-session-name.py" "bin/rig-watch-board.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig-session-reap.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks" "bin/rig-capture"
   )
   # Tracked .rig/ lives at $base/.rig for repo/exclude tracking, so it's just
   # another base-relative path. external/stealth tracking is handled below —
@@ -6326,14 +6326,14 @@ migrate_pre_split_global_brain() {
 }
 
 # ── TIP CATALOG ADOPTION (#1076) ─────────────────────────────────────────────
-# The pre-CLI tip catalog shipped before issue #722. It was recorded as a
-# user-owned file, so a plain upgrade would preserve it forever. Adoption is
-# allowed only for this exact content, unmodified since the manifest recorded
+# Tip catalogs shipped by prior releases. They were recorded as user-owned
+# files, so a plain upgrade would preserve them forever. Adoption is allowed
+# only for one of these exact contents, unmodified since the manifest recorded
 # it; any other catalog is preserved and the current one is written beside it.
 # The catalog is a shell script, so the incoming content is parsed before the
 # live file is replaced and restored from the upgrade backup if the installed
 # copy ever fails `bash -n`.
-CONTEXTUAL_TIPS_LEGACY_SHA256="52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8"
+CONTEXTUAL_TIPS_LEGACY_SHA256="52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8 03cb600d6f54bbffd851d30034a4c934e952f6f83d5d93ff0f2db1b131311038 70acd5c4655a9431c542ce35751de385a4eb30391c68737c58c1770b584d1cdd 4ec93c369a4017b3f1e9684332a525cbce989c962ee924b0a64843ebaccef96f db6afeda804a34a4f87883047a192a1b6740ec98744221e1891862209d9b6750"
 
 migrate_contextual_tips_catalog() {
   local src="$1" dest="$2" base="$3" rel="$4" manifest_file="${5:-$MANIFEST_FILE}"
@@ -6365,7 +6365,11 @@ migrate_contextual_tips_catalog() {
 
   # Adoption requires both proofs: the known pre-CLI content and an identical
   # manifest baseline. Anything else keeps the user's file.
-  if [[ -n "$dest_hash" && "$dest_hash" == "$CONTEXTUAL_TIPS_LEGACY_SHA256" &&
+  local shipped_catalog=false
+  case " $CONTEXTUAL_TIPS_LEGACY_SHA256 " in
+    *" $dest_hash "*) shipped_catalog=true ;;
+  esac
+  if [[ "$shipped_catalog" == true &&
         -n "$manifest_hash" && "$manifest_hash" == "$dest_hash" ]]; then
     check="$(mktemp "${TMPDIR:-/tmp}/rig-tips-check.XXXXXX")" || return 0
     if ! cp "$src" "$check" || ! bash -n "$check" 2>/dev/null; then
@@ -9739,7 +9743,9 @@ PYEOF
           fi
         }
 
-        printf "\n# The Rig — stealth mode: all Rig artifacts excluded from git tracking\n" >> "$GIT_EXCLUDE"
+        if ! grep -qxF "# The Rig — stealth mode: all Rig artifacts excluded from git tracking" "$GIT_EXCLUDE" 2>/dev/null; then
+          printf "\n# The Rig — stealth mode: all Rig artifacts excluded from git tracking\n" >> "$GIT_EXCLUDE"
+        fi
         _stealth_exclude "CLAUDE.md"
         _stealth_exclude "PROJECT_BRIEF.md"
         _stealth_exclude ".claude/"

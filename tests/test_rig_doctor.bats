@@ -2049,6 +2049,9 @@ assert "symlink" in v["detail"], v'
 }
 
 @test "#1074: a missing recorded voice CLI fails the vibe check" {
+  # The shared fixture installs the CLI so unrelated health counts stay stable;
+  # this test needs the recorded-but-missing state.
+  rm -f "$CASE_DIR/bin/rig-vibe"
   printf '{"schema_version":1,"agents":["claude"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   printf 'hash bin/rig-vibe\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
   python3 - "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'PY'

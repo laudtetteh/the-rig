@@ -91,7 +91,7 @@ _sha256() {
 is_rig_owned_stub() {
   local rel="$1"
   case "$rel" in
-    bin/rig|bin/rig-vibe|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
+    bin/rig|bin/rig-vibe|bin/rig-path.py|bin/rig-session-name.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
@@ -127,6 +127,7 @@ is_rig_owned_stub() {
   is_rig_owned "bin/rig-capture"
   is_rig_owned "bin/rig-watch-board.py"
   is_rig_owned "bin/rig-vibe"
+  is_rig_owned "bin/rig-session-name.py"
   is_rig_owned ".codex/skills/rig-sprint/SKILL.md"
 }
 
