@@ -24,7 +24,8 @@ project's ship gate.
            [--fixes-first] [--feature <slug>] [--chore]
            [--include #N,#M] [--exclude #N]
            [--watch always|off|once] [--watch-interval N] [--idle-interval N]
-           [--max-open-prs N] [--max-active-ci N] [--serialize]
+           [--max-open-prs N] [--max-active-ci N] [--ci-queue-wait N]
+           [--serialize]
            [--worktree|--in-place]
            [--dry-run] [--resume] [--report short|full] [--model <name>]
 ```
@@ -36,20 +37,31 @@ that session.
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--lanes N` \| `--lanes auto` | Target active lanes (4–6); `auto` = as many as the file graph allows. Lane count is independent of CI throughput | 5 |
+| `--lanes N` \| `--lanes auto` | Target active lanes; defaults to the target in `PROJECT_CONVENTIONS.md` (6–10 for this repo), else 5. `auto` = as many as the file graph allows. Lane count is independent of CI throughput | convention |
 | `--until empty\|prs\|release\|time <dur>` | Stop condition: board drained, a PR count reached, release ready, or a time bound | `empty` |
 | `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering; fixes first unless another type is named | `--fixes-first` |
 | `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |
 | `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
 | `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
 | `--max-open-prs N` | Stop *opening* PRs beyond N (review-queue guard). Does not limit lanes or CI runs | 8 |
-| `--max-active-ci N` | Maximum branches with an active CI matrix. A finished lane commits locally and parks its branch; the push waits for a free slot | 2 |
-| `--serialize` | One branch in CI at a time (equivalent to `--max-active-ci 1`) | off |
+| `--max-active-ci N` | Maximum concurrent **PR** matrix runs staged in CI. Main/push runs do not count. A finished lane commits locally and parks its branch until a PR slot frees. Range 1–6 | 3 |
+| `--ci-queue-wait N` | Stop staging new PR runs when any run has waited more than N minutes to start | 5 |
+| `--serialize` | One PR run at a time (equivalent to `--max-active-ci 1`) | off |
 | `--worktree` / `--in-place` | Isolated worktrees vs the current checkout | `--worktree` |
 | `--dry-run` | Print the preflight and lane plan; write no board and dispatch nothing | off |
 | `--resume` | Read the existing board and reconcile it with live state before acting | off |
 | `--report short\|full` | One-line board vs full lane detail | `short` |
 | `--model <name>` | Subagent model for lanes | harness default |
+
+### CI staging
+
+Keeping lanes busy and running CI are separate budgets. Stage at most
+`--max-active-ci` **PR** matrix runs (default 3, range 1–6); main's post-merge
+run never counts. A finished lane commits locally and parks its branch until a
+slot frees. If a run waits longer than `--ci-queue-wait` minutes (default 5),
+stop staging and merge — do not raise the window. Merging one staged PR
+invalidates the others under the up-to-date rule, so merge the older/smaller
+first and expect one rebuild.
 
 ## Loop
 

@@ -100,6 +100,10 @@ lane for each row and declare whether the lane is **exclusive** (one worker owns
 shared files), **parallel-safe** (disjoint files), or **sequenced** (later rows
 depend on earlier rows). Do not rely on branch names, conversation order, or
 implicit "same sprint" assumptions as the batch identity.
+Stage at most the `rig-lanes` CI window (`--max-active-ci`, default 3) of PR
+runs at once; main's post-merge run is excluded. A row past the window is
+**sequenced** for CI even when its files are parallel-safe: it keeps working
+locally and parks its branch until a run slot frees.
 
 ## 3. Launch and execute
 

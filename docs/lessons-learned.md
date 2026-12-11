@@ -1,6 +1,6 @@
 # Lessons learned
 
-Thirty documented pitfalls — from the original pilot project (#1-#13) through
+31 documented pitfalls — from the original pilot project (#1-#13) through
 The Rig's own ongoing development (#14 onward) — the failures that shaped The Rig.
 
 Every component in this system exists because something went wrong without it. These are the incidents, in the order they were discovered.
@@ -420,3 +420,14 @@ PR #975 added the operator upgrade runbook with an explicit "pending #963" label
 PR #1046 added a tracker-lookup Bash fence to `templates/project/.rig/processes/POST_MERGE_WORKFLOW.md` and regenerated the committed Bash-guard snapshot (the fence landed at line 368). PR #1040 then inserted one earlier line in the same file. Each PR was green at its own head: its checks covered that head plus the `main` it was written against, not the tree the other PR would produce by landing first. Neither CI run ever built the combination, and `main` failed `every shipped Bash fence matches the committed snapshot` — 2 entries differ, 1 new allowed fence. #1059 fixed it forward by moving the recorded line from 368 to 369.
 
 **Fix:** `ci.yml` now also triggers on `merge_group`, so a merge-queue candidate runs the same plan/shard/static/security matrix on the combined result before it lands (#1065, part of #1060). Lesson: green at the reviewed head is not green at the merge result. Gate on the combined tree — a merge queue, or branch protection that requires branches to be up to date — and when two open PRs touch the same indexed artifact, re-run the artifact checks locally against current `main` before merging either.
+
+---
+
+## 31. The required-check list was pinned to names that embed computed weights
+
+**Date**: 2026-12-11
+**Area**: CI, branch protection, release gating
+
+`main`'s ruleset required 20 individual CI checks, including every shard job. Shard check names embed their planned weight (`bats test suite (shard 3, ~693.7s)`), and a re-plan moved the plan from `~843s` to `~848s`. Every shard's *name* changed, so a green PR reported 23/23 passing checks and still showed `BLOCKED` — the ruleset was waiting for check names that no run would ever emit again. The failure is silent: GitHub reports only "blocked", not which context is missing. The same PR also exposed a second mismatch: the ruleset required `GitGuardian`, while the check actually reports as `GitGuardian Security Checks`.
+
+**Fix:** one aggregate `ci gate` job now `needs` every matrix/static/security/macOS job and fails on any non-success; the ruleset requires `ci gate` and the exact reported GitGuardian context, with up-to-date branches (#1078). The merge queue was rejected by the repository API (422), so up-to-date is the enforced equivalent; the `merge_group` trigger remains for a future queue. Lesson: never pin a required check to a name that contains a computed value, and copy a required context from a completed run's rollup rather than typing it.

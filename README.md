@@ -153,7 +153,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
 | GitHub templates | `templates/project/.github/` | PR template + 3 issue templates |
 | Installer | `install.sh` | Interactive setup script — handles both layers |
-| CI | `.github/workflows/ci.yml` | Runs the sharded Bats suite on pushes to main and PRs targeting main |
+| CI | `.github/workflows/ci.yml` | Plans and runs the sharded Bats suite plus the static, security, and macOS ports, and reports one aggregate `ci gate` on pushes to main and PRs targeting main |
 
 ---
 
@@ -549,6 +549,7 @@ rather than blocking the whole command.
 /rig-run [slug]        →  run a single specific task
 /rig-sprint            →  current conflict-aware wave planner for already-qualified task files
 /rig-sprint [slug …]   →  sprint over a specific set of tasks only
+/rig-lanes            →  drive the board with the project's lane target (6–10 here), a PR-run staging window, one all-open-PR watcher, and refill-on-free
 ```
 
 **Ship and debug**

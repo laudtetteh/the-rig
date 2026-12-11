@@ -8,7 +8,7 @@
 > global selection is rejected. This is per-provider capability, not a uniform
 > surface — see [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md).
 >
-> **Basis:** `VERSION` 1.36.0. The #963 baseline-render change is merged
+> **Basis:** `VERSION` 1.37.0. The #963 baseline-render change is merged
 > (PR #971). Section 7 documents it as current behaviour: each path's manifest
 > entry records the render values it was installed with, a retired path's
 > baseline is retried with the legacy rendering, and a refusal names the
@@ -167,9 +167,26 @@ and `local` mode, the project-root `.rig-backup/` is ignored through
 `/.rig-backup/` in `.git/info/exclude`; `$RIG_DIR/.gitignore` also ignores its
 own backup directory. `stealth` excludes `.rig-backup/` automatically.
 
-Nothing prunes reports, conflict reports, or timestamped backups today, except
-the preflight snapshot, which keeps the five most recent. Retention is planned
-in #928 (section 9).
+Reports and finalized backups are retained without deleting anything by
+default. `rig upgrade reports prune` keeps 10 reports per base and
+`rig upgrade backups prune` keeps 5, each acting only when the eligible count
+exceeds the keep value and the entry is older than 14 days, as a dry run unless
+`--confirm` is given. A confirmed prune moves entries into
+`<base>/.rig-backup/.quarantine/<stamp>/`; `rig upgrade quarantine list|restore`
+rounds it out, and `purge --stamp <stamp>` is the only deletion path. In-progress
+journals, layer-in-progress records, and rollback-referenced directories are
+never pruned. The preflight snapshot keeps the five most recent.
+
+### Global-layer report
+
+A global upgrade writes its own report at
+`$HOME/.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` with a `0700` metadata
+directory beside it, after the deferred run stamp and under the global writer
+lock. It names both provider roots (Claude and Codex) with before/after manifest
+and metadata digests, `selected`, and `changed`. A first global install writes
+no report. It is **not** a rollback contract: `rig upgrade rollback` is
+project-only and refuses a global report. OpenCode has no global layer, so it
+never appears here.
 
 ---
 
@@ -355,13 +372,16 @@ If a legacy `.in-progress` exists **without** a readable `.journal`, there is
 nothing to replay. The ordinary upgrade refuses with:
 
 ```
-An interrupted upgrade transaction exists at <base>/.rig-backup/.in-progress;
-recovery is required.
+Unsafe upgrade transaction: <base>/.rig-backup/.in-progress
 ```
 
-and exits `1`. `--recover` cannot clear that: it exits `0` and leaves the
-directory in place. Inspect the directory, preserve anything you need, and move
-it aside before re-running. Do not delete it blindly when a journal is present.
+and exits `1`. `--recover` does not replay a journal-less directory. In the
+legacy case, with no layer record, it exits `0` and leaves the directory in
+place whether it is empty or not. With an open layer record, an empty directory
+is removed and a non-empty one is refused with exit `2` and
+`pending transaction lacks a journal and is not empty`. Inspect the directory,
+preserve anything you need, and move it aside before re-running. Do not delete
+it blindly when a journal is present.
 
 #### Global writer lock
 
