@@ -45,6 +45,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `bin/rig-session-name.py` is classified as Rig-owned and included in the preflight snapshot, so a fresh install and every later upgrade update it instead of freezing it as a user file (#1046, #1074).
+- A no-op upgrade writes no report: the stealth `.git/info/exclude` header is written only when absent, and a manifest-only `--repair-stale` run writes no file report. The manifest change is atomic and idempotent; rolling it back would restore a known-stale entry, so no report is offered (#1074).
+
 - Upgrade convergence recovers a legacy base retarget by manifest hash: the old base branch is inferred from unchanged template lines, and convergence requires the historical rendered file's exact recorded SHA-256. Ambiguous or unproven cases refuse, candidate scanning is bounded, and generated Codex mirrors replay the same candidates (#1022).
 - Rollback resolves targets from manifest ownership, accepting a Rig-writer source, and doctor distinguishes a customization from manifest drift instead of reporting one as the other (#1012).
 - Rollback deletes a file the same upgrade created even when the metadata snapshot records `owner: user`, and it now requires a successfully parsed pre-run manifest before removing a user-owned file, treating a malformed entry as evidence that the path existed and staying fail-closed when that manifest is missing (#1017, #1027).
