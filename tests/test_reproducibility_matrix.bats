@@ -259,7 +259,10 @@ PY
 @test "every product combination is scheduled or excluded with a reason" {
   run python3 "$VALIDATOR" "$PLAN"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"96 product cells"* ]]
+  case "$output" in
+    *"96 product cells"*) ;;
+    *) echo "validator output did not report the full product: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: dropping a case without an exclusion fails the plan" {
@@ -272,7 +275,10 @@ json.dump(document, open(sys.argv[2], "w"))
 PY
   run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/dropped.json"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"neither a case nor excluded"* ]]
+  case "$output" in
+    *"neither a case nor excluded"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: an exclusion with no real reason fails the plan" {
@@ -285,7 +291,10 @@ json.dump(document, open(sys.argv[2], "w"))
 PY
   run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/reasonless.json"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"reason"* ]]
+  case "$output" in
+    *"reason"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: a dead exclusion rule fails the plan" {
@@ -302,7 +311,10 @@ json.dump(document, open(sys.argv[2], "w"))
 PY
   run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/dead.json"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"scheduled"* ]]
+  case "$output" in
+    *"scheduled"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: a duplicated case fails the plan" {
@@ -315,7 +327,10 @@ json.dump(document, open(sys.argv[2], "w"))
 PY
   run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/dupe.json"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"duplicates"* ]]
+  case "$output" in
+    *"duplicates"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: a dropped dimension fails the plan" {
@@ -335,7 +350,10 @@ PY
     "$WORKFLOW" > "$BATS_TEST_TMPDIR/no-rollback.yml"
   run check_structure "$BATS_TEST_TMPDIR/no-rollback.yml" "$PLAN"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"rollback"* ]]
+  case "$output" in
+    *"rollback"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: a workflow that runs on pull requests is rejected" {
@@ -347,7 +365,10 @@ pathlib.Path(sys.argv[2]).write_text(text.replace("on:\n", "on:\n  pull_request:
 PP
   run check_structure "$BATS_TEST_TMPDIR/pr.yml" "$PLAN"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"pull_request"* ]]
+  case "$output" in
+    *"pull_request"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: a workflow that never upgrades is rejected" {
@@ -355,7 +376,10 @@ PP
     > "$BATS_TEST_TMPDIR/no-upgrade.yml"
   run check_structure "$BATS_TEST_TMPDIR/no-upgrade.yml" "$PLAN"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upgrade"* ]]
+  case "$output" in
+    *"upgrade"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "the docs state what the matrix covers and what stays manual" {
@@ -371,5 +395,8 @@ PP
 
 @test "seeded: a doc without the workflow name is rejected" {
   grep -v 'reproducibility\.yml' "$DOC" > "$BATS_TEST_TMPDIR/no-workflow.md"
-  ! docs_name_workflow "$BATS_TEST_TMPDIR/no-workflow.md"
+  if docs_name_workflow "$BATS_TEST_TMPDIR/no-workflow.md"; then
+    echo "checker accepted a doc that does not name the workflow"
+    return 1
+  fi
 }
