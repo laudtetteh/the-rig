@@ -927,6 +927,10 @@ overwrite. In stealth or external tracking mode, backups go to
 `$EXTERNAL_RIG_DIR/backups/<timestamp>/` instead — so they never surface in the
 project's git status. Nothing is ever lost.
 
+After a successful run the installer also writes a per-layer
+`.rig-state.json` record. It carries layer-level facts, not per-file hashes;
+see [install state and upgrade migrations](install-state-and-migrations.md).
+
 ### Manifest metadata and provenance fields
 
 Alongside the plain-text `$RIG_DIR/memory/.rig-manifest` (hash + path, one line per
