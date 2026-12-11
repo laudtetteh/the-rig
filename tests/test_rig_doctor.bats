@@ -2007,3 +2007,139 @@ assert "expected in the source repository" not in c["codex_skill_parity"]["detai
 assert "codex_skill_parity" not in d["context"]["source_advisories"], d["context"]
 assert c["claude_commands"]["state"] == "advisory", c["claude_commands"]'
 }
+
+# ── #1074 / #1076: voice state, Codex hook trust, OpenCode parity ─────────────
+
+@test "#1074: doctor reports the active voice and every installed CLI root" {
+  mkdir -p "$CASE_DIR/bin" "$HOME/.claude/bin" "$HOME/.agents/bin" "$HOME/.rig"
+  cp "$BATS_TEST_DIRNAME/../templates/global/bin/rig-vibe" "$CASE_DIR/bin/rig-vibe"
+  cp "$CASE_DIR/bin/rig-vibe" "$HOME/.claude/bin/rig-vibe"
+  cp "$CASE_DIR/bin/rig-vibe" "$HOME/.agents/bin/rig-vibe"
+  chmod +x "$CASE_DIR/bin/rig-vibe" "$HOME/.claude/bin/rig-vibe" "$HOME/.agents/bin/rig-vibe"
+  printf '{"schema_version":1,"agents":["claude","codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  printf '{"schema_version":1,"name":"joe","intensity":"low","set_at":"2026-12-11T00:00:00Z","source":"rig-vibe"}\n' \
+    > "$HOME/.rig/vibe.json"
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "pass", v
+assert "active joe/low" in v["detail"], v
+assert "project, claude, codex" in v["detail"], v'
+
+  # Corrupt and symlinked state are advisories: the CLI falls back to the
+  # shipped default and writes nothing.
+  printf 'not json\n' > "$HOME/.rig/vibe.json"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "advisory", v
+assert "falls back to the shipped default" in v["detail"], v'
+  rm -f "$HOME/.rig/vibe.json"
+  ln -s /definitely/missing "$HOME/.rig/vibe.json"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "advisory", v
+assert "symlink" in v["detail"], v'
+}
+
+@test "#1074: a missing recorded voice CLI fails the vibe check" {
+  printf '{"schema_version":1,"agents":["claude"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  printf 'hash bin/rig-vibe\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
+  python3 - "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'PY'
+import json, sys
+json.dump({"schema_version": 1, "entries": {"bin/rig-vibe": {"owner": "rig"}}},
+          open(sys.argv[1], "w"))
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "fail", v
+assert "bin/rig-vibe" in v["detail"], v
+assert "upgrade" in v.get("fix",""), v'
+}
+
+@test "#1076: Codex hook trust fails when no approval is recorded and advises when it is" {
+  mkdir -p "$CASE_DIR/.codex/hooks"
+  printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  cat > "$CASE_DIR/.codex/hooks.json" <<'JSON'
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash x"}]}],
+          "UserPromptSubmit":[{"hooks":[{"type":"command","command":"bash x"}]}]}}
+JSON
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+t=c["codex_hook_trust"]
+assert t["state"] == "fail", t
+assert "no hook trust is recorded" in t["detail"], t
+assert "session_start" in t["detail"] and "user_prompt_submit" in t["detail"], t
+assert "/hooks" in t.get("fix",""), t'
+
+  # One event recorded is not enough: only events present in hooks.json count.
+  mkdir -p "$HOME/.codex"
+  cat > "$HOME/.codex/config.toml" <<'TOML'
+[hooks.state."project:.codex/hooks.json:session_start:0:0"]
+trusted_hash = "sha256:abc"
+trusted_content_hash = "sha256:def"
+TOML
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+t=c["codex_hook_trust"]
+assert t["state"] == "fail", t
+assert "user_prompt_submit" in t["detail"], t
+assert "no persisted Codex trust for: user_prompt_submit" in t["detail"], t'
+
+  # Both events recorded: advisory, never a pass, because doctor does not
+  # recompute Codex's hash and any hooks.json change re-arms the review.
+  cat > "$HOME/.codex/config.toml" <<'TOML'
+[hooks.state."project:.codex/hooks.json:session_start:0:0"]
+trusted_hash = "sha256:abc"
+[hooks.state."project:.codex/hooks.json:user_prompt_submit:0:0"]
+trusted_hash = "sha256:def"
+TOML
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+t=c["codex_hook_trust"]
+assert t["state"] == "advisory", t
+assert "cannot be verified" in t["detail"], t
+assert "re-arms the review" in t["detail"], t'
+}
+
+@test "#1074: OpenCode session adapter import/export parity is checked statically" {
+  mkdir -p "$CASE_DIR/.opencode/plugins" "$CASE_DIR/.opencode/rig-session"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-session.ts" \
+    "$CASE_DIR/.opencode/plugins/rig-session.ts"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-session/core.mjs" \
+    "$CASE_DIR/.opencode/rig-session/core.mjs"
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_session_import_parity"]
+assert p["state"] == "pass", p
+assert "named imports resolve" in p["detail"], p'
+
+  # Remove one export the adapter imports: the runtime would fail to bind.
+  python3 - "$CASE_DIR/.opencode/rig-session/core.mjs" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+text = text.replace("export function decide({", "function decide({")
+path.write_text(text)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_session_import_parity"]
+assert p["state"] == "fail", p
+assert "decide" in p["detail"], p'
+}

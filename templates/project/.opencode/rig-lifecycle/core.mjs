@@ -286,7 +286,7 @@ function normalizeTokens(tokens) {
 // safe to touch and whether the collector output is genuine catalog copy.
 //
 // `TIP_SOURCE` is `startup` because OpenCode does not distinguish a fresh
-// session from a resume at the context hook. `collect_contextual_tip` treats
+// session from a resume at the context hook. `select_contextual_tip` treats
 // `startup` and `resume` identically, so the choice cannot change which tip is
 // selected.
 export const TIP_SOURCE = "startup";
@@ -333,9 +333,9 @@ export function selectTipContext(event) {
   return { ok: true, sessionID };
 }
 
-/** A derived (child or fork) session never receives a tip. */
+/** Only a `parentID` child (a subagent) is skipped; a user fork is not. */
 export function isDerivedSession(info) {
-  return isRecord(info) && (Boolean(info.parentID) || Boolean(info.fork));
+  return isRecord(info) && Boolean(info.parentID);
 }
 
 /**
@@ -354,6 +354,22 @@ export function tipFromOutput(raw) {
 /** The one part shape the fixture proved for `context.system`. */
 export function tipInjectionPart(text) {
   return { type: "text", text };
+}
+
+/**
+ * Parse `select_contextual_tip` output (`<id>\t<copy>`) into a deliverable
+ * candidate. The id is what the caller marks after a successful push; the copy
+ * must still be genuine catalog text. Returns `null` for anything else.
+ */
+export function tipCandidate(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.replace(/\r\n/g, "\n").trim();
+  const tab = text.indexOf("\t");
+  if (tab <= 0) return null;
+  const id = text.slice(0, tab).trim();
+  const copy = tipFromOutput(text.slice(tab + 1));
+  if (!/^[a-z][a-z0-9-]*$/.test(id) || !copy) return null;
+  return { id, text: copy };
 }
 
 /**
@@ -391,12 +407,15 @@ export function within(promise, ms) {
  * `getSession` must resolve a session's native record; it is bounded by
  * `lookupMs` and any rejection or timeout fails closed (no tip) because an
  * unknown identity cannot be proven to be a user session. `collect` returns
- * catalog output. A fresh injector is a fresh process: the in-memory guard is
- * per process, and the catalog's own sentinel file is the cross-process guard.
+ * either catalog copy or `{ id, text }`; the id is handed to `mark` only
+ * after the copy was pushed into `system`, so a failed delivery never spends
+ * the tip's sentinel. A fresh injector is a fresh process: the in-memory guard
+ * is per process, and the catalog's own sentinel is the cross-process guard.
  */
 export function createTipInjector({
   getSession,
   collect,
+  mark,
   log = () => {},
   lookupMs = TIP_SESSION_LOOKUP_MS,
 }) {
@@ -421,15 +440,38 @@ export function createTipInjector({
     if (!lookup.ok) return false;
     if (isDerivedSession(lookup.value)) return false;
 
-    let tip = null;
+    let collected;
     try {
-      tip = tipFromOutput(await collect());
+      collected = await collect();
     } catch {
       return false;
     }
+    let tip = null;
+    let candidateID = null;
+    if (typeof collected === "string") {
+      tip = tipFromOutput(collected);
+    } else if (isRecord(collected)) {
+      tip = tipFromOutput(collected.text);
+      if (typeof collected.id === "string" && /^[a-z][a-z0-9-]*$/.test(collected.id)) {
+        candidateID = collected.id;
+      }
+    }
     if (!tip) return false;
     event.system.push(tipInjectionPart(tip));
-    log({ kind: "tip.injected", sessionID: target.sessionID, chars: tip.length });
+    log({ kind: "tip.injected", sessionID: target.sessionID, chars: tip.length, id: candidateID });
+    // The one-time sentinel is written only after the push above. A mark
+    // failure is logged and never retried within the session; the tip was
+    // already delivered, so it must not become an error.
+    if (candidateID && typeof mark === "function") {
+      try {
+        const marked = await within(mark(candidateID), TIP_TIMEOUT_MS);
+        if (!marked.ok) {
+          log({ kind: "tip.mark_failed", sessionID: target.sessionID, id: candidateID });
+        }
+      } catch {
+        log({ kind: "tip.mark_failed", sessionID: target.sessionID, id: candidateID });
+      }
+    }
     return true;
   };
 }

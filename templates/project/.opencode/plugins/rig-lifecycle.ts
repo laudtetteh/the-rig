@@ -13,8 +13,11 @@
 // text part appended there reaches the model request. At most one tip is
 // collected per session per process, through the same project-local
 // `.rig/contextual-tips.sh` catalog and one-tip/sentinel rules Claude Code and
-// Codex use. The collector is a local shell call with a fixed timeout; it is
-// never retried within the session and a malformed or unexpected payload
+// Codex use. Selection and marking are separate (#1076): the collector returns
+// `{ id, text }` without spending a sentinel, and the `--mark <id>` CLI runs
+// only after the part was pushed. A `parentID` child (subagent) is skipped; a
+// user fork is not. The collector is a local shell call with a fixed timeout;
+// it is never retried within the session and a malformed or unexpected payload
 // yields no tip. No observation record is ever injected.
 //
 // It does not persist a Rig session record, bind session identity, or claim
@@ -43,7 +46,7 @@ import {
   resolveRigDir,
   resolveTipCatalogPath,
   shouldRotateLog,
-  tipFromOutput,
+  tipCandidate,
 } from "../rig-lifecycle/core.mjs"
 
 function redact(value) {
@@ -93,11 +96,11 @@ export default {
     }
     const dedupe = createDeduplicator()
 
-    // Run the unchanged project-local catalog with a fixed timeout. Resolves to
-    // validated catalog copy or null; it never rejects and never writes to the
-    // session's stdout/stderr.
+    // Run the unchanged project-local catalog with a fixed timeout. Selection
+    // is separate from marking (#1076): this returns `{ id, text }` and never
+    // writes a sentinel, so a failed push cannot consume the tip's cooldown.
     const collectTip = (root: string, rigDir: string) =>
-      new Promise<string | null>((resolve) => {
+      new Promise<{ id: string; text: string } | null>((resolve) => {
         const script = resolveTipCatalogPath(rigDir)
         try {
           if (!statSync(script).isFile()) return resolve(null)
@@ -105,7 +108,7 @@ export default {
           return resolve(null)
         }
         let settled = false
-        const finish = (value: string | null) => {
+        const finish = (value: { id: string; text: string } | null) => {
           if (settled) return
           settled = true
           resolve(value)
@@ -114,7 +117,7 @@ export default {
         try {
           child = spawn(
             "bash",
-            ["-c", 'source "$1" 2>/dev/null || exit 0; collect_contextual_tip', "rig-tips", script],
+            ["-c", 'source "$1" 2>/dev/null || exit 0; select_contextual_tip', "rig-tips", script],
             {
               cwd: root,
               env: {
@@ -155,7 +158,55 @@ export default {
         })
         child.on("close", (code: number | null) => {
           clearTimeout(timer)
-          finish(code === 0 ? tipFromOutput(out) : null)
+          finish(code === 0 ? tipCandidate(out) : null)
+        })
+      })
+
+    // Mark a delivered tip through the catalog CLI. This runs only after the
+    // copy reached `system`; a failure is reported as a log record and the
+    // sentinel stays unspent for a later session.
+    const markTip = (root: string, rigDir: string, id: string) =>
+      new Promise<boolean>((resolve) => {
+        let settled = false
+        const finish = (value: boolean) => {
+          if (settled) return
+          settled = true
+          resolve(value)
+        }
+        let child: any
+        try {
+          child = spawn(
+            "bash",
+            [resolveTipCatalogPath(rigDir), "--mark", id],
+            {
+              cwd: root,
+              env: { ...process.env, REPO: root, RIG_DIR: rigDir, RIG_AGENT: "opencode" },
+              stdio: ["ignore", "ignore", "ignore"],
+              detached: process.platform !== "win32",
+            },
+          )
+        } catch {
+          return finish(false)
+        }
+        const timer = setTimeout(() => {
+          try {
+            if (process.platform !== "win32" && child.pid) {
+              process.kill(-child.pid, "SIGKILL")
+            } else {
+              child.kill("SIGKILL")
+            }
+          } catch {
+            // A process that already exited needs no kill.
+          }
+          finish(false)
+        }, TIP_TIMEOUT_MS)
+        child.on("error", () => {
+          clearTimeout(timer)
+          finish(false)
+        })
+        child.on("close", (code: number | null) => {
+          clearTimeout(timer)
+          finish(code === 0)
         })
       })
 
@@ -169,6 +220,10 @@ export default {
       collect: () => {
         const root: string = ctx?.location?.directory || initialRoot
         return collectTip(root, resolveRigDir(root))
+      },
+      mark: (id: string) => {
+        const root: string = ctx?.location?.directory || initialRoot
+        return markTip(root, resolveRigDir(root), id)
       },
       log,
     })
