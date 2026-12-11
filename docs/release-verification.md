@@ -106,6 +106,18 @@ settings, not code. An owner must, after this workflow is on `main`:
    the queue run appears under `gh-readonly-queue/main/pr-<n>-<sha>` with the
    full matrix, not just the PR's checks.
 
+The required list has three naming traps. Shard checks are named with their
+planned weight (`bats test suite (shard 3, ~693.7s)`), so a re-plan that changes
+the shard count or any weight changes the name and a rule pinned to it silently
+stops matching — prefer the names that embed no computed value (`plan bats
+shards`, `bats test suite (shard coverage check)`, `shell and static checks`,
+`security and recovery gates`) and re-check the list after every shard re-plan.
+Confirm that GitGuardian reports on `merge_group` refs before requiring it for
+the queue; if it does not, keep it required on pull requests and leave it out of
+the queue's set, or every candidate waits for a check that never reports. Never
+select `review label gate` for the queue: it is intentionally not triggered for
+merge groups.
+
 Until step 5 succeeds, nothing has changed: the trigger alone tests candidates
 only if a queue produces them.
 
