@@ -1,6 +1,6 @@
 # Lessons learned
 
-Twenty-nine documented pitfalls — from the original pilot project (#1-#13) through
+Thirty documented pitfalls — from the original pilot project (#1-#13) through
 The Rig's own ongoing development (#14 onward) — the failures that shaped The Rig.
 
 Every component in this system exists because something went wrong without it. These are the incidents, in the order they were discovered.
@@ -409,3 +409,14 @@ Three separate tests written the same day could not fail. One wrapped a prose ch
 PR #975 added the operator upgrade runbook with an explicit "pending #963" label, and its own drift test requires that label to be dropped **once #963 merges**. PR #971 was #963. Both were reviewed and green at their own heads, and they were merged minutes apart — #975 first, then #971. The second merge turned `main` red without changing a line of either PR.
 
 **Fix:** a hotfix branch dropped the label and restated the merged behaviour. Lesson: a test that pins a transition between two PRs belongs to the merge that completes the transition. Either land the label removal in the second PR, or merge both together with the removal included.
+
+---
+
+## 30. Green at each PR head was not green at the merge result
+
+**Date**: 2026-12-10
+**Area**: CI, merge sequencing, generated artifacts
+
+PR #1046 added a tracker-lookup Bash fence to `templates/project/.rig/processes/POST_MERGE_WORKFLOW.md` and regenerated the committed Bash-guard snapshot (the fence landed at line 368). PR #1040 then inserted one earlier line in the same file. Each PR was green at its own head: its checks covered that head plus the `main` it was written against, not the tree the other PR would produce by landing first. Neither CI run ever built the combination, and `main` failed `every shipped Bash fence matches the committed snapshot` — 2 entries differ, 1 new allowed fence. #1059 fixed it forward by moving the recorded line from 368 to 369.
+
+**Fix:** `ci.yml` now also triggers on `merge_group`, so a merge-queue candidate runs the same plan/shard/static/security matrix on the combined result before it lands (#1065, part of #1060). Lesson: green at the reviewed head is not green at the merge result. Gate on the combined tree — a merge queue, or branch protection that requires branches to be up to date — and when two open PRs touch the same indexed artifact, re-run the artifact checks locally against current `main` before merging either.
