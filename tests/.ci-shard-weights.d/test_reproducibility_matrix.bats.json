@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_reproducibility_matrix.bats",
+  "measurements": [
+    {
+      "seconds": 10.3,
+      "sources": {
+        "analysis_head": "9be7f74",
+        "log_files": [
+          "local: three /usr/bin/time -p runs of the 15-test file, working tree based on origin/main 9be7f74 (10.18, 10.34, 10.46 s wall)"
+        ],
+        "test_count": 15,
+        "method": "median of three local bats runs on an M-series Mac. The file is static: it parses the workflow, runs tests/repro-matrix-plan.py over the case plan, and runs the same validator and checker against mutated temp copies. It starts no installer.",
+        "run_conclusion": "local only; no hosted run has included this file yet",
+        "selection": "measured median, rounded to 0.1 s. Replace with the hosted per-file TAP interval from the first CI run that includes it; a static check of this shape should not move much, but the repository rule is measured-not-guessed."
+      }
+    }
+  ]
+}

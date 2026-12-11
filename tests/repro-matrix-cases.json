@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "axes": {
+    "version": ["previous", "current"],
+    "tracking": ["repo", "local", "external", "stealth"],
+    "providers": ["claude", "codex", "opencode", "all"],
+    "class": ["pristine", "customized", "conflict"]
+  },
+  "cases": [
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "pristine"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "customized"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "conflict"},
+    {"version": "previous", "tracking": "local", "providers": "claude", "class": "pristine"},
+    {"version": "previous", "tracking": "local", "providers": "claude", "class": "customized"},
+    {"version": "previous", "tracking": "local", "providers": "claude", "class": "conflict"},
+    {"version": "previous", "tracking": "external", "providers": "claude", "class": "pristine"},
+    {"version": "previous", "tracking": "external", "providers": "claude", "class": "customized"},
+    {"version": "previous", "tracking": "external", "providers": "claude", "class": "conflict"},
+    {"version": "previous", "tracking": "stealth", "providers": "claude", "class": "pristine"},
+    {"version": "previous", "tracking": "stealth", "providers": "claude", "class": "customized"},
+    {"version": "previous", "tracking": "stealth", "providers": "claude", "class": "conflict"},
+
+    {"version": "previous", "tracking": "repo", "providers": "codex", "class": "pristine"},
+    {"version": "previous", "tracking": "repo", "providers": "opencode", "class": "pristine"},
+    {"version": "previous", "tracking": "repo", "providers": "all", "class": "pristine"},
+    {"version": "previous", "tracking": "repo", "providers": "all", "class": "customized"},
+    {"version": "previous", "tracking": "repo", "providers": "all", "class": "conflict"},
+
+    {"version": "current", "tracking": "repo", "providers": "claude", "class": "pristine"},
+    {"version": "current", "tracking": "local", "providers": "claude", "class": "pristine"},
+    {"version": "current", "tracking": "external", "providers": "claude", "class": "pristine"},
+    {"version": "current", "tracking": "stealth", "providers": "claude", "class": "pristine"},
+
+    {"version": "current", "tracking": "repo", "providers": "codex", "class": "pristine"},
+    {"version": "current", "tracking": "repo", "providers": "opencode", "class": "pristine"},
+    {"version": "current", "tracking": "repo", "providers": "all", "class": "pristine"}
+  ],
+  "exclusions": [
+    {
+      "when": {"version": ["previous"], "providers": ["codex", "opencode", "all"],
+                "tracking": ["local", "external", "stealth"]},
+      "reason": "Provider generation is independent of where .rig/ lives: the installer writes the same .codex/ or .opencode/ payload for repo, local, external and stealth. Tracking coverage runs on the claude cells and provider coverage runs on repo, so this cross product would re-run installation, not the upgrade convergence path the matrix exists to prove."
+    },
+    {
+      "when": {"version": ["previous"], "providers": ["codex", "opencode"],
+                "tracking": ["repo"], "class": ["customized", "conflict"]},
+      "reason": "The all-provider cells already cross a mixed provider tree with both customization classes at repo tracking. codex-only and opencode-only repeat the same convergence engine over fewer files, and the class dimension adds no branch that the mixed tree does not already take."
+    },
+    {
+      "when": {"version": ["current"], "providers": ["claude"], "class": ["customized"]},
+      "reason": "A current-to-current upgrade of a customized tree is exactly the second apply of every previous-baseline customized cell, which already asserts marker preservation, zero review, and no byte change on the current installer."
+    },
+    {
+      "when": {"version": ["current"], "providers": ["claude"], "class": ["conflict"]},
+      "reason": "A conflicting hunk needs an upstream change, and current-to-current has none by construction. The conflict path at the current installer is the second apply of every previous-baseline conflict cell, not a separate fixture."
+    },
+    {
+      "when": {"version": ["current"], "providers": ["codex", "opencode", "all"],
+                "tracking": ["local", "external", "stealth"]},
+      "reason": "Provider coverage at the current baseline is sampled at repo tracking; provider times tracking is covered at the previous baseline, where the version boundary makes the combination meaningful. At current it only repeats installation work."
+    },
+    {
+      "when": {"version": ["current"], "providers": ["codex", "opencode", "all"],
+                "tracking": ["repo"], "class": ["customized", "conflict"]},
+      "reason": "customized and conflict at the current baseline are covered by the second apply of the same provider's previous-baseline cell. With no upstream delta there is no provider-specific convergence path left to exercise."
+    }
+  ]
+}
