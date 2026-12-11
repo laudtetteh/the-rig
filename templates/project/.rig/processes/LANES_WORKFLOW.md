@@ -189,8 +189,8 @@ For each candidate:
 - Tickets sharing a hot file go on one branch as separate commits and one PR.
 - If the file graph is saturated, do not open another lane. Switch to review and
   merge, and say which hot file bound the count.
-- Fill to the target (`--lanes`, default 5) or to graph saturation, whichever is
-  lower. `--lanes auto` means as many as the file graph allows. **CI throughput
+- Fill to the target (`--lanes`, default from `PROJECT_CONVENTIONS.md`, else 5)
+  or to graph saturation, whichever is lower. `--lanes auto` means as many as the file graph allows. **CI throughput
   never caps the lane count**; it caps how many branches have an active run
   (`--max-active-ci`, default 3, range 1–6; main runs excluded).
 
