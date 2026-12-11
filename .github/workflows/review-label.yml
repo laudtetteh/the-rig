@@ -9,6 +9,15 @@ name: Review label
 #     run under its concurrency group and start another full shard matrix.
 #   * The check is a single `gh pr view` plus a short Python script. Keeping it
 #     out of the matrix means label edits cost seconds, not twenty jobs.
+#
+# Deliberately NOT triggered by `merge_group` (#1060). A queue candidate is a
+# merge commit, not a pull request: `github.event.pull_request` does not exist,
+# and the review label lives on the PR, not on the candidate. Re-checking it
+# against the merge group would only re-read state the PR run already judged.
+# The workflow is therefore not a required check for the queue; do not add
+# `merge_group` here without first parsing the PR number out of
+# `merge_group.head_ref` (refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>) —
+# adding the trigger as-is would fail every candidate on an empty event.
 on:
   pull_request:
     branches: [main]
