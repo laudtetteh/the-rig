@@ -52,7 +52,7 @@ say "the upgrade failed" ([§5.5](#55-failure-reporting)).
 `.github/workflows/reproducibility.yml` is deliberately separate from `ci.yml`,
 is **not** triggered by `pull_request`, and is **not** a required check. It
 exists so that "an upgrade preserves user work and then stops changing the
-tree" is proven against real installers, not only against the unit-level merge
+tree" can be proven against real installers, not only against the unit-level merge
 cases. The workflow is designed to prove that; **no hosted cell has completed
 yet**, so the property remains unproven until the first green run.
 

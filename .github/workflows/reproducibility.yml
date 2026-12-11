@@ -60,7 +60,13 @@ jobs:
         run: |
           {
             printf '## Reproducibility matrix\n\n'
-            printf '| case | status | detail |\n|---|---|---|\n'
+            printf '| version | tracking | providers | class |\n|---|---|---|---|\n'
+            python3 - <<'PY'
+          import json
+          d = json.load(open("tests/repro-matrix-cases.json"))
+          for c in d["cases"]:
+              print(f'| {c["version"]} | {c["tracking"]} | {c["providers"]} | {c["class"]} |')
+          PY
           } >> "$GITHUB_STEP_SUMMARY"
 
   reproduce:
