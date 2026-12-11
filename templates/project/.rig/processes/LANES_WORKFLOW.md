@@ -187,10 +187,12 @@ For each candidate:
 - A lane may start only if it owns named files and none overlaps an active
   lane's owned files.
 - Tickets sharing a hot file go on one branch as separate commits and one PR.
-- If the file graph or CI throughput is saturated, do not open another lane.
-  Switch to review and merge, and say which constraint bound the count.
-- Fill to the target (`--lanes`, default 5) or to saturation, whichever is lower.
-  `--lanes auto` means as many as the file graph and CI allow.
+- If the file graph is saturated, do not open another lane. Switch to review and
+  merge, and say which hot file bound the count.
+- Fill to the target (`--lanes`, default 5) or to graph saturation, whichever is
+  lower. `--lanes auto` means as many as the file graph allows. **CI throughput
+  never caps the lane count**; it caps how many branches have an active run
+  (`--max-active-ci`, default 2).
 
 ## Step 3 — Operate each lane
 
@@ -407,8 +409,8 @@ The refill rule is the point of this workflow.
    and `ready-to-merge`. A lane `blocked` on a human approval does not count.
 2. If the count is below target and the queue has a non-overlapping item,
    dispatch it now, in the same turn.
-3. Otherwise record the exact constraint: a hot file (name it), CI saturation
-   (name the queue depth), or a missing approval (name it).
+3. Otherwise record the exact constraint: a hot file (name it), the active-CI
+   window (name the running PRs), or a missing approval (name it).
 4. Only then write the status.
 
 Do not write a status update before the refill check. A drained board with work
@@ -418,10 +420,15 @@ in the backlog is a process defect, not a pause.
 
 - Merge in declared order. Never merge a PR whose reviewed head is not the
   shipping head.
-- When CI is saturated, serialize: one branch in CI at a time (`--serialize`),
-  cancel superseded runs, and update branches after a base-branch fix.
-- Respect `--max-open-prs`. Reaching it is a throughput signal, not permission
-  to stop reviewing or refilling review-ready work.
+- **Lane count and CI concurrency are separate budgets.** Keep lanes at the
+  target; cap only branches with an active matrix (`--max-active-ci`, default 2).
+  A finished lane commits locally and parks its branch; a push starts a run, so
+  the push waits for a slot. Parking does not count against `--lanes`.
+- Priority when slots compete: fix > release blocker > feature > docs. Merge the
+  older/smaller PR first so the rest pay at most one up-to-date rebuild. Cancel
+  only superseded heads, never a near-complete run.
+- `--max-open-prs` is a review-queue guard. Reaching it is a signal to review and
+  merge, not permission to stop refilling lanes or to lower `--lanes`.
 - After every merge: update the board, run the project's post-merge step, and
   refill immediately.
 - Never merge on a green check that belongs to a commit nobody reviewed, and

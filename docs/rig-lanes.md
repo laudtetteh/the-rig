@@ -31,7 +31,8 @@ every open PR and re-reads the queue each cycle.
            [--fixes-first] [--feature <slug>] [--chore]
            [--include #N,#M] [--exclude #N]
            [--watch always|off|once] [--watch-interval N] [--idle-interval N]
-           [--max-open-prs N] [--serialize] [--worktree|--in-place]
+           [--max-open-prs N] [--max-active-ci N] [--serialize]
+           [--worktree|--in-place]
            [--dry-run] [--resume] [--report short|full] [--model <name>]
 ```
 
@@ -40,14 +41,15 @@ for that session.
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--lanes N` \| `--lanes auto` | Target active lanes (4–6); `auto` = as many as the file graph and CI allow | 5 |
+| `--lanes N` \| `--lanes auto` | Target active lanes (4–6); `auto` = as many as the file graph allows. Lane count is independent of CI throughput | 5 |
 | `--until empty\|prs\|release\|time <dur>` | Stop when the board drains, a PR count is reached, a release is ready, or a time bound passes | `empty` |
 | `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering | `--fixes-first` |
 | `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |
 | `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
 | `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
-| `--max-open-prs N` | Stop opening PRs beyond N to protect CI throughput | 8 |
-| `--serialize` | One branch in CI at a time | off |
+| `--max-open-prs N` | Stop *opening* PRs beyond N (review-queue guard); does not limit lanes or CI runs | 8 |
+| `--max-active-ci N` | Maximum branches with an active CI matrix; a finished lane parks its branch and pushes when a slot frees | 2 |
+| `--serialize` | One branch in CI at a time (equivalent to `--max-active-ci 1`) | off |
 | `--worktree` / `--in-place` | Isolated worktrees vs the current checkout | `--worktree` |
 | `--dry-run` | Print the preflight and lane plan; write no board and dispatch nothing | off |
 | `--resume` | Read and reconcile the existing board before acting | off |
