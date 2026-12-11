@@ -29,6 +29,11 @@ teardown() {
   rm -rf "$TEMP_DIR"
 }
 
+# install.sh resolves --target with `cd … && pwd -P`, so a mktemp path under
+# /var/folders/… on macOS is reported as /private/var/folders/… . Resolve an
+# expected path the same way before comparing it with installer output (#1071).
+physical_path() { (cd "$1" && pwd -P); }
+
 run_installer() {
   # Convenience wrapper: always project-only, into TEST_PROJECT, with a fixed name.
   # Defaults to --tracking repo so tests remain isolated in TEMP_DIR.

@@ -99,6 +99,13 @@ _report_count() {
   ls "$TEST_PROJECT/.rig/upgrade-reports/"*.json 2>/dev/null | wc -l | tr -d ' '
 }
 
+# install.sh records the report path from its `cd … && pwd -P` --target
+# resolution, so a mktemp path under /var/folders/… on macOS is recorded as
+# /private/var/folders/… . Resolve the expected path the same way (#1071).
+_physical_path() {
+  (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")")
+}
+
 # The expression is interpolated into the script body rather than passed as
 # argv: a set/dict literal contains spaces and commas, which the shell would
 # split into separate arguments.
@@ -192,7 +199,7 @@ print(json.loads(sys.stdin.read())['report_path'])
 " <<< "$output")"
 
   [ -f "$reported" ]
-  [ "$reported" = "$(_report_file)" ]
+  [ "$(_physical_path "$reported")" = "$(_physical_path "$(_report_file)")" ]
 }
 
 @test "upgrade report: stealth tracking writes the report under the external Rig dir" {

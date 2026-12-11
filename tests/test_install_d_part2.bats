@@ -325,8 +325,11 @@ SH
 @test "next steps: a Claude project install keeps its existing numbered lines" {
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
-  # With no global layer, the project steps are 1 and 2.
-  [[ "$output" == *"  1. Fill in $TEST_PROJECT/CLAUDE.md"* ]] || return 1
+  local project_path
+  project_path="$(physical_path "$TEST_PROJECT")"
+  # With no global layer, the project steps are 1 and 2. install.sh reports the
+  # resolved --target, so resolve the expectation before comparing (#1071).
+  [[ "$output" == *"  1. Fill in $project_path/CLAUDE.md"* ]] || return 1
   [[ "$output" == *"  2. Open a Claude Code session in your project and run /rig-kickoff or /rig-task"* ]] || return 1
   [[ "$output" != *"Open an OpenCode session"* ]] || return 1
 }
