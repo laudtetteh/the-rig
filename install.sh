@@ -9046,20 +9046,26 @@ PYEOF
   # in every installed root (#1074). The project copy is what the session-start
   # hook resolves first, so it is installed for every project regardless of the
   # provider selection. VIBE.md travels with the project Rig directory.
-  copy_file "$GLOBAL_TEMPLATES/bin/rig-vibe" "$TARGET/bin/rig-vibe" "$TARGET" "bin/rig-vibe"
-  if [[ "$AGENT_DRY_RUN" != true && -f "$TARGET/bin/rig-vibe" && ! -L "$TARGET/bin/rig-vibe" ]]; then
-    chmod +x "$TARGET/bin/rig-vibe"
+  # A minimal installer source (some upgrade fixtures copy only the project
+  # templates) legitimately lacks templates/global; skip the pair rather than
+  # fail the whole install. A full source always ships both files.
+  if [[ -f "$GLOBAL_TEMPLATES/bin/rig-vibe" ]]; then
+    copy_file "$GLOBAL_TEMPLATES/bin/rig-vibe" "$TARGET/bin/rig-vibe" "$TARGET" "bin/rig-vibe"
+    if [[ "$AGENT_DRY_RUN" != true && -f "$TARGET/bin/rig-vibe" && ! -L "$TARGET/bin/rig-vibe" ]]; then
+      chmod +x "$TARGET/bin/rig-vibe"
+    fi
+    refresh_executable_manifest_entry "$TARGET/bin/rig-vibe" "bin/rig-vibe"
   fi
-  refresh_executable_manifest_entry "$TARGET/bin/rig-vibe" "bin/rig-vibe"
-
-  if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
-    _vibe_doc_dest="$EXTERNAL_RIG_DIR/VIBE.md"
-    _vibe_doc_base="$EXTERNAL_RIG_DIR"
-  else
-    _vibe_doc_dest="$TARGET/.rig/VIBE.md"
-    _vibe_doc_base="$TARGET"
+  if [[ -f "$GLOBAL_TEMPLATES/rig/VIBE.md" ]]; then
+    if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
+      _vibe_doc_dest="$EXTERNAL_RIG_DIR/VIBE.md"
+      _vibe_doc_base="$EXTERNAL_RIG_DIR"
+    else
+      _vibe_doc_dest="$TARGET/.rig/VIBE.md"
+      _vibe_doc_base="$TARGET"
+    fi
+    copy_file "$GLOBAL_TEMPLATES/rig/VIBE.md" "$_vibe_doc_dest" "$_vibe_doc_base" ".rig/VIBE.md"
   fi
-  copy_file "$GLOBAL_TEMPLATES/rig/VIBE.md" "$_vibe_doc_dest" "$_vibe_doc_base" ".rig/VIBE.md"
 
   # Codex discovers repository skills under .agents/skills/. Generate one
   # skill per selected Rig command from the canonical Claude command body so

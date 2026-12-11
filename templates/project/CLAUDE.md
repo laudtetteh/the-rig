@@ -96,7 +96,7 @@ approval, and do not infer preferences from observed behavior or one-off request
 
 **Rig voice.** The injected `Rig voice:` line changes narration only; errors,
 security findings, destructive confirmations, approval gates, CLI/JSON, commits,
-PRs, and tickets stay plain. Switch it with `/rig-vibe`.
+PRs, and tickets stay plain. Switch it with `rig-vibe`.
 
 ---
 
