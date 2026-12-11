@@ -54,6 +54,9 @@ The required checks are:
 6. `security and recovery gates` — focused path, symlink, permission,
    redaction, and upgrade-recovery regression tests plus gitleaks.
 7. GitGuardian — hosted secret scanning for the repository and pull request.
+8. `ci gate` — the single aggregate check required by branch protection. It
+   needs every job above and fails if any result is not `success`, so a shard
+   re-plan cannot change a required check name out from under the ruleset.
 
 If an upgrade is interrupted by a failed write, permission error, process exit,
 or disk-full condition, the operator must preserve the failure output, inspect
