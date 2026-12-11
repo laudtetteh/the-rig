@@ -46,27 +46,57 @@ raise SystemExit("unterminated poller fence")
 PY
 }
 
-# gh shim: replays a comma-separated sequence of check states, one per call, and
-# records the call count per PR. No network, no auth, no gh binary.
+# gh shim: serves one `gh pr list` queue and the REST check-runs endpoint,
+# replaying a comma-separated sequence of check states per PR. No network, no
+# auth, no gh binary. SHIM_PRS is the open queue; SHIM_SEQ applies per PR.
 write_shim() {
   local dir="$1"
   cat > "$dir/gh" <<'SH'
 #!/usr/bin/env bash
 set -u
-if [ "${1:-}" != "pr" ] || [ "${2:-}" != "checks" ]; then
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "list" ]; then
+  if [ "${SHIM_QUEUE_ERROR:-0}" = "1" ]; then
+    echo "gh: authentication required" >&2
+    exit 4
+  fi
+  python3 -c 'import json, os
+queue = os.environ.get("SHIM_PRS", "1 2 3 6 7 11 12 123 456 789").split()
+label = os.environ.get("SHIM_PR2_LABEL")
+rows = []
+for number in queue:
+    row = {"number": int(number), "headRefOid": str(number).zfill(40),
+           "headRefName": "branch-" + number, "isDraft": False, "labels": [],
+           "mergeable": "MERGEABLE"}
+    if number == "2":
+        if os.environ.get("SHIM_PR2_DRAFT"):
+            row["isDraft"] = True
+        if label:
+            row["labels"] = [{"name": label}]
+    rows.append(row)
+print(json.dumps(rows))'
+  exit 0
+fi
+if [ "${1:-}" != "api" ]; then
   echo "shim: unexpected arguments: $*" >&2
   exit 3
 fi
-pr="$3"
+path="${2:-}"
+sha="${path#*commits/}"
+sha="${sha%%/*}"
+pr="$(python3 -c 'import sys
+try:
+    print(int(sys.argv[1]))
+except ValueError:
+    print(sys.argv[1])' "$sha")"
+if [ "${SHIM_ERROR:-0}" = "1" ]; then
+  echo "gh: authentication required" >&2
+  exit 4
+fi
 counter="$SHIM_DIR/count.$pr"
 n=0
 [ -f "$counter" ] && n="$(cat "$counter")"
 n=$((n + 1))
 printf '%s\n' "$n" > "$counter"
-if [ "${SHIM_ERROR:-0}" = "1" ]; then
-  echo "gh: authentication required" >&2
-  exit 4
-fi
 current=""
 index=0
 old_ifs="$IFS"
@@ -77,14 +107,23 @@ for state in $SHIM_SEQ; do
 done
 IFS="$old_ifs"
 [ -n "$current" ] || current="$state"
+case "$path" in
+  */status*)
+    case "$current" in
+      empty-green) printf '{"state":"success","statuses":[{"state":"success"}]}\n' ;;
+      *) printf '{"state":"pending","statuses":[]}\n' ;;
+    esac
+    exit 0
+    ;;
+esac
 case "$current" in
-  fail) printf '[{"bucket":"pass"},{"bucket":"fail"}]\n' ;;
-  cancel) printf '[{"bucket":"cancel"}]\n' ;;
-  pending) printf '[{"bucket":"pending"}]\n' ;;
-  empty) printf '[]\n' ;;
-  stale) printf '[{"bucket":"stale"}]\n' ;;
+  fail) printf '{"total_count":2,"check_runs":[{"name":"tests","status":"completed","conclusion":"success"},{"name":"lint","status":"completed","conclusion":"failure"}]}\n' ;;
+  cancel) printf '{"total_count":1,"check_runs":[{"name":"tests","status":"completed","conclusion":"cancelled"}]}\n' ;;
+  pending) printf '{"total_count":1,"check_runs":[{"name":"tests","status":"in_progress","conclusion":null}]}\n' ;;
+  empty|empty-green) printf '{"total_count":0,"check_runs":[]}\n' ;;
+  stale) printf '{"total_count":1,"check_runs":[{"name":"tests","status":"completed","conclusion":"stale"}]}\n' ;;
   bad) printf 'not json\n' ;;
-  *) printf '[{"bucket":"pass"},{"bucket":"pass"}]\n' ;;
+  *) printf '{"total_count":2,"check_runs":[{"name":"tests","status":"completed","conclusion":"success"},{"name":"lint","status":"completed","conclusion":"success"}]}\n' ;;
 esac
 SH
   chmod +x "$dir/gh"
@@ -116,7 +155,8 @@ PY
 }
 
 run_poller() {
-  run env PATH="$SHIM_DIR:$PATH" SHIM_DIR="$SHIM_DIR" "$@" bash "$POLLER" "${POLLER_ARGS[@]}"
+  run env PATH="$SHIM_DIR:$PATH" SHIM_DIR="$SHIM_DIR" \
+    RIG_WATCH_RIG_DIR="$TEST_ROOT/rig" "$@" bash "$POLLER" "${POLLER_ARGS[@]}"
 }
 
 # ── Commands exist and keep the adapter shape ────────────────────────────────
@@ -285,12 +325,51 @@ PY
 
 @test "rig-watch: documents the poller contract and exit codes" {
   check_phrases "$WATCH" \
-    "--pr 123 [--pr 456] [--interval 60] [--timeout 3600] [--json]" \
+    "--pr 123 [--pr 456]" \
     "exits \`0\`" \
     "\`1\` on a failed check" \
     "\`2\` on timeout" \
     "\`64\` on bad usage" \
     "never one line per poll"
+}
+
+@test "rig-watch: the default queue is every open PR, re-read each cycle" {
+  check_phrases "$WATCH" \
+    "The default queue is **every open PR**" \
+    "a PR opened after startup appears in the next cycle without a restart" \
+    "persistent watcher per session" \
+    "\`--current\`" \
+    "\`--exclude-drafts\`" \
+    "\`--label L\`" \
+    "\`--max-age\`"
+}
+
+@test "rig-watch: a failed check is a state, not an exit" {
+  check_phrases "$WATCH" \
+    "A failed check is a" \
+    "state to report, not a reason to exit" \
+    "The watcher does not exit on a failure" \
+    "The persistent form exits \`0\` on a clean stop"
+}
+
+@test "rig-watch: adaptive cadence and state artifacts are specified" {
+  check_phrases "$WATCH" \
+    "Pending cadence in seconds" \
+    "Default 120" \
+    "Terminal cadence in seconds" \
+    "Default 300" \
+    "The status artifacts are the token discipline." \
+    "the change log is append-only and survives the session"
+}
+
+@test "rig-watch: the watcher registers itself and stops on a signal" {
+  check_phrases "$WATCH" \
+    "\$RIG_DIR/memory/.rig-watch/<pid>.json" \
+    "traps \`TERM\`, \`INT\`, and \`HUP\`" \
+    "writes a final" \
+    "status snapshot" \
+    "removes its registry entry" \
+    "RIG_WATCH_ANCHOR"
 }
 
 @test "rig-watch: the tick is optional and the poller is the portable core" {
@@ -309,11 +388,11 @@ PY
     "This is the durable record."
 }
 
-@test "rig-watch: restarts on push and re-reviews a moved head" {
+@test "rig-watch: a push is reported without a restart, then re-reviewed" {
   check_phrases "$WATCH" \
-    "A push invalidates the run." \
-    "Restart the poller" \
-    "Do not leave two pollers watching the same PR." \
+    "A push does not require a restart." \
+    "reports a head move as a change" \
+    "persistent watcher per session" \
     "/rig-review --delta <reviewed-sha>" \
     "delta-review-needed"
 }
@@ -346,9 +425,15 @@ PY
 }
 
 # ── Portable poller behaviour (mocked gh) ────────────────────────────────────
+#
+# The poller tests bound their own runtime with SHIM_SEQ: every sequence
+# settles, so --timeout is only a liveness guard against a broken fixture, not
+# the assertion. 60 s keeps a concurrently loaded host from turning a slow
+# cycle into an exit-2 failure. The two tests that assert exit 2 keep a 1 s
+# timeout on purpose: there the clock is the assertion.
 
-@test "rig-watch poller: settles when checks reach pass" {
-  POLLER_ARGS=(--pr 123 --interval 0 --timeout 5)
+@test "rig-watch poller: --once settles when checks reach pass" {
+  POLLER_ARGS=(--once --pr 123 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,pass
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#123 pending - pending=1'
@@ -357,14 +442,14 @@ PY
 }
 
 @test "rig-watch poller: prints one line per change, not per poll" {
-  POLLER_ARGS=(--pr 123 --interval 0 --timeout 5)
+  POLLER_ARGS=(--once --pr 123 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,pending,pending,pass
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^#123 ')" -eq 2 ]
 }
 
-@test "rig-watch poller: exits 1 on a failed check" {
-  POLLER_ARGS=(--pr 456 --interval 0 --timeout 5)
+@test "rig-watch poller: --once exits 1 on a failed check" {
+  POLLER_ARGS=(--once --pr 456 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,fail
   [ "$status" -eq 1 ]
   echo "$output" | grep -Fq '#456 fail - pass=1 fail=1'
@@ -372,37 +457,38 @@ PY
 }
 
 @test "rig-watch poller: a cancelled check is a failure, not green" {
-  POLLER_ARGS=(--pr 7 --interval 0 --timeout 5)
+  POLLER_ARGS=(--once --pr 7 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=cancel
   [ "$status" -eq 1 ]
-  echo "$output" | grep -Fq '#7 fail - cancel=1'
+  echo "$output" | grep -Fq '#7 fail - fail=1'
 }
 
-@test "rig-watch poller: exits 2 on timeout and reports the pending state" {
-  POLLER_ARGS=(--pr 789 --interval 1 --timeout 1)
+@test "rig-watch poller: --once exits 2 on timeout and reports the pending state" {
+  # Deliberately short: exit 2 is the assertion.
+  POLLER_ARGS=(--once --pr 789 --interval 1 --timeout 1)
   run_poller SHIM_SEQ=pending
   [ "$status" -eq 2 ]
   echo "$output" | grep -Fq 'timeout after 1s'
   echo "$output" | grep -Fq '#789 pending'
 }
 
-@test "rig-watch poller: an unreadable gh response is a non-zero result, not green" {
-  POLLER_ARGS=(--pr 11 --interval 0 --timeout 5)
+@test "rig-watch poller: an unreadable check-runs response is not green" {
+  POLLER_ARGS=(--once --pr 11 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=bad
   [ "$status" -eq 1 ]
-  echo "$output" | grep -Fq '#11 error - unreadable gh JSON'
+  echo "$output" | grep -Fq '#11 error - unreadable check-runs JSON'
 }
 
 @test "rig-watch poller: a gh failure is reported with its stderr" {
-  POLLER_ARGS=(--pr 12 --interval 0 --timeout 5)
+  POLLER_ARGS=(--once --pr 12 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pass SHIM_ERROR=1
   [ "$status" -eq 1 ]
   echo "$output" | grep -Fq '#12 error -'
   echo "$output" | grep -Fq 'authentication required'
 }
 
-@test "rig-watch poller: watches a queue and emits one summary line" {
-  POLLER_ARGS=(--pr 1 --pr 2 --interval 0 --timeout 5)
+@test "rig-watch poller: --once watches a queue and emits one summary line" {
+  POLLER_ARGS=(--once --pr 1 --pr 2 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,pass
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#1 pass - pass=2'
@@ -410,54 +496,98 @@ PY
   [ "$(printf '%s\n' "$output" | grep -c '^rig-watch summary:')" -eq 1 ]
 }
 
+@test "rig-watch poller: the default queue is every open PR with no --pr" {
+  POLLER_ARGS=(--once --interval 0 --timeout 60)
+  run_poller SHIM_SEQ=pass SHIM_PRS='1 2 3'
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -Fq '#1 pass'
+  echo "$output" | grep -Fq '#2 pass'
+  echo "$output" | grep -Fq '#3 pass'
+  [ "$(printf '%s\n' "$output" | grep -c '^rig-watch summary:')" -eq 1 ]
+}
+
+@test "rig-watch poller: --exclude-drafts and --label filter the queue" {
+  POLLER_ARGS=(--once --exclude-drafts --interval 0 --timeout 60)
+  run_poller SHIM_SEQ=pass SHIM_PRS='1 2' SHIM_PR2_DRAFT=1
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -Fq '#1 pass'
+  if echo "$output" | grep -Fq '#2 pass'; then return 1; fi
+
+  POLLER_ARGS=(--once --label ci:full --interval 0 --timeout 60)
+  run_poller SHIM_SEQ=pass SHIM_PRS='1 2' SHIM_PR2_LABEL=ci:full
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -Fq '#2 pass'
+  if echo "$output" | grep -Fq '#1 pass'; then return 1; fi
+
+  POLLER_ARGS=(--once --label nope --interval 0 --timeout 60)
+  run_poller SHIM_SEQ=pass SHIM_PRS='1 2'
+  [ "$status" -eq 1 ]
+  echo "$output" | grep -Fq 'no open PR matched the requested selection'
+}
+
+@test "rig-watch poller: an empty check-runs set falls back to commit status" {
+  POLLER_ARGS=(--once --pr 7 --interval 0 --timeout 60)
+  run_poller SHIM_SEQ=empty-green
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -Fq '#7 pass - success=1'
+}
+
 @test "rig-watch poller: --json emits one object per change and a final summary" {
-  POLLER_ARGS=(--pr 1 --interval 0 --timeout 5 --json)
+  POLLER_ARGS=(--once --pr 1 --interval 0 --timeout 60 --json)
   run_poller SHIM_SEQ=pending,pass
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '{"pr":1,"state":"pending","detail":"pending=1"}'
   echo "$output" | tail -1 | grep -Fq '{"summary":"#1 pass (pass=2)","exit":0}'
 }
 
-@test "rig-watch poller: rejects a non-numeric interval or timeout" {
-  POLLER_ARGS=(--pr 1 --interval abc --timeout 5)
+@test "rig-watch poller: rejects a non-numeric interval, idle interval, or timeout" {
+  POLLER_ARGS=(--pr 1 --interval abc --timeout 60)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
   echo "$output" | grep -Fq -- '--interval must be'
-  POLLER_ARGS=(--pr 1 --interval -5 --timeout 5)
+  POLLER_ARGS=(--pr 1 --interval 0 --idle-interval -5 --timeout 60)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
+  echo "$output" | grep -Fq -- '--idle-interval must be'
   POLLER_ARGS=(--pr 1 --interval 0 --timeout abc)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
   echo "$output" | grep -Fq -- '--timeout must be'
-  POLLER_ARGS=(--pr 1 --interval 0 --timeout -5)
+  POLLER_ARGS=(--pr 1 --interval 0 --max-age -5)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
+  echo "$output" | grep -Fq -- '--max-age must be'
 }
 
 @test "rig-watch poller: a non-numeric PR is a usage error, not broken JSON" {
-  POLLER_ARGS=(--pr abc --json --interval 0 --timeout 5)
+  POLLER_ARGS=(--pr abc --json --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
   echo "$output" | grep -Fq 'wants a PR number'
 }
 
-@test "rig-watch poller: an unknown check bucket is pending, never green" {
-  POLLER_ARGS=(--pr 6 --interval 1 --timeout 1)
+@test "rig-watch poller: an unrecognised conclusion is pending, never green" {
+  # Deliberately short: a permanently pending state must reach the exit-2 bound.
+  POLLER_ARGS=(--once --pr 6 --interval 1 --timeout 1)
   run_poller SHIM_SEQ=stale
   [ "$status" -eq 2 ]
-  echo "$output" | grep -Fq '#6 pending - stale=1'
+  echo "$output" | grep -Fq '#6 pending - pending=1'
   echo "$output" | grep -Fq 'timeout after 1s'
 }
 
-@test "rig-watch poller: refuses missing or unknown arguments" {
-  POLLER_ARGS=()
-  run_poller SHIM_SEQ=pass
-  [ "$status" -eq 64 ]
+@test "rig-watch poller: refuses unknown or contradictory arguments" {
+  # No arguments is now the persistent all-open default, so it must be a clean
+  # stop at the max-age bound rather than a usage error.
+  POLLER_ARGS=(--interval 0 --max-age 1)
+  run_poller SHIM_SEQ=pass SHIM_PRS='1'
+  [ "$status" -eq 0 ]
   POLLER_ARGS=(--pr 1 --bogus)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
   POLLER_ARGS=(--pr)
+  run_poller SHIM_SEQ=pass
+  [ "$status" -eq 64 ]
+  POLLER_ARGS=(--pr 1 --current)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
 }
@@ -488,6 +618,11 @@ PY
   # positional rewrite: "${1}" is still valid Bash.
   grep -Fq 'PRS+=("${2}")' "$out/opencode/rig-watch.md"
   grep -Fq 'gh pr checks' "$out/opencode/rig-watch.md"
+  # Generated surfaces carry the persistent all-open default, not the old
+  # one-shot current-branch queue.
+  grep -Fq 'persistent watcher over every open PR' "$out/codex/rig-watch/references/command.md"
+  grep -Fq 'persistent watcher over every open PR' "$out/opencode/rig-watch.md"
+  grep -Fq 'persistent watcher over every open PR' "$out/opencode-skills/rig-watch/SKILL.md"
   grep -Fq 'CONFIRMED, FALSE, or UNREPRODUCIBLE' "$out/codex/rig-redteam/references/command.md"
   grep -Fq 'The reviewer did not write the change' "$out/opencode-skills/rig-review/SKILL.md"
 }
@@ -505,7 +640,8 @@ PY
   extract_poller "$generated" "$TEST_ROOT/codex-poller.sh"
 
   run env PATH="$SHIM_DIR:$PATH" SHIM_DIR="$SHIM_DIR" SHIM_SEQ=pending,pass \
-    bash "$TEST_ROOT/codex-poller.sh" --pr 123 --interval 0 --timeout 5
+    RIG_WATCH_RIG_DIR="$TEST_ROOT/rig" \
+    bash "$TEST_ROOT/codex-poller.sh" --once --pr 123 --interval 0 --timeout 60
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#123 pending - pending=1'
   echo "$output" | grep -Fq '#123 pass - pass=2'

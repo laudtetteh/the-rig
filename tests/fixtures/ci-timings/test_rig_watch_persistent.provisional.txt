@@ -1,0 +1,12 @@
+#1004/#1053 local focused timing evidence, 2026-12-10
+Command: /usr/bin/time -p bats tests/test_rig_watch_persistent.bats
+TAP plan: 1..20
+Result: ok 1 through ok 20; exit 0
+Timer: real 76.72, user 21.31, sys 12.58 (an earlier run: real 72.23)
+
+This is a local wall-time measurement on the authoring host for the persistent
+watcher file. The file starts background watchers and waits on real signals,
+including deliberate slow-gh and timeout cases, so its wall time is meaningful
+but host load matters. The 78-second weight is the slower measurement rounded
+up so the shard plan is not optimistic. Replace it with the first green hosted
+TAP-derived per-file measurement.

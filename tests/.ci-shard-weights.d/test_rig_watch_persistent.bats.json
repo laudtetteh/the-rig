@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_rig_watch_persistent.bats",
+  "measurements": [
+    {
+      "seconds": 78.0,
+      "sources": {
+        "analysis_head": "7f17be79ecce095efcf71d273f9c19c36287830a",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_rig_watch_persistent.provisional.txt"
+        ],
+        "test_count": 20,
+        "method": "single local /usr/bin/time -p wall-time run on the authoring host: real 76.72 s, 20 passing tests (an earlier run measured 72.23 s); the file waits on real background signals, including slow-gh and timeout cases, so host load matters",
+        "run_conclusion": "success",
+        "selection": "replace with the first green hosted TAP-derived per-file measurement"
+      }
+    }
+  ]
+}
