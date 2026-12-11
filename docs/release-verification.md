@@ -167,7 +167,7 @@ fixture per class, not an unbounded matrix:
 | Historical base, legacy flat manifest, no provenance | `tests/test_upgrade_historical_base.bats` |
 | Convergence and true-conflict refusal | `tests/test_convergence_engine.bats` |
 | Durable report schema and redaction | `tests/test_upgrade_reports.bats` |
-| Completed-upgrade rollback and its refusals | `tests/test_upgrade_rollback.bats`, `tests/test_upgrade_rollback_part2.bats` |
+| Completed-upgrade rollback and its refusals | `tests/test_upgrade_rollback.bats`, `tests/test_upgrade_rollback_part3.bats`, `tests/test_upgrade_rollback_part2.bats` |
 | Agent contract: zero-write plan, exit 3, stealth idempotence | `tests/test_upgrade_agent_contract.bats` |
 | Stealth/external manifest layouts, wrong-type and symlink refusal | `tests/test_stale_manifest_layouts.bats` |
 | Mutation scope confinement during upgrade prepare | `tests/test_upgrade_prepare_mutation_scope.bats` |
