@@ -28,6 +28,15 @@ export function isTestedVersion(version) {
   return TESTED_VERSIONS.includes(version);
 }
 
+// Tip delivery is proven only on the standalone 2.4.2 `context` path. Other
+// tested releases keep observation but receive no tips until a fresh-load
+// probe proves the same behavior.
+export const TIP_DELIVERY_VERSIONS = Object.freeze(["2.4.2"]);
+
+export function tipDeliveryAllowed(version) {
+  return TIP_DELIVERY_VERSIONS.includes(version);
+}
+
 // The observation log is a diagnostic, not a record store. It defaults to a
 // project-local file and rotates once it reaches this size so a long session
 // cannot grow it without bound. RIG_OPENCODE_LIFECYCLE_LOG still overrides the

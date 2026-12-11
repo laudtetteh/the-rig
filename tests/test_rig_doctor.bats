@@ -2093,6 +2093,18 @@ assert "falls back" in v["detail"], v'
   rm -f "$HOME/.rig/vibe.json"
 }
 
+@test "#1074: a voice state missing set_at or source is advisory" {
+  mkdir -p "$HOME/.rig"
+  printf '{"schema_version":1,"name":"joe","intensity":"low"}\n' > "$HOME/.rig/vibe.json"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "advisory", v
+assert "falls back" in v["detail"], v'
+  rm -f "$HOME/.rig/vibe.json"
+}
+
 @test "#1076: Codex hook trust fails when no approval is recorded and advises when it is" {
   mkdir -p "$CASE_DIR/.codex/hooks"
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"

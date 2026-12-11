@@ -56,6 +56,21 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "tip delivery is gated to the proven 2.4.2 runtime" {
+  command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const { tipDeliveryAllowed } =
+  await import("file://" + process.argv[2])
+if (!tipDeliveryAllowed("2.4.2")) throw new Error("2.4.2 must allow tips")
+for (const version of ["2.4.5", "2.4.6", "2.5.0"]) {
+  if (tipDeliveryAllowed(version)) throw new Error(version + " must not deliver tips")
+}
+JS
+  [ "$status" -eq 0 ]
+  run grep -F 'tipDeliveryAllowed(version)' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
 @test "lifecycle observation log has a documented bounded default and env override" {
   command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
   run node --input-type=module - "$CORE" <<'JS'

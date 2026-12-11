@@ -47,6 +47,7 @@ import {
   resolveTipCatalogPath,
   shouldRotateLog,
   tipCandidate,
+  tipDeliveryAllowed,
 } from "../rig-lifecycle/core.mjs"
 
 function redact(value) {
@@ -245,10 +246,12 @@ export default {
         return
       }
       log(result.record)
-      try {
-        await injectTip(event)
-      } catch {
-        // Tip delivery is best-effort and must never abort the model run.
+      if (tipDeliveryAllowed(version)) {
+        try {
+          await injectTip(event)
+        } catch {
+          // Tip delivery is best-effort and must never abort the model run.
+        }
       }
     })
 

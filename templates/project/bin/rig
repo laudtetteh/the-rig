@@ -4286,6 +4286,8 @@ else:
             if (not isinstance(name, str) or not isinstance(intensity, str)
                     or not isinstance(state_data, dict)
                     or state_data.get("schema_version") != 1
+                    or not isinstance(state_data.get("set_at"), str)
+                    or not isinstance(state_data.get("source"), str)
                     or name not in VIBE_NAMES
                     or intensity not in ("low", "normal")):
                 state_detail = (f"state file {vibe_state} has an unexpected schema or an "
