@@ -699,9 +699,9 @@ claims ride stable; canaries ride `latest`/preview and are recorded separately.
 
 | Provider | Pin | Released | Record separately |
 |---|---|---|---|
-| Claude Code | **2.1.332** (`stable`) | 2026-11-24 | `latest`/`next` 2.1.337 (2026-12-04) as canary |
-| Codex CLI | **[0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)** (`stable`); [x86_64 Darwin package](https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-apple-darwin.tar.gz) SHA-256 `35674209c472b04fb458ca4d02f46652b29de25d537cd7eea3cf21b8031e3356` | 2026-12-09 | canary [0.177.0-alpha.4](https://github.com/openai/codex/releases/tag/rust-v0.177.0-alpha.4), published 2026-12-10 02:40 UTC; [x86_64 Darwin package](https://github.com/openai/codex/releases/download/rust-v0.177.0-alpha.4/codex-x86_64-apple-darwin.tar.gz) SHA-256 `ef15ac18648aa37f270687d55095d27643214c6d9c2ec6df4e5f1e97bef8919f`; local install observed `0.174.0` on 2026-12-09 |
-| OpenCode | **`@opencode/cli@2.4.5`** (npm), GitHub `v2.4.5` | 2026-12-04 | `opencode-ai@1.19.6` is V1 (2026-11-17) — record the package name in every fixture |
+| Claude Code | **2.1.345** (`stable`) | 2026-12-10 | Local install observed `2.1.341` on 2026-12-11 |
+| Codex CLI | **`0.177.1`** (`stable`) | 2026-12-11 | Canary `0.178.0-alpha.3`; local install observed `0.174.0` on 2026-12-11. Verify the package digest from the release page at install; do not reuse a historical digest |
+| OpenCode | **`@opencode/cli@2.5.0`** (npm), GitHub `v2.5.0` | 2026-12-09 | `2.5.1` is the newest reviewed release but is **untested**; `opencode-ai@1.19.6` is V1 (2026-11-17) — record the package name in every fixture |
 | Gemini CLI | **0.72.0** | 2026-12-02 | preview 0.73.0-preview.2; nightly |
 | Copilot CLI | **1.0.121** | 2026-12-04 | prerelease 1.0.122-1 |
 | Cursor | desktop **3.33**; record `cursor-agent` and `grok` as separate components | 2026-12-06 | Hook `cursor_version` may differ from the desktop build — never infer one from the other |

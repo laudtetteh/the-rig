@@ -549,6 +549,7 @@ rather than blocking the whole command.
 /rig-run [slug]        →  run a single specific task
 /rig-sprint            →  current conflict-aware wave planner for already-qualified task files
 /rig-sprint [slug …]   →  sprint over a specific set of tasks only
+/rig-lanes            →  drive the board with the project's lane target (6–10 here), a PR-run staging window, one all-open-PR watcher, and refill-on-free
 ```
 
 **Ship and debug**

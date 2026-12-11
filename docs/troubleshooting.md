@@ -661,7 +661,7 @@ project config or MCP settings; it does install the four Rig-owned plugins
 under `.opencode/plugins/`. OpenCode global installation, a subagent control
 policy, commit-policy parity, and a wrap obligation remain unavailable in this
 project tier; native session binding and protected-path pre-write enforcement
-ship as project adapters. The pinned runtime and tested modes are listed in the
+ship as project adapters. The pinned runtime (V2 `2.5.0`) and tested modes are listed in the
 [runtime contract](opencode-runtime-contract.md).
 
 ---

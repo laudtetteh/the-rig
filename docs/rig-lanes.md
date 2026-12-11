@@ -42,7 +42,7 @@ for that session.
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--lanes N` \| `--lanes auto` | Target active lanes (4–6); `auto` = as many as the file graph allows. Lane count is independent of CI throughput | 5 |
+| `--lanes N` \| `--lanes auto` | Target active lanes; defaults to the target in `PROJECT_CONVENTIONS.md` (6–10 for this repo), else 5. `auto` = as many as the file graph allows. Lane count is independent of CI throughput | convention |
 | `--until empty\|prs\|release\|time <dur>` | Stop when the board drains, a PR count is reached, a release is ready, or a time bound passes | `empty` |
 | `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering | `--fixes-first` |
 | `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |

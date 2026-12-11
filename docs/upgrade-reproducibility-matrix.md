@@ -12,7 +12,7 @@ Scope of this slice: the matrix only. The operator runbook
 (`docs/upgrade-runbook.md`) shipped separately in #975; state retention remains
 a separate #928 slice owned by another lane. Nothing here changes product code.
 
-Basis: `main` @ `78b27fe`, `VERSION` 1.36.0. The [epic #916](https://github.com/laudtetteh/the-rig/issues/916)
+Basis: `main` at the v1.37.0 release candidate, `VERSION` 1.37.0. The [epic #916](https://github.com/laudtetteh/the-rig/issues/916)
 plan (`rig-916-upgrade-epic-plan.md`) is a maintainer document under
 `$RIG_DIR/docs/` and does not ship in this repository; the parts that constrain
 this slice are restated inline in
@@ -174,7 +174,7 @@ Out of scope for this matrix, by decision rather than oversight:
 |---|---|---|
 | `L` — oldest carried | `v1.27.1` | The support floor named by `#930`/`#942`: the real pilot installs that motivated nearest-base and stale-carry. Also the pre-split global brain era `#925`'s first migration must cross. |
 | `A` — adjacent | newest tag minus one (`v1.35.0` today) | The single most common upgrade: last release to HEAD. Cheapest cell, highest traffic. |
-| `N` — latest release | newest tag (`v1.36.0` today) | Distinguishes "upgrade to unreleased HEAD" from "upgrade to a released tag"; catches resolver behaviour that assumes the target and baseline are both tags. |
+| `N` — latest release | newest tag (`v1.37.0` at this release) | Distinguishes "upgrade to unreleased HEAD" from "upgrade to a released tag"; catches resolver behaviour that assumes the target and baseline are both tags. |
 
 The `L` tag is the matrix's support-window claim in executable form. If the
 project stops supporting 1.27.1, delete the `L` cells in the same change that

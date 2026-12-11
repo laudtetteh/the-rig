@@ -8,7 +8,7 @@
 > global selection is rejected. This is per-provider capability, not a uniform
 > surface — see [`opencode-parity-acceptance-matrix.md`](opencode-parity-acceptance-matrix.md).
 >
-> **Basis:** `VERSION` 1.36.0. The #963 baseline-render change is merged
+> **Basis:** `VERSION` 1.37.0. The #963 baseline-render change is merged
 > (PR #971). Section 7 documents it as current behaviour: each path's manifest
 > entry records the render values it was installed with, a retired path's
 > baseline is retried with the legacy rendering, and a refusal names the
