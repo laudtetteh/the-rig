@@ -10,34 +10,34 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
-PRIOR_RELEASE="v1.35.0"
+
+# Shared install fixtures (#1077). The released-tag seed install costs the same
+# in all three tests, so it runs once per file and every test restores a copy of
+# that exact state at the same absolute path.
+# shellcheck source=tests/lib/rig_install_fixture.bash
+source "$REPO_ROOT/tests/lib/rig_install_fixture.bash"
+
+setup_file() {
+  export HOME="$BATS_FILE_TMPDIR/home"
+  mkdir -p "$HOME"
+  local old
+  old="$(rig_fixture_release_tree "$REPO_ROOT")/install.sh"
+  rig_fixture_init_project "$BATS_FILE_TMPDIR/project"
+  rig_fixture_seed_install "$old" "$BATS_FILE_TMPDIR/project"
+  rig_fixture_snapshot "$BATS_FILE_TMPDIR/project" "$BATS_FILE_TMPDIR/seeded"
+}
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
-  TEST_PROJECT="$BATS_TEST_TMPDIR/project"
-  mkdir -p "$TEST_PROJECT"
-  git -C "$TEST_PROJECT" init -q
-  git -C "$TEST_PROJECT" config user.email test@example.com
-  git -C "$TEST_PROJECT" config user.name Test
-  git -C "$TEST_PROJECT" commit -q --allow-empty -m init
-}
-
-_seed_project() {
-  local old="$BATS_TEST_TMPDIR/installer-$PRIOR_RELEASE"
-  if [ ! -d "$old" ]; then
-    mkdir -p "$old"
-    git -C "$REPO_ROOT" archive "$PRIOR_RELEASE" | tar -xf - -C "$old"
-  fi
-  run bash "$old/install.sh" --project-only --target "$TEST_PROJECT" \
-    --project-name Fixture --tracking repo --strategy merge --project-agent claude </dev/null
-  [ "$status" -eq 0 ]
+  # Same path the snapshot was installed at: the upgrade records absolute paths
+  # in the manifest and reports, and doctor resolves them against this project.
+  TEST_PROJECT="$BATS_FILE_TMPDIR/project"
+  rig_fixture_restore "$BATS_FILE_TMPDIR/seeded" "$TEST_PROJECT"
 }
 
 _upgrade() {
-  run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
-    --project-name Fixture --tracking repo --strategy upgrade --project-agent claude </dev/null
-  [ "$status" -eq 0 ]
+  rig_fixture_upgrade "$INSTALLER" "$TEST_PROJECT"
 }
 
 _customize() {
@@ -63,7 +63,6 @@ print(json.dumps(next(x for x in d["checks"] if x["name"] == "manifest_mode_hash
 
 @test "doctor: a converged customization is advisory, not manifest drift" {
   local rel=".claude/commands/rig-help.md"
-  _seed_project
   _customize "$rel"
   _upgrade
 
@@ -94,7 +93,6 @@ PY
 
 @test "doctor: a customization the upgrade did not change stays advisory" {
   local rel=".claude/commands/rig-audit.md" before after
-  _seed_project
   _customize "$rel"
   before="$(_file_hash "$TEST_PROJECT/$rel")"
   _upgrade
@@ -116,7 +114,6 @@ assert ".claude/commands/rig-audit.md" in c["detail"], c
 
 @test "doctor: a file edited outside the installer is still drift" {
   local rel=".claude/commands/rig-audit.md"
-  _seed_project
   _upgrade
   printf '\n<!-- hand edit after the upgrade -->\n' >> "$TEST_PROJECT/$rel"
 
