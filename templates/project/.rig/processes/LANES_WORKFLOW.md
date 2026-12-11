@@ -425,8 +425,10 @@ in the backlog is a process defect, not a pause.
   A finished lane commits locally and parks its branch; a push starts a run, so
   the push waits for a slot. Parking does not count against `--lanes`.
 - Priority when slots compete: fix > release blocker > feature > docs. Merge the
-  older/smaller PR first so the rest pay at most one up-to-date rebuild. Cancel
-  only superseded heads, never a near-complete run.
+  older/smaller PR first so the rest pay at most one up-to-date rebuild. At a
+  free slot, only cancel superseded runs — never a near-complete one.
+- `--max-active-ci` must be at least 1; a value above the lane target is a no-op,
+  and `--serialize` sets it to 1. A parked branch keeps no idle run.
 - `--max-open-prs` is a review-queue guard. Reaching it is a signal to review and
   merge, not permission to stop refilling lanes or to lower `--lanes`.
 - After every merge: update the board, run the project's post-merge step, and

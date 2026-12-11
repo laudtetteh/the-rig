@@ -1558,7 +1558,7 @@
   {
    "command": "WATCH_OK=0\nfor surface in \\\n  \"$REPO/.claude/commands/rig-watch.md\" \\\n  \"$REPO/.agents/skills/rig-watch/references/command.md\" \\\n  \"$REPO/.opencode/commands/rig-watch.md\"; do\n  [ -f \"$surface\" ] || continue\n  grep -Fq 'persistent watcher over every open PR' \"$surface\" || continue\n  grep -Fq 'memory/.rig-watch/<pid>.json' \"$surface\" || continue\n  grep -Fq 'Superseded attempts share a check name' \"$surface\" || continue\n  grep -Fq -- '--idle-interval' \"$surface\" || continue\n  WATCH_OK=1\n  break\ndone\nif [ \"$WATCH_OK\" -ne 1 ]; then\n  echo \"rig-lanes: installed rig-watch lacks the all-open-PR watcher registry or newest-attempt dedupe; run the rig-upgrade command (requires #1069 or later)\" >&2\n  exit 1\nfi",
    "hook": "allow",
-   "line": 346,
+   "line": 348,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
   },
