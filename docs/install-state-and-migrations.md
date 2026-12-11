@@ -61,16 +61,16 @@ Every state file has these eight keys and no others:
 | `providers` | Sorted subset of `claude`, `codex`, `opencode`; a global file has exactly one |
 | `placeholders` | Template tokens actually rendered, for example `BASE_BRANCH`; project records only |
 | `last_successful_run` | UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) of the last run that changed another field |
-| `migrations` | Applied migration ids; an installer-written record currently carries `[]` |
+| `migrations` | Applied migration ids; the installer preserves the recorded list, and a freshly written record starts empty |
 
 `last_successful_run` is not a per-run heartbeat. If a new installer run would
 change no field other than that timestamp, the existing value is preserved, so a
 no-op upgrade leaves the file byte-identical. When a run changes any other
 field, that run's timestamp replaces it.
 
-`migrations` is the application log the migration runner appends to. Because the
-runner is not wired into `install.sh`, records written by the installer today
-always start with an empty list.
+`migrations` is the application log the migration runner appends to. The
+installer preserves an existing list unchanged; because the runner is not wired
+into `install.sh`, a newly created record starts empty.
 
 ### Write behavior
 
@@ -185,12 +185,15 @@ Important codes include:
 | `invalid-state` | The record repeats an id, or cannot be re-read before an append |
 | `precondition-mismatch` | A step declares the layer's shape unsupported and stops the chain |
 | `postcondition-failed` | A step ran but did not produce its required result; nothing is recorded for it |
-| `state-changed` | Another writer changed a non-`migrations` field during the run |
+| `state-changed` | The re-read record no longer matches this run's loaded view. Changes to any field other than `migrations` are refused; a concurrent append to `migrations` is normalized to this run's expected list and is not detected |
 
 The runner reuses `installer/rig-state.py`'s validator, canonical serializer,
 and atomic writer. It re-reads the record before appending and refuses
-`state-changed` if any field other than `migrations` moved, so concurrent layer
-facts are not silently overwritten.
+`state-changed` when another writer changed a field other than `migrations`. The
+comparison normalizes `migrations` to this run's expected list, so a concurrent
+append to that list is not detected and this run's list replaces it. Concurrent
+layer facts are therefore not silently overwritten, but concurrent migration
+appends are not protected by this check.
 
 ### The first step
 
