@@ -305,7 +305,9 @@ teardown() {
   [ "$code" -eq 0 ]
   grep -Fq '#1 fail - pass=1 fail=1' "$TEST_ROOT/out"
   grep -Fq 'stop signal:TERM' "$RIG_DIR"/memory/.rig-watch/changes-*.log
-  ! grep -Fq 'stop max-age' "$RIG_DIR"/memory/.rig-watch/changes-*.log
+  if grep -Fq 'stop max-age' "$RIG_DIR"/memory/.rig-watch/changes-*.log; then
+    return 1
+  fi
 }
 
 @test "persistent: cadence is the pending interval, then the idle interval" {
