@@ -62,6 +62,53 @@ rollback path. A rerun is acceptable only after the interrupted state is
 resolved and the result is idempotent. Do not delete backups or manifests as a
 shortcut around a conflict.
 
+## Merge queue: gate on the combined result (#1060)
+
+These checks cover a pull request's own head. They do not cover the tree
+produced when a *different* green PR merges first: on 2026-12-10, #1046 and
+#1040 each passed CI, both touched the same generated artifact (the committed
+Bash-guard snapshot in `POST_MERGE_WORKFLOW.md`), and the second merge turned
+`main` red because no run ever built the combination. A red `main` then blocks
+every open PR until a follow-up lands.
+
+`ci.yml` therefore also triggers on `merge_group`. With a merge queue enabled,
+GitHub builds a candidate from the current base plus earlier queued PRs plus the
+next PR, emits `merge_group`, and runs the same `plan bats shards` → shard →
+shard-coverage → macOS → static → security matrix on that candidate. A candidate
+that fails is dropped from the queue instead of reddening `main`. The workflow
+has no `paths:` filter and no event-name conditions, so a candidate always gets
+the complete matrix rather than a diff-derived subset; the shard planner is
+event-independent and plans from the full `tests/*.bats` inventory.
+
+`review-label.yml` intentionally does **not** run for `merge_group`. It reads
+labels from a pull request, and a merge group is a merge commit with no
+`pull_request` payload; the review label is a property of the PR and was already
+checked there. Do not add it to the queue's required checks.
+
+### Owner action: enable the queue on `main`
+
+The repository cannot turn this on for itself — branch protection is repository
+settings, not code. An owner must, after this workflow is on `main`:
+
+1. Open **Settings → Rules → Rulesets → New ruleset → New branch ruleset** (or
+   **Settings → Branches → Add branch protection rule** for a classic rule) and
+   target `main`.
+2. Enable **Require a pull request before merging**.
+3. Enable **Require status checks to pass**, and select the CI jobs above —
+   they are the same names the queue will run. Do not select `review label
+   gate`: it does not run for `merge_group`, so the queue would wait for a check
+   that never reports.
+4. Enable **Require merge queue**, choosing the merge method (squash, merge, or
+   rebase), the maximum number of PRs per group, and a check timeout. Groups
+   larger than one run the earlier queued PRs in the combined candidate, which
+   is the cross-PR coverage this gate exists for.
+5. Save, then confirm on a real PR: choose **Merge when ready**, and check that
+   the queue run appears under `gh-readonly-queue/main/pr-<n>-<sha>` with the
+   full matrix, not just the PR's checks.
+
+Until step 5 succeeds, nothing has changed: the trigger alone tests candidates
+only if a queue produces them.
+
 ## Downstream upgrade policy classes (issue #564)
 
 Narrow convergence tests once passed while every generic customized Rig-owned

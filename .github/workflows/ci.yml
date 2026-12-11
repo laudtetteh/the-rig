@@ -5,6 +5,19 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Merge-queue candidates (#1060). Two independently green PRs — #1046 and
+  # #1040 — touched the same generated artifact, and neither PR's CI ever
+  # built the combined tree, so the second merge turned main red. The queue
+  # constructs base + earlier queued PRs + this PR as one merge commit and
+  # emits `merge_group`; running this workflow here means the shard, static,
+  # and security gates see exactly the tree that would land. There is no
+  # `paths:` filter, so a candidate always gets the complete matrix — a
+  # changed-files subset would skip the very job that catches a cross-PR
+  # break. The planner is event-independent (it globs tests/*.bats), so no
+  # base/head SHA plumbing is needed. Turning the queue on for main is an
+  # owner action in branch protection; see docs/release-verification.md.
+  merge_group:
+    branches: [main]
 
 concurrency:
   # One run per branch. A new push cancels the superseded run instead of
@@ -15,6 +28,13 @@ concurrency:
   # group: a PR push cannot cancel a main run, and two branches cannot cancel
   # each other. Only the same ref supersedes itself, which is what we want —
   # an old head's result is worth nothing once a newer commit exists.
+  #
+  # merge_group runs key on the queue ref
+  # (refs/heads/gh-readonly-queue/main/pr-<n>-<sha>), which is distinct from
+  # both the PR's pull_request ref and main's push ref. A queue candidate
+  # therefore never shares a group with — or cancels — the PR run that
+  # qualified it. Cancelling a merge-group run is safe either way: GitHub drops
+  # that candidate from the queue, and a new push re-queues it.
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -64,6 +84,9 @@ jobs:
 
     steps:
       - name: Checkout
+        # On merge_group this checks out the queue's merge commit — current
+        # base plus earlier queued PRs plus this PR — i.e. the combined result
+        # #1060 exists to test. On push/pull_request it is the usual head.
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Plan weighted Bats shards

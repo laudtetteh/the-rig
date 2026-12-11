@@ -79,6 +79,92 @@ SHARD_COUNT="$(sed -n 's/^  SHARD_COUNT:[[:space:]]*//p' "$WORKFLOW" | tr -dc '0
   fi
 }
 
+# #1060: PR checks cover that PR's head, not the tree produced when another
+# green PR merges first — #1046 and #1040 combined into a red main that neither
+# run tested. Assert the workflow is wired to run the same gates on a
+# merge-queue candidate, and that nothing in it can shrink that candidate to
+# the PR diff or skip it by event name.
+@test "ci.yml runs the complete matrix for merge-queue candidates" {
+  python3 - "$REPO_ROOT" "$SHARD_COUNT" <<'PY'
+import glob
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+repo = pathlib.Path(sys.argv[1])
+shard_count = sys.argv[2]
+workflow = (repo / ".github/workflows/ci.yml").read_text()
+
+# Triggers: merge_group on main, with no changed-files filter. A path filter
+# would let a queue candidate skip the job that catches a cross-PR break.
+on_block = workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0]
+assert re.search(r"(?m)^  merge_group:$", on_block), (
+    "ci.yml has no merge_group trigger, so the queue never tests the combined tree"
+)
+merge_group = on_block.split("  merge_group:", 1)[1]
+assert re.search(r"(?m)^    branches: \[main\]$", merge_group), merge_group
+assert not re.search(r"(?m)^    paths(-ignore)?:", on_block), (
+    "a paths filter on the CI triggers skips jobs for changes it does not list"
+)
+for event in ("push", "pull_request", "merge_group"):
+    assert re.search(rf"(?m)^  {event}:$", on_block), event
+
+# No job-level `if:` may branch on the event or on pull_request fields: either
+# would silently skip a job for merge_group, where pull_request is absent.
+guards = re.findall(r"(?m)^    if:.*$", workflow)
+bad = [g for g in guards if "github.event" in g]
+assert not bad, f"job-level if gates on the event, skipping merge_group: {bad}"
+
+# The planner takes no changed-files input: the queue candidate gets the same
+# complete inventory as a PR, not a diff-derived subset. Prove it is
+# event-independent by planning with and without a merge_group environment.
+planner = [sys.executable, str(repo / "tests/plan-ci-shards.py"), "--shards", shard_count]
+base_env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+plain = subprocess.run(planner, cwd=repo, env=base_env, capture_output=True, text=True)
+assert plain.returncode == 0, plain.stderr
+queue_env = dict(
+    base_env,
+    GITHUB_EVENT_NAME="merge_group",
+    GITHUB_BASE_REF="main",
+    GITHUB_SHA="0" * 40,
+    GITHUB_REF="refs/heads/gh-readonly-queue/main/pr-1060-" + "0" * 40,
+)
+queued = subprocess.run(planner, cwd=repo, env=queue_env, capture_output=True, text=True)
+assert queued.returncode == 0, queued.stderr
+assert json.loads(plain.stdout) == json.loads(queued.stdout), (
+    "the planner produces a different matrix for a merge-queue candidate"
+)
+matrix = json.loads(plain.stdout)
+expected = sorted(
+    os.path.relpath(path, repo) for path in glob.glob(str(repo / "tests/*.bats"))
+)
+actual = sorted(path for shard in matrix["include"] for path in shard["files"].split())
+assert actual == expected, "a merge-queue candidate would not run every Bats file"
+assert len(matrix["include"]) == int(shard_count), len(matrix["include"])
+PY
+}
+
+# The review-label gate reads labels from a pull request. A merge-queue
+# candidate is a merge commit with no pull_request payload, so the gate must
+# not be scheduled for one — it would fail on the missing event (or, worse, be
+# silently skipped while pretending to gate the queue).
+@test "the review-label gate is not scheduled for merge-queue candidates" {
+  python3 - "$REPO_ROOT/.github/workflows/review-label.yml" <<'PY'
+import pathlib
+import re
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+on_block = text.split("\non:", 1)[1].split("\nconcurrency:", 1)[0]
+triggers = re.findall(r"(?m)^  ([a-z_]+):$", on_block)
+assert triggers == ["pull_request"], triggers
+assert "merge_group" in text, "the file does not record the merge_group decision"
+PY
+}
+
 @test "weighted CI shard planner assigns every Bats file exactly once" {
   run python3 "$PLANNER" --weights "$REPO_ROOT/tests/.ci-shard-weights.json" --shards "$SHARD_COUNT"
   [ "$status" -eq 0 ]
