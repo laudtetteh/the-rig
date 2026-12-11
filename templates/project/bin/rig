@@ -45,6 +45,9 @@ Commands:
   rig memory restore-snapshot Restore missing task handoffs from a verified snapshot backup
   rig memory workflow-lock Acquire or release an owner-recorded memory workflow lock
   rig upgrade rollback      Undo one completed Rig upgrade
+  rig upgrade reports prune Plan or quarantine old upgrade reports
+  rig upgrade backups prune Plan or quarantine old .rig-backup transactions
+  rig upgrade quarantine    List, restore, or purge quarantined upgrade state
   rig codex                 Launch Codex with Rig context
   rig claude                Launch Claude Code with Rig context
   rig base-remote           Print the configured base remote (default origin)
@@ -230,7 +233,27 @@ command_help() {
     connector) printf 'Usage: rig connector preflight --skill ID [--evidence FILE|-] [--refresh] [--json]\n';;
     worktree) printf 'Usage: rig worktree bootstrap\n';;
     base-remote) printf 'Usage: rig base-remote [--json] [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. --json emits {"remote":"..."}. Exits 2 on a duplicate or invalid\nsetting.\n';;
-    upgrade) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
+    upgrade) cat <<'EOF'
+Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]
+       rig upgrade reports prune [--keep N] [--older-than AGE] [--dry-run | --confirm] [--json]
+       rig upgrade backups prune [--keep N] [--base PATH]... [--include-global] [--json]
+       rig upgrade quarantine (list | restore STAMP | purge STAMP --confirm STAMP) [--json]
+
+Undoes one completed upgrade, or ages out upgrade state.
+rollback restores only the paths that upgrade changed, and refuses anything
+edited since. For an interrupted upgrade, use install.sh --recover.
+
+reports prune and backups prune are dry runs unless --confirm is given. They
+never delete: a confirmed prune moves state into
+<base>/.rig-backup/.quarantine/<stamp>/, and quarantine can list, restore, or
+explicitly purge it. Recovery evidence (.in-progress, its .journal,
+.layer-in-progress and the finalized directories it names, and any directory a
+report's rollback_id still refers to) is never pruned.
+
+Exit codes: 0 done, 3 some paths refused, 64 bad arguments, 69 no such report
+or stash, 70 a restore or quarantine step failed.
+EOF
+      ;;
     session) cat <<'EOF'
 Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|obligation|decision> [options]
 
@@ -7436,6 +7459,1295 @@ sys.exit(3 if refusals else 0)
 PY
 }
 
+# ── Upgrade state retention ───────────────────────────────────────────────────
+# Upgrade reports and per-file backups accumulate on every upgrade and, until
+# this command existed, had no retention policy at all.
+#
+# Retention is opt-in and non-destructive. The default is a dry-run plan;
+# nothing is deleted, ever. A confirmed prune *moves* state into
+# <base>/.rig-backup/.quarantine/<stamp>/ where `rig upgrade quarantine`
+# can list, restore, or explicitly purge it.
+#
+# Recovery evidence is always exempt:
+#   - <base>/.rig-backup/.in-progress and its .journal
+#   - <base>/.rig-backup/.layer-in-progress and every finalized directory it
+#     names (the layer transaction journal)
+#   - any finalized directory whose id is a report's rollback_id, _n included
+#   - the newest report (the one `rig upgrade rollback --last` would select)
+#   - preflight snapshots, which have their own cap in install.sh
+#   - anything whose name is not a Rig-generated timestamp id
+# The last rule is what makes an unexpected or future layout safe: unknown
+# means exempt, so a new kind of state is never collected by accident.
+upgrade_retention() {
+  local action="${1:-}" help_only=false root="" rigdir=""
+  if [[ -z "$action" ]]; then
+    printf 'ERROR: missing upgrade retention action\n' >&2
+    return "$RIG_EXIT_USAGE"
+  fi
+  shift || true
+  # Help must not depend on project state: a malformed .rigpath must still be
+  # able to ask what this command does.
+  case " $* " in *" --help "*|*" -h "*) help_only=true ;; esac
+  if [[ "$help_only" == false ]]; then
+    root="$(rig_root)"
+    rigdir="$(rig_dir)"
+  fi
+  RIG_RETENTION_ACTION="$action" \
+  RIG_RETENTION_ROOT="$root" \
+  RIG_RETENTION_RIG_DIR="$rigdir" \
+  RIG_RETENTION_HOME="$HOME" \
+  RIG_RETENTION_CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}" \
+  RIG_RETENTION_CODEX_HOME="${CODEX_HOME:-}" \
+    python3 - "$@" <<'PY'
+import json, os, re, shutil, sys, time
+
+action = os.environ["RIG_RETENTION_ACTION"]
+ROOT = os.path.realpath(os.environ["RIG_RETENTION_ROOT"])
+RIG_DIR = os.path.realpath(os.environ["RIG_RETENTION_RIG_DIR"])
+REPORTS_DIR = os.path.join(RIG_DIR, "upgrade-reports")
+HOME = os.path.realpath(os.path.expanduser(os.environ.get("RIG_RETENTION_HOME") or "~"))
+CLAUDE_CONFIG_DIR = os.environ.get("RIG_RETENTION_CLAUDE_CONFIG_DIR") or ""
+CODEX_HOME = os.environ.get("RIG_RETENTION_CODEX_HOME") or ""
+
+REPORT_KEEP_DEFAULT = 10
+BACKUP_KEEP_DEFAULT = 5
+OLDER_THAN_DEFAULT = "14d"
+
+# The installer names every report and every finalized transaction
+# <YYYYmmdd_HHMMSS>_<pid>, with an optional _<n> suffix when one run finalizes
+# more than one transaction against the same base. Anything else is not ours
+# to age out.
+ID_FULL = re.compile(r"\d{8}_\d{6}_\d+(_\d+)?")
+ID_PARTS = re.compile(r"(\d{8}_\d{6}_\d+)(_\d+)?")
+# A quarantine stash carries the timestamp only; the _n suffix disambiguates
+# two prunes started in the same second.
+STAMP_FULL = re.compile(r"\d{8}_\d{6}(_\d+)?")
+
+PRUNE_ACTIONS = ("reports-prune", "backups-prune")
+
+HELP = {
+    "reports-prune": """Usage: rig upgrade reports prune [--keep N] [--older-than AGE]
+                                  [--dry-run | --confirm] [--json]
+
+Plans retention for this project's upgrade reports (default keep 10, older
+than 14d). A report is pruned only when the report count is above --keep AND
+its age is above --older-than. Nothing is deleted: a confirmed prune moves
+each report and its .metadata beside it into
+<base>/.rig-backup/.quarantine/<stamp>/, where it can be restored.
+
+The newest report is never pruned; it is the one
+`rig upgrade rollback --last` would select.
+
+Exit codes: 0 planned or pruned, 64 bad arguments, 70 some moves failed.""",
+    "backups-prune": """Usage: rig upgrade backups prune [--keep N] [--base PATH]... [--include-global]
+                                  [--older-than AGE] [--dry-run | --confirm] [--json]
+
+Plans retention for finalized .rig-backup transaction directories (default
+keep 5, older than 14d). A directory is pruned only when the directory count
+is above --keep AND its age is above --older-than. Nothing is deleted: a
+confirmed prune moves each directory into
+<base>/.rig-backup/.quarantine/<stamp>/.
+
+The project base is always included; --base adds another base directory, and
+--include-global adds the global layer bases: $HOME for the default
+~/.claude and ~/.agents roots, or the parent of a relocated CLAUDE_CONFIG_DIR
+or CODEX_HOME.
+
+Never pruned: .in-progress and its .journal, any .layer-in-progress record and
+the finalized directories it names, any directory a report's rollback_id still
+refers to (_n included), preflight snapshots, and any name that is not a
+Rig-generated timestamp id. A base owned by a live .layer-in-progress record
+is left entirely alone until install.sh --recover runs.
+
+Exit codes: 0 planned or pruned, 64 bad arguments, 70 some moves failed.""",
+    "quarantine-list": """Usage: rig upgrade quarantine list [--base PATH]... [--include-global]
+                                  [--all-bases] [--json]
+
+Lists quarantine stashes: stamp, original base, entry count, size, and any
+pending or lost intent left by an interrupted prune. Defaults to the project
+base; --base selects other bases and --all-bases searches every anchor this
+project can own. Read-only.""",
+    "quarantine-restore": """Usage: rig upgrade quarantine restore STAMP [--base PATH]... [--include-global]
+                                   [--dry-run] [--json]
+
+Moves a quarantine stash back to the exact paths it was pruned from. Never
+overwrites: an entry whose original path exists again is refused and stays
+quarantined. --base SELECTS the base to search, so a stash made by
+`backups prune --base PATH` is reachable by naming the same path. An
+interrupted prune's pending intents are reconciled from the filesystem first.
+
+Exit codes: 0 restored, 3 some entries refused, 69 no such stash.""",
+    "quarantine-purge": """Usage: rig upgrade quarantine purge STAMP --confirm STAMP
+                                 [--base PATH]... [--include-global] [--json]
+
+Permanently deletes one quarantine stash. This is the only destructive step
+in retention, it applies only to state already inside .quarantine/, and it
+requires the exact stamp as a confirmation token. Without --confirm it prints
+what would be deleted and exits 0. --base SELECTS the base to search.
+
+Exit codes: 0 purged or planned, 64 bad arguments, 69 no such stash, 64 when
+one stamp exists in more than one selected base.""",
+}
+
+USAGE_HINT = ("Usage: rig upgrade (reports prune | backups prune | quarantine "
+              "list|restore STAMP|purge STAMP)")
+
+
+def fail(message, code=64):
+    if as_json:
+        print(json.dumps({"ok": False, "error": message}, separators=(",", ":")))
+    else:
+        sys.stderr.write("rig: %s\n" % message)
+    sys.exit(code)
+
+
+# ── Argument parsing ─────────────────────────────────────────────────────────
+args = sys.argv[1:]
+as_json = False
+dry_run = False
+confirm = False
+confirm_value = None
+keep_raw = None
+older_raw = None
+extra_bases = []
+include_global = False
+all_bases = False
+positionals = []
+
+index = 0
+while index < len(args):
+    arg = args[index]
+    if arg in ("-h", "--help"):
+        print(HELP.get(action, USAGE_HINT))
+        sys.exit(0)
+    elif arg == "--json":
+        as_json = True
+    elif arg == "--dry-run":
+        dry_run = True
+    elif arg == "--confirm":
+        confirm = True
+        # `purge STAMP --confirm STAMP` consumes the token; a bare --confirm on
+        # prune/restore is the whole flag. Only purge takes a value.
+        if action == "quarantine-purge" and index + 1 < len(args) and not args[index + 1].startswith("-"):
+            confirm_value = args[index + 1]
+            index += 1
+    elif arg.startswith("--confirm="):
+        confirm = True
+        confirm_value = arg.split("=", 1)[1]
+    elif arg in ("--keep", "--older-than", "--base"):
+        if index + 1 >= len(args) or args[index + 1].startswith("-"):
+            fail("%s requires a value" % arg)
+        value = args[index + 1]
+        index += 1
+        if arg == "--keep":
+            keep_raw = value
+        elif arg == "--older-than":
+            older_raw = value
+        else:
+            extra_bases.append(value)
+    elif arg.startswith("--keep="):
+        keep_raw = arg.split("=", 1)[1]
+    elif arg.startswith("--older-than="):
+        older_raw = arg.split("=", 1)[1]
+    elif arg.startswith("--base="):
+        extra_bases.append(arg.split("=", 1)[1])
+    elif arg == "--include-global":
+        include_global = True
+    elif arg == "--all-bases":
+        all_bases = True
+    elif arg.startswith("-") and arg != "-":
+        fail("unexpected option %s\n%s" % (arg, HELP.get(action, USAGE_HINT)))
+    else:
+        positionals.append(arg)
+    index += 1
+
+if dry_run and confirm:
+    # The same belt-and-braces invocation that `rollback` refuses: guessing
+    # which of two contradictory flags was meant is how state disappears.
+    fail("--dry-run and --confirm are mutually exclusive")
+
+if keep_raw is not None:
+    if not re.fullmatch(r"\d+", keep_raw) or int(keep_raw) < 1:
+        fail("--keep expects a whole number of entries, at least 1")
+    keep = int(keep_raw)
+else:
+    keep = REPORT_KEEP_DEFAULT if action == "reports-prune" else BACKUP_KEEP_DEFAULT
+
+if older_raw is None:
+    older_raw = OLDER_THAN_DEFAULT
+match = re.fullmatch(r"(\d+)([smhd]?)", older_raw.strip())
+if not match:
+    fail("--older-than expects a number with an optional s/m/h/d unit (for example 14d or 12h)")
+floor_seconds = int(match.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2) or "d"]
+
+if action == "reports-prune" and (extra_bases or include_global or all_bases):
+    fail("--base, --include-global and --all-bases apply to backups and quarantine, not reports")
+if all_bases and action != "quarantine-list":
+    fail("--all-bases applies to quarantine list only")
+if action == "quarantine-list" and positionals:
+    fail("quarantine list takes no positional arguments")
+if action in ("quarantine-restore", "quarantine-purge"):
+    if len(positionals) != 1:
+        fail("%s requires exactly one STAMP" % action.split("-")[1])
+    stamp_arg = positionals[0]
+    if not STAMP_FULL.fullmatch(stamp_arg):
+        fail("%s expects a Rig quarantine stamp (YYYYmmdd_HHMMSS), not %r"
+             % (action.split("-")[1], stamp_arg))
+elif positionals:
+    fail("unexpected argument %r\n%s" % (positionals[0], USAGE_HINT))
+if action not in PRUNE_ACTIONS and (keep_raw is not None or older_raw != OLDER_THAN_DEFAULT):
+    fail("--keep and --older-than apply to reports prune and backups prune only")
+
+
+# ── Shared helpers ───────────────────────────────────────────────────────────
+def project_base():
+    """The installer's project layer base: $TARGET for repo, the rig dir otherwise.
+
+    The project layer opens its .rig-backup transactions against $TARGET for
+    repo tracking and against the external rig directory for stealth/external
+    tracking, so this mirrors upgrade_report_dir() in install.sh.
+    """
+    if RIG_DIR == os.path.realpath(os.path.join(ROOT, ".rig")):
+        return ROOT
+    return RIG_DIR
+
+
+def global_guard_base(root):
+    """Mirror install.sh's global_guard_base() for one provider global root."""
+    root = os.path.realpath(root)
+    if root == HOME or root.startswith(HOME.rstrip(os.sep) + os.sep):
+        return HOME
+    return os.path.dirname(root)
+
+
+def global_bases():
+    """Both provider global layer bases (Claude and Codex), deduplicated.
+
+    install.sh writes upgrade transactions against the guard base of each
+    configured global root, so a relocated CLAUDE_CONFIG_DIR or CODEX_HOME
+    puts its backups beside the relocated root, not under $HOME.
+    """
+    roots = [
+        CLAUDE_CONFIG_DIR.rstrip(os.sep) or os.path.join(HOME, ".claude"),
+        CODEX_HOME.rstrip(os.sep) or os.path.join(HOME, ".agents"),
+    ]
+    bases = []
+    for root in roots:
+        base = global_guard_base(root)
+        if base not in bases:
+            bases.append(base)
+    return bases
+
+
+def dedup_bases(bases):
+    unique = []
+    for base in bases:
+        base = os.path.realpath(base)
+        if not os.path.isdir(base):
+            fail("--base %s is not an existing directory" % base)
+        if base not in unique:
+            unique.append(base)
+    return unique
+
+
+def selected_bases():
+    bases = [project_base()]
+    bases.extend(extra_bases)
+    if include_global:
+        bases.extend(global_bases())
+    return dedup_bases(bases)
+
+
+def age_of(path):
+    try:
+        return max(0, int(time.time() - os.lstat(path).st_mtime))
+    except OSError:
+        return None
+
+
+def format_age(seconds):
+    if seconds is None:
+        return "unknown age"
+    days, rest = divmod(int(seconds), 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes = rest // 60
+    if days:
+        return "%dd%dh" % (days, hours)
+    if hours:
+        return "%dh%dm" % (hours, minutes)
+    return "%dm" % minutes
+
+
+def plan_entry(path, category, decision, reason, age=None):
+    return {
+        "path": path,
+        "category": category,
+        "age": age_of(path) if age is None else age,
+        "decision": decision,
+        "reason": reason,
+    }
+
+
+def unit_entry(unit):
+    entries = []
+    for path, category in unit["members"]:
+        entries.append(plan_entry(path, category, unit["decision"], unit["reason"], unit["age"]))
+    return entries
+
+
+def apply_policy(units, label):
+    """Decide keep/prune for every unit: over the count AND past the age floor.
+
+    A unit is only a prune candidate when the eligible count exceeds --keep
+    (so the newest N always survive) and its own age exceeds --older-than.
+    Exempt units never count toward N and are never candidates.
+    """
+    eligible = [unit for unit in units if unit["decision"] is None]
+    total = len(eligible)
+    ordered = sorted(eligible, key=lambda unit: unit["name"], reverse=True)
+    for index, unit in enumerate(ordered):
+        if total <= keep:
+            unit["decision"] = "keep"
+            unit["reason"] = "only %d eligible %s (keep %d)" % (total, label, keep)
+        elif index < keep:
+            unit["decision"] = "keep"
+            unit["reason"] = "among the newest %d" % keep
+        elif unit["age"] is None:
+            unit["decision"] = "keep"
+            unit["reason"] = "age could not be read; kept"
+        elif unit["age"] <= floor_seconds:
+            unit["decision"] = "keep"
+            unit["reason"] = "younger than the %s floor" % older_raw
+        else:
+            unit["decision"] = "prune"
+            unit["reason"] = "older than the %s floor and beyond the newest %d" % (older_raw, keep)
+
+
+# ── Reports ──────────────────────────────────────────────────────────────────
+def collect_reports():
+    units = []
+    exempt = []
+    if not os.path.isdir(REPORTS_DIR):
+        return units, exempt
+    grouped = {}
+    for name in sorted(os.listdir(REPORTS_DIR)):
+        path = os.path.join(REPORTS_DIR, name)
+        if os.path.islink(path):
+            exempt.append(plan_entry(path, "unknown", "exempt", "symlinked report entry; left untouched"))
+        elif name.endswith(".metadata") and ID_FULL.fullmatch(name[: -len(".metadata")]):
+            grouped.setdefault(name[: -len(".metadata")], []).append((path, "report-metadata"))
+        elif name.endswith(".json") and ID_FULL.fullmatch(name[: -len(".json")]):
+            grouped.setdefault(name[: -len(".json")], []).append((path, "report"))
+        elif name.startswith("rollback_") and name.endswith(".json"):
+            exempt.append(plan_entry(path, "rollback-outcome", "exempt",
+                                     "rollback outcome record; not a prune candidate"))
+        else:
+            exempt.append(plan_entry(path, "unknown", "exempt",
+                                     "name is not a Rig-generated report id; left untouched"))
+    for name in sorted(grouped, reverse=True):
+        members = sorted(grouped[name], key=lambda member: 0 if member[1] == "report" else 1)
+        ages = [value for value in (age_of(path) for path, _ in members) if value is not None]
+        units.append({
+            "name": name,
+            "members": members,
+            "age": max(ages) if ages else None,
+            "decision": None,
+            "reason": "",
+            "base": project_base(),
+        })
+    # The newest report is what `rollback --last` selects. It is also the
+    # report a currently running upgrade would have just written, so it is
+    # never a prune candidate at any age or count.
+    if units:
+        units[0]["decision"] = "exempt"
+        units[0]["reason"] = "newest report; kept for `rig upgrade rollback --last`"
+    return units, exempt
+
+
+# ── Backups ──────────────────────────────────────────────────────────────────
+LAYER_RECORD_NAME = ".layer-in-progress"
+
+
+def json_strings(value, out):
+    """Collect every string anywhere in a parsed JSON document."""
+    if isinstance(value, str):
+        out.append(value)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            json_strings(key, out)
+            json_strings(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            json_strings(item, out)
+
+
+def read_layer_record(path):
+    """Read one .layer-in-progress record, in the merged #926 shape or older.
+
+    #926 writes `<anchor>/.rig-backup/.layer-in-progress/` as a DIRECTORY whose
+    `decision.json` is
+        {"version": 1, "state": "open"|"committed", "id": "<stamp>_<pid>",
+         "bases": ["<abs base>", ...],
+         "finals": {"<abs base>": "<abs base>/.rig-backup/<id>[_n]", ...},
+         "states": {...}}
+    (installer/upgrade-journal.py). Earlier trees may have left a plain file
+    there, and a future shape may differ again. The record is recovery
+    evidence either way: an unreadable or unrecognised record blocks its own
+    anchor base rather than being treated as absent. Over-protecting is the
+    only safe direction for a prune.
+
+    Returns None when no record exists at PATH.
+    """
+    if os.path.islink(path):
+        # A symlinked record is still evidence that a layer owns this root.
+        return {"path": path, "anchor": os.path.dirname(os.path.dirname(path)),
+                "bases": set(), "blocks": {os.path.dirname(os.path.dirname(path))},
+                "names": set(), "readable": False}
+    if not os.path.lexists(path):
+        return None
+    record = {
+        "path": path,
+        "anchor": os.path.dirname(os.path.dirname(path)),
+        "bases": set(),
+        "blocks": set(),
+        "names": set(),
+        "readable": False,
+    }
+    raw = None
+    try:
+        if os.path.isdir(path):
+            decision = os.path.join(path, "decision.json")
+            if os.path.isfile(decision) and not os.path.islink(decision):
+                with open(decision, "rb") as handle:
+                    raw = handle.read(1024 * 1024)
+        elif os.path.isfile(path):
+            with open(path, "rb") as handle:
+                raw = handle.read(1024 * 1024)
+    except OSError:
+        raw = None
+    document = None
+    if raw is not None:
+        try:
+            document = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            document = None
+    if isinstance(document, dict):
+        record["readable"] = True
+        bases = document.get("bases")
+        if isinstance(bases, list):
+            for value in bases:
+                if isinstance(value, str) and os.path.isabs(value):
+                    record["bases"].add(os.path.realpath(value))
+        finals = document.get("finals")
+        if isinstance(finals, dict):
+            for value in finals.values():
+                if isinstance(value, str) and value:
+                    name = os.path.basename(value.rstrip(os.sep))
+                    if name:
+                        record["names"].add(name)
+        # The merged record's bases are authoritative. A readable record that
+        # names neither a base nor a final is a shape this version does not
+        # understand, so fall through to anchor blocking below.
+        record["blocks"].update(record["bases"])
+        if not record["bases"] and not record["names"]:
+            record["blocks"].add(record["anchor"])
+    else:
+        record["blocks"].add(record["anchor"])
+    texts = []
+    if isinstance(document, dict):
+        json_strings(document, texts)
+    elif raw is not None:
+        texts.append(raw.decode("utf-8", "replace"))
+    for text in texts:
+        for token in re.findall(r"[A-Za-z0-9_.-]+", text):
+            if ID_FULL.fullmatch(token):
+                record["names"].add(token)
+    return record
+
+
+def layer_records():
+    """Every layer record that could own the bases this run may prune.
+
+    #926 anchors the project record at $TARGET and the global record at $HOME,
+    which is not the same directory as a stealth project's $RIG_DIR. All four
+    candidates are read so the record is found wherever the layer wrote it.
+    """
+    roots = [project_base(), ROOT, RIG_DIR, HOME]
+    for base in selected_bases():
+        roots.append(base)
+    records = []
+    seen = set()
+    for root in roots:
+        real = os.path.realpath(os.path.join(root, ".rig-backup", LAYER_RECORD_NAME))
+        if real in seen:
+            continue
+        seen.add(real)
+        record = read_layer_record(real)
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def referenced_rollback_ids(bases):
+    """rollback_id values of every report that could own one of these bases."""
+    ids = set()
+    directories = [REPORTS_DIR]
+    for base in bases:
+        directories.append(os.path.join(base, ".rig", "upgrade-reports"))
+        directories.append(os.path.join(base, "upgrade-reports"))
+    seen = set()
+    for directory in directories:
+        real = os.path.realpath(directory)
+        if real in seen or not os.path.isdir(real):
+            continue
+        seen.add(real)
+        for name in sorted(os.listdir(real)):
+            if not name.endswith(".json"):
+                continue
+            if name.startswith("rollback_"):
+                # Rollback outcome documents name a rollback_id too, but they
+                # are records of a finished action, not a rollback contract.
+                continue
+            if ID_FULL.fullmatch(name[: -len(".json")]):
+                ids.add(name[: -len(".json")])
+            try:
+                with open(os.path.join(real, name)) as handle:
+                    document = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            rollback_id = document.get("rollback_id") if isinstance(document, dict) else None
+            if isinstance(rollback_id, str) and ID_FULL.fullmatch(rollback_id):
+                ids.add(rollback_id)
+    return ids
+
+
+def collect_backups(base, records, referenced):
+    units = []
+    exempt = []
+    root = os.path.join(base, ".rig-backup")
+    if not os.path.isdir(root):
+        return units, exempt
+    names = sorted(os.listdir(root))
+    blocked = None
+    # A record this version cannot read proves a layer owns *some* base but not
+    # which one. In a stealth project the record sits beside the project while
+    # its finalized directories sit beside the external rig dir, so honouring
+    # only the record's anchor would leave those directories eligible. Unknown
+    # ownership therefore blocks every selected base; a quarantine is
+    # recoverable, a pruned recovery directory may not be.
+    unreadable = [record for record in records if not record["readable"]]
+    if unreadable:
+        blocked = ("layer transaction record %s could not be read, so its bases are unknown; "
+                   "run install.sh --recover before pruning any base" % unreadable[0]["path"])
+    elif ".in-progress" in names:
+        # Either a live run or an interrupted one. Either way the base holds
+        # recovery evidence that install.sh, not this command, must resolve.
+        blocked = "base has an in-progress upgrade transaction; run install.sh --recover first"
+    else:
+        for record in records:
+            if base in record["bases"] or base in record["blocks"]:
+                blocked = "layer transaction record %s owns this base; run install.sh --recover first" % record["path"]
+                break
+    protected_names = set()
+    for record in records:
+        protected_names.update(record["names"])
+    for name in names:
+        path = os.path.join(root, name)
+        if os.path.islink(path):
+            exempt.append(plan_entry(path, "unknown", "exempt", "symlinked backup entry; left untouched"))
+        elif name == ".in-progress":
+            exempt.append(plan_entry(path, "journal", "exempt",
+                                     "in-progress upgrade journal; run install.sh --recover first"))
+        elif name == ".journal":
+            exempt.append(plan_entry(path, "journal", "exempt", "upgrade journal; recovery evidence"))
+        elif name == LAYER_RECORD_NAME:
+            exempt.append(plan_entry(path, "layer-journal", "exempt",
+                                     "layer transaction record; recovery evidence"))
+        elif name == ".quarantine":
+            exempt.append(plan_entry(path, "quarantine", "exempt",
+                                     "quarantine root; managed by rig upgrade quarantine"))
+        elif name == "preflight-snapshots":
+            exempt.append(plan_entry(path, "preflight-snapshot", "exempt",
+                                     "preflight snapshots have their own cap in install.sh"))
+        elif ID_FULL.fullmatch(name):
+            units.append({
+                "name": name,
+                "members": [(path, "backup")],
+                "age": age_of(path),
+                "decision": None,
+                "reason": "",
+                "base": base,
+            })
+        else:
+            exempt.append(plan_entry(path, "unknown", "exempt",
+                                     "name is not a Rig-generated timestamp id; left untouched"))
+    for unit in units:
+        if blocked:
+            unit["decision"] = "exempt"
+            unit["reason"] = blocked
+            continue
+        if protected_names and (unit["name"] in protected_names
+                                or (ID_PARTS.fullmatch(unit["name"]).group(1) in protected_names)):
+            unit["decision"] = "exempt"
+            unit["reason"] = "named by a layer transaction record; recovery evidence"
+            continue
+        if referenced and (unit["name"] in referenced
+                           or ID_PARTS.fullmatch(unit["name"]).group(1) in referenced):
+            unit["decision"] = "exempt"
+            unit["reason"] = "referenced by an upgrade report rollback_id; rollback still needs it"
+    return units, exempt
+
+
+# ── Quarantine ───────────────────────────────────────────────────────────────
+def quarantine_root(base):
+    return os.path.join(base, ".rig-backup", ".quarantine")
+
+
+def base_slug(base):
+    return os.path.realpath(base).strip(os.sep).replace(os.sep, "_") or "root"
+
+
+def new_stamp(base, taken=()):
+    """Allocate a stamp directory under BASE, unique within this run too.
+
+    Stamps are second-resolution, so several bases pruned by one invocation
+    would otherwise share a stamp and make `quarantine` ambiguous. `taken`
+    carries the stamps already allocated for the other bases in this run.
+    """
+    root = quarantine_root(base)
+    os.makedirs(root, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    attempt = 1
+    candidate = stamp
+    while True:
+        if candidate not in taken and not os.path.lexists(os.path.join(root, candidate)):
+            try:
+                os.mkdir(os.path.join(root, candidate))
+                return candidate
+            except FileExistsError:
+                pass
+        attempt += 1
+        if attempt > 999:
+            raise OSError("could not allocate a quarantine stamp under %s" % root)
+        candidate = "%s_%d" % (stamp, attempt)
+
+
+def quarantine_index_path():
+    return os.path.join(quarantine_root(project_base()), ".bases.json")
+
+
+def record_quarantine_base(base):
+    """Remember a base this project pruned, so `--all-bases` can find it.
+
+    install.sh's anchors are discoverable on their own (project root, rig dir,
+    $HOME); a `--base` path is not, and the printed hint is the only other way
+    back to the stash. The index is advisory: a missing or corrupt file just
+    narrows `--all-bases`.
+    """
+    if base == project_base():
+        return
+    path = quarantine_index_path()
+    bases = []
+    try:
+        with open(path) as handle:
+            document = json.load(handle)
+        values = document.get("bases") if isinstance(document, dict) else None
+        if isinstance(values, list):
+            bases = [value for value in values if isinstance(value, str)]
+    except (OSError, ValueError):
+        bases = []
+    real = os.path.realpath(base)
+    if real in bases:
+        return
+    bases.append(real)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + ".tmp.%d" % os.getpid()
+    with open(temporary, "w") as handle:
+        json.dump({"version": 1, "bases": sorted(bases)}, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
+def indexed_quarantine_bases():
+    path = quarantine_index_path()
+    try:
+        with open(path) as handle:
+            document = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    values = document.get("bases") if isinstance(document, dict) else None
+    if not isinstance(values, list):
+        return []
+    return [value for value in values
+            if isinstance(value, str) and os.path.isabs(value) and os.path.isdir(value)]
+
+
+def write_manifest(stamp_dir, stamp, entries, base=""):
+    document = {
+        "schema_version": 1,
+        "kind": "rig-upgrade-quarantine",
+        "stamp": stamp,
+        # The base is recorded so a stash found through `--all-bases` can say
+        # where it came from without inferring it from its parent directory.
+        "base": base,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "entries": entries,
+    }
+    temporary = os.path.join(stamp_dir, ".manifest.tmp.%d" % os.getpid())
+    with open(temporary, "w") as handle:
+        json.dump(document, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, os.path.join(stamp_dir, "manifest.json"))
+
+
+def stored_location(stamp_dir, unit, member):
+    path, category = member
+    if category == "backup":
+        return os.path.join(stamp_dir, "backups", base_slug(unit["base"]), os.path.basename(path))
+    if category in ("report", "report-metadata"):
+        return os.path.join(stamp_dir, "reports", os.path.basename(path))
+    return os.path.join(stamp_dir, "other", os.path.basename(path))
+
+
+def quarantine_unit(stamp_dir, stamp, unit, manifest_entries, base):
+    """Move one unit into quarantine, journalling the intent first.
+
+    Metadata goes first: a report whose .metadata is missing still rolls back
+    (rollback skips unprovable ownership), while a .metadata whose report is
+    gone is unreachable. The order bounds the damage of a partial failure.
+
+    The intent is written to the manifest BEFORE the first move. A crash
+    between a move and the final manifest write then leaves an entry that
+    reconcile_manifest() can resolve from the filesystem, instead of an
+    orphaned copy that restore cannot find and purge would delete.
+    """
+    ordered = sorted(unit["members"], key=lambda member: 0 if member[1] == "report-metadata" else 1)
+    intents = []
+    for member in ordered:
+        source, category = member
+        destination = stored_location(stamp_dir, unit, member)
+        intents.append({
+            "path": source,
+            "stored_as": os.path.relpath(destination, stamp_dir),
+            "category": category,
+            "base": unit["base"],
+            "state": "pending",
+        })
+    manifest_entries.extend(intents)
+    write_manifest(stamp_dir, stamp, manifest_entries, base)
+    moved = []
+    try:
+        for intent, member in zip(intents, ordered):
+            source, _ = member
+            destination = os.path.join(stamp_dir, intent["stored_as"])
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            if os.path.lexists(destination):
+                raise OSError("quarantine destination already exists: %s" % destination)
+            shutil.move(source, destination)
+            moved.append(intent)
+    except OSError as error:
+        for intent in reversed(moved):
+            try:
+                shutil.move(os.path.join(stamp_dir, intent["stored_as"]), intent["path"])
+            except OSError:
+                pass
+        for intent in intents:
+            manifest_entries.remove(intent)
+        try:
+            write_manifest(stamp_dir, stamp, manifest_entries, base)
+        except OSError:
+            pass
+        return str(error)
+    for intent in moved:
+        intent["state"] = "moved"
+    write_manifest(stamp_dir, stamp, manifest_entries, base)
+    return None
+
+
+def reconcile_manifest(stamp_dir, entries):
+    """Resolve intent entries left by an interrupted move.
+
+    A `pending` entry is repaired from the filesystem: a quarantined copy means
+    the move completed and only the record lagged; a surviving original means
+    the move never happened. A `lost` entry is neither, which is reported and
+    refused rather than silently dropped.
+    """
+    changed = False
+    kept = []
+    for entry in entries:
+        state = entry.get("state")
+        if state in ("moved", "lost"):
+            kept.append(entry)
+            continue
+        source = entry.get("path") or ""
+        stored = os.path.join(stamp_dir, entry.get("stored_as") or "")
+        if state is None:
+            # A manifest written before intents existed recorded only
+            # completed moves.
+            entry["state"] = "moved"
+        elif os.path.lexists(stored):
+            entry["state"] = "moved"
+        elif os.path.lexists(source):
+            # The move never happened; the original is authoritative.
+            changed = True
+            continue
+        else:
+            entry["state"] = "lost"
+        changed = True
+        kept.append(entry)
+    if changed:
+        entries[:] = kept
+    return changed
+
+
+def quarantine_bases():
+    """Bases the quarantine commands search by default.
+
+    `--base` SELECTS the bases to search here (it does not add to the project
+    base), because that is what makes a stash from `backups prune --base X`
+    reachable and lets two bases that share a stamp be told apart. `backups
+    prune` treats --base as additive: pruning the project base is the default.
+    """
+    if extra_bases:
+        bases = list(extra_bases)
+        if include_global:
+            bases.extend(global_bases())
+    else:
+        bases = [project_base()]
+        if include_global:
+            bases.extend(global_bases())
+    return dedup_bases(bases)
+
+
+def all_quarantine_bases():
+    """Bases `quarantine list --all-bases` searches.
+
+    Every anchor this installation can own (project base, project root, rig
+    dir, global guard base, $HOME), plus --base, plus the bases previous
+    prunes recorded in the quarantine index so a `--base PATH` stash is
+    discoverable later.
+    """
+    bases = [project_base(), ROOT, RIG_DIR, HOME]
+    bases.extend(global_bases())
+    bases.extend(extra_bases)
+    bases.extend(indexed_quarantine_bases())
+    return dedup_bases(bases)
+
+
+def selected_quarantines(bases=None):
+    return [(base, quarantine_root(base)) for base in (bases or quarantine_bases())]
+
+
+def find_stamp(stamp):
+    matches = []
+    for base, root in selected_quarantines():
+        candidate = os.path.join(root, stamp)
+        if os.path.isdir(candidate) and not os.path.islink(candidate):
+            matches.append((base, candidate))
+    if not matches:
+        fail("no quarantine stash named %s under %s"
+             % (stamp, ", ".join(root for _, root in selected_quarantines())), 69)
+    if len(matches) > 1:
+        # Two bases can legitimately produce the same second-resolution stamp.
+        # Purging or restoring the wrong one is unrecoverable, so refuse and
+        # make the caller choose.
+        fail("quarantine stamp %s exists in more than one base (%s); pass --base to choose one"
+             % (stamp, " and ".join(base for base, _ in matches)), 64)
+    return matches[0]
+
+
+def load_manifest(stamp_dir):
+    path = os.path.join(stamp_dir, "manifest.json")
+    try:
+        with open(path) as handle:
+            document = json.load(handle)
+    except (OSError, ValueError):
+        fail("refusing to touch %s: no readable Rig quarantine manifest" % stamp_dir, 69)
+    if (not isinstance(document, dict)
+            or document.get("kind") != "rig-upgrade-quarantine"
+            or not isinstance(document.get("entries"), list)):
+        fail("refusing to touch %s: not a Rig quarantine manifest" % stamp_dir, 69)
+    entries = []
+    for entry in document["entries"]:
+        if not isinstance(entry, dict):
+            continue
+        original, stored = entry.get("path"), entry.get("stored_as")
+        if not isinstance(original, str) or not isinstance(stored, str):
+            continue
+        if os.path.isabs(stored) or ".." in stored.replace("\\", "/").split("/"):
+            continue
+        entries.append({
+            "path": original,
+            "stored_as": stored,
+            "category": entry.get("category") or "unknown",
+            "base": entry.get("base") or "",
+            "state": entry.get("state"),
+        })
+    if reconcile_manifest(stamp_dir, entries):
+        try:
+            write_manifest(stamp_dir, document.get("stamp") or os.path.basename(stamp_dir),
+                           entries, document.get("base") or "")
+        except OSError:
+            pass
+    return document, entries
+
+
+def under_base(path, bases):
+    real = os.path.realpath(path)
+    for base in bases:
+        if real == base or real.startswith(base.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def tree_size(path):
+    total = 0
+    for directory, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(directory, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def emit(result):
+    if as_json:
+        # The human lines are presentation only; never mix them into the
+        # machine contract.
+        payload = {key: value for key, value in result.items() if key != "_lines"}
+        print(json.dumps(payload, separators=(",", ":")))
+        return
+    for line in result.get("_lines", []):
+        print(line)
+
+
+def flatten(units, exempt):
+    entries = []
+    for unit in units:
+        entries.extend(unit_entry(unit))
+    entries.extend(exempt)
+    return entries
+
+
+def counts_of(entries):
+    counts = {"prune": 0, "keep": 0, "exempt": 0}
+    for entry in entries:
+        counts[entry["decision"]] = counts.get(entry["decision"], 0) + 1
+    return counts
+
+
+def plan_prune(label, targets):
+    entries = []
+    for base, units, exempt in targets:
+        apply_policy(units, label)
+        entries.extend(flatten(units, exempt))
+    counts = counts_of(entries)
+    result = {
+        "ok": True,
+        "action": action,
+        "dry_run": not confirm,
+        "keep": keep,
+        "older_than": older_raw,
+        "older_than_seconds": floor_seconds,
+        "bases": [base for base, _, _ in targets],
+        "counts": counts,
+        "plan": entries,
+        "stamp": None,
+        "stamps": {},
+        "quarantined": [],
+        "failed": [],
+    }
+    if not confirm:
+        result["_lines"] = prune_lines(label, targets, entries, counts)
+        emit(result)
+        sys.exit(0)
+
+    # Confirmed: pick the quarantine root for this action. Reports live in one
+    # base; backups can span several, and each base gets its own stash so the
+    # move stays a rename on the same filesystem.
+    stamp_by_base = {}
+    taken_stamps = set()
+    quarantined = []
+    failed = []
+    for base, units, _ in targets:
+        prunable = [unit for unit in units if unit["decision"] == "prune"]
+        if not prunable:
+            continue
+        try:
+            stamp = new_stamp(base, taken_stamps)
+        except OSError as error:
+            failed.append({"path": base, "reason": str(error)})
+            continue
+        taken_stamps.add(stamp)
+        stamp_by_base[base] = stamp
+        stamp_dir = os.path.join(quarantine_root(base), stamp)
+        manifest = []
+        write_manifest(stamp_dir, stamp, manifest, base)
+        for unit in prunable:
+            reason = quarantine_unit(stamp_dir, stamp, unit, manifest, base)
+            if reason:
+                failed.append({"path": unit["members"][0][0], "reason": reason})
+            else:
+                quarantined.extend(path for path, _ in unit["members"])
+        if manifest:
+            try:
+                record_quarantine_base(base)
+            except OSError:
+                pass
+        if not manifest:
+            # Every move for this base failed. The empty stamp directory is
+            # scaffolding, not state; remove it rather than leave an empty
+            # stash that `quarantine list` would report.
+            try:
+                shutil.rmtree(stamp_dir)
+            except OSError:
+                pass
+            stamp_by_base.pop(base, None)
+
+    result["stamp"] = next(iter(stamp_by_base.values())) if len(stamp_by_base) == 1 else None
+    result["stamps"] = stamp_by_base
+    result["quarantined"] = quarantined
+    result["failed"] = failed
+    result["ok"] = not failed
+    lines = prune_lines(label, targets, entries, counts)
+    lines.append("")
+    if failed:
+        lines.append("FAILED to quarantine %d entr%s:" % (len(failed), "y" if len(failed) == 1 else "ies"))
+        for item in failed:
+            lines.append("  - %s (%s)" % (item["path"], item["reason"]))
+    else:
+        lines.append("Quarantined %d entr%s." % (len(quarantined), "y" if len(quarantined) == 1 else "ies"))
+    for base, stamp in sorted(stamp_by_base.items()):
+        lines.append("  %s -> %s" % (base, os.path.join(quarantine_root(base), stamp)))
+    if stamp_by_base:
+        lines.append("")
+        for base, stamp in sorted(stamp_by_base.items()):
+            # A stash lives under one base. Name it whenever it is not the
+            # default one, or the printed command would not find it.
+            suffix = "" if base == project_base() else " --base %s" % base
+            lines.append("Restore:  rig upgrade quarantine restore %s%s" % (stamp, suffix))
+            lines.append("Purge:    rig upgrade quarantine purge %s --confirm %s%s" % (stamp, stamp, suffix))
+    result["_lines"] = lines
+    emit(result)
+    sys.exit(70 if failed else 0)
+
+
+def prune_lines(label, targets, entries, counts):
+    lines = []
+    lines.append("%s retention plan%s" % (label, " (dry run)" if not confirm else ""))
+    for base, units, exempt in targets:
+        lines.append("  base: %s" % base)
+    lines.append("  policy: keep the newest %d, prune older than %s" % (keep, older_raw))
+    lines.append("  %d to prune, %d kept, %d exempt"
+                 % (counts.get("prune", 0), counts.get("keep", 0), counts.get("exempt", 0)))
+    for entry in entries:
+        if entry["decision"] == "keep":
+            continue
+        lines.append("    %-6s %s  (%s, %s)  %s"
+                     % (entry["decision"].upper(), entry["path"],
+                        entry["category"], format_age(entry["age"]), entry["reason"]))
+    if not confirm:
+        if counts.get("prune", 0):
+            lines.append("")
+            lines.append("Dry run: nothing was moved. Re-run with --confirm to quarantine %d entr%s."
+                         % (counts["prune"], "y" if counts["prune"] == 1 else "ies"))
+        else:
+            lines.append("")
+            lines.append("Nothing to prune.")
+    return lines
+
+
+# ── Dispatch ─────────────────────────────────────────────────────────────────
+if action == "reports-prune":
+    units, exempt = collect_reports()
+    plan_prune("Upgrade report", [(project_base(), units, exempt)])
+
+if action == "backups-prune":
+    targets = []
+    records = layer_records()
+    referenced = referenced_rollback_ids(selected_bases())
+    for base in selected_bases():
+        units, exempt = collect_backups(base, records, referenced)
+        targets.append((base, units, exempt))
+    plan_prune("Upgrade backup", targets)
+
+if action == "quarantine-list":
+    stashes = []
+    search = all_quarantine_bases() if all_bases else quarantine_bases()
+    for base, root in selected_quarantines(search):
+        if not os.path.isdir(root):
+            continue
+        for name in sorted(os.listdir(root)):
+            path = os.path.join(root, name)
+            if not STAMP_FULL.fullmatch(name) or not os.path.isdir(path) or os.path.islink(path):
+                continue
+            manifest_path = os.path.join(path, "manifest.json")
+            entries = []
+            created_at = None
+            if os.path.isfile(manifest_path):
+                try:
+                    with open(manifest_path) as handle:
+                        document = json.load(handle)
+                    if isinstance(document, dict) and isinstance(document.get("entries"), list):
+                        entries = document["entries"]
+                        created_at = document.get("created_at")
+                except (OSError, ValueError):
+                    pass
+            pending = sum(1 for entry in entries
+                          if isinstance(entry, dict) and entry.get("state") == "pending")
+            lost = sum(1 for entry in entries
+                       if isinstance(entry, dict) and entry.get("state") == "lost")
+            stashes.append({
+                "stamp": name,
+                "base": base,
+                "path": path,
+                "entries": len(entries),
+                "pending": pending,
+                "lost": lost,
+                "bytes": tree_size(path),
+                "created_at": created_at,
+            })
+    result = {"ok": True, "action": action, "stashes": stashes}
+    lines = ["Quarantine stashes (%d)" % len(stashes)]
+    for stash in stashes:
+        lines.append("  %s  %d entr%s  %d bytes  base %s"
+                     % (stash["stamp"], stash["entries"],
+                        "y" if stash["entries"] == 1 else "ies", stash["bytes"], stash["base"]))
+        if stash["pending"] or stash["lost"]:
+            lines.append("    %d pending intent(s), %d lost; restore reconciles the pending ones"
+                         % (stash["pending"], stash["lost"]))
+    if not stashes:
+        lines.append("  none")
+    result["_lines"] = lines
+    emit(result)
+    sys.exit(0)
+
+if action == "quarantine-restore":
+    base, stamp_dir = find_stamp(stamp_arg)
+    document, entries = load_manifest(stamp_dir)
+    allowed = quarantine_bases() + [RIG_DIR]
+    restorable, refused = [], []
+    for entry in entries:
+        original = entry["path"]
+        if not os.path.isabs(original):
+            refused.append({"path": original, "reason": "recorded path is not absolute"})
+            continue
+        if not under_base(original, allowed):
+            refused.append({"path": original, "reason": "recorded path is outside the selected bases"})
+            continue
+        if os.path.lexists(original):
+            refused.append({"path": original, "reason": "destination exists again; left quarantined"})
+            continue
+        source = os.path.join(stamp_dir, entry["stored_as"])
+        if not os.path.lexists(source):
+            if entry.get("state") == "lost":
+                refused.append({"path": original,
+                                "reason": "quarantined copy and original are both missing"})
+            else:
+                refused.append({"path": original, "reason": "quarantined copy is missing"})
+            continue
+        restorable.append((original, source, entry["stored_as"]))
+
+    result = {
+        "ok": None,
+        "action": action,
+        "stamp": stamp_arg,
+        "base": base,
+        "dry_run": dry_run,
+        "would_restore": [item[0] for item in restorable],
+        "refused": refused,
+        "restored": [],
+    }
+    if dry_run:
+        # `ok` means the plan can complete, not that the tool ran — the same
+        # contract `rig upgrade rollback --dry-run` uses.
+        result["ok"] = not refused
+        lines = ["Quarantine restore plan for %s (dry run)" % stamp_arg]
+        for path in result["would_restore"]:
+            lines.append("    RESTORE %s" % path)
+        for item in refused:
+            lines.append("    REFUSED %s  %s" % (item["path"], item["reason"]))
+        result["_lines"] = lines
+        emit(result)
+        # A dry run reports the same status the real run would reach, so a
+        # status-only caller is not told a refused restore looks clean.
+        sys.exit(3 if refused else 0)
+
+    restored = []
+    for original, source, _ in restorable:
+        try:
+            parent = os.path.dirname(original)
+            if parent and not os.path.isdir(parent):
+                os.makedirs(parent, exist_ok=True)
+            if os.path.lexists(original):
+                raise OSError("destination exists again")
+            shutil.move(source, original)
+            restored.append(original)
+        except OSError as error:
+            refused.append({"path": original, "reason": str(error)})
+
+    result["ok"] = not refused
+    result["restored"] = restored
+    remaining = [entry for entry in entries if entry["path"] in {item["path"] for item in refused}]
+    try:
+        write_manifest(stamp_dir, stamp_arg, remaining, document.get("base") or base)
+        if not remaining:
+            # Only empty scaffolding and the manifest remain; drop the stash.
+            leftovers = []
+            for directory, _, files in os.walk(stamp_dir):
+                for name in files:
+                    if os.path.join(directory, name) != os.path.join(stamp_dir, "manifest.json"):
+                        leftovers.append(name)
+            if not leftovers:
+                shutil.rmtree(stamp_dir)
+    except OSError:
+        pass
+    lines = ["Restored %d entr%s from %s"
+             % (len(restored), "y" if len(restored) == 1 else "ies", stamp_arg)]
+    for path in restored:
+        lines.append("    RESTORED %s" % path)
+    for item in refused:
+        lines.append("    REFUSED %s  %s" % (item["path"], item["reason"]))
+    result["_lines"] = lines
+    emit(result)
+    sys.exit(3 if refused else 0)
+
+if action == "quarantine-purge":
+    base, stamp_dir = find_stamp(stamp_arg)
+    document, entries = load_manifest(stamp_dir)
+    size = tree_size(stamp_dir)
+    if not confirm:
+        result = {"ok": True, "action": action, "stamp": stamp_arg, "base": base,
+                  "dry_run": True, "purged": False, "entries": len(entries), "bytes": size}
+        result["_lines"] = [
+            "Quarantine purge plan for %s: %d entr%s, %d bytes"
+            % (stamp_arg, len(entries), "y" if len(entries) == 1 else "ies", size),
+            "",
+            "Confirm with: rig upgrade quarantine purge %s --confirm %s" % (stamp_arg, stamp_arg),
+        ]
+        emit(result)
+        sys.exit(0)
+    token = confirm_value if confirm_value is not None else ""
+    if token != stamp_arg:
+        fail("purge requires the exact stamp as its confirmation token: --confirm %s" % stamp_arg)
+    try:
+        shutil.rmtree(stamp_dir)
+    except OSError as error:
+        fail("could not purge %s: %s" % (stamp_dir, error), 70)
+    result = {"ok": True, "action": action, "stamp": stamp_arg, "base": base,
+              "dry_run": False, "purged": True, "entries": len(entries), "bytes": size}
+    result["_lines"] = ["Purged %s (%d entr%s, %d bytes)"
+                        % (stamp_arg, len(entries), "y" if len(entries) == 1 else "ies", size)]
+    emit(result)
+    sys.exit(0)
+
+fail("unexpected upgrade retention action %s" % action)
+PY
+}
+
 # Print help for one subcommand. Returns 1 when the subcommand has no help
 # text, so the caller can fall through to its usual usage error.
 subcommand_help() {
@@ -7625,7 +8937,15 @@ EOF
     task:inventory) command_help task;;
     pr:review-metadata) command_help pr;;
     worktree:bootstrap) printf 'Usage: rig worktree bootstrap\n\nRestores missing stealth artifacts in a linked worktree.\n';;
-    upgrade:rollback) command_help upgrade;;
+    upgrade:rollback) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
+    upgrade:reports) upgrade_retention reports-prune --help;;
+    upgrade:backups) upgrade_retention backups-prune --help;;
+    upgrade:quarantine)
+      case "${3:-}" in
+        restore) upgrade_retention quarantine-restore --help;;
+        purge) upgrade_retention quarantine-purge --help;;
+        *) upgrade_retention quarantine-list --help;;
+      esac;;
     *) return 1;;
   esac
 }
@@ -7794,9 +9114,30 @@ main() {
       shift
       if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help upgrade; return; fi
       subcommand="${1:-}"; shift || true
-      if help_requested "$@" && subcommand_help upgrade "$subcommand"; then return; fi
+      if help_requested "$@" && subcommand_help upgrade "$subcommand" "${1:-}"; then return; fi
       case "$subcommand" in
         rollback) upgrade_rollback "$@";;
+        reports)
+          if [[ "${1:-}" != prune ]]; then
+            usage_error "unexpected upgrade reports subcommand (expected: prune)" "$@"
+          else
+            shift || true
+            upgrade_retention reports-prune "$@"
+          fi;;
+        backups)
+          if [[ "${1:-}" != prune ]]; then
+            usage_error "unexpected upgrade backups subcommand (expected: prune)" "$@"
+          else
+            shift || true
+            upgrade_retention backups-prune "$@"
+          fi;;
+        quarantine)
+          case "${1:-}" in
+            list) shift || true; upgrade_retention quarantine-list "$@";;
+            restore) shift || true; upgrade_retention quarantine-restore "$@";;
+            purge) shift || true; upgrade_retention quarantine-purge "$@";;
+            *) usage_error "unexpected upgrade quarantine subcommand (expected: list, restore, purge)" "$@";;
+          esac;;
         *) usage_error "unexpected upgrade subcommand" "$@";;
       esac;;
     session|session-name|memory)

@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_upgrade_retention.bats",
+  "measurements": [
+    {
+      "seconds": 75.0,
+      "sources": {
+        "analysis_head": "9d64938",
+        "log_files": [
+          "local: bats --timing tests/test_upgrade_retention.bats, working tree rebased onto origin/main 9d64938"
+        ],
+        "test_count": 21,
+        "method": "one local bats --timing run of the current 21-test file (75.2 s), consistent with the earlier three-run median of 73.0 s measured over 20 tests (110386, 71724 and 72495 ms)",
+        "run_conclusion": "local only; no hosted run has included this file yet",
+        "selection": "provisional upper bound. The file spawns bin/rig per assertion rather than running install.sh, so the local-to-hosted inflation seen for install-heavy files does not apply directly. Replace with the hosted per-file TAP interval from the first CI run that includes the file."
+      }
+    }
+  ]
+}

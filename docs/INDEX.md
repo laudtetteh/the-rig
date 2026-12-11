@@ -22,6 +22,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`brain-injection-budget.md`](brain-injection-budget.md) | Always-on brain budget: before/after injected sizes, the core/on-demand split, and the checks that enforce it (#798/#799) |
 | [`glossary.md`](glossary.md) | Short definitions of Rig storage, identity, manifest, checkpoint, obligation, provider adapter, and documentation-class terms |
 | [`customizing.md`](customizing.md) | Configuring and extending The Rig: hooks, commands, rules, settings, tracking modes |
+| [`install-state-and-migrations.md`](install-state-and-migrations.md) | Per-layer `.rig-state.json` schema v1, its relationship to `install-targets.json` and the manifest sidecar, and the ordered migration runner (#924/#925) |
 | [`upgrade-runbook.md`](upgrade-runbook.md) | Operator runbook for upgrades: strategies and defaults, report/backup locations, conflict reports and `ours`/`markers`, recovery, rollback, exit codes, baseline-refusal causes (including the #963 baseline-render causes), and provider limits (#928) |
 | [`rig-tips.md`](rig-tips.md) | Rig tips: delivery providers, the `--list`/`--show`/`--reset` entry points, controls, the trigger model, and the per-command coverage matrix (#722) |
 | [`command-prefix-audit.md`](command-prefix-audit.md) | Per-reference decisions for the #715 public command and skill prefix migration |
@@ -41,7 +42,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`opencode-lifecycle-events-evidence.md`](opencode-lifecycle-events-evidence.md) | Recorded event-stream observations used by the lifecycle consumer |
 | [`opencode-installed-delivery-evidence.md`](opencode-installed-delivery-evidence.md) | Recorded evidence that generated commands and skills are delivered and discovered by the pinned runtime |
 | `features/README.md` (optional) | Local feature documentation index, present when feature docs are installed |
-| [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging a release |
+| [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging a release, and the merge-queue rule that gates merges on the combined result (#1060) |
 | [`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) | Design spec for the upgrade reproducibility matrix: the axes, sampled cases, assertions, and required-check list that make upgrade behaviour provable across versions, tracking modes, provider sets, and customization classes |
 | [`review-independence.md`](review-independence.md) | GitHub ruleset, CODEOWNERS, and agent-identity checks for review independence — what they enforce, and the limit that only `/rig-verify` covers (#994) |
 | [`rig-gaps-triage-2026-11-07.md`](rig-gaps-triage-2026-11-07.md) | Preliminary cross-project Rig gap inventory and source references |
