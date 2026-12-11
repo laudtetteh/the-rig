@@ -401,9 +401,10 @@ recovery, rollback, and exit codes.
 
 ## The process system
 
-Nine process files define step-by-step behaviour across task intake, work
-modes, sprint planning, shipping, debugging, connector preflight, upgrades,
-post-merge housekeeping, and Rig gaps triage. Examples:
+Ten process files define step-by-step behaviour across task intake, work
+modes, sprint planning, multi-lane board operation, shipping, debugging,
+connector preflight, upgrades, post-merge housekeeping, and Rig gaps triage.
+Examples:
 
 ### NEW_TASK_WORKFLOW
 ```
@@ -1053,6 +1054,7 @@ table. The OpenCode guard, session, and observation adapters are described above
 | `/rig-task` | `NEW_TASK_WORKFLOW` | Three-part intake wizard: goal → autonomy/check-ins/risk/testing configuration → confirmation. Persists operating mode and test requirement in task file. |
 | `/rig-run` | Task execution loop | Executes the active task respecting its stored operating mode. If `## Operating mode` is absent from the task file, surfaces an inline wizard to configure it before proceeding. Chains automatically at High autonomy. |
 | `/rig-sprint` | Conflict-aware planner | Audits tracker evidence when available, previews conflict/dependency waves through `rig sprint ... --json`, requires a Dependency Surface Audit before launch, and resumes only from an explicit sprint ID. |
+| `/rig-lanes` | Multi-lane board operator | Keeps 4–6 disjoint lanes active from a durable `LANES.md` board, refills a lane as soon as it frees, delegates one all-open-PR watcher to `/rig-watch`, and drives each lane through independent review to merge. `--dry-run` prints the plan and writes nothing; `gh` is required. See [rig-lanes.md](rig-lanes.md). |
 
 ### CLI access
 | Command | Triggers | Key behaviour |

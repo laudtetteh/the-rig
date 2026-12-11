@@ -404,6 +404,33 @@ evidence_watch_pending() {
 }
 suppress_watch() { ! tip_command_available rig-watch || tip_command_already_used rig-watch; }
 
+# Two or more branch refs carry commits not reachable from the base branch: the
+# local, offline signal that parallel work is in flight. Remote-tracking refs
+# count too because a pushed branch is the usual open-PR candidate; duplicate
+# tips are deduped by object name. No network call and no PR guess.
+tip_unmerged_branch_count() {
+  local base
+  base=$(tip_base_ref) || return 1
+  {
+    git -C "$REPO" branch --no-merged "$base" --format='%(objectname)' 2>/dev/null || true
+    git -C "$REPO" branch -r --no-merged "$base" --format='%(objectname)' 2>/dev/null || true
+  } | sort -u | grep -c . || true
+}
+
+# The lanes board is missing, or older than the repository's newest commit.
+# Both are local facts; the tip never runs `gh`.
+evidence_lanes_board() {
+  local board="$RIG_DIR/memory/LANES.md" newest mtime count
+  tip_base_ref >/dev/null || return 1
+  count=$(tip_unmerged_branch_count) || return 1
+  [[ "${count:-0}" -ge 2 ]] || return 1
+  [[ -f "$board" ]] || return 0
+  newest=$(git -C "$REPO" log -1 --format=%ct 2>/dev/null || printf '0')
+  mtime=$(tip_sentinel_mtime "$board")
+  [[ "$newest" =~ ^[0-9]+$ && "$mtime" =~ ^[0-9]+$ && "$mtime" -lt "$newest" ]]
+}
+suppress_lanes() { ! tip_command_available rig-lanes || tip_command_already_used rig-lanes; }
+
 # Two or more dated ERRORS.md entries: repeated failures are the evidence that
 # a codified guard, not another one-off fix, is the durable answer.
 evidence_learn_due() {
@@ -444,6 +471,7 @@ tip_catalog() {
 66|customized-rules|evidence_customized_rules|suppress_customization|Rig tip (capability): an installed Rig rule file differs from its manifest hash. Your edit is preserved and reported by {rig-upgrade}; see docs/customizing.md.
 60|task-tracking|evidence_task_tracking|suppress_task_tracking|Rig tip (workflow): multiple sessions exist with no active task. Run {rig-task} to give multi-file work a recovery anchor.
 58|sweep-done-task|evidence_sweep_done_task|suppress_sweep|Rig tip (workflow): a task was moved to tasks/done after the last PROGRESS.md write. Run {rig-sweep} to audit that nothing was left unrecorded.
+57|lanes-board|evidence_lanes_board|suppress_lanes|Rig tip (workflow): this repository has at least two branches with unmerged commits and no current lanes board. Run {rig-lanes} --lanes 5 to fill a durable multi-lane board and drive the work to merged.
 56|learn-repeated|evidence_learn_due|suppress_learn|Rig tip (workflow): ERRORS.md holds two or more dated failures. Run {rig-learn} to codify the correction as one narrow rule or skill.
 54|memory-markers|evidence_snapshot_marker_missing|suppress_memory|Rig tip (project): CONTEXT_SNAPSHOT.md is missing its Last updated marker. Run {rig-memory} to validate memory files and repair unambiguous markers.
 52|watch-obligation|evidence_watch_pending|suppress_watch|Rig tip (workflow): an active task has an open review obligation. Resume it with {rig-watch} so the pending checks are not lost.
