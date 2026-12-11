@@ -1,0 +1,40 @@
+{
+  "file": "tests/test_upgrade_global_report.bats",
+  "measurements": [
+    {
+      "seconds": 200.0,
+      "sources": {
+        "analysis_head": "7fbe848e96ed1408a370f427fa2c638452882dbd",
+        "log_files": [
+          "tests/fixtures/ci-timings/global-report-721-local-20261210.txt"
+        ],
+        "method": "Provisional hosted projection, not a hosted measurement. Focused local run on the uncommitted #721 diff (head 7fbe848 plus the diff under review): `time bats --tap tests/test_upgrade_global_report.bats` measured 991.77 s real and 865.78 s CPU (user 507.99 + sys 357.79) for 12 tests, exit 0; the cited TAP log is that run. Absolute wall time on this host is unusable for weighting (this repo already records one installer run at 245-1008 s here against 12 s hosted), so the value is projected from CPU cost per test against tests/test_upgrade_reports.bats, the nearest hosted-measured report suite: that file measured 4738.29 s CPU for 28 tests in a same-session run (10322.46 s real, 460.4 s hosted weight), so 460.4 x (865.78/12) / (4738.29/28) = 196.3 s, rounded up to 200.0 s. CPU time is the comparison basis because two agent sessions shared this host during both runs.",
+        "local_wall_seconds": 991.77,
+        "local_cpu_seconds": 865.78,
+        "test_count": 12,
+        "anchor_file": "tests/test_upgrade_reports.bats",
+        "anchor_hosted_seconds": 460.4,
+        "anchor_local_cpu_seconds": 4738.29,
+        "anchor_test_count": 28,
+        "projected_seconds": 196.3,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    },
+    {
+      "seconds": 200.0,
+      "sources": {
+        "analysis_head": "7fbe848e96ed1408a370f427fa2c638452882dbd",
+        "log_files": [
+          "tests/fixtures/ci-timings/global-report-721-local-20261210-review-fix.txt"
+        ],
+        "method": "Re-check after the review fix added two cases (notifications upgrade, refused run with partial changes), 14 tests total. This run measured 544.06 s real and 492.37 s CPU (user 298.06 + sys 194.31), exit 0; the cited TAP log is that run. The two load-independent estimates bracket the existing value rather than moving it: per-test CPU against tests/test_upgrade_reports.bats gives 460.4 x (492.37/14) / (4738.29/28) = 95.7 s, while scaling the previous 12-test projection by the added tests gives 200.0 x 14/12 = 233.3 s. CPU per test on this host swings with contention (865.78 CPU for 12 tests earlier against 492.37 for 14 now), so neither estimate is trustworthy to better than a factor of two and the weight stays at the conservative 200.0 s it already had. Nothing about the daily shard plan moved: with 200.0 the planner still keeps every shard under the 15-minute target.",
+        "local_wall_seconds": 544.06,
+        "local_cpu_seconds": 492.37,
+        "test_count": 14,
+        "estimate_per_test_cpu_projection": 95.7,
+        "estimate_count_scaled_projection": 233.3,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}

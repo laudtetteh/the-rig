@@ -3611,6 +3611,145 @@ snapshot_upgrade_metadata() {
   fi
 }
 
+# ── Global-layer upgrade report (issue #721) ─────────────────────────────────
+# A project report may never carry a global mutation: `rig upgrade rollback`
+# resolves every storage root under the project and would have to refuse half
+# the plan, so the global layer keeps its own journal and writes its own report
+# under $HOME/.rig/upgrade-reports. The 2026-12-10 owner decision records the
+# boundary (one report never mixes the two trust domains) and the location.
+#
+# Only the *record format* is shared with the project writer: artifact lines use
+# the same unit-separated field list, plus a leading provider root, so both
+# documents describe a change the same way. The envelope differs (roots,
+# origin project, provider selection) and the project envelope is a frozen
+# contract that `rig upgrade rollback` already reads, so it is not reused here.
+UPGRADE_GLOBAL_REPORT_JOURNAL=""
+UPGRADE_GLOBAL_REPORT_PATH=""
+UPGRADE_GLOBAL_METADATA_SNAPSHOT=""
+UPGRADE_GLOBAL_HAD_PRIOR_MANIFEST=false
+UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE=""
+UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE_META=""
+UPGRADE_GLOBAL_MANIFEST_BEFORE_CODEX=""
+UPGRADE_GLOBAL_MANIFEST_BEFORE_CODEX_META=""
+UPGRADE_GLOBAL_ORIGIN_INVOCATION=""
+UPGRADE_GLOBAL_ORIGIN_TARGET=""
+
+global_report_dir() {
+  printf '%s\n' "$HOME/.rig/upgrade-reports"
+}
+
+# Global or project? The manifest pair the run is currently writing through is
+# the discriminator record_report_artifact() already used, so both layers agree
+# on which side of the boundary a record belongs to.
+global_report_scope() {
+  [[ -n "${MANIFEST_FILE:-}" ]] || return 1
+  [[ -n "${GLOBAL_MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "$GLOBAL_MANIFEST_FILE" ]] && return 0
+  [[ -n "${CODEX_GLOBAL_MANIFEST_FILE:-}" && "$MANIFEST_FILE" == "$CODEX_GLOBAL_MANIFEST_FILE" ]] && return 0
+  return 1
+}
+
+# Which provider root owns a change. The global layer writes through several
+# bases ($CLAUDE_CONFIG_ROOT, the Codex manifest base, the Claude guard base for
+# CLAUDE.md), so the destination decides, never the base. "unknown" is recorded
+# as-is: a future restore must refuse a change it cannot place, not guess.
+global_report_root() {
+  local base="$1" dest="$2"
+  if [[ -n "${CLAUDE_CONFIG_ROOT:-}" && "$dest" == "$CLAUDE_CONFIG_ROOT"/* ]]; then
+    printf 'claude\n'; return 0
+  fi
+  if [[ -n "${CODEX_GLOBAL_ROOT:-}" && "$dest" == "$CODEX_GLOBAL_ROOT"/* ]]; then
+    printf 'codex\n'; return 0
+  fi
+  if [[ -n "${CODEX_INSTRUCTION_ROOT:-}" && "$dest" == "$CODEX_INSTRUCTION_ROOT"/* ]]; then
+    printf 'codex\n'; return 0
+  fi
+  if [[ -n "${CODEX_GLOBAL_BASE:-}" && "${base:-}" == "$CODEX_GLOBAL_BASE" ]]; then
+    printf 'codex\n'; return 0
+  fi
+  printf 'unknown\n'
+}
+
+# Both provider manifest pairs count: a legacy install can carry only the plain
+# manifest, and a root an earlier release managed is still a prior install.
+global_prior_manifest_exists() {
+  local manifest
+  for manifest in "${GLOBAL_MANIFEST_FILE:-}" "${CODEX_GLOBAL_MANIFEST_FILE:-}"; do
+    [[ -n "$manifest" ]] || continue
+    [[ -f "$manifest" || -f "${manifest}.json" ]] && return 0
+  done
+  if [[ -n "${LEGACY_GLOBAL_MANIFEST_FILE:-}" &&
+        "${GLOBAL_MANIFEST_FILE:-}" != "$LEGACY_GLOBAL_MANIFEST_FILE" &&
+        -f "$LEGACY_GLOBAL_MANIFEST_FILE" ]]; then
+    return 0
+  fi
+  if [[ -n "${LEGACY_CODEX_GLOBAL_MANIFEST_FILE:-}" &&
+        "${CODEX_GLOBAL_MANIFEST_FILE:-}" != "$LEGACY_CODEX_GLOBAL_MANIFEST_FILE" &&
+        -f "$LEGACY_CODEX_GLOBAL_MANIFEST_FILE" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+init_global_upgrade_report() {
+  [[ -n "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]] && return 0
+  UPGRADE_GLOBAL_REPORT_JOURNAL="$(rig_temp_file global-upgrade-report)"
+}
+
+# Called once, under the global writer lock and before the global layer's first
+# write. Decides "upgrade or first install" while that is still observable, and
+# parks the pre-run manifest pair for the report's metadata directory.
+begin_global_upgrade_report() {
+  upgrade_report_enabled || return 0
+  [[ -z "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]] || return 0
+  # No prior global manifest means a first install: there is no earlier state
+  # to return to, so a report would offer a rollback that is really an
+  # uninstall. Same rule the project writer applies.
+  global_prior_manifest_exists || return 0
+  UPGRADE_GLOBAL_HAD_PRIOR_MANIFEST=true
+  init_global_upgrade_report
+  UPGRADE_GLOBAL_METADATA_SNAPSHOT="$(mktemp -d "${RIG_RUN_TMPDIR}/global-report-metadata.XXXXXX")"
+  UPGRADE_GLOBAL_ORIGIN_INVOCATION="$(pwd -P)"
+  UPGRADE_GLOBAL_ORIGIN_TARGET="${_FLAG_TARGET:-}"
+  UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE="$(global_manifest_digest "${GLOBAL_MANIFEST_FILE}")"
+  UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE_META="$(global_manifest_digest "${GLOBAL_MANIFEST_FILE}.json")"
+  UPGRADE_GLOBAL_MANIFEST_BEFORE_CODEX="$(global_manifest_digest "${CODEX_GLOBAL_MANIFEST_FILE}")"
+  UPGRADE_GLOBAL_MANIFEST_BEFORE_CODEX_META="$(global_manifest_digest "${CODEX_GLOBAL_MANIFEST_FILE}.json")"
+  # One subdirectory per root: both manifests share a basename, so a flat copy
+  # would silently overwrite the Claude pair with the Codex one.
+  local root source name
+  for root in claude codex; do
+    if [[ "$root" == claude ]]; then
+      name="$GLOBAL_MANIFEST_FILE"
+    else
+      name="$CODEX_GLOBAL_MANIFEST_FILE"
+    fi
+    mkdir -p "$UPGRADE_GLOBAL_METADATA_SNAPSHOT/$root" 2>/dev/null || continue
+    for source in "$name" "${name}.json"; do
+      [[ -f "$source" && ! -L "$source" ]] || continue
+      cp "$source" "$UPGRADE_GLOBAL_METADATA_SNAPSHOT/$root/$(basename "$source")" 2>/dev/null || true
+    done
+  done
+  chmod 700 "$UPGRADE_GLOBAL_METADATA_SNAPSHOT" 2>/dev/null || true
+}
+
+# Record one changed global path in the global journal.
+#   root \x1e operation \x1e base \x1e rel \x1e pre_hash \x1e pre_mode
+#        \x1e pre_type \x1e post_hash \x1e post_mode \x1e post_type
+#        \x1e backup_path
+record_global_report_artifact() {
+  local operation="$1" base="$2" rel="$3"
+  local pre_hash="$4" pre_mode="$5" pre_type="$6"
+  local post_hash="$7" post_mode="$8" post_type="$9"
+  local backup_path="${10:-}"
+  local root
+  [[ -n "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]] || return 0
+  root="$(global_report_root "${base%/}" "${base%/}/$rel")"
+  printf '%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\n' \
+    "$root" "$operation" "$base" "$rel" "$pre_hash" "$pre_mode" "$pre_type" \
+    "$post_hash" "$post_mode" "$post_type" "$backup_path" \
+    >> "$UPGRADE_GLOBAL_REPORT_JOURNAL"
+}
+
 # Record one changed path. Field order is fixed and unit-separated so the
 # report writer can parse it without quoting rules.
 #   operation \x1e base \x1e rel \x1e pre_hash \x1e pre_mode \x1e pre_type
@@ -3621,6 +3760,13 @@ record_report_artifact() {
   local post_hash="$7" post_mode="$8" post_type="$9"
   local backup_path="${10:-}"
   upgrade_report_enabled || return 0
+  # Global-layer records go to the global journal (issue #721) and never to the
+  # project report: the guards below stay byte-for-byte as they were, so a
+  # project report still cannot name a root outside the project.
+  if global_report_scope; then
+    record_global_report_artifact "$@"
+    return 0
+  fi
   # Project-layer artifacts only. The global layer runs FIRST, with
   # MANIFEST_FILE temporarily repointed and TARGET not yet assigned, so
   # without this a `--strategy upgrade` run that also touches the global
@@ -3983,6 +4129,331 @@ PYEOF
   # succeeded on disk; it just means no rollback candidate is offered.
   [[ "$report_status" -eq 0 ]] || { warn "Could not write the upgrade report."; return 0; }
   UPGRADE_REPORT_PATH="$report_path"
+}
+
+# Write the durable global-layer report for a completed upgrade-family run.
+# A separate writer is required, not a preference: write_upgrade_report() is a
+# project rollback contract whose every storage root must resolve under the
+# project, and `rig upgrade rollback` refuses anything else. The 2026-12-10
+# decision forbids one report from carrying both trust domains, so global
+# mutations get this document in $HOME/.rig/upgrade-reports instead. The record
+# format and the per-path collapse are shared semantics; the parse/collapse is
+# duplicated rather than extracted so the project envelope stays frozen.
+# Sets UPGRADE_GLOBAL_REPORT_PATH on success.
+write_global_upgrade_report() {
+  upgrade_report_enabled || return 0
+  # A first global install has no prior manifest and no earlier state to return
+  # to; begin_global_upgrade_report() already declined to open a journal, and
+  # this repeats the check so a caller cannot force a report into existence.
+  [[ "$UPGRADE_GLOBAL_HAD_PRIOR_MANIFEST" == true ]] || return 0
+  [[ -n "$UPGRADE_GLOBAL_REPORT_JOURNAL" && -s "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  local report_dir report_path metadata_dir="" report_status origin_target selection=""
+  if has_agent "$GLOBAL_AGENT" claude; then selection="claude"; fi
+  if has_agent "$GLOBAL_AGENT" codex; then selection="${selection:+$selection,}codex"; fi
+  origin_target="${TARGET:-$UPGRADE_GLOBAL_ORIGIN_TARGET}"
+  report_dir="$(global_report_dir)"
+  mkdir -p "$report_dir" 2>/dev/null || return 0
+  # Global reports name every provider root, so the directory that holds them is
+  # private to this user by construction, not by inheritance from the umask.
+  chmod 700 "$report_dir" 2>/dev/null || true
+  report_path="$report_dir/${BACKUP_TS}_$$.json"
+
+  if [[ -n "$UPGRADE_GLOBAL_METADATA_SNAPSHOT" && -d "$UPGRADE_GLOBAL_METADATA_SNAPSHOT" ]]; then
+    metadata_dir="$report_dir/${BACKUP_TS}_$$.metadata"
+    if mkdir -p "$metadata_dir" 2>/dev/null; then
+      cp -R "$UPGRADE_GLOBAL_METADATA_SNAPSHOT/." "$metadata_dir/" 2>/dev/null || true
+      chmod 700 "$metadata_dir" 2>/dev/null || true
+    else
+      metadata_dir=""
+    fi
+  fi
+
+  set +e
+  python3 - "$UPGRADE_GLOBAL_REPORT_JOURNAL" "$report_path" \
+      "${AGENT_MODE:-classic}" "${1:-success}" \
+      "${UPGRADE_ROLLBACK_ID:-${BACKUP_TS}_$$}" "$INSTALLER_VERSION" \
+      "${RIG_TRACKING:-}" "$origin_target" "$UPGRADE_GLOBAL_ORIGIN_INVOCATION" \
+      "${EXTERNAL_RIG_DIR:-}" "$selection" \
+      "$CLAUDE_CONFIG_ROOT" "$GLOBAL_MANIFEST_FILE" "${GLOBAL_MANIFEST_FILE}.json" \
+      "$UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE" "$(global_manifest_digest "${GLOBAL_MANIFEST_FILE}")" \
+      "$UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE_META" "$(global_manifest_digest "${GLOBAL_MANIFEST_FILE}.json")" \
+      "$CODEX_GLOBAL_ROOT" "$CODEX_INSTRUCTION_ROOT" \
+      "$CODEX_GLOBAL_MANIFEST_FILE" "${CODEX_GLOBAL_MANIFEST_FILE}.json" \
+      "$UPGRADE_GLOBAL_MANIFEST_BEFORE_CODEX" "$(global_manifest_digest "${CODEX_GLOBAL_MANIFEST_FILE}")" \
+      "$UPGRADE_GLOBAL_MANIFEST_BEFORE_CODEX_META" "$(global_manifest_digest "${CODEX_GLOBAL_MANIFEST_FILE}.json")" \
+      "$metadata_dir" <<'PYEOF'
+import json, os, shutil, sys, tempfile
+
+(journal, report_path, mode, status, rollback_id, version_after, tracking,
+ origin_target, origin_invoked, origin_rig_dir, selection_raw,
+ claude_root, claude_manifest, claude_manifest_meta,
+ claude_before, claude_after, claude_meta_before, claude_meta_after,
+ codex_root, codex_instruction_root, codex_manifest, codex_manifest_meta,
+ codex_before, codex_after, codex_meta_before, codex_meta_after,
+ metadata_dir) = sys.argv[1:28]
+
+OPERATIONS = {"created", "modified", "deleted", "mode-only", "manifest-only"}
+# A refresh corrects the after-state of a path this run already changed; it
+# never invents a change of its own (same rule as the project writer).
+REFRESH = "refresh"
+
+selection = [item for item in selection_raw.split(",") if item]
+
+
+def sha256_of(path):
+    import hashlib
+    try:
+        with open(path, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def resolve_backup(path, expected_hash):
+    """Re-point an .in-progress backup at its finalized location.
+
+    finalize_upgrade_layer() renames <base>/.rig-backup/.in-progress to a
+    timestamped sibling before this report is written, so a recorded path that
+    still says .in-progress would dangle. Content decides which candidate is
+    right, never directory order: a later transaction against the same base
+    holds POST-mutation bytes.
+    """
+    def acceptable(candidate):
+        return bool(candidate) and bool(expected_hash) and os.path.isfile(candidate) \
+            and sha256_of(candidate) == expected_hash
+
+    if acceptable(path):
+        return path
+    marker = os.sep + ".in-progress" + os.sep
+    if not path or marker not in path:
+        return None
+    head, _, tail = path.partition(marker)
+    try:
+        names = sorted(os.listdir(head), reverse=True)
+    except OSError:
+        return None
+    for name in names:
+        if name == ".in-progress":
+            continue
+        candidate = os.path.join(head, name, tail)
+        if acceptable(candidate):
+            return candidate
+    return None
+
+
+changes = []
+with open(journal) as fh:
+    for line in fh:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        fields = line.split("\x1e")
+        if len(fields) < 11:
+            continue
+        (root, operation, base, rel, pre_hash, pre_mode, pre_type,
+         post_hash, post_mode, post_type, backup_path) = fields[:11]
+        if operation not in OPERATIONS and operation != REFRESH:
+            continue
+        entry = {
+            "provider_root": root,
+            "operation": operation,
+            "storage_root": base,
+            "path": rel,
+            "before": {
+                "hash": pre_hash or None,
+                "mode": pre_mode or None,
+                "type": pre_type or "absent",
+            },
+            "after": {
+                "hash": post_hash or None,
+                "mode": post_mode or None,
+                "type": post_type or "absent",
+            },
+        }
+        resolved = resolve_backup(backup_path, pre_hash)
+        if resolved:
+            entry["backup_path"] = resolved
+        elif entry["before"]["type"] == "absent":
+            entry["absent_before"] = True
+        else:
+            entry["backup_missing"] = True
+        changes.append(entry)
+
+# Last write per path wins, first before-state and its backup are kept. Same
+# contract as write_upgrade_report(); see its comments for each case.
+collapsed = {}
+for entry in changes:
+    key = (entry["storage_root"], entry["path"])
+    if key not in collapsed:
+        if entry["operation"] == REFRESH:
+            continue
+        collapsed[key] = entry
+        continue
+    first = collapsed[key]
+    if entry["operation"] == REFRESH:
+        first["after"] = entry["after"]
+        continue
+    entry["before"] = first["before"]
+    entry.pop("absent_before", None)
+    entry.pop("backup_missing", None)
+    if "backup_path" in first:
+        entry["backup_path"] = first["backup_path"]
+    elif first.get("absent_before"):
+        entry["absent_before"] = True
+    elif first.get("backup_missing"):
+        entry["backup_missing"] = True
+    if first["operation"] == "created":
+        entry["operation"] = "created"
+    elif first["operation"] == "deleted" and entry["operation"] == "created":
+        entry["operation"] = "modified"
+    collapsed[key] = entry
+
+collapsed = {
+    key: entry for key, entry in collapsed.items()
+    if not (
+        entry["operation"] == "modified"
+        and entry["before"]["hash"]
+        and entry["before"]["hash"] == entry["after"]["hash"]
+        and entry["before"].get("mode") == entry["after"].get("mode")
+    )
+}
+
+if not collapsed:
+    # Nothing net changed, so there is nothing to roll back and no report to
+    # offer. Exit 3 tells the caller to remove the staged metadata directory.
+    raise SystemExit(3)
+
+
+def recorded_version(root):
+    """The version the previous run claimed for this root, from its pre-snapshot."""
+    if not metadata_dir:
+        return None
+    path = os.path.join(metadata_dir, root, ".rig-global-manifest.json")
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    value = data.get("last_run_version")
+    return value if isinstance(value, str) and value else None
+
+
+version_before = recorded_version("claude") or recorded_version("codex")
+
+
+def root_record(name, path, manifest, meta, before, after, meta_before,
+                meta_after, extra=None):
+    record = {
+        "path": path or None,
+        "selected": name in selection,
+        "manifest": {
+            "path": manifest or None,
+            "metadata_path": meta or None,
+            "before": before,
+            "after": after,
+            "metadata_before": meta_before,
+            "metadata_after": meta_after,
+        },
+        "artifact_count": sum(
+            1 for entry in collapsed.values() if entry["provider_root"] == name),
+    }
+    if extra:
+        record.update(extra)
+    # "changed" reports what the upgrade did, not what was selected: a selected
+    # root whose files all converged is not a rollback candidate. The metadata
+    # sidecar is excluded on purpose -- the deferred run stamp rewrites it for
+    # every selected root, which would make "changed" true for a root this run
+    # never touched.
+    record["changed"] = bool(before != after or record["artifact_count"])
+    return record
+
+
+# Park the POST-run manifest pair beside the pre-run pair. Rollback decides
+# ownership from this snapshot, never from a live manifest a later run rewrote.
+if metadata_dir and os.path.isdir(metadata_dir) and not os.path.islink(metadata_dir):
+    for name, manifest, meta in (("claude", claude_manifest, claude_manifest_meta),
+                                 ("codex", codex_manifest, codex_manifest_meta)):
+        target_dir = os.path.join(metadata_dir, name)
+        try:
+            os.makedirs(target_dir, exist_ok=True)
+        except OSError:
+            continue
+        for source, filename in ((manifest, ".rig-global-manifest.after"),
+                                 (meta, ".rig-global-manifest.after.json")):
+            if source and os.path.isfile(source) and not os.path.islink(source):
+                destination = os.path.join(target_dir, filename)
+                try:
+                    shutil.copyfile(source, destination)
+                    os.chmod(destination, 0o600)
+                except OSError:
+                    pass
+
+document = {
+    "schema": "https://the-rig.dev/schemas/upgrade-report/v1",
+    "schema_version": 1,
+    "layer": "global",
+    "rollback_id": rollback_id,
+    "mode": mode,
+    "status": status,
+    "tracking": tracking or None,
+    "origin_project": {
+        "target": origin_target or None,
+        "invoked_from": origin_invoked or None,
+        "rig_dir": origin_rig_dir or None,
+    },
+    "provider_selection": selection,
+    "version": {"before": version_before, "after": version_after},
+    "roots": {
+        "claude": root_record(
+            "claude", claude_root, claude_manifest, claude_manifest_meta,
+            claude_before, claude_after, claude_meta_before, claude_meta_after),
+        "codex": root_record(
+            "codex", codex_root, codex_manifest, codex_manifest_meta,
+            codex_before, codex_after, codex_meta_before, codex_meta_after,
+            {"instruction_root": codex_instruction_root or None}),
+    },
+    "metadata": {"snapshot_dir": metadata_dir or None},
+    # Stated explicitly so a restore executor refuses to guess: these are layer
+    # bookkeeping files the global layer writes outside the artifact journal.
+    "coverage": {
+        "artifact_roots": ["claude", "codex"],
+        "excluded_global_bookkeeping": [
+            ".rig/install-targets.json",
+            "claude/.rig-state.json",
+            "codex/.rig-state.json",
+        ],
+        "note": "Written after this report's artifact journal closed; a restore must treat them as out of scope for this report.",
+    },
+    "changes": sorted(
+        collapsed.values(), key=lambda e: (e["storage_root"], e["path"])
+    ),
+}
+
+directory = os.path.dirname(os.path.abspath(report_path)) or "."
+fd, temporary = tempfile.mkstemp(prefix=".rig-global-report.", dir=directory, text=True)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(document, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, report_path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYEOF
+  report_status=$?
+  set -e
+  if [[ "$report_status" -eq 3 ]]; then
+    [[ -n "$metadata_dir" && -d "$metadata_dir" ]] && rm -rf "$metadata_dir"
+    rmdir "$report_dir" 2>/dev/null || true
+    return 0
+  fi
+  # A report that could not be written must never fail a global upgrade that
+  # already succeeded on disk; it means no global rollback candidate is offered.
+  [[ "$report_status" -eq 0 ]] || { warn "Could not write the global upgrade report."; return 0; }
+  UPGRADE_GLOBAL_REPORT_PATH="$report_path"
 }
 
 # Upgrade transactions deliberately contain only operation types and relative
@@ -5756,6 +6227,11 @@ _copy_global_file_upgrade() {
     success "Created: ${rel}"
     record_upgrade_result updated "$rel"
     write_manifest_entry "$(sha256_file "$dest")" "$rel" "$manifest_file" "$dest"
+    if upgrade_report_enabled && [[ -n "$base" && "$dest" == "$base"/* ]]; then
+      record_report_artifact "created" "$base" "${dest#"$base"/}" \
+        "" "" "absent" \
+        "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" ""
+    fi
     return
   fi
   _copy_upgrade_existing "$src" "$dest" "$base" "$rel" \
@@ -5824,7 +6300,12 @@ migrate_pre_split_global_brain() {
 
   sidecar="${dest}.rig-new"
   if [[ "$AGENT_DRY_RUN" != true ]] && ! cmp -s "$src" "$sidecar"; then
+    # A file this migration creates under the global root. It is not in the
+    # manifest, so only the report can tell a later rollback it exists.
+    begin_direct_writer_report "$CLAUDE_GUARD_BASE" "$sidecar" \
+      "${sidecar#"$CLAUDE_GUARD_BASE"/}"
     cp "$src" "$sidecar"
+    finish_direct_writer_report
   fi
   warn "Global brain is customized or not a known shipped template; keeping it: ${rel}"
   info "New split core written beside it: ${rel}.rig-new"
@@ -6662,7 +7143,10 @@ retire_rig_artifact() {
   fi
   ensure_upgrade_transaction "$base"
   snapshot_upgrade_metadata
-  if [[ "$layer" == project ]] && upgrade_report_enabled; then
+  # Both layers need the pre-state: global retirement is now listed by the
+  # global report (issue #721), so the same proof the project report needs is
+  # captured here regardless of layer.
+  if upgrade_report_enabled; then
     _rm_hash="$(sha256_file "$old_path")"
     _rm_mode="$(manifest_artifact_mode "$old_path")"
   fi
@@ -7102,6 +7586,10 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
   _SAVED_MANIFEST_FILE="$MANIFEST_FILE"
   MANIFEST_FILE="$GLOBAL_MANIFEST_FILE"
 
+  # Decide "upgrade or first install" and park the pre-run manifest pair before
+  # the first global write. Under the lock acquired above (issue #721).
+  begin_global_upgrade_report
+
   # issue #463: must run BEFORE any write below. A legitimate content update
   # to an entry this run would otherwise silently overwrite a tampered/future
   # base_revision with the real running INSTALLER_VERSION via the normal
@@ -7142,12 +7630,20 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
     # ever checking for a symlinked or conflicting destination (issue #477).
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/bin/rig-notify" "bin/rig-notify"; then
       mkdir -p "$CLAUDE_DIR/bin"
+      # Report the helper like any other global artifact. Nothing else in the
+      # global layer touches it, so without this a notifications-only upgrade
+      # mutates a global file and writes no report at all (#721 review).
+      begin_direct_writer_report "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/bin/rig-notify" \
+        "${CLAUDE_DIR#"$CLAUDE_GUARD_BASE"/}/bin/rig-notify"
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
+      finish_direct_writer_report
     else
       info "Skipped notification helper due to a conflicting destination or a failed backup."
     fi
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
+      begin_direct_writer_report "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" \
+        "${CLAUDE_DIR#"$CLAUDE_GUARD_BASE"/}/settings.json"
       _notif_channel=terminal_bell
       [[ -n "${KITTY_WINDOW_ID:-}" ]] && _notif_channel=kitty
       [[ -n "${GHOSTTY_RESOURCES_DIR:-}" ]] && _notif_channel=ghostty
@@ -7191,6 +7687,7 @@ except BaseException:
     except OSError: pass
     raise
 PYEOF
+      finish_direct_writer_report
     else
       info "Skipped notification settings due to a conflicting destination or a failed backup."
     fi
@@ -7333,6 +7830,14 @@ PYEOF
         # --strategy upgrade would still be inert (issue #831).
         if [[ -f "$_codex_notify_dest" && ! -L "$_codex_notify_dest" ]]; then
           chmod +x "$_codex_notify_dest"
+          # Same class as refresh_executable_manifest_entry(): the chmod lands
+          # after _upgrade_write() recorded the mode, so correct the report's
+          # after-state or a global rollback would refuse the helper.
+          if upgrade_report_enabled; then
+            record_report_artifact "refresh" "$CODEX_GLOBAL_BASE" "$_codex_notify_rel" \
+              "" "" "" "$(sha256_file "$_codex_notify_dest")" \
+              "$(manifest_artifact_mode "$_codex_notify_dest")" "file" ""
+          fi
         fi
       elif guard_destination_before_write "$CODEX_GLOBAL_BASE" "$_codex_notify_dest" "$_codex_notify_rel"; then
         mkdir -p "$CODEX_GLOBAL_ROOT/bin"
@@ -7401,7 +7906,13 @@ PYEOF
       if [[ "$_codex_block_status" == "changed" ]]; then
         if guard_destination_before_write "$CODEX_GLOBAL_BASE" \
           "$_codex_agents_file" "AGENTS.md"; then
+          # The pointer block is a real change to a provider-root file written
+          # outside copy_file(), so the global report needs it recorded like
+          # any other (issue #721).
+          begin_direct_writer_report "$CODEX_GLOBAL_BASE" "$_codex_agents_file" \
+            "${_codex_agents_file#"$CODEX_GLOBAL_BASE"/}"
           mv "$_codex_block_tmp" "$_codex_agents_file"
+          finish_direct_writer_report
           success "Updated the Rig global brain pointer in $_codex_agents_file"
         else
           rm -f "$_codex_block_tmp"
@@ -9521,6 +10032,33 @@ if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
 elif [[ "$_global_stamp_allowed" == true && "$AGENT_DRY_RUN" != true &&
         "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]]; then
   write_project_state || exit 1
+fi
+
+# ── GLOBAL UPGRADE REPORT (issue #721) ────────────────────────────────────────
+# Written here, not at the end of the global layer, so the recorded manifest
+# digests and backup references describe the finished run: the deferred stamp
+# above rewrites both global manifest sidecars after the layer itself ends, and
+# a report whose "after" digest no longer matches the live manifest could never
+# authorize a rollback. This is still under the global writer lock (reacquired
+# only for this write), and it runs for a refused run too: a refused run may
+# have written safe global paths before refusing, exactly like the project
+# report (issue #562).
+if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none && "$AGENT_DRY_RUN" != true ]] &&
+   [[ "$UPGRADE_GLOBAL_HAD_PRIOR_MANIFEST" == true ]] &&
+   [[ -n "$UPGRADE_GLOBAL_REPORT_JOURNAL" && -s "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]]; then
+  # A report that cannot be written must never fail an upgrade that already
+  # succeeded on disk, so a lock this late run cannot take (another writer is
+  # active) is a warning, not an exit.
+  if acquire_global_writer_lock; then
+    if [[ "$UPGRADE_REVIEW_REQUIRED" -eq 1 ]]; then
+      write_global_upgrade_report "refused"
+    else
+      write_global_upgrade_report "success"
+    fi
+    release_global_writer_lock
+  else
+    warn "Could not write the global upgrade report: another global writer holds the lock."
+  fi
 fi
 
 if [[ -n "$AGENT_MODE" ]]; then
