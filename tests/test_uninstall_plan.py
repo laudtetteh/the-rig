@@ -10,8 +10,10 @@ per-file CI weight still covers every case. All fixtures are synthetic: no
 installer run, no network, no writes outside a temporary directory.
 """
 
+import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -20,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLANNER = ROOT / "installer" / "uninstall-plan.py"
@@ -116,6 +119,29 @@ class PlannerTest(unittest.TestCase):
         tree = {"paths": {"hook.sh": file_state("user edited")}}
         result = uninstall_plan.plan(baseline, manifest, tree)
         self.assert_row(result, "hook.sh", "keep", "user-modified")
+
+    def test_baseline_only_path_is_not_deleted(self):
+        # The baseline says Rig wrote these bytes, but no manifest entry proves
+        # ownership. Baseline alone is not grounds for destruction.
+        baseline = {
+            "schema_version": 1,
+            "paths": {"bin/rig": {"before": {"state": "absent"}, "after": file_state("v1")}},
+        }
+        tree = {"paths": {"bin/rig": file_state("v1")}}
+        result = uninstall_plan.plan(baseline, {}, tree)
+        self.assert_row(result, "bin/rig", "keep", "unrestorable")
+        self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
+
+    def test_manifest_mismatch_does_not_delete_on_a_baseline_after_match(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {"bin/rig": {"before": {"state": "absent"}, "after": file_state("v1")}},
+        }
+        manifest = {"entries": {"bin/rig": {"owner": "rig", "sha256": sha("different")}}}
+        tree = {"paths": {"bin/rig": file_state("v1")}}
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, "bin/rig", "keep", "user-modified")
+        self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
 
     def test_manifest_path_missing_from_baseline_is_refused(self):
         baseline = {"schema_version": 1, "paths": {}}
@@ -234,13 +260,114 @@ class PlannerTest(unittest.TestCase):
         result = uninstall_plan.plan(baseline, {}, tree)
         self.assert_row(result, ".claude/settings.json", "keep", "unrestorable-config")
 
-    # -- AGENTS.md managed block --------------------------------------------
-
-    def _agents_fixture(self, body, before=None):
+    def test_merged_config_without_before_is_unrestorable(self):
+        # A manifest after-hash plus a baseline entry with no pre-merge
+        # descriptor still cannot prove the path was absent before install.
         baseline = {
             "schema_version": 1,
             "paths": {},
-            "agents_block": {"path": "AGENTS.md", "body_sha256": sha("managed body")},
+            "merged_configs": {".claude/settings.json": {}},
+        }
+        manifest = {
+            "entries": {},
+            "merged_configs": {
+                ".claude/settings.json": {"sha256": sha("rig config")},
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state("rig config")}}
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, ".claude/settings.json", "keep", "unrestorable-config")
+        self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
+
+    def test_unbaselined_merged_config_is_refused(self):
+        # A manifest-side merged-config hash is not a baseline. Without a
+        # baseline entry the planner cannot prove what was there first.
+        baseline = {"schema_version": 1, "paths": {}}
+        manifest = {
+            "entries": {},
+            "merged_configs": {
+                ".claude/settings.json": {"sha256": sha("rig config")},
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state("rig config")}}
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, ".claude/settings.json", "refuse", "unbaselined")
+        self.assertEqual(result["status"], "refused")
+
+    def test_merged_config_owned_by_user_is_never_restored_or_deleted(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "merged_configs": {
+                ".claude/settings.json": {
+                    "owner": "user",
+                    "before": file_state('{"user": true}'),
+                    "after": file_state('{"user": true, "rig": true}'),
+                }
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state('{"user": true, "rig": true}')}}
+        result = uninstall_plan.plan(baseline, {}, tree)
+        self.assert_row(result, ".claude/settings.json", "keep", "owner-user")
+        self.assertFalse(
+            any(row["action"] in ("delete", "restore") for row in result["rows"]), result
+        )
+
+    def test_manifest_merged_config_owned_by_user_is_never_deleted(self):
+        baseline = {"schema_version": 1, "paths": {}}
+        manifest = {
+            "entries": {},
+            "merged_configs": {
+                ".claude/settings.json": {"owner": "user", "sha256": sha("rig config")},
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state("rig config")}}
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, ".claude/settings.json", "keep", "owner-user")
+
+    def test_sidecar_owner_user_wins_even_when_the_baseline_entry_is_anonymous(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "merged_configs": {
+                ".claude/settings.json": {
+                    "before": file_state('{"user": true}'),
+                    "after": file_state('{"user": true, "rig": true}'),
+                }
+            },
+        }
+        manifest = {
+            "entries": {},
+            "merged_configs": {
+                ".claude/settings.json": {"owner": "user", "sha256": sha('{"user": true, "rig": true}')},
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state('{"user": true, "rig": true}')}}
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, ".claude/settings.json", "keep", "owner-user")
+        self.assertFalse(
+            any(row["action"] in ("delete", "restore") for row in result["rows"]), result
+        )
+
+    # -- AGENTS.md managed block --------------------------------------------
+
+    def _agents_fixture(
+        self,
+        body,
+        before=None,
+        after_text="whole file",
+        current_text=None,
+        balanced=True,
+    ):
+        current_text = after_text if current_text is None else current_text
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "agents_block": {
+                "path": "AGENTS.md",
+                "body_sha256": sha("managed body"),
+                "after": file_state(after_text),
+            },
         }
         if before is not None:
             baseline["paths"]["AGENTS.md"] = {"before": before}
@@ -248,10 +375,10 @@ class PlannerTest(unittest.TestCase):
             "paths": {
                 "AGENTS.md": {
                     "state": "file",
-                    "sha256": sha("whole file"),
+                    "sha256": sha(current_text),
                     "agents_block": {
                         "present": True,
-                        "balanced": True,
+                        "balanced": balanced,
                         "body_sha256": sha(body),
                     },
                 }
@@ -276,6 +403,34 @@ class PlannerTest(unittest.TestCase):
         baseline, tree = self._agents_fixture("user edited body")
         result = uninstall_plan.plan(baseline, {}, tree)
         self.assert_row(result, "AGENTS.md", "keep", "agents-block-conflict")
+
+    def test_agents_outside_block_edit_is_kept_when_before_absent(self):
+        # The managed body is untouched, but the user appended prose outside
+        # the markers. The install did not create that text, so removing the
+        # block must not delete the file.
+        baseline, tree = self._agents_fixture(
+            "managed body",
+            after_text="install-time file",
+            current_text="install-time file\nuser prose outside the block",
+        )
+        result = uninstall_plan.plan(baseline, {}, tree)
+        self.assert_row(result, "AGENTS.md", "keep", "agents-block-conflict")
+        self.assertFalse(
+            any(row["action"] in ("delete", "restore") for row in result["rows"]), result
+        )
+
+    def test_agents_outside_block_edit_is_kept_when_before_present(self):
+        baseline, tree = self._agents_fixture(
+            "managed body",
+            before=file_state("user instructions"),
+            after_text="install-time file",
+            current_text="install-time file\nuser prose outside the block",
+        )
+        result = uninstall_plan.plan(baseline, {}, tree)
+        self.assert_row(result, "AGENTS.md", "keep", "agents-block-conflict")
+        self.assertFalse(
+            any(row["action"] in ("delete", "restore") for row in result["rows"]), result
+        )
 
     def test_unbalanced_agents_block_is_refused(self):
         baseline = {
@@ -306,6 +461,39 @@ class PlannerTest(unittest.TestCase):
         result = uninstall_plan.plan({"schema_version": 1, "paths": {}}, {}, tree)
         self.assert_row(result, "../outside.txt", "refuse", "unsafe-path")
         self.assert_row(result, "/etc/passwd", "refuse", "unsafe-path")
+
+    def test_nul_path_is_refused(self):
+        tree = {"paths": {"safe/\x00evil": file_state("x")}}
+        result = uninstall_plan.plan({"schema_version": 1, "paths": {}}, {}, tree)
+        self.assert_row(result, "safe/\x00evil", "refuse", "unsafe-path")
+
+    def test_unsafe_user_owned_path_is_refused_not_kept(self):
+        manifest = {"entries": {"../evil": {"owner": "user", "sha256": sha("x")}}}
+        result = uninstall_plan.plan(
+            {"schema_version": 1, "paths": {}},
+            manifest,
+            {"paths": {"../evil": file_state("x")}},
+        )
+        self.assert_row(result, "../evil", "refuse", "unsafe-path")
+
+    def test_case_colliding_paths_are_refused(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                "Bin/rig": {"before": {"state": "absent"}, "after": file_state("v1")},
+                "bin/rig": {"before": {"state": "absent"}, "after": file_state("v1")},
+            },
+        }
+        tree = {
+            "paths": {
+                "Bin/rig": file_state("v1"),
+                "bin/rig": file_state("v1"),
+            }
+        }
+        result = uninstall_plan.plan(baseline, {}, tree)
+        self.assert_row(result, "Bin/rig", "refuse", "case-collision")
+        self.assert_row(result, "bin/rig", "refuse", "case-collision")
+        self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
 
     def test_symlinked_ancestor_and_destination_are_refused(self):
         tree = {
@@ -468,6 +656,92 @@ class PlannerTest(unittest.TestCase):
         second = uninstall_plan.plan(reordered_baseline, reordered_manifest, tree)
         self.assertEqual(first["plan_sha256"], second["plan_sha256"])
 
+    def test_plan_does_not_mutate_the_callers_tree(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "ignore_lines": [
+                {"file": "exclude", "line": "RIG_LINE", "pre_count": 0}
+            ],
+        }
+        nested = {"paths": {}}
+        nested_before = copy.deepcopy(nested)
+        uninstall_plan.plan(baseline, {}, nested)
+        self.assertEqual(nested, nested_before)
+
+        flat = {}
+        uninstall_plan.plan(baseline, {}, flat)
+        self.assertEqual(flat, {})
+
+    def test_outcome_vocabulary_is_documented(self):
+        import ast
+
+        tree = ast.parse(PLANNER.read_text(encoding="utf-8"))
+        outcomes = set()
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_row"
+                and len(node.args) >= 3
+            ):
+                action, reason = node.args[1], node.args[2]
+                if isinstance(action, ast.Constant) and isinstance(reason, ast.Constant):
+                    outcomes.add((action.value, reason.value))
+        # Reasons passed through the `safety` and baseline `reason` locals.
+        for reason in (
+            "unsafe-path",
+            "symlink",
+            "path-escape",
+            "no-baseline",
+            "incomplete-baseline",
+        ):
+            outcomes.add(("refuse", reason))
+        expected = {
+            ("delete", "agents-block-remove"),
+            ("delete", "merged-config-created"),
+            ("delete", "rig-created-dir"),
+            ("delete", "rig-owned-unchanged"),
+            ("ignore", "already-removed"),
+            ("ignore", "not-rig"),
+            ("keep", "agents-block-conflict"),
+            ("keep", "agents-block-unverified"),
+            ("keep", "already-at-baseline"),
+            ("keep", "already-removed"),
+            ("keep", "both-modified"),
+            ("keep", "ignore-line-edited"),
+            ("keep", "keep-data"),
+            ("keep", "legacy-no-owner"),
+            ("keep", "modified"),
+            ("keep", "owner-user"),
+            ("keep", "shared-directory"),
+            ("keep", "type-conflict"),
+            ("keep", "unbaselined-unowned"),
+            ("keep", "unrestorable"),
+            ("keep", "unrestorable-block"),
+            ("keep", "unrestorable-config"),
+            ("keep", "user-edited-config"),
+            ("keep", "user-modified"),
+            ("refuse", "agents-block-conflict"),
+            ("refuse", "case-collision"),
+            ("refuse", "incomplete-baseline"),
+            ("refuse", "no-baseline"),
+            ("refuse", "path-escape"),
+            ("refuse", "symlink"),
+            ("refuse", "unbaselined"),
+            ("refuse", "unsafe-path"),
+            ("restore", "agents-block-restore"),
+            ("restore", "ignore-line-remove"),
+            ("restore", "merged-config-restore"),
+            ("restore", "restore-baseline"),
+            ("restore", "restore-symlink"),
+        }
+        self.assertEqual(outcomes, expected)
+        self.assertEqual(len(outcomes), 37)
+        docstring = uninstall_plan.__doc__ or ""
+        for _, reason in outcomes:
+            self.assertIn(reason, docstring)
+
     # -- CLI: read-only and repeatable --------------------------------------
 
     def _snapshot(self, root):
@@ -602,6 +876,104 @@ class PlannerTest(unittest.TestCase):
             plan = json.loads(result.stdout)
             self.assertEqual(plan["rows"][0]["action"], "refuse")
             self.assertEqual(plan["rows"][0]["reason"], "symlink")
+
+    def test_cli_root_mode_sets_anchor_roots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = pathlib.Path(directory)
+            root = base / "project"
+            (root / "bin").mkdir(parents=True)
+            (root / "bin" / "rig").write_text("v1", encoding="utf-8")
+            rig = root / ".rig"
+            rig.mkdir()
+            baseline = {"schema_version": 1, "paths": {}}
+            manifest = {"entries": {}}
+            (base / "baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+            (base / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            captured = {}
+            original = uninstall_plan.plan
+
+            def capture(baseline_doc, manifest_doc, tree, options=None):
+                captured["options"] = options
+                return {
+                    "schema_version": 1,
+                    "kind": "uninstall-plan",
+                    "status": "ok",
+                    "baseline": "present",
+                    "rows": [],
+                    "plan_sha256": "x",
+                }
+
+            uninstall_plan.plan = capture
+            try:
+                with redirect_stdout(io.StringIO()):
+                    status = uninstall_plan.main(
+                        [
+                            "--baseline",
+                            str(base / "baseline.json"),
+                            "--manifest",
+                            str(base / "manifest.json"),
+                            "--root",
+                            str(root),
+                            "--json",
+                        ]
+                    )
+            finally:
+                uninstall_plan.plan = original
+
+            self.assertEqual(status, 0)
+            self.assertEqual(
+                captured["options"]["anchor_roots"],
+                sorted({os.path.realpath(root), os.path.realpath(rig)}),
+            )
+
+    def test_cli_root_mode_uses_the_baseline_rig_dir_anchor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = pathlib.Path(directory)
+            root = base / "project"
+            root.mkdir()
+            external = base / "external-rig"
+            external.mkdir()
+            baseline = {
+                "schema_version": 1,
+                "paths": {},
+                "anchor": {"rig_dir": str(external)},
+            }
+            (base / "baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+
+            captured = {}
+            original = uninstall_plan.plan
+
+            def capture(baseline_doc, manifest_doc, tree, options=None):
+                captured["options"] = options
+                return {
+                    "schema_version": 1,
+                    "kind": "uninstall-plan",
+                    "status": "ok",
+                    "baseline": "present",
+                    "rows": [],
+                    "plan_sha256": "x",
+                }
+
+            uninstall_plan.plan = capture
+            try:
+                with redirect_stdout(io.StringIO()):
+                    status = uninstall_plan.main(
+                        [
+                            "--baseline",
+                            str(base / "baseline.json"),
+                            "--root",
+                            str(root),
+                            "--json",
+                        ]
+                    )
+            finally:
+                uninstall_plan.plan = original
+
+            self.assertEqual(status, 0)
+            self.assertIn(
+                os.path.realpath(external), captured["options"]["anchor_roots"]
+            )
 
 
 if __name__ == "__main__":

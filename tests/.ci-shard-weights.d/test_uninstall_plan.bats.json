@@ -9,7 +9,7 @@
           "tests/fixtures/ci-timings/uninstall-plan-local-20261211.txt"
         ],
         "method": "conservative provisional weight from a focused local Bats wall time at the uncommitted #1075 planner diff",
-        "local_wall_seconds": 2.06,
+        "local_wall_seconds": 5.52,
         "test_count": 2,
         "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
       }

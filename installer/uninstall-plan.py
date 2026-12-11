@@ -10,45 +10,65 @@ ignore?
 nothing, and makes no timestamps. The CLI wrapper at the bottom is the only
 code that touches the filesystem, and it only opens files for reading.
 
-Decision table (first matching row wins; the owner gate is evaluated before
-path safety so a user-owned row is always `keep`). The table is deliberately
+Decision table (first matching row wins; path safety is evaluated before the
+owner gate, so an unsafe path is always refused). The table is deliberately
 fail-closed: an unproven path is never scheduled for destruction.
 
   #   gate / condition                                   action   reason
   --  -------------------------------------------------  ------   ---------------------
-  1   manifest owner is user / shared-rig / project-user keep     owner-user
-  2   manifest entry has no owner (legacy sidecar)       keep     legacy-no-owner
-  3   relative path unsafe (absolute, `..`, `//`, NUL)   refuse   unsafe-path
-  4   symlinked ancestor or destination                  refuse   symlink
-  5   realpath outside the declared anchors              refuse   path-escape
-  6   baseline missing or incomplete                     refuse   no-baseline /
-                                                                 incomplete-baseline
-  7   manifest says owner=rig and no baseline entry      refuse   unbaselined
-  8   path present with neither manifest nor baseline    keep     unbaselined-unowned
-  9   `--keep-data` runtime path                        keep     keep-data
- 10   merged config: current == recorded after          delete   merged-config-created
-                                                         restore  merged-config-restore
- 11   merged config: current == recorded before         keep     already-at-baseline
- 12   merged config: anything else                      keep     user-edited-config
- 13   AGENTS.md block balanced and body unedited        delete   agents-block-remove
-                                                         restore  agents-block-restore
- 14   AGENTS.md block unbalanced or edited              refuse   agents-block-conflict
- 15   baseline before absent, current == manifest hash  delete   rig-owned-unchanged
- 16   baseline before absent, current differs           keep     user-modified
- 17   baseline before absent, current type conflicts    keep     type-conflict
- 18   baseline before absent, current absent            ignore   already-removed
- 19   baseline before file, current == after            restore  restore-baseline
- 20   baseline before file, current == before           keep     already-at-baseline
- 21   baseline before file, current differs             keep     both-modified
- 22   baseline before symlink, current == after         restore  restore-symlink
- 23   baseline before symlink, current differs          keep     modified
- 24   baseline before directory, current empty dir      keep     shared-directory
- 25   baseline before directory, Rig file over it       delete   rig-owned-unchanged
- 26   ignore line present exactly once past pre-count   restore  ignore-line-remove
- 27   ignore line already absent                        keep     already-at-baseline
- 28   ignore line duplicated or edited                  keep     ignore-line-edited
- 29   Rig-created directory, empty                      delete   rig-created-dir
- 30   anything else                                     keep     unrestorable
+  1   relative path unsafe (absolute, `..`, `//`, NUL)   refuse   unsafe-path
+  2   symlinked ancestor or destination                  refuse   symlink
+  3   realpath outside the declared anchors              refuse   path-escape
+  4   two candidate paths differ only by case            refuse   case-collision
+  5   manifest owner is user / shared-rig / project-user keep     owner-user
+  6   merged-config entry owner is user                  keep     owner-user
+  7   manifest entry has no owner (legacy sidecar)       keep     legacy-no-owner
+  8   baseline missing                                   refuse   no-baseline
+  9   baseline incomplete                                refuse   incomplete-baseline
+ 10   no baseline evidence, manifest/merged/agents path  refuse   unbaselined
+ 11   no baseline evidence, current under managed prefix keep     unbaselined-unowned
+ 12   no baseline evidence, current outside prefixes     ignore   not-rig
+ 13   no baseline evidence, current absent               ignore   already-removed
+ 14   `--keep-data` runtime path                         keep     keep-data
+ 15   merged config: current absent                      keep     already-removed
+ 16   merged config: before or after not recorded        keep     unrestorable-config
+ 17   merged config: current == after, before absent     delete   merged-config-created
+ 18   merged config: current == after, before present    restore  merged-config-restore
+ 19   merged config: current == before                   keep     already-at-baseline
+ 20   merged config: anything else                       keep     user-edited-config
+ 21   AGENTS block absent, before present                keep     already-at-baseline
+ 22   AGENTS block absent, before absent                 ignore   already-removed
+ 23   AGENTS markers unbalanced                          refuse   agents-block-conflict
+ 24   AGENTS balance/body unverifiable                   keep     agents-block-unverified
+ 25   AGENTS expected body hash not recorded             keep     unrestorable-block
+ 26   AGENTS block body edited                           keep     agents-block-conflict
+ 27   AGENTS whole file != recorded after                keep     agents-block-conflict
+ 28   AGENTS whole file == after, before absent          delete   agents-block-remove
+ 29   AGENTS whole file == after, before present         restore  agents-block-restore
+ 30   before absent, current absent                      ignore   already-removed
+ 31   before absent, empty Rig-created dir               delete   rig-created-dir
+ 32   before absent, non-empty directory                 keep     shared-directory
+ 33   before absent, file with no manifest provenance    keep     unrestorable
+ 34   before absent, file == manifest hash               delete   rig-owned-unchanged
+ 35   before absent, file differs                        keep     user-modified
+ 36   before absent, current type conflict               keep     type-conflict
+ 37   before file, current == before                     keep     already-at-baseline
+ 38   before file, current == manifest/after             restore  restore-baseline
+ 39   before file, current absent                        keep     already-removed
+ 40   before file, current differs from both             keep     both-modified
+ 41   before symlink, current == after                   restore  restore-symlink
+ 42   before symlink, current differs                    keep     modified
+ 43   before directory, current directory                keep     shared-directory
+ 44   before directory, Rig file over it matches manifest delete  rig-owned-unchanged
+ 45   before directory, anything else                    keep     modified
+ 46   ignore line present exactly once past pre-count    restore  ignore-line-remove
+ 47   ignore line already absent                         keep     already-at-baseline
+ 48   ignore line duplicated or edited                   keep     ignore-line-edited
+ 49   baseline descriptor missing (malformed record)     keep     unrestorable
+
+That is 37 distinct (action, reason) outcomes across the 49 rows; every
+outcome emitted by this module appears in the table, and the test suite
+asserts the vocabulary.
 
 Rows are canonical and sorted by path. `plan_sha256` hashes
 `{"kind": "uninstall-plan", "schema_version": 1, "rows": [...]}` with sorted
@@ -375,7 +395,11 @@ def _merged_decision(path, merged, baseline_paths, current, manifest_merged):
         and current.get("state") == "file"
         and current.get("sha256") == after_sha
     ):
-        if before is None or before.get("state") == "absent":
+        if before is None:
+            # The baseline has no pre-merge descriptor for this path, so the
+            # planner cannot prove the file was absent before the install.
+            return _row(path, "keep", "unrestorable-config", before, after)
+        if before.get("state") == "absent":
             return _row(path, "delete", "merged-config-created", before, after)
         return _row(path, "restore", "merged-config-restore", before, after)
     if (
@@ -393,6 +417,9 @@ def _agents_decision(path, block, baseline_paths, current):
     before = _before(entry)
     if before is None and isinstance(baseline_paths.get(path), dict):
         before = _before(baseline_paths[path])
+    after = _after(entry, None)
+    if after is None and isinstance(baseline_paths.get(path), dict):
+        after = _after(baseline_paths[path], None)
     expected_body = entry.get("body_sha256")
     state = current.get("agents_block")
     if not isinstance(state, dict):
@@ -404,19 +431,31 @@ def _agents_decision(path, block, baseline_paths, current):
         present = balanced is not None or body is not None
     if not present:
         if before is not None and before.get("state") != "absent":
-            return _row(path, "keep", "already-at-baseline", before, None)
-        return _row(path, "ignore", "already-removed", before, None)
+            return _row(path, "keep", "already-at-baseline", before, after)
+        return _row(path, "ignore", "already-removed", before, after)
     if balanced is False:
-        return _row(path, "refuse", "agents-block-conflict", before, None)
+        return _row(path, "refuse", "agents-block-conflict", before, after)
     if balanced is None:
-        return _row(path, "keep", "agents-block-unverified", before, None)
+        return _row(path, "keep", "agents-block-unverified", before, after)
     if not isinstance(expected_body, str) or not expected_body:
-        return _row(path, "keep", "unrestorable-block", before, None)
+        return _row(path, "keep", "unrestorable-block", before, after)
     if body != expected_body:
-        return _row(path, "keep", "agents-block-conflict", before, None)
+        return _row(path, "keep", "agents-block-conflict", before, after)
+    # The block body is only one part of the file. Removing or restoring the
+    # block is safe only when the WHOLE file is still exactly what the install
+    # wrote; any edit outside the markers belongs to the user and must survive.
+    if (
+        after is None
+        or after.get("state") != "file"
+        or not isinstance(after.get("sha256"), str)
+        or not after.get("sha256")
+        or current.get("state") != "file"
+        or current.get("sha256") != after.get("sha256")
+    ):
+        return _row(path, "keep", "agents-block-conflict", before, after)
     if before is None or before.get("state") == "absent":
-        return _row(path, "delete", "agents-block-remove", before, None)
-    return _row(path, "restore", "agents-block-restore", before, None)
+        return _row(path, "delete", "agents-block-remove", before, after)
+    return _row(path, "restore", "agents-block-restore", before, after)
 
 
 def _ignore_decision(path, records, baseline_paths, current):
@@ -464,9 +503,13 @@ def _normal_decision(path, entry, manifest_entry, current):
             return _row(path, "keep", "shared-directory", before, after)
         if state == "file":
             digest = current.get("sha256")
-            if manifest_sha and digest == manifest_sha:
-                return _row(path, "delete", "rig-owned-unchanged", before, after)
-            if after is not None and after.get("sha256") and digest == after.get("sha256"):
+            # Deletion needs current provenance, not just a baseline "after".
+            # A baseline-only path, or a path whose manifest disagrees with the
+            # bytes on disk, has no proof that this exact file is the one Rig
+            # installed, so it is never scheduled for destruction.
+            if manifest_entry is None or not manifest_sha:
+                return _row(path, "keep", "unrestorable", before, after)
+            if digest == manifest_sha:
                 return _row(path, "delete", "rig-owned-unchanged", before, after)
             if local_sha and digest == local_sha:
                 return _row(path, "keep", "user-modified", before, after)
@@ -534,7 +577,9 @@ def plan(baseline, manifest, tree, options=None):
     view = _baseline_view(baseline)
     entries = _manifest_entries(manifest)
     merged_sidecar = _manifest_merged(manifest)
-    paths = _tree_paths(tree)
+    # Copy: ignore-line side data may add synthetic absent entries, and the
+    # caller's tree document must stay untouched.
+    paths = dict(_tree_paths(tree))
     managed = tuple(options.get("managed_prefixes") or DEFAULT_MANAGED_PREFIXES)
     runtime = tuple(options.get("runtime_prefixes") or DEFAULT_RUNTIME_PREFIXES)
     keep_data = bool(options.get("keep_data"))
@@ -557,13 +602,54 @@ def plan(baseline, manifest, tree, options=None):
         if path not in paths:
             paths[path] = {"state": "absent"}
 
+    # Two paths that differ only by case address the same file on a
+    # case-insensitive filesystem. The planner cannot know which one wins, so
+    # both are refused rather than guessed at.
+    collisions = set()
+    folded = {}
+    for path in candidates:
+        if isinstance(path, str):
+            folded.setdefault(path.casefold(), []).append(path)
+    for group in folded.values():
+        if len(group) > 1:
+            collisions.update(group)
+
     rows = []
     for path in sorted(candidates):
         current = _descriptor(paths.get(path), f"tree[{path}]")
         manifest_entry = entries.get(path)
         entry = view["paths"].get(path)
+        merged_entry = view["merged"].get(path)
+        if merged_entry is None:
+            merged_entry = merged_sidecar.get(path)
+        agents_path = agents_block.get("path") if isinstance(agents_block, dict) else None
+        agents_recorded = (
+            isinstance(view["agents_block"], dict)
+            and view["agents_block"].get("path") == path
+        )
+        has_baseline_evidence = (
+            entry is not None
+            or path in view["merged"]
+            or agents_recorded
+            or path in ignore_by_file
+        )
 
         safety = _path_safety(path, current, options)
+        if safety:
+            rows.append(_row(path, "refuse", safety, _before(entry), _after(entry, manifest_entry)))
+            continue
+
+        if path in collisions:
+            rows.append(
+                _row(
+                    path,
+                    "refuse",
+                    "case-collision",
+                    _before(entry),
+                    _after(entry, manifest_entry),
+                )
+            )
+            continue
 
         owner = _manifest_owner(manifest_entry)
         if owner in USER_OWNERS:
@@ -582,9 +668,13 @@ def plan(baseline, manifest, tree, options=None):
                 )
             )
             continue
-
-        if safety:
-            rows.append(_row(path, "refuse", safety, _before(entry), _after(entry, manifest_entry)))
+        if any(
+            _manifest_owner(candidate) in USER_OWNERS
+            for candidate in (view["merged"].get(path), merged_sidecar.get(path))
+        ):
+            rows.append(
+                _row(path, "keep", "owner-user", _before(entry), _after(entry, manifest_entry))
+            )
             continue
 
         if view["status"] in ("missing", "incomplete"):
@@ -592,6 +682,27 @@ def plan(baseline, manifest, tree, options=None):
             rows.append(
                 _row(path, "refuse", reason, _before(entry), _after(entry, manifest_entry))
             )
+            continue
+
+        # Nothing may be deleted, restored, or block-edited without a baseline
+        # record for THIS path. A manifest merged-config hash is not a
+        # baseline, so a path known only from the manifest refuses.
+        if not has_baseline_evidence:
+            if (
+                manifest_entry is not None
+                or merged_entry is not None
+                or path == agents_path
+            ):
+                rows.append(
+                    _row(path, "refuse", "unbaselined", None, _after(None, manifest_entry))
+                )
+            elif current.get("state") != "absent":
+                if _is_under(path, managed):
+                    rows.append(_row(path, "keep", "unbaselined-unowned", None, None))
+                else:
+                    rows.append(_row(path, "ignore", "not-rig", None, None))
+            else:
+                rows.append(_row(path, "ignore", "already-removed", None, None))
             continue
 
         if path in ignore_by_file and isinstance(current.get("lines"), list):
@@ -623,17 +734,7 @@ def plan(baseline, manifest, tree, options=None):
             continue
 
         if entry is None:
-            if manifest_entry is not None:
-                rows.append(
-                    _row(path, "refuse", "unbaselined", None, _after(None, manifest_entry))
-                )
-            elif current.get("state") != "absent":
-                if _is_under(path, managed):
-                    rows.append(_row(path, "keep", "unbaselined-unowned", None, None))
-                else:
-                    rows.append(_row(path, "ignore", "not-rig", None, None))
-            else:
-                rows.append(_row(path, "ignore", "already-removed", None, None))
+            rows.append(_row(path, "ignore", "already-removed", None, None))
             continue
 
         rows.append(_normal_decision(path, entry, manifest_entry, current))
@@ -788,6 +889,7 @@ def main(argv=None):
     parser.add_argument("--manifest", help=".rig-manifest.json sidecar")
     parser.add_argument("--tree", help="synthetic tree JSON (instead of --root)")
     parser.add_argument("--root", help="project or layer root to snapshot read-only")
+    parser.add_argument("--rig-dir", help="Rig directory for anchor checks (default: <root>/.rig or baseline anchor)")
     parser.add_argument("--options", help="planner options JSON")
     parser.add_argument("--keep-data", action="store_true")
     parser.add_argument("--agents-body-sha256")
@@ -820,6 +922,19 @@ def main(argv=None):
         elif args.root:
             if os.path.islink(args.root) or not os.path.isdir(args.root):
                 raise PlanError(f"--root is not a directory: {args.root}")
+            rig_dir = args.rig_dir
+            if not rig_dir and isinstance(baseline, dict):
+                anchor = baseline.get("anchor")
+                if isinstance(anchor, dict) and isinstance(anchor.get("rig_dir"), str):
+                    rig_dir = anchor["rig_dir"]
+            if not rig_dir:
+                candidate = os.path.join(args.root, ".rig")
+                if os.path.isdir(candidate):
+                    rig_dir = candidate
+            anchors = [os.path.realpath(args.root)]
+            if rig_dir:
+                anchors.append(os.path.realpath(rig_dir))
+            options["anchor_roots"] = sorted(set(anchors))
             entries = _manifest_entries(manifest)
             view = _baseline_view(baseline)
             paths = set(entries) | set(view["paths"]) | set(view["merged"])
