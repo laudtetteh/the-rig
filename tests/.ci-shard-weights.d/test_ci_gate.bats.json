@@ -1,0 +1,17 @@
+{
+  "file": "tests/test_ci_gate.bats",
+  "measurements": [
+    {
+      "seconds": 1.5,
+      "sources": {
+        "analysis_head": "fa49e4c8fa20b73dedc4668c743f019a9f1bab3b",
+        "log_files": [
+          "tests/fixtures/ci-timings/test-ci-gate-local-20261210.txt"
+        ],
+        "method": "local provisional measurement (0.97 s wall for 2 structural tests) rounded up to 1.5 s; no hosted TAP timing exists yet",
+        "test_count": 2,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}

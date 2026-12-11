@@ -1,0 +1,6 @@
+1..2
+ok 1 ci gate aggregates every required job and fails on any non-success
+ok 2 ci gate is the only check a weight-bearing shard name cannot silently break
+real 0.97
+user 0.61
+sys 0.36

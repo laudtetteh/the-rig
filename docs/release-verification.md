@@ -121,6 +121,33 @@ merge groups.
 Until step 5 succeeds, nothing has changed: the trigger alone tests candidates
 only if a queue produces them.
 
+## Aggregate CI gate (#1077)
+
+Branch protection requires one stable check, **`ci gate`**, instead of the
+weight-bearing shard names. The `ci-gate` job needs every required job
+(`plan-shards`, `test`, `test-shard-coverage`, `macos-portability`, `static`,
+`security-recovery`) and fails if any result is not `success`. Shard job names
+embed their planned weight (`bats test suite (shard 3, ~693.7s)`), so requiring
+them directly means a re-plan changes the name and the rule silently stops
+matching.
+
+Rules for any test change:
+
+- Every new `tests/*.bats` file gets a measured weight in
+  `tests/.ci-shard-weights.json` or `tests/.ci-shard-weights.d/<file>.json` in
+  the same PR. The planner refuses without one.
+- No shard may exceed 15 minutes of planned weight. If a file would push a shard
+  over, split it at `@test` boundaries (move blocks verbatim, lift helpers into
+  the header); never weaken, skip, or move a test out of the matrix.
+- Re-measure from a completed hosted run (`tests/measure-ci-timings.py`), not
+  from a guess. A provisional local weight records that fact and is replaced by
+  the first green per-file TAP timing.
+- A `SHARD_COUNT` change re-plans the matrix, updates the docs, and is validated
+  by `tests/test_ci_shard_planner.bats`; the aggregate gate keeps the required
+  check stable across that change.
+- `tests/test_ci_gate.bats` fails if the aggregate stops needing a required job,
+  stops using `if: always()`, or stops failing on a non-success.
+
 ## Downstream upgrade policy classes (issue #564)
 
 Narrow convergence tests once passed while every generic customized Rig-owned
