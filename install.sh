@@ -8688,6 +8688,17 @@ PYEOF
     if [[ "$rel" == "CLAUDE.md" && "$PROJECT_CLAUDE_PRESERVED_USER" == true ]]; then
       return 0
     fi
+    # Only a path this release still ships may have its baseline rewritten
+    # below. retire_rig_artifacts() runs after this block, so a retired (or
+    # renamed) old path is still on disk and still allowlisted here, and its
+    # on-disk bytes may be the user's customization, not Rig content. Refreshing
+    # the baseline to those bytes makes the flat/JSON entry match the disk, so
+    # the later general carry pass skips the path as unmodified (its "disk hash
+    # differs from baseline" gate), so the successor is installed clean --
+    # silently losing the customization (#1056). Returning here keeps the
+    # retired path's baseline at the rendered template the retiring release
+    # wrote, which is what proves its successor by template provenance.
+    project_artifact_shipped "$rel" || return 0
     # A customized or conflicting file this run skipped is not substituted and
     # its manifest baseline is not refreshed. Check before the destination
     # guard, which backs the file up and marks it as written this run.
@@ -8709,6 +8720,9 @@ PYEOF
     # containing [BASE_BRANCH]) kept their pre-substitution hash in both
     # manifest files despite fresh on-disk content, misclassifying an
     # untouched file as "customized" on the very next upgrade. Issue #498.
+    # Every path reaching here is still shipped (the project_artifact_shipped
+    # guard above), so this refresh can never turn a retired path's baseline
+    # into its customized bytes (#1056).
     upgrade_converged_path "$rel" || \
       write_manifest_entry "$(sha256_file "$f")" "$rel" "$MANIFEST_FILE" "$f"
     # The durable upgrade report goes stale here for exactly the same reason

@@ -13,6 +13,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Fresh project scaffolds default to `housekeeping: pr-required`; `direct-push` is an explicit opt-in, and `ask` blocks guarded base-branch commits with a user-choice instruction. Both commit guards read the shared config parser, and the small-upgrade direct-commit allowance now has consistent wording across the shipped workflows (#699).
 
+### Fixed
+
+- A retired path whose template carries a rendered placeholder no longer has its manifest baseline rewritten to the user's customized bytes before the rename carry-forward pass runs. `_subst_base_branch()` now refreshes a baseline only for a path the current release still ships, so the retired entry keeps the rendered template as its provenance proof and the customization is carried to the successor instead of being silently dropped (#1056).
+
 ## [1.36.0] — 2026-12-07
 
 ### Added

@@ -37,6 +37,9 @@ AMB_A=".rig/processes/FIXTURE_AMBIGUOUS_A.md"
 AMB_B=".rig/processes/FIXTURE_AMBIGUOUS_B.md"
 TABLE_OLD=".claude/commands/task.md"
 TABLE_NEW=".claude/commands/rig-task.md"
+# #1056: a real retired path whose template carries a rendered placeholder.
+SHIP_OLD=".rig/processes/SHIP_WORKFLOW.md"
+SHIP_NEW=".rig/processes/POST_MERGE_WORKFLOW.md"
 
 CARRY_BODY='# Fixture carry workflow
 
@@ -55,6 +58,15 @@ AMB_BODY='# Fixture ambiguous workflow
 
 Alpha.
 Bravo.
+'
+
+# The successor is byte-identical to the retired file *after* rendering, which
+# is what makes the rename provable by template provenance (#927).
+SHIP_BODY='# Fixture ship workflow
+
+Run the ship gate on [BASE_BRANCH].
+
+Stable line.
 '
 
 setup_file() {
@@ -103,6 +115,7 @@ _write_release() {
     printf '%s' "$CARRY_BODY" > "$processes/FIXTURE_RENAME_OLD.md"
     printf '%s' "$LOST_BODY" > "$processes/FIXTURE_NO_SUCCESSOR.md"
     printf '%s' "$AMB_BODY" > "$processes/FIXTURE_AMBIGUOUS_OLD.md"
+    printf '%s' "$SHIP_BODY" > "$processes/SHIP_WORKFLOW.md"
     cat > "$commands/task.md" <<'EOF'
 # Task
 
@@ -122,6 +135,8 @@ EOF
   else
     # The content-preserving rename: byte-identical body, new path.
     printf '%s' "$CARRY_BODY" > "$processes/FIXTURE_RENAME_NEW.md"
+    # #1056: the released rename of a rendered-placeholder file.
+    printf '%s' "$SHIP_BODY" > "$processes/POST_MERGE_WORKFLOW.md"
     # Two identical successors for the ambiguity scenario.
     printf '%s' "$AMB_BODY" > "$processes/FIXTURE_AMBIGUOUS_A.md"
     printf '%s' "$AMB_BODY" > "$processes/FIXTURE_AMBIGUOUS_B.md"
@@ -230,6 +245,34 @@ print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
 PY
 }
 
+# The JSON manifest's recorded baseline for one installed path.
+manifest_hash() {
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest.json" "$1" <<'PY'
+import json
+import sys
+
+path, rel = sys.argv[1:3]
+entries = (json.load(open(path)).get("entries") or {})
+print((entries.get(rel) or {}).get("sha256") or "")
+PY
+}
+
+# The flat manifest's recorded baseline for one installed path.
+flat_manifest_hash() {
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest" "$1" <<'PY'
+import sys
+
+path, rel = sys.argv[1:3]
+for line in open(path):
+    fields = line.rstrip("\n").split(None, 1)
+    if len(fields) == 2 and fields[1] == rel:
+        print(fields[0])
+        break
+else:
+    print("")
+PY
+}
+
 @test "content-matched rename carries the customization to the new path and preserves the old file" {
   install_129
   [ "$status" -eq 0 ]
@@ -334,4 +377,36 @@ PY
   # as an unmapped retirement.
   [[ "$output" == *"Carried forward from renamed paths: 1"* ]] || return 1
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+}
+
+# #1056: a retired path that is still on disk at substitution time gets its
+# manifest baseline rewritten to its *customized* bytes, so the carry pass then
+# reads it as unmodified Rig content and installs a clean successor. The
+# baseline must stay the rendered template the retired release actually wrote.
+@test "a retired customized placeholder file keeps its baseline so the carry still sees it" {
+  install_129
+  [ "$status" -eq 0 ]
+  # The install rendered the placeholder and recorded that rendered form.
+  grep -q '^Run the ship gate on main\.$' "$TEST_PROJECT/$SHIP_OLD"
+  local template_hash marked_hash
+  template_hash="$(file_hash "$TEST_PROJECT/$SHIP_OLD")"
+  [ "$(manifest_hash "$SHIP_OLD")" = "$template_hash" ]
+
+  append_marker "$SHIP_OLD" "USER-RETIRED-PLACEHOLDER: carry me"
+  marked_hash="$(file_hash "$TEST_PROJECT/$SHIP_OLD")"
+  [ "$marked_hash" != "$template_hash" ]
+
+  upgrade_133
+  [ "$status" -eq 0 ]
+
+  # The customization reached the successor and was reported.
+  grep -q 'USER-RETIRED-PLACEHOLDER: carry me' "$TEST_PROJECT/$SHIP_NEW"
+  [[ "$output" == *"Carried customization from $SHIP_OLD into $SHIP_NEW"* ]] || return 1
+  [[ "$output" == *"Carried forward from renamed paths: 1"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+  # The retired path's baseline is still the rendered template, not the marked
+  # bytes that would make the next run treat the customization as Rig content.
+  [ "$(manifest_hash "$SHIP_OLD")" = "$template_hash" ]
+  [ "$(flat_manifest_hash "$SHIP_OLD")" = "$template_hash" ]
+  [ "$(manifest_hash "$SHIP_OLD")" != "$marked_hash" ]
 }
