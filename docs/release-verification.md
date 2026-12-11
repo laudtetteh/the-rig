@@ -94,10 +94,11 @@ settings, not code. An owner must, after this workflow is on `main`:
    **Settings → Branches → Add branch protection rule** for a classic rule) and
    target `main`.
 2. Enable **Require a pull request before merging**.
-3. Enable **Require status checks to pass**, and select the CI jobs above —
-   they are the same names the queue will run. Do not select `review label
-   gate`: it does not run for `merge_group`, so the queue would wait for a check
-   that never reports.
+3. Enable **Require status checks to pass** and select **`ci gate`** — the
+   aggregate job in `ci.yml` — plus `GitGuardian` at PR level. Do **not** select
+   the individual shard jobs: their names embed their planned weight and drift on
+   every re-plan. Do not select `review label gate`: it does not run for
+   `merge_group`, so the queue would wait for a check that never reports.
 4. Enable **Require merge queue**, choosing the merge method (squash, merge, or
    rebase), the maximum number of PRs per group, and a check timeout. Groups
    larger than one run the earlier queued PRs in the combined candidate, which
@@ -106,15 +107,14 @@ settings, not code. An owner must, after this workflow is on `main`:
    the queue run appears under `gh-readonly-queue/main/pr-<n>-<sha>` with the
    full matrix, not just the PR's checks.
 
-The required list has three naming traps. Shard checks are named with their
+The required list has two naming traps. Shard checks are named with their
 planned weight (`bats test suite (shard 3, ~693.7s)`), so a re-plan that changes
 the shard count or any weight changes the name and a rule pinned to it silently
-stops matching — prefer the names that embed no computed value (`plan bats
-shards`, `bats test suite (shard coverage check)`, `shell and static checks`,
-`security and recovery gates`) and re-check the list after every shard re-plan.
-Confirm that GitGuardian reports on `merge_group` refs before requiring it for
-the queue; if it does not, keep it required on pull requests and leave it out of
-the queue's set, or every candidate waits for a check that never reports. Never
+stops matching — this is why `ci gate` exists as the single stable aggregate;
+select it, not the shard names. Confirm that GitGuardian reports on
+`merge_group` refs before requiring it for the queue; if it does not, keep it
+required on pull requests and leave it out of the queue's set, or every
+candidate waits for a check that never reports. Never
 select `review label gate` for the queue: it is intentionally not triggered for
 merge groups.
 
