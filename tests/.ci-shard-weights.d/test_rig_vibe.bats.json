@@ -10,7 +10,7 @@
         ],
         "method": "conservative provisional weight from focused local Bats wall time on the uncommitted #1074 diff",
         "local_wall_seconds": 27.85,
-        "test_count": 23,
+        "test_count": 25,
         "selection": "replace with measured hosted per-file TAP timing after the first green CI run that includes this file"
       }
     }

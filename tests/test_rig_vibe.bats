@@ -195,6 +195,31 @@ PY
   [ -L "$RIG_VIBE_FILE" ]
 }
 
+@test "a mutating command refuses to write through a symlinked state path" {
+  local target="$BATS_TEST_TMPDIR/target.json"
+  printf '%s' '{"schema_version":1,"name":"rex","intensity":"normal","set_at":"2026-01-01T00:00:00Z","source":"rig-vibe"}' >"$target"
+  cp "$target" "$BATS_TEST_TMPDIR/before"
+  mkdir -p "$(dirname "$RIG_VIBE_FILE")"
+  ln -s "$target" "$RIG_VIBE_FILE"
+  vibe set joe
+  [ "$STATUS" -eq 5 ]
+  cmp -s "$BATS_TEST_TMPDIR/before" "$target"
+  [ -L "$RIG_VIBE_FILE" ]
+  vibe reset
+  [ "$STATUS" -eq 5 ]
+  cmp -s "$BATS_TEST_TMPDIR/before" "$target"
+  [ -L "$RIG_VIBE_FILE" ]
+}
+
+@test "an existing parent is left as-is while the state file stays 0600" {
+  mkdir -p "$(dirname "$RIG_VIBE_FILE")"
+  chmod 0755 "$(dirname "$RIG_VIBE_FILE")"
+  vibe set moss
+  [ "$STATUS" -eq 0 ]
+  [ "$(mode_of "$RIG_VIBE_FILE")" = "600" ]
+  [ "$(mode_of "$(dirname "$RIG_VIBE_FILE")")" = "755" ]
+}
+
 @test "list reports the active vibe and every cast member with a backstory" {
   vibe set bea --json
   [ "$STATUS" -eq 0 ]

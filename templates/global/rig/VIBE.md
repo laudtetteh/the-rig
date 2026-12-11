@@ -1,9 +1,9 @@
 # VIBE.md — the Rig voice contract
 
 The Rig ships with one deliberate voice and one machine-wide switch: `rig-vibe`,
-installed into the Claude, Codex, and project `bin/` directories. State lives at
-`$HOME/.rig/vibe.json`; a missing file means the shipped default, **Avery at
-`normal`**.
+which the installer copies into the Claude, Codex, and project `bin/` directories.
+State lives at `$HOME/.rig/vibe.json`; a missing file means the shipped default,
+**Avery at `normal`**.
 
 This file is the human and machine contract for that voice. The CLI is the
 canonical implementation of the cast names, backstories, and preview lines; this
@@ -276,7 +276,8 @@ complete list of bad prose.
 
 Session-start narration, command narration, report headers and summaries
 (`/rig-wrap`, `/rig-post-merge`, `/rig-ship`), doctor and preflight success
-lines, release notes, and tips copy when the catalog explicitly allows it.
+lines, and release notes. **Tips are not vibed in v1**: the tip catalog owns its
+exact wording and the voice never edits or wraps it.
 
 **Never** in: error and failure text, security findings, data-loss or
 irreversible-action confirmations, approval gates, CLI/JSON output, commit

@@ -1,6 +1,4 @@
-#1074 local focused timing evidence, 2026-12-11
-Command: /usr/bin/time -p bats tests/test_rig_vibe.bats
-1..23
+1..25
 ok 1 rig-vibe is an executable python3 CLI with help
 ok 2 absent state reports the shipped default with a clean JSON contract
 ok 3 default state path is HOME/.rig/vibe.json when RIG_VIBE_FILE is unset
@@ -13,17 +11,19 @@ ok 9 a wrong schema version falls back with one warning and no write
 ok 10 an unknown name inside state falls back with one warning and no write
 ok 11 an oversized state file falls back with one warning and no write
 ok 12 a symlinked state path is refused, not followed
-ok 13 list reports the active vibe and every cast member with a backstory
-ok 14 preview prints three to five sample lines and writes nothing
-ok 15 off switches to neutral and show agrees
-ok 16 reset deletes state and returns to the shipped default
-ok 17 intensity changes only intensity and preserves the name
-ok 18 intensity rejects anything outside low and normal with exit 2
-ok 19 usage errors exit 2 and carry a stable usage token in JSON
-ok 20 JSON output is one compact line with stable keys for every query command
-ok 21 set --json reports the new state in the same shape as show
-ok 22 VIBE.md is the cast contract and matches the CLI cast
-ok 23 VIBE.md tone tables and examples are complete for every vibe
-real 27.85
-user 17.19
-sys 8.86
+ok 13 a mutating command refuses to write through a symlinked state path
+ok 14 an existing parent is left as-is while the state file stays 0600
+ok 15 list reports the active vibe and every cast member with a backstory
+ok 16 preview prints three to five sample lines and writes nothing
+ok 17 off switches to neutral and show agrees
+ok 18 reset deletes state and returns to the shipped default
+ok 19 intensity changes only intensity and preserves the name
+ok 20 intensity rejects anything outside low and normal with exit 2
+ok 21 usage errors exit 2 and carry a stable usage token in JSON
+ok 22 JSON output is one compact line with stable keys for every query command
+ok 23 set --json reports the new state in the same shape as show
+ok 24 VIBE.md is the cast contract and matches the CLI cast
+ok 25 VIBE.md tone tables and examples are complete for every vibe
+real 28.58
+user 17.79
+sys 9.05
