@@ -372,13 +372,13 @@ If a legacy `.in-progress` exists **without** a readable `.journal`, there is
 nothing to replay. The ordinary upgrade refuses with:
 
 ```
-An interrupted upgrade transaction exists at <base>/.rig-backup/.in-progress;
-recovery is required.
+Unsafe upgrade transaction: <base>/.rig-backup/.in-progress
 ```
 
-and exits `1`. `--recover` cannot clear that: it exits `0` and leaves the
-directory in place. Inspect the directory, preserve anything you need, and move
-it aside before re-running. Do not delete it blindly when a journal is present.
+and exits `1`. `--recover` does not replay a journal-less directory: when it is
+empty it is removed, and when it holds files it exits `0` and leaves them in
+place. Inspect the directory, preserve anything you need, and move it aside
+before re-running. Do not delete it blindly when a journal is present.
 
 #### Global writer lock
 
