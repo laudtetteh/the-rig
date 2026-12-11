@@ -23,6 +23,7 @@ No arguments. Output the tables below directly — do not read individual comman
 | `/rig-ship` | Commit and close a task. Sequential hard gate: task ID → issue → labels → branch → pre-commit cleanup → verification evidence and diff-scope gate → checklist → dependency impact → testing pause → commit message → commit → post-housekeeping → PR → final merge-boundary metadata review → merge verification when authorized. |
 | `/rig-verify` | Generate verification evidence. Derives the change set from git, runs the declared test and lint commands, records exit codes, risk tier, review budget, skipped checks, and the task's declared scope, then writes `$RIG_DIR/memory/verification-evidence.json` plus a pasteable block. Refuses `Verified: yes` on bypassed git hooks, a failed or skipped required check, or out-of-scope changes without an explicit override. |
 | `/rig-sprint` | Audit, plan, resume, and coordinate a batch of tasks. Select task slugs, issue refs, or `--all`, and choose `audit-only`, `plan-only`, `repair-and-plan`, or `resume` mode. Use `/rig-run` to execute an individual task. |
+| `/rig-lanes` | Operate a durable multi-lane board: keep 4–6 disjoint lanes active, refill a lane as soon as it frees, run one `/rig-watch` watcher over every open PR, and drive each lane through review to merge. Use `--dry-run` to print the plan without writing the board. Requires `gh`. |
 
 ## Session management
 

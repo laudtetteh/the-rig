@@ -1,0 +1,150 @@
+# Multi-lane operation with `/rig-lanes`
+
+`/rig-lanes` is the Rig's multi-lane board operator. It keeps a durable board of
+4–6 disjoint work lanes, fills and refills them from the project's issues or task
+cards, runs one persistent watcher over every open PR for the whole session, and
+pushes each lane through independent review to merge.
+
+It is an operator, not a new authority. Commit approval, merge approval,
+tracker-write approval, protected-path rules, and the ship gate are unchanged.
+
+## When to use it
+
+Use `/rig-lanes` when the work is already broken into tickets and several
+disjoint changes can move at once. Use another Rig workflow when the input is
+different:
+
+- A fuzzy request is not yet broken down: use `scope-to-ship` first, if installed.
+- A batch needs conflict-aware planning: use `/rig-sprint`.
+- One issue needs one focused run: use `/rig-run` or `/rig-task`.
+- One PR needs a review obligation held open: use `/rig-watch`.
+- One diff needs a review pass at one commit: use `/rig-review`.
+
+`/rig-lanes` composes with all of them rather than replacing them. It delegates
+the PR poller to the canonical persistent `/rig-watch` default, which watches
+every open PR and re-reads the queue each cycle.
+
+## Usage
+
+```text
+/rig-lanes [--lanes N|auto] [--until empty|prs|release|time <dur>]
+           [--fixes-first] [--feature <slug>] [--chore]
+           [--include #N,#M] [--exclude #N]
+           [--watch always|off|once] [--watch-interval N] [--idle-interval N]
+           [--max-open-prs N] [--max-active-ci N] [--serialize]
+           [--worktree|--in-place]
+           [--dry-run] [--resume] [--report short|full] [--model <name>]
+```
+
+Flags may also come from chat, and a chat instruction overrides the command line
+for that session.
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--lanes N` \| `--lanes auto` | Target active lanes (4–6); `auto` = as many as the file graph allows. Lane count is independent of CI throughput | 5 |
+| `--until empty\|prs\|release\|time <dur>` | Stop when the board drains, a PR count is reached, a release is ready, or a time bound passes | `empty` |
+| `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering | `--fixes-first` |
+| `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |
+| `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
+| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
+| `--max-open-prs N` | Stop *opening* PRs beyond N (review-queue guard); does not limit lanes or CI runs | 8 |
+| `--max-active-ci N` | Maximum branches with an active CI matrix; a finished lane parks its branch and pushes when a slot frees | 2 |
+| `--serialize` | One branch in CI at a time (equivalent to `--max-active-ci 1`) | off |
+| `--worktree` / `--in-place` | Isolated worktrees vs the current checkout | `--worktree` |
+| `--dry-run` | Print the preflight and lane plan; write no board and dispatch nothing | off |
+| `--resume` | Read and reconcile the existing board before acting | off |
+| `--report short\|full` | One-line board vs full lane detail | `short` |
+| `--model <name>` | Subagent model for lanes | harness default |
+
+## Board files
+
+The board is durable and survives compaction and restarts:
+
+- `$RIG_DIR/memory/LANES.md` — the human-readable table, queue, blocked list, and
+  append-only change log.
+- `$RIG_DIR/.lanes/state.json` — the machine state: schema version, target,
+  stop condition, lanes, queue, and watcher record.
+- `$RIG_DIR/memory/.rig-watch/` — the watcher registry, so close-out can stop
+  this session's watcher.
+
+`$RIG_DIR` resolves from `.rigpath`, falling back to `$REPO/.rig`. The full
+schema, reconciliation rules, lifecycle states, lane prompts, merge order, and
+refill check live in
+[`LANES_WORKFLOW.md`](../templates/project/.rig/processes/LANES_WORKFLOW.md).
+
+## How the loop works
+
+1. **Preflight** — resolve `$REPO`/`$RIG_DIR`, read conventions and tasks, list
+   open PRs, check the tree, and find any live watcher.
+2. **Board** — read or write `LANES.md` and `state.json`; reconcile an existing
+   board with GitHub before trusting it.
+3. **Fill** — fixes first, then features, then chores. A lane starts only with
+   named owned files that do not overlap an active lane.
+4. **Operate** — dispatch, focused checks only, commit gate, independent review
+   at the exact head, merge gate.
+5. **Watch** — one canonical `/rig-watch` default watcher over every open PR;
+   restart it before reporting if it stopped.
+6. **Refill** — before every report, dispatch the next non-overlapping item or
+   name the exact constraint that prevents it.
+7. **Close out** — stop this session's watchers, write the final board, and hand
+   off open lanes.
+
+## `gh` requirement
+
+`/rig-lanes` requires the GitHub CLI (`gh`), authenticated for the repository,
+and a GitHub-backed tracker (`issue-tracking: github`). It uses `gh` for open-PR
+discovery, check state, review metadata, and merge-gate evidence. If `gh` is
+missing, unauthenticated, too old, or the tracker is not GitHub, the command
+stops after recording the obligation and says what could not be checked. It does
+not query an unrelated repository or invent PR state.
+
+The watcher is a **hard dependency**, not an interchangeable poller.
+`/rig-lanes` requires the all-open-PR `/rig-watch` from #1069 or later: every open
+PR by default, a `$RIG_DIR/memory/.rig-watch/<pid>.json` registry entry that
+close-out can stop, and newest-attempt check dedupe. Before starting it, the
+workflow verifies those capabilities on an installed `/rig-watch` surface. If
+any is missing, `/rig-lanes` fails closed and tells you to run `/rig-upgrade`; it
+never falls back to one poller per PR.
+
+`--watch-interval` maps to `/rig-watch --interval`; `--idle-interval` maps to
+`/rig-watch --idle-interval`. Do not use `--board` as the lanes watcher:
+`rig-watch-board.py` classifies and merges, and the newest-attempt dedupe claim
+applies only to the all-open-PR watcher, not board mode.
+
+## Provider scope
+
+The command is authored once. The install renders it to every delivered surface:
+
+- Claude Code: `/rig-lanes`
+- Codex: the generated `rig-lanes` skill, `$rig-lanes`
+- OpenCode: the generated project command, `/rig-lanes`
+
+Behavior is provider-neutral. The only provider-specific difference is the
+invocation form. The workflow does not depend on a provider-specific background
+tick; when the harness cannot run the watcher in the background, run it in a
+foreground terminal or poll after each push.
+
+## Safety gates
+
+The ten hard rules in `LANES_WORKFLOW.md` are part of the contract:
+
+- no lane without named owned files;
+- no dispatch without the focused-check and no-full-suite constraint;
+- no commit without the explicit gate;
+- no merge without green checks at the exact reviewed head and explicit approval;
+- no tracker write without approval of the exact text;
+- no protected-path write by the agent;
+- one watcher, not one per PR;
+- refill before reporting;
+- preserve unrelated untracked work;
+- fixes before features and chores.
+
+`--dry-run` prints the plan and writes nothing. Even a normal run does not treat
+lane approval as commit, push, PR, merge, tracker-write, or destructive
+authorization.
+
+## Tips
+
+The `lanes-board` Rig tip offers `/rig-lanes` when the repository has at least two
+branches with unpushed commits and no current lanes board. Tips use local evidence
+only, so they never call `gh` or the network.

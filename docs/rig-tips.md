@@ -98,6 +98,7 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-handoff` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 | `/rig-help` | No tip: this is the discovery surface itself. |
 | `/rig-kickoff` | `kickoff-pending` — a brief exists and no work is recorded. |
+| `/rig-lanes` | `lanes-board` — two or more branches have unpushed commits and no current lanes board. |
 | `/rig-learn` | `learn-repeated` — two or more dated entries in `ERRORS.md`. |
 | `/rig-memory` | `memory-markers` — the snapshot lost its Last updated marker. |
 | `/rig-next` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |

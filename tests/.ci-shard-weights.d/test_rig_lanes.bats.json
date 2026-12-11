@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_rig_lanes.bats",
+  "measurements": [
+    {
+      "seconds": 13.5,
+      "sources": {
+        "analysis_head": "9be7f74883ede752257cde90270751fc4f26c5aa",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_rig_lanes.local-20261210.txt"
+        ],
+        "test_count": 8,
+        "method": "single local wall-clock run: /usr/bin/time -p bats tests/test_rig_lanes.bats reported real 13.47 s, user 7.00 s, sys 5.67 s; 13.5 s is the rounded upper bound. Replace with the first hosted TAP-derived per-file measurement.",
+        "run_conclusion": "success",
+        "selection": "local focused-run upper bound; hosted CI is the complete-suite gate"
+      }
+    }
+  ]
+}

@@ -96,7 +96,7 @@
   {
    "command": "bash \"$RIG_DIR/contextual-tips.sh\" --list\nbash \"$RIG_DIR/contextual-tips.sh\" --show debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --reset debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --reset",
    "hook": "deny",
-   "line": 55,
+   "line": 56,
    "opencode": "deny",
    "path": "templates/project/.claude/commands/rig-help.md"
   },
@@ -1533,6 +1533,34 @@
    "line": 2567,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-wrap.md"
+  },
+  {
+   "command": "REPO=$(git rev-parse --show-toplevel) || exit 1\nif [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then\n  RIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\nelse\n  RIG_DIR=\"$REPO/.rig\"\nfi",
+   "hook": "allow",
+   "line": 28,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
+  },
+  {
+   "command": "   TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |\n     sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)\n   TRACKER=${TRACKER:-github}",
+   "hook": "allow",
+   "line": 49,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
+  },
+  {
+   "command": "   gh pr list --state open --json number,title,headRefOid,headRefName,labels,isDraft,mergeable,url --limit 200",
+   "hook": "allow",
+   "line": 61,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
+  },
+  {
+   "command": "WATCH_OK=0\nfor surface in \\\n  \"$REPO/.claude/commands/rig-watch.md\" \\\n  \"$REPO/.agents/skills/rig-watch/references/command.md\" \\\n  \"$REPO/.opencode/commands/rig-watch.md\"; do\n  [ -f \"$surface\" ] || continue\n  grep -Fq 'persistent watcher over every open PR' \"$surface\" || continue\n  grep -Fq 'memory/.rig-watch/<pid>.json' \"$surface\" || continue\n  grep -Fq 'Superseded attempts share a check name' \"$surface\" || continue\n  grep -Fq -- '--idle-interval' \"$surface\" || continue\n  WATCH_OK=1\n  break\ndone\nif [ \"$WATCH_OK\" -ne 1 ]; then\n  echo \"rig-lanes: installed rig-watch lacks the all-open-PR watcher registry or newest-attempt dedupe; run the rig-upgrade command (requires #1069 or later)\" >&2\n  exit 1\nfi",
+   "hook": "allow",
+   "line": 348,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
   },
   {
    "command": "# Identify the current checkout and branch\ngit rev-parse --show-toplevel\ngit branch --show-current",
