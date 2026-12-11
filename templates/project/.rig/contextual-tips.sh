@@ -8,17 +8,20 @@
 # The same file is also a small CLI for people:
 #   contextual-tips.sh --list            every tip, its state, and its invocation
 #   contextual-tips.sh --show <id>       print one tip on request
+#   contextual-tips.sh --mark <id>       record that one tip was delivered
 #   contextual-tips.sh --reset [id]      clear one or all one-time sentinels
-# Listing and requesting never spend a sentinel.
+# Listing and requesting never spend a sentinel. Delivery callers select a
+# candidate first and mark it only after the provider accepted the context, so
+# a failed emit never costs the tip's 30-day cooldown.
 
 # A command counts as installed when the project carries any provider's
 # artifact for it: the Claude command file, a generated Codex skill, a
 # hand-maintained Codex skill (sprint), or an OpenCode command/skill. A
 # Codex-only install has no .claude/commands directory and an OpenCode-only
 # install has no .claude or .agents tree, so every layout must be checked.
-# Tips are delivered by the Claude Code and Codex session-start hooks; OpenCode
-# has no equivalent injection path yet (#897), so this availability check only
-# matters once that delivery decision changes.
+# Tips are delivered by the Claude Code and Codex session-start hooks, the
+# Claude/Codex prompt-submit hook mid-session, and the OpenCode lifecycle
+# adapter's context hook. All three share this availability check.
 tip_command_available() {
   [[ -f "$REPO/.claude/commands/$1.md" ||
     -f "$REPO/.agents/skills/$1/SKILL.md" ||
@@ -537,13 +540,16 @@ contextual_tips_usage() {
   cat <<'USAGE'
 Usage: contextual-tips.sh --list
        contextual-tips.sh --show <id>
+       contextual-tips.sh --mark <id>
        contextual-tips.sh --reset [id]
        contextual-tips.sh --help
 
 --list   Print every tip as id, category, priority, state, and copy.
 --show   Print one tip by id, regardless of its evidence or sentinel.
+--mark   Record one tip as delivered (writes its one-time sentinel).
 --reset  Clear one tip's sentinel, or all sentinels when no id is given.
-         --show and --reset exit 4 when the id is not in the catalog.
+         --show, --mark, and --reset exit 4 when the id is not in the catalog.
+         --mark exits 5 when the sentinel cannot be written.
 USAGE
 }
 
@@ -587,6 +593,24 @@ contextual_tips_show() {
   return 4
 }
 
+contextual_tips_mark() {
+  local wanted="${1:-}" sentinel
+  [[ -n "$wanted" ]] || { contextual_tips_usage >&2; return 2; }
+  if ! contextual_tips_known_id "$wanted"; then
+    printf 'contextual-tips.sh: unknown tip id: %s\n' "$wanted" >&2
+    return 4
+  fi
+  sentinel="$RIG_DIR/memory/tips/.tip-${wanted}-shown"
+  if ! mkdir -p "$RIG_DIR/memory/tips" 2>/dev/null; then
+    printf 'contextual-tips.sh: cannot create %s\n' "$RIG_DIR/memory/tips" >&2
+    return 5
+  fi
+  if ! touch "$sentinel" 2>/dev/null; then
+    printf 'contextual-tips.sh: cannot write %s\n' "$sentinel" >&2
+    return 5
+  fi
+}
+
 contextual_tips_reset() {
   local wanted="${1:-}" removed=0 sentinel
   if [[ -n "$wanted" ]]; then
@@ -628,6 +652,7 @@ contextual_tips_main() {
   case "${1:-}" in
     --list|list) contextual_tips_list ;;
     --show|show) contextual_tips_show "${2:-}" ;;
+    --mark|mark) contextual_tips_mark "${2:-}" ;;
     --reset|reset) contextual_tips_reset "${2:-}" ;;
     --help|-h|help) contextual_tips_usage ;;
     *)
@@ -639,8 +664,13 @@ contextual_tips_main() {
 
 # ── Deterministic selection ───────────────────────────────────────────────────
 
-collect_contextual_tip() {
-  [[ "$RIG_TIP_SOURCE" == "startup" || "$RIG_TIP_SOURCE" == "resume" ]] || return 0
+# Print the selected candidate as "<id>\t<copy>" without spending a sentinel.
+# Callers deliver the copy and then call mark_contextual_tip, so a delivery that
+# the provider never accepted does not consume the tip's 30-day cooldown.
+# Selection is deterministic: the highest priority, catalog order on a tie.
+select_contextual_tip() {
+  [[ "$RIG_TIP_SOURCE" == "startup" || "$RIG_TIP_SOURCE" == "resume" ||
+    "$RIG_TIP_SOURCE" == "prompt" || "$RIG_TIP_SOURCE" == "fork" ]] || return 0
   [[ -f "$RIG_DIR/memory/.rig-tips-disabled" ]] && return 0
 
   local priority id evidence suppression copy sentinel
@@ -659,9 +689,29 @@ collect_contextual_tip() {
   done < <(tip_catalog)
 
   [[ -n "$best_id" ]] || return 0
-  mkdir -p "$RIG_DIR/memory/tips" 2>/dev/null || return 0
-  touch "$RIG_DIR/memory/tips/.tip-${best_id}-shown" 2>/dev/null || return 0
-  tip_render_copy "$best_copy"
+  printf '%s\t%s' "$best_id" "$(tip_render_copy "$best_copy")"
+}
+
+# Record that one selected tip was delivered. Returns nonzero when the catalog
+# cannot write its sentinel; the caller has already delivered the copy.
+mark_contextual_tip() {
+  local id="${1:-}"
+  [[ -n "$id" ]] || return 1
+  mkdir -p "$RIG_DIR/memory/tips" 2>/dev/null || return 1
+  touch "$RIG_DIR/memory/tips/.tip-${id}-shown" 2>/dev/null
+}
+
+# Select and immediately mark. Kept for callers that deliver the returned copy
+# verbatim (the OpenCode lifecycle adapter); new callers must use select and
+# mark separately so marking follows a successful emit.
+collect_contextual_tip() {
+  local selected id copy
+  selected=$(select_contextual_tip) || return 0
+  [[ -n "$selected" ]] || return 0
+  id="${selected%%$'\t'*}"
+  copy="${selected#*$'\t'}"
+  mark_contextual_tip "$id" || return 0
+  printf '%s' "$copy"
 }
 
 # Run the CLI only on direct execution. Hooks and tests source this file, and

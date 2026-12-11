@@ -48,6 +48,10 @@ setup() {
 EOF
 
   export RIG_SESSION_LOG="$TMPDIR/session.log"
+  # Hermetic vibe state: an installed machine-wide CLI must not leak a voice
+  # line into these tests. Tests that exercise the line point this at a state
+  # file they write.
+  export RIG_VIBE_FILE="$TMPDIR/vibe.json"
 
   # Temp file for hook stdout capture. Hooks are called via run_hook_exec which
   # writes stdout here — we read it separately to avoid $() wrapping that would
@@ -323,11 +327,20 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "resume: a missing snapshot suppresses the cost line with the rest of session start" {
+@test "resume: a missing snapshot suppresses the snapshot and cost line but not tips" {
   rm -f "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   run_hook_exec "session-start.sh" '{"source":"resume","session_id":"resume-cost-6","context_tokens":120000,"prompt_cache_likely_expired":true,"estimated_cache_write_usd":0.42}'
   [ "$?" -eq 0 ]
-  [ ! -s "$RUN_OUTPUT_FILE" ]
+  run python3 - "$RUN_OUTPUT_FILE" <<'PY'
+import json, sys
+
+d = json.load(open(sys.argv[1]))
+assert "systemMessage" not in d, d
+ctx = d["hookSpecificOutput"]["additionalContext"]
+assert "Prompt cache" not in ctx, ctx
+assert "Context Snapshot" not in ctx, ctx
+PY
+  [ "$status" -eq 0 ]
 }
 
 # ── stop.sh ──────────────────────────────────────────────────────────────────
@@ -598,4 +611,125 @@ ctx = d['hookSpecificOutput']['additionalContext']
 assert '/rig-sprint' in ctx, f'/rig-sprint tip not fired with 3+ issue refs: {ctx[:300]}'
 "
   [ -f "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
+}
+
+# ── #1076: tips are independent of the snapshot, and delivery precedes marking ─
+
+@test "tips: no snapshot still emits a tip and suppresses only the snapshot block" {
+  rm -f "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+
+  hook_output | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+ctx = d['hookSpecificOutput']['additionalContext']
+assert 'Rig tip (' in ctx, f'tip missing without a snapshot: {ctx[:300]}'
+assert 'Context Snapshot' not in ctx
+"
+  [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+}
+
+@test "tips: a failed emit spends no sentinel" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  local real_python fail_dir infile
+  real_python=$(command -v python3)
+  fail_dir="$TMPDIR/failpy"
+  mkdir -p "$fail_dir"
+  cat > "$fail_dir/python3" <<EOF
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  case "\$arg" in *additionalContext*|*hookSpecificOutput*) exit 1 ;; esac
+done
+exec "$real_python" "\$@"
+EOF
+  chmod +x "$fail_dir/python3"
+  infile=$(mktemp)
+  printf '%s' '{"source":"startup"}' > "$infile"
+  (cd "$REPO" && PATH="$fail_dir:$PATH" RIG_SESSION_PID="$$" \
+    exec bash "$HOOK_DIR/session-start.sh" < "$infile" > "$RUN_OUTPUT_FILE") 2>/dev/null
+  rm -f "$infile"
+
+  [ ! -s "$RUN_OUTPUT_FILE" ]
+  compgen -G "$RIG_DIR/memory/tips/.tip-*-shown" >/dev/null && {
+    echo "a failed emit spent a sentinel"
+    return 1
+  }
+  return 0
+}
+
+# ── #1074: the session-start voice line ──────────────────────────────────────
+
+# Install the canonical CLI into this project's bin and point state at an
+# isolated file, so a developer's real machine-wide vibe never leaks in.
+install_vibe_cli() {
+  cp "$BATS_TEST_DIRNAME/../templates/global/bin/rig-vibe" "$REPO/bin/rig-vibe"
+  chmod +x "$REPO/bin/rig-vibe"
+  export RIG_VIBE_FILE="$TMPDIR/vibe.json"
+}
+
+write_vibe() {
+  printf '{"schema_version":1,"name":"%s","intensity":"%s","set_at":"2026-12-11T00:00:00Z","source":"rig-vibe"}\n' \
+    "$1" "$2" > "$RIG_VIBE_FILE"
+}
+
+voice_line_count() {
+  tip_context | grep -c 'Rig voice:' || true
+}
+
+@test "vibe: default and neutral states inject no voice line" {
+  install_vibe_cli
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  [ "$(voice_line_count)" -eq 0 ]
+  if tip_context | grep -Fq 'Rig voice:'; then return 1; fi
+
+  write_vibe neutral normal
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  [ "$(voice_line_count)" -eq 0 ]
+
+  # An explicitly written Avery/normal is still the shipped voice.
+  write_vibe avery normal
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  [ "$(voice_line_count)" -eq 0 ]
+}
+
+@test "vibe: joe injects exactly one line naming the cast and intensity" {
+  install_vibe_cli
+  write_vibe joe normal
+
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+
+  [ "$(voice_line_count)" -eq 1 ]
+  tip_context | grep -Fq 'Rig voice: joe (normal). Plumber who has seen every weird pipe'
+  tip_context | grep -Fq 'At most one aside.'
+  tip_context | grep -Fq 'Narration only; errors, gates, and technical output never change.'
+
+  write_vibe joe low
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  [ "$(voice_line_count)" -eq 1 ]
+  tip_context | grep -Fq 'Keep it to an opening clause.'
+}
+
+@test "vibe: a missing CLI or unreadable state injects no line and stays silent" {
+  # Non-default state on disk, but no rig-vibe CLI in any installed root. The
+  # global roots are redirected so a developer's own install cannot answer.
+  export RIG_VIBE_FILE="$TMPDIR/vibe.json"
+  export CLAUDE_CONFIG_DIR="$TMPDIR/no-claude" CODEX_HOME="$TMPDIR/no-codex"
+  write_vibe joe normal
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  [ "$?" -eq 0 ]
+  if tip_context | grep -Fq 'Rig voice:'; then return 1; fi
+
+  # Present CLI, corrupt state: the CLI falls back to the default, so no line.
+  unset CLAUDE_CONFIG_DIR CODEX_HOME
+  install_vibe_cli
+  printf 'not json\n' > "$RIG_VIBE_FILE"
+  run_hook_exec "session-start.sh" '{"source":"startup"}'
+  [ "$?" -eq 0 ]
+  if tip_context | grep -Fq 'Rig voice:'; then return 1; fi
 }

@@ -305,13 +305,15 @@ snapshot_size_warning() {
     "$size" "$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" "$SNAPSHOT" "$invocation" "$RIG_CONTEXT_SNAPSHOT_WARN_CHARS"
 }
 
-# Assemble the injected context in a fixed order: other warnings, snapshot,
-# tips, then the size warning on top.
+# Assemble the injected context in a fixed order: the size warning, the voice
+# line, other warnings, snapshot, then tips. The voice is a leading instruction
+# so it governs the whole response, but never outranks a size warning.
 assemble_context() {
-  local context="$1" warnings="$2" tips="$3" warning="$4" out
+  local context="$1" warnings="$2" tips="$3" warning="$4" voice="${5:-}" out
   out="$context"
   [[ -n "$warnings" ]] && out="${warnings}"$'\n\n---\n\n'"${out}"
   [[ -n "$tips" ]]     && out="${out}"$'\n\n---\n\n'"Rig tip relay: say exactly this to the user before other work: ${tips}"
+  [[ -n "$voice" ]]    && out="${voice}"$'\n\n---\n\n'"${out}"
   [[ -n "$warning" ]]  && out="${warning}"$'\n\n---\n\n'"${out}"
   printf '%s' "$out"
 }
@@ -337,11 +339,11 @@ sys.stdout.buffer.write(text[:n].encode("utf-8"))' && return 0
 # and every other block intact. Deterministic truncation is better than the
 # provider's silent 2,000-character preview (#797).
 build_context() {
-  local context="$1" warnings="$2" tips="$3" warning="$4" full excess keep
+  local context="$1" warnings="$2" tips="$3" warning="$4" voice="${5:-}" full excess keep
   # The sentinel keeps command substitution from stripping trailing newlines
   # before they are counted; otherwise an ending newline makes `excess` too
   # small by one per newline and the final payload lands over the cap.
-  full=$(assemble_context "$context" "$warnings" "$tips" "$warning"; printf x)
+  full=$(assemble_context "$context" "$warnings" "$tips" "$warning" "$voice"; printf x)
   full=${full%x}
   if [[ -n "$warning" ]]; then
     excess=$(( $(snapshot_char_count "$full") - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
@@ -353,7 +355,7 @@ build_context() {
       # the cap rather than just under it.
       context=$(truncate_chars "$context" "$keep"; printf x)
       context=${context%x}
-      full=$(assemble_context "$context" "$warnings" "$tips" "$warning"; printf x)
+      full=$(assemble_context "$context" "$warnings" "$tips" "$warning" "$voice"; printf x)
       full=${full%x}
     fi
   fi
@@ -463,6 +465,8 @@ session_state_message() {
 
 emit_context() {
   local ctx="$1" msg="${2:-}"
+  # Returns nonzero when no provider-facing JSON was written, so a caller can
+  # withhold a tip's sentinel until delivery actually happened.
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$ctx" | RIG_SYSTEM_MESSAGE="$msg" \
       RIG_SYSTEM_MESSAGE_CAP="$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" python3 -c "
@@ -490,8 +494,9 @@ if msg:
 # Write bytes, not locale-encoded text: json.dumps escapes non-ASCII, so the
 # payload is ASCII either way, but stdout must never depend on the caller.
 sys.stdout.buffer.write((json.dumps(out) + '\n').encode('utf-8'))
-" 2>/dev/null || true
+" 2>/dev/null && return 0
   fi
+  return 1
 }
 
 # Create a new session file and /tmp UUID sentinel for this process.
@@ -521,14 +526,61 @@ print(json.dumps({
   printf '%s' "$uuid" > "/tmp/.rig-session-${SESSION_PID}.uuid" 2>/dev/null || true
 }
 
-# Evaluates the shared deterministic catalog and emits at most one tip.
-# The catalog is project-local so future adapters can source the same lifecycle rules.
-collect_tips() {
-  local catalog="$RIG_DIR/contextual-tips.sh"
-  [[ -r "$catalog" ]] || return 0
-  # shellcheck source=/dev/null
-  source "$catalog" 2>/dev/null || return 0
-  RIG_TIP_SOURCE="$SOURCE" collect_contextual_tip 2>/dev/null || true
+# Print the short `Rig voice:` line for a non-default active vibe, or nothing.
+# The cast, its names, and its backstories live in the canonical rig-vibe CLI;
+# this hook only reads its JSON and adds the intensity clause. An absent CLI,
+# unreadable state, or unexpected payload yields no line and no error.
+rig_vibe_line() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local cli="" candidate show list
+  for candidate in "$REPO/bin/rig-vibe" \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/bin/rig-vibe" \
+    "${CODEX_HOME:-$HOME/.agents}/bin/rig-vibe"; do
+    if [[ -x "$candidate" ]]; then
+      cli="$candidate"
+      break
+    fi
+  done
+  [[ -n "$cli" ]] || return 0
+  show=$("$cli" --json 2>/dev/null) || return 0
+  [[ -n "$show" ]] || return 0
+  list=$("$cli" list --json 2>/dev/null) || return 0
+  [[ -n "$list" ]] || return 0
+  printf '%s\n%s\n' "$show" "$list" | python3 -c '
+import json, sys
+try:
+    lines = sys.stdin.buffer.read().decode("utf-8", "replace").splitlines()
+    show = json.loads(lines[0])
+    listing = json.loads(lines[1])
+except (ValueError, IndexError, TypeError):
+    raise SystemExit(0)
+if not isinstance(show, dict) or show.get("ok") is not True or show.get("default") is True:
+    raise SystemExit(0)
+name = show.get("name")
+intensity = show.get("intensity")
+if not isinstance(name, str) or name == "neutral" or intensity not in ("low", "normal"):
+    raise SystemExit(0)
+# Avery at normal is the shipped voice, whether or not it was written
+# explicitly; an explicit low intensity is still worth naming.
+if name == "avery" and intensity == "normal":
+    raise SystemExit(0)
+backstory = ""
+rows = listing.get("vibes") if isinstance(listing, dict) else None
+if isinstance(rows, list):
+    for row in rows:
+        if isinstance(row, dict) and row.get("name") == name:
+            if isinstance(row.get("backstory"), str):
+                backstory = row["backstory"].strip()
+            break
+if not backstory or "\n" in backstory:
+    raise SystemExit(0)
+clause = "Keep it to an opening clause." if intensity == "low" else "At most one aside."
+line = ("Rig voice: %s (%s). %s %s Narration only; errors, gates, and technical "
+        "output never change." % (name, intensity, backstory, clause))
+if len(line) > 300:
+    raise SystemExit(0)
+sys.stdout.buffer.write(line.encode("utf-8"))
+'
 }
 
 # Restore /tmp UUID from an existing session file (e.g. after tmp cleanse or restart).
@@ -549,8 +601,6 @@ except Exception:
 
 case "$SOURCE" in
   startup|resume|fork)
-    [[ ! -f "$SNAPSHOT" ]] && exit 0
-
     # ── Create or restore session identity ───────────────────────────────────
     if [[ ! -f "$SESSION_FILE" ]]; then
       create_session_identity
@@ -563,26 +613,55 @@ case "$SOURCE" in
     # Passive cleanup: remove stale compact checkpoints older than 1 day.
     find "$RIG_DIR/memory" -name ".compact-checkpoint-*.md" -mtime +1 -delete 2>/dev/null || true
 
-    # Read the snapshot without command-substitution trimming its trailing
-    # newlines, so the size counted here matches the file the doctor measures.
-    CONTEXT=$(cat "$SNAPSHOT"; printf x)
-    CONTEXT=${CONTEXT%x}
-    SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
+    # A missing snapshot suppresses only the snapshot block. Tips, housekeeping
+    # warnings, and the voice line still emit, so a snapshot-less project is
+    # not silently denied every session-start surface (#1076).
+    CONTEXT=""
+    SNAPSHOT_WARNING=""
+    HAS_SNAPSHOT=false
+    if [[ -f "$SNAPSHOT" ]]; then
+      HAS_SNAPSHOT=true
+      # Read the snapshot without command-substitution trimming its trailing
+      # newlines, so the size counted here matches the file the doctor measures.
+      CONTEXT=$(cat "$SNAPSHOT"; printf x)
+      CONTEXT=${CONTEXT%x}
+      SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
+    fi
     WARNINGS=$(flag_warnings)
-    TIPS=$(collect_tips 2>/dev/null || true)
+    VOICE=$(rig_vibe_line 2>/dev/null || true)
 
-    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING")
-    # Computed only after the snapshot early exit above: a resume/fork notice
-    # must not resurrect a path that deliberately skips the snapshot. The cost
-    # note shares that suppression for the same reason — a snapshot-less
-    # project gets no session line at all rather than a cost line alone.
-    STATE_MESSAGE=$(session_state_message "$SOURCE" "$NATIVE_SESSION_ID" \
-      "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA" "$RESUME_COST_NOTE")
+    # Select the tip but do not mark it yet: the sentinel is spent only after
+    # the provider-facing JSON is written.
+    TIP_SELECTION=""
+    TIP_ID=""
+    TIPS=""
+    if [[ -r "$RIG_DIR/contextual-tips.sh" ]]; then
+      # shellcheck source=/dev/null
+      if source "$RIG_DIR/contextual-tips.sh" 2>/dev/null; then
+        TIP_SELECTION=$(RIG_TIP_SOURCE="$SOURCE" select_contextual_tip 2>/dev/null || true)
+        if [[ -n "$TIP_SELECTION" ]]; then
+          TIP_ID="${TIP_SELECTION%%$'\t'*}"
+          TIPS="${TIP_SELECTION#*$'\t'}"
+        fi
+      fi
+    fi
+
+    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING" "$VOICE")
+    [[ -n "$FULL_CTX" ]] || exit 0
+    # Computed only when the snapshot exists: a snapshot-less project gets no
+    # session line, matching the pre-tips behaviour for that block.
+    STATE_MESSAGE=""
+    if [[ "$HAS_SNAPSHOT" == true ]]; then
+      STATE_MESSAGE=$(session_state_message "$SOURCE" "$NATIVE_SESSION_ID" \
+        "$PARENT_NATIVE_SESSION_ID" "$HAS_RESUME_METADATA" "$RESUME_COST_NOTE")
+    fi
     if [[ -z "$AGENT_ID" && "${RIG_AGENT:-claude}" == "claude" && -f "$SESSION_FILE" ]]; then
       RIG_PUBLIC_SESSION_TITLE=$(SESSION_F="$SESSION_FILE" python3 -c 'import json,os; d=json.load(open(os.environ["SESSION_F"])); n=d.get("names",{}); print(n.get("display_title") or n.get("final") or n.get("tentative") or "")' 2>/dev/null || true)
       export RIG_PUBLIC_SESSION_TITLE
     fi
-    emit_context "$FULL_CTX" "$STATE_MESSAGE"
+    if emit_context "$FULL_CTX" "$STATE_MESSAGE"; then
+      [[ -n "$TIP_ID" ]] && mark_contextual_tip "$TIP_ID" 2>/dev/null || true
+    fi
     ;;
 
   compact)

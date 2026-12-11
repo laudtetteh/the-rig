@@ -56,12 +56,13 @@ itself, including external and stealth layouts:
 ```bash
 bash "$RIG_DIR/contextual-tips.sh" --list
 bash "$RIG_DIR/contextual-tips.sh" --show debug-errors
+bash "$RIG_DIR/contextual-tips.sh" --mark debug-errors
 bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors
 bash "$RIG_DIR/contextual-tips.sh" --reset
 ```
 
-`--list` prints `id`, category, priority, state, and the rendered copy. Listing
-and `--show` never spend a one-time sentinel; `--reset` clears one tip's sentinel
+`--list` prints `id`, category, priority, state, and the rendered copy. Listing,
+`--show`, and `--mark` never select a tip; `--reset` clears one tip's sentinel
 or all of them. To disable tips for this project, create
 `$RIG_DIR/memory/.rig-tips-disabled`; delete it to re-enable.
 
@@ -132,6 +133,7 @@ Check the installed CLI's help if a native control is unavailable. See the [Clau
 | `/rig-propose` | _(opt-in: `--contribute`)_ Propose a change to Rig governance files (hooks, processes, rules, CLAUDE.md). Writes a diff for human review — never applies it directly. | — |
 | `/rig-gaps` | _(opt-in: `--contribute`)_ Log and submit workflow friction observed during a task. | `--push` (append to local Rig repo), `--submit` (create GitHub issue) |
 | `/rig-skills` | List the Rig-provided skills installed in this project — purpose, source scope (project/global), opt-in status, and per-provider availability — read from the install manifest, not filenames. | — |
+| `/rig-vibe` | Show or switch The Rig's machine-wide narration voice: one short `Rig voice:` line is injected at session start when the state is neither the shipped Avery/`normal` default nor `neutral`. The voice changes narration only; errors, gates, CLI/JSON, commits, PRs, and tickets stay plain. The canonical CLI also installs at the Claude and Codex bin roots. | `list`, `set <name> [--intensity low\|normal]`, `preview <name>`, `intensity low\|normal`, `off`, `reset`, `--json` |
 | `/rig-learn` | Sweep this session (or one named `ERRORS.md`/`RIG_GAPS.md` entry) for corrections, repeated preferences, decisions, and repeated choices; propose one atomic change per finding to the narrowest skill, rule, or command, with the evidence quoted and approval per change. Each proposal names its enforcement tier (canonical read, mechanical check, or rejected; reading-only is called the weak tier), checks for contradiction or near-duplicate before adding (reconciliation/merge, never a third version; a cross-file contradiction is draft-only), and refuses transient targets such as `CONTEXT_SNAPSHOT.md`, `ERRORS.md`, and `RIG_GAPS.md`. Protected and shared targets are draft-only: the command emits a human-applicable patch and never writes them, and it resolves symlinks so a link cannot redirect a write into a governed file. Validate before reporting success, restore a failed target, and require per-rule provenance by default (approving date, tier, and quoted evidence; `--allow-missing-provenance` is the explicit exception). | `--skill <name>` (one skill), `--rules` (rule files only), `--project` (no global targets), `--since <turn>`, `--dry-run` |
 | `/rig-help` | This command. | — |
 

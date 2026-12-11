@@ -56,6 +56,21 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "tip delivery is gated to the proven 2.4.2 runtime" {
+  command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const { tipDeliveryAllowed } =
+  await import("file://" + process.argv[2])
+if (!tipDeliveryAllowed("2.4.2")) throw new Error("2.4.2 must allow tips")
+for (const version of ["2.4.5", "2.4.6", "2.5.0"]) {
+  if (tipDeliveryAllowed(version)) throw new Error(version + " must not deliver tips")
+}
+JS
+  [ "$status" -eq 0 ]
+  run grep -F 'tipDeliveryAllowed(version)' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
 @test "lifecycle observation log has a documented bounded default and env override" {
   command -v node >/dev/null || skip "node is required for the OpenCode lifecycle unit test"
   run node --input-type=module - "$CORE" <<'JS'
@@ -180,7 +195,9 @@ JS
 
   # The adapter must use the shared catalog, not a copy of the rules, and must
   # hand identity lookup and one-tip state to the tested core.
-  run grep -F 'collect_contextual_tip' "$PLUGIN"
+  run grep -F 'select_contextual_tip' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F '"--mark"' "$PLUGIN"
   [ "$status" -eq 0 ]
   run grep -F 'createTipInjector' "$PLUGIN"
   [ "$status" -eq 0 ]
@@ -193,6 +210,65 @@ JS
   run grep -F 'detached: process.platform !== "win32"' "$PLUGIN"
   [ "$status" -eq 0 ]
   run grep -F 'process.kill(-child.pid, "SIGKILL")' "$PLUGIN"
+  [ "$status" -eq 0 ]
+}
+
+@test "#1076: the OpenCode collector marks a tip only after the system push" {
+  command -v node >/dev/null || skip "node is required for the OpenCode tip-marking unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+const tip = "Rig tip (workflow): test"
+const event = (id) => ({ sessionID: "ses_" + id, system: [{ type: "text", text: "system" }] })
+
+// The candidate carries the id and validated copy; malformed selections do not.
+const candidate = core.tipCandidate("debug-errors\t" + tip)
+if (!candidate || candidate.id !== "debug-errors" || candidate.text !== tip)
+  fail("valid selection rejected: " + JSON.stringify(candidate))
+for (const bad of ["", tip, "BAD ID\t" + tip, "debug-errors\tnot catalog copy",
+                   "debug-errors", "debug-errors\tRig tip (" + "x".repeat(core.TIP_MAX_CHARS)]) {
+  if (core.tipCandidate(bad) !== null) fail("accepted malformed selection: " + bad.slice(0, 32))
+}
+
+// Only a parentID child is skipped; a user fork is not.
+if (!core.isDerivedSession({ parentID: "ses_parent" })) fail("parentID child not skipped")
+if (core.isDerivedSession({ fork: { sessionID: "ses_parent" } })) fail("user fork was skipped")
+
+// Mark runs after the push, with the selected id.
+const order = []
+const injector = core.createTipInjector({
+  getSession: async () => ({}),
+  collect: async () => ({ id: "debug-errors", text: tip }),
+  mark: async (id) => { order.push("mark:" + id); return true },
+})
+const first = event("markone")
+if (!(await injector(first))) fail("candidate was not delivered")
+if (first.system.length !== 2) fail("push did not happen before marking")
+if (order.join(",") !== "mark:debug-errors") fail("mark order/id wrong: " + order)
+
+// A mark failure is logged, not rethrown, and does not retract a delivered tip.
+const logs = []
+const failing = core.createTipInjector({
+  getSession: async () => ({}),
+  collect: async () => ({ id: "debug-errors", text: tip }),
+  mark: async () => { throw new Error("mark failed") },
+  log: (record) => logs.push(record),
+})
+const second = event("marktwo")
+if (!(await failing(second))) fail("delivery failed because marking failed")
+if (!logs.some((record) => record.kind === "tip.mark_failed"))
+  fail("mark failure was not logged: " + JSON.stringify(logs))
+
+// A string collector still works but has no id to mark.
+let marks = 0
+const legacy = core.createTipInjector({
+  getSession: async () => ({}),
+  collect: async () => tip,
+  mark: async () => { marks += 1; return true },
+})
+if (!(await legacy(event("legacy")))) fail("string collector stopped delivering")
+if (marks !== 0) fail("string collector was marked without an id")
+JS
   [ "$status" -eq 0 ]
 }
 

@@ -1,0 +1,646 @@
+#!/usr/bin/env python3
+"""rig-vibe - the one machine-wide voice switch for The Rig.
+
+Single canonical implementation. Copies installed to the Claude, Codex, and
+project bin directories must stay byte-identical (parity is a test, not a
+convention). No third-party dependencies, Python 3.7+.
+
+State lives at $RIG_VIBE_FILE when set (tests), else $HOME/.rig/vibe.json.
+The file is JSON, capped at 4 KB, written 0600 into a 0700 parent by atomic
+rename, and never followed through a symlink. A missing, corrupt, oversized,
+or unknown-name state file is not an error: the shipped default is reported,
+one warning goes to stderr, and nothing is written.
+"""
+
+import json
+import os
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+SCHEMA_VERSION = 1
+MAX_STATE_BYTES = 4096
+
+DEFAULT_NAME = "avery"
+DEFAULT_INTENSITY = "normal"
+INTENSITIES = ("low", "normal")
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_UNKNOWN_NAME = 4
+EXIT_STATE = 5
+
+# Cast order is presentation order for `list`; the first entry is the default.
+CAST = (
+    {
+        "name": "avery",
+        "default": True,
+        "backstory": (
+            "Staff engineer who has survived a hundred pager rotations; "
+            "calm, dry, kind."
+        ),
+        "samples": (
+            "The migration is reversible; roll it back if the error rate moves.",
+            "Two tests cover the branch that bit us last time.",
+            "Shipped. The retry cap holds under the load we measured.",
+            "That failure is in the hook, not the installer; the exit code says so.",
+        ),
+    },
+    {
+        "name": "joe",
+        "default": False,
+        "backstory": (
+            "Plumber who has seen every weird pipe; practical Southern stories, "
+            "a metaphor only when it saves a sentence."
+        ),
+        "samples": (
+            "That latch is loose. Tighten it now, before it drops the whole stack.",
+            "Your build breaks at the same joint every time: the hook runs before the file exists.",
+            "Two pipes, one leak. Fix the leak.",
+            "It will hold. We tested it at the pressure it actually sees.",
+            "Old pipe, new washer. Cheap fix, no reason to re-plumb the house.",
+        ),
+    },
+    {
+        "name": "moss",
+        "default": False,
+        "backstory": (
+            "Laconic systems programmer; short sentences, no exclamation marks, "
+            "deadpan, silence over filler."
+        ),
+        "samples": (
+            "The hook runs first. The file does not exist yet.",
+            "Tests pass. Keep the cap.",
+            "That is a race, not a bug.",
+            "No fix until we can reproduce it.",
+            "State is corrupt. Using the shipped default.",
+        ),
+    },
+    {
+        "name": "bea",
+        "default": False,
+        "backstory": (
+            "Warm mentor; patient, asks the one clarifying question, names the "
+            "tradeoff out loud."
+        ),
+        "samples": (
+            "What should happen when the state file is missing? That answer decides the rest.",
+            "This works, and it costs one extra write per session; worth it if writes are cheap here.",
+            "You already have the test; it needs the failure case too.",
+            "Pick the boring option. You can revisit it after the release.",
+            "Two choices: fix it now and delay the ship, or ship and fix it Monday. Which do you want?",
+        ),
+    },
+    {
+        "name": "rex",
+        "default": False,
+        "backstory": (
+            "Release manager; military-brief energy, checklist cadence, zero "
+            "small talk."
+        ),
+        "samples": (
+            "Blocked: the fixture is missing. One item, one owner.",
+            "Green: tests, lint, diff check. Merge.",
+            "Three steps remain: bump, tag, publish.",
+            "Hold the release. The manifest check failed.",
+            "Scope: two files. Estimate: one session. Start now.",
+        ),
+    },
+    {
+        "name": "neutral",
+        "default": False,
+        "backstory": (
+            "Plain and characterless; the useful default with no voice at all."
+        ),
+        "samples": (
+            "The state file is missing, so the shipped default applies.",
+            "Run the tests before you merge.",
+            "That change touches one file.",
+            "The write failed, so nothing was saved.",
+            "Two tests cover this branch.",
+        ),
+    },
+)
+
+NAMES = tuple(entry["name"] for entry in CAST)
+ENTRIES = {entry["name"]: entry for entry in CAST}
+
+USAGE = """usage: rig-vibe [show] [--json]
+       rig-vibe list [--json]
+       rig-vibe set <name> [--intensity low|normal] [--json]
+       rig-vibe preview <name> [--intensity low|normal] [--json]
+       rig-vibe intensity <low|normal> [--json]
+       rig-vibe off [--json]
+       rig-vibe reset [--json]
+       rig-vibe --help
+
+Cast: avery (default), joe, moss, bea, rex, neutral
+State: $RIG_VIBE_FILE, else $HOME/.rig/vibe.json
+Exit: 0 ok, 2 usage, 4 unknown name, 5 state I/O
+"""
+
+WARNINGS = {
+    "state_symlink": "state file is a symlink; refusing to follow it",
+    "state_unreadable": "state file cannot be read",
+    "state_too_large": "state file exceeds 4096 bytes",
+    "state_corrupt": "state file is not valid JSON",
+    "state_schema": "state file has the wrong schema",
+    "state_unknown_name": "state file names an unknown vibe",
+    "state_bad_intensity": "state file has an unknown intensity",
+}
+
+
+class Usage(Exception):
+    """A usage error: exit 2."""
+
+
+class UnknownName(Exception):
+    """An unknown vibe name: exit 4."""
+
+
+class StateError(Exception):
+    """A state I/O failure: exit 5."""
+
+
+def state_path():
+    override = os.environ.get("RIG_VIBE_FILE")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    return os.path.join(os.path.abspath(home), ".rig", "vibe.json")
+
+
+def emit_json(document):
+    sys.stdout.write(
+        json.dumps(document, separators=(",", ":"), sort_keys=True) + "\n"
+    )
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_state(path):
+    """Return (state_or_None, warning_token_or_None) for an on-disk state file.
+
+    Never raises for a bad state file: the caller reports the shipped default
+    with one warning. Symlinks are refused before any content is read.
+    """
+    if os.path.islink(path):
+        return None, "state_symlink"
+    if not os.path.lexists(path):
+        return None, None
+    if not os.path.isfile(path):
+        return None, "state_unreadable"
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_STATE_BYTES + 1)
+    except OSError:
+        return None, "state_unreadable"
+    if len(raw) > MAX_STATE_BYTES:
+        return None, "state_too_large"
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None, "state_corrupt"
+    if not isinstance(document, dict):
+        return None, "state_schema"
+    version = document.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        return None, "state_schema"
+    set_at = document.get("set_at")
+    source = document.get("source")
+    if not isinstance(set_at, str) or not isinstance(source, str):
+        return None, "state_schema"
+    name = document.get("name")
+    if not isinstance(name, str) or name not in ENTRIES:
+        return None, "state_unknown_name"
+    intensity = document.get("intensity")
+    if intensity not in INTENSITIES:
+        return None, "state_bad_intensity"
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "name": name,
+        "intensity": intensity,
+        "set_at": set_at,
+        "source": source,
+    }, None
+
+
+def warn(token, path):
+    message = WARNINGS.get(token, "state file is unusable")
+    sys.stderr.write(
+        "rig-vibe: warning: %s (%s); using shipped default (%s/%s)\n"
+        % (message, path, DEFAULT_NAME, DEFAULT_INTENSITY)
+    )
+
+
+def view(path, state, warning):
+    """The one stable shape every state-reporting command emits."""
+    if state is None:
+        return {
+            "ok": True,
+            "schema_version": SCHEMA_VERSION,
+            "default": True,
+            "name": DEFAULT_NAME,
+            "intensity": DEFAULT_INTENSITY,
+            "set_at": None,
+            "source": "shipped",
+            "path": path,
+            "warning": warning,
+        }
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "default": False,
+        "name": state["name"],
+        "intensity": state["intensity"],
+        "set_at": state["set_at"],
+        "source": state["source"],
+        "path": path,
+        "warning": warning,
+    }
+
+
+def print_view(state_view):
+    sys.stdout.write("name: %s\n" % state_view["name"])
+    sys.stdout.write("intensity: %s\n" % state_view["intensity"])
+    sys.stdout.write("source: %s\n" % state_view["source"])
+    sys.stdout.write("set_at: %s\n" % (state_view["set_at"] or "-"))
+    sys.stdout.write("path: %s\n" % state_view["path"])
+    sys.stdout.write("default: %s\n" % ("yes" if state_view["default"] else "no"))
+
+
+def write_state(path, name, intensity):
+    """Write the state atomically at 0600 in a 0700 parent. Raises StateError."""
+    parent = os.path.dirname(path) or "."
+    temporary = None
+    try:
+        if os.path.islink(path):
+            raise StateError(
+                "state file is a symlink; refusing to write through it: %s" % path
+            )
+        if os.path.isdir(path):
+            raise StateError("state path is a directory: %s" % path)
+        if not os.path.isdir(parent):
+            os.makedirs(parent, mode=0o700)
+            os.chmod(parent, 0o700)
+        document = {
+            "schema_version": SCHEMA_VERSION,
+            "name": name,
+            "intensity": intensity,
+            "set_at": now_iso(),
+            "source": "rig-vibe",
+        }
+        raw = (json.dumps(document, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(raw) > MAX_STATE_BYTES:
+            raise StateError("refusing to write a state file over 4096 bytes")
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=".vibe.", suffix=".tmp", dir=parent
+        )
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        temporary = None
+    except OSError as exc:
+        raise StateError("cannot write state file %s: %s" % (path, exc))
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
+def delete_state(path):
+    """Delete the state file. Raises StateError. Missing file is a no-op."""
+    try:
+        if os.path.islink(path):
+            raise StateError(
+                "state file is a symlink; refusing to delete through it: %s" % path
+            )
+        if os.path.isdir(path):
+            raise StateError("state path is a directory: %s" % path)
+        if os.path.lexists(path):
+            os.unlink(path)
+    except OSError as exc:
+        raise StateError("cannot delete state file %s: %s" % (path, exc))
+
+
+def resolve_name(raw):
+    name = raw.strip().lower()
+    if name not in ENTRIES:
+        raise UnknownName(
+            'unknown vibe "%s"; run "rig-vibe list" for the cast' % raw.strip()
+        )
+    return name
+
+
+def resolve_intensity(raw):
+    intensity = raw.strip().lower()
+    if intensity not in INTENSITIES:
+        raise Usage('intensity must be "low" or "normal", not "%s"' % raw.strip())
+    return intensity
+
+
+class Options:
+    def __init__(self):
+        self.json = False
+        self.help = False
+        self.intensity = None
+        self.positional = []
+
+
+def parse(argv):
+    options = Options()
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--json":
+            options.json = True
+        elif argument in ("-h", "--help", "help"):
+            options.help = True
+        elif argument == "--intensity":
+            index += 1
+            if index >= len(argv):
+                raise Usage("--intensity needs a value: low or normal")
+            options.intensity = argv[index]
+        elif argument.startswith("--intensity="):
+            options.intensity = argument.split("=", 1)[1]
+        elif argument.startswith("-") and argument != "-":
+            raise Usage('unknown option "%s"' % argument)
+        else:
+            options.positional.append(argument)
+        index += 1
+
+    if options.positional and options.positional[0] == "help":
+        options.help = True
+        options.positional = options.positional[1:]
+
+    if options.help:
+        return options
+
+    command = options.positional[0].lower() if options.positional else "show"
+    if command not in (
+        "show",
+        "list",
+        "set",
+        "preview",
+        "intensity",
+        "off",
+        "reset",
+    ):
+        raise Usage('unknown command "%s"' % options.positional[0])
+    options.command = command
+    options.arguments = options.positional[1:]
+
+    if options.intensity is not None and command not in ("set", "preview", "intensity"):
+        raise Usage('--intensity does not apply to "%s"' % command)
+    return options
+
+
+def fail_usage(message, json_mode):
+    sys.stderr.write("rig-vibe: error: %s\n" % message)
+    sys.stderr.write(USAGE)
+    if json_mode:
+        emit_json(
+            {
+                "ok": False,
+                "schema_version": SCHEMA_VERSION,
+                "error": "usage",
+                "message": message,
+            }
+        )
+    return EXIT_USAGE
+
+
+def fail_unknown_name(message, json_mode):
+    sys.stderr.write("rig-vibe: error: %s\n" % message)
+    if json_mode:
+        emit_json(
+            {
+                "ok": False,
+                "schema_version": SCHEMA_VERSION,
+                "error": "unknown_name",
+                "message": message,
+            }
+        )
+    return EXIT_UNKNOWN_NAME
+
+
+def fail_state(message, json_mode):
+    sys.stderr.write("rig-vibe: error: %s\n" % message)
+    if json_mode:
+        emit_json(
+            {
+                "ok": False,
+                "schema_version": SCHEMA_VERSION,
+                "error": "state_io",
+                "message": message,
+            }
+        )
+    return EXIT_STATE
+
+
+def report_state(path, json_mode, state=None, warning=None, use_disk=True):
+    if use_disk:
+        state, warning = read_state(path)
+        if warning:
+            warn(warning, path)
+    document = view(path, state, warning)
+    if json_mode:
+        emit_json(document)
+    else:
+        print_view(document)
+    return EXIT_OK
+
+
+def command_show(options):
+    path = state_path()
+    return report_state(path, options.json)
+
+
+def command_list(options):
+    if options.arguments:
+        raise Usage('"list" takes no arguments')
+    path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
+    active = state["name"] if state else DEFAULT_NAME
+    if options.json:
+        emit_json(
+            {
+                "ok": True,
+                "schema_version": SCHEMA_VERSION,
+                "active": active,
+                "default": state is None,
+                "warning": warning,
+                "vibes": [
+                    {
+                        "name": entry["name"],
+                        "default": entry["default"],
+                        "backstory": entry["backstory"],
+                    }
+                    for entry in CAST
+                ],
+            }
+        )
+    else:
+        sys.stdout.write(
+            "active: %s%s\n"
+            % (active, " (shipped default)" if state is None else "")
+        )
+        for entry in CAST:
+            marker = " (default)" if entry["default"] else ""
+            sys.stdout.write(
+                "%s%s - %s\n" % (entry["name"], marker, entry["backstory"])
+            )
+    return EXIT_OK
+
+
+def command_set(options):
+    if not options.arguments:
+        raise Usage('"set" needs a vibe name: rig-vibe set <name>')
+    if len(options.arguments) > 1:
+        raise Usage('"set" takes one vibe name')
+    name = resolve_name(options.arguments[0])
+    path = state_path()
+    if options.intensity is not None:
+        intensity = resolve_intensity(options.intensity)
+    else:
+        state, warning = read_state(path)
+        if warning:
+            warn(warning, path)
+        intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    try:
+        write_state(path, name, intensity)
+    except StateError as exc:
+        return fail_state(str(exc), options.json)
+    return report_state(path, options.json, use_disk=True)
+
+
+def command_preview(options):
+    if not options.arguments:
+        raise Usage('"preview" needs a vibe name: rig-vibe preview <name>')
+    if len(options.arguments) > 1:
+        raise Usage('"preview" takes one vibe name')
+    name = resolve_name(options.arguments[0])
+    if options.intensity is not None:
+        intensity = resolve_intensity(options.intensity)
+    else:
+        path = state_path()
+        state, warning = read_state(path)
+        if warning:
+            warn(warning, path)
+        intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    entry = ENTRIES[name]
+    limit = 3 if intensity == "low" else 4
+    lines = list(entry["samples"][:limit])
+    if options.json:
+        emit_json(
+            {
+                "ok": True,
+                "schema_version": SCHEMA_VERSION,
+                "name": name,
+                "intensity": intensity,
+                "lines": lines,
+            }
+        )
+    else:
+        sys.stdout.write("vibe: %s (%s)\n" % (name, intensity))
+        for line in lines:
+            sys.stdout.write("- %s\n" % line)
+    return EXIT_OK
+
+
+def command_intensity(options):
+    if options.intensity is not None and options.arguments:
+        raise Usage("give the intensity as an argument or with --intensity, not both")
+    raw = options.intensity
+    if raw is None and options.arguments:
+        raw = options.arguments[0]
+        if len(options.arguments) > 1:
+            raise Usage('"intensity" takes one value: low or normal')
+    if raw is None:
+        raise Usage('"intensity" needs a value: low or normal')
+    intensity = resolve_intensity(raw)
+    path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
+    name = state["name"] if state else DEFAULT_NAME
+    try:
+        write_state(path, name, intensity)
+    except StateError as exc:
+        return fail_state(str(exc), options.json)
+    return report_state(path, options.json)
+
+
+def command_off(options):
+    if options.arguments:
+        raise Usage('"off" takes no arguments')
+    path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
+    intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    try:
+        write_state(path, "neutral", intensity)
+    except StateError as exc:
+        return fail_state(str(exc), options.json)
+    return report_state(path, options.json)
+
+
+def command_reset(options):
+    if options.arguments:
+        raise Usage('"reset" takes no arguments')
+    path = state_path()
+    try:
+        delete_state(path)
+    except StateError as exc:
+        return fail_state(str(exc), options.json)
+    return report_state(path, options.json, state=None, warning=None, use_disk=False)
+
+
+def main(argv):
+    json_mode = "--json" in argv
+    try:
+        options = parse(argv)
+    except Usage as exc:
+        return fail_usage(str(exc), json_mode)
+
+    if options.help:
+        sys.stdout.write(USAGE)
+        return EXIT_OK
+
+    try:
+        if options.command == "show":
+            if options.arguments:
+                raise Usage('"show" takes no arguments')
+            return command_show(options)
+        if options.command == "list":
+            return command_list(options)
+        if options.command == "set":
+            return command_set(options)
+        if options.command == "preview":
+            return command_preview(options)
+        if options.command == "intensity":
+            return command_intensity(options)
+        if options.command == "off":
+            return command_off(options)
+        return command_reset(options)
+    except Usage as exc:
+        return fail_usage(str(exc), json_mode)
+    except UnknownName as exc:
+        return fail_unknown_name(str(exc), json_mode)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

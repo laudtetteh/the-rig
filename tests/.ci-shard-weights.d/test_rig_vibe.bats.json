@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_rig_vibe.bats",
+  "measurements": [
+    {
+      "seconds": 30.0,
+      "sources": {
+        "analysis_head": "fa49e4c8fa20b73dedc4668c743f019a9f1bab3b",
+        "log_files": [
+          "tests/fixtures/ci-timings/rig-vibe-local-20261211.txt"
+        ],
+        "method": "conservative provisional weight from focused local Bats wall time on the uncommitted #1074 diff",
+        "local_wall_seconds": 27.85,
+        "test_count": 25,
+        "selection": "replace with measured hosted per-file TAP timing after the first green CI run that includes this file"
+      }
+    }
+  ]
+}

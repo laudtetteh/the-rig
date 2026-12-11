@@ -73,7 +73,7 @@ DEFERRAL = re.compile(
 COMMANDS = (
     "rig-audit", "rig-doctor", "rig-help", "rig-learn", "rig-propose",
     "rig-run", "rig-ship", "rig-skills", "rig-status", "rig-sweep",
-    "rig-task", "rig-upgrade", "rig-verify", "rig-watch", "rig-wrap",
+    "rig-task", "rig-upgrade", "rig-verify", "rig-vibe", "rig-watch", "rig-wrap",
 )
 
 

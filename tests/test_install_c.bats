@@ -91,7 +91,7 @@ _sha256() {
 is_rig_owned_stub() {
   local rel="$1"
   case "$rel" in
-    bin/rig|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
+    bin/rig|bin/rig-vibe|bin/rig-path.py|bin/rig-session-name.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
@@ -100,6 +100,8 @@ is_rig_owned_stub() {
     .codex/hooks.json|\
     .codex/hooks/*|\
     .rig/processes/*|\
+    .rig/contextual-tips.sh|\
+    .rig/VIBE.md|\
     .rig/rules/protected-paths.txt|\
     .husky/*|\
     .gitleaks.toml)
@@ -113,6 +115,14 @@ is_rig_owned_stub() {
   is_rig_owned_stub "bin/rig"
 }
 
+@test "tip catalog adoption covers every shipped catalog hash" {
+  local line count
+  line="$(grep -m1 '^CONTEXTUAL_TIPS_LEGACY_SHA256=' "$INSTALLER")"
+  [ -n "$line" ]
+  count="$(printf '%s\n' "$line" | grep -oE '[0-9a-f]{64}' | sort -u | wc -l | tr -d ' ')"
+  [ "$count" -ge 7 ]
+}
+
 @test "is_rig_owned: shipped command helpers and sprint skill are Rig-owned" {
   local definition
   definition="$(awk '/^is_rig_owned\(\) \{/{found=1} found{print} found && /^\}/{exit}' "$INSTALLER")"
@@ -124,7 +134,15 @@ is_rig_owned_stub() {
   is_rig_owned "bin/rig-config"
   is_rig_owned "bin/rig-capture"
   is_rig_owned "bin/rig-watch-board.py"
+  is_rig_owned "bin/rig-vibe"
+  is_rig_owned "bin/rig-session-name.py"
   is_rig_owned ".codex/skills/rig-sprint/SKILL.md"
+}
+
+@test "is_rig_owned: voice CLI, contract, and tip catalog are Rig-owned" {
+  is_rig_owned_stub "bin/rig-vibe"
+  is_rig_owned_stub ".rig/VIBE.md"
+  is_rig_owned_stub ".rig/contextual-tips.sh"
 }
 
 @test "is_rig_owned: hook script is Rig-owned" {
@@ -966,4 +984,224 @@ _wrap_release_lock() {
 
   _wrap_release_lock "$lock"
   [[ ! -f "$lock" ]] || return 1
+}
+
+# ── #1074 / #1076: voice installation and tip-catalog adoption ───────────────
+
+_voice_catalog_hash() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+_voice_manifest_rewrite() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import sys
+path, rel, new_hash = sys.argv[1:]
+lines = open(path, encoding="utf-8").read().splitlines()
+out = []
+for line in lines:
+    fields = line.split(None, 1)
+    out.append(new_hash + "  " + rel if len(fields) == 2 and fields[1] == rel else line)
+open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
+}
+
+_voice_manifest_owner() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, sys
+path, rel, owner = sys.argv[1:]
+document = json.load(open(path, encoding="utf-8"))
+document["entries"].setdefault(rel, {})["owner"] = owner
+json.dump(document, open(path, "w", encoding="utf-8"),
+          indent=2, sort_keys=True)
+PY
+}
+
+_voice_manifest_forget() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+manifest, rel = sys.argv[1:]
+lines = [line for line in open(manifest, encoding="utf-8").read().splitlines()
+         if line.split(None, 1)[-1:] != [rel]]
+open(manifest, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+provenance = manifest + ".json"
+document = json.load(open(provenance, encoding="utf-8"))
+document.get("entries", {}).pop(rel, None)
+json.dump(document, open(provenance, "w", encoding="utf-8"),
+          indent=2, sort_keys=True)
+PY
+}
+
+@test "#1074: the voice CLI and contract install byte-equal in every root" {
+  local fake_home="$TEMP_DIR/home" project="$TEMP_DIR/voice-project"
+  mkdir -p "$fake_home" "$project"
+  git -C "$project" init -q
+  git -C "$project" config user.email t@e
+  git -C "$project" config user.name Test
+  git -C "$project" commit -q --allow-empty -m init
+
+  run env HOME="$fake_home" bash "$INSTALLER" --target "$project" \
+    --project-name Voice --tracking repo --strategy merge \
+    --project-agent both --global-agent both --no-notifications --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"re-arms this review"* ]] || return 1
+
+  cmp "$project/bin/rig-vibe" "$fake_home/.claude/bin/rig-vibe"
+  cmp "$project/bin/rig-vibe" "$fake_home/.agents/bin/rig-vibe"
+  cmp "$project/.rig/VIBE.md" "$fake_home/.claude/VIBE.md"
+  cmp "$project/.rig/VIBE.md" "$fake_home/.agents/rig/VIBE.md"
+  [ -x "$project/bin/rig-vibe" ]
+  [ -x "$fake_home/.claude/bin/rig-vibe" ]
+  [ -x "$fake_home/.agents/bin/rig-vibe" ]
+
+  # Generated provider mirrors come from the canonical command, not a copy.
+  [ -f "$project/.agents/skills/rig-vibe/SKILL.md" ]
+  [ -f "$project/.claude/commands/rig-vibe.md" ]
+
+  grep -q '  bin/rig-vibe$' "$project/.rig/memory/.rig-manifest"
+  grep -q '  .rig/VIBE.md$' "$project/.rig/memory/.rig-manifest"
+  grep -q '  .rig/contextual-tips.sh$' "$project/.rig/memory/.rig-manifest"
+  grep -q '  bin/rig-vibe$' "$fake_home/.claude/.rig-global-manifest"
+  grep -q '  VIBE.md$' "$fake_home/.claude/.rig-global-manifest"
+  grep -q '  .agents/bin/rig-vibe$' "$fake_home/.agents/.rig-global-manifest"
+  grep -q '  .agents/rig/VIBE.md$' "$fake_home/.agents/.rig-global-manifest"
+
+  python3 - "$project/.rig/memory/.rig-manifest.json" \
+    "$fake_home/.claude/.rig-global-manifest.json" \
+    "$fake_home/.agents/.rig-global-manifest.json" <<'PY'
+import json, sys
+problems = []
+for path, wanted in (
+    (sys.argv[1], ("bin/rig-vibe", ".rig/VIBE.md", ".rig/contextual-tips.sh")),
+    (sys.argv[2], ("bin/rig-vibe", "VIBE.md")),
+    (sys.argv[3], (".agents/bin/rig-vibe", ".agents/rig/VIBE.md")),
+):
+    entries = json.load(open(path, encoding="utf-8"))["entries"]
+    for rel in wanted:
+        if (entries.get(rel) or {}).get("owner") != "rig":
+            problems.append("%s: %s owner=%r" % (path, rel, (entries.get(rel) or {}).get("owner")))
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
+  [ "$status" -eq 0 ]
+
+  grep -q '^/\*\.rig-new$' "$REPO_ROOT/templates/project/.rig/.gitignore"
+}
+
+@test "#1076: an unmodified pre-CLI tip catalog is adopted on upgrade" {
+  local fixture="$BATS_TEST_DIRNAME/fixtures/contextual-tips-pre-1076.sh"
+  local project="$TEST_PROJECT"
+  run_installer --project-agent claude
+  [ "$status" -eq 0 ]
+  local manifest="$project/.rig/memory/.rig-manifest"
+  local legacy_hash
+  legacy_hash="$(_voice_catalog_hash "$fixture")"
+  [ "$legacy_hash" = "52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8" ]
+
+  cp "$fixture" "$project/.rig/contextual-tips.sh"
+  _voice_manifest_rewrite "$manifest" ".rig/contextual-tips.sh" "$legacy_hash"
+  _voice_manifest_owner "$project/.rig/memory/.rig-manifest.json" \
+    ".rig/contextual-tips.sh" user
+
+  run_installer --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Updated: .rig/contextual-tips.sh"* ]] || return 1
+  cmp "$project/.rig/contextual-tips.sh" "$REPO_ROOT/templates/project/.rig/contextual-tips.sh"
+  [ ! -e "$project/.rig/contextual-tips.sh.rig-new" ]
+  grep -q "  .rig/contextual-tips.sh\$" "$manifest"
+  python3 - "$project/.rig/memory/.rig-manifest.json" <<'PY'
+import json, sys
+entry = json.load(open(sys.argv[1], encoding="utf-8"))["entries"][".rig/contextual-tips.sh"]
+assert entry.get("owner") == "rig", entry
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "#1076: a customized tip catalog is preserved with a .rig-new sidecar" {
+  local fixture="$BATS_TEST_DIRNAME/fixtures/contextual-tips-pre-1076.sh"
+  local project="$TEST_PROJECT"
+  run_installer --project-agent claude
+  [ "$status" -eq 0 ]
+  local manifest="$project/.rig/memory/.rig-manifest"
+  local legacy_hash
+  legacy_hash="$(_voice_catalog_hash "$fixture")"
+
+  cp "$fixture" "$project/.rig/contextual-tips.sh"
+  printf '# local tweak\n' >> "$project/.rig/contextual-tips.sh"
+  _voice_manifest_rewrite "$manifest" ".rig/contextual-tips.sh" "$legacy_hash"
+  _voice_manifest_owner "$project/.rig/memory/.rig-manifest.json" \
+    ".rig/contextual-tips.sh" user
+
+  run_installer --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Preserved customized or unproven tip catalog"* ]] || return 1
+  grep -q '# local tweak' "$project/.rig/contextual-tips.sh"
+  cmp "$project/.rig/contextual-tips.sh.rig-new" \
+    "$REPO_ROOT/templates/project/.rig/contextual-tips.sh"
+  grep -q "  .rig/contextual-tips.sh\$" "$manifest"
+  [ "$(grep "  .rig/contextual-tips.sh\$" "$manifest" | awk '{print $1}')" = "$legacy_hash" ]
+  python3 - "$project/.rig/memory/.rig-manifest.json" <<'PY'
+import json, sys
+entry = json.load(open(sys.argv[1], encoding="utf-8"))["entries"][".rig/contextual-tips.sh"]
+assert entry.get("owner") == "user", entry
+PY
+  [ "$status" -eq 0 ]
+
+  # A second upgrade preserves it again instead of adopting the sidecar.
+  run_installer --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ]
+  grep -q '# local tweak' "$project/.rig/contextual-tips.sh"
+  [ "$(grep "  .rig/contextual-tips.sh\$" "$manifest" | awk '{print $1}')" = "$legacy_hash" ]
+}
+
+@test "#1076: a baselined catalog that is not the known pre-CLI content is preserved" {
+  local project="$TEST_PROJECT"
+  run_installer --project-agent claude
+  [ "$status" -eq 0 ]
+  local manifest="$project/.rig/memory/.rig-manifest"
+
+  printf '#!/usr/bin/env bash\n# baselined but unknown\n' > "$project/.rig/contextual-tips.sh"
+  local custom_hash
+  custom_hash="$(_voice_catalog_hash "$project/.rig/contextual-tips.sh")"
+  _voice_manifest_rewrite "$manifest" ".rig/contextual-tips.sh" "$custom_hash"
+  _voice_manifest_owner "$project/.rig/memory/.rig-manifest.json" \
+    ".rig/contextual-tips.sh" user
+
+  run_installer --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Preserved customized or unproven tip catalog"* ]] || return 1
+  grep -q '# baselined but unknown' "$project/.rig/contextual-tips.sh"
+  cmp "$project/.rig/contextual-tips.sh.rig-new" \
+    "$REPO_ROOT/templates/project/.rig/contextual-tips.sh"
+  [ "$(grep "  .rig/contextual-tips.sh\$" "$manifest" | awk '{print $1}')" = "$custom_hash" ]
+}
+
+@test "#1076: a hand-written tip catalog with no manifest entry is preserved" {
+  local project="$TEST_PROJECT"
+  run_installer --project-agent claude
+  [ "$status" -eq 0 ]
+  local manifest="$project/.rig/memory/.rig-manifest"
+
+  printf '#!/usr/bin/env bash\n# my own catalog\n' > "$project/.rig/contextual-tips.sh"
+  _voice_manifest_forget "$manifest" ".rig/contextual-tips.sh"
+
+  run_installer --strategy upgrade --project-agent claude
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Preserved customized or unproven tip catalog"* ]] || return 1
+  grep -q '# my own catalog' "$project/.rig/contextual-tips.sh"
+  cmp "$project/.rig/contextual-tips.sh.rig-new" \
+    "$REPO_ROOT/templates/project/.rig/contextual-tips.sh"
+  if grep -q "  .rig/contextual-tips.sh\$" "$manifest"; then
+    echo "a no-manifest catalog was baselined"
+    return 1
+  fi
+  python3 - "$project/.rig/memory/.rig-manifest.json" <<'PY'
+import json, sys
+assert ".rig/contextual-tips.sh" not in json.load(open(sys.argv[1], encoding="utf-8"))["entries"]
+PY
+  [ "$status" -eq 0 ]
 }

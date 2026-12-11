@@ -160,3 +160,161 @@ export function resolveRigDir(root, readFile = readFileSync) {
   }
   return path.join(root, ".rig");
 }
+
+// ── Rig voice injection (#1074) ──────────────────────────────────────────────
+//
+// The session-start voice line is one sentence of narration guidance read from
+// the canonical machine-wide `rig-vibe` CLI (never a local copy of the cast).
+// It is delivered through the proven `context` hook, once per session per
+// process, and never for a `parentID` child: a subagent inherits the parent's
+// line rather than receiving a second one. A missing CLI, unreadable state, or
+// unexpected payload yields no line, never an error.
+
+export const VIBE_PREFIX = "Rig voice: ";
+export const VIBE_TIMEOUT_MS = 1000;
+export const VIBE_INTENSITIES = Object.freeze(["low", "normal"]);
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Parse one compact JSON document from the CLI; null when it is not an object. */
+export function parseVibeDocument(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const value = JSON.parse(raw);
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the exact one-line injection from `rig-vibe --json` and
+ * `rig-vibe list --json` output, or null when the active vibe is the shipped
+ * default, `neutral`, or the payload is not the documented shape.
+ */
+export function buildVibeLine(showRaw, listRaw) {
+  const show = parseVibeDocument(showRaw);
+  if (!show || show.ok !== true || show.default === true) return null;
+  const name = show.name;
+  const intensity = show.intensity;
+  if (typeof name !== "string" || !/^[a-z][a-z0-9-]*$/.test(name)) return null;
+  if (name === "neutral" || !VIBE_INTENSITIES.includes(intensity)) return null;
+  // Avery at normal is the shipped voice, whether or not it was written
+  // explicitly; an explicit low intensity is still worth naming.
+  if (name === "avery" && intensity === "normal") return null;
+  const listing = parseVibeDocument(listRaw);
+  const rows = listing && Array.isArray(listing.vibes) ? listing.vibes : [];
+  const row = rows.find((entry) => isObject(entry) && entry.name === name);
+  const backstory = row && typeof row.backstory === "string" ? row.backstory.trim() : "";
+  if (!backstory || /[\r\n]/.test(backstory)) return null;
+  const clause = intensity === "low" ? "Keep it to an opening clause." : "At most one aside.";
+  const line = `${VIBE_PREFIX}${name} (${intensity}). ${backstory} ${clause} ` +
+    "Narration only; errors, gates, and technical output never change.";
+  return line.length <= 300 ? line : null;
+}
+
+/** The runtime reports `parentID` for a child session (a subagent). */
+export function hasParentSession(info) {
+  return isObject(info) && Boolean(info.parentID);
+}
+
+/**
+ * Validate the proven OpenCode context payload shape for an injection: a native
+ * `ses_` identity and a `system` array of text parts. Any other shape is
+ * refused rather than guessed.
+ */
+export function selectVibeContext(event) {
+  if (!isObject(event)) return { ok: false };
+  const sessionID = event.sessionID;
+  if (typeof sessionID !== "string" || !/^ses_[A-Za-z0-9_-]+$/.test(sessionID) ||
+      sessionID.length < 8 || sessionID.length > 256) {
+    return { ok: false };
+  }
+  if (!Array.isArray(event.system)) return { ok: false };
+  for (const part of event.system) {
+    if (!isObject(part) || part.type !== "text" || typeof part.text !== "string") {
+      return { ok: false };
+    }
+  }
+  return { ok: true, sessionID };
+}
+
+/** Resolve a promise with a bound; never rejects. */
+function bounded(promise, ms) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false });
+    }, ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: true, value });
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: false });
+      },
+    );
+  });
+}
+
+/**
+ * Build the one-line-per-session voice injector.
+ *
+ * `runVibe` resolves `{ show, list }` from the canonical CLI. `getSession`
+ * resolves the runtime session record and is required: without a provable
+ * identity the injector cannot rule out a `parentID` child, so it fails closed.
+ * A fresh injector is a fresh process; the injected-session guard is in memory.
+ */
+export function createVibeInjector({
+  runVibe,
+  getSession,
+  log = () => {},
+  lookupMs = VIBE_TIMEOUT_MS,
+  timeoutMs = VIBE_TIMEOUT_MS,
+} = {}) {
+  if (typeof runVibe !== "function") throw new TypeError("runVibe must be a function");
+  if (typeof getSession !== "function") throw new TypeError("getSession must be a function");
+  const injected = new Set();
+
+  return async function handleContext(event) {
+    const target = selectVibeContext(event);
+    if (!target.ok) return false;
+    if (injected.has(target.sessionID)) return false;
+    injected.add(target.sessionID);
+
+    let lookup;
+    try {
+      lookup = await bounded(getSession(target.sessionID), lookupMs);
+    } catch {
+      return false;
+    }
+    if (!lookup.ok) return false;
+    if (hasParentSession(lookup.value)) {
+      log({ kind: "vibe.skipped_child", sessionID: target.sessionID });
+      return false;
+    }
+
+    let result;
+    try {
+      result = await bounded(runVibe(), timeoutMs);
+    } catch {
+      return false;
+    }
+    if (!result.ok || !isObject(result.value)) return false;
+    const line = buildVibeLine(result.value.show, result.value.list);
+    if (!line) return false;
+    event.system.push({ type: "text", text: line });
+    log({ kind: "vibe.injected", sessionID: target.sessionID, chars: line.length });
+    return true;
+  };
+}

@@ -285,6 +285,8 @@ case "$EVENT" in
   PreCompact) HOOK="$HOOK_DIR/pre-compact.sh" ;;
   PostCompact) HOOK="$HOOK_DIR/post-compact.sh" ;;
   UserPromptSubmit) HOOK="$HOOK_DIR/prompt-submit.sh" ;;
+  # SessionStart carries the canonical session-start context, which includes
+  # the `Rig voice:` line when the machine-wide rig-vibe state is non-default.
   SessionStart) HOOK="$HOOK_DIR/session-start.sh" ;;
   SessionEnd|Stop) [[ "$EVENT" == Stop ]] && notify_event stop; HOOK="$HOOK_DIR/stop.sh" ;;
   SubagentStart) HOOK="$HOOK_DIR/subagent-start.sh" ;;

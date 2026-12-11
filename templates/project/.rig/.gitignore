@@ -14,6 +14,10 @@
 # customizations and secrets, so they must never be stageable (#980).
 /.rig-backup/
 
+# A Rig-owned file preserved beside the user's version by an upgrade. The
+# sidecar is review material, never project history (#1076).
+/*.rig-new
+
 # The per-layer install state record (#924) changes on every successful run.
 # It describes this machine's install, not project history, so it must never
 # be stageable -- otherwise every repo-tracked run dirties the tree. The

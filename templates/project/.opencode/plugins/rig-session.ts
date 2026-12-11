@@ -19,11 +19,27 @@
 //     the prompt hook and records it; it never infers one from a PID, title,
 //     branch, or transcript, and a plain resume binds as a root.
 //   - This adapter does not implement prompt/context lifecycle, compaction,
-//     durable end, wrap, or subagent handling.
+//     durable end, wrap, or subagent handling. Its one `context` behaviour is
+//     the resident Rig voice line: when the machine-wide `rig-vibe` state is
+//     not the shipped default, one short `Rig voice:` line is appended to the
+//     proven `system` text parts, once per session per process. A `parentID`
+//     child is skipped because it inherits the parent's line, never a second
+//     one. The cast and its wording come from the canonical CLI, not this file.
 
-import { appendFileSync } from "node:fs"
-import { spawn } from "node:child_process"
-import { bindWithRetry, buildBindArgs, decide, isTestedVersion, parentageFromSession, resolveRigDir } from "../rig-session/core.mjs"
+import { accessSync, appendFileSync, constants } from "node:fs"
+import { execFile, spawn } from "node:child_process"
+import { homedir } from "node:os"
+import { promisify } from "node:util"
+import {
+  bindWithRetry,
+  buildBindArgs,
+  createVibeInjector,
+  decide,
+  isTestedVersion,
+  parentageFromSession,
+  resolveRigDir,
+  VIBE_TIMEOUT_MS,
+} from "../rig-session/core.mjs"
 
 export default {
   id: "rig-session",
@@ -53,6 +69,69 @@ export default {
     if (typeof register !== "function") {
       log({ event: "no_session_hook", version, supported })
       return
+    }
+
+    // Resolve the canonical machine-wide vibe CLI. The project copy wins, then
+    // the Claude and Codex global roots, matching the installed layout.
+    const findVibeCli = (): string | null => {
+      const candidates = [
+        `${projectRoot()}/bin/rig-vibe`,
+        `${process.env.CLAUDE_CONFIG_DIR || `${homedir()}/.claude`}/bin/rig-vibe`,
+        `${process.env.CODEX_HOME || `${homedir()}/.agents`}/bin/rig-vibe`,
+      ]
+      for (const candidate of candidates) {
+        try {
+          accessSync(candidate, constants.X_OK)
+          return candidate
+        } catch {
+          // Try the next installed root.
+        }
+      }
+      return null
+    }
+
+    const execFileAsync = promisify(execFile)
+    // Run one CLI query under the hook bound. Any spawn failure, timeout, or
+    // nonzero exit yields null, which the core treats as "no line".
+    const runVibeText = async (cli: string, args: string[]): Promise<string | null> => {
+      const root = projectRoot()
+      try {
+        const { stdout } = await execFileAsync(cli, args, {
+          cwd: root,
+          env: { ...process.env, RIG_ROOT: root, RIG_DIR: resolveRigDir(root) },
+          timeout: VIBE_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+          maxBuffer: 64 * 1024,
+          encoding: "utf8",
+        })
+        return typeof stdout === "string" ? stdout : null
+      } catch {
+        return null
+      }
+    }
+
+    const runVibe = async (): Promise<{ show: string; list: string } | null> => {
+      const cli = findVibeCli()
+      if (!cli) return null
+      const show = await runVibeText(cli, ["--json"])
+      if (!show) return null
+      const list = await runVibeText(cli, ["list", "--json"])
+      if (!list) return null
+      return { show, list }
+    }
+
+    const getSession = typeof ctx?.session?.get === "function"
+      ? (sessionID: string) => ctx.session.get({ sessionID })
+      : null
+    if (getSession) {
+      const injectVibe = createVibeInjector({ runVibe, getSession, log })
+      await register.call(ctx.session, "context", async (event: any) => {
+        try {
+          await injectVibe(event)
+        } catch {
+          // The voice line is best-effort and must never disturb the request.
+        }
+      })
     }
 
     // Bind each distinct native session at most once per process. Re-admission

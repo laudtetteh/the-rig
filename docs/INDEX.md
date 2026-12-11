@@ -26,6 +26,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`install-state-and-migrations.md`](install-state-and-migrations.md) | Per-layer `.rig-state.json` schema v1, its relationship to `install-targets.json` and the manifest sidecar, and the ordered migration runner (#924/#925) |
 | [`upgrade-runbook.md`](upgrade-runbook.md) | Operator runbook for upgrades: strategies and defaults, report/backup locations, conflict reports and `ours`/`markers`, recovery, rollback, exit codes, baseline-refusal causes (including the #963 baseline-render causes), and provider limits (#928) |
 | [`rig-tips.md`](rig-tips.md) | Rig tips: delivery providers, the `--list`/`--show`/`--reset` entry points, controls, the trigger model, and the per-command coverage matrix (#722) |
+| [`rig-vibe.md`](rig-vibe.md) | The machine-wide voice: state file and fallback, `rig-vibe` CLI, the cast and intensity contract, and per-provider injection (#1074) |
 | [`command-prefix-audit.md`](command-prefix-audit.md) | Per-reference decisions for the #715 public command and skill prefix migration |
 | [`rig-dir-path-audit.md`](rig-dir-path-audit.md) | Line-level root decisions for unambiguous paths in shipped guidance (#720) |
 | [`decisions.md`](decisions.md) | Key design decisions with rationale and tradeoffs — read before changing core behaviour |

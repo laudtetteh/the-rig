@@ -4103,6 +4103,264 @@ else:
         else:
             check("codex_instruction_chain", True, chain_detail, state=SKIPPED)
 
+# ── Codex hook trust (#1076) ─────────────────────────────────────────────────
+# Codex records hook trust against each definition's current hash in
+# `[hooks.state."<source>:<hooks path>:<event>:<group>:<handler>"]` in the user
+# config. Doctor never recomputes that hash: an existing record is reported as
+# unverifiable, because any change to .codex/hooks.json re-arms Codex's review.
+def codex_hook_event_snake(name):
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def codex_hook_trust_records(text):
+    """Map each hooks.state key to whether it carries a non-empty trusted hash."""
+    records = {}
+    current = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        match = re.match(
+            r'''^\[\s*hooks\s*\.\s*state\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*\]$''',
+            stripped)
+        if match:
+            current = match.group(1) if match.group(1) is not None else match.group(2)
+            records.setdefault(current, False)
+            continue
+        if re.match(r"^\[\s*hooks\s*\.\s*state\s*\]$", stripped):
+            current = None
+            continue
+        if current is not None and re.match(
+                r'''^trusted_(?:content_)?hash\s*=\s*["'][^"']+["']''', stripped):
+            records[current] = True
+    return records
+
+
+project_hooks_path = root / ".codex" / "hooks.json"
+if target_metadata_invalid:
+    check("codex_hook_trust", True, "requires valid install-target metadata", state=SKIPPED)
+elif "codex" not in target_agents:
+    check("codex_hook_trust", True, "Codex project target not enabled", state=SKIPPED)
+elif not project_hooks_path.is_file():
+    check("codex_hook_trust", True, "no project .codex/hooks.json to trust", state=SKIPPED)
+else:
+    try:
+        hooks_document = json.loads(read(project_hooks_path))
+        hook_events = hooks_document.get("hooks") if isinstance(hooks_document, dict) else None
+        if not isinstance(hook_events, dict):
+            raise ValueError("hooks is not an object")
+        required_events = sorted(
+            codex_hook_event_snake(name) for name in hook_events if isinstance(name, str))
+    except (OSError, ValueError) as exc:
+        check("codex_hook_trust", True,
+              f"project .codex/hooks.json is unreadable: {exc}", state=ADVISORY)
+    else:
+        trust_config = (pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex")
+                        / "config.toml")
+        trust_text = None
+        trust_error = None
+        if trust_config.is_symlink():
+            trust_error = "config is a symlink"
+        elif trust_config.is_file():
+            try:
+                with open(trust_config, "rb") as trust_handle:
+                    raw_trust = trust_handle.read(1024 * 1024 + 1)
+                if len(raw_trust) > 1024 * 1024:
+                    raise ValueError("config is larger than 1 MiB")
+                trust_text = raw_trust.decode("utf-8")
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                trust_error = str(exc)
+        if trust_error is not None:
+            check("codex_hook_trust", True,
+                  f"Codex user config is unreadable: {trust_error}", state=ADVISORY)
+        elif trust_text is None:
+            check("codex_hook_trust", False,
+                  f"no Codex user config at {trust_config}; no hook trust is recorded for: "
+                  + ", ".join(required_events) + ", so Codex skips the project hooks",
+                  fix="run /hooks in Codex, review The Rig project hooks, and trust their current definitions")
+        else:
+            records = codex_hook_trust_records(trust_text)
+            trusted_keys = [key for key, trusted in records.items() if trusted]
+            # Prefer records that name this project's hooks file. If the
+            # runtime stores a different key shape, fall back to the event
+            # segment alone rather than claiming approval that does not exist.
+            path_markers = {str(project_hooks_path), os.path.abspath(str(project_hooks_path)),
+                            ".codex/hooks.json", str(root.resolve() / ".codex" / "hooks.json")}
+            names_this_path = any(
+                marker in key for key in trusted_keys for marker in path_markers)
+            uncovered = []
+            for event in required_events:
+                covered = any(
+                    event in key.split(":")
+                    and (not names_this_path or any(marker in key for marker in path_markers))
+                    for key in trusted_keys)
+                if not covered:
+                    uncovered.append(event)
+            if uncovered:
+                check("codex_hook_trust", False,
+                      "no persisted Codex trust for: " + ", ".join(uncovered)
+                      + f" ({trust_config}); Codex skips these project hooks until you review them",
+                      fix="run /hooks in Codex, review The Rig project hooks, and trust their current definitions")
+            else:
+                check("codex_hook_trust", True,
+                      "trust recorded for: " + ", ".join(required_events)
+                      + f" ({trust_config}); the hash cannot be verified without recomputing Codex's, "
+                      "and any .codex/hooks.json change re-arms the review",
+                      state=ADVISORY)
+
+# ── Voice state and injection reachability (#1074) ──────────────────────────
+# Read-only: doctor never writes the machine-wide state and never invents a
+# fallback. The CLI is canonical; doctor only checks that each installed root
+# carries it and describes the state file's parse result.
+def vibe_cli_path(agent):
+    if agent == "project":
+        return root / "bin" / "rig-vibe"
+    if agent == "claude":
+        return (pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR")
+                             or pathlib.Path.home() / ".claude") / "bin" / "rig-vibe")
+    return (pathlib.Path(os.environ.get("CODEX_HOME")
+                         or pathlib.Path.home() / ".agents") / "bin" / "rig-vibe")
+
+
+VIBE_NAMES = frozenset({"avery", "joe", "moss", "bea", "rex", "neutral"})
+vibe_state = pathlib.Path(os.environ.get("RIG_VIBE_FILE") or
+                          pathlib.Path.home() / ".rig" / "vibe.json")
+vibe_roots = [("project", vibe_cli_path("project"))]
+for _agent in ("claude", "codex"):
+    if _agent in target_agents:
+        vibe_roots.append((_agent, vibe_cli_path(_agent)))
+
+
+def vibe_executable(path):
+    """Provider roots live under HOME, outside the content anchors."""
+    try:
+        return (path.is_file() and not path.is_symlink()
+                and os.access(path, os.X_OK))
+    except OSError:
+        return False
+
+
+def vibe_state_document(path):
+    """Read the 4 KB machine-wide state without following a leaf symlink."""
+    if path.is_symlink():
+        return None, "symlink"
+    # A FIFO or device at the state path would block open(); only a regular
+    # file is readable state. The CLI refuses anything else and falls back.
+    if not path.is_file():
+        return None, "not a regular file"
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(4097)
+    except OSError as exc:
+        return None, str(exc)
+    if len(raw) > 4096:
+        return None, "oversized"
+    try:
+        return json.loads(raw.decode("utf-8")), None
+    except (UnicodeDecodeError, ValueError):
+        return None, "corrupt"
+
+
+vibe_present = [name for name, path in vibe_roots if vibe_executable(path)]
+vibe_missing = [f"{name} ({path})" for name, path in vibe_roots if name not in vibe_present]
+vibe_recording = (opencode_entries or {}).get("bin/rig-vibe")
+vibe_recorded = (isinstance(vibe_recording, dict) and vibe_recording.get("owner") == "rig"
+                 and "bin/rig-vibe" in manifest_paths)
+if target_metadata_invalid:
+    check("vibe", True, "requires valid install-target metadata", state=SKIPPED)
+else:
+    if vibe_state.is_symlink():
+        state_detail = (f"state file {vibe_state} is a symlink; the CLI refuses it and the "
+                        "shipped default (avery/normal) applies")
+        state_advisory = True
+    elif not vibe_state.exists():
+        state_detail = "shipped default (avery/normal); no state file"
+        state_advisory = False
+    else:
+        state_data, state_error = vibe_state_document(vibe_state)
+        if state_error is not None:
+            state_detail = (f"state file {vibe_state} is {state_error}; the CLI falls "
+                            "back to the shipped default (avery/normal)")
+            state_advisory = True
+        else:
+            name = state_data.get("name") if isinstance(state_data, dict) else None
+            intensity = state_data.get("intensity") if isinstance(state_data, dict) else None
+            if (not isinstance(name, str) or not isinstance(intensity, str)
+                    or not isinstance(state_data, dict)
+                    or state_data.get("schema_version") != 1
+                    or not isinstance(state_data.get("set_at"), str)
+                    or not isinstance(state_data.get("source"), str)
+                    or name not in VIBE_NAMES
+                    or intensity not in ("low", "normal")):
+                state_detail = (f"state file {vibe_state} has an unexpected schema or an "
+                                "unknown name/intensity; the CLI falls back to the shipped "
+                                "default (avery/normal)")
+                state_advisory = True
+            else:
+                state_detail = f"active {name}/{intensity} from {vibe_state}"
+                state_advisory = False
+    roots_detail = ("CLIs present: " + (", ".join(vibe_present) if vibe_present else "none"))
+    if vibe_missing:
+        roots_detail += "; missing: " + ", ".join(vibe_missing)
+    detail = f"{state_detail}; {roots_detail}"
+    project_missing = any(name == "project" for name, _ in vibe_roots if name not in vibe_present)
+    if project_missing and vibe_recorded:
+        check("vibe", False, detail + "; the install records bin/rig-vibe as Rig-owned",
+              fix="preview a Rig installer upgrade to restore the voice CLI")
+    elif project_missing and not vibe_recorded:
+        check("vibe", True,
+              detail + "; voice injection stays off until the upgrade installs the CLI",
+              state=ADVISORY)
+    elif vibe_missing or state_advisory:
+        check("vibe", True,
+              detail + "; the project copy still serves this project",
+              state=ADVISORY)
+    else:
+        check("vibe", True, detail)
+
+# ── OpenCode session-adapter import/export parity (#1074) ───────────────────
+# The runtime loads the TypeScript adapter against the ESM core. A static
+# mismatch fails every imported binding, and the runtime does not report it as
+# a binding failure, so doctor compares the named imports with the exports.
+opencode_session_plugin = root / ".opencode" / "plugins" / "rig-session.ts"
+opencode_session_core = root / ".opencode" / "rig-session" / "core.mjs"
+if target_metadata_invalid:
+    check("opencode_session_import_parity", True,
+          "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_session_import_parity", True, "OpenCode is not selected", state=SKIPPED)
+elif not (opencode_session_plugin.is_file() and opencode_session_core.is_file()):
+    check("opencode_session_import_parity", True,
+          "session adapter files are absent; opencode_session_binding reports that", state=SKIPPED)
+else:
+    try:
+        plugin_text = read(opencode_session_plugin)
+        core_text = read(opencode_session_core)
+        import_match = re.search(
+            r'''import\s*\{([^}]*)\}\s*from\s*["']\.\./rig-session/core\.mjs["']''',
+            plugin_text, re.S)
+        if import_match is None:
+            raise ValueError("no named import from ../rig-session/core.mjs")
+        imported = []
+        for item in import_match.group(1).split(","):
+            name = item.strip().split()
+            if name:
+                imported.append(name[0])
+        exported = set(re.findall(
+            r"export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)",
+            core_text))
+        missing = sorted(name for name in imported if name not in exported)
+    except (OSError, ValueError) as exc:
+        check("opencode_session_import_parity", False,
+              f"cannot compare the installed session adapter pair: {exc}",
+              fix="preview a project-only Rig installer upgrade")
+    else:
+        if missing:
+            check("opencode_session_import_parity", False,
+                  "rig-session.ts imports names the core does not export: " + ", ".join(missing),
+                  fix="preview a project-only Rig installer upgrade to install a matching pair")
+        else:
+            check("opencode_session_import_parity", True,
+                  f"static import/export parity: {len(imported)} named imports resolve")
+
 codex_runtime_id = os.environ.get("CODEX_THREAD_ID", "")
 if target_metadata_invalid:
     check("codex_project_target_runtime", True, "requires valid install-target metadata", state=SKIPPED)

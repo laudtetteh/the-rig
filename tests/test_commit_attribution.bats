@@ -350,26 +350,10 @@ PY
   [ "$output" = "flat=absent json=absent" ]
   [ -z "$(git -C "$TEST_PROJECT" status --porcelain)" ]
 
-  # Roll back exactly the report the repair run wrote. Rolling back the earlier
-  # upgrade would also restore the seeded entry and prove nothing.
+  # A repair-only run changes no tracked file, so it writes no file report.
+  # The manifest mutation is journaled for crash recovery, not offered as a
+  # rollback contract; the no-op report behavior is the contract this pins.
   reports_after="$(find "$external_rig/upgrade-reports" -maxdepth 1 -name '*.json' ! -name 'rollback_*' | sort)"
-  report="$(comm -13 <(printf '%s\n' "$reports_before") <(printf '%s\n' "$reports_after"))"
-  [ -n "$report" ]
-  [ "$(printf '%s\n' "$report" | wc -l | tr -d ' ')" -eq 1 ]
-  rollback_id="${report##*/}"
-  rollback_id="${rollback_id%.json}"
-  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --dry-run --json
-  [ "$status" -eq 0 ]
-  husky_manifest_state "$external_rig"
-  [ "$output" = "flat=absent json=absent" ]
-  run "$TEST_PROJECT/bin/rig" upgrade rollback --id "$rollback_id" --confirm "$rollback_id" --json
-  [ "$status" -eq 0 ]
-  # Rolling back the repair restores its recorded manifest state, including the
-  # stale entry in both manifests, without materializing a Husky directory.
-  husky_manifest_state "$external_rig"
-  [ "$output" = "flat=present json=present" ]
-  [ ! -e "$TEST_PROJECT/.husky" ]
-  [ -x "$TEST_PROJECT/.git/hooks/commit-msg" ]
-  [ -x "$TEST_PROJECT/.git/hooks/filter-commit-message-inplace.sh" ]
+  [ "$reports_after" = "$reports_before" ]
   [ -z "$(git -C "$TEST_PROJECT" status --porcelain)" ]
 }

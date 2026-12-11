@@ -23,6 +23,8 @@ setup() {
   # The Codex adapter refuses to run without a project identity manifest.
   printf 'abc123  .rig/rules/protected-paths.txt\n' > "$RIG_DIR/memory/.rig-manifest"
   touch "$RIG_DIR/memory/.permission-nudge-offered" "$RIG_DIR/memory/.handoff-suggested"
+  # Hermetic vibe state so an installed machine-wide CLI injects no line.
+  export RIG_VIBE_FILE="$BATS_TEST_TMPDIR/vibe.json"
 }
 
 # Create a GitHub-style merge commit and print its full SHA.
@@ -194,4 +196,33 @@ prompt_context() {
   [[ "$output" != *"Open Claude Code"* ]] || return 1
   if grep -Eq 'To silence .*--no-verify' "$CASE_DIR/.husky/post-merge"; then return 1; fi
   [ -f "$RIG_DIR/memory/.post-merge-pending" ]
+}
+
+@test "#1074: the Codex SessionStart context carries the Rig voice line" {
+  cp "$BATS_TEST_DIRNAME/../templates/global/bin/rig-vibe" "$CASE_DIR/bin/rig-vibe"
+  chmod +x "$CASE_DIR/bin/rig-vibe"
+  export RIG_VIBE_FILE="$BATS_TEST_TMPDIR/vibe.json"
+  printf '{"schema_version":1,"name":"joe","intensity":"normal","set_at":"2026-12-11T00:00:00Z","source":"rig-vibe"}\n' \
+    > "$RIG_VIBE_FILE"
+
+  run bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' \
+    _ "$CASE_DIR" '{"hook_event_name":"SessionStart","source":"startup"}'
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+ctx = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+assert "Rig voice: joe (normal)." in ctx, ctx[:400]
+assert ctx.count("Rig voice:") == 1, ctx.count("Rig voice:")
+'
+
+  # The shipped default injects nothing through the adapter either.
+  rm -f "$RIG_VIBE_FILE"
+  run bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' \
+    _ "$CASE_DIR" '{"hook_event_name":"SessionStart","source":"startup"}'
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+ctx = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+assert "Rig voice:" not in ctx, ctx[:400]
+'
 }
