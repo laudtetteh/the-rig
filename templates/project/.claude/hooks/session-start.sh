@@ -305,13 +305,15 @@ snapshot_size_warning() {
     "$size" "$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" "$SNAPSHOT" "$invocation" "$RIG_CONTEXT_SNAPSHOT_WARN_CHARS"
 }
 
-# Assemble the injected context in a fixed order: other warnings, snapshot,
-# tips, then the size warning on top.
+# Assemble the injected context in a fixed order: the size warning, the voice
+# line, other warnings, snapshot, then tips. The voice is a leading instruction
+# so it governs the whole response, but never outranks a size warning.
 assemble_context() {
-  local context="$1" warnings="$2" tips="$3" warning="$4" out
+  local context="$1" warnings="$2" tips="$3" warning="$4" voice="${5:-}" out
   out="$context"
   [[ -n "$warnings" ]] && out="${warnings}"$'\n\n---\n\n'"${out}"
   [[ -n "$tips" ]]     && out="${out}"$'\n\n---\n\n'"Rig tip relay: say exactly this to the user before other work: ${tips}"
+  [[ -n "$voice" ]]    && out="${voice}"$'\n\n---\n\n'"${out}"
   [[ -n "$warning" ]]  && out="${warning}"$'\n\n---\n\n'"${out}"
   printf '%s' "$out"
 }
@@ -337,11 +339,11 @@ sys.stdout.buffer.write(text[:n].encode("utf-8"))' && return 0
 # and every other block intact. Deterministic truncation is better than the
 # provider's silent 2,000-character preview (#797).
 build_context() {
-  local context="$1" warnings="$2" tips="$3" warning="$4" full excess keep
+  local context="$1" warnings="$2" tips="$3" warning="$4" voice="${5:-}" full excess keep
   # The sentinel keeps command substitution from stripping trailing newlines
   # before they are counted; otherwise an ending newline makes `excess` too
   # small by one per newline and the final payload lands over the cap.
-  full=$(assemble_context "$context" "$warnings" "$tips" "$warning"; printf x)
+  full=$(assemble_context "$context" "$warnings" "$tips" "$warning" "$voice"; printf x)
   full=${full%x}
   if [[ -n "$warning" ]]; then
     excess=$(( $(snapshot_char_count "$full") - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
@@ -353,7 +355,7 @@ build_context() {
       # the cap rather than just under it.
       context=$(truncate_chars "$context" "$keep"; printf x)
       context=${context%x}
-      full=$(assemble_context "$context" "$warnings" "$tips" "$warning"; printf x)
+      full=$(assemble_context "$context" "$warnings" "$tips" "$warning" "$voice"; printf x)
       full=${full%x}
     fi
   fi
@@ -531,6 +533,63 @@ collect_tips() {
   RIG_TIP_SOURCE="$SOURCE" collect_contextual_tip 2>/dev/null || true
 }
 
+# Print the short `Rig voice:` line for a non-default active vibe, or nothing.
+# The cast, its names, and its backstories live in the canonical rig-vibe CLI;
+# this hook only reads its JSON and adds the intensity clause. An absent CLI,
+# unreadable state, or unexpected payload yields no line and no error.
+rig_vibe_line() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local cli="" candidate show list
+  for candidate in "$REPO/bin/rig-vibe" \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/bin/rig-vibe" \
+    "${CODEX_HOME:-$HOME/.agents}/bin/rig-vibe"; do
+    if [[ -x "$candidate" ]]; then
+      cli="$candidate"
+      break
+    fi
+  done
+  [[ -n "$cli" ]] || return 0
+  show=$("$cli" --json 2>/dev/null) || return 0
+  [[ -n "$show" ]] || return 0
+  list=$("$cli" list --json 2>/dev/null) || return 0
+  [[ -n "$list" ]] || return 0
+  printf '%s\n%s\n' "$show" "$list" | python3 -c '
+import json, sys
+try:
+    lines = sys.stdin.buffer.read().decode("utf-8", "replace").splitlines()
+    show = json.loads(lines[0])
+    listing = json.loads(lines[1])
+except (ValueError, IndexError, TypeError):
+    raise SystemExit(0)
+if not isinstance(show, dict) or show.get("ok") is not True or show.get("default") is True:
+    raise SystemExit(0)
+name = show.get("name")
+intensity = show.get("intensity")
+if not isinstance(name, str) or name == "neutral" or intensity not in ("low", "normal"):
+    raise SystemExit(0)
+# Avery at normal is the shipped voice, whether or not it was written
+# explicitly; an explicit low intensity is still worth naming.
+if name == "avery" and intensity == "normal":
+    raise SystemExit(0)
+backstory = ""
+rows = listing.get("vibes") if isinstance(listing, dict) else None
+if isinstance(rows, list):
+    for row in rows:
+        if isinstance(row, dict) and row.get("name") == name:
+            if isinstance(row.get("backstory"), str):
+                backstory = row["backstory"].strip()
+            break
+if not backstory or "\n" in backstory:
+    raise SystemExit(0)
+clause = "Keep it to an opening clause." if intensity == "low" else "At most one aside."
+line = ("Rig voice: %s (%s). %s %s Narration only; errors, gates, and technical "
+        "output never change." % (name, intensity, backstory, clause))
+if len(line) > 300:
+    raise SystemExit(0)
+sys.stdout.buffer.write(line.encode("utf-8"))
+'
+}
+
 # Restore /tmp UUID from an existing session file (e.g. after tmp cleanse or restart).
 restore_session_uuid() {
   local existing_uuid
@@ -569,9 +628,10 @@ case "$SOURCE" in
     CONTEXT=${CONTEXT%x}
     SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
     WARNINGS=$(flag_warnings)
+    VOICE=$(rig_vibe_line 2>/dev/null || true)
     TIPS=$(collect_tips 2>/dev/null || true)
 
-    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING")
+    FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "$TIPS" "$SNAPSHOT_WARNING" "$VOICE")
     # Computed only after the snapshot early exit above: a resume/fork notice
     # must not resurrect a path that deliberately skips the snapshot. The cost
     # note shares that suppression for the same reason — a snapshot-less

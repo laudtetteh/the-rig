@@ -305,8 +305,141 @@ PY
   printf '%s' "$output" | python3 -c 'import json,sys; c={i["name"]:i for i in json.load(sys.stdin)["checks"]}; b=c["opencode_session_binding"]; assert b["state"] == "fail", b; assert "bind/resolve probe failed" in b["detail"], b'
 }
 
-@test "session-binding live fixture proves hook exposure and absent parentage" {
-  [ "${RIG_OPENCODE_SESSION_LIVE:-0}" = "1" ] || skip "set RIG_OPENCODE_SESSION_LIVE=1 for the exact installed V2.4.2 session probe"
+@test "#1074: the session adapter injects one voice line and skips a parentID child" {
+  command -v node >/dev/null || skip "node is required for the OpenCode voice unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+const show = (name, intensity, isDefault = false) =>
+  JSON.stringify({ ok: true, default: isDefault, name, intensity })
+const list = (name, backstory) => JSON.stringify({ ok: true, vibes: [{ name, backstory }] })
+const event = (id) => ({ sessionID: "ses_" + id, system: [{ type: "text", text: "system" }] })
+
+// Default and neutral produce no line; unknown or malformed payloads are refused.
+if (core.buildVibeLine(show("avery", "normal", true), list("avery", "Staff engineer.")) !== null)
+  fail("default state produced a line")
+if (core.buildVibeLine(show("neutral", "normal"), list("neutral", "Plain.")) !== null)
+  fail("neutral produced a line")
+for (const bad of [
+  ["", ""],
+  ["{}", "{}"],
+  [JSON.stringify({ ok: true, default: false, name: "joe" }), list("joe", "Plumber.")],
+  [show("joe", "high"), list("joe", "Plumber.")],
+  [show("joe", "normal"), list("joe", "")],
+  [show("joe", "normal"), JSON.stringify({ ok: true, vibes: [] })],
+  // Explicitly written Avery/normal is still the shipped voice.
+  [show("avery", "normal"), list("avery", "Staff engineer.")],
+]) {
+  if (core.buildVibeLine(bad[0], bad[1]) !== null) fail("accepted malformed vibe state")
+}
+
+const line = core.buildVibeLine(show("joe", "normal"), list("joe", "Practical plumber."))
+const expected = "Rig voice: joe (normal). Practical plumber. At most one aside. " +
+  "Narration only; errors, gates, and technical output never change."
+if (line !== expected) fail("unexpected line: " + line)
+if (!core.buildVibeLine(show("joe", "low"), list("joe", "Practical plumber."))
+  .includes("Keep it to an opening clause.")) fail("low intensity clause missing")
+
+const runVibe = async () => ({ show: show("joe", "normal"), list: list("joe", "Practical plumber.") })
+
+// One valid context per session per process, and the line is the only push.
+const rootInjector = core.createVibeInjector({ runVibe, getSession: async () => ({}) })
+const first = event("rootone")
+if (!(await rootInjector(first))) fail("root session did not receive the line")
+if (first.system.length !== 2 || !first.system[1].text.startsWith("Rig voice: joe (normal)."))
+  fail("unexpected system parts")
+const replay = event("rootone")
+if (await rootInjector(replay)) fail("second context re-injected in one process")
+if (replay.system.length !== 1) fail("replay mutated the system parts")
+
+// A parentID child inherits the parent's line: no second injection.
+const childInjector = core.createVibeInjector({
+  runVibe,
+  getSession: async () => ({ parentID: "ses_parent123" }),
+})
+const child = event("childone")
+if (await childInjector(child)) fail("a parentID child received its own line")
+if (child.system.length !== 1) fail("child context was mutated")
+
+// Fail closed: no identity lookup, a failed lookup, and a missing line.
+let threw = false
+try {
+  core.createVibeInjector({ runVibe })
+} catch {
+  threw = true
+}
+if (!threw) fail("injector accepted a missing identity lookup")
+const rejecting = core.createVibeInjector({
+  runVibe,
+  getSession: async () => { throw new Error("lookup failed") },
+})
+if (await rejecting(event("reject"))) fail("delivered after a failed identity lookup")
+const absent = core.createVibeInjector({ runVibe: async () => null, getSession: async () => ({}) })
+if (await absent(event("abs")) ) fail("delivered without a CLI result")
+const noLine = core.createVibeInjector({
+  runVibe: async () => ({ show: show("avery", "normal", true), list: list("avery", "Staff.") }),
+  getSession: async () => ({}),
+})
+if (await noLine(event("none"))) fail("delivered a line for the default vibe")
+JS
+  [ "$status" -eq 0 ]
+
+  # The adapter registers the voice on the context hook and reads the canonical
+  # CLI, rather than holding a copy of the cast.
+  run grep -F 'createVibeInjector' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F 'register.call(ctx.session, "context"' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F '["--json"]' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  run grep -F '["list", "--json"]' "$PLUGIN"
+  [ "$status" -eq 0 ]
+  if grep -Fq 'Staff engineer who has survived' "$PLUGIN"; then return 1; fi
+}
+
+@test "#1074: the bash and OpenCode voice lines are byte-identical" {
+  command -v node >/dev/null || skip "node is required for the cross-provider voice parity test"
+  local project="$BATS_TEST_TMPDIR/vibeparity" bash_line js_line
+  mkdir -p "$project/.claude/hooks" "$project/bin" "$project/.rig/memory/sessions"
+  cp "$REPO_ROOT/templates/project/.claude/hooks/session-start.sh" "$project/.claude/hooks/session-start.sh"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$project/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/global/bin/rig-vibe" "$project/bin/rig-vibe"
+  chmod +x "$project/bin/rig-vibe"
+  printf '# Context Snapshot\n**Last updated:** 2026-12-11 — parity\n' \
+    > "$project/.rig/memory/CONTEXT_SNAPSHOT.md"
+  printf '{"schema_version":1,"name":"joe","intensity":"low","set_at":"2026-12-11T00:00:00Z","source":"rig-vibe"}\n' \
+    > "$BATS_TEST_TMPDIR/vibe.json"
+  git -C "$project" init -q
+  git -C "$project" -c user.name=Test -c user.email=test@example.com \
+    commit --allow-empty -m initial -q
+
+  # The hook's line, extracted from the SessionStart context.
+  bash_line=$(cd "$project" && RIG_VIBE_FILE="$BATS_TEST_TMPDIR/vibe.json" RIG_SESSION_PID="$$" \
+    bash .claude/hooks/session-start.sh <<<'{"source":"startup"}' | python3 -c '
+import json, sys
+ctx = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+for line in ctx.splitlines():
+    if line.startswith("Rig voice: "):
+        print(line)
+        break
+')
+  # The same CLI output through the OpenCode core's builder.
+  js_line=$(RIG_VIBE_FILE="$BATS_TEST_TMPDIR/vibe.json" node --input-type=module - \
+    "$CORE" "$project/bin/rig-vibe" <<'JS'
+import { execFileSync } from "node:child_process"
+const core = await import("file://" + process.argv[2])
+const cli = process.argv[3]
+const show = execFileSync(cli, ["--json"], { encoding: "utf8" })
+const list = execFileSync(cli, ["list", "--json"], { encoding: "utf8" })
+process.stdout.write(core.buildVibeLine(show, list))
+JS
+)
+
+  [ -n "$bash_line" ]
+  [ "$bash_line" = "$js_line" ]
+}
+
+@test "session-binding live fixture proves hook exposure and absent parentage" {  [ "${RIG_OPENCODE_SESSION_LIVE:-0}" = "1" ] || skip "set RIG_OPENCODE_SESSION_LIVE=1 for the exact installed V2.4.2 session probe"
   [ -x "${OPENCODE_BIN:-}" ] || skip "OPENCODE_BIN must name the exact installed OpenCode 2.4.2 binary"
   run python3 "$REPO_ROOT/tests/fixtures/opencode/session-binding-contract.py" "$OPENCODE_BIN"
   [ "$status" -eq 0 ]
