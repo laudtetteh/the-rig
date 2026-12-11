@@ -166,14 +166,18 @@ jobs:
     # Subset (each file's Ubuntu weight is in tests/.ci-shard-weights.json):
     #   install + upgrade smoke: test_install_idempotence (fresh install then
     #     repeated upgrades), test_base_branch_manifest_freshness (sed_inplace
-    #     BSD branch), test_codex_config_merge
+    #     BSD branch), test_codex_config_merge, test_upgrade_reports (#1071:
+    #     installer output reports the physical /private/var target, a
+    #     difference only mktemp-under-/var exposes, i.e. on macOS)
     #   upgrade journal / recovery: test_upgrade_recovery (tac || tail -r,
     #     mktemp journal temp files), test_security_recovery_gates
     #   hooks smoke: test_hook_lifecycle (git hook install + manifest mode via
     #     stat -f), test_commit_policy_runtime and test_commit_attribution
     #     (commit-msg / pre-tool stat -f %m sentinel ages),
     #     test_precommit_skip_list, test_provider_reminders,
-    #     test_contextual_tips (stat -f %m tip throttling)
+    #     test_contextual_tips (stat -f %m tip throttling), and
+    #     test_install_d_part2 (#1071: the next-step and upgrade-report output
+    #     assertions carry the same physical-path comparison)
     #
     # The installed git hooks are #!/bin/sh scripts; on macOS /bin/sh is
     # bash 3.2 in POSIX mode, so the smoke commit exercises them there.
@@ -188,6 +192,11 @@ jobs:
     # so it became the workflow's critical path once the shard weights were
     # fixed. macOS runners are free on public repositories, so the extra job
     # costs wall clock, not money. The smoke install stays on one group only.
+    # #1071 adds two measured files (test_install_d_part2, 320.6 s;
+    # test_upgrade_reports, 460.4 s on Ubuntu) and splits them across the two
+    # groups so neither exceeds ~736 s / ~689 s of Ubuntu weight (~12 min
+    # each). Putting both in "install" would double that group to ~25 min of
+    # macOS runtime for no gain.
     name: macOS bash 3.2 portability subset (${{ matrix.group }})
     runs-on: macos-15
     timeout-minutes: 45
@@ -201,6 +210,7 @@ jobs:
               tests/test_upgrade_recovery.bats
               tests/test_commit_attribution.bats
               tests/test_contextual_tips.bats
+              tests/test_install_d_part2.bats
           - group: install
             files: >-
               tests/test_install_concurrency.bats
@@ -212,6 +222,7 @@ jobs:
               tests/test_precommit_skip_list.bats
               tests/test_security_recovery_gates.bats
               tests/test_interactive_timeout.bats
+              tests/test_upgrade_reports.bats
 
     steps:
       - name: Checkout
