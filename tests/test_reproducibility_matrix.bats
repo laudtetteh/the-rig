@@ -26,6 +26,7 @@ check_structure() {
   python3 - "$1" "$2" <<'PY'
 import importlib.util
 import json
+import os
 import pathlib
 import re
 import sys
@@ -139,7 +140,9 @@ need(
 if not plan_path.is_file():
     problems.append(f"case plan is missing: {plan_path}")
 else:
-    module_path = plan_path.parent / "repro-matrix-plan.py"
+    module_path = pathlib.Path(
+        os.environ.get("REPRO_PLAN_MODULE", plan_path.parent / "repro-matrix-plan.py")
+    )
     spec = importlib.util.spec_from_file_location("repro_matrix_plan", module_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -156,7 +159,7 @@ else:
         expected = {
             "version": {"previous", "current"},
             "tracking": {"repo", "local", "external", "stealth"},
-            "providers": {"claude", "codex", "opencode", "all"},
+            "providers": {"claude", "codex", "opencode", "both", "all"},
             "class": {"pristine", "customized", "conflict"},
         }
         for axis, values in expected.items():
@@ -260,7 +263,7 @@ PY
   run python3 "$VALIDATOR" "$PLAN"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   case "$output" in
-    *"96 product cells"*) ;;
+    *"120 product cells"*) ;;
     *) echo "validator output did not report the full product: $output"; return 1 ;;
   esac
 }
@@ -343,6 +346,35 @@ json.dump(document, open(sys.argv[2], "w"))
 PY
   run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/dimension.json"
   [ "$status" -ne 0 ]
+}
+
+@test "seeded: dropping the both provider from the axis fails the plan" {
+  python3 - "$PLAN" "$BATS_TEST_TMPDIR/no-both.json" <<'PP'
+import json, sys
+
+document = json.load(open(sys.argv[1]))
+document["axes"]["providers"].remove("both")
+document["cases"] = [case for case in document["cases"] if case["providers"] != "both"]
+kept = []
+for rule in document["exclusions"]:
+    values = rule["when"].get("providers")
+    if values is None:
+        kept.append(rule)
+        continue
+    remaining = [value for value in values if value != "both"]
+    if not remaining:
+        continue
+    rule["when"]["providers"] = remaining
+    kept.append(rule)
+document["exclusions"] = kept
+json.dump(document, open(sys.argv[2], "w"))
+PP
+  REPRO_PLAN_MODULE="$VALIDATOR" run check_structure "$WORKFLOW" "$BATS_TEST_TMPDIR/no-both.json"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"providers dimension"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
 
 @test "seeded: a workflow without the rollback assertion is rejected" {

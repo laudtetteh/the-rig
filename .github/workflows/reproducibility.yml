@@ -34,9 +34,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  EVIDENCE_DIR: ${{ runner.temp }}/repro-evidence
-
 jobs:
   plan:
     name: plan repro matrix
@@ -70,9 +67,10 @@ jobs:
     name: repro (${{ matrix.case }})
     needs: plan
     runs-on: ubuntu-24.04
-    # Per-cell hard stop. A cell is one baseline install plus three upgrades;
-    # locally that is ~6 minutes under load, so 20 minutes means "hung".
-    timeout-minutes: 20
+    # Per-cell hard stop. A cell is one baseline install plus three upgrades.
+    # A local cell measured 17.4 minutes on a machine also running the full
+    # test suite, so 20 minutes left no margin for a slower hosted runner.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -97,6 +95,10 @@ jobs:
           REPO="$PWD"
           CASE_ID="${VERSION_AXIS}/${TRACKING}/${PROVIDERS}/${CLASS}"
           MARKER="<!-- repro-matrix user edit -->"
+          # RUNNER_TEMP is a shell variable; `runner.temp` is not available in
+          # workflow-level env and a top-level reference makes GitHub reject the
+          # whole workflow with startup_failure.
+          EVIDENCE_DIR="$RUNNER_TEMP/repro-evidence"
           mkdir -p "$EVIDENCE_DIR"
 
           WORK="$(mktemp -d)"
@@ -506,6 +508,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: repro-${{ matrix.version }}-${{ matrix.tracking }}-${{ matrix.providers }}-${{ matrix.class }}
-          path: ${{ env.EVIDENCE_DIR }}
+          path: ${{ runner.temp }}/repro-evidence
           retention-days: 14
           if-no-files-found: ignore

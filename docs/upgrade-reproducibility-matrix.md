@@ -55,7 +55,7 @@ exists so that "an upgrade preserves user work and then stops changing the
 tree" is proven against real installers, not only against the unit-level merge
 cases.
 
-One job per cell, each bounded at 20 minutes and independent:
+One job per cell, each bounded at 30 minutes and independent:
 
 1. check out with tags, and archive one release baseline
    (`previous` = the newest tag below `VERSION`, or `current` = `HEAD`);
@@ -92,15 +92,15 @@ One job per cell, each bounded at 20 minutes and independent:
 |---|---|
 | installer version | `previous` (newest tag below `VERSION`), `current` (`HEAD`) |
 | tracking mode | `repo`, `local`, `external`, `stealth` |
-| provider set | `claude`, `codex`, `opencode`, `all` |
+| provider set | `claude`, `codex`, `opencode`, `both`, `all` |
 | customization class | `pristine`, `customized`, `conflict` |
 
-The product is 96 cells; 24 are scheduled and the other 72 are excluded with a
+The product is 120 cells; 26 are scheduled and the other 94 are excluded with a
 written reason. The scheduled set is: every tracking mode × every class at the
-previous baseline with `claude` (12), provider coverage at `repo`/`pristine`
-(3), the `all` provider with both customization classes (2), current-baseline
-`pristine` at every tracking mode (4), and current-baseline provider coverage
-(3). `tests/repro-matrix-cases.json` is the single source; it cannot drift into
+previous baseline with `claude` (12), every provider at `repo`/`pristine` (4),
+the `all` provider with both customization classes (2), current-baseline
+`pristine` at every tracking mode (4), and every provider at current `repo`
+(4). `tests/repro-matrix-cases.json` is the single source; it cannot drift into
 a green no-op because `tests/repro-matrix-plan.py` fails when a combination is
 neither scheduled nor excluded, when an exclusion has no substantive reason,
 when a case is duplicated, or when an axis value loses its last case.

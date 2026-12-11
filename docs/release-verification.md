@@ -71,9 +71,9 @@ shortcut around a conflict.
 `pull_request`, it is not in the required-check list above, and a red cell must
 not block an unrelated PR. It runs nightly and on manual dispatch.
 
-It covers 24 installer-level cells: installer version (`previous` release tag,
+It covers 26 installer-level cells: installer version (`previous` release tag,
 or `current` HEAD) × tracking mode (`repo`, `local`, `external`, `stealth`) ×
-provider set (`claude`, `codex`, `opencode`, `all`) × customization class
+provider set (`claude`, `codex`, `opencode`, `both`, `all`) × customization class
 (`pristine`, one appended customization, one conflicting rewrite). Each cell
 installs the baseline with **that release's own installer**, upgrades with the
 installer under test three times, and requires: exit 0, the user customization
