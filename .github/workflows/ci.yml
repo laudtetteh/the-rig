@@ -363,3 +363,39 @@ jobs:
 
       - name: Scan repository for secrets
         run: gitleaks detect --source . --redact --verbose
+
+  # One stable required check for the merge ruleset (#1077). Shard job names
+  # embed their planned weight, so a re-plan changes the name and a rule pinned
+  # to it silently stops matching. Branch protection requires only this
+  # aggregate; it fails if any dependency did not succeed.
+  ci-gate:
+    name: ci gate
+    if: always()
+    needs: [plan-shards, test, test-shard-coverage, macos-portability, static, security-recovery]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Fail when any required job did not succeed
+        env:
+          PLAN: ${{ needs.plan-shards.result }}
+          TEST: ${{ needs.test.result }}
+          COVERAGE: ${{ needs.test-shard-coverage.result }}
+          MACOS: ${{ needs.macos-portability.result }}
+          STATIC: ${{ needs.static.result }}
+          SECURITY: ${{ needs.security-recovery.result }}
+        run: |
+          fail=0
+          for entry in \
+            "plan bats shards:$PLAN" \
+            "bats test suite:$TEST" \
+            "bats test suite (shard coverage check):$COVERAGE" \
+            "macOS bash 3.2 portability subset:$MACOS" \
+            "shell and static checks:$STATIC" \
+            "security and recovery gates:$SECURITY"; do
+            result="${entry##*:}"
+            printf '%s: %s\n' "${entry%:*}" "$result"
+            if [ "$result" != "success" ]; then
+              fail=1
+            fi
+          done
+          exit "$fail"

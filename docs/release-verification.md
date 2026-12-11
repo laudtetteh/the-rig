@@ -54,6 +54,9 @@ The required checks are:
 6. `security and recovery gates` — focused path, symlink, permission,
    redaction, and upgrade-recovery regression tests plus gitleaks.
 7. GitGuardian — hosted secret scanning for the repository and pull request.
+8. `ci gate` — the single aggregate check required by branch protection. It
+   needs every job above and fails if any result is not `success`, so a shard
+   re-plan cannot change a required check name out from under the ruleset.
 
 If an upgrade is interrupted by a failed write, permission error, process exit,
 or disk-full condition, the operator must preserve the failure output, inspect
@@ -94,10 +97,11 @@ settings, not code. An owner must, after this workflow is on `main`:
    **Settings → Branches → Add branch protection rule** for a classic rule) and
    target `main`.
 2. Enable **Require a pull request before merging**.
-3. Enable **Require status checks to pass**, and select the CI jobs above —
-   they are the same names the queue will run. Do not select `review label
-   gate`: it does not run for `merge_group`, so the queue would wait for a check
-   that never reports.
+3. Enable **Require status checks to pass** and select **`ci gate`** — the
+   aggregate job in `ci.yml` — plus `GitGuardian` at PR level. Do **not** select
+   the individual shard jobs: their names embed their planned weight and drift on
+   every re-plan. Do not select `review label gate`: it does not run for
+   `merge_group`, so the queue would wait for a check that never reports.
 4. Enable **Require merge queue**, choosing the merge method (squash, merge, or
    rebase), the maximum number of PRs per group, and a check timeout. Groups
    larger than one run the earlier queued PRs in the combined candidate, which
@@ -106,20 +110,46 @@ settings, not code. An owner must, after this workflow is on `main`:
    the queue run appears under `gh-readonly-queue/main/pr-<n>-<sha>` with the
    full matrix, not just the PR's checks.
 
-The required list has three naming traps. Shard checks are named with their
+The required list has three naming traps: weight-bearing shard names, GitGuardian on `merge_group` refs, and `review label gate`. Shard checks are named with their
 planned weight (`bats test suite (shard 3, ~693.7s)`), so a re-plan that changes
 the shard count or any weight changes the name and a rule pinned to it silently
-stops matching — prefer the names that embed no computed value (`plan bats
-shards`, `bats test suite (shard coverage check)`, `shell and static checks`,
-`security and recovery gates`) and re-check the list after every shard re-plan.
-Confirm that GitGuardian reports on `merge_group` refs before requiring it for
-the queue; if it does not, keep it required on pull requests and leave it out of
-the queue's set, or every candidate waits for a check that never reports. Never
+stops matching — this is why `ci gate` exists as the single stable aggregate;
+select it, not the shard names. Confirm that GitGuardian reports on
+`merge_group` refs before requiring it for the queue; if it does not, keep it
+required on pull requests and leave it out of the queue's set, or every
+candidate waits for a check that never reports. Never
 select `review label gate` for the queue: it is intentionally not triggered for
 merge groups.
 
 Until step 5 succeeds, nothing has changed: the trigger alone tests candidates
 only if a queue produces them.
+
+## Aggregate CI gate (#1077)
+
+Branch protection requires one stable check, **`ci gate`**, instead of the
+weight-bearing shard names. The `ci-gate` job needs every required job
+(`plan-shards`, `test`, `test-shard-coverage`, `macos-portability`, `static`,
+`security-recovery`) and fails if any result is not `success`. Shard job names
+embed their planned weight (`bats test suite (shard 3, ~693.7s)`), so requiring
+them directly means a re-plan changes the name and the rule silently stops
+matching.
+
+Rules for any test change:
+
+- Every new `tests/*.bats` file gets a measured weight in
+  `tests/.ci-shard-weights.json` or `tests/.ci-shard-weights.d/<file>.json` in
+  the same PR. The planner refuses without one.
+- No shard may exceed 15 minutes of planned weight. If a file would push a shard
+  over, split it at `@test` boundaries (move blocks verbatim, lift helpers into
+  the header); never weaken, skip, or move a test out of the matrix.
+- Re-measure from a completed hosted run (`tests/measure-ci-timings.py`), not
+  from a guess. A provisional local weight records that fact and is replaced by
+  the first green per-file TAP timing.
+- A `SHARD_COUNT` change re-plans the matrix, updates the docs, and is validated
+  by `tests/test_ci_shard_planner.bats`; the aggregate gate keeps the required
+  check stable across that change.
+- `tests/test_ci_gate.bats` fails if the aggregate stops needing a required job,
+  stops using `if: always()`, or stops failing on a non-success.
 
 ## Downstream upgrade policy classes (issue #564)
 
