@@ -38,32 +38,20 @@ upgrades and interrupted operations:
 
 ## Required hosted checks
 
-The required checks are:
+Branch protection requires exactly two contexts:
 
-1. `plan bats shards` — builds the weighted shard matrix.
-2. `bats test suite` — complete `bats tests/` coverage, sharded.
-3. `bats test suite (shard coverage check)` — verifies every `tests/*.bats`
-   file was claimed by some shard. Sharding's own failure mode is a file
-   silently belonging to no shard and therefore never running.
-4. `macOS bash 3.2 portability subset` — checks the selected installer, command,
-   hook and CLI paths on macOS's stock Bash. Runs as two parallel matrix groups
-   (`install`, `hooks`) so the subset does not become the workflow's critical
-   path; every file in the subset belongs to exactly one group.
-5. `shell and static checks` — Bash syntax, Python compilation, ShellCheck, and
-   whitespace/error checks.
-6. `security and recovery gates` — focused path, symlink, permission,
-   redaction, and upgrade-recovery regression tests plus gitleaks.
-7. GitGuardian — hosted secret scanning for the repository and pull request.
-8. `ci gate` — the single aggregate check required by branch protection. It
-   needs every job above and fails if any result is not `success`, so a shard
-   re-plan cannot change a required check name out from under the ruleset.
+1. **`ci gate`** — the single aggregate. It needs every matrix, static,
+   security, and macOS job in `ci.yml` and fails if any result is not `success`,
+   so a shard re-plan cannot change a required check name out from under the
+   ruleset. This is the migration path away from pinning weight-bearing names.
+2. **`GitGuardian Security Checks`** — the exact reported context name.
 
-If an upgrade is interrupted by a failed write, permission error, process exit,
-or disk-full condition, the operator must preserve the failure output, inspect
-the generated summary and backup state, and use the documented repair or
-rollback path. A rerun is acceptable only after the interrupted state is
-resolved and the result is idempotent. Do not delete backups or manifests as a
-shortcut around a conflict.
+The jobs behind the gate are: `plan bats shards`; `bats test suite` (sharded);
+`bats test suite (shard coverage check)`; `macOS bash 3.2 portability subset`
+(two groups, `install` and `hooks`); `shell and static checks`; and `security
+and recovery gates`. They are required *through* `ci gate`, never individually:
+shard names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
+so a re-plan changes the name and a rule pinned to it silently stops matching.
 
 ## Optional nightly reproducibility matrix (#928)
 
@@ -93,69 +81,42 @@ upgrade engine, and after a release tag when the new adjacent pair should be
 covered. Do not add it to branch protection until it has a hosted green and a
 measured per-job runtime; the required-check list above stays the authority.
 
-## Merge queue: gate on the combined result (#1060)
+## Combined-result gate (#1060, #1077)
 
-These checks cover a pull request's own head. They do not cover the tree
-produced when a *different* green PR merges first: on 2026-12-10, #1046 and
-#1040 each passed CI, both touched the same generated artifact (the committed
-Bash-guard snapshot in `POST_MERGE_WORKFLOW.md`), and the second merge turned
-`main` red because no run ever built the combination. A red `main` then blocks
-every open PR until a follow-up lands.
+A pull request's own checks do not cover the tree produced when a *different*
+green PR merges first: on 2026-12-10, #1046 and #1040 each passed CI, both
+touched the same generated artifact (the committed Bash-guard snapshot in
+`POST_MERGE_WORKFLOW.md`), and the second merge turned `main` red because no run
+ever built the combination.
 
-`ci.yml` therefore also triggers on `merge_group`. With a merge queue enabled,
-GitHub builds a candidate from the current base plus earlier queued PRs plus the
-next PR, emits `merge_group`, and runs the same `plan bats shards` → shard →
-shard-coverage → macOS → static → security matrix on that candidate. A candidate
-that fails is dropped from the queue instead of reddening `main`. The workflow
-has no `paths:` filter and no event-name conditions, so a candidate always gets
-the complete matrix rather than a diff-derived subset; the shard planner is
-event-independent and plans from the full `tests/*.bats` inventory.
+GitHub's merge queue would build that candidate from the current base plus
+earlier queued PRs plus the next PR, and `ci.yml` still triggers on
+`merge_group` for it. **This repository cannot enable the queue:** the API
+rejected the `merge_queue` rule with a 422. The enforced equivalent is the
+ruleset's **branches must be up to date** requirement, which forces a fresh run
+on the merged-from `main` before any PR can merge, plus the `ci gate` aggregate
+on that run. Do not instruct an owner to enable a queue that cannot be created.
 
-`review-label.yml` intentionally does **not** run for `merge_group`. It reads
-labels from a pull request, and a merge group is a merge commit with no
-`pull_request` payload; the review label is a property of the PR and was already
-checked there. Do not add it to the queue's required checks.
+The `merge_group` trigger therefore remains dormant until GitHub supports the
+rule for this repository; keep it, because the workflow is event-independent
+and a future queue needs no code change. `review-label.yml` intentionally does
+not run for `merge_group` (no pull-request payload).
 
-### Owner action: enable the queue on `main`
+## Owner action: verify the ruleset
 
-The repository cannot turn this on for itself — branch protection is repository
-settings, not code. An owner must, after this workflow is on `main`:
+Branch protection is repository settings, not code. The owner action is:
 
-1. Open **Settings → Rules → Rulesets → New ruleset → New branch ruleset** (or
-   **Settings → Branches → Add branch protection rule** for a classic rule) and
-   target `main`.
-2. Enable **Require a pull request before merging**.
-3. Enable **Require status checks to pass** and select **`ci gate`** — the
-   aggregate job in `ci.yml` — plus `GitGuardian` at PR level. Do **not** select
-   the individual shard jobs: their names embed their planned weight and drift on
-   every re-plan. Do not select `review label gate`: it does not run for
-   `merge_group`, so the queue would wait for a check that never reports.
-4. Enable **Require merge queue**, choosing the merge method (squash, merge, or
-   rebase), the maximum number of PRs per group, and a check timeout. Groups
-   larger than one run the earlier queued PRs in the combined candidate, which
-   is the cross-PR coverage this gate exists for.
-5. Save, then confirm on a real PR: choose **Merge when ready**, and check that
-   the queue run appears under `gh-readonly-queue/main/pr-<n>-<sha>` with the
-   full matrix, not just the PR's checks.
-
-The required list has three naming traps: weight-bearing shard names, GitGuardian on `merge_group` refs, and `review label gate`. Shard checks are named with their
-planned weight (`bats test suite (shard 3, ~693.7s)`), so a re-plan that changes
-the shard count or any weight changes the name and a rule pinned to it silently
-stops matching — this is why `ci gate` exists as the single stable aggregate;
-select it, not the shard names. Confirm that GitGuardian reports on
-`merge_group` refs before requiring it for the queue; if it does not, keep it
-required on pull requests and leave it out of the queue's set, or every
-candidate waits for a check that never reports. Never
-select `review label gate` for the queue: it is intentionally not triggered for
-merge groups.
-
-Until step 5 succeeds, nothing has changed: the trigger alone tests candidates
-only if a queue produces them.
+1. **Settings → Rules → Rulesets → `main`** (ruleset `29257390`): require a pull
+   request, require **`ci gate`** and **`GitGuardian Security Checks`**, and
+   require branches to be up to date.
+2. Do **not** select individual shard jobs or `review label gate`.
+3. Confirm on a real PR that `ci gate` reports and a green PR is mergeable.
 
 ## Aggregate CI gate (#1077)
 
-Branch protection requires one stable check, **`ci gate`**, instead of the
-weight-bearing shard names. The `ci-gate` job needs every required job
+Branch protection requires one stable aggregate, **`ci gate`**, plus
+**`GitGuardian Security Checks`**, instead of the weight-bearing shard names.
+The `ci-gate` job needs every required job
 (`plan-shards`, `test`, `test-shard-coverage`, `macos-portability`, `static`,
 `security-recovery`) and fails if any result is not `success`. Shard job names
 embed their planned weight (`bats test suite (shard 3, ~693.7s)`), so requiring
