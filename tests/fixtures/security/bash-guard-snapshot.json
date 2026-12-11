@@ -101,7 +101,7 @@
    "path": "templates/project/.claude/commands/rig-handoff.md"
   },
   {
-   "command": "bash \"$RIG_DIR/contextual-tips.sh\" --list\nbash \"$RIG_DIR/contextual-tips.sh\" --show debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --reset debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --reset",
+   "command": "bash \"$RIG_DIR/contextual-tips.sh\" --list\nbash \"$RIG_DIR/contextual-tips.sh\" --show debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --mark debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --reset debug-errors\nbash \"$RIG_DIR/contextual-tips.sh\" --reset",
    "hook": "deny",
    "line": 56,
    "opencode": "deny",
