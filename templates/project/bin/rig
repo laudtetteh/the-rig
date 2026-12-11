@@ -4220,6 +4220,7 @@ def vibe_cli_path(agent):
                          or pathlib.Path.home() / ".agents") / "bin" / "rig-vibe")
 
 
+VIBE_NAMES = frozenset({"avery", "joe", "moss", "bea", "rex", "neutral"})
 vibe_state = pathlib.Path(os.environ.get("RIG_VIBE_FILE") or
                           pathlib.Path.home() / ".rig" / "vibe.json")
 vibe_roots = [("project", vibe_cli_path("project"))]
@@ -4241,6 +4242,10 @@ def vibe_state_document(path):
     """Read the 4 KB machine-wide state without following a leaf symlink."""
     if path.is_symlink():
         return None, "symlink"
+    # A FIFO or device at the state path would block open(); only a regular
+    # file is readable state. The CLI refuses anything else and falls back.
+    if not path.is_file():
+        return None, "not a regular file"
     try:
         with open(path, "rb") as handle:
             raw = handle.read(4097)
@@ -4280,9 +4285,12 @@ else:
             intensity = state_data.get("intensity") if isinstance(state_data, dict) else None
             if (not isinstance(name, str) or not isinstance(intensity, str)
                     or not isinstance(state_data, dict)
-                    or state_data.get("schema_version") != 1):
-                state_detail = (f"state file {vibe_state} has an unexpected schema; the CLI "
-                                "falls back to the shipped default (avery/normal)")
+                    or state_data.get("schema_version") != 1
+                    or name not in VIBE_NAMES
+                    or intensity not in ("low", "normal")):
+                state_detail = (f"state file {vibe_state} has an unexpected schema or an "
+                                "unknown name/intensity; the CLI falls back to the shipped "
+                                "default (avery/normal)")
                 state_advisory = True
             else:
                 state_detail = f"active {name}/{intensity} from {vibe_state}"

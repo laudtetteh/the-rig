@@ -6333,7 +6333,7 @@ migrate_pre_split_global_brain() {
 # The catalog is a shell script, so the incoming content is parsed before the
 # live file is replaced and restored from the upgrade backup if the installed
 # copy ever fails `bash -n`.
-CONTEXTUAL_TIPS_LEGACY_SHA256="52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8 03cb600d6f54bbffd851d30034a4c934e952f6f83d5d93ff0f2db1b131311038 70acd5c4655a9431c542ce35751de385a4eb30391c68737c58c1770b584d1cdd 4ec93c369a4017b3f1e9684332a525cbce989c962ee924b0a64843ebaccef96f db6afeda804a34a4f87883047a192a1b6740ec98744221e1891862209d9b6750"
+CONTEXTUAL_TIPS_LEGACY_SHA256="52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8 03cb600d6f54bbffd851d30034a4c934e952f6f83d5d93ff0f2db1b131311038 206cee5b6d8307daa83f8412c46810ff253b494c62f6d3ff3d5f9fd8ebd3bf7a 7cd1963b11f38036923f0ab1f5bd165171dac419e3ac9704f4f1dcd4b7c8f299 70acd5c4655a9431c542ce35751de385a4eb30391c68737c58c1770b584d1cdd 4ec93c369a4017b3f1e9684332a525cbce989c962ee924b0a64843ebaccef96f db6afeda804a34a4f87883047a192a1b6740ec98744221e1891862209d9b6750"
 
 migrate_contextual_tips_catalog() {
   local src="$1" dest="$2" base="$3" rel="$4" manifest_file="${5:-$MANIFEST_FILE}"
@@ -6384,8 +6384,9 @@ migrate_contextual_tips_catalog() {
     fi
     if ! bash -n "$dest" 2>/dev/null; then
       warn "Installed tip catalog failed validation; restoring your file: ${rel}"
-      if [[ -n "${BACKUP_DIR:-}" && -f "$BACKUP_DIR/$rel" ]]; then
-        cp -p "$BACKUP_DIR/$rel" "$dest"
+      local _restore_rel="${dest#"$base"/}"
+      if [[ -n "${BACKUP_DIR:-}" && -f "$BACKUP_DIR/$_restore_rel" ]]; then
+        cp -p "$BACKUP_DIR/$_restore_rel" "$dest"
       fi
       record_upgrade_result skipped-customized "$rel"
       return 0

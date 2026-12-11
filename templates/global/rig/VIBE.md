@@ -287,7 +287,7 @@ messages, PR text, or anything a user pastes into a ticket.
 
 The CLI is one canonical implementation, from the project repository root at `templates/global/bin/rig-vibe`, copied byte-equal to
 `$CLAUDE_DIR/bin/rig-vibe`, `${CODEX_HOME:-$HOME/.agents}/bin/rig-vibe`, and
-`$REPO/bin/rig-vibe`. This file is copied to the Claude and Codex global roots
-under `rig/VIBE.md` and to `$RIG_DIR/VIBE.md`. Provider copies are never
+`$REPO/bin/rig-vibe`. This file is copied to the Claude global root as `VIBE.md`, the Codex global
+root as `rig/VIBE.md`, and `$RIG_DIR/VIBE.md`. Provider copies are never
 hand-edited; parity is tested. `bin/rig` does not dispatch a `vibe` subcommand in
 v1.

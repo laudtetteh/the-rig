@@ -2,8 +2,9 @@
 
 Rig tips are short, deterministic suggestions that teach one workflow at the
 moment its evidence appears. They are product text, not documentation the agent
-reads later: at most one tip is injected per session per process, and only by
-the providers with a verified injection path.
+reads later: at most one tip is injected at session start and at most one more
+mid-session, per session per process, and only by the providers with a verified
+injection path.
 
 ## Delivery and cadence
 
@@ -15,7 +16,9 @@ the providers with a verified injection path.
   first model request of a user session, using the verified `context` hook's
   mutable `system` parts. Invocations render as `/rig-x`. The adapter attempts
   once per native session per process, skips `parentID` children (subagents)
-  but not user forks, runs the catalog locally with a 2 s bound, injects only
+  but not user forks, delivers only on the tested 2.4.2 standalone `context` path; on the pinned 2.5.0
+runtime tips stay off until the fresh-load probe passes. It runs the catalog
+locally with a 2 s bound, injects only
   catalog copy, and writes the sentinel only after the part reaches `system`.
 - Selection sources are `startup`, `resume`, `prompt`, and `fork`. At most
   **one** tip is delivered per session start; `UserPromptSubmit` is capped at

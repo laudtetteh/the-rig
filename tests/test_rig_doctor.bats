@@ -2068,6 +2068,31 @@ assert "bin/rig-vibe" in v["detail"], v
 assert "upgrade" in v.get("fix",""), v'
 }
 
+@test "#1074: a non-regular voice state is advisory and never hangs" {
+  rm -f "$HOME/.rig/vibe.json"
+  mkdir -p "$HOME/.rig"
+  mkfifo "$HOME/.rig/vibe.json"
+  run rig_timeout 5 "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "advisory", v
+assert "not a regular file" in v["detail"], v'
+  rm -f "$HOME/.rig/vibe.json"
+}
+
+@test "#1074: an unknown voice name or intensity is advisory" {
+  mkdir -p "$HOME/.rig"
+  printf '{"schema_version":1,"name":"bogus","intensity":"high"}\n' > "$HOME/.rig/vibe.json"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+v=c["vibe"]
+assert v["state"] == "advisory", v
+assert "falls back" in v["detail"], v'
+  rm -f "$HOME/.rig/vibe.json"
+}
+
 @test "#1076: Codex hook trust fails when no approval is recorded and advises when it is" {
   mkdir -p "$CASE_DIR/.codex/hooks"
   printf '{"schema_version":1,"agents":["codex"]}\n' > "$CASE_DIR/.rig/install-targets.json"

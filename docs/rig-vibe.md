@@ -36,7 +36,7 @@ Rig directory.
 | `rig-vibe [--json]` | Show the active name, intensity, source, and path | no |
 | `rig-vibe list [--json]` | Cast plus one-line backstories | no |
 | `rig-vibe set <name> [--intensity low\|normal]` | Switch now and for the next session | yes |
-| `rig-vibe preview <name> [--intensity low\|normal]` | 3–5 sample lines | no |
+| `rig-vibe preview <name> [--intensity low\|normal]` | 3 sample lines at `low`, 4 at `normal` | no |
 | `rig-vibe intensity low\|normal` | Change intensity only | yes |
 | `rig-vibe off` | Write `neutral` | yes |
 | `rig-vibe reset` | Delete the file, restoring the shipped default | yes |

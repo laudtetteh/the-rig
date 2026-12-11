@@ -115,6 +115,14 @@ is_rig_owned_stub() {
   is_rig_owned_stub "bin/rig"
 }
 
+@test "tip catalog adoption covers every shipped catalog hash" {
+  local line count
+  line="$(grep -m1 '^CONTEXTUAL_TIPS_LEGACY_SHA256=' "$INSTALLER")"
+  [ -n "$line" ]
+  count="$(printf '%s\n' "$line" | grep -oE '[0-9a-f]{64}' | sort -u | wc -l | tr -d ' ')"
+  [ "$count" -ge 7 ]
+}
+
 @test "is_rig_owned: shipped command helpers and sprint skill are Rig-owned" {
   local definition
   definition="$(awk '/^is_rig_owned\(\) \{/{found=1} found{print} found && /^\}/{exit}' "$INSTALLER")"
@@ -1197,4 +1205,3 @@ assert ".rig/contextual-tips.sh" not in json.load(open(sys.argv[1], encoding="ut
 PY
   [ "$status" -eq 0 ]
 }
-
