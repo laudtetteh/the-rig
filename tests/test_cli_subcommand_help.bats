@@ -51,6 +51,11 @@ sprint status
 task inventory
 pr review-metadata
 upgrade rollback
+upgrade reports prune
+upgrade backups prune
+upgrade quarantine list
+upgrade quarantine restore
+upgrade quarantine purge
 worktree bootstrap
 base-remote
 EOF

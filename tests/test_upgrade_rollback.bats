@@ -733,3 +733,58 @@ PYEOF
 }
 
 # ── Flag handling ────────────────────────────────────────────────────────────
+
+# ── Retention coexistence (issue #928) ───────────────────────────────────────
+# Retention must never trade away the rollback path it coexists with. A
+# confirmed prune keeps the newest report (the one --last selects) and the
+# finalized backup directory that report's changes were taken from, so a
+# rollback still plans cleanly after both prunes have run.
+_aged_entry() {
+  python3 -c '
+import os, sys, time
+stamp = time.time() - float(sys.argv[2]) * 86400
+os.utime(sys.argv[1], (stamp, stamp))
+' "$1" "$2"
+}
+
+@test "retention: confirmed prunes keep the report and backup a rollback still needs" {
+  _upgraded_project
+  local report_id index id dir
+  report_id="$(_rollback_id)"
+
+  # Twelve aged reports and six aged backup transactions, so both default keep
+  # budgets (10 and 5) have real candidates to move.
+  for index in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    id="$(printf '202001%02d_000000_%d' "$index" "$((90000 + index))")"
+    printf '{"schema_version":1,"rollback_id":"%s","changes":[]}\n' "$id" \
+      > "$TEST_PROJECT/.rig/upgrade-reports/$id.json"
+    _aged_entry "$TEST_PROJECT/.rig/upgrade-reports/$id.json" 30
+  done
+  for index in 1 2 3 4 5 6; do
+    id="$(printf '202002%02d_000000_%d' "$index" "$((91000 + index))")"
+    dir="$TEST_PROJECT/.rig-backup/$id"
+    mkdir -p "$dir/.claude"
+    printf 'aged backup %s\n' "$id" > "$dir/.claude/file.md"
+    _aged_entry "$dir" 30
+  done
+
+  rig upgrade reports prune --confirm
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_PROJECT/.rig/upgrade-reports/$report_id.json" ]
+  [ -d "$TEST_PROJECT/.rig/upgrade-reports/$report_id.metadata" ]
+
+  rig upgrade backups prune --confirm
+  [ "$status" -eq 0 ]
+  [ -d "$TEST_PROJECT/.rig-backup/$report_id" ]
+
+  rig upgrade rollback --last --dry-run --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["rollback_id"] == sys.argv[1], d
+assert d["refused"] == [], d["refused"]
+print("ok")
+' "$report_id" <<< "$output"
+  [ "$output" = "ok" ]
+}
