@@ -27,6 +27,12 @@ setup() {
   git -C "$TEST_PROJECT" config user.email "test@example.com"
   git -C "$TEST_PROJECT" config user.name "Test"
   GLOBAL_REPORTS="$TEST_HOME/.rig/upgrade-reports"
+  # Ambient provider overrides would aim the run at the caller's real roots and
+  # let the Codex cases write outside the sandbox. Same rule as
+  # tests/test_provider_config_dirs.bats. The two terminal markers are cleared
+  # too so the notification channel is decided only by the TERM_PROGRAM a test
+  # sets, not by the terminal this suite happens to run in.
+  unset CLAUDE_CONFIG_DIR CODEX_HOME KITTY_WINDOW_ID GHOSTTY_RESOURCES_DIR
 }
 
 teardown() { rm -rf "$TEST_ROOT"; }
@@ -305,6 +311,79 @@ print('ok')
   # The global report records the origin project for audit, not authorization.
   [ "$(_global_field "d['origin_project']['target']")" = "$(cd "$TEST_PROJECT" && pwd -P)" ]
   [ "$(_global_field "d['layer']")" = "global" ]
+}
+
+# ── Writes outside the copy path ─────────────────────────────────────────────
+
+@test "global report: a notifications upgrade records the helper and settings.json" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+
+  # A converged install with --notifications changes exactly these two files,
+  # and nothing else in the global layer records them: before the review fix
+  # this run mutated global files and wrote no report at all.
+  run env HOME="$TEST_HOME" TERM_PROGRAM=iTerm.app bash "$INSTALLER" --global-only \
+    --global-agent claude --strategy upgrade --notifications
+  [ "$status" -eq 0 ]
+
+  [ "$(_report_count)" = "1" ]
+  run python3 -c "
+import json, sys
+doc = json.load(open(sys.argv[1]))
+by_path = {entry['path']: entry for entry in doc['changes']}
+assert sorted(by_path) == ['.claude/bin/rig-notify', '.claude/settings.json'], sorted(by_path)
+helper = by_path['.claude/bin/rig-notify']
+assert helper['provider_root'] == 'claude', helper
+assert helper['storage_root'] == sys.argv[2], helper['storage_root']
+assert helper['operation'] == 'created' and helper['absent_before'] is True, helper
+# The recorded mode is the post-chmod one, so a restore can reproduce it.
+assert helper['after']['mode'] == '755', helper
+settings = by_path['.claude/settings.json']
+assert settings['provider_root'] == 'claude', settings
+assert settings['operation'] == 'created' and settings['absent_before'] is True, settings
+print('ok')
+" "$(_report_file)" "$TEST_HOME"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+
+  # A second notifications run with a different channel changes only
+  # settings.json; it must be a modification with a usable backup, not a
+  # silent no-report mutation.
+  rm -rf "$GLOBAL_REPORTS"
+  run env HOME="$TEST_HOME" TERM_PROGRAM=Apple_Terminal bash "$INSTALLER" --global-only \
+    --global-agent claude --strategy upgrade --notifications
+  [ "$status" -eq 0 ]
+  [ "$(_report_count)" = "1" ]
+  run python3 -c "
+import json, os, sys
+entry = json.load(open(sys.argv[1]))['changes'][0]
+assert entry['path'] == '.claude/settings.json', entry
+assert entry['operation'] == 'modified', entry
+assert entry['before']['hash'] != entry['after']['hash'], entry
+assert os.path.isfile(entry['backup_path']), entry
+print('ok')
+" "$(_report_file)"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+}
+
+# ── Refused runs still report what they applied ──────────────────────────────
+
+@test "global report: a refused run still reports the changes it applied" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  age_claude_global
+  # A directory where the notification helper belongs refuses that destination
+  # (skipped-conflict -> review required) while the aged skill is still applied.
+  mkdir -p "$TEST_HOME/.claude/bin/rig-notify"
+
+  run_global claude agent-upgrade --notifications
+  [ "$status" -eq 3 ]
+
+  [ "$(_report_count)" = "1" ]
+  [ "$(_global_field "d['status']")" = "refused" ]
+  [ "$(_global_field "len(d['changes']) >= 1")" = "True" ]
+  [ "$(_global_field "'skills/rig-review-basics/SKILL.md' in [c['path'] for c in d['changes']]")" = "True" ]
 }
 
 # ── Nothing to report ────────────────────────────────────────────────────────

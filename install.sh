@@ -7630,12 +7630,20 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
     # ever checking for a symlinked or conflicting destination (issue #477).
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/bin/rig-notify" "bin/rig-notify"; then
       mkdir -p "$CLAUDE_DIR/bin"
+      # Report the helper like any other global artifact. Nothing else in the
+      # global layer touches it, so without this a notifications-only upgrade
+      # mutates a global file and writes no report at all (#721 review).
+      begin_direct_writer_report "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/bin/rig-notify" \
+        "${CLAUDE_DIR#"$CLAUDE_GUARD_BASE"/}/bin/rig-notify"
       cp "$GLOBAL_TEMPLATES/bin/rig-notify" "$CLAUDE_DIR/bin/rig-notify"
       chmod +x "$CLAUDE_DIR/bin/rig-notify"
+      finish_direct_writer_report
     else
       info "Skipped notification helper due to a conflicting destination or a failed backup."
     fi
     if guard_destination_before_write "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" "settings.json"; then
+      begin_direct_writer_report "$CLAUDE_GUARD_BASE" "$CLAUDE_DIR/settings.json" \
+        "${CLAUDE_DIR#"$CLAUDE_GUARD_BASE"/}/settings.json"
       _notif_channel=terminal_bell
       [[ -n "${KITTY_WINDOW_ID:-}" ]] && _notif_channel=kitty
       [[ -n "${GHOSTTY_RESOURCES_DIR:-}" ]] && _notif_channel=ghostty
@@ -7679,6 +7687,7 @@ except BaseException:
     except OSError: pass
     raise
 PYEOF
+      finish_direct_writer_report
     else
       info "Skipped notification settings due to a conflicting destination or a failed backup."
     fi

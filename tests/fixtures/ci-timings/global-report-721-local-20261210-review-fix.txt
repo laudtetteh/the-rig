@@ -1,0 +1,15 @@
+1..14
+ok 1 global report: a global-only upgrade writes exactly one report under HOME/.rig
+ok 2 global report: the document names the layer, both roots, and its origin
+ok 3 global report: the artifact list carries before/after state and a live backup
+ok 4 global report: the metadata directory is 0700 and the report is 0600
+ok 5 global report: Claude-only records only the Claude root as changed
+ok 6 global report: Codex-only records only the Codex root as changed
+ok 7 global report: both providers record two changed roots and their own artifacts
+ok 8 global report: a project report from the same run carries no global path
+ok 9 global report: a notifications upgrade records the helper and settings.json
+ok 10 global report: a refused run still reports the changes it applied
+ok 11 global report: a fresh global install writes no report
+ok 12 global report: a converged global upgrade writes no report
+ok 13 global report: a global run refused before any write writes no report
+ok 14 global report: a project-only upgrade writes no global report
