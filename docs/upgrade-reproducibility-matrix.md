@@ -1,15 +1,16 @@
 # Upgrade reproducibility matrix (#928)
 
-Status: **design specification. Not implemented.** This document defines the CI
-matrix that makes upgrade behaviour provable across versions, tracking modes,
-provider sets, and customization classes. It is the contract the implementation
-lane follows, and the place to look before changing a case, an assertion, or the
-required-check list.
+Status: **partially implemented.** The first CI slice now runs as
+`.github/workflows/reproducibility.yml`: 26 installer-level cells over the four
+axes, nightly and on manual dispatch. §1.1 records exactly what that workflow
+proves and what is still manual. The rest of this document is the **target
+contract** for the per-case `T0`/`T1`/`T2` harness, which is not implemented yet:
+it remains the design the implementation lane follows, and the place to look
+before changing a case, an assertion, or the required-check list.
 
 Scope of this slice: the matrix only. The operator runbook
 (`docs/upgrade-runbook.md`) shipped separately in #975; state retention remains
-a separate #928 slice owned by another lane. Nothing here changes product code,
-and none of these cases exist in CI yet.
+a separate #928 slice owned by another lane. Nothing here changes product code.
 
 Basis: `main` @ `78b27fe`, `VERSION` 1.36.0. The [epic #916](https://github.com/laudtetteh/the-rig/issues/916)
 plan (`rig-916-upgrade-epic-plan.md`) is a maintainer document under
@@ -45,6 +46,97 @@ say "the upgrade failed" ([§5.5](#55-failure-reporting)).
 | No evidence stageable | A3 | Reports yes; backups are ignored in `repo`/`local` (#980), `external` (#1013), and `stealth` | — |
 | Path independent | A4 | Normalization designed and reproduced; unproven until the first case | `#924` for the plan hash half |
 | Failure names the case | A5 | Not applicable until the matrix exists | — |
+
+## 1.1 What runs today (the CI slice)
+
+`.github/workflows/reproducibility.yml` is deliberately separate from `ci.yml`,
+is **not** triggered by `pull_request`, and is **not** a required check. It
+exists so that "an upgrade preserves user work and then stops changing the
+tree" can be proven against real installers, not only against the unit-level merge
+cases. The workflow is designed to prove that; **no hosted cell has completed
+yet**, so the property remains unproven until the first green run.
+
+One job per cell, each bounded at 20 minutes (15-minute design target) and independent:
+
+1. check out with tags, and archive one release baseline
+   (`previous` = the newest tag below `VERSION`, or `current` = `HEAD`);
+2. run **that release's own** `install.sh --strategy merge` against a fresh
+   repository, with stubbed `claude`/`codex`/`opencode` binaries and a
+   throwaway `HOME`;
+3. apply the class's customization to a process file the matrix derives from
+   the installed tree (never from a hardcoded path): nothing (`pristine`), an
+   appended line at a path the release does not change (`customized`), or a
+   user rewrite of a path the release does change (`conflict`);
+4. run the current `install.sh --strategy upgrade`, and require exit 0, the
+   user marker intact, zero review for `pristine`/`customized`, and at most one
+   flagged artifact for `conflict` (flagged = converged-with-conflicts +
+   skipped-customized + skipped-conflicts);
+5. run the same upgrade a second time and require `RIG_UPGRADE_REVIEW_REQUIRED=0`
+   and `Updated: 0`, recording which paths, if any, moved;
+6. run it a **third** time and require the same, plus a byte-identical tree
+   digest to the second run. This is the real stability claim, and it is what
+   catches a tree that only settles after two runs. In the measured
+   `v1.35.0 → HEAD` pair the second run rewrites the legacy
+   `.rig/memory/.rig-manifest` once after a version-boundary upgrade (the
+   customized file's converged hash is re-recorded); the third run is a no-op.
+   The cell records that as `second_upgrade_digest: repaired` rather than
+   failing, and the third run is the assertion;
+7. run `rig upgrade rollback --last --dry-run` and require a printed plan. When
+   the baseline is already `HEAD` the first upgrade changes no byte, writes no
+   report, and `rollback --last` correctly exits 69 with "no upgrade reports
+   found"; the cell asserts that this is the genuine no-op case and records the
+   rollback as not applicable instead of inventing an empty plan;
+8. `git add -A` and require that no `upgrade-reports/`, `upgrade-conflicts/` or
+   `.rig-backup/` path is stageable.
+
+| Axis | Values |
+|---|---|
+| installer version | `previous` (newest tag below `VERSION`), `current` (`HEAD`) |
+| tracking mode | `repo`, `local`, `external`, `stealth` |
+| provider set | `claude`, `codex`, `opencode`, `both`, `all` |
+| customization class | `pristine`, `customized`, `conflict` |
+
+The product is 120 cells; 26 are scheduled and the other 94 are excluded with a
+written reason. The scheduled set is: every tracking mode × every class at the
+previous baseline with `claude` (12), every provider at `repo`/`pristine` (4),
+the `all` provider with both customization classes (2), current-baseline
+`pristine` at every tracking mode (4), and every provider at current `repo`
+(4). `tests/repro-matrix-cases.json` is the single source; it cannot drift into
+a green no-op because `tests/repro-matrix-plan.py` fails when a combination is
+neither scheduled nor excluded, when an exclusion has no substantive reason,
+when a case is duplicated, or when an axis value loses its last case.
+`tests/test_reproducibility_matrix.bats` proves that validator and the
+workflow's own wiring, with a seeded negative for each assertion.
+
+**What this slice does not prove, and what stays manual:**
+
+- **Path independence (A4).** The digest compares the *same* root across the
+  repeated upgrades. Two roots installed from identical inputs are not compared;
+  that waits for the harness in §4.
+- **The full customization taxonomy.** `conflict` is a whole-file user
+  rewrite. Hunk-level `overlapping`, `structural` and `renamed` classes, and
+  `--conflicts=markers`, are unchanged manual/unit coverage until the harness
+  ships.
+- **Crash recovery at injected kill points** (`#926`) and the `.in-progress`
+  journal assertions. The workflow never injects a failure.
+- **The global layer.** Every cell is `--project-only`.
+- **Rollback restores bytes.** A dry-run plan is asserted whenever the upgrade
+  wrote a report; the restore itself stays with the rollback suites. A
+  current-baseline cell legitimately has no report to roll back.
+- **Per-case reporting (A5).** A failure names the cell in the job name and
+  uploads `case.json` plus logs, but the honest "never report a class-level
+  result" contract in §5.5 belongs to the harness.
+- **Runtimes.** No hosted measurement has been recorded yet. Locally the cell
+  took 535–1046 s while another test suite ran in parallel on the same machine
+  (installer runs are CPU-bound), so treat ~6–10 min per local cell as an upper
+  bound and expect hosted runners to be faster. 26 cells at the default 20-job
+  concurrency should settle in two waves. Replace the estimate with the first
+  hosted per-job wall clock, and do not promote anything to required before
+  that.
+
+This workflow does not replace `ci.yml`'s shard plan, does not add a check to
+branch protection, and must not be added to the required-check list. See
+`docs/release-verification.md` for the optional-nightly wording.
 
 ---
 
@@ -576,6 +668,11 @@ not absorb a second, differently-shaped matrix. This workflow is not planned by
 15-minute rule still governs every shard in `ci.yml`; nothing here changes it.
 Triggers: `pull_request` to `main`, `schedule` (nightly), `workflow_dispatch`.
 
+The first slice shipped under the same principle as
+`.github/workflows/reproducibility.yml` (§1.1): a separate, nightly/manual,
+26-cell installer-level matrix that is not a PR trigger. It is the bootstrap for
+the harness described in this section, not a replacement for it.
+
 Cases are grouped by expected outcome, not only by class, because a required
 check cannot contain a case that is expected to fail and §5.4 forbids
 `continue-on-error`:
@@ -828,7 +925,8 @@ and `security-recovery`. The new workflow does not break
 because that check reads `ci.yml` only. `docs/release-verification.md` should
 still list the matrix checks once they become required — a follow-up docs change
 in the same PR that makes them required, so the release gate and the
-required-check list stay one list.
+required-check list stay one list. The shipped `reproducibility.yml` (§1.1) is
+listed there as **optional nightly**, not required.
 
 ---
 
@@ -1130,6 +1228,10 @@ adds no link assertion of its own.
 ---
 
 ## 10. Acceptance for the implementation lane
+
+The checklist below is the harness acceptance, not the CI slice in §1.1. The
+slice is intentionally narrower (26 real-installer cells, no `T0`/`T1`/`T2`
+tiers, no path-independence comparison) and does not close any item here.
 
 The follow-up lane is done when:
 

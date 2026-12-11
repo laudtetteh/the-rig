@@ -1,0 +1,31 @@
+{
+  "file": "tests/test_reproducibility_matrix.bats",
+  "measurements": [
+    {
+      "seconds": 10.3,
+      "sources": {
+        "analysis_head": "9be7f74",
+        "log_files": [
+          "local: three /usr/bin/time -p runs of the 15-test file, working tree based on origin/main 9be7f74 (10.18, 10.34, 10.46 s wall)"
+        ],
+        "test_count": 15,
+        "method": "median of three local bats runs on an M-series Mac. The file is static: it parses the workflow, runs tests/repro-matrix-plan.py over the case plan, and runs the same validator and checker against mutated temp copies. It starts no installer.",
+        "run_conclusion": "local only; no hosted run has included this file yet",
+        "selection": "measured median, rounded to 0.1 s. Replace with the hosted per-file TAP interval from the first CI run that includes it; a static check of this shape should not move much, but the repository rule is measured-not-guessed."
+      }
+    },
+    {
+      "seconds": 6.8,
+      "sources": {
+        "analysis_head": "c021b32",
+        "log_files": [
+          "local: three /usr/bin/time -p runs of the 16-test file on an otherwise idle M-series Mac (6.83, 6.33, 6.77 s wall)"
+        ],
+        "test_count": 16,
+        "method": "median of three local bats runs after the both-provider seed was added. Same static checks; the earlier 10.3 s row was measured while another test suite ran in parallel, which is why the idle median is lower despite the extra test.",
+        "run_conclusion": "local only; no hosted run has included this file yet",
+        "selection": "measured idle median, rounded to 0.1 s (6.8). Replace with the hosted per-file TAP interval from the first CI run that includes it."
+      }
+    }
+  ]
+}
