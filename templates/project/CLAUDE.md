@@ -94,6 +94,10 @@ Current, explicitly approved project operating rules and preferences live in
 Never add, remove, or materially change a convention without explicit user
 approval, and do not infer preferences from observed behavior or one-off requests.
 
+**Rig voice.** The injected `Rig voice:` line changes narration only; errors,
+security findings, destructive confirmations, approval gates, CLI/JSON, commits,
+PRs, and tickets stay plain. Switch it with `/rig-vibe`.
+
 ---
 
 ## Base branch

@@ -7,18 +7,26 @@ the providers with a verified injection path.
 
 ## Delivery and cadence
 
-- **Claude Code** and **Codex** receive tips through their session-start hook.
-  Invocations render as `/rig-x` and `$rig-x` respectively.
+- **Claude Code** and **Codex** receive tips through their session-start hook
+  and, mid-session, through the `UserPromptSubmit` hook. Invocations render as
+  `/rig-x` and `$rig-x` respectively. A session start may deliver one tip even
+  when `CONTEXT_SNAPSHOT.md` is absent; only the snapshot block is skipped.
 - **OpenCode** receives tips through the project `rig-lifecycle` adapter at the
   first model request of a user session, using the verified `context` hook's
   mutable `system` parts. Invocations render as `/rig-x`. The adapter attempts
-  once per native session per process, skips child and fork sessions, runs the
-  catalog locally with a 2 s bound, and injects only catalog copy.
-- At most **one** tip is selected per session-start or resume. The current
-  catalog priority decides which one wins; the rest stay eligible. The
-  in-process attempt guard is per OpenCode process; the one-time sentinel below
-  is the cross-process guard for every provider.
-- A selected tip writes a one-time sentinel at
+  once per native session per process, skips `parentID` children (subagents)
+  but not user forks, runs the catalog locally with a 2 s bound, injects only
+  catalog copy, and writes the sentinel only after the part reaches `system`.
+- Selection sources are `startup`, `resume`, `prompt`, and `fork`. At most
+  **one** tip is delivered per session start; `UserPromptSubmit` is capped at
+  one tip per session and probes at most once per ten minutes
+  (`RIG_TIP_PROMPT_THROTTLE_SECONDS`). The catalog priority decides which one
+  wins; the rest stay eligible.
+- Selection and marking are separate: `select_contextual_tip` returns a
+  candidate without writing anything, and the sentinel is written only after
+  the provider-facing context was emitted. A failed emit leaves the tip
+  eligible for a later session.
+- A selected and delivered tip writes a one-time sentinel at
   `$RIG_DIR/memory/tips/.tip-<id>-shown` and is not shown again for 30 days.
 
 Tips use only local evidence: memory files, Git history, task files, the install
@@ -33,15 +41,17 @@ Ask for the catalog directly. The script resolves the repository and
 ```bash
 bash "$RIG_DIR/contextual-tips.sh" --list
 bash "$RIG_DIR/contextual-tips.sh" --show debug-errors
+bash "$RIG_DIR/contextual-tips.sh" --mark debug-errors    # record delivery
 bash "$RIG_DIR/contextual-tips.sh" --reset debug-errors   # one tip
 bash "$RIG_DIR/contextual-tips.sh" --reset                # all tips
 ```
 
 `--list` prints `id`, category, priority, state, and the provider-rendered copy
 for every tip. State is one of `idle`, `evidenced`, `shown`, or a `+suppressed`
-combination; listing and `--show` never spend a sentinel. `--show` and
-`--reset <id>` exit `4` when the id is not in the catalog, and a known id whose
-sentinel is already absent resets nothing and exits `0`. `/rig-help` documents
+combination; listing, `--show`, and `--mark` never select a tip. `--show`,
+`--mark <id>`, and `--reset <id>` exit `4` when the id is not in the catalog, a
+known id whose sentinel is already absent resets nothing and exits `0`, and
+`--mark` exits `5` when the sentinel cannot be written. `/rig-help` documents
 the same commands.
 
 ## Controls
@@ -50,8 +60,11 @@ the same commands.
 |---|---|
 | `$RIG_DIR/memory/.rig-tips-disabled` | Disable all tips for this project. Create the file; delete it to re-enable. |
 | `$RIG_DIR/memory/tips/.tip-<id>-shown` | Per-tip one-time sentinel. Remove it to make one tip eligible again. |
-| Remove `$RIG_DIR/memory/tips/` | Reset every tip. |
+| `$RIG_DIR/memory/tips/.tip-session-*` | Per-session cap marker: that session already received its one mid-session tip. |
+| `$RIG_DIR/memory/tips/.tip-attempt-*` | Probe throttle marker; the next mid-session evidence check waits ten minutes. |
+| Remove `$RIG_DIR/memory/tips/` | Reset every tip and the per-session markers. |
 | `RIG_TIP_RESET_SECONDS` | Override the 30-day re-eligibility window (tests and debugging). |
+| `RIG_TIP_PROMPT_THROTTLE_SECONDS` | Override the ten-minute mid-session probe interval (tests and debugging). |
 
 ## Trigger model
 
@@ -76,8 +89,10 @@ in the project.
 All three providers share this catalog and this matrix: a row's evidence and
 suppression behave identically, and a delivered tip renders with the active
 provider's invocation form. OpenCode applies the matrix at the first model
-request of a user session, once per session per process; subagent sessions are
-skipped.
+request of a user session, once per session per process; `parentID` children
+(subagents) are skipped and user forks are not. Claude Code and Codex also
+re-check the matrix during a session through `UserPromptSubmit`, under the
+one-tip cap and ten-minute probe throttle.
 
 Every shipped command has either a tip or a recorded reason it does not. "No
 tip" entries are deliberate: they are either user-initiated with no local
@@ -123,6 +138,7 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-upgrade` | `upgrade-interrupted` — an upgrade left a recovery journal or conflict report. |
 | `/rig-verify` | No tip: there is no local signal that separates unverified from verified work, and `/rig-ship` already surfaces the ship moment through `task-run-ship`. |
 | `/rig-version` | `version-unknown` — the installed `VERSION` file is missing. |
+| `/rig-vibe` | No tip: switching the voice is a deliberate user action; no local evidence reveals a moment when the switch is needed. |
 | `/rig-watch` | `watch-obligation` — an active task has an open review obligation. |
 | `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |
 | `/rig-wrap` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |

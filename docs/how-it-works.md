@@ -960,18 +960,41 @@ before/after sizes, the sentence-diff proof, and the directive-to-file map.
 Alongside the orientation set, the session-start hook may inject **at most one**
 Rig tip: a one-line suggestion for a workflow whose local evidence is present
 right now, such as an unrecorded pull-request merge or an active task card.
-Claude Code and Codex deliver tips through their hooks; OpenCode's project
-lifecycle adapter delivers one at the first model request of a user session,
-once per session per process, and skips subagent sessions. The catalog lives at
-`$RIG_DIR/contextual-tips.sh`, keeps one sentinel per tip under
+Claude Code and Codex deliver tips at session start and re-check the catalog
+mid-session through `UserPromptSubmit`, capped at one tip per session and one
+probe per ten minutes. OpenCode's project lifecycle adapter delivers one at the
+first model request of a user session, once per session per process, skips
+`parentID` children (subagents), and does not skip user forks. The catalog lives
+at `$RIG_DIR/contextual-tips.sh`, keeps one sentinel per tip under
 `$RIG_DIR/memory/tips/`, and re-offers a tip after 30 days unless
-`$RIG_DIR/memory/.rig-tips-disabled` exists.
+`$RIG_DIR/memory/.rig-tips-disabled` exists. Selection and marking are separate:
+the sentinel is written only after the provider-facing context was emitted, so
+a failed emit never costs the tip its cooldown. A session start without
+`CONTEXT_SNAPSHOT.md` still emits a tip; only the snapshot block is suppressed.
 
 Tips are selected deterministically: specific local evidence, suppression when
 the command is not installed or was already invoked, and no network calls.
 `bash "$RIG_DIR/contextual-tips.sh" --list` shows the whole catalog, its state,
-and the provider-rendered invocation; `--show <id>` prints one on request.
+and the provider-rendered invocation; `--show <id>` prints one on request and
+`--mark <id>` records a delivery.
 [`rig-tips.md`](rig-tips.md) records the trigger for every shipped command.
+
+### Voice (`/rig-vibe`)
+
+The machine-wide voice is one state file, `$HOME/.rig/vibe.json` (or
+`$RIG_VIBE_FILE`), written only by the canonical `rig-vibe` CLI. Absent means
+the shipped default: Avery at `normal`. `/rig-vibe` shows, switches, previews,
+or resets the voice; `off` writes `neutral`, `reset` deletes the file. A
+corrupt, oversized, wrong-schema, unknown-name, or symlinked file falls back to
+Avery with one warning and no write.
+
+The session-start hook reads `rig-vibe --json` and prepends one
+`Rig voice: <name> (<intensity>). ...` line when the active state is neither the
+shipped default nor `neutral`; the OpenCode session adapter injects the same
+line through its `context` hook and skips `parentID` children. The line changes
+narration only — errors, security findings, destructive confirmations, approval
+gates, CLI/JSON output, commits, PRs, and tickets stay plain. Tips are not
+vibed. [`rig-vibe.md`](rig-vibe.md) records the state contract and the cast.
 
 ### What loads on demand (not at startup)
 

@@ -19,6 +19,7 @@
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 GLOBAL_BRAIN="$REPO_ROOT/templates/global/CLAUDE.md"
 PROJECT_BRAIN="$REPO_ROOT/templates/project/CLAUDE.md"
+CODEX_GLOBAL_BRAIN="$REPO_ROOT/templates/global/rig/global.md"
 GLOBAL_RULES="$REPO_ROOT/templates/global/rig-rules"
 UNIT_HELPER="$REPO_ROOT/tests/brain-units.py"
 PRE_UNITS="$REPO_ROOT/tests/fixtures/brain-units-pre-798.txt"
@@ -33,8 +34,12 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # the compaction instruction was corrected to capture state instead of running
 # a full wrap mid-task; the global ceiling moves to 14,300 B for that reviewed
 # wording and stays a drift guard.
-GLOBAL_BYTE_CEILING=14300
-PROJECT_BYTE_CEILING=13900
+# #1074 adds one measured ``**Rig voice.**`` pointer to each brain (240 B
+# block ceiling below): global 118 live lines / 14,362 B, project 257 live
+# lines / 13,982 B, Codex global 195 raw lines / 14,469 B. The ceilings move by
+# that measured block plus a small drift guard; the block itself is pinned.
+GLOBAL_BYTE_CEILING=14450
+PROJECT_BYTE_CEILING=14050
 
 # #966: command and process bodies are agent instructions read in full, and the
 # largest keep growing. Splitting /rig-wrap and /rig-upgrade is deferred
@@ -76,8 +81,8 @@ for path, ceiling in ((global_path, int(global_bytes)), (project_path, int(proje
     if path == global_path and raw_lines > 200:
         problems.append("%s is %d raw lines, over the 200-line ceiling" % (path, raw_lines))
     # The project brain keeps much more prose in comments, so only its
-    # injected text is capped (measured 236 lines at the split).
-    project_line_ceiling = 255
+    # injected text is capped (measured 257 lines at #1074).
+    project_line_ceiling = 260
     if path == project_path and live_lines > project_line_ceiling:
         problems.append("%s injects %d lines, over the %d-line ceiling" % (path, live_lines, project_line_ceiling))
     # Bytes are the real injected cost; a line-only cap can be gamed by joining
@@ -89,6 +94,44 @@ if problems:
     print("\n".join(problems))
     raise SystemExit(1)
 PYEOF
+  [ "$status" -eq 0 ]
+}
+
+@test "the voice pointer is one measured block in every brain (#1074)" {  run python3 - "$GLOBAL_BRAIN" "$PROJECT_BRAIN" "$CODEX_GLOBAL_BRAIN" <<'PY'
+import pathlib
+import re
+import sys
+
+limit = 240
+marker = "**Rig voice.**"
+required = ("narration only", "errors", "CLI/JSON", "commits, PRs, and tickets stay plain")
+problems = []
+for path in sys.argv[1:]:
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    live = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    if live.count(marker) != 1:
+        problems.append("%s: expected exactly one live voice pointer, found %d"
+                        % (path, live.count(marker)))
+        continue
+    start = live.index(marker)
+    line_start = live.rfind("\n", 0, start) + 1
+    if live[line_start:start].strip() == "-":
+        end = live.find("\n", start)  # one bullet
+    else:
+        end = live.find("\n\n", start)  # one paragraph
+    block = live[start:end if end >= 0 else len(live)].strip()
+    normalized = " ".join(block.split())
+    for phrase in required:
+        if phrase not in normalized:
+            problems.append("%s: voice pointer is missing %r" % (path, phrase))
+    size = len(block.encode("utf-8"))
+    if size > limit:
+        problems.append("%s: voice pointer is %d B, over the measured %d B block guard"
+                        % (path, size, limit))
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
   [ "$status" -eq 0 ]
 }
 

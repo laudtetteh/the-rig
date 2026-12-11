@@ -374,6 +374,41 @@ reports the configuration. The legacy `.rig-strict-permissions` sentinel remains
 an overriding refusal during migration. Remove that sentinel only after
 checking the active project setting.
 
+## Voice (`/rig-vibe`)
+
+The Rig's narration voice is machine-wide, not project-scoped. It lives in
+`$HOME/.rig/vibe.json` (or `$RIG_VIBE_FILE` when set) and is written only by the
+canonical `rig-vibe` CLI installed at the Claude, Codex, and project `bin`
+roots. `/rig-vibe` shows, switches, previews, or resets it:
+
+```
+/rig-vibe                       # active name, intensity, source, path
+/rig-vibe list                  # the cast and one-line backstories
+/rig-vibe set joe               # switch now and for the next session
+/rig-vibe set joe --intensity low
+/rig-vibe preview bea
+/rig-vibe off                   # neutral, no character
+/rig-vibe reset                 # delete the file; shipped default
+```
+
+The state file is `0600` in a `0700` parent (an existing parent is left as-is),
+capped at 4 KB, written by atomic rename, and never followed through a symlink.
+A corrupt, oversized, wrong-schema, unknown-name, or symlinked file falls back
+to the shipped default (Avery at `normal`) with one warning, exits `0`, and
+writes nothing. `~/.rig` may sync to Google Drive; the file stays
+user-readable only.
+
+Injection is deliberately narrow. The Claude Code and Codex session-start hook
+reads `rig-vibe --json` and prepends one `Rig voice: <name> (<intensity>). ...`
+line only when the active state is neither the shipped default nor `neutral`.
+The OpenCode session adapter injects the same line through its `context` hook
+and skips `parentID` children (subagents inherit the parent's line). The voice
+changes narration only: never errors, security findings, destructive
+confirmations, approval gates, CLI/JSON output, commit or PR text, or tickets.
+Tips are not vibed. Intensity is `low` or `normal`; there is no `high` in this
+release, and there is no per-project override. See
+[`rig-vibe.md`](rig-vibe.md) for the full state, CLI, and cast contract.
+
 ## Adding command and skill workflows
 
 Create a new `.md` file in `.claude/commands/`. The filename becomes the Claude
@@ -1257,14 +1292,17 @@ runs these current postflight checks:
 | `opencode_commands` | Exact Rig-owned OpenCode project commands recorded in both install manifests are present as regular files; missing or unsafe files fail with a manual upgrade preview | OpenCode is unselected with no owned command baseline; a selected target with no delivered command baseline is advisory |
 | `opencode_guard_adapter` | The shipped pre-write enforcement files (`.opencode/plugins/rig-guard.ts`, `.opencode/rig-guard/core.mjs`) recorded as Rig-owned manifest provenance are present as regular files; a recorded path that is missing fails with an upgrade preview | OpenCode is unselected, target metadata is invalid, or the install predates the adapter (no recorded baseline is advisory) |
 | `opencode_session_binding` | The shipped session adapter files (`.opencode/plugins/rig-session.ts`, `.opencode/rig-session/core.mjs`) recorded as Rig-owned manifest provenance are present as regular files; a recorded path that is missing fails with an upgrade preview. Root sessions and native fork/child parentage when the runtime reports it; a plain resume binds as a root | OpenCode is unselected, target metadata is invalid, or the install predates the adapter (no recorded baseline is advisory) |
+| `opencode_session_import_parity` | The installed `rig-session.ts` named imports from `../rig-session/core.mjs` all resolve to exports in the installed core. Static only: it catches a mismatched pair without loading the runtime | OpenCode is unselected, target metadata is invalid, or the adapter pair is absent (the binding check reports that) |
 | `opencode_lifecycle_consumer` | The shipped prompt/context and compaction observer files (`.opencode/plugins/rig-lifecycle.ts`, `.opencode/rig-lifecycle/core.mjs`) recorded as Rig-owned manifest provenance are present as regular files; a recorded path that is missing fails with an upgrade preview. Observation only — no session record, wrap, end, or subagent claim | OpenCode is unselected, target metadata is invalid, or the install predates the adapter (no recorded baseline is advisory) |
 | `opencode_event_observer` | The shipped event observer files (`.opencode/plugins/rig-observer.ts`, `.opencode/rig-observer/core.mjs`) recorded as Rig-owned manifest provenance are present as regular files; a recorded path that is missing fails with an upgrade preview. Observation only — records durable end and subagent lineage, runs no wrap obligation and controls no subagent | OpenCode is unselected, target metadata is invalid, or the install predates the adapter (no recorded baseline is advisory) |
 | `settings_json` | Selected, present, or manifest-recorded Claude settings and present Codex hooks JSON files parse correctly | Neither provider's settings file is selected, present, or recorded |
 | `transcript_retention` | Read-only advisory of Claude Code's observed `cleanupPeriodDays`: project local, project shared, then user settings, or the documented 30-day default when unset. JSON includes `retention_days` and `source` when known. Malformed settings are unknown; managed policy and `--settings` can override the observation. Codex and OpenCode remain provider-specific unknown with probed settings paths. If a Rig Claude session's `last_activity_at` is beyond the observed window, names its oldest date and project and says the provider transcript may be unavailable. Reads no transcript content and changes no settings | No provider is selected or detected; invalid target metadata yields an unknown advisory instead |
+| `vibe` | Read-only voice check: the machine-wide state file (or the shipped Avery/`normal` default), a corrupt/oversized/wrong-schema/symlinked fallback as advisory, and the `bin/rig-vibe` CLI in the project root plus each selected Claude/Codex global root. A missing CLI fails only when the manifest records it as Rig-owned; otherwise it is advisory with an upgrade hint. Never writes state | Target metadata is invalid |
 | `content_file_types` | Files read for doctor checks are regular files; named pipes, symlinks, devices, and directories are refused before opening | Never; a non-regular content input fails |
 | `claude_commands` | Installed Claude command files match the manifest or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists. Reports `advisory` (with "expected in the source repository") only in the detected source repository, where the git-excluded command mirror is maintained by hand and is present |
 | `codex_skill_parity` | Manifest-recorded Codex skill inventory is present; wrappers and references for available Claude commands match after the generator's substitutions; copied Claude skill trees match by content | Codex mirroring is not enabled, or Claude command source is absent. Reports `advisory` only in the detected source repository, when the finding comes from its hand-maintained mirror rather than an empty or copied-only one |
 | `codex_project_instructions` | Codex has an effective project brain when Codex is an installed target: an `AGENTS.override.md`/`AGENTS.md` that is not blocked by explicit project distrust, or a `CLAUDE.md` named by an effective `project_doc_fallback_filenames` entry from user config or a trusted project layer. A fallback or `AGENTS.md` gated by explicit `untrusted` is advisory and names the config entry; absent trust that gates a configured fallback fails and names the entry to add | Codex is not an installed project target, or present target metadata is invalid |
+| `codex_hook_trust` | Reads the project `.codex/hooks.json` event names and the user `$CODEX_HOME/config.toml` (else `~/.codex/config.toml`) `[hooks.state."..."]` records. Only events present in `hooks.json` are required, mapped to snake_case (`session_start`, `user_prompt_submit`). No record fails and names `/hooks`; records for every event are advisory because doctor never recomputes Codex's hash and any `hooks.json` change re-arms the review. An unreadable config is advisory | Codex is not an installed project target, target metadata is invalid, or the project has no `.codex/hooks.json` |
 | `codex_instruction_chain` | Measures the project instruction chain Codex concatenates from the project root to the working directory (`AGENTS.override.md`, then `AGENTS.md`, then `project_doc_fallback_filenames`, at most one file per directory) against `project_doc_max_bytes` after layering every `.codex/config.toml` Codex applies from the project root down to the working directory (default 32 KiB), and names the file Codex would truncate first. The global `$CODEX_HOME/AGENTS.md` is reported separately; Codex's documentation does not state whether it counts toward `project_doc_max_bytes`, and a live probe on codex-cli 0.172.0 saw it injected in full. That observation is pinned by the "global Codex AGENTS.md is reported separately from the project chain" test in `tests/test_rig_doctor.bats`, which skips when that runtime is absent. Each layer is enabled through Codex's trust lookup: the layer directory's own `[projects.*]` keys first, then the project root's, then the git checkout root's (the main checkout for a linked worktree), with the deeper layer's setting winning. A trusted project root therefore enables a nested layer with no trust entry of its own, an explicit `untrusted` nested entry disables only that layer, and an explicit `untrusted` working directory or checkout root makes Codex skip project instructions entirely. The detail states which layers loaded or were ignored. An explicit `project_root_markers = []` means the working directory is the root. Advisory at 80% or more, failure above the limit | Codex is not configured, no instruction file exists, or the Codex config is unreadable |
 | `codex_global_brain` | When Codex is selected, the Rig-owned global brain exists, the managed pointer block is exactly one balanced pair, the pointer path resolves, and the brain and mirrored rules match their manifest baselines | Codex is not selected. A customized brain or rule file is advisory; a missing, duplicated, unbalanced, or unresolvable block fails |
 | `codex_global_brain_shadowed` | `$CODEX_HOME/AGENTS.override.md` exists and takes precedence, so the Rig-managed block in `AGENTS.md` is not seen | Never; advisory. Reported only so the operator knows why the pointer block is inert |
