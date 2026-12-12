@@ -5,6 +5,7 @@
 setup() {
   VIBE="$BATS_TEST_DIRNAME/../templates/global/bin/rig-vibe"
   VIBE_DOC="$BATS_TEST_DIRNAME/../templates/global/rig/VIBE.md"
+  VIBE_DISPATCHER="$BATS_TEST_DIRNAME/../templates/project/bin/rig"
   export RIG_VIBE_FILE="$BATS_TEST_TMPDIR/home/.rig/vibe.json"
   OUT_FILE="$BATS_TEST_TMPDIR/stdout"
   ERR_FILE="$BATS_TEST_TMPDIR/stderr"
@@ -365,6 +366,38 @@ for row in document["vibes"]:
     section = text.split(heading, 1)[1].split("\n## ", 1)[0]
     assert "backstory: %s\n" % row["backstory"] in section, row["name"]
     assert ("default: yes" if row["default"] else "default: no") in section, row["name"]
+PY
+}
+
+@test "doctor VIBE_NAMES matches the CLI cast and the VIBE.md cast table" {
+  # templates/project/bin/rig hardcodes the names its doctor check accepts.
+  # Derive the other two lists from their canonical sources and fail on any
+  # divergence: a new cast member must land in the CLI, VIBE.md, and doctor
+  # together, or doctor reports an install the CLI just accepted as unknown.
+  [ -f "$VIBE_DISPATCHER" ]
+  python3 - "$VIBE" "$VIBE_DOC" "$VIBE_DISPATCHER" <<'PY'
+import json, os, pathlib, re, subprocess, sys, tempfile
+
+cli, doc, dispatcher = sys.argv[1:4]
+
+env = dict(os.environ)
+env["RIG_VIBE_FILE"] = str(pathlib.Path(tempfile.mkdtemp()) / "vibe.json")
+result = subprocess.run([cli, "list", "--json"], capture_output=True, text=True, env=env)
+assert result.returncode == 0, result.stderr
+cli_names = sorted(entry["name"] for entry in json.loads(result.stdout)["vibes"])
+
+text = pathlib.Path(doc).read_text()
+cast = text.split("\n## Cast\n", 1)[1].split("\n## ", 1)[0]
+doc_names = sorted(re.findall(r"^\| `([a-z]+)` \|", cast, re.M))
+
+source = pathlib.Path(dispatcher).read_text()
+match = re.search(r"^VIBE_NAMES = frozenset\(\{([^}]*)\}\)$", source, re.M)
+assert match is not None, "VIBE_NAMES assignment not found in templates/project/bin/rig"
+doctor_names = sorted(re.findall(r'"([a-z]+)"', match.group(1)))
+
+assert doctor_names == cli_names == doc_names, (
+    "doctor VIBE_NAMES %s, CLI cast %s, VIBE.md cast %s"
+    % (doctor_names, cli_names, doc_names))
 PY
 }
 
