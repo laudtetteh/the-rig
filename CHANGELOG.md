@@ -13,7 +13,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Docs-only pull requests take a fast path. A pull request qualifies only when every changed path is `docs/**`, `README.md`, `CHANGELOG.md`, `PROJECT_BRIEF.md`, or `LICENSE`; any installer, template, test, workflow, hook, `bin/`, `VERSION`, `install.sh`, or unlisted path runs the full matrix. The aggregate `ci gate` remains the only required check and accepts skipped shard results only in docs mode, so a skipped shard can never pass without the classifier saying docs-only. Empty or unreadable diffs and `merge_group` events stay full (#1079).
+- Docs-only pull requests take a fast path. A pull request qualifies only when every changed path is `docs/**`, `README.md`, `CHANGELOG.md`, `PROJECT_BRIEF.md`, or `LICENSE`; any installer, template, test, workflow, hook, `bin/`, `VERSION`, `install.sh`, or unlisted path runs the full matrix. The aggregate `ci gate` remains the required matrix check — branch protection still requires `GitGuardian Security Checks` as the second context — and it accepts skipped shard results only in docs mode, so a skipped shard can never pass without the classifier saying docs-only. Empty or unreadable diffs and `merge_group` events stay full (#1079).
 
 ### Fixed
 
