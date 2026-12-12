@@ -9,6 +9,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.38.0] — 2026-12-12
+
+### Added
+
+- The nightly reproducibility matrix gains a path-independence cell: one `previous/repo/claude/customized` case now installs from two independent roots, upgrades each from a different checkout, and normalizes literal roots, physical roots, and the state timestamp before comparing mode, relative path, and bytes. Both roots must converge, preserve the customization, report `Updated: 0` on the second run, stay byte-identical on the third, and pass a clean rollback dry run. The cell is advisory and never runs on pull requests; the matrix documentation records A4 as covered by a two-root cell that is still awaiting its first hosted run (#928).
+
+### Changed
+
+- The macOS portability subset is split into five measured legs (`install`, `hooks`, `install-d`, `reports`, `recovery`) instead of one 30-minute job, and `test_upgrade_reports.bats` is split at a section boundary with a shared helper. `ci gate` keeps its name and still needs every leg; the required-check list is unchanged. The per-PR gate's longest job drops to roughly 13–15 minutes, and the shard weight table records the proportional split until the first hosted re-measurement (#1093).
+
+### Fixed
+
+- An installed OpenCode project layer stays selected across upgrades. When `.opencode/` artifacts are recorded but the project target omits `opencode`, the upgrade re-adds it and regenerates the command and skill tree instead of freezing at the last release that selected it. A manifest that records any provider is authoritative; the on-disk fallback applies only to legacy OpenCode-less rows, a symlinked `.opencode/commands` is not treated as an installed layer, and an explicit `--project-agent` still wins. An explicit deselection lasts for that run only, and the summary says so (#1090).
+
 ## [1.37.1] — 2026-12-12
 
 ### Changed

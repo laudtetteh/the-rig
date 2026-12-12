@@ -1,0 +1,16 @@
+# Focused-run basis for the 7-test revision of tests/test_1090_opencode_autodetect.bats (#1090)
+# Date: 2026-12-13
+# Host: macOS authoring machine (local, saturated by concurrent lane suites)
+# The 5-test revision measured 614.61 s wall on this host
+# (test_1090_opencode_autodetect.local-20261212.txt) while the host was already
+# saturated; a complete local run of this 7-test revision did not finish under
+# that load and was stopped after ~1 h on 3/5 of the previous revision.
+# Hosted projection (the override's weight basis): 15 installer invocations
+# (7 tests: seed install + upgrade/merge pass, one test has 3 passes) x 12 s
+# hosted per pass = 180 s, plus ~30% margin = 235 s.
+# Assertion coverage in this revision:
+# - manifest-recorded provider alone re-selects the layer (whole .opencode/ tree removed)
+# - modern claude manifest is authoritative over a foreign rig-shaped file
+# - legacy manifest + symlinked .opencode/commands is not on-disk evidence
+# - explicit selector names the skip, and the next flagless upgrade restores the layer
+# Replace with the first hosted green per-file TAP timing.
