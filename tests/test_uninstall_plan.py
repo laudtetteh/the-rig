@@ -1194,6 +1194,57 @@ class BaselineCaptureTest(unittest.TestCase):
             self.assertEqual(second["paths"]["a.txt"]["before"], first["paths"]["a.txt"]["before"])
             self.assertEqual(second["paths"]["b.txt"]["before"]["sha256"], sha("late\n"))
 
+    def test_rebegin_refuses_a_changed_tracking_or_rig_anchor(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            rig_a = pathlib.Path(area) / "rig-a"
+            rig_b = pathlib.Path(area) / "rig-b"
+            rig_a.mkdir()
+            rig_b.mkdir()
+
+            tracking_record = root / "tracking-baseline.json"
+            self.assert_ok(
+                self.begin(
+                    root,
+                    tracking_record,
+                    rel_paths=["a.txt"],
+                    rig_dir=rig_a,
+                    tracking="external",
+                )
+            )
+            changed_tracking = self.begin(
+                root,
+                tracking_record,
+                rel_paths=["a.txt"],
+                rig_dir=rig_a,
+                tracking="repo",
+            )
+            self.assertEqual(changed_tracking.returncode, 3, changed_tracking.stderr)
+            self.assertIn("staging-mismatch", changed_tracking.stderr)
+            self.assertIn("tracking", changed_tracking.stderr)
+
+            anchor_record = root / "anchor-baseline.json"
+            self.assert_ok(
+                self.begin(
+                    root,
+                    anchor_record,
+                    rel_paths=["a.txt"],
+                    rig_dir=rig_a,
+                    tracking="external",
+                )
+            )
+            changed_anchor = self.begin(
+                root,
+                anchor_record,
+                rel_paths=["a.txt"],
+                rig_dir=rig_b,
+                tracking="external",
+            )
+            self.assertEqual(changed_anchor.returncode, 3, changed_anchor.stderr)
+            self.assertIn("staging-mismatch", changed_anchor.stderr)
+            self.assertIn("rig_dir", changed_anchor.stderr)
+
     def test_finish_refuses_a_required_path_that_was_never_baselined(self):
         with tempfile.TemporaryDirectory() as area:
             root = pathlib.Path(area) / "project"

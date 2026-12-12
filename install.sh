@@ -7801,6 +7801,32 @@ baseline_capture_finish() {
     || { error "Could not finalize the pre-install baseline at $file."; return 1; }
 }
 
+# #1075: an upgrade that creates a layer has no pre-install state to capture
+# after the fact. Say so explicitly instead of leaving a silently
+# un-uninstallable install; the uninstall planner will refuse with an
+# inventory for this layer (the documented no-baseline rule).
+warn_upgrade_without_baseline() {
+  [[ "$COLLISION_STRATEGY" == upgrade && "$AGENT_DRY_RUN" != true ]] || return 0
+  if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
+    if has_agent "$GLOBAL_AGENT" claude &&
+       [[ ! -e "$HOME/.rig/install-baselines/global-claude.json" ]]; then
+      warn "Global Claude layer has no pre-install baseline; it cannot be cleanly uninstalled."
+    fi
+    if has_agent "$GLOBAL_AGENT" codex &&
+       [[ ! -e "$HOME/.rig/install-baselines/global-codex.json" ]]; then
+      warn "Global Codex layer has no pre-install baseline; it cannot be cleanly uninstalled."
+    fi
+  fi
+  if [[ "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]]; then
+    local rig_dir="$TARGET/.rig"
+    if [[ "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ]]; then
+      rig_dir="$EXTERNAL_RIG_DIR"
+    fi
+    [[ -e "$rig_dir/memory/install-baseline.json" ]] ||
+      warn "Project layer has no pre-install baseline; it cannot be cleanly uninstalled."
+  fi
+}
+
 # ── BASE BRANCH PRE-FLIGHT ───────────────────────────────────────────────────
 # Reject an unusable base branch before the global layer writes anything
 # (issue #659). The project layer re-resolves it once the target is final;
@@ -7842,7 +7868,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
     baseline_capture_begin --file "$HOME/.rig/install-baselines/global-claude.json" \
       --layer global --host claude --root "$CLAUDE_CONFIG_ROOT" \
       --templates "$GLOBAL_TEMPLATES" \
-      || { error "Could not capture the pre-install Claude baseline."; exit 1; }
+      || warn "Could not capture the pre-install Claude baseline; this layer cannot be cleanly uninstalled."
   fi
   if has_agent "$GLOBAL_AGENT" codex &&
      [[ ! -e "${CODEX_GLOBAL_MANIFEST_FILE}.json" && ! -e "$CODEX_GLOBAL_MANIFEST_FILE" &&
@@ -7851,7 +7877,7 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
       --layer global --host codex --root "$CODEX_GLOBAL_BASE" \
       --templates "$GLOBAL_TEMPLATES" --rel-prefix "$CODEX_GLOBAL_REL_PREFIX" \
       --agents-file "$CODEX_INSTRUCTION_ROOT/AGENTS.md" \
-      || { error "Could not capture the pre-install Codex baseline."; exit 1; }
+      || warn "Could not capture the pre-install Codex baseline; this layer cannot be cleanly uninstalled."
   fi
 
   if [[ "$RECOVER_ONLY" != true ]]; then
@@ -8833,32 +8859,6 @@ PYEOF
     info "External .rig/ location: $EXTERNAL_RIG_DIR"
   fi
 
-  # #1075: capture the pre-install state before the first project write. The
-  # external .rig/ directory itself is the only thing already created above;
-  # it is Rig-owned, and no user-facing path has been touched yet.
-  _baseline_rig_dir="$TARGET/.rig"
-  if [[ "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ]]; then
-    _baseline_rig_dir="$EXTERNAL_RIG_DIR"
-  fi
-  if [[ ! -e "$_baseline_rig_dir/memory/.rig-manifest" &&
-        ! -e "$_baseline_rig_dir/memory/.rig-manifest.json" &&
-        ! -e "$_baseline_rig_dir/.rig-state.json" && ! -e "$_baseline_rig_dir/VERSION" ]]; then
-    case "$PROJECT_AGENT" in
-      both) _baseline_providers="claude,codex" ;;
-      all) _baseline_providers="claude,codex,opencode" ;;
-      none|"") _baseline_providers="" ;;
-      *) _baseline_providers="$PROJECT_AGENT" ;;
-    esac
-    _baseline_ignore=(--ignore-file .gitignore)
-    [[ -d "$TARGET/.git" ]] && _baseline_ignore+=(--ignore-file ".git/info/exclude")
-    baseline_capture_begin --file "$_baseline_rig_dir/memory/install-baseline.json" \
-      --layer project --host project --root "$TARGET" --rig-dir "$_baseline_rig_dir" \
-      --target "$TARGET" --templates "$PROJECT_TEMPLATES" \
-      --providers "$_baseline_providers" --tracking "$RIG_TRACKING" \
-      "${_baseline_ignore[@]}" \
-      || { error "Could not capture the pre-install project baseline."; exit 1; }
-  fi
-
   # ── Manifest path ─────────────────────────────────────────────────────────
   # Stored in .rig/memory/ so it lives alongside the other memory files.
   # For external .rig/ installs, it follows .rig/ to the external directory.
@@ -8923,6 +8923,41 @@ PYEOF
   if [[ "$PROJECT_AGENT" != none ]] && ! has_agent "$PROJECT_AGENT" opencode &&
      project_has_opencode_layer "$TARGET" "${MANIFEST_FILE}.json"; then
     _PROJECT_PRESENT_UNSELECTED_OPENCODE=true
+  fi
+
+  # #1075: capture the pre-install state before the first project write. This
+  # runs after every read-only refusal gate above (future/malformed target
+  # metadata) and after the provider settlement above, so a refused run leaves
+  # no staging record and the captured providers match what the copy loop will
+  # actually install.
+  _baseline_rig_dir="$TARGET/.rig"
+  if [[ "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ]]; then
+    _baseline_rig_dir="$EXTERNAL_RIG_DIR"
+  fi
+  # A project layer with no provider has no .rig-state.json success gate, so a
+  # baseline started here could never be finalized. Leave it uncaptured and let
+  # a later uninstall refuse with an inventory (the documented no-baseline rule).
+  if [[ "$PROJECT_AGENT" != none &&
+        ! -e "$_baseline_rig_dir/memory/.rig-manifest" &&
+        ! -e "$_baseline_rig_dir/memory/.rig-manifest.json" &&
+        ! -e "$_baseline_rig_dir/.rig-state.json" && ! -e "$_baseline_rig_dir/VERSION" ]]; then
+    case "$PROJECT_AGENT" in
+      both) _baseline_providers="claude,codex" ;;
+      all) _baseline_providers="claude,codex,opencode" ;;
+      none|"") _baseline_providers="" ;;
+      *) _baseline_providers="$PROJECT_AGENT" ;;
+    esac
+    _baseline_ignore=(--ignore-file .gitignore)
+    [[ -d "$TARGET/.git" ]] && _baseline_ignore+=(--ignore-file ".git/info/exclude")
+    if baseline_capture_begin --file "$_baseline_rig_dir/memory/install-baseline.json" \
+      --layer project --host project --root "$TARGET" --rig-dir "$_baseline_rig_dir" \
+      --target "$TARGET" --templates "$PROJECT_TEMPLATES" \
+      --providers "$_baseline_providers" --tracking "$RIG_TRACKING" \
+      "${_baseline_ignore[@]}"; then
+      BASELINE_PROJECT_STARTED=true
+    else
+      warn "Could not capture the pre-install project baseline; this layer cannot be cleanly uninstalled."
+    fi
   fi
   # Issue #930: remember the version this project was on before this run
   # rewrites .rig/VERSION (that happens after the copy loop, far too late for
@@ -10027,7 +10062,8 @@ PYEOF
 
   # #1075: the project baseline and its blobs can hold provider config bytes.
   # A repo-tracked .rig/ is committed, so keep the baseline local explicitly.
-  if [[ "$RIG_TRACKING" == repo && "$AGENT_DRY_RUN" != true ]]; then
+  if [[ "${BASELINE_PROJECT_STARTED:-false}" == true &&
+        "$RIG_TRACKING" == repo && "$AGENT_DRY_RUN" != true ]]; then
     _baseline_exclude_file="$(git_metadata_path "$TARGET" info/exclude || true)"
     if [[ -n "$_baseline_exclude_file" ]]; then
       for _baseline_exclude_line in "/.rig/memory/install-baseline.json" \
@@ -10487,6 +10523,8 @@ elif [[ "$_global_stamp_allowed" == true && "$AGENT_DRY_RUN" != true &&
         "$DO_PROJECT" == true && "$PROJECT_AGENT" != none ]]; then
   write_project_state || exit 1
 fi
+
+warn_upgrade_without_baseline
 
 # ── GLOBAL UPGRADE REPORT (issue #721) ────────────────────────────────────────
 # Written here, not at the end of the global layer, so the recorded manifest

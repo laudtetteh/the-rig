@@ -24,11 +24,11 @@ setup() {
 teardown() { rm -rf "$TEST_ROOT"; }
 
 install_project() {
-  local strategy="$1"
+  local strategy="$1" agent="${2:-claude}"
   run env HOME="$TEST_HOME" bash "$INSTALLER" \
-    --project-only --project-agent claude --target "$TEST_PROJECT" \
+    --project-only --project-agent "$agent" --target "$TEST_PROJECT" \
     --project-name Test --tracking repo --base-branch main \
-    --strategy "$strategy"
+    --strategy "$strategy" </dev/null
 }
 
 @test "first project install captures the baseline and upgrade preserves it" {
@@ -63,4 +63,23 @@ PY
     return 1
   }
   [ ! -e "${BASELINE}.staging" ] || { echo "upgrade started a new staging record" >&2; return 1; }
+}
+
+@test "a no-agent project run does not leave a staged baseline" {
+  install_project merge none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+
+  [ ! -e "$BASELINE" ] || { echo "unexpected baseline for a no-agent layer" >&2; return 1; }
+  [ ! -e "${BASELINE}.staging" ] || { echo "inert staging record left behind" >&2; return 1; }
+}
+
+@test "an upgrade that creates the layer warns that it has no baseline" {
+  install_project upgrade
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"Project layer has no pre-install baseline; it cannot be cleanly uninstalled."* ]] || {
+    echo "$output" >&2
+    return 1
+  }
+  [ ! -e "$BASELINE" ] || { echo "upgrade must not fabricate a baseline" >&2; return 1; }
+  [ ! -e "${BASELINE}.staging" ] || { echo "upgrade must not start a staging record" >&2; return 1; }
 }

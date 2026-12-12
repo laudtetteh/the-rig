@@ -1,5 +1,7 @@
-1..1
+1..3
 ok 1 first project install captures the baseline and upgrade preserves it
-real 106.57
-user 57.22
-sys 41.83
+ok 2 a no-agent project run does not leave a staged baseline
+ok 3 an upgrade that creates the layer warns that it has no baseline
+real 170.84
+user 91.08
+sys 66.00

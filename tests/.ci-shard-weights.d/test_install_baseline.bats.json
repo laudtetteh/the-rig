@@ -13,6 +13,19 @@
         "test_count": 1,
         "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
       }
+    },
+    {
+      "seconds": 260.0,
+      "sources": {
+        "analysis_head": "a9dbc2d",
+        "log_files": [
+          "tests/fixtures/ci-timings/install-baseline-local-20261212.txt"
+        ],
+        "method": "conservative provisional weight from a focused local three-test Bats run (merge, no-agent, upgrade-on-fresh); 1.5x the measured wall time",
+        "local_wall_seconds": 170.84,
+        "test_count": 3,
+        "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
+      }
     }
   ]
 }

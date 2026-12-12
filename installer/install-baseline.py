@@ -34,6 +34,11 @@ Contract, deliberately fail-closed:
   * `finish --require <rel>` refuses (`unbaselined-path`, exit 4) when a path
     the caller is about to ship was not captured. A write to an unbaselined
     path is therefore refused instead of silently becoming undeletable.
+    `--require` is an optional caller guard; install.sh does not pass it. The
+    installer's guarantee is the touch set derived from the whole template tree
+    and the command inventory, which is a superset of every path its copy loop
+    can write. The flag exists for an operator or a future direct writer that
+    knows its own written set.
   * Paths are validated and captured with `lstat`: `..`, absolute paths, NUL,
     and symlinked ancestors are refused. The final component may be a symlink;
     its target is recorded, never followed.
@@ -623,6 +628,22 @@ def begin(args):
                 )
         if os.path.realpath(document["anchor"]["root"]) != os.path.realpath(args.root):
             raise BaselineError("staging-mismatch", f"{staging} anchors a different root", 3)
+        recorded_tracking = (document.get("selection") or {}).get("tracking")
+        if args.tracking is not None and recorded_tracking != args.tracking:
+            raise BaselineError(
+                "staging-mismatch",
+                f"{staging} was captured with tracking={recorded_tracking!r}, "
+                f"not {args.tracking!r}",
+                3,
+            )
+        requested_rig = os.path.realpath(args.rig_dir) if args.rig_dir else None
+        recorded_rig = document["anchor"].get("rig_dir")
+        if recorded_rig != requested_rig:
+            raise BaselineError(
+                "staging-mismatch",
+                f"{staging} anchors rig_dir={recorded_rig!r}, not {requested_rig!r}",
+                3,
+            )
 
     blob_dir = blob_directory(final)
     paths = list(args.rel_path or [])
@@ -755,6 +776,8 @@ def finish(args):
     if document.get("layer") not in LAYERS:
         raise BaselineError("invalid-record", "staging has an unknown layer", 5)
 
+    # Caller-supplied safety net, not the installer's guarantee: install.sh
+    # relies on the template-derived touch set recorded by begin().
     for rel in args.require or []:
         rel = _validate_rel(rel)
         if rel not in document.get("paths", {}):
