@@ -217,7 +217,7 @@ Out of scope for this matrix, by decision rather than oversight:
 |---|---|---|
 | `L` — oldest carried | `v1.27.1` | The support floor named by `#930`/`#942`: the real pilot installs that motivated nearest-base and stale-carry. Also the pre-split global brain era `#925`'s first migration must cross. |
 | `A` — adjacent | newest tag minus one (`v1.35.0` today) | The single most common upgrade: last release to HEAD. Cheapest cell, highest traffic. |
-| `N` — latest release | newest tag (`v1.37.0` at this release) | Distinguishes "upgrade to unreleased HEAD" from "upgrade to a released tag"; catches resolver behaviour that assumes the target and baseline are both tags. |
+| `N` — latest release | newest tag at the time of writing (`v1.37.0`) | Distinguishes "upgrade to unreleased HEAD" from "upgrade to a released tag"; catches resolver behaviour that assumes the target and baseline are both tags. |
 
 The `L` tag is the matrix's support-window claim in executable form. If the
 project stops supporting 1.27.1, delete the `L` cells in the same change that

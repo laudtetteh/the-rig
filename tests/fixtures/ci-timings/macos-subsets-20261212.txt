@@ -1,0 +1,76 @@
+macOS portability subset timing, measured from hosted TAP timestamps -- 2026-12-12
+Issue: #1093 (follow-up measurement to #1077 S3)
+
+Source: GitHub Actions job logs for the two `macOS bash 3.2 portability subset`
+jobs, pulled with
+  gh api repos/laudtetteh/the-rig/actions/jobs/<job_id>/logs
+Each Bats result line carries the runner's ISO-8601 log prefix. A result ends a
+test, so the gap from the previous result (or the TAP plan line when it is the
+first test of an invocation) is that test's duration. Files run sequentially in
+the order listed in the job matrix, so cumulative @test counts in each file map
+TAP numbers back to the file. macOS runs ~2.3x its Ubuntu weight, which is why
+the Ubuntu table alone could not plan these jobs (#771, #1071).
+
+Runs (all pull_request, 15 shards, attempt 1, all successful):
+
+  label  run         head sha                                   created_at
+  r1     48953332324 c4a16d2ed5179aa3440e26a202215619b1446cf7  2026-12-12T08:38:34Z
+  r2     48952689067 ed6891e387d6e23cb1eea14b73ed6c1e544d4861  2026-12-12T08:31:27Z
+  r3     48949668203 ed6891e387d6e23cb1eea14b73ed6c1e544d4861  2026-12-12T07:57:27Z
+  r4     48948353178 2fa02d6521cad536cc3036acf1203f30350b1909  2026-12-12T07:42:20Z
+
+Job ids per run: r1 150565468250 (install) / 150565467989 (hooks);
+r2 150563412911 / 150563412934; r3 150553621892 / 150553621887;
+r4 150549452342 / 150549452357.
+
+Per-file seconds (sum of its TAP result intervals):
+
+  file                                        r1     r2     r3     r4    median
+  tests/test_install_d_part2.bats            846.8  725.3  741.3  626.9   733.3
+  tests/test_hook_lifecycle.bats             687.4  614.1  621.7  626.9   624.3
+  tests/test_upgrade_reports.bats           1059.7 1023.0 1250.9 1112.7  1086.2
+  tests/test_upgrade_recovery.bats           275.4  265.2  267.6  243.3   266.4
+  tests/test_base_branch_manifest_freshness  184.7  162.3  229.3  166.5   175.6
+  tests/test_install_idempotence.bats        160.3  165.3  255.5  148.6   162.8
+  tests/test_commit_attribution.bats         144.3  113.3  105.7  128.6   121.0
+  tests/test_contextual_tips.bats             95.8  103.6   85.7   81.7    90.8
+  tests/test_install_concurrency.bats         90.4   92.2  105.0   65.1    91.3
+  tests/test_commit_policy_runtime.bats       50.8   40.6   49.5   42.6    46.1
+  tests/test_interactive_timeout.bats          12.3   12.0   12.2   12.2    12.2
+  tests/test_provider_reminders.bats          12.2   10.6   10.5   10.4    10.6
+  tests/test_precommit_skip_list.bats          7.0    5.3    6.1    5.9     6.0
+  tests/test_security_recovery_gates.bats      1.9    1.4    1.4    1.2     1.4
+  tests/test_codex_config_merge.bats           1.8    1.2    1.3    1.2     1.3
+
+Job wall minus TAP sum (checkout, bats install, bash-3.2 probe, smoke install):
+11 s for the hooks group, 64 s for the install group. The probe's own three
+tests are excluded from the sums above.
+
+Old group totals (the #771/#1071 split, which was not balanced):
+  hooks   = 733.3 + 624.3 + 266.4 + 121.0 + 90.8                  = 1835.8 s
+  install = 1086.2 + 175.6 + 162.8 + 91.3 + 46.1 + 12.2 + 10.6
+            + 6.0 + 1.4 + 1.3                                      = 1593.5 s
+The 29.6 min p50 in the S3 report is the hooks group (30.6 min here).
+
+Per-test spread inside test_upgrade_reports.bats: 28 tests, each 29-53 s, no
+test above 53 s and no long tail. That uniform shape is what makes a section
+split safe and proportional for the shard weight table.
+
+test_upgrade_reports split (section boundaries, not a line count):
+  part 1, tests/test_upgrade_reports.bats      9 tests, stdout/strategy contract
+  part 2, tests/test_upgrade_reports_part2.bats 19 tests, schema/backups/privacy
+  part 1 per-run: 367.8 / 339.4 / 393.0 / 386.2 -> median 377.0 s
+  part 2 per-run: 691.9 / 683.6 / 857.9 / 726.5 -> median 709.2 s
+  Sum of medians equals the unsplit median (1086.2 s).
+
+New five-group split (#1093), macOS medians plus smoke where noted:
+
+  install   10 files + smoke install + commit_attribution      628.3 s
+  hooks     test_hook_lifecycle, test_contextual_tips          715.1 s
+  install-d test_install_d_part2                               733.3 s
+  reports   test_upgrade_reports_part2                         709.2 s
+  recovery  test_upgrade_reports (part 1), test_upgrade_recovery 643.4 s
+
+Longest planned group: install-d at 733.3 s, ~13.4 min including the measured
+job overhead. GitHub caps an account at five concurrent macOS jobs, so five
+groups is the maximum that can run as one wave.
