@@ -48,13 +48,17 @@ Branch protection requires exactly two contexts:
 
 The jobs behind the gate are: `classify changed files`; `plan bats shards`;
 `bats test suite` (sharded); `bats test suite (shard coverage check)`;
-`macOS bash 3.2 portability subset` (two groups, `install` and `hooks`);
-`shell and static checks`; `security and recovery gates` (focused path, symlink,
-permission, redaction, and upgrade-recovery tests plus gitleaks); and, in docs
-mode only, `docs and index checks` (#1079). They are required *through*
-`ci gate`, never individually:
-shard names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
-so a re-plan changes the name and a rule pinned to it silently stops matching.
+`macOS bash 3.2 portability subset` (one job with five matrix groups:
+`install`, `hooks`, `install-d`, `reports`, `recovery`);
+`shell and static checks`; `security and recovery gates` (focused path,
+symlink, permission, redaction, and upgrade-recovery tests plus gitleaks); and,
+in docs mode only, `docs and index checks` (#1079). They are required *through*
+`ci gate`, never individually: shard names embed their planned weight
+(`bats test suite (shard 3, ~693.7s)`), so a re-plan changes the name and a
+rule pinned to it silently stops matching. The macOS groups are planned from
+macOS TAP measurements and each finishes in about 11-14 minutes; five is the
+ceiling because GitHub runs at most five concurrent macOS jobs per account
+(#1093).
 
 ## Optional nightly reproducibility matrix (#928)
 
@@ -122,9 +126,14 @@ Branch protection requires one stable aggregate, **`ci gate`**, plus
 The `ci-gate` job needs every required job (`classify`, `plan-shards`, `test`,
 `test-shard-coverage`, `macos-portability`, `static`, `security-recovery`,
 `docs-checks`) and fails if any result is not the result its mode requires.
+`macos-portability` is one job id whose five matrix legs (#1093) are all
+covered by that single `needs` edge; a leg that fails makes the job's result
+`failure`, so the gate turns red without a per-group entry.
 Shard job names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
 so requiring them directly means a re-plan changes the name and the rule
-silently stops matching.
+silently stops matching. `tests/test_ci_gate.bats` derives the macOS job ids
+from `runs-on: macos-*` and fails if any of them is missing from the gate's
+`needs` or expected-result map, so a new macOS job cannot land unaggregated.
 
 ## Docs-only fast path (#1079)
 
@@ -182,7 +191,10 @@ Rules for any test change:
   by `tests/test_ci_shard_planner.bats`; the aggregate gate keeps the required
   check stable across that change.
 - `tests/test_ci_gate.bats` fails if the aggregate stops needing a required job,
-  stops using `if: always()`, or stops failing on a non-success.
+  stops using `if: always()`, or stops failing on a non-success; it also fails
+  if a `runs-on: macos-*` job is not in the gate's `needs`/result map, if the
+  required check name is not exactly `ci gate`, or if the macOS subset list
+  drops, duplicates, or exceeds five test-file groups.
 
 ## Downstream upgrade policy classes (issue #564)
 
@@ -199,7 +211,7 @@ fixture per class, not an unbounded matrix:
 |---|---|
 | Historical base, legacy flat manifest, no provenance | `tests/test_upgrade_historical_base.bats` |
 | Convergence and true-conflict refusal | `tests/test_convergence_engine.bats` |
-| Durable report schema and redaction | `tests/test_upgrade_reports.bats` |
+| Durable report schema and redaction | `tests/test_upgrade_reports.bats`, `tests/test_upgrade_reports_part2.bats` |
 | Completed-upgrade rollback and its refusals | `tests/test_upgrade_rollback.bats`, `tests/test_upgrade_rollback_part3.bats`, `tests/test_upgrade_rollback_part2.bats` |
 | Agent contract: zero-write plan, exit 3, stealth idempotence | `tests/test_upgrade_agent_contract.bats` |
 | Stealth/external manifest layouts, wrong-type and symlink refusal | `tests/test_stale_manifest_layouts.bats` |
