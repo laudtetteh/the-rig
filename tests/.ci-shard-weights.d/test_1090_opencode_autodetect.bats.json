@@ -15,6 +15,20 @@
         "test_count": 5,
         "selection": "replace with measured hosted per-file TAP timing after first green CI run"
       }
+    },
+    {
+      "seconds": 235.0,
+      "sources": {
+        "analysis_head": "198d80ea71bc3144dc5dd4e729f6db0992ab959a",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_1090_opencode_autodetect.revision-2.txt"
+        ],
+        "method": "Review fix adds two detection-isolation tests and a durability pass: 15 installer invocations x 12 s hosted = 180 s, plus a ~30% margin = 235 s. No complete local measurement exists for this revision; the host was saturated by concurrent lane suites and the run was stopped. Replace with the first hosted green per-file TAP timing.",
+        "installer_invocations": 15,
+        "hosted_installer_seconds": 12,
+        "test_count": 7,
+        "selection": "replace with measured hosted per-file TAP timing after first green CI run"
+      }
     }
   ]
 }

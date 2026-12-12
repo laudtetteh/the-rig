@@ -2154,10 +2154,12 @@ add_agent_to_selection() {
 }
 
 # Succeed when this project already has an OpenCode project layer. The
-# manifest's recorded provider is authoritative: a directory listing alone
-# cannot tell a Rig-generated command from a user file that happens to share
-# the name shape. Generated artifacts on disk are only a fallback for legacy
-# manifests written before provider provenance was recorded (#1090).
+# manifest's recorded provider is authoritative: once a manifest records
+# provider provenance, only a recorded opencode provider proves the layer --
+# a user-authored rig-shaped file must never re-add the provider. Generated
+# artifacts on disk are a fallback for legacy manifests written before
+# provenance was recorded, and only when `.opencode/commands` is a real
+# directory (a symlink is not evidence of a Rig-generated tree) (#1090).
 project_has_opencode_layer() {
   local target="$1" manifest_json="${2:-}"
   python3 - "$manifest_json" "$target" <<'PYEOF'
@@ -2169,13 +2171,22 @@ try:
         entries = json.load(handle).get("entries")
 except (OSError, ValueError, TypeError):
     entries = None
+
+records_provider = False
+legacy_opencode_entries = False
 if isinstance(entries, dict):
-    for entry in entries.values():
+    for rel, entry in entries.items():
         if not isinstance(entry, dict):
             continue
         provider = entry.get("provider")
         if not isinstance(provider, str) or not provider:
+            # A manifest written before provider provenance can still name the
+            # installed OpenCode tree; those legacy rows keep the on-disk
+            # fallback meaningful for this provider.
+            if isinstance(rel, str) and rel.startswith(".opencode/"):
+                legacy_opencode_entries = True
             continue
+        records_provider = True
         if provider == "all":
             tokens = {"claude", "codex", "opencode"}
         elif provider == "both":
@@ -2184,9 +2195,15 @@ if isinstance(entries, dict):
             tokens = set(provider.split(","))
         if "opencode" in tokens:
             raise SystemExit(0)
+# A manifest that records providers is authoritative even when it records only
+# claude/codex: it says this project did not select opencode. The exception is
+# a manifest whose OpenCode rows predate provenance -- those paths are still
+# proven by the generated tree on disk.
+if records_provider and not legacy_opencode_entries:
+    raise SystemExit(1)
 
 commands = os.path.join(target, ".opencode", "commands") if target else ""
-if commands and os.path.isdir(commands):
+if commands and not os.path.islink(commands) and os.path.isdir(commands):
     try:
         names = os.listdir(commands)
     except OSError:
@@ -2213,7 +2230,13 @@ manifest_json_for_state() {
 # tree remains on disk; without this, new Rig commands and skills silently
 # never reach .opencode/commands or .opencode/skills. Mirror the Codex runtime
 # auto-detect: only on upgrade, only when the operator gave no explicit
-# selector, and only when the artifacts are actually present.
+# selector, and only when the installed layer is proven (recorded manifest
+# provider, or generated artifacts for a legacy manifest).
+#
+# An explicit --project-agent is honored for that run only. It rewrites the
+# recorded selection, and a later flagless upgrade restores an installed
+# OpenCode layer -- deliberately: a flagless upgrade must not leave the tree
+# frozen, and the degraded summary line names both the skip and the restore.
 maybe_enable_opencode_project_target() {
   local target="$1" manifest_json="${2:-}"
   [[ "$DO_PROJECT" == true ]] || return 0
@@ -10827,16 +10850,16 @@ if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     # surface even though every file converged.
     UPGRADE_REVIEW_REQUIRED=1
   fi
-  # Issue #1090: never let a provider layer present on disk disappear from the
-  # summary just because the recorded selection omitted it.
+  # Issue #1090: never let an installed provider layer present in the project
+  # disappear from the summary just because the recorded selection omitted it.
   if [[ "${_PROJECT_PRESENT_UNSELECTED_OPENCODE:-false}" == true ]]; then
-    echo "OpenCode project layer is installed but not selected (generated commands and skills will not be refreshed):"
-    echo "  - .opencode/commands, .opencode/skills — rerun with --project-agent all to refresh them"
+    echo "OpenCode project layer is installed but not selected (generated commands and skills will not be refreshed this run; a later flagless upgrade re-selects it):"
+    echo "  - .opencode/commands, .opencode/skills — rerun with --project-agent $(add_agent_to_selection "$PROJECT_AGENT" opencode) to refresh them"
     [[ -n "$_SKIP_DEGRADED" ]] && _SKIP_DEGRADED+=", "
-    _SKIP_DEGRADED+="OpenCode project layer installed but not selected (generated commands and skills not refreshed)"
+    _SKIP_DEGRADED+="OpenCode project layer installed but not selected (generated commands and skills not refreshed this run; a later flagless upgrade re-selects it)"
   fi
   if [[ "${_PROJECT_RECOVERED_OPENCODE:-false}" == true ]]; then
-    echo "Recovered installed provider layer: opencode was present on disk but missing from the recorded selection; it is selected again for this upgrade."
+    echo "Recovered installed provider layer: opencode was present in the project but missing from the recorded selection; it is selected again for this upgrade."
   fi
   # Where the evidence lives, and how to undo this run (issue #562/#563).
   [[ -n "$BACKUP_DIR" ]] && echo "Backups: $BACKUP_DIR"

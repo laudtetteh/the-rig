@@ -55,10 +55,10 @@ PYEOF
   [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.opencode/commands/rig-lanes.md" ]
 
-  # Simulate a release that added rig-lanes after the recorded selection (and
-  # the local OpenCode tree) was last regenerated.
-  rm -f "$TEST_PROJECT/.opencode/commands/rig-lanes.md"
-  rm -rf "$TEST_PROJECT/.opencode/skills/rig-lanes"
+  # Remove the whole generated tree so only the manifest's recorded provider
+  # can prove the layer is installed (this isolates the manifest path from the
+  # legacy on-disk fallback).
+  rm -rf "$TEST_PROJECT/.opencode"
   seed_project_selection claude codex
   [ "$(project_agents)" = "claude,codex" ]
 
@@ -113,6 +113,66 @@ PYEOF
   [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
   [[ "$output" == *"OpenCode project layer is installed but not selected"* ]] || return 1
   [[ "$output" == *"Degraded/skipped capabilities: "*"OpenCode project layer installed but not selected"* ]] || return 1
+
+  # Deselection is intentionally per-run: a later flagless upgrade restores an
+  # installed OpenCode layer rather than leaving it frozen. The previous
+  # explicit selector remains in effect, so only opencode is added back.
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --strategy upgrade --tracking repo < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(project_agents)" = "claude,opencode" ]
+  [[ "$output" == *"Recovered installed provider layer: opencode"* ]] || return 1
+}
+
+@test "a modern manifest recording claude is authoritative over a foreign rig-shaped file" {
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --project-agent claude \
+    --target "$TEST_PROJECT" --strategy merge --tracking repo
+  [ "$status" -eq 0 ]
+
+  # A user-authored file that merely looks like a generated command must not
+  # re-add opencode: the manifest records provider provenance and says claude.
+  mkdir -p "$TEST_PROJECT/.opencode/commands"
+  printf 'user authored\n' > "$TEST_PROJECT/.opencode/commands/rig-deploy.md"
+
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --strategy upgrade --tracking repo < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(project_agents)" = "claude" ]
+  [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
+  [[ "$output" != *"OpenCode project layer is installed but not selected"* ]] || return 1
+}
+
+@test "a symlinked .opencode/commands directory is not evidence of an installed layer" {
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --project-agent claude \
+    --target "$TEST_PROJECT" --strategy merge --tracking repo
+  [ "$status" -eq 0 ]
+
+  # Legacy manifest: no provider provenance, so only on-disk evidence could
+  # apply. A symlinked commands directory must still not count as generated.
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest.json" <<'PYEOF'
+import json, sys
+
+path = sys.argv[1]
+with open(path) as handle:
+    data = json.load(handle)
+for entry in data.get("entries", {}).values():
+    if isinstance(entry, dict):
+        entry.pop("provider", None)
+with open(path, "w") as handle:
+    json.dump(data, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PYEOF
+  foreign="$TEST_ROOT/foreign-commands"
+  mkdir -p "$foreign"
+  printf 'user authored\n' > "$foreign/rig-deploy.md"
+  mkdir -p "$TEST_PROJECT/.opencode"
+  ln -s "$foreign" "$TEST_PROJECT/.opencode/commands"
+
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --strategy upgrade --tracking repo < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(project_agents)" = "claude" ]
+  [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
 }
 
 @test "a project without OpenCode artifacts is unaffected by the auto-detect" {
