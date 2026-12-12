@@ -46,12 +46,13 @@ Branch protection requires exactly two contexts:
    ruleset. This is the migration path away from pinning weight-bearing names.
 2. **`GitGuardian Security Checks`** — the exact reported context name.
 
-The jobs behind the gate are: `plan bats shards`; `bats test suite` (sharded);
-`bats test suite (shard coverage check)`; `macOS bash 3.2 portability subset`
-(two groups, `install` and `hooks`); `shell and static checks`; and
-`security and recovery gates` (focused path, symlink, permission, redaction,
-and upgrade-recovery tests plus gitleaks). They are required *through* `ci gate`,
-never individually:
+The jobs behind the gate are: `classify changed files`; `plan bats shards`;
+`bats test suite` (sharded); `bats test suite (shard coverage check)`;
+`macOS bash 3.2 portability subset` (two groups, `install` and `hooks`);
+`shell and static checks`; `security and recovery gates` (focused path, symlink,
+permission, redaction, and upgrade-recovery tests plus gitleaks); and, in docs
+mode only, `docs and index checks` (#1079). They are required *through*
+`ci gate`, never individually:
 shard names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
 so a re-plan changes the name and a rule pinned to it silently stops matching.
 
@@ -118,12 +119,53 @@ Branch protection is repository settings, not code. The owner action is:
 
 Branch protection requires one stable aggregate, **`ci gate`**, plus
 **`GitGuardian Security Checks`**, instead of the weight-bearing shard names.
-The `ci-gate` job needs every required job
-(`plan-shards`, `test`, `test-shard-coverage`, `macos-portability`, `static`,
-`security-recovery`) and fails if any result is not `success`. Shard job names
-embed their planned weight (`bats test suite (shard 3, ~693.7s)`), so requiring
-them directly means a re-plan changes the name and the rule silently stops
-matching.
+The `ci-gate` job needs every required job (`classify`, `plan-shards`, `test`,
+`test-shard-coverage`, `macos-portability`, `static`, `security-recovery`,
+`docs-checks`) and fails if any result is not the result its mode requires.
+Shard job names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
+so requiring them directly means a re-plan changes the name and the rule
+silently stops matching.
+
+## Docs-only fast path (#1079)
+
+A pull request whose every changed path is documentation does not run the
+15-shard installer matrix. The `classify` job diffs `origin/<base>...HEAD` with
+`git diff --name-only --no-renames` (a full-history checkout, so the diff is
+never truncated the way the PR-files API truncates at 3000 entries) and sets
+`docs_only=true` only when **every** path is one of:
+
+| Class | Paths |
+|---|---|
+| Documentation tree | `docs/**` |
+| Repository root docs | `README.md`, `CHANGELOG.md`, `PROJECT_BRIEF.md` |
+| Licence | `LICENSE` |
+
+The allowlist is explicit, not a glob: a new root-level Markdown file runs the
+full matrix until it is added to the `case` in `ci.yml`. Any path under
+`templates/`, `installer/`, `tests/`, `.github/`, `.husky/`, `bin/`, `src/`, any
+change to `install.sh` or `VERSION`, or any other unlisted file means full.
+
+| Mode | Runs | Skipped |
+|---|---|---|
+| docs-only | `classify`, `shell and static checks`, `security and recovery gates`, `docs and index checks`, `ci gate` | `plan bats shards`, every shard, `shard coverage check`, macOS subset |
+| full | every job above | `docs and index checks` |
+
+`docs and index checks` runs `tests/test_docs_drift.bats`,
+`tests/test_docs_currency_gate.bats`, and a completeness check that every
+tracked `docs/**/*.md` file has a row in `docs/INDEX.md`.
+
+`ci gate` encodes the expected result for every job in both modes. In docs mode
+the matrix, coverage, and macOS jobs must be `skipped` and the five fast-path
+jobs must be `success`; in full mode every job must be `success` and the docs
+job must be `skipped`. Any skipped shard outside docs mode fails the gate, so a
+misclassification or a broken classifier output (empty is read as full) cannot
+produce a false green. Only `pull_request` can be docs-only: `main` pushes and
+`merge_group` candidates always get the complete matrix.
+
+The ruleset is unchanged: `ci gate` remains the only required CI context, so a
+mode switch does not change a required check name. `tests/test_ci_docs_classifier.bats`
+extracts the real classifier script from `ci.yml` and seeds mixed-path diffs;
+`tests/test_ci_gate.bats` drives the real aggregate script in both modes.
 
 Rules for any test change:
 
