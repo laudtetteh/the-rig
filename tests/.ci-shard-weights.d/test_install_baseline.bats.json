@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_install_baseline.bats",
+  "measurements": [
+    {
+      "seconds": 180.0,
+      "sources": {
+        "analysis_head": "a69e8df",
+        "log_files": [
+          "tests/fixtures/ci-timings/install-baseline-local-20261212.txt"
+        ],
+        "method": "conservative provisional weight from a focused local two-install Bats run; 1.7x the measured wall time",
+        "local_wall_seconds": 106.57,
+        "test_count": 1,
+        "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
+      }
+    }
+  ]
+}

@@ -7777,6 +7777,30 @@ _stealth_install_git_hook() {
   record_upgrade_result updated "$rel"
 }
 
+# ── PRE-INSTALL BASELINE (#1075) ─────────────────────────────────────────────
+# Capture the pre-install state exactly once per layer, before its first write.
+# `begin` never overwrites a published baseline; `finish` runs on the same
+# success gate that writes .rig-state.json and fills the `after` descriptors.
+# Upgrade, agent-plan, preflight, and --recover mutate an existing layer, so
+# they never start a baseline.
+baseline_capture_begin() {
+  [[ "$AGENT_DRY_RUN" == true || "$COLLISION_STRATEGY" == upgrade ||
+     "$RECOVER_ONLY" == true || "$PREFLIGHT_ONLY" == true ]] && return 0
+  python3 "$SCRIPT_DIR/installer/install-baseline.py" begin \
+    --installer-version "$INSTALLER_VERSION" "$@"
+}
+
+baseline_capture_finish() {
+  local file="$1"
+  # An upgrade or recovery must never finalize a stale staging record: its
+  # `after` bytes would describe the upgraded tree, not the first install.
+  [[ "$AGENT_DRY_RUN" == true || "$COLLISION_STRATEGY" == upgrade ||
+     "$RECOVER_ONLY" == true || "$PREFLIGHT_ONLY" == true ]] && return 0
+  [[ -e "${file}.staging" ]] || return 0
+  python3 "$SCRIPT_DIR/installer/install-baseline.py" finish --file "$file" \
+    || { error "Could not finalize the pre-install baseline at $file."; return 1; }
+}
+
 # ── BASE BRANCH PRE-FLIGHT ───────────────────────────────────────────────────
 # Reject an unusable base branch before the global layer writes anything
 # (issue #659). The project layer re-resolves it once the target is final;
@@ -7808,6 +7832,27 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
   SKILLS_DIR="$CLAUDE_DIR/skills"
   COMMANDS_DIR="$CLAUDE_DIR/commands"
   DEST_CLAUDE="$CLAUDE_DIR/CLAUDE.md"
+
+  # #1075: capture the pre-install state before the first global write. A layer
+  # that already carries a manifest or a state record is an upgrade, not a
+  # first install, and is skipped here.
+  if has_agent "$GLOBAL_AGENT" claude &&
+     [[ ! -e "${GLOBAL_MANIFEST_FILE}.json" && ! -e "$GLOBAL_MANIFEST_FILE" &&
+        ! -e "$CLAUDE_CONFIG_ROOT/.rig-state.json" ]]; then
+    baseline_capture_begin --file "$HOME/.rig/install-baselines/global-claude.json" \
+      --layer global --host claude --root "$CLAUDE_CONFIG_ROOT" \
+      --templates "$GLOBAL_TEMPLATES" \
+      || { error "Could not capture the pre-install Claude baseline."; exit 1; }
+  fi
+  if has_agent "$GLOBAL_AGENT" codex &&
+     [[ ! -e "${CODEX_GLOBAL_MANIFEST_FILE}.json" && ! -e "$CODEX_GLOBAL_MANIFEST_FILE" &&
+        ! -e "$CODEX_GLOBAL_ROOT/.rig-state.json" ]]; then
+    baseline_capture_begin --file "$HOME/.rig/install-baselines/global-codex.json" \
+      --layer global --host codex --root "$CODEX_GLOBAL_BASE" \
+      --templates "$GLOBAL_TEMPLATES" --rel-prefix "$CODEX_GLOBAL_REL_PREFIX" \
+      --agents-file "$CODEX_INSTRUCTION_ROOT/AGENTS.md" \
+      || { error "Could not capture the pre-install Codex baseline."; exit 1; }
+  fi
 
   if [[ "$RECOVER_ONLY" != true ]]; then
   # Point manifest helpers at the global manifest for this section.
@@ -8786,6 +8831,32 @@ PYEOF
     fi
     RIGPATH_FILE="$TARGET/.rigpath"
     info "External .rig/ location: $EXTERNAL_RIG_DIR"
+  fi
+
+  # #1075: capture the pre-install state before the first project write. The
+  # external .rig/ directory itself is the only thing already created above;
+  # it is Rig-owned, and no user-facing path has been touched yet.
+  _baseline_rig_dir="$TARGET/.rig"
+  if [[ "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ]]; then
+    _baseline_rig_dir="$EXTERNAL_RIG_DIR"
+  fi
+  if [[ ! -e "$_baseline_rig_dir/memory/.rig-manifest" &&
+        ! -e "$_baseline_rig_dir/memory/.rig-manifest.json" &&
+        ! -e "$_baseline_rig_dir/.rig-state.json" && ! -e "$_baseline_rig_dir/VERSION" ]]; then
+    case "$PROJECT_AGENT" in
+      both) _baseline_providers="claude,codex" ;;
+      all) _baseline_providers="claude,codex,opencode" ;;
+      none|"") _baseline_providers="" ;;
+      *) _baseline_providers="$PROJECT_AGENT" ;;
+    esac
+    _baseline_ignore=(--ignore-file .gitignore)
+    [[ -d "$TARGET/.git" ]] && _baseline_ignore+=(--ignore-file ".git/info/exclude")
+    baseline_capture_begin --file "$_baseline_rig_dir/memory/install-baseline.json" \
+      --layer project --host project --root "$TARGET" --rig-dir "$_baseline_rig_dir" \
+      --target "$TARGET" --templates "$PROJECT_TEMPLATES" \
+      --providers "$_baseline_providers" --tracking "$RIG_TRACKING" \
+      "${_baseline_ignore[@]}" \
+      || { error "Could not capture the pre-install project baseline."; exit 1; }
   fi
 
   # ── Manifest path ─────────────────────────────────────────────────────────
@@ -9954,6 +10025,19 @@ PYEOF
 
   fi # AGENT_DRY_RUN tracking-mode bookkeeping guard
 
+  # #1075: the project baseline and its blobs can hold provider config bytes.
+  # A repo-tracked .rig/ is committed, so keep the baseline local explicitly.
+  if [[ "$RIG_TRACKING" == repo && "$AGENT_DRY_RUN" != true ]]; then
+    _baseline_exclude_file="$(git_metadata_path "$TARGET" info/exclude || true)"
+    if [[ -n "$_baseline_exclude_file" ]]; then
+      for _baseline_exclude_line in "/.rig/memory/install-baseline.json" \
+                                  "/.rig/memory/install-baseline.blobs/"; do
+        grep -qxF "$_baseline_exclude_line" "$_baseline_exclude_file" 2>/dev/null ||
+          printf '%s\n' "$_baseline_exclude_line" >> "$_baseline_exclude_file"
+      done
+    fi
+  fi
+
   # ── STEALTH MODE: wire hooks to .git/hooks/ (issue #458) ─────────────────
   # Deliberately outside the AGENT_DRY_RUN guard above: agent-plan needs
   # _stealth_install_git_hook()'s customization detection and
@@ -10346,9 +10430,14 @@ write_layer_state() {
 # layers run, the project record is written after the global state record
 # succeeds: a global-step failure must leave no project record behind.
 write_project_state() {
-  local providers="$PROJECT_AGENT" state_path
+  local providers="$PROJECT_AGENT" state_path _baseline_file
   [[ "$providers" == both ]] && providers="claude,codex"
   [[ "$providers" == all ]] && providers="claude,codex,opencode"
+  _baseline_file="$TARGET/.rig/memory/install-baseline.json"
+  if [[ "$RIG_TRACKING" == external || "$RIG_TRACKING" == stealth ]]; then
+    _baseline_file="$EXTERNAL_RIG_DIR/memory/install-baseline.json"
+  fi
+  baseline_capture_finish "$_baseline_file" || return 1
   state_path="$(dirname "$PROJECT_TARGET_STATE")/.rig-state.json"
   write_layer_state "$state_path" project "$providers" "${RIG_TRACKING:-}" \
     || { error "Could not record the project state at $state_path."; return 1; }
@@ -10373,10 +10462,12 @@ if [[ "$_global_stamp_allowed" == true && "$DO_GLOBAL" == true &&
   UPGRADE_LAYER=global
   UPGRADE_LAYER_STARTED=false
   if has_agent "$GLOBAL_AGENT" claude; then
+    baseline_capture_finish "$HOME/.rig/install-baselines/global-claude.json" || exit 1
     write_layer_state "$CLAUDE_CONFIG_ROOT/.rig-state.json" global claude "" \
       || { error "Could not record the Claude global state at $CLAUDE_CONFIG_ROOT/.rig-state.json."; exit 1; }
   fi
   if has_agent "$GLOBAL_AGENT" codex; then
+    baseline_capture_finish "$HOME/.rig/install-baselines/global-codex.json" || exit 1
     write_layer_state "$CODEX_GLOBAL_ROOT/.rig-state.json" global codex "" \
       || { error "Could not record the Codex global state at $CODEX_GLOBAL_ROOT/.rig-state.json."; exit 1; }
   fi

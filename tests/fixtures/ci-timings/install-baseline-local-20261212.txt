@@ -1,0 +1,5 @@
+1..1
+ok 1 first project install captures the baseline and upgrade preserves it
+real 106.57
+user 57.22
+sys 41.83
