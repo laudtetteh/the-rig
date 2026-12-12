@@ -49,11 +49,11 @@ Branch protection requires exactly two contexts:
 The jobs behind the gate are: `classify changed files`; `plan bats shards`;
 `bats test suite` (sharded); `bats test suite (shard coverage check)`;
 `macOS bash 3.2 portability subset` (one job with five matrix groups:
-`install`, `hooks`, `install-d`, `reports`, `recovery`); `shell and static
-checks`; `security and recovery gates` (focused path, symlink, permission,
-redaction, and upgrade-recovery tests plus gitleaks); and, in docs mode only,
-`docs and index checks` (#1079). They are required *through* `ci gate`, never
-individually: shard names embed their planned weight
+`install`, `hooks`, `install-d`, `reports`, `recovery`);
+`shell and static checks`; `security and recovery gates` (focused path,
+symlink, permission, redaction, and upgrade-recovery tests plus gitleaks); and,
+in docs mode only, `docs and index checks` (#1079). They are required *through*
+`ci gate`, never individually: shard names embed their planned weight
 (`bats test suite (shard 3, ~693.7s)`), so a re-plan changes the name and a
 rule pinned to it silently stops matching. The macOS groups are planned from
 macOS TAP measurements and each finishes in about 11-14 minutes; five is the
