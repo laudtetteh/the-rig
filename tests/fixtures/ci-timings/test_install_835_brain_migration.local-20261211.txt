@@ -1,0 +1,5 @@
+1..4
+ok 1 an unmodified v1.32.1 brain is migrated to the split core (#835)
+ok 2 a customized brain is preserved with a CLAUDE.md.rig-new sidecar (#835)
+ok 3 a fresh install lands the split core with no sidecar (#835)
+ok 4 a legacy global manifest without owner metadata upgrades without an unbound BASE_BRANCH (#1086)
