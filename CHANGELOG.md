@@ -9,6 +9,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.37.1] — 2026-12-12
+
+### Changed
+
+- Docs-only pull requests take a fast path. A pull request qualifies only when every changed path is `docs/**`, `README.md`, `CHANGELOG.md`, `PROJECT_BRIEF.md`, or `LICENSE`; any installer, template, test, workflow, hook, `bin/`, `VERSION`, `install.sh`, or unlisted path runs the full matrix. The aggregate `ci gate` remains the required matrix check — branch protection still requires `GitGuardian Security Checks` as the second context — and it accepts skipped shard results only in docs mode, so a skipped shard can never pass without the classifier saying docs-only. Empty or unreadable diffs and `merge_group` events stay full (#1079).
+
+### Fixed
+
+- `install.sh --global-only --strategy upgrade` no longer aborts with `BASE_BRANCH: unbound variable` when the global brain is tracked in a legacy flat manifest whose metadata has no owner row. A customized brain is preserved with `CLAUDE.md.rig-new` for the merge, an unmodified one updates, and the 1.37.0 global surfaces (`bin/rig-vibe`, `VIBE.md`, the Codex global brain) now install from a 1.34.1 layer on both the Claude and Codex global tiers; the OpenCode global tier remains gated (#1086).
+
+### Tests
+
+- The v1.37.0 review nits: a parity test that the doctor's cast set, the `rig-vibe` cast, and the `VIBE.md` table agree; the catalog allowlist test compares the exact seven-hash set instead of a count; and the repair crash-safety comment states the real contract (atomic replace plus idempotent retry, with a missing destination taking the `created` journal path) (#1088).
+
 ## [1.37.0] — 2026-12-11
 
 ### Added
