@@ -19,6 +19,12 @@ name: Reproducibility matrix
 # combination of the four axes must be either a scheduled case or an exclusion
 # with a written reason; tests/repro-matrix-plan.py enforces that and emits the
 # job matrix. Editing this workflow without the plan does nothing.
+#
+# A case may carry "roots": 2. That is the A4 path-independence cell: the same
+# baseline install and the same upgrade run happen in two different absolute
+# project roots, from two different checkouts of the tree under test, and
+# tests/repro-matrix-path-pair.py requires the two normalized trees to be
+# identical. It adds runs, not cells.
 
 on:
   workflow_dispatch:
@@ -60,12 +66,12 @@ jobs:
         run: |
           {
             printf '## Reproducibility matrix\n\n'
-            printf '| version | tracking | providers | class |\n|---|---|---|---|\n'
+            printf '| version | tracking | providers | class | roots |\n|---|---|---|---|---|\n'
             python3 - <<'PY'
           import json
           d = json.load(open("tests/repro-matrix-cases.json"))
           for c in d["cases"]:
-              print(f'| {c["version"]} | {c["tracking"]} | {c["providers"]} | {c["class"]} |')
+              print(f'| {c["version"]} | {c["tracking"]} | {c["providers"]} | {c["class"]} | {c.get("roots", 1)} |')
           PY
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -95,11 +101,15 @@ jobs:
           TRACKING: ${{ matrix.tracking }}
           PROVIDERS: ${{ matrix.providers }}
           CLASS: ${{ matrix.class }}
+          ROOTS: ${{ matrix.roots }}
         run: |
           set -euo pipefail
 
           REPO="$PWD"
           CASE_ID="${VERSION_AXIS}/${TRACKING}/${PROVIDERS}/${CLASS}"
+          # A case without "roots" expands to the empty string here; one root
+          # is the default, exactly as it was before A4 existed.
+          ROOTS="${ROOTS:-1}"
           MARKER="<!-- repro-matrix user edit -->"
           # RUNNER_TEMP is a shell variable; `runner.temp` is not available in
           # workflow-level env and a top-level reference makes GitHub reject the
@@ -108,9 +118,7 @@ jobs:
           mkdir -p "$EVIDENCE_DIR"
 
           WORK="$(mktemp -d)"
-          TARGET="$WORK/project"
           HOME_DIR="$WORK/home"
-          RIG_ROOT=""
 
           BASELINE_REF=""
           UPGRADE1_RC=""
@@ -124,7 +132,20 @@ jobs:
           STAGED_EVIDENCE="unset"
           DIGEST_STATE="unset"
           STABILITY_STATE="unset"
+          PAIR_STATUS="not-requested"
+          PAIR_DIGEST=""
+          PAIR_RECORD=""
+          ROOT_TARGET=""
+          ROOT_RIG=""
+          ROOT_LABEL=""
           STARTED_EPOCH="$(date +%s)"
+
+          case "$ROOTS" in
+            '' | *[!0-9]*)
+              printf '::error title=%s::invalid roots value %q\n' "$CASE_ID" "$ROOTS" >&2
+              exit 1
+              ;;
+          esac
 
           sha256_file() {
             if command -v sha256sum >/dev/null 2>&1; then
@@ -140,13 +161,15 @@ jobs:
             elapsed=$((finished_epoch - STARTED_EPOCH))
             CASE_ID="$CASE_ID" \
             VERSION_AXIS="$VERSION_AXIS" TRACKING="$TRACKING" \
-            PROVIDERS="$PROVIDERS" CLASS="$CLASS" \
+            PROVIDERS="$PROVIDERS" CLASS="$CLASS" ROOTS="$ROOTS" \
             BASELINE_REF="$BASELINE_REF" UPGRADE1_RC="$UPGRADE1_RC" \
             UPGRADE2_RC="$UPGRADE2_RC" UPGRADE3_RC="$UPGRADE3_RC" \
             ROLLBACK_RC="$ROLLBACK_RC" \
             SUMMARY1="$SUMMARY1" SUMMARY2="$SUMMARY2" SUMMARY3="$SUMMARY3" \
             MARKER_PATH="$MARKER_PATH" STAGED_EVIDENCE="$STAGED_EVIDENCE" \
             DIGEST_STATE="$DIGEST_STATE" STABILITY_STATE="$STABILITY_STATE" \
+            PAIR_STATUS="$PAIR_STATUS" PAIR_DIGEST="$PAIR_DIGEST" \
+            ROOT_TARGET="$ROOT_TARGET" ROOT_RIG="$ROOT_RIG" \
             STATUS="$status" DETAIL="$detail" \
             ELAPSED="$elapsed" WORK="$WORK" \
             python3 - "$EVIDENCE_DIR/case.json" <<'PY'
@@ -163,6 +186,7 @@ jobs:
                   "providers": os.environ["PROVIDERS"],
                   "class": os.environ["CLASS"],
               },
+              "roots": int(os.environ["ROOTS"]),
               "baseline_ref": os.environ["BASELINE_REF"],
               "exit_codes": {
                   "upgrade_1": os.environ["UPGRADE1_RC"],
@@ -177,6 +201,12 @@ jobs:
               "evidence_staged": os.environ["STAGED_EVIDENCE"],
               "second_upgrade_digest": os.environ["DIGEST_STATE"],
               "third_upgrade_digest": os.environ["STABILITY_STATE"],
+              "path_independence": os.environ["PAIR_STATUS"],
+              "path_pair_digest": os.environ["PAIR_DIGEST"],
+              "last_root": {
+                  "project": os.environ["ROOT_TARGET"],
+                  "rig_dir": os.environ["ROOT_RIG"],
+              },
               "status": os.environ["STATUS"],
               "detail": os.environ["DETAIL"],
               "seconds": int(os.environ["ELAPSED"]),
@@ -191,12 +221,16 @@ jobs:
           }
 
           fail() {
-            printf '::error title=%s::%s\n' "$CASE_ID" "$*" >&2
+            local context=""
+            if [ -n "$ROOT_LABEL" ]; then
+              context="[$ROOT_LABEL] "
+            fi
+            printf '::error title=%s::%s%s\n' "$CASE_ID" "$context" "$*" >&2
             if [ -d "$WORK" ]; then
               mkdir -p "$EVIDENCE_DIR/logs"
               cp -R "$WORK"/. "$EVIDENCE_DIR/logs/" 2>/dev/null || true
             fi
-            write_case "failed" "$*"
+            write_case "failed" "$context$*"
             exit 1
           }
 
@@ -246,16 +280,274 @@ jobs:
             return 1
           }
 
-          # ── Baseline tree: the previous release's own installer ────────────
-          mkdir -p "$WORK/baseline" "$HOME_DIR" "$WORK/bin"
+          # ── One root: baseline install, customization, three upgrades ─────
+          # $1 is a short label (a, b, …), $2 the checkout whose install.sh is
+          # the upgrade under test, $3 the archived baseline tree. The two
+          # roots in an A4 pair differ in every absolute path: the project
+          # root, its parent directory, the Rig root, the baseline archive and
+          # the installer checkout.
+          run_root() {
+            local label="$1" source="$2" baseline="$3"
+            local candidate="" name path changed review1 review2 review3
+            local updated1 updated2 updated3 flagged1 value key
+            local -a tracking_args install_args changed_files
+
+            # The release-pair diff is computed once in the driver; seed this
+            # root's candidate search from it.
+            changed_files=()
+            while IFS= read -r changed; do
+              [ -n "$changed" ] && changed_files+=("$changed")
+            done <<< "$changed_files_text"
+
+            ROOT_LABEL="$label"
+            ROOT_WORK="$WORK/roots/$label"
+            # Different depth as well as a different name, so a leaked parent
+            # path is caught rather than normalized away.
+            TARGET="$ROOT_WORK/deeper/project-$label"
+            RIG_ROOT=""
+            MARKER_PATH=""
+            ROOT_TARGET=""
+            ROOT_RIG=""
+
+            mkdir -p "$TARGET"
+            # Resolve to the physical path: the installer records the physical
+            # project root, and on macOS $TMPDIR is a /var -> /private/var symlink.
+            # A literal/physical mismatch is otherwise mistaken for a moved
+            # project, which is a fixture artifact, not the behaviour under test.
+            TARGET="$(cd "$TARGET" && pwd -P)"
+            git -C "$TARGET" init -q -b main
+            git -C "$TARGET" config user.name "Repro Matrix"
+            git -C "$TARGET" config user.email "repro@example.invalid"
+
+            tracking_args=(--tracking "$TRACKING")
+            if [ "$TRACKING" = "external" ] || [ "$TRACKING" = "stealth" ]; then
+              mkdir -p "$ROOT_WORK/rigdir"
+              tracking_args+=(--rig-dir "$ROOT_WORK/rigdir")
+            fi
+
+            install_args=(
+              --project-only
+              --target "$TARGET"
+              --project-name ReproMatrix
+              --project-agent "$PROVIDERS"
+              --base-branch main
+              "${tracking_args[@]}"
+            )
+
+            bash "$baseline/install.sh" "${install_args[@]}" --strategy merge \
+              </dev/null > "$ROOT_WORK/baseline-install.log" 2>&1 \
+              || fail "baseline install ($BASELINE_REF) failed: $(tail -c 1200 "$ROOT_WORK/baseline-install.log")"
+
+            if [ -f "$TARGET/.rigpath" ]; then
+              RIG_ROOT="$(tr -d '\r\n' < "$TARGET/.rigpath")"
+            elif [ -d "$TARGET/.rig" ]; then
+              RIG_ROOT="$TARGET/.rig"
+            else
+              fail "cannot resolve the Rig root for tracking=$TRACKING"
+            fi
+
+            # ── Customization class ──────────────────────────────────────────
+            # The target is derived, never hardcoded: it must be a process
+            # file the baseline installed and the current release still ships,
+            # and the class decides whether the release changes it. The
+            # changed-file list is computed once from the repository, because
+            # it is a property of the release pair, not of a root.
+            for path in "$RIG_ROOT"/processes/*.md; do
+              [ -f "$path" ] || continue
+              name="$(basename "$path")"
+              [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
+              if [ "${#changed_files[@]}" -gt 0 ] && in_list "$name" "${changed_files[@]}"; then
+                [ "$CLASS" = "conflict" ] && [ -z "$candidate" ] && candidate="$path"
+              else
+                [ "$CLASS" = "customized" ] && [ -z "$candidate" ] && candidate="$path"
+              fi
+            done
+
+            case "$CLASS" in
+              pristine)
+                ;;
+              customized)
+                [ -n "$candidate" ] \
+                  || fail "no installed process file is unchanged between $BASELINE_REF and HEAD"
+                MARKER_PATH="$candidate"
+                printf '\n%s appended by the reproducibility matrix\n' "$MARKER" >> "$candidate"
+                ;;
+              conflict)
+                [ -n "$candidate" ] \
+                  || fail "no installed process file changed between $BASELINE_REF and HEAD"
+                MARKER_PATH="$candidate"
+                printf '%s\n# rewritten by the user; conflicts with the incoming release\n' \
+                  "$MARKER" > "$candidate"
+                ;;
+              *)
+                fail "unknown customization class '$CLASS'"
+                ;;
+            esac
+
+            if [ -n "$MARKER_PATH" ]; then
+              grep -qF "$MARKER" "$MARKER_PATH" || fail "marker missing before the upgrade"
+            fi
+
+            # ── Upgrade 1: the installer under test over the old tree ────────
+            set +e
+            bash "$source/install.sh" "${install_args[@]}" --strategy upgrade \
+              </dev/null > "$ROOT_WORK/upgrade1.log" 2>&1
+            UPGRADE1_RC=$?
+            set -e
+            [ "$UPGRADE1_RC" -eq 0 ] \
+              || fail "upgrade 1 exited $UPGRADE1_RC: $(tail -c 1200 "$ROOT_WORK/upgrade1.log")"
+            SUMMARY1="$(grep -E '^(Updated|Merged|Converged|Converged with conflicts|Removed obsolete|Carried forward|Skipped customized|Skipped conflicts|Skipped untracked|Stale/missing|RIG_UPGRADE_REVIEW_REQUIRED)' "$ROOT_WORK/upgrade1.log" || true)"
+
+            review1="$(sed -n 's/^RIG_UPGRADE_REVIEW_REQUIRED=//p' "$ROOT_WORK/upgrade1.log" | head -n1)"
+            updated1="$(summary_value Updated "$ROOT_WORK/upgrade1.log")"
+            flagged1=0
+            for key in "Converged with conflicts (review required)" "Skipped customized" "Skipped conflicts"; do
+              value="$(summary_value "$key" "$ROOT_WORK/upgrade1.log")"
+              case "$value" in '' | *[!0-9]*) value=0 ;; esac
+              flagged1=$((flagged1 + value))
+            done
+
+            case "$CLASS" in
+              pristine)
+                [ "$review1" = "0" ] \
+                  || fail "pristine upgrade required review ($review1) with no user edit"
+                ;;
+              customized)
+                # No upstream change at the edited path, so nothing may be flagged
+                # for review; the marker check below is the substantive assertion.
+                [ "$flagged1" -eq 0 ] \
+                  || fail "customized file was flagged though the release does not change it"
+                ;;
+              conflict)
+                [ "$review1" = "0" ] || [ "$review1" = "1" ] \
+                  || fail "conflict upgrade reported review=$review1"
+                [ "$flagged1" -ge 1 ] \
+                  || fail "a file the release changes was neither flagged nor reported"
+                [ "$flagged1" -le 1 ] \
+                  || fail "conflicts not bounded: $flagged1 flagged artifacts"
+                ;;
+            esac
+
+            if [ -n "$MARKER_PATH" ] && [ -f "$MARKER_PATH" ]; then
+              grep -qF "$MARKER" "$MARKER_PATH" \
+                || fail "customization marker was overwritten by upgrade 1"
+            elif [ -n "$MARKER_PATH" ]; then
+              # A rename may carry the customization to a successor path.
+              grep -rqF "$MARKER" "$RIG_ROOT" \
+                || fail "customization was lost after upgrade 1"
+            fi
+
+            tree_digest "$TARGET" "$ROOT_WORK/digest1.txt"
+
+            # ── Upgrade 2: same inputs, no upstream change, must be a no-op ──
+            set +e
+            bash "$source/install.sh" "${install_args[@]}" --strategy upgrade \
+              </dev/null > "$ROOT_WORK/upgrade2.log" 2>&1
+            UPGRADE2_RC=$?
+            set -e
+            [ "$UPGRADE2_RC" -eq 0 ] \
+              || fail "upgrade 2 exited $UPGRADE2_RC: $(tail -c 1200 "$ROOT_WORK/upgrade2.log")"
+            SUMMARY2="$(grep -E '^(Updated|Merged|Converged|Converged with conflicts|Removed obsolete|Carried forward|Skipped customized|Skipped conflicts|Skipped untracked|Stale/missing|RIG_UPGRADE_REVIEW_REQUIRED)' "$ROOT_WORK/upgrade2.log" || true)"
+
+            review2="$(sed -n 's/^RIG_UPGRADE_REVIEW_REQUIRED=//p' "$ROOT_WORK/upgrade2.log" | head -n1)"
+            updated2="$(summary_value Updated "$ROOT_WORK/upgrade2.log")"
+            [ "$review2" = "0" ] \
+              || fail "second upgrade still requires review ($review2); the tree has not converged"
+            [ "${updated2:-0}" = "0" ] \
+              || fail "second upgrade updated $updated2 files; the tree is not stable"
+
+            tree_digest "$TARGET" "$ROOT_WORK/digest2.txt"
+            if cmp -s "$ROOT_WORK/digest1.txt" "$ROOT_WORK/digest2.txt"; then
+              DIGEST_STATE="stable"
+            else
+              # A version-boundary upgrade can repair bookkeeping on the next run
+              # (the legacy .rig-manifest is the measured case). Record what moved
+              # instead of failing: the substantive contract is that the tree has
+              # stopped moving, which the third upgrade below proves.
+              DIGEST_STATE="repaired"
+              diff -u "$ROOT_WORK/digest1.txt" "$ROOT_WORK/digest2.txt" \
+                > "$EVIDENCE_DIR/first-to-second-$label.diff" 2>&1 || true
+            fi
+
+            # ── Upgrade 3: the tree must have stopped moving ────────────────
+            set +e
+            bash "$source/install.sh" "${install_args[@]}" --strategy upgrade \
+              </dev/null > "$ROOT_WORK/upgrade3.log" 2>&1
+            UPGRADE3_RC=$?
+            set -e
+            [ "$UPGRADE3_RC" -eq 0 ] \
+              || fail "upgrade 3 exited $UPGRADE3_RC: $(tail -c 1200 "$ROOT_WORK/upgrade3.log")"
+            SUMMARY3="$(grep -E '^(Updated|Merged|Converged|Converged with conflicts|Removed obsolete|Carried forward|Skipped customized|Skipped conflicts|Skipped untracked|Stale/missing|RIG_UPGRADE_REVIEW_REQUIRED)' "$ROOT_WORK/upgrade3.log" || true)"
+
+            review3="$(sed -n 's/^RIG_UPGRADE_REVIEW_REQUIRED=//p' "$ROOT_WORK/upgrade3.log" | head -n1)"
+            updated3="$(summary_value Updated "$ROOT_WORK/upgrade3.log")"
+            [ "$review3" = "0" ] \
+              || fail "third upgrade still requires review ($review3); the tree has not converged"
+            [ "${updated3:-0}" = "0" ] \
+              || fail "third upgrade updated $updated3 files; the tree is not stable"
+
+            tree_digest "$TARGET" "$ROOT_WORK/digest3.txt"
+            if cmp -s "$ROOT_WORK/digest2.txt" "$ROOT_WORK/digest3.txt"; then
+              STABILITY_STATE="stable"
+            else
+              STABILITY_STATE="changed"
+              diff -u "$ROOT_WORK/digest2.txt" "$ROOT_WORK/digest3.txt" \
+                > "$EVIDENCE_DIR/second-to-third-$label.diff" 2>&1 || true
+              fail "the tree is still changing after three upgrades; see second-to-third-$label.diff"
+            fi
+
+            # ── Rollback dry-run for this upgrade's report ──────────────────
+            set +e
+            "$TARGET/bin/rig" upgrade rollback --last --dry-run \
+              > "$ROOT_WORK/rollback.log" 2>&1
+            ROLLBACK_RC=$?
+            set -e
+            if [ "$ROLLBACK_RC" -eq 69 ] \
+               && grep -q 'no upgrade reports found' "$ROOT_WORK/rollback.log"; then
+              # A current->current upgrade of an identical tree changes no byte,
+              # so it writes no report and there is nothing to roll back. That is
+              # the correct behaviour, not a missing plan: assert it is genuinely
+              # the no-op case, and record the rollback as not applicable.
+              [ "${updated1:-0}" = "0" ] \
+                || fail "no report was written but the first upgrade changed $updated1 files"
+              [ "${updated2:-0}" = "0" ] \
+                || fail "no report was written but the second upgrade changed $updated2 files"
+              [ "${updated3:-0}" = "0" ] \
+                || fail "no report was written but the third upgrade changed $updated3 files"
+              ROLLBACK_RC="not-applicable"
+              printf 'no upgrade report exists because nothing changed; rollback not applicable\n' \
+                >> "$ROOT_WORK/rollback.log"
+            fi
+            if [ "$ROLLBACK_RC" != "not-applicable" ]; then
+              [ "$ROLLBACK_RC" -eq 0 ] \
+                || fail "rollback dry-run exited $ROLLBACK_RC: $(tail -c 800 "$ROOT_WORK/rollback.log")"
+              grep -qE '^(Rollback plan for |\{)' "$ROOT_WORK/rollback.log" \
+                || fail "rollback dry-run printed no plan"
+            fi
+
+            # ── Reports, conflicts and backups must not be stageable ────────
+            git -C "$TARGET" add -A >/dev/null 2>&1 || true
+            staged="$(git -C "$TARGET" diff --cached --name-only \
+              | grep -E 'upgrade-reports/|upgrade-conflicts/|[.]rig-backup/' || true)"
+            if [ -n "$staged" ]; then
+              STAGED_EVIDENCE="$staged"
+              fail "run evidence is stageable: $staged"
+            fi
+            STAGED_EVIDENCE="none"
+
+            ROOT_TARGET="$TARGET"
+            ROOT_RIG="$RIG_ROOT"
+            printf '%s: root %s passed (%s)\n' "$CASE_ID" "$label" "$TARGET"
+          }
+
+          # ── Shared fixture: the release pair, stubs, HOME ─────────────────
+          mkdir -p "$HOME_DIR" "$WORK/bin"
           if [ "$VERSION_AXIS" = "current" ]; then
             BASELINE_REF="HEAD"
           else
             BASELINE_REF="$(resolve_previous_tag)" \
               || fail "no release tag older than VERSION=$(cat "$REPO/VERSION")"
           fi
-          git -C "$REPO" archive "$BASELINE_REF" | tar -x -C "$WORK/baseline" \
-            || fail "cannot archive baseline $BASELINE_REF"
 
           # Agent CLIs are stubs: the cells test the installer, never a provider
           # binary. OpenCode preflight parses a version, the other two only need
@@ -271,243 +563,58 @@ jobs:
           export HOME="$HOME_DIR" PATH="$WORK/bin:$PATH"
           export TZ=UTC LC_ALL=C NO_COLOR=1 CI=1
 
-          mkdir -p "$TARGET"
-          # Resolve to the physical path: the installer records the physical
-          # project root, and on macOS $TMPDIR is a /var -> /private/var symlink.
-          # A literal/physical mismatch is otherwise mistaken for a moved
-          # project, which is a fixture artifact, not the behaviour under test.
-          TARGET="$(cd "$TARGET" && pwd -P)"
-          git -C "$TARGET" init -q -b main
-          git -C "$TARGET" config user.name "Repro Matrix"
-          git -C "$TARGET" config user.email "repro@example.invalid"
-
-          tracking_args=(--tracking "$TRACKING")
-          if [ "$TRACKING" = "external" ] || [ "$TRACKING" = "stealth" ]; then
-            mkdir -p "$WORK/rigdir"
-            tracking_args+=(--rig-dir "$WORK/rigdir")
-          fi
-
-          install_args=(
-            --project-only
-            --target "$TARGET"
-            --project-name ReproMatrix
-            --project-agent "$PROVIDERS"
-            --base-branch main
-            "${tracking_args[@]}"
-          )
-
-          bash "$WORK/baseline/install.sh" "${install_args[@]}" --strategy merge \
-            </dev/null > "$WORK/baseline-install.log" 2>&1 \
-            || fail "baseline install ($BASELINE_REF) failed: $(tail -c 1200 "$WORK/baseline-install.log")"
-
-          if [ -f "$TARGET/.rigpath" ]; then
-            RIG_ROOT="$(tr -d '\r\n' < "$TARGET/.rigpath")"
-          elif [ -d "$TARGET/.rig" ]; then
-            RIG_ROOT="$TARGET/.rig"
-          else
-            fail "cannot resolve the Rig root for tracking=$TRACKING"
-          fi
-
-          # ── Customization class ────────────────────────────────────────────
-          # The target is derived, never hardcoded: it must be a process file the
-          # baseline installed and the current release still ships, and the
-          # class decides whether the release changes it.
-          changed_files=()
+          # The files that moved between the baseline and the release under
+          # test drive the customization class. Computed once: it is a
+          # property of the release pair, identical in every root.
+          changed_files_text=""
           if [ "$BASELINE_REF" != "HEAD" ]; then
-            while IFS= read -r changed; do
-              [ -n "$changed" ] && changed_files+=("$changed")
-            done < <(git -C "$REPO" diff --name-only "$BASELINE_REF" HEAD \
-                       -- templates/project/.rig/processes | sed 's|.*/||' || true)
+            changed_files_text="$(git -C "$REPO" diff --name-only "$BASELINE_REF" HEAD \
+              -- templates/project/.rig/processes | sed 's|.*/||' || true)"
           fi
 
-          candidate=""
-          for path in "$RIG_ROOT"/processes/*.md; do
-            [ -f "$path" ] || continue
-            name="$(basename "$path")"
-            [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
-            if [ "${#changed_files[@]}" -gt 0 ] && in_list "$name" "${changed_files[@]}"; then
-              [ "$CLASS" = "conflict" ] && [ -z "$candidate" ] && candidate="$path"
-            else
-              [ "$CLASS" = "customized" ] && [ -z "$candidate" ] && candidate="$path"
-            fi
-          done
+          # The plan marks an A4 case with roots: 2. Without it, one root is
+          # the cell; with it, a second checkout of the tree under test and a
+          # second baseline archive are created at different absolute paths,
+          # and the two resulting trees are compared byte for byte.
+          mkdir -p "$WORK/baseline"
+          git -C "$REPO" archive "$BASELINE_REF" | tar -x -C "$WORK/baseline" \
+            || fail "cannot archive baseline $BASELINE_REF"
 
-          case "$CLASS" in
-            pristine)
-              ;;
-            customized)
-              [ -n "$candidate" ] \
-                || fail "no installed process file is unchanged between $BASELINE_REF and HEAD"
-              MARKER_PATH="$candidate"
-              printf '\n%s appended by the reproducibility matrix\n' "$MARKER" >> "$candidate"
-              ;;
-            conflict)
-              [ -n "$candidate" ] \
-                || fail "no installed process file changed between $BASELINE_REF and HEAD"
-              MARKER_PATH="$candidate"
-              printf '%s\n# rewritten by the user; conflicts with the incoming release\n' \
-                "$MARKER" > "$candidate"
-              ;;
-            *)
-              fail "unknown customization class '$CLASS'"
-              ;;
-          esac
+          run_root "a" "$REPO" "$WORK/baseline" \
+            || exit 1
+          pair_target_a="$ROOT_TARGET"
+          pair_rig_a="$ROOT_RIG"
 
-          if [ -n "$MARKER_PATH" ]; then
-            grep -qF "$MARKER" "$MARKER_PATH" || fail "marker missing before the upgrade"
+          if [ "$ROOTS" -ge 2 ]; then
+            source_b="$WORK/source-b"
+            baseline_b="$WORK/baseline-b"
+            mkdir -p "$source_b" "$baseline_b"
+            git -C "$REPO" archive HEAD | tar -x -C "$source_b" \
+              || fail "cannot archive the tree under test for the second root"
+            git -C "$REPO" archive "$BASELINE_REF" | tar -x -C "$baseline_b" \
+              || fail "cannot archive baseline $BASELINE_REF for the second root"
+            run_root "b" "$source_b" "$baseline_b" \
+              || exit 1
+            pair_target_b="$ROOT_TARGET"
+            pair_rig_b="$ROOT_RIG"
+
+            PAIR_RECORD="$EVIDENCE_DIR/path-pair.json"
+            python3 "$REPO/tests/repro-matrix-path-pair.py" \
+              --root-a "$pair_target_a" --rig-root-a "$pair_rig_a" \
+              --root-b "$pair_target_b" --rig-root-b "$pair_rig_b" \
+              --out "$PAIR_RECORD" \
+              || fail "the two roots are not path independent; see path-pair.json"
+            PAIR_STATUS="path-independent"
+            PAIR_DIGEST="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["digest_a"])' "$PAIR_RECORD")"
           fi
 
-          # ── Upgrade 1: the installer under test over the old tree ──────────
-          set +e
-          bash "$REPO/install.sh" "${install_args[@]}" --strategy upgrade \
-            </dev/null > "$WORK/upgrade1.log" 2>&1
-          UPGRADE1_RC=$?
-          set -e
-          [ "$UPGRADE1_RC" -eq 0 ] \
-            || fail "upgrade 1 exited $UPGRADE1_RC: $(tail -c 1200 "$WORK/upgrade1.log")"
-          SUMMARY1="$(grep -E '^(Updated|Merged|Converged|Converged with conflicts|Removed obsolete|Carried forward|Skipped customized|Skipped conflicts|Skipped untracked|Stale/missing|RIG_UPGRADE_REVIEW_REQUIRED)' "$WORK/upgrade1.log" || true)"
-
-          review1="$(sed -n 's/^RIG_UPGRADE_REVIEW_REQUIRED=//p' "$WORK/upgrade1.log" | head -n1)"
-          updated1="$(summary_value Updated "$WORK/upgrade1.log")"
-          flagged1=0
-          for key in "Converged with conflicts (review required)" "Skipped customized" "Skipped conflicts"; do
-            value="$(summary_value "$key" "$WORK/upgrade1.log")"
-            case "$value" in '' | *[!0-9]*) value=0 ;; esac
-            flagged1=$((flagged1 + value))
-          done
-
-          case "$CLASS" in
-            pristine)
-              [ "$review1" = "0" ] \
-                || fail "pristine upgrade required review ($review1) with no user edit"
-              ;;
-            customized)
-              # No upstream change at the edited path, so nothing may be flagged
-              # for review; the marker check below is the substantive assertion.
-              [ "$flagged1" -eq 0 ] \
-                || fail "customized file was flagged though the release does not change it"
-              ;;
-            conflict)
-              [ "$review1" = "0" ] || [ "$review1" = "1" ] \
-                || fail "conflict upgrade reported review=$review1"
-              [ "$flagged1" -ge 1 ] \
-                || fail "a file the release changes was neither flagged nor reported"
-              [ "$flagged1" -le 1 ] \
-                || fail "conflicts not bounded: $flagged1 flagged artifacts"
-              ;;
-          esac
-
-          if [ -n "$MARKER_PATH" ] && [ -f "$MARKER_PATH" ]; then
-            grep -qF "$MARKER" "$MARKER_PATH" \
-              || fail "customization marker was overwritten by upgrade 1"
-          elif [ -n "$MARKER_PATH" ]; then
-            # A rename may carry the customization to a successor path.
-            grep -rqF "$MARKER" "$RIG_ROOT" \
-              || fail "customization was lost after upgrade 1"
+          detail="stable, customization preserved, evidence not stageable"
+          if [ "$PAIR_STATUS" = "path-independent" ]; then
+            detail="stable, customization preserved, evidence not stageable, path independent"
           fi
-
-          tree_digest "$TARGET" "$WORK/digest1.txt"
-
-          # ── Upgrade 2: same inputs, no upstream change, must be a no-op ────
-          set +e
-          bash "$REPO/install.sh" "${install_args[@]}" --strategy upgrade \
-            </dev/null > "$WORK/upgrade2.log" 2>&1
-          UPGRADE2_RC=$?
-          set -e
-          [ "$UPGRADE2_RC" -eq 0 ] \
-            || fail "upgrade 2 exited $UPGRADE2_RC: $(tail -c 1200 "$WORK/upgrade2.log")"
-          SUMMARY2="$(grep -E '^(Updated|Merged|Converged|Converged with conflicts|Removed obsolete|Carried forward|Skipped customized|Skipped conflicts|Skipped untracked|Stale/missing|RIG_UPGRADE_REVIEW_REQUIRED)' "$WORK/upgrade2.log" || true)"
-
-          review2="$(sed -n 's/^RIG_UPGRADE_REVIEW_REQUIRED=//p' "$WORK/upgrade2.log" | head -n1)"
-          updated2="$(summary_value Updated "$WORK/upgrade2.log")"
-          [ "$review2" = "0" ] \
-            || fail "second upgrade still requires review ($review2); the tree has not converged"
-          [ "${updated2:-0}" = "0" ] \
-            || fail "second upgrade updated $updated2 files; the tree is not stable"
-
-          tree_digest "$TARGET" "$WORK/digest2.txt"
-          if cmp -s "$WORK/digest1.txt" "$WORK/digest2.txt"; then
-            DIGEST_STATE="stable"
-          else
-            # A version-boundary upgrade can repair bookkeeping on the next run
-            # (the legacy .rig-manifest is the measured case). Record what moved
-            # instead of failing: the substantive contract is that the tree has
-            # stopped moving, which the third upgrade below proves.
-            DIGEST_STATE="repaired"
-            diff -u "$WORK/digest1.txt" "$WORK/digest2.txt" \
-              > "$EVIDENCE_DIR/first-to-second.diff" 2>&1 || true
-          fi
-
-          # ── Upgrade 3: the tree must have stopped moving ──────────────────
-          set +e
-          bash "$REPO/install.sh" "${install_args[@]}" --strategy upgrade \
-            </dev/null > "$WORK/upgrade3.log" 2>&1
-          UPGRADE3_RC=$?
-          set -e
-          [ "$UPGRADE3_RC" -eq 0 ] \
-            || fail "upgrade 3 exited $UPGRADE3_RC: $(tail -c 1200 "$WORK/upgrade3.log")"
-          SUMMARY3="$(grep -E '^(Updated|Merged|Converged|Converged with conflicts|Removed obsolete|Carried forward|Skipped customized|Skipped conflicts|Skipped untracked|Stale/missing|RIG_UPGRADE_REVIEW_REQUIRED)' "$WORK/upgrade3.log" || true)"
-
-          review3="$(sed -n 's/^RIG_UPGRADE_REVIEW_REQUIRED=//p' "$WORK/upgrade3.log" | head -n1)"
-          updated3="$(summary_value Updated "$WORK/upgrade3.log")"
-          [ "$review3" = "0" ] \
-            || fail "third upgrade still requires review ($review3); the tree has not converged"
-          [ "${updated3:-0}" = "0" ] \
-            || fail "third upgrade updated $updated3 files; the tree is not stable"
-
-          tree_digest "$TARGET" "$WORK/digest3.txt"
-          if cmp -s "$WORK/digest2.txt" "$WORK/digest3.txt"; then
-            STABILITY_STATE="stable"
-          else
-            STABILITY_STATE="changed"
-            diff -u "$WORK/digest2.txt" "$WORK/digest3.txt" \
-              > "$EVIDENCE_DIR/second-to-third.diff" 2>&1 || true
-            fail "the tree is still changing after three upgrades; see second-to-third.diff"
-          fi
-
-          # ── Rollback dry-run for this upgrade's report ────────────────────
-          set +e
-          "$TARGET/bin/rig" upgrade rollback --last --dry-run \
-            > "$WORK/rollback.log" 2>&1
-          ROLLBACK_RC=$?
-          set -e
-          if [ "$ROLLBACK_RC" -eq 69 ] \
-             && grep -q 'no upgrade reports found' "$WORK/rollback.log"; then
-            # A current->current upgrade of an identical tree changes no byte,
-            # so it writes no report and there is nothing to roll back. That is
-            # the correct behaviour, not a missing plan: assert it is genuinely
-            # the no-op case, and record the rollback as not applicable.
-            [ "${updated1:-0}" = "0" ] \
-              || fail "no report was written but the first upgrade changed $updated1 files"
-            [ "${updated2:-0}" = "0" ] \
-              || fail "no report was written but the second upgrade changed $updated2 files"
-            [ "${updated3:-0}" = "0" ] \
-              || fail "no report was written but the third upgrade changed $updated3 files"
-            ROLLBACK_RC="not-applicable"
-            printf 'no upgrade report exists because nothing changed; rollback not applicable\n' \
-              >> "$WORK/rollback.log"
-          fi
-          if [ "$ROLLBACK_RC" != "not-applicable" ]; then
-            [ "$ROLLBACK_RC" -eq 0 ] \
-              || fail "rollback dry-run exited $ROLLBACK_RC: $(tail -c 800 "$WORK/rollback.log")"
-            grep -qE '^(Rollback plan for |\{)' "$WORK/rollback.log" \
-              || fail "rollback dry-run printed no plan"
-          fi
-
-          # ── Reports, conflicts and backups must not be stageable ──────────
-          git -C "$TARGET" add -A >/dev/null 2>&1 || true
-          staged="$(git -C "$TARGET" diff --cached --name-only \
-            | grep -E 'upgrade-reports/|upgrade-conflicts/|[.]rig-backup/' || true)"
-          if [ -n "$staged" ]; then
-            STAGED_EVIDENCE="$staged"
-            fail "run evidence is stageable: $staged"
-          fi
-          STAGED_EVIDENCE="none"
-
-          write_case "passed" \
-            "stable, customization preserved, evidence not stageable"
-          printf '%s: passed (%ss, baseline %s)\n' "$CASE_ID" \
-            "$(( $(date +%s) - STARTED_EPOCH ))" "$BASELINE_REF"
+          write_case "passed" "$detail"
+          printf '%s: passed (%ss, baseline %s, roots %s)\n' "$CASE_ID" \
+            "$(( $(date +%s) - STARTED_EPOCH ))" "$BASELINE_REF" "$ROOTS"
 
       - name: Upload case evidence
         if: failure()

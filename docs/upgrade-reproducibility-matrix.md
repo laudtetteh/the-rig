@@ -2,7 +2,9 @@
 
 Status: **partially implemented.** The first CI slice now runs as
 `.github/workflows/reproducibility.yml`: 26 installer-level cells over the four
-axes, nightly and on manual dispatch. §1.1 records exactly what that workflow
+axes, nightly and on manual dispatch. One of those cells is an A4 path pair: it
+runs at two absolute roots and compares the normalized trees, so the matrix
+executes 27 root-runs. §1.1 records exactly what that workflow
 proves and what is still manual. The rest of this document is the **target
 contract** for the per-case `T0`/`T1`/`T2` harness, which is not implemented yet:
 it remains the design the implementation lane follows, and the place to look
@@ -44,7 +46,7 @@ say "the upgrade failed" ([§5.5](#55-failure-reporting)).
 | Converges | A1 | Yes for `none`, `overlapping`, and `renamed`, with the substantive spelling "no byte-changing action remains". The "classifier reports nothing" spelling is still not the contract (a converged customization is re-reported every run, §6.4) | `#924` only for the `rig plan` spelling |
 | Idempotent | A2 | Yes for `none`, `overlapping`, and `renamed` | — |
 | No evidence stageable | A3 | Reports yes; backups are ignored in `repo`/`local` (#980), `external` (#1013), and `stealth` | — |
-| Path independent | A4 | Normalization designed and reproduced; unproven until the first case | `#924` for the plan hash half |
+| Path independent | A4 | One cell (`previous/repo/claude/customized`, `roots: 2`) compares two roots after an identical baseline install and upgrade: normalized digests match, and any differing file is named. Comparator reproduced locally (112-file `repo`, 72-file `stealth`); the previous→`HEAD` cell awaits its first run | `#924` for the plan hash half |
 | Failure names the case | A5 | Not applicable until the matrix exists | — |
 
 ## 1.1 What runs today (the CI slice)
@@ -89,6 +91,26 @@ One job per cell, each bounded at 20 minutes (15-minute design target) and indep
 8. `git add -A` and require that no `upgrade-reports/`, `upgrade-conflicts/` or
    `.rig-backup/` path is stageable.
 
+**A4 (path independence) in the same workflow.** One case in
+`tests/repro-matrix-cases.json` carries `"roots": 2`
+(`previous/repo/claude/customized`). Steps 1–8 then run twice, in two
+different absolute project roots that also differ in parent directory and
+project name, with two separately
+archived baselines and two different checkouts of the tree under test (root A
+uses the workflow checkout, root B a `git archive HEAD` of it). After both
+roots pass, `tests/repro-matrix-path-pair.py` builds a canonical digest per
+root — `mode & 0777`, relative path, and SHA-256 of the bytes with every
+literal and physical `<TARGET>`/`<RIG_DIR>` occurrence replaced and the
+`.rig/.rig-state.json` run timestamp replaced by `<RUN_TIMESTAMP>` — and fails
+naming the first differing file if the digests differ. The comparison record
+is written to `path-pair.json`; `case.json` gains `roots`,
+`path_independence`, and `path_pair_digest`. The normalizations are exactly the
+differences a fresh install reproduces (`.claude/settings.json` hook commands,
+`.rig/install-targets.json`, and `.rig/.rig-state.json`), so any other
+difference is a real defect, not noise. The pointer-file substitution is
+implemented for `stealth`/`external` pairs but this cell does not exercise it;
+those pairs stay manual (below).
+
 | Axis | Values |
 |---|---|
 | installer version | `previous` (newest tag below `VERSION`), `current` (`HEAD`) |
@@ -106,13 +128,18 @@ a green no-op because `tests/repro-matrix-plan.py` fails when a combination is
 neither scheduled nor excluded, when an exclusion has no substantive reason,
 when a case is duplicated, or when an axis value loses its last case.
 `tests/test_reproducibility_matrix.bats` proves that validator and the
-workflow's own wiring, with a seeded negative for each assertion.
+workflow's own wiring, with a seeded negative for each assertion. One of the 26
+cells (`previous/repo/claude/customized`) carries `"roots": 2`; the plan
+validator fails if no case is marked, so A4 cannot silently drop out of the
+matrix. That cell still counts once in the 26, but executes 27 root-runs.
 
 **What this slice does not prove, and what stays manual:**
 
-- **Path independence (A4).** The digest compares the *same* root across the
-  repeated upgrades. Two roots installed from identical inputs are not compared;
-  that waits for the harness in §4.
+- **Path independence beyond one root pair.** A4 is covered for one cell:
+  `repo` tracking, `claude` only, one previous-baseline → `HEAD` pair, at
+  two roots on one runner. `repo`/`local`/`external` pairs, provider variation
+  and the cross-machine claim stay manual until the `paths` job in §4 runs the
+  full set. The plan hash half of A4 also waits for `#924`.
 - **The full customization taxonomy.** `conflict` is a whole-file user
   rewrite. Hunk-level `overlapping`, `structural` and `renamed` classes, and
   `--conflicts=markers`, are unchanged manual/unit coverage until the harness
@@ -129,10 +156,10 @@ workflow's own wiring, with a seeded negative for each assertion.
 - **Runtimes.** No hosted measurement has been recorded yet. Locally the cell
   took 535–1046 s while another test suite ran in parallel on the same machine
   (installer runs are CPU-bound), so treat ~6–10 min per local cell as an upper
-  bound and expect hosted runners to be faster. 26 cells at the default 20-job
-  concurrency should settle in two waves. Replace the estimate with the first
-  hosted per-job wall clock, and do not promote anything to required before
-  that.
+  bound and expect hosted runners to be faster. 26 cells (27 root-runs) at the
+  default 20-job concurrency should settle in two waves. Replace the estimate
+  with the first hosted per-job wall clock, and do not promote anything to
+  required before that.
 
 This workflow does not replace `ci.yml`'s shard plan, does not add a check to
 branch protection, and must not be added to the required-check list. See
@@ -155,8 +182,8 @@ Three units are used throughout, and they are not interchangeable:
 - A **case** is a cell the matrix actually executes against one project root. A
   case carries an id, an expected outcome, and (when it fails) a `case.json`.
 - A **run** is one installer invocation. Most cases are 3 runs (merge baseline,
-  upgrade under test, second no-op apply). A4 cases are **2 runs per root at two
-  roots**, so they add runs without adding cases.
+  upgrade under test, second no-op apply). An A4 case is **2 runs per root at
+  two roots**, so it adds runs without adding a case.
 
 Out of scope for this matrix, by decision rather than oversight:
 
@@ -471,13 +498,15 @@ excluded := .git/, every discovered .rig-backup base (A3), upgrade-reports/,
 ```
 
 Normalization, not an allowlist, is the mechanism. Installing the same tree into
-two roots today differs in the same two project files, plus `.rigpath` in
-`stealth`/`external` (reproduced on `main` @ `78b27fe`):
+two roots today differs in the same three project files, plus `.rigpath` in
+`stealth`/`external` (reproduced on `main` @ `78b27fe` for the first two, and
+re-measured on `main` @ `d11fc52` for all three):
 
 | File | Difference | Resolution |
 |---|---|---|
 | `.claude/settings.json` | every hook command embeds the absolute target | normalized: `<TARGET>` in the digest |
 | `.rig/install-targets.json` | `project_root` is absolute | normalized: `<TARGET>` in the digest |
+| `.rig/.rig-state.json` | records the wall-clock `last_successful_run` | normalized: the value becomes `<RUN_TIMESTAMP>`; every other field still participates |
 | `.rigpath` (stealth/external) | records the absolute RIG_DIR | normalized: `<RIG_DIR>` in the digest |
 
 **Literal and physical roots both substitute.** The installer records the path it
@@ -509,6 +538,21 @@ evidence — A3 is what proves that evidence cannot leak.
 After `#924`, A4 also compares the plan JSON from the two roots. The plan hash
 must be canonical over relative paths and input digests only (epic acceptance),
 which is what makes the two-machine claim testable at all.
+
+**Shipped slice.** `tests/repro-matrix-path-pair.py` implements the digest
+above, and the workflow runs it for the one `roots: 2` case
+(`previous/repo/claude/customized`): the second root gets its own baseline
+archive and is upgraded by a `git archive HEAD` checkout at a different absolute
+path, then steps 1–8 are asserted in both roots before the comparison. Locally
+on `main` @ `d11fc52`, a fresh `repo` install into two roots differed in exactly
+`.claude/settings.json`, `.rig/install-targets.json` and `.rig/.rig-state.json`;
+after normalization the 112-file digests matched, before and after a no-op
+upgrade (`Updated: 0` in both roots). A `stealth` pair matched at 72 target-side
+files; its external Rig root is not in the digest, which is why
+`stealth`/`external` pairs stay in the manual list. The complete
+previous→`HEAD` cell did not finish on a loaded local host, and no hosted cell
+has run, so the matrix claim stays advisory and unproven end-to-end until its
+first green run.
 
 ### A5 — A failure names the case
 
@@ -670,7 +714,7 @@ Triggers: `pull_request` to `main`, `schedule` (nightly), `workflow_dispatch`.
 
 The first slice shipped under the same principle as
 `.github/workflows/reproducibility.yml` (§1.1): a separate, nightly/manual,
-26-cell installer-level matrix that is not a PR trigger. It is the bootstrap for
+26-cell (27-root-run) installer-level matrix that is not a PR trigger. It is the bootstrap for
 the harness described in this section, not a replacement for it.
 
 Cases are grouped by expected outcome, not only by class, because a required
@@ -1078,7 +1122,7 @@ criterion is unreachable for any customized project.
 
 | Capability | Owner | Matrix can assert now | Waits for |
 |---|---|---|---|
-| `T0` fixtures + A1 (agent-plan spelling), A2, A3a, A3b (`repo`/`local`), A4, A5, A6 | this slice | Yes | — |
+| `T0` fixtures + A1 (agent-plan spelling), A2, A3a, A3b (`repo`/`local`), A4 (one `repo` root pair), A5, A6 | this slice | Yes | — |
 | A1 `rig plan` spelling, plan-hash half of A4, A7 | `#924` | Shim falls back to `agent-plan` | `#924` |
 | `L` `none`/`overlapping`/`renamed` cases (green today, §6.3) | — | Yes | — |
 | `A`/`N` synthetic `renamed` cases | — | Yes at `T0`/`T1`; a real `T2` injection is not a rename | — |
@@ -1172,11 +1216,13 @@ adds no link assertion of its own.
    the two real pilot bugs were filed against, and the honest floor until a
    documented policy says otherwise.
 2. **How far does normalization go?** A4 normalizes `<TARGET>` and `<RIG_DIR>`
-   occurrences. Should it also normalize `$HOME` (a global-layer case would need
-   it) and the projects root recorded inside `.rig/install-targets.json`? The
-   narrower the substitution, the stronger the equality claim. *Recommendation:*
-   the two roots only; add `$HOME` in the same PR that adds a global-layer case,
-   not before.
+   occurrences, plus the wall-clock `last_successful_run` value in
+   `.rig/.rig-state.json` (a timestamp is an input, not a path; every other
+   field in that file is still compared). Should it also normalize `$HOME` (a
+   global-layer case would need it) and the projects root recorded inside
+   `.rig/install-targets.json`? The narrower the substitution, the stronger the
+   equality claim. *Recommendation:* the two roots and that one timestamp only;
+   add `$HOME` in the same PR that adds a global-layer case, not before.
 3. **Is the required-at-introduction set right?** The spec makes five checks
    required on the first PR (`matrix-inventory`, `class: none`,
    `class: non-overlapping`, `class: overlapping`, `paths`) and four advisory
@@ -1230,8 +1276,8 @@ adds no link assertion of its own.
 ## 10. Acceptance for the implementation lane
 
 The checklist below is the harness acceptance, not the CI slice in §1.1. The
-slice is intentionally narrower (26 real-installer cells, no `T0`/`T1`/`T2`
-tiers, no path-independence comparison) and does not close any item here.
+slice is intentionally narrower (26 real-installer cells, 27 root-runs, one
+A4 root pair, no `T0`/`T1`/`T2` tiers) and does not close any item here.
 
 The follow-up lane is done when:
 

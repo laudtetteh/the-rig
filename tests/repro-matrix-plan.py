@@ -51,11 +51,19 @@ def case_ids(document, values):
     for index, case in enumerate(cases):
         if not isinstance(case, dict):
             raise ValueError(f"case {index} must be an object")
-        if set(case) != set(AXES):
+        extra = sorted(set(case) - set(AXES))
+        if extra and extra != ["roots"]:
             raise ValueError(
-                f"case {index} must have exactly the keys {', '.join(AXES)}; "
-                f"got {', '.join(sorted(case))}"
+                f"case {index} must have exactly the keys {', '.join(AXES)} "
+                f"plus the optional 'roots'; got {', '.join(sorted(case))}"
             )
+        if "roots" in case:
+            roots = case["roots"]
+            if type(roots) is not int or roots < 2:
+                raise ValueError(
+                    f"case {index} 'roots' must be an integer >= 2 (the A4 "
+                    f"path pair); got {roots!r}"
+                )
         for axis in AXES:
             if case[axis] not in values[axis]:
                 raise ValueError(
@@ -137,25 +145,36 @@ def validate(document):
                 f"no case covers {axis} value(s): {', '.join(absent)}"
             )
 
+    pairs = [case for case in document["cases"] if case.get("roots", 1) >= 2]
+    if not pairs:
+        raise ValueError(
+            "no case is marked as an A4 path pair (roots >= 2); path "
+            "independence would silently leave the matrix"
+        )
+
     return {
         "axes": values,
         "cases": len(covered),
         "exclusions": len(rules),
         "cells": len(product),
         "excluded": len(product) - len(covered),
+        "path_pairs": len(pairs),
     }
 
 
 def emit_matrix(document, values):
     rows = []
     for case in document["cases"]:
-        rows.append({
+        row = {
             "case": "/".join(case[axis] for axis in AXES),
             "version": case["version"],
             "tracking": case["tracking"],
             "providers": case["providers"],
             "class": case["class"],
-        })
+        }
+        if case.get("roots", 1) >= 2:
+            row["roots"] = case["roots"]
+        rows.append(row)
     rows.sort(key=lambda row: row["case"])
     return json.dumps({"include": rows}, separators=(",", ":"))
 
@@ -183,8 +202,8 @@ def main():
         print(emit_matrix(document, summary["axes"]))
     else:
         print(
-            "ok: {cases} cases, {exclusions} exclusions, "
-            "{cells} product cells ({excluded} excluded)".format(**summary)
+            "ok: {cases} cases, {exclusions} exclusions, {path_pairs} path "
+            "pair(s), {cells} product cells ({excluded} excluded)".format(**summary)
         )
     return 0
 

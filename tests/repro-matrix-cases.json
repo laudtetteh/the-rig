@@ -8,7 +8,7 @@
   },
   "cases": [
     {"version": "previous", "tracking": "repo", "providers": "claude", "class": "pristine"},
-    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "customized"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "customized", "roots": 2},
     {"version": "previous", "tracking": "repo", "providers": "claude", "class": "conflict"},
     {"version": "previous", "tracking": "local", "providers": "claude", "class": "pristine"},
     {"version": "previous", "tracking": "local", "providers": "claude", "class": "customized"},

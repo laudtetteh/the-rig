@@ -94,6 +94,26 @@ for axis, key in (
         f"reproduce job does not export {key} from the {axis} axis",
     )
 
+# A4: the plan marks one case as a two-root pair and the cell must run it in
+# both roots, then compare the normalized trees. Without either half the cell
+# silently degrades to the single-root digest that already existed.
+need(
+    "ROOTS: ${{ matrix.roots }}" in repro_job,
+    "reproduce job does not pass the plan's roots count to the cell",
+)
+need(
+    "repro-matrix-path-pair.py" in repro_job,
+    "the cell never compares two roots; A4 path independence is unproven",
+)
+need(
+    "run_root \"b\"" in repro_job and "run_root \"a\"" in repro_job,
+    "the cell does not execute the same case in two roots",
+)
+need(
+    (pathlib.Path(workflow_path).parent.parent.parent / "tests/repro-matrix-path-pair.py").is_file(),
+    "tests/repro-matrix-path-pair.py is missing",
+)
+
 need(
     (lambda m: m is not None and 15 <= int(m.group(1)) <= 20)(
         re.search(r"(?m)^    timeout-minutes: ([0-9]+)$", repro_job)
@@ -178,6 +198,10 @@ else:
         cases = [tuple(case[name] for name in ("version", "tracking", "providers", "class"))
                  for case in document["cases"]]
         need(len(cases) >= 20, "the matrix schedules fewer than 20 cells")
+        need(
+            any(case.get("roots", 1) >= 2 for case in document["cases"]),
+            "no case is marked as a two-root A4 path pair",
+        )
         need(
             summary["cells"] == len(cases) + summary["excluded"],
             "coverage arithmetic does not add up",
@@ -433,4 +457,168 @@ PP
     echo "checker accepted a doc that does not name the workflow"
     return 1
   fi
+}
+
+# ── A4: two roots, one normalized tree ──────────────────────────────────────
+# The workflow never runs on a pull request, so the comparison it relies on is
+# tested here, locally, with seeded trees. Each test fails if the comparator
+# stops distinguishing the thing it claims to distinguish.
+
+PATH_PAIR="$REPO_ROOT/tests/repro-matrix-path-pair.py"
+
+seed_pair() {
+  local base="$1"
+  SEED_A="$base/alpha/deep/root-a"
+  SEED_B="$base/beta/root-b"
+  SEED_RA="$base/alpha/rig"
+  SEED_RB="$base/beta/rig"
+  mkdir -p "$SEED_A/.claude" "$SEED_A/.rig/memory" \
+    "$SEED_B/.claude" "$SEED_B/.rig/memory" "$SEED_RA" "$SEED_RB"
+  printf '{"hooks":"%s/.claude/hooks/pre-tool.sh"}\n' "$SEED_A" > "$SEED_A/.claude/settings.json"
+  printf '{"hooks":"%s/.claude/hooks/pre-tool.sh"}\n' "$SEED_B" > "$SEED_B/.claude/settings.json"
+  printf '{"project_root":"%s","rig":"%s"}\n' "$SEED_A" "$SEED_RA" > "$SEED_A/.rig/install-targets.json"
+  printf '{"project_root":"%s","rig":"%s"}\n' "$SEED_B" "$SEED_RB" > "$SEED_B/.rig/install-targets.json"
+  printf '{"installer_version":"1.37.0","last_successful_run":"2026-12-12T13:00:27Z","placeholders":{"RIG_DIR":"%s"}}\n' "$SEED_RA" \
+    > "$SEED_A/.rig/.rig-state.json"
+  printf '{"installer_version":"1.37.0","last_successful_run":"2026-12-12T13:03:59Z","placeholders":{"RIG_DIR":"%s"}}\n' "$SEED_RB" \
+    > "$SEED_B/.rig/.rig-state.json"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SEED_A/.rig/memory/hook.sh"
+  cp "$SEED_A/.rig/memory/hook.sh" "$SEED_B/.rig/memory/hook.sh"
+  chmod 755 "$SEED_A/.rig/memory/hook.sh"
+  chmod 755 "$SEED_B/.rig/memory/hook.sh"
+}
+
+@test "A4: two roots from identical inputs are path independent" {
+  seed_pair "$BATS_TEST_TMPDIR/pair"
+  run python3 "$PATH_PAIR" \
+    --root-a "$SEED_A" --root-b "$SEED_B" \
+    --rig-root-a "$SEED_RA" --rig-root-b "$SEED_RB" \
+    --out "$BATS_TEST_TMPDIR/pair.json"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  case "$output" in
+    ok:*path-independent*) ;;
+    *) echo "unexpected success line: $output"; return 1 ;;
+  esac
+  python3 - "$BATS_TEST_TMPDIR/pair.json" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+assert record["status"] == "path-independent", record["status"]
+assert record["digest_a"] == record["digest_b"]
+assert record["differing"] == []
+assert record["normalized"] == ["<TARGET>", "<RIG_DIR>", "<RUN_TIMESTAMP>"]
+PY
+}
+
+@test "seeded A4: a real content difference names the file" {
+  seed_pair "$BATS_TEST_TMPDIR/content"
+  printf 'different\n' >> "$SEED_B/.rig/memory/hook.sh"
+  run python3 "$PATH_PAIR" --root-a "$SEED_A" --root-b "$SEED_B" \
+    --rig-root-a "$SEED_RA" --rig-root-b "$SEED_RB"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  case "$output" in
+    *path-dependent*.rig/memory/hook.sh*) ;;
+    *) echo "comparator did not name the differing file: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded A4: an executable-bit difference fails the pair" {
+  seed_pair "$BATS_TEST_TMPDIR/mode"
+  chmod 644 "$SEED_B/.rig/memory/hook.sh"
+  run python3 "$PATH_PAIR" --root-a "$SEED_A" --root-b "$SEED_B" \
+    --rig-root-a "$SEED_RA" --rig-root-b "$SEED_RB"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  case "$output" in
+    *path-dependent*.rig/memory/hook.sh:*mode*) ;;
+    *) echo "comparator did not report the mode difference: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded A4: a file present in only one root fails the pair" {
+  seed_pair "$BATS_TEST_TMPDIR/extra"
+  printf 'extra\n' > "$SEED_B/.claude/only-in-b.txt"
+  run python3 "$PATH_PAIR" --root-a "$SEED_A" --root-b "$SEED_B" \
+    --rig-root-a "$SEED_RA" --rig-root-b "$SEED_RB"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  case "$output" in
+    *path-dependent*.claude/only-in-b.txt:*missing*) ;;
+    *) echo "comparator did not report the extra file: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded A4: the same root twice is refused, not reported independent" {
+  run python3 "$PATH_PAIR" --root-a "$BATS_TEST_TMPDIR" --root-b "$BATS_TEST_TMPDIR"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  case "$output" in
+    *same\ path* | *same*) ;;
+    *) echo "unexpected refusal: $output"; return 1 ;;
+  esac
+}
+
+@test "the plan marks exactly one case as the A4 path pair" {
+  run python3 - "$PLAN" "$VALIDATOR" <<'PY'
+import importlib.util, json, sys
+
+plan, validator = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("repro_plan", validator)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+document = json.load(open(plan))
+summary = module.validate(document)
+pairs = [c for c in document["cases"] if c.get("roots", 1) >= 2]
+assert len(pairs) == 1, pairs
+assert summary["path_pairs"] == 1, summary
+row = json.loads(module.emit_matrix(document, summary["axes"]))
+marked = [r for r in row["include"] if r.get("roots") == 2]
+assert len(marked) == 1, marked
+assert marked[0]["case"] == "/".join(
+    pairs[0][axis] for axis in ("version", "tracking", "providers", "class")
+), marked
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "seeded: a plan with no A4 path pair fails validation" {
+  python3 - "$PLAN" "$BATS_TEST_TMPDIR/no-pair.json" <<'PY'
+import json, sys
+
+document = json.load(open(sys.argv[1]))
+for case in document["cases"]:
+    case.pop("roots", None)
+json.dump(document, open(sys.argv[2], "w"))
+PY
+  run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/no-pair.json"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"A4 path pair"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: roots: 1 is not a pair and fails validation" {
+  python3 - "$PLAN" "$BATS_TEST_TMPDIR/one-root.json" <<'PY'
+import json, sys
+
+document = json.load(open(sys.argv[1]))
+for case in document["cases"]:
+    if case.get("roots") == 2:
+        case["roots"] = 1
+json.dump(document, open(sys.argv[2], "w"))
+PY
+  run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/one-root.json"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"integer >= 2"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a workflow without the A4 comparison is rejected" {
+  sed 's|tests/repro-matrix-path-pair.py|tests/repro-matrix-plan.py|' \
+    "$WORKFLOW" > "$BATS_TEST_TMPDIR/no-a4.yml"
+  run check_structure "$BATS_TEST_TMPDIR/no-a4.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"A4"* | *"two roots"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
 }
