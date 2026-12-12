@@ -13,6 +13,19 @@
         "test_count": 2,
         "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
       }
+    },
+    {
+      "seconds": 8.0,
+      "sources": {
+        "analysis_head": "0f2b111e90702e70d3a866c293d604bf09eed64c",
+        "log_files": [
+          "tests/fixtures/ci-timings/uninstall-plan-baseline-local-20261212.txt"
+        ],
+        "method": "conservative provisional weight from a focused local Bats wall time for the S1 baseline capture plus the S2 planner; 2.4x the measured wall time and below the prior 10.0 s ceiling",
+        "local_wall_seconds": 3.32,
+        "test_count": 3,
+        "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
+      }
     }
   ]
 }

@@ -1,0 +1,7 @@
+1..3
+ok 1 uninstall planner: module compiles
+ok 2 install baseline: module compiles
+ok 3 uninstall planner and baseline capture: decision table, capture, determinism
+real 3.32
+user 2.27
+sys 0.95

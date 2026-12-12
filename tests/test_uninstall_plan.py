@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Focused tests for the read-only uninstall planner (issue #1075, slice S2).
+"""Focused tests for the #1075 uninstall work: the read-only planner (slice S2)
+and the two-phase pre-install baseline capture (slice S1).
 
 Run from the repository root:
 
@@ -17,6 +18,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -26,6 +28,7 @@ from contextlib import redirect_stdout
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLANNER = ROOT / "installer" / "uninstall-plan.py"
+BASELINE = ROOT / "installer" / "install-baseline.py"
 
 
 def _load_module():
@@ -974,6 +977,418 @@ class PlannerTest(unittest.TestCase):
             self.assertIn(
                 os.path.realpath(external), captured["options"]["anchor_roots"]
             )
+
+
+def _load_baseline_module():
+    spec = importlib.util.spec_from_file_location("install_baseline", BASELINE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+install_baseline = _load_baseline_module()
+
+
+def run_baseline(*args):
+    return subprocess.run(
+        [sys.executable, str(BASELINE), *map(str, args)],
+        capture_output=True,
+        text=True,
+    )
+
+
+def read_json(path):
+    return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+
+
+class BaselineCaptureTest(unittest.TestCase):
+    """Capture semantics for installer/install-baseline.py (#1075, slice S1)."""
+
+    CAPTURED_AT = "2026-01-02T03:04:05Z"
+    COMPLETED_AT = "2026-01-02T04:05:06Z"
+
+    def begin(self, root, file, *extra, layer="project", host="project", **kwargs):
+        args = [
+            "begin",
+            "--file", file,
+            "--layer", layer,
+            "--host", host,
+            "--root", root,
+            "--installer-version", kwargs.pop("version", "9.9.9"),
+            "--captured-at", kwargs.pop("captured_at", self.CAPTURED_AT),
+        ]
+        for key, flag in (
+            ("rel_paths", "--rel-path"),
+            ("rig_paths", "--rig-path"),
+            ("merged", "--merged-config"),
+            ("ignore", "--ignore-file"),
+        ):
+            for value in kwargs.pop(key, []) or []:
+                args.extend((flag, value))
+        for key, flag in (
+            ("rig_dir", "--rig-dir"),
+            ("templates", "--templates"),
+            ("providers", "--providers"),
+            ("tracking", "--tracking"),
+            ("agents_file", "--agents-file"),
+        ):
+            value = kwargs.pop(key, None)
+            if value:
+                args.extend((flag, value))
+        self.assertFalse(kwargs, f"unused begin kwargs: {kwargs}")
+        return run_baseline(*args, *extra)
+
+    def finish(self, file, *extra, **kwargs):
+        args = ["finish", "--file", file, "--completed-at", self.COMPLETED_AT]
+        for value in kwargs.get("require", []) or []:
+            args.extend(("--require", value))
+        for value in kwargs.get("require_rig", []) or []:
+            args.extend(("--require-rig", value))
+        return run_baseline(*args, *extra)
+
+    def assert_ok(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    # -- schema and touch set ------------------------------------------------
+
+    def test_coarse_touch_set_is_byte_equal_to_the_installer_preflight_list(self):
+        text = (ROOT / "install.sh").read_text(encoding="utf-8")
+        start = text.index("preflight_snapshot_project() {")
+        segment = text[start:text.index("\n}", start) + 2]
+        block = segment.split("rel_paths=(", 1)[1]
+        block = block[:block.index(")")]
+        listed = tuple(re.findall(r'"([^"]+)"', block))
+        self.assertEqual(listed, install_baseline.PROJECT_COARSE_PATHS)
+
+    def test_project_touch_set_covers_every_template_file_and_generated_path(self):
+        templates = ROOT / "templates" / "project"
+        paths, rig_paths, merged = install_baseline.derive_project_touch_set(
+            str(templates), ["codex", "opencode"], "external"
+        )
+        for rel in install_baseline._walk_files(str(templates)):
+            if rel in install_baseline.MERGED_CONFIGS["project"]:
+                self.assertIn(rel, merged, rel)
+            elif rel.startswith(".rig/"):
+                self.assertIn(rel[len(".rig/"):], rig_paths, rel)
+            else:
+                self.assertIn(rel, paths, rel)
+        self.assertIn(".agents/skills/rig-debug/SKILL.md", paths)
+        self.assertIn(".agents/skills/rig-debug/references/command.md", paths)
+        self.assertIn(".opencode/skills/rig-debug/SKILL.md", paths)
+        self.assertIn(".opencode/commands/rig-debug.md", paths)
+        self.assertNotIn(".claude/settings.json", paths)
+        self.assertIn(".claude/settings.json", merged)
+
+    def test_repo_tracking_folds_the_rig_tree_under_the_project_anchor(self):
+        templates = ROOT / "templates" / "project"
+        paths, rig_paths, _ = install_baseline.derive_project_touch_set(
+            str(templates), ["claude"], "repo", ".rig"
+        )
+        self.assertIn(".rig", paths)
+        self.assertIn(".rig/VERSION", paths)
+        self.assertIn(".rig/processes/SHIP_WORKFLOW.md", paths)
+        self.assertEqual(rig_paths, [])
+
+    def test_global_touch_sets_are_provider_specific(self):
+        templates = ROOT / "templates" / "global"
+        claude_paths, claude_merged = install_baseline.derive_global_touch_set(
+            "claude", str(templates)
+        )
+        self.assertIn("CLAUDE.md", claude_paths)
+        self.assertIn("skills/rig-debug-basics.md", claude_paths)
+        self.assertIn("settings.json", claude_merged)
+
+        codex_paths, codex_merged = install_baseline.derive_global_touch_set(
+            "codex", str(templates), ".agents/"
+        )
+        self.assertIn(".agents/rig/global.md", codex_paths)
+        self.assertIn(".agents/rig-rules/workflow.md", codex_paths)
+        self.assertIn(".agents/skills/rig-debug-basics/SKILL.md", codex_paths)
+        self.assertIn(".agents/bin/rig-vibe", codex_paths)
+        self.assertNotIn("CLAUDE.md", codex_paths)
+        self.assertIn("config.toml", codex_merged)
+
+    # -- two-phase capture ---------------------------------------------------
+
+    def test_begin_writes_only_a_staging_record_with_before_state(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            (root / ".claude").mkdir(parents=True)
+            root.joinpath("CLAUDE.md").write_text("user prose\n")
+            root.joinpath(".claude/settings.json").write_text('{"user": true}\n')
+            record = root / ".rig" / "memory" / "install-baseline.json"
+
+            result = self.begin(
+                root,
+                record,
+                rel_paths=["CLAUDE.md", "bin/rig"],
+                merged=[".claude/settings.json"],
+            )
+            self.assert_ok(result)
+
+            self.assertFalse(record.exists(), "begin must not publish the final record")
+            staging = pathlib.Path(str(record) + ".staging")
+            self.assertTrue(staging.is_file())
+            self.assertEqual(stat.S_IMODE(os.lstat(staging).st_mode), 0o600)
+            document = read_json(staging)
+            self.assertFalse(document["complete"])
+            self.assertEqual(document["baseline"], "incomplete")
+            self.assertEqual(document["captured_at"], self.CAPTURED_AT)
+            self.assertEqual(document["paths"]["CLAUDE.md"]["before"]["sha256"], sha("user prose\n"))
+            self.assertEqual(document["paths"]["bin/rig"]["before"], {"state": "absent"})
+            self.assertNotIn("after", document["paths"]["CLAUDE.md"])
+
+            merged = document["merged_configs"][".claude/settings.json"]
+            self.assertEqual(merged["before"]["sha256"], sha('{"user": true}\n'))
+            blob_dir = pathlib.Path(str(record).replace(".json", ".blobs"))
+            blob = blob_dir / merged["before_blob"]
+            self.assertEqual(blob.read_bytes(), b'{"user": true}\n')
+            self.assertEqual(stat.S_IMODE(os.lstat(blob).st_mode), 0o600)
+
+    def test_finish_records_after_and_publishes_exactly_once(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            root.joinpath("CLAUDE.md").write_text("user prose\n")
+            record = root / ".rig" / "memory" / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, rel_paths=["CLAUDE.md", "bin/rig"]))
+
+            root.joinpath("CLAUDE.md").write_text("rig prose\n")
+            root.joinpath("bin").mkdir()
+            root.joinpath("bin/rig").write_text("#!/bin/sh\n")
+            self.assert_ok(self.finish(record))
+
+            self.assertTrue(record.is_file())
+            self.assertFalse(pathlib.Path(str(record) + ".staging").exists())
+            self.assertEqual(stat.S_IMODE(os.lstat(record).st_mode), 0o600)
+            document = read_json(record)
+            self.assertTrue(document["complete"])
+            self.assertEqual(document["baseline"], "complete")
+            self.assertEqual(document["completed_at"], self.COMPLETED_AT)
+            self.assertEqual(document["paths"]["CLAUDE.md"]["before"]["sha256"], sha("user prose\n"))
+            self.assertEqual(document["paths"]["CLAUDE.md"]["after"]["sha256"], sha("rig prose\n"))
+            self.assertEqual(document["paths"]["bin/rig"]["after"]["state"], "file")
+
+            published = record.read_bytes()
+            # A repeat begin and finish are no-ops; the published bytes never change.
+            self.assert_ok(self.begin(root, record, version="10.0.0"))
+            self.assert_ok(self.finish(record))
+            self.assertEqual(record.read_bytes(), published)
+
+    def test_a_second_begin_preserves_before_and_adds_a_late_path(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            root.joinpath("a.txt").write_text("first\n")
+            record = root / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, rel_paths=["a.txt"]))
+            first = read_json(pathlib.Path(str(record) + ".staging"))
+
+            root.joinpath("a.txt").write_text("changed after begin\n")
+            root.joinpath("b.txt").write_text("late\n")
+            self.assert_ok(self.begin(root, record, rel_paths=["a.txt", "b.txt"]))
+            second = read_json(pathlib.Path(str(record) + ".staging"))
+
+            self.assertEqual(second["captured_at"], first["captured_at"])
+            self.assertEqual(second["paths"]["a.txt"]["before"], first["paths"]["a.txt"]["before"])
+            self.assertEqual(second["paths"]["b.txt"]["before"]["sha256"], sha("late\n"))
+
+    def test_finish_refuses_a_required_path_that_was_never_baselined(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            record = root / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, rel_paths=["a.txt"]))
+
+            result = self.finish(record, require=["bin/rig"])
+            self.assertEqual(result.returncode, 4, result.stderr)
+            self.assertIn("unbaselined-path", result.stderr)
+            self.assertFalse(record.exists())
+            self.assertTrue(pathlib.Path(str(record) + ".staging").exists())
+
+    def test_begin_refuses_paths_that_escape_the_anchor(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            record = root / "install-baseline.json"
+            for rel in ("../outside", "/etc/passwd"):
+                result = self.begin(root, record, rel_paths=[rel])
+                self.assertEqual(result.returncode, 5, rel)
+                self.assertIn("unsafe-path", result.stderr)
+                self.assertFalse(record.exists())
+                staging = pathlib.Path(str(record) + ".staging")
+                self.assertFalse(staging.exists(), "a refused begin writes nothing")
+            with self.assertRaises(install_baseline.BaselineError) as refused:
+                install_baseline._validate_rel("safe/\x00evil")
+            self.assertEqual(refused.exception.code, "unsafe-path")
+
+    def test_symlinked_destination_is_recorded_not_followed(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            outside = pathlib.Path(area) / "outside.conf"
+            outside.write_text("secret\n")
+            root.joinpath("linked.conf").symlink_to(outside)
+            record = root / "install-baseline.json"
+
+            self.assert_ok(self.begin(root, record, rel_paths=["linked.conf"]))
+            document = read_json(pathlib.Path(str(record) + ".staging"))
+            descriptor = document["paths"]["linked.conf"]["before"]
+            self.assertEqual(descriptor["state"], "symlink")
+            self.assertEqual(descriptor["target"], str(outside))
+            self.assertNotIn("sha256", descriptor)
+
+    def test_symlinked_ancestor_is_refused(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            outside = pathlib.Path(area) / "elsewhere"
+            outside.mkdir()
+            outside.joinpath("file").write_text("x\n")
+            root.joinpath("linked").symlink_to(outside)
+            record = root / "install-baseline.json"
+
+            result = self.begin(root, record, rel_paths=["linked/file"])
+            self.assertEqual(result.returncode, 5, result.stderr)
+            self.assertIn("symlink-ancestor", result.stderr)
+            self.assertFalse(pathlib.Path(str(record) + ".staging").exists())
+
+    # -- merged configs, ignore lines, agents block --------------------------
+
+    def test_merged_config_blobs_hold_the_exact_pre_and_post_bytes(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            (root / ".codex").mkdir(parents=True)
+            root.joinpath(".codex/config.toml").write_text("[user]\nkey = 1\n")
+            record = root / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, merged=[".codex/config.toml"]))
+
+            root.joinpath(".codex/config.toml").write_text('[user]\nkey = 1\n\n[rig]\nrun = true\n')
+            self.assert_ok(self.finish(record))
+            document = read_json(record)
+            entry = document["merged_configs"][".codex/config.toml"]
+            blob_dir = pathlib.Path(str(record).replace(".json", ".blobs"))
+            self.assertEqual(
+                (blob_dir / entry["before_blob"]).read_bytes(), b"[user]\nkey = 1\n"
+            )
+            self.assertEqual(
+                (blob_dir / entry["after_blob"]).read_bytes(),
+                b'[user]\nkey = 1\n\n[rig]\nrun = true\n',
+            )
+
+    def test_ignore_lines_are_derived_only_for_the_exact_single_addition(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            root.joinpath(".gitignore").write_text("user-line\n")
+            record = root / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, ignore=[".gitignore"]))
+
+            root.joinpath(".gitignore").write_text("user-line\n/.rigpath\n")
+            self.assert_ok(self.finish(record))
+            document = read_json(record)
+            self.assertEqual(
+                document["ignore_lines"],
+                [{"file": ".gitignore", "line": "/.rigpath", "pre_count": 0}],
+            )
+            self.assertIn(".gitignore", document["paths"])
+
+    def test_duplicated_ignore_line_is_not_recorded_as_removable(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            root.joinpath(".gitignore").write_text("user-line\n")
+            record = root / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, ignore=[".gitignore"]))
+            root.joinpath(".gitignore").write_text("user-line\n/.rigpath\n/.rigpath\n")
+            self.assert_ok(self.finish(record))
+            self.assertEqual(read_json(record)["ignore_lines"], [])
+
+    def test_unbalanced_agents_block_refuses_the_final_record(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "codex"
+            root.mkdir()
+            record = pathlib.Path(area) / "baselines" / "global-codex.json"
+            self.assert_ok(
+                self.begin(
+                    root,
+                    record,
+                    layer="global",
+                    host="codex",
+                    agents_file=root / "AGENTS.md",
+                )
+            )
+            root.joinpath("AGENTS.md").write_text(
+                "<!-- rig:global-brain:start -->\nbody\n"
+            )
+            result = self.finish(record)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn("agents-block-conflict", result.stderr)
+            self.assertFalse(record.exists())
+            self.assertTrue(pathlib.Path(str(record) + ".staging").exists())
+
+    def test_balanced_agents_block_records_the_managed_body(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "codex"
+            root.mkdir()
+            root.joinpath("AGENTS.md").write_text("user instructions\n")
+            record = pathlib.Path(area) / "baselines" / "global-codex.json"
+            self.assert_ok(
+                self.begin(
+                    root,
+                    record,
+                    layer="global",
+                    host="codex",
+                    agents_file=root / "AGENTS.md",
+                )
+            )
+            text = (
+                "user instructions\n"
+                "<!-- rig:global-brain:start -->\n"
+                "managed body\n"
+                "<!-- rig:global-brain:end -->\n"
+            )
+            root.joinpath("AGENTS.md").write_text(text)
+            self.assert_ok(self.finish(record))
+            document = read_json(record)
+            block = document["agents_block"]
+            self.assertEqual(block["path"], "AGENTS.md")
+            self.assertEqual(block["body_sha256"], sha("managed body"))
+            self.assertEqual(block["before"]["sha256"], sha("user instructions\n"))
+            self.assertEqual(block["after"]["sha256"], sha(text))
+
+    def test_check_reports_baselined_and_unbaselined_paths(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            root.mkdir()
+            record = root / "install-baseline.json"
+            self.assert_ok(self.begin(root, record, rel_paths=["a.txt"]))
+            ok = run_baseline("check", "--file", record, "--rel", "a.txt")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            missing = run_baseline("check", "--file", record, "--rel", "unknown.txt")
+            self.assertEqual(missing.returncode, 4, missing.stderr)
+            self.assertIn("unbaselined-path", missing.stderr)
+
+    def test_atomic_record_and_blob_modes(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            (root / ".claude").mkdir(parents=True)
+            root.joinpath(".claude/settings.json").write_text("{}\n")
+            record = root / ".rig" / "memory" / "install-baseline.json"
+            self.assert_ok(
+                self.begin(root, record, merged=[".claude/settings.json"])
+            )
+            staging = pathlib.Path(str(record) + ".staging")
+            self.assertEqual(stat.S_IMODE(os.lstat(staging).st_mode), 0o600)
+            directory_mode = stat.S_IMODE(os.lstat(record.parent).st_mode)
+            self.assertEqual(directory_mode, 0o700)
+            self.assert_ok(self.finish(record))
+            document = read_json(record)
+            self.assertEqual(stat.S_IMODE(os.lstat(record).st_mode), 0o600)
+            blob_dir = pathlib.Path(str(record).replace(".json", ".blobs"))
+            blob = blob_dir / document["merged_configs"][".claude/settings.json"]["before_blob"]
+            self.assertEqual(stat.S_IMODE(os.lstat(blob).st_mode), 0o600)
 
 
 if __name__ == "__main__":
