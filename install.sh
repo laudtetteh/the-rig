@@ -5973,7 +5973,8 @@ _copy_upgrade_existing() {
   if [[ -n "$manifest_hash" ]] &&
      [[ "$rig_owned_default" != true ]] && is_structurally_user_owned "$rel" &&
      { [[ "$manifest_owner" == user ]] ||
-       { [[ "$rel" == "CLAUDE.md" && "$manifest_file" == "$GLOBAL_MANIFEST_FILE" ]]; } ||
+       { [[ -z "$manifest_owner" && "$dest_hash" != "$manifest_hash" &&
+          "$rel" == "CLAUDE.md" && "$manifest_file" == "$GLOBAL_MANIFEST_FILE" ]]; } ||
        { [[ -z "$manifest_owner" ]] && is_project_upgrade_base "${base:-}" "$rel"; }; }; then
     info "Skipped (user-owned): ${rel}"
     if [[ "$rel" == "CLAUDE.md" && -n "${TARGET:-}" && "${base:-}" == "$TARGET" ]]; then
