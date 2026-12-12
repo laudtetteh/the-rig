@@ -89,3 +89,54 @@ assert "on-demand rule files" in item["detail"], item
   [ ! -e "$TEST_HOME/.claude/CLAUDE.md.rig-new" ]
   [ ! -e "$TEST_HOME/.claude/CLAUDE.md.rig-old" ]
 }
+
+@test "a legacy global manifest without owner metadata upgrades without an unbound BASE_BRANCH (#1086)" {
+  install_global merge
+  [ "$status" -eq 0 ]
+
+  # Reproduce the 1.34.1-era global manifest: CLAUDE.md is tracked in the flat
+  # manifest, but its JSON row predates the owner field, so read_manifest_owner
+  # has no proof it is user-owned. The live brain is customized, and the
+  # 1.37.0 global surfaces the failed run never reached are absent.
+  python3 - "$TEST_HOME" <<'PY'
+import json
+import os
+import sys
+
+path = os.path.join(sys.argv[1], ".claude", ".rig-global-manifest.json")
+data = json.load(open(path))
+data["entries"].pop("CLAUDE.md", None)
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+    fh.write("\n")
+PY
+  printf '\n# machine-local addition\n' >> "$TEST_HOME/.claude/CLAUDE.md"
+  rm -f "$TEST_HOME/.claude/bin/rig-vibe" "$TEST_HOME/.claude/VIBE.md"
+
+  # The global-only path never resolves a base branch. Unset it explicitly so
+  # any reintroduced bare $BASE_BRANCH read aborts this test.
+  run env -u BASE_BRANCH HOME="$TEST_HOME" bash "$INSTALLER" \
+    --global-only --global-agent both --strategy upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"unbound variable"* ]] || return 1
+
+  # The brain is preserved as user-owned, with the 1.37.0 core beside it.
+  grep -q '# machine-local addition' "$TEST_HOME/.claude/CLAUDE.md"
+  cmp -s "$TEST_HOME/.claude/CLAUDE.md.rig-new" "$REPO_ROOT/templates/global/CLAUDE.md"
+
+  # The release surfaces the crash blocked are installed, and both global
+  # manifests record the current release as the last run.
+  [ -f "$TEST_HOME/.claude/bin/rig-vibe" ]
+  [ -f "$TEST_HOME/.claude/VIBE.md" ]
+  python3 - "$TEST_HOME" "$(cat "$REPO_ROOT/VERSION")" <<'PY'
+import json
+import os
+import sys
+
+home, version = sys.argv[1], sys.argv[2]
+for layer in (".claude", ".agents"):
+    path = os.path.join(home, layer, ".rig-global-manifest.json")
+    data = json.load(open(path))
+    assert data.get("last_run_version") == version, (path, data.get("last_run_version"))
+PY
+}
