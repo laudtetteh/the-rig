@@ -1,0 +1,23 @@
+{
+  "file": "tests/test_upgrade_reports_part2.bats",
+  "measurements": [
+    {
+      "seconds": 312.4,
+      "sources": {
+        "analysis_head": "2fa02d6521cad536cc3036acf1203f30350b1909",
+        "run_ids": [
+          "48953332324",
+          "48952689067",
+          "48949668203",
+          "48948353178"
+        ],
+        "log_files": [
+          "tests/fixtures/ci-timings/macos-subsets-20261212.txt"
+        ],
+        "method": "Proportional share of the frozen 460.4 s hosted median for the unsplit 28-test file, split 19/28 at a section boundary (issue #1093). 460.4 x 19/28 = 312.4 s. Hosted macOS TAP shows the 28 tests are uniform (29-53 s each, no long tail), so the two halves keep the same total work; the sum of this row and test_upgrade_reports.bats equals the unsplit 460.4 s. Replace with a hosted per-file TAP timing when one includes the split.",
+        "test_count": 19,
+        "selection": "part 2 of 2: report schema, rollback-critical fields, backup resolution and privacy"
+      }
+    }
+  ]
+}
