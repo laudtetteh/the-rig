@@ -69,7 +69,7 @@ PYEOF
   [ -f "$TEST_PROJECT/.opencode/skills/rig-lanes/SKILL.md" ]
   [ "$(project_agents)" = "claude,codex,opencode" ]
   # The recovery is named, not silent.
-  [[ "$output" == *"Recovered installed provider layer: opencode"* ]]
+  [[ "$output" == *"Recovered installed provider layer: opencode"* ]] || return 1
 }
 
 @test "legacy manifest without provider provenance still detects the generated OpenCode tree" {
@@ -98,7 +98,7 @@ PYEOF
     --strategy upgrade --tracking repo < /dev/null
   [ "$status" -eq 0 ]
   [ "$(project_agents)" = "claude,codex,opencode" ]
-  [[ "$output" == *"Recovered installed provider layer: opencode"* ]]
+  [[ "$output" == *"Recovered installed provider layer: opencode"* ]] || return 1
 }
 
 @test "explicit selector wins and the unrefreshed OpenCode layer is named" {
@@ -110,9 +110,9 @@ PYEOF
     --target "$TEST_PROJECT" --strategy upgrade --tracking repo < /dev/null
   [ "$status" -eq 0 ]
   [ "$(project_agents)" = "claude" ]
-  [[ "$output" != *"Recovered installed provider layer"* ]]
-  [[ "$output" == *"OpenCode project layer is installed but not selected"* ]]
-  [[ "$output" == *"Degraded/skipped capabilities: "*"OpenCode project layer installed but not selected"* ]]
+  [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
+  [[ "$output" == *"OpenCode project layer is installed but not selected"* ]] || return 1
+  [[ "$output" == *"Degraded/skipped capabilities: "*"OpenCode project layer installed but not selected"* ]] || return 1
 }
 
 @test "a project without OpenCode artifacts is unaffected by the auto-detect" {
@@ -125,8 +125,8 @@ PYEOF
   [ "$status" -eq 0 ]
   [ "$(project_agents)" = "claude" ]
   [ ! -e "$TEST_PROJECT/.opencode" ]
-  [[ "$output" != *"Recovered installed provider layer"* ]]
-  [[ "$output" != *"OpenCode project layer is installed but not selected"* ]]
+  [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
+  [[ "$output" != *"OpenCode project layer is installed but not selected"* ]] || return 1
 }
 
 @test "a merge install never retrofits OpenCode from artifacts alone" {
@@ -140,5 +140,5 @@ PYEOF
     --target "$TEST_PROJECT" --strategy merge --tracking repo
   [ "$status" -eq 0 ]
   [ "$(project_agents)" = "claude" ]
-  [[ "$output" != *"Recovered installed provider layer"* ]]
+  [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
 }
