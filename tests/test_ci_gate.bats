@@ -11,7 +11,9 @@ text = pathlib.Path(sys.argv[1]).read_text()
 match = re.search(r"^  ci-gate:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", text, re.M | re.S)
 assert match, "ci-gate job is missing"
 block = match.group(1)
-assert "name: ci gate" in block, "ci-gate check name changed"
+# The ruleset pins the exact context string. A suffix ("ci gate v2") or a
+# rename would silently unmatch it, so assert the whole line.
+assert re.search(r"^    name: ci gate$", block, re.M), "ci-gate check name changed"
 assert "if: always()" in block, "ci-gate must run when a dependency fails"
 
 needs = re.search(r"needs: \[([^\]]+)\]", block)
@@ -121,4 +123,111 @@ PYEOF
     run gate $broken
     [ "$status" -eq 1 ] || { echo "docs mode accepted: $broken"; return 1; }
   done
+}
+
+@test "ci gate aggregates every macOS job and reads its result" {
+  # A macOS job that runs but is not aggregated can fail without turning
+  # `ci gate` red — the worst failure shape, because branch protection only
+  # sees the aggregate. Enumerate the jobs by their runner instead of trusting
+  # a hard-coded list, so a new macOS job id is caught the moment it lands.
+  run python3 - "$CI" <<'PYEOF'
+import pathlib, re, sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+blocks = {
+    match.group(1): match.group(2)
+    for match in re.finditer(
+        r"^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
+        text,
+        re.M | re.S,
+    )
+}
+gate = blocks["ci-gate"]
+needs_match = re.search(r"needs: \[([^\]]+)\]", gate)
+assert needs_match, "ci-gate has no needs list"
+needs = {item.strip() for item in needs_match.group(1).split(",")}
+
+macos_jobs = [
+    job for job, block in blocks.items()
+    if re.search(r"(?m)^    runs-on: macos", block)
+]
+assert macos_jobs, "no macOS job found in ci.yml"
+for job in macos_jobs:
+    assert job in needs, f"macOS job {job} is not in ci-gate's needs: {sorted(needs)}"
+    assert f"needs.{job}.result" in gate, (
+        f"ci-gate does not read needs.{job}.result, so a red {job} passes the gate"
+    )
+print("ok")
+PYEOF
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "macOS portability matrix keeps every subset file exactly once" {
+  # The five-way split (#1093) is only safe if no test file is duplicated or
+  # dropped and the groups fit GitHub's five concurrent macOS jobs. Freeze the
+  # union: changing the macOS subset is then a deliberate edit to this list,
+  # not a silent omission. The Ubuntu matrix remains the complete-suite gate.
+  run python3 - "$CI" <<'PYEOF'
+import pathlib, re, sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+match = re.search(r"^  macos-portability:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", text, re.M | re.S)
+assert match, "macos-portability job is missing"
+block = match.group(1)
+matrix = re.search(r"^      matrix:\n(.*?)(?=^    steps:)", block, re.M | re.S)
+assert matrix, "macos-portability has no matrix"
+
+entries = re.findall(
+    r"^          - group: (\S+)\n            files: >-\n"
+    r"((?:              tests/\S+\n)+)",
+    matrix.group(1),
+    re.M,
+)
+assert entries, "macos-portability matrix lists no groups"
+
+expected = {
+    "tests/test_install_concurrency.bats",
+    "tests/test_install_idempotence.bats",
+    "tests/test_base_branch_manifest_freshness.bats",
+    "tests/test_commit_policy_runtime.bats",
+    "tests/test_codex_config_merge.bats",
+    "tests/test_provider_reminders.bats",
+    "tests/test_precommit_skip_list.bats",
+    "tests/test_security_recovery_gates.bats",
+    "tests/test_interactive_timeout.bats",
+    "tests/test_commit_attribution.bats",
+    "tests/test_hook_lifecycle.bats",
+    "tests/test_contextual_tips.bats",
+    "tests/test_install_d_part2.bats",
+    "tests/test_upgrade_reports.bats",
+    "tests/test_upgrade_reports_part2.bats",
+    "tests/test_upgrade_recovery.bats",
+}
+
+groups = [name for name, _ in entries]
+assert len(groups) == len(set(groups)), f"duplicate group names: {groups}"
+# GitHub caps an account at five concurrent macOS jobs. A sixth leg queues
+# behind this run's own legs, which raises the critical path instead of
+# lowering it.
+assert len(groups) <= 5, f"{len(groups)} macOS groups exceeds the 5-slot cap: {groups}"
+
+root = pathlib.Path(sys.argv[1]).resolve().parent.parent.parent
+seen = []
+for name, files in entries:
+    listed = [line.strip() for line in files.splitlines() if line.strip()]
+    assert listed, f"group {name} has no files"
+    for path in listed:
+        assert path.startswith("tests/") and path.endswith(".bats"), path
+        assert (root / path).is_file(), f"group {name} names a missing test: {path}"
+        seen.append(path)
+
+duplicates = sorted({path for path in seen if seen.count(path) > 1})
+assert not duplicates, f"test files listed in more than one group: {duplicates}"
+assert set(seen) == expected, (
+    "macOS subset changed without updating this guard; "
+    f"missing: {sorted(expected - set(seen))}; unexpected: {sorted(set(seen) - expected)}"
+)
+print("ok")
+PYEOF
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
