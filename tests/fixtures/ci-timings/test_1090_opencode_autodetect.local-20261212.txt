@@ -1,0 +1,17 @@
+# Local focused-run measurement for tests/test_1090_opencode_autodetect.bats (#1090)
+# Command: /usr/bin/time -p bats tests/test_1090_opencode_autodetect.bats
+# Date: 2026-12-12
+# Host: macOS authoring machine (local, saturated, not hosted CI)
+# Result: 5/5 tests passed; real 614.61 s, user 340.26 s, sys 231.21 s
+# Note: this host exceeded a 600 s foreground timeout on the first attempt and
+# ran the same command to completion in the background; the wall clock is an
+# upper bound, not the weight basis (see the override's method).
+1..5
+ok 1 upgrade keeps an installed OpenCode layer selected when the selector is omitted
+ok 2 legacy manifest without provider provenance still detects the generated OpenCode tree
+ok 3 explicit selector wins and the unrefreshed OpenCode layer is named
+ok 4 a project without OpenCode artifacts is unaffected by the auto-detect
+ok 5 a merge install never retrofits OpenCode from artifacts alone
+real 614.61
+user 340.26
+sys 231.21
