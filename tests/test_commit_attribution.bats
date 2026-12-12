@@ -352,9 +352,11 @@ PY
 
   # A repair-only run changes no tracked file, so it writes no file report.
   # The repair is crash-safe through a per-file atomic replace (os.replace)
-  # and is idempotent on retry; journal_manifest_mutation() here only proves
-  # the manifest destinations are safe to write. It appends no upgrade-journal
-  # entry and offers no rollback contract, so a no-op report is correct.
+  # and is idempotent on retry. journal_manifest_mutation() only guards the
+  # manifest destinations: for the existing destination this test repairs it
+  # appends no upgrade-journal entry, and there is no rollback contract, so a
+  # no-op report is correct. A missing destination would take the
+  # record_created path and append a "created" entry instead.
   reports_after="$(find "$external_rig/upgrade-reports" -maxdepth 1 -name '*.json' ! -name 'rollback_*' | sort)"
   [ "$reports_after" = "$reports_before" ]
   [ -z "$(git -C "$TEST_PROJECT" status --porcelain)" ]
