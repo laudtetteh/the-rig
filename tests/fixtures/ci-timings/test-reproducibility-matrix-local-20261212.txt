@@ -1,0 +1,18 @@
+#928 A4 local focused timing evidence, 2026-12-12
+Command: /usr/bin/time -p bats tests/test_reproducibility_matrix.bats
+TAP plan: 1..25
+Result: ok 1 through ok 25; exit 0 on all three runs
+Host: M-series Mac, load average 22 with four other installer runs active
+Timers (real): 31.76, 32.18, 32.68
+Median: 32.18 s; selected weight 33.0 s
+
+The file grew from 16 to 25 tests: nine A4 tests cover the two-root comparator
+(equal pair, content difference, mode difference, file missing from one root,
+same root refused) and the plan/workflow wiring (one marked pair, no-pair
+rejection, roots: 1 rejection, A4 comparison removed from the workflow).
+The file starts no installer; the cost is repeated python3 startup for each
+seeded tree, not installer time.
+
+Selection is the measured median rounded up, taken while another lane was
+running installers, so it is conservative. Replace with the first hosted green
+per-file TAP interval.
