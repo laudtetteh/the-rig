@@ -13,7 +13,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- The nightly reproducibility matrix gains a path-independence cell: one `previous/repo/claude/customized` case now installs from two independent roots, upgrades each from a different checkout, and normalizes literal roots, physical roots, and the state timestamp before comparing mode, relative path, and bytes. Both roots must converge, preserve the customization, report `Updated: 0` on the second run, stay byte-identical on the third, and pass a clean rollback dry run. The cell is advisory and never runs on pull requests; the matrix documentation records A4 as covered with the two-root evidence (#928).
+- The nightly reproducibility matrix gains a path-independence cell: one `previous/repo/claude/customized` case now installs from two independent roots, upgrades each from a different checkout, and normalizes literal roots, physical roots, and the state timestamp before comparing mode, relative path, and bytes. Both roots must converge, preserve the customization, report `Updated: 0` on the second run, stay byte-identical on the third, and pass a clean rollback dry run. The cell is advisory and never runs on pull requests; the matrix documentation records A4 as covered by a two-root cell that is still awaiting its first hosted run (#928).
 
 ### Changed
 

@@ -14,7 +14,7 @@ Scope of this slice: the matrix only. The operator runbook
 (`docs/upgrade-runbook.md`) shipped separately in #975; state retention remains
 a separate #928 slice owned by another lane. Nothing here changes product code.
 
-Basis: `main` at the v1.37.0 release candidate, `VERSION` 1.37.0. The [epic #916](https://github.com/laudtetteh/the-rig/issues/916)
+Basis: `main` at the v1.38.0 release candidate, `VERSION` 1.38.0. The [epic #916](https://github.com/laudtetteh/the-rig/issues/916)
 plan (`rig-916-upgrade-epic-plan.md`) is a maintainer document under
 `$RIG_DIR/docs/` and does not ship in this repository; the parts that constrain
 this slice are restated inline in
