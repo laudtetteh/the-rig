@@ -76,9 +76,62 @@ env:
   SHARD_COUNT: 15
 
 jobs:
+  # Docs-only fast path (#1079). A pull request whose every changed path is
+  # documentation cannot change installer, template, hook, or test behaviour, so
+  # the installer matrix proves nothing about it. The detector is deliberately
+  # narrow: one non-doc path anywhere in the diff means the full matrix runs.
+  # Only `pull_request` can be docs-only; `main` pushes and `merge_group`
+  # candidates always get the complete matrix.
+  classify:
+    name: classify changed files
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Full history so `git diff origin/<base>...HEAD` resolves the
+          # merge base without a second fetch, and so the diff is not silently
+          # truncated the way the PR-files API truncates at 3000 entries. A
+          # truncated diff could hide a non-doc path and produce a false
+          # docs-only classification.
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # On any git failure the classifier stays false (full matrix): the
+            # fast path is an optimisation, never a fallback for a broken diff.
+            if changed="$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD")"; then
+              if [ -n "$changed" ]; then
+                docs_only=true
+                while IFS= read -r path; do
+                  case "$path" in
+                    # Allowlist only. Not a glob: a new root-level Markdown file
+                    # must be added here explicitly before it can skip the matrix.
+                    docs/*|README.md|CHANGELOG.md|PROJECT_BRIEF.md|LICENSE) ;;
+                    *) docs_only=false ;;
+                  esac
+                done <<< "$changed"
+              fi
+            fi
+          fi
+          printf 'docs_only=%s\n' "$docs_only" >> "$GITHUB_OUTPUT"
+          printf 'docs_only=%s\n' "$docs_only"
+
   plan-shards:
     name: plan bats shards
     runs-on: ubuntu-24.04
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
 
@@ -99,7 +152,8 @@ jobs:
   test:
     name: bats test suite (shard ${{ matrix.shard }}, ~${{ matrix.weight }}s)
     runs-on: ubuntu-24.04
-    needs: plan-shards
+    needs: [classify, plan-shards]
+    if: needs.classify.outputs.docs_only != 'true'
     # Runaway guard, not a policy cap. A hung shard would otherwise hold one of
     # the pool's slots for the 6-hour job default and starve every other PR's
     # matrix (#991). The policy limit stays the 15-minute assertion on planned
@@ -141,7 +195,8 @@ jobs:
   test-shard-coverage:
     name: bats test suite (shard coverage check)
     runs-on: ubuntu-24.04
-    needs: [plan-shards, test]
+    needs: [classify, plan-shards, test]
+    if: needs.classify.outputs.docs_only != 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -199,6 +254,8 @@ jobs:
     # macOS runtime for no gain.
     name: macOS bash 3.2 portability subset (${{ matrix.group }})
     runs-on: macos-15
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -375,38 +432,115 @@ jobs:
       - name: Scan repository for secrets
         run: gitleaks detect --source . --redact --verbose
 
+  # The only job unique to docs mode (#1079). It runs the suites that can
+  # still catch a docs defect — drift against shipped prose and the currency
+  # gate — plus the docs index completeness check, so a docs-only PR is not a
+  # blind merge.
+  docs-checks:
+    name: docs and index checks
+    runs-on: ubuntu-24.04
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install bats-core
+        run: bash tests/ci-install-bats.sh
+
+      - name: Run docs drift and currency suites
+        run: bats tests/test_docs_drift.bats tests/test_docs_currency_gate.bats
+
+      - name: Verify docs index lists every tracked docs file
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          tracked = [
+              path
+              for path in subprocess.run(
+                  ["git", "ls-files", "-z", "docs"],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              ).stdout.split("\0")
+              if path and path.endswith(".md") and path != "docs/INDEX.md"
+          ]
+          index = pathlib.Path("docs/INDEX.md")
+          if not index.is_file():
+              sys.exit("docs/INDEX.md is missing")
+          targets = {
+              (index.parent / link).resolve()
+              for link in re.findall(r"\]\(([^)#]+)\)", index.read_text())
+              if not link.startswith(("http://", "https://", "mailto:"))
+          }
+          missing = sorted(
+              path for path in tracked if pathlib.Path(path).resolve() not in targets
+          )
+          if missing:
+              sys.exit("docs/INDEX.md is missing rows for: " + ", ".join(missing))
+          print(f"docs/INDEX.md lists all {len(tracked)} tracked docs files")
+          PY
+
   # One stable required check for the merge ruleset (#1077). Shard job names
   # embed their planned weight, so a re-plan changes the name and a rule pinned
   # to it silently stops matching. Branch protection requires only this
-  # aggregate; it fails if any dependency did not succeed.
+  # aggregate; it fails if any dependency is not in the result its mode
+  # requires. Skipped matrix jobs are acceptable only in docs mode (#1079).
   ci-gate:
     name: ci gate
     if: always()
-    needs: [plan-shards, test, test-shard-coverage, macos-portability, static, security-recovery]
+    needs: [classify, plan-shards, test, test-shard-coverage, macos-portability, static, security-recovery, docs-checks]
     runs-on: ubuntu-24.04
 
     steps:
       - name: Fail when any required job did not succeed
         env:
+          DOCS: ${{ needs.classify.outputs.docs_only }}
+          CLASSIFY: ${{ needs.classify.result }}
           PLAN: ${{ needs.plan-shards.result }}
           TEST: ${{ needs.test.result }}
           COVERAGE: ${{ needs.test-shard-coverage.result }}
           MACOS: ${{ needs.macos-portability.result }}
           STATIC: ${{ needs.static.result }}
           SECURITY: ${{ needs.security-recovery.result }}
+          DOCS_CHECKS: ${{ needs.docs-checks.result }}
         run: |
           fail=0
-          for entry in \
-            "plan bats shards:$PLAN" \
-            "bats test suite:$TEST" \
-            "bats test suite (shard coverage check):$COVERAGE" \
-            "macOS bash 3.2 portability subset:$MACOS" \
-            "shell and static checks:$STATIC" \
-            "security and recovery gates:$SECURITY"; do
-            result="${entry##*:}"
-            printf '%s: %s\n' "${entry%:*}" "$result"
-            if [ "$result" != "success" ]; then
+          check() {
+            printf '%s: %s (expected %s)\n' "$1" "$2" "$3"
+            if [ "$2" != "$3" ]; then
               fail=1
             fi
-          done
+          }
+          if [ "$DOCS" = "true" ]; then
+            # Docs mode. Only the five fast-path jobs may report success; the
+            # matrix, coverage, and macOS jobs must be skipped, not merely
+            # allowed to be skipped. A docs run that actually executed a shard
+            # is not the shape this workflow describes.
+            check "classify changed files" "$CLASSIFY" success
+            check "plan bats shards" "$PLAN" skipped
+            check "bats test suite" "$TEST" skipped
+            check "bats test suite (shard coverage check)" "$COVERAGE" skipped
+            check "macOS bash 3.2 portability subset" "$MACOS" skipped
+            check "shell and static checks" "$STATIC" success
+            check "security and recovery gates" "$SECURITY" success
+            check "docs and index checks" "$DOCS_CHECKS" success
+          else
+            # Full mode, including an empty or unexpected docs_only value: every
+            # job must succeed and the docs-only job must not have run. A
+            # skipped shard can never pass without docs mode.
+            check "classify changed files" "$CLASSIFY" success
+            check "plan bats shards" "$PLAN" success
+            check "bats test suite" "$TEST" success
+            check "bats test suite (shard coverage check)" "$COVERAGE" success
+            check "macOS bash 3.2 portability subset" "$MACOS" success
+            check "shell and static checks" "$STATIC" success
+            check "security and recovery gates" "$SECURITY" success
+            check "docs and index checks" "$DOCS_CHECKS" skipped
+          fi
           exit "$fail"

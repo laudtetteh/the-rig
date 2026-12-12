@@ -1,0 +1,13 @@
+1..9
+ok 1 classifier extracts from the workflow and accepts each allowlisted path alone
+ok 2 classifier treats several allowlisted paths as docs-only
+ok 3 one non-doc path among docs paths flips the classifier to full
+ok 4 a docs file renamed into a non-doc path is not docs-only
+ok 5 main pushes and merge-group runs never take the docs fast path
+ok 6 an empty or unreadable diff fails safe to the full matrix
+ok 7 matrix, coverage, and macOS jobs are gated on classify in the workflow
+ok 8 docs index check fails for an unlisted tracked docs file and passes when listed
+ok 9 docs mode still runs the drift, currency, and docs index checks
+real 11.43
+user 5.81
+sys 4.73
