@@ -165,10 +165,14 @@ matrix. That cell still counts once in the 26, but executes 27 root-runs.
   cell with eight installer invocations. On 2026-12-12 one root's baseline plus
   three upgrades measured ~31 min at load average ~22 (the same work as the
   535–1046 s range, on a much busier host), and the pair did not finish inside
-  an hour there. The job bound is therefore 45 minutes for the pair and stays
-  20 for every single-root cell: 45 is above twice the documented single-root
-  upper bound (2 × 1046 s ≈ 35 min), and the raised bound never applies to a
-  single-root cell. 26 cells (27 root-runs) at the default 20-job concurrency
+  an hour there. That ~31 min/root figure is a saturated local host with other
+  installer lanes running, not a hosted-runner measurement: hosted runners are
+  expected to be faster. The job bound is therefore 45 minutes for the pair and
+  stays 20 for every single-root cell: 45 is above twice the documented
+  single-root upper bound (2 × 1046 s ≈ 35 min), so it is a hosted projection
+  with headroom, not a guarantee that every hosted pair finishes inside it. The
+  raised bound never applies to a single-root cell. 26 cells (27 root-runs) at
+  the default 20-job concurrency
   should still settle in two waves. Replace these figures with the first hosted
   per-job wall clock before promoting anything to required.
 
@@ -192,9 +196,10 @@ Three units are used throughout, and they are not interchangeable:
 - A **cell** is one point in the axis product — a row of the sampling tables.
 - A **case** is a cell the matrix actually executes against one project root. A
   case carries an id, an expected outcome, and (when it fails) a `case.json`.
-- A **run** is one installer invocation. Most cases are 3 runs (merge baseline,
-  upgrade under test, second no-op apply). An A4 case is **2 runs per root at
-  two roots**, so it adds runs without adding a case.
+- A **run** is one installer invocation. The shipped cells are 4 runs (baseline
+  merge plus three upgrades under test). An A4 case is **4 runs per root at two
+  roots** — eight installer invocations — so it adds runs without adding a
+  case.
 
 Out of scope for this matrix, by decision rather than oversight:
 
