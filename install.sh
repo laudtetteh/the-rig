@@ -5963,9 +5963,17 @@ _copy_upgrade_existing() {
     return
   fi
 
+  # The global-layer CLAUDE.md is user-owned even when the manifest cannot
+  # prove it: legacy flat manifests recorded its hash before the JSON
+  # companion carried an owner field, and the global base is never a project
+  # base, so is_project_upgrade_base() cannot vouch for it (#1086). Without
+  # this arm a legacy-tracked global brain fell through to the project-template
+  # reverse render below, which dereferenced $BASE_BRANCH — a variable the
+  # global-only path never resolves — under `set -u`.
   if [[ -n "$manifest_hash" ]] &&
      [[ "$rig_owned_default" != true ]] && is_structurally_user_owned "$rel" &&
      { [[ "$manifest_owner" == user ]] ||
+       { [[ "$rel" == "CLAUDE.md" && "$manifest_file" == "$GLOBAL_MANIFEST_FILE" ]]; } ||
        { [[ -z "$manifest_owner" ]] && is_project_upgrade_base "${base:-}" "$rel"; }; }; then
     info "Skipped (user-owned): ${rel}"
     if [[ "$rel" == "CLAUDE.md" && -n "${TARGET:-}" && "${base:-}" == "$TARGET" ]]; then
@@ -5992,9 +6000,17 @@ _copy_upgrade_existing() {
     return
   fi
 
-  local _render_modes
-  _render_modes="$(project_template_placeholders "$rel")"
-  if [[ -n "$manifest_hash" && "$dest_hash" != "$manifest_hash" && -n "$_render_modes" ]]; then
+  # Placeholder modes are a project-template policy, keyed by installed rel
+  # path — and a global-layer file can share a project rel name (CLAUDE.md).
+  # Gate on the same predicate rendered_project_template_hash() uses so a
+  # global file is never reverse-rendered as a project template, and keep the
+  # $BASE_BRANCH read guarded: the global-only path never resolves it (#1086).
+  local _render_modes=""
+  if is_project_upgrade_base "${base:-}" "$rel"; then
+    _render_modes="$(project_template_placeholders "$rel")"
+  fi
+  if [[ -n "$manifest_hash" && "$dest_hash" != "$manifest_hash" && -n "$_render_modes" &&
+        -n "${BASE_BRANCH:-}" ]]; then
     local raw_dest raw_dest_hash
     if [[ -n "$rendered_hash" && "$dest_hash" == "$rendered_hash" ]]; then
       info "Up to date: ${rel}"
@@ -6006,7 +6022,7 @@ _copy_upgrade_existing() {
     fi
 
     raw_dest="$(mktemp /tmp/rig-base-branch-raw-dest-XXXXXX)"
-    python3 - "$dest" "$BASE_BRANCH" "$_render_modes" "$raw_dest" <<'PYEOF'
+    python3 - "$dest" "${BASE_BRANCH:-}" "$_render_modes" "$raw_dest" <<'PYEOF'
 import sys
 
 source, base_branch, mode, target = sys.argv[1:]
