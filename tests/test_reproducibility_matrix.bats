@@ -745,7 +745,8 @@ seed_markers_pair() {
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -qF 'USER OVERLAP: keep this line' "$BATS_TEST_TMPDIR/markers/installed.md"
   grep -qF 'USER OVERLAP: second kept line' "$BATS_TEST_TMPDIR/markers/installed.md"
-  ! grep -qF 'BASELINE HEADER LINE' "$BATS_TEST_TMPDIR/markers/installed.md"
+  run grep -qF 'BASELINE HEADER LINE' "$BATS_TEST_TMPDIR/markers/installed.md"
+  [ "$status" -ne 0 ]
   python3 - "$BATS_TEST_TMPDIR/markers/report.json" <<'PY'
 import json, sys
 record = json.load(open(sys.argv[1]))
