@@ -4,12 +4,13 @@
     "version": ["previous", "current"],
     "tracking": ["repo", "local", "external", "stealth"],
     "providers": ["claude", "codex", "opencode", "both", "all"],
-    "class": ["pristine", "customized", "conflict"]
+    "class": ["pristine", "customized", "conflict", "markers"]
   },
   "cases": [
     {"version": "previous", "tracking": "repo", "providers": "claude", "class": "pristine"},
     {"version": "previous", "tracking": "repo", "providers": "claude", "class": "customized", "roots": 2},
     {"version": "previous", "tracking": "repo", "providers": "claude", "class": "conflict"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "markers", "baseline": "v1.36.0"},
     {"version": "previous", "tracking": "local", "providers": "claude", "class": "pristine"},
     {"version": "previous", "tracking": "local", "providers": "claude", "class": "customized"},
     {"version": "previous", "tracking": "local", "providers": "claude", "class": "conflict"},
@@ -73,6 +74,18 @@
                 "providers": ["codex", "opencode", "both", "all"],
                 "tracking": ["repo"], "class": ["customized", "conflict"]},
       "reason": "customized and conflict at the current baseline are covered by the second apply of the same provider's previous-baseline cell. With no upstream delta there is no provider-specific convergence path left to exercise."
+    },
+    {
+      "when": {"version": ["current"], "class": ["markers"]},
+      "reason": "A markers cell needs an upstream text change to overlap with the user's edit, and current-to-current has no upstream delta by construction. The markers code path is proven at the previous baseline, where a real release boundary exists."
+    },
+    {
+      "when": {"version": ["previous"], "tracking": ["local", "external", "stealth"], "class": ["markers"]},
+      "reason": "Markers resolution happens in the convergence engine before any tracking-specific write path, so repo tracking at the previous baseline proves it. Repeating it in local, external and stealth would re-run the same merge and only add installer minutes."
+    },
+    {
+      "when": {"version": ["previous"], "tracking": ["repo"], "providers": ["codex", "opencode", "both", "all"], "class": ["markers"]},
+      "reason": "The claude cell already crosses a real hunk overlap with markers; provider selection changes which payload is installed, not how a conflicting hunk is resolved. Provider coverage runs on the pristine and customized cells, so this cross product adds no marker branch."
     }
   ]
 }

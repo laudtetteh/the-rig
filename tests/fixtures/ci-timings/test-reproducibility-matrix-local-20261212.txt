@@ -20,3 +20,15 @@ per-file TAP interval.
 Review delta (same day): the file grew to 27 tests — the roots: 3 rejection and
 the flat-timeout rejection. Three further /usr/bin/time -p runs at load average
 ~20 gave 33.40, 35.16, 33.43 s; median 33.43 s, selected weight 33.5 s.
+
+#928 markers-cell delta, 2026-12-12 (analysis head 009cc5e)
+The file grew from 27 to 32 tests: the markers helper seeds a user block and a
+separate upstream change, refuses a pair with no changed block, refuses a
+one-block delta, and the workflow/plan checker rejects a workflow without
+--conflicts=markers and a markers case without a pinned baseline.
+Command: /usr/bin/time -p bats tests/test_reproducibility_matrix.bats
+Timers (real): 10.24, 10.98, 10.39 s on an otherwise idle M-series Mac.
+Median: 10.39 s; selected weight 10.4 s. The earlier 33.5 s rows were measured
+with several installer lanes running in parallel, so they are not comparable.
+Selection is the measured idle median; replace with the first hosted green
+per-file TAP interval.

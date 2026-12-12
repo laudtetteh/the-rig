@@ -52,6 +52,19 @@
         "run_conclusion": "local only; all 27 tests passed in each run; no hosted run has included this file yet",
         "selection": "measured median rounded up to 33.5 s. Conservative; replace with the first hosted green per-file TAP interval."
       }
+    },
+    {
+      "seconds": 10.4,
+      "sources": {
+        "analysis_head": "009cc5e",
+        "log_files": [
+          "local: three /usr/bin/time -p runs of the 32-test file on an otherwise idle M-series Mac (10.24, 10.98, 10.39 s wall)"
+        ],
+        "test_count": 32,
+        "method": "median of three local bats runs after the markers cell tests were added (four markers helper/structural tests plus the plan's markers case). The file is static: it parses the workflow and plan and runs the seeded helpers; it starts no installer. The earlier 33.5 s row was measured with several installer lanes running in parallel.",
+        "run_conclusion": "local only; all 32 tests passed in each run; no hosted run has included this file yet",
+        "selection": "measured idle median rounded up to 10.4 s. Replace with the first hosted green per-file TAP interval."
+      }
     }
   ]
 }
