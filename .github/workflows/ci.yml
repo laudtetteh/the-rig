@@ -223,7 +223,8 @@ jobs:
     #     repeated upgrades), test_base_branch_manifest_freshness (sed_inplace
     #     BSD branch), test_codex_config_merge, test_upgrade_reports (#1071:
     #     installer output reports the physical /private/var target, a
-    #     difference only mktemp-under-/var exposes, i.e. on macOS)
+    #     difference only mktemp-under-/var exposes, i.e. on macOS; #1093
+    #     split it into test_upgrade_reports and test_upgrade_reports_part2)
     #   upgrade journal / recovery: test_upgrade_recovery (tac || tail -r,
     #     mktemp journal temp files), test_security_recovery_gates
     #   hooks smoke: test_hook_lifecycle (git hook install + manifest mode via
@@ -242,32 +243,55 @@ jobs:
     # and is listed here with that issue number:
     #   (none currently excluded)
     #
-    # Issue #771 splits the subset across two parallel jobs: run serially it
+    # Issue #771 split the subset across two parallel jobs: run serially it
     # measured ~16 minutes on macOS while the Ubuntu shards came in under 10,
     # so it became the workflow's critical path once the shard weights were
     # fixed. macOS runners are free on public repositories, so the extra job
     # costs wall clock, not money. The smoke install stays on one group only.
-    # #1071 adds two measured files (test_install_d_part2, 320.6 s;
-    # test_upgrade_reports, 460.4 s on Ubuntu) and splits them across the two
-    # groups so neither exceeds ~736 s / ~689 s of Ubuntu weight (~12 min
-    # each). Putting both in "install" would double that group to ~25 min of
-    # macOS runtime for no gain.
+    #
+    # Issue #1093 re-split it from two groups into five, using macOS-measured
+    # TAP deltas rather than Ubuntu weights: two groups still finished at
+    # 29.6 min p50 and were the gate's critical path (the Ubuntu shards plan
+    # 13.2 min). The old labels were misleading: "hooks" carried
+    # test_install_d_part2 (~12.2 min on macOS) and "install" carried
+    # test_upgrade_reports (~17.8 min), so neither group was under 15.
+    #
+    # Per-file macOS medians from four completed pull-request runs
+    # (48953332324, 48952689067, 48949668203, 48948353178; TAP timestamps):
+    #   test_install_d_part2            ~733 s
+    #   test_upgrade_reports part 2     ~709 s (19 tests, schema/backups)
+    #   test_hook_lifecycle             ~624 s
+    #   test_upgrade_reports part 1     ~377 s (9 tests, stdout/strategy)
+    #   test_upgrade_recovery           ~266 s
+    #   test_base_branch_manifest_freshness ~176 s
+    #   test_install_idempotence        ~163 s
+    #   test_commit_attribution         ~121 s
+    #   test_contextual_tips            ~91 s
+    #   test_install_concurrency        ~91 s
+    #   the remaining six files        ~78 s combined
+    # Job overhead (checkout, bats install, bash-3.2 probe, and the smoke
+    # install) measured ~11-64 s per job, so each group below plans well under
+    # 15 minutes of macOS wall clock:
+    #   install   ~628 s + smoke   hooks  ~715 s   install-d ~733 s
+    #   reports   ~709 s            recovery ~643 s
+    #
+    # Five is the ceiling, not an arbitrary number: GitHub caps an account at
+    # five concurrent macOS jobs, so a sixth leg would queue behind this run's
+    # own legs. Two overlapping runs can still queue each other's macOS jobs;
+    # that is a runner-pool limit this workflow cannot split away, and it is
+    # why the per-run work is kept in exactly five balanced legs.
     name: macOS bash 3.2 portability subset (${{ matrix.group }})
     runs-on: macos-15
     needs: classify
     if: needs.classify.outputs.docs_only != 'true'
-    timeout-minutes: 45
+    # Runaway guard only. The longest measured leg is ~14 minutes including
+    # overhead; this bounds a hung leg without holding one of the five
+    # account-wide macOS slots for the 6-hour job default.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - group: hooks
-            files: >-
-              tests/test_hook_lifecycle.bats
-              tests/test_upgrade_recovery.bats
-              tests/test_commit_attribution.bats
-              tests/test_contextual_tips.bats
-              tests/test_install_d_part2.bats
           - group: install
             files: >-
               tests/test_install_concurrency.bats
@@ -279,7 +303,21 @@ jobs:
               tests/test_precommit_skip_list.bats
               tests/test_security_recovery_gates.bats
               tests/test_interactive_timeout.bats
+              tests/test_commit_attribution.bats
+          - group: hooks
+            files: >-
+              tests/test_hook_lifecycle.bats
+              tests/test_contextual_tips.bats
+          - group: install-d
+            files: >-
+              tests/test_install_d_part2.bats
+          - group: reports
+            files: >-
+              tests/test_upgrade_reports_part2.bats
+          - group: recovery
+            files: >-
               tests/test_upgrade_reports.bats
+              tests/test_upgrade_recovery.bats
 
     steps:
       - name: Checkout
