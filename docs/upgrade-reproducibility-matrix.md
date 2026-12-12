@@ -58,7 +58,11 @@ tree" can be proven against real installers, not only against the unit-level mer
 cases. The workflow is designed to prove that; **no hosted cell has completed
 yet**, so the property remains unproven until the first green run.
 
-One job per cell, each bounded at 20 minutes (15-minute design target) and independent:
+One job per cell, each independent. A single-root cell is bounded at 20 minutes
+(15-minute design target); the two-root A4 cell is bounded at 45 because it
+executes the eight installer invocations (baseline merge plus three upgrades, in
+two roots). The bound is an expression in `matrix.roots`, so the single-root
+budget never grows to hide a slow pair:
 
 1. check out with tags, and archive one release baseline
    (`previous` = the newest tag below `VERSION`, or `current` = `HEAD`);
@@ -153,13 +157,20 @@ matrix. That cell still counts once in the 26, but executes 27 root-runs.
 - **Per-case reporting (A5).** A failure names the cell in the job name and
   uploads `case.json` plus logs, but the honest "never report a class-level
   result" contract in §5.5 belongs to the harness.
-- **Runtimes.** No hosted measurement has been recorded yet. Locally the cell
-  took 535–1046 s while another test suite ran in parallel on the same machine
-  (installer runs are CPU-bound), so treat ~6–10 min per local cell as an upper
-  bound and expect hosted runners to be faster. 26 cells (27 root-runs) at the
-  default 20-job concurrency should settle in two waves. Replace the estimate
-  with the first hosted per-job wall clock, and do not promote anything to
-  required before that.
+- **Runtimes.** No hosted measurement has been recorded yet. Locally a
+  single-root cell (four installer invocations) took 535–1046 s while another
+  test suite ran in parallel on the same machine (installer runs are
+  CPU-bound), so treat ~6–10 min per local cell as an upper bound before
+  promotion and expect hosted runners to be faster. The A4 pair is the only
+  cell with eight installer invocations. On 2026-12-12 one root's baseline plus
+  three upgrades measured ~31 min at load average ~22 (the same work as the
+  535–1046 s range, on a much busier host), and the pair did not finish inside
+  an hour there. The job bound is therefore 45 minutes for the pair and stays
+  20 for every single-root cell: 45 is above twice the documented single-root
+  upper bound (2 × 1046 s ≈ 35 min), and the raised bound never applies to a
+  single-root cell. 26 cells (27 root-runs) at the default 20-job concurrency
+  should still settle in two waves. Replace these figures with the first hosted
+  per-job wall clock before promoting anything to required.
 
 This workflow does not replace `ci.yml`'s shard plan, does not add a check to
 branch protection, and must not be added to the required-check list. See

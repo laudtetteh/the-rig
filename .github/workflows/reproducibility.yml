@@ -79,10 +79,16 @@ jobs:
     name: repro (${{ matrix.case }})
     needs: plan
     runs-on: ubuntu-24.04
-    # Per-cell hard stop (documented budget: 20 min, 15-min design target).
-    # A local cell measured 17.4 minutes on a machine also running the full
-    # test suite; the design target is tracked as a reduction item, not a claim.
-    timeout-minutes: 20
+    # Per-cell hard stop. The single-root budget is 20 minutes (15-minute
+    # design target; four installer invocations measured 535-1046 s). An A4
+    # case runs twice — eight installer invocations — so only the pair gets
+    # 45 minutes. Basis: 45 is above twice the documented single-root upper
+    # bound (2 x 1046 s ~ 35 min), and a loaded local pair exceeded the
+    # 20-minute budget (one root alone measured ~31 min at load average ~22 on
+    # 2026-12-12). See section 1.1 "Runtimes" in
+    # docs/upgrade-reproducibility-matrix.md. Do not raise the single-root
+    # budget to cover the pair.
+    timeout-minutes: ${{ matrix.roots == 2 && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}

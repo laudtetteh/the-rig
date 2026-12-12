@@ -16,3 +16,7 @@ seeded tree, not installer time.
 Selection is the measured median rounded up, taken while another lane was
 running installers, so it is conservative. Replace with the first hosted green
 per-file TAP interval.
+
+Review delta (same day): the file grew to 27 tests — the roots: 3 rejection and
+the flat-timeout rejection. Three further /usr/bin/time -p runs at load average
+~20 gave 33.40, 35.16, 33.43 s; median 33.43 s, selected weight 33.5 s.

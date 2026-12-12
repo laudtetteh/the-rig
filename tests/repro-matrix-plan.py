@@ -59,10 +59,11 @@ def case_ids(document, values):
             )
         if "roots" in case:
             roots = case["roots"]
-            if type(roots) is not int or roots < 2:
+            if type(roots) is not int or roots not in (1, 2):
                 raise ValueError(
-                    f"case {index} 'roots' must be an integer >= 2 (the A4 "
-                    f"path pair); got {roots!r}"
+                    f"case {index} 'roots' must be 1 or 2: 2 marks the A4 "
+                    f"path pair the harness actually runs (roots a and b); "
+                    f"got {roots!r}"
                 )
         for axis in AXES:
             if case[axis] not in values[axis]:
@@ -145,10 +146,10 @@ def validate(document):
                 f"no case covers {axis} value(s): {', '.join(absent)}"
             )
 
-    pairs = [case for case in document["cases"] if case.get("roots", 1) >= 2]
+    pairs = [case for case in document["cases"] if case.get("roots", 1) == 2]
     if not pairs:
         raise ValueError(
-            "no case is marked as an A4 path pair (roots >= 2); path "
+            "no case is marked as an A4 path pair (roots: 2); path "
             "independence would silently leave the matrix"
         )
 
@@ -172,7 +173,7 @@ def emit_matrix(document, values):
             "providers": case["providers"],
             "class": case["class"],
         }
-        if case.get("roots", 1) >= 2:
+        if case.get("roots", 1) == 2:
             row["roots"] = case["roots"]
         rows.append(row)
     rows.sort(key=lambda row: row["case"])

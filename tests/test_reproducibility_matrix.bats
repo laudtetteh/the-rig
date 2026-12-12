@@ -114,12 +114,17 @@ need(
     "tests/repro-matrix-path-pair.py is missing",
 )
 
-need(
-    (lambda m: m is not None and 15 <= int(m.group(1)) <= 20)(
-        re.search(r"(?m)^    timeout-minutes: ([0-9]+)$", repro_job)
-    ),
-    "reproduce job timeout must be the documented 15-20 minute budget",
-)
+timeout_line = re.search(r"(?m)^    timeout-minutes: (.+)$", repro_job)
+need(timeout_line is not None, "reproduce job has no per-cell timeout")
+if timeout_line is not None:
+    timeout_value = timeout_line.group(1).strip()
+    need(
+        "matrix.roots" in timeout_value
+        and "45" in timeout_value
+        and "20" in timeout_value,
+        "the cell timeout must scale the two-root A4 cell to 45 minutes "
+        "while every single-root cell keeps its 20-minute budget",
+    )
 need("fail-fast: false" in repro_job, "reproduce job stops at the first failing cell")
 need(
     "continue-on-error" not in workflow,
@@ -199,7 +204,7 @@ else:
                  for case in document["cases"]]
         need(len(cases) >= 20, "the matrix schedules fewer than 20 cells")
         need(
-            any(case.get("roots", 1) >= 2 for case in document["cases"]),
+            any(case.get("roots", 1) == 2 for case in document["cases"]),
             "no case is marked as a two-root A4 path pair",
         )
         need(
@@ -564,7 +569,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 document = json.load(open(plan))
 summary = module.validate(document)
-pairs = [c for c in document["cases"] if c.get("roots", 1) >= 2]
+pairs = [c for c in document["cases"] if c.get("roots", 1) == 2]
 assert len(pairs) == 1, pairs
 assert summary["path_pairs"] == 1, summary
 row = json.loads(module.emit_matrix(document, summary["axes"]))
@@ -594,7 +599,7 @@ PY
   esac
 }
 
-@test "seeded: roots: 1 is not a pair and fails validation" {
+@test "seeded: roots: 1 is not a pair, so the plan has no A4 path pair" {
   python3 - "$PLAN" "$BATS_TEST_TMPDIR/one-root.json" <<'PY'
 import json, sys
 
@@ -607,7 +612,44 @@ PY
   run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/one-root.json"
   [ "$status" -ne 0 ]
   case "$output" in
-    *"integer >= 2"*) ;;
+    *"A4 path pair"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: roots: 3 overclaims the harness and fails validation" {
+  python3 - "$PLAN" "$BATS_TEST_TMPDIR/three-roots.json" <<'PY'
+import json, sys
+
+document = json.load(open(sys.argv[1]))
+for case in document["cases"]:
+    if case.get("roots") == 2:
+        case["roots"] = 3
+json.dump(document, open(sys.argv[2], "w"))
+PY
+  run python3 "$VALIDATOR" "$BATS_TEST_TMPDIR/three-roots.json"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"must be 1 or 2"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a workflow with a flat 20-minute timeout is rejected" {
+  python3 - "$WORKFLOW" "$BATS_TEST_TMPDIR/flat-timeout.yml" <<'PY'
+import pathlib, sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+text = text.replace(
+    "timeout-minutes: ${{ matrix.roots == 2 && 45 || 20 }}",
+    "timeout-minutes: 20",
+)
+pathlib.Path(sys.argv[2]).write_text(text)
+PY
+  run check_structure "$BATS_TEST_TMPDIR/flat-timeout.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"45 minutes"* | *"timeout"*) ;;
     *) echo "wrong rejection reason: $output"; return 1 ;;
   esac
 }

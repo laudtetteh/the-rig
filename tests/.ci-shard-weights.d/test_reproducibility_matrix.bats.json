@@ -39,6 +39,19 @@
         "run_conclusion": "local only; all 25 tests passed in each run; no hosted run has included this file yet",
         "selection": "measured median rounded up to 33.0 s. Conservative because the host was loaded; replace with the first hosted green per-file TAP interval."
       }
+    },
+    {
+      "seconds": 33.5,
+      "sources": {
+        "analysis_head": "e5b190c",
+        "log_files": [
+          "tests/fixtures/ci-timings/test-reproducibility-matrix-local-20261212.txt"
+        ],
+        "test_count": 27,
+        "method": "median of three /usr/bin/time -p runs of the 27-test file (33.40, 35.16, 33.43 s wall) on an M-series Mac at load average ~20; the two added tests are seeded negatives for roots: 3 and a flat 20-minute timeout. Static checks only; no installer.",
+        "run_conclusion": "local only; all 27 tests passed in each run; no hosted run has included this file yet",
+        "selection": "measured median rounded up to 33.5 s. Conservative; replace with the first hosted green per-file TAP interval."
+      }
     }
   ]
 }
