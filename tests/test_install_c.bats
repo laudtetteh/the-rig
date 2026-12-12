@@ -115,12 +115,30 @@ is_rig_owned_stub() {
   is_rig_owned_stub "bin/rig"
 }
 
-@test "tip catalog adoption covers every shipped catalog hash" {
-  local line count
+@test "tip catalog adoption covers exactly every shipped catalog hash" {
+  local line actual expected
   line="$(grep -m1 '^CONTEXTUAL_TIPS_LEGACY_SHA256=' "$INSTALLER")"
   [ -n "$line" ]
-  count="$(printf '%s\n' "$line" | grep -oE '[0-9a-f]{64}' | sort -u | wc -l | tr -d ' ')"
-  [ "$count" -ge 7 ]
+  actual="$(printf '%s\n' "$line" | grep -oE '[0-9a-f]{64}' | sort -u)"
+  # The complete adoption allowlist: the exact SHA-256 of every catalog
+  # content shipped by a prior release, plus the #727 hotfix that ran between
+  # v1.29.2 and v1.30.0. Releases: v1.23.0-v1.26.2, v1.27.0-v1.29.2, #727
+  # hotfix (fff1d32), v1.30.0-v1.32.1, v1.33.0, v1.34.0-v1.34.1, and
+  # v1.35.0-v1.36.0. v1.37.0's catalog is the current template, so it is
+  # intentionally absent. The rows below are sorted so the exact set compares
+  # stably. Adoption also requires a matching manifest baseline, so a typo
+  # here disables adoption and a dropped hash narrows it; both must fail loudly.
+  expected="$(cat <<'EOF'
+03cb600d6f54bbffd851d30034a4c934e952f6f83d5d93ff0f2db1b131311038
+206cee5b6d8307daa83f8412c46810ff253b494c62f6d3ff3d5f9fd8ebd3bf7a
+4ec93c369a4017b3f1e9684332a525cbce989c962ee924b0a64843ebaccef96f
+52cc9331c17a59150fb7acf0dcd7ea4df8bfa23283be07f50c9cbc3d9e884dd8
+70acd5c4655a9431c542ce35751de385a4eb30391c68737c58c1770b584d1cdd
+7cd1963b11f38036923f0ab1f5bd165171dac419e3ac9704f4f1dcd4b7c8f299
+db6afeda804a34a4f87883047a192a1b6740ec98744221e1891862209d9b6750
+EOF
+)"
+  [ "$actual" = "$expected" ]
 }
 
 @test "is_rig_owned: shipped command helpers and sprint skill are Rig-owned" {
