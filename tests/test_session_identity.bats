@@ -30,6 +30,7 @@ setup() {
   cp "$(pwd)/templates/project/.claude/hooks/session-start.sh" "$HOOK_DIR/session-start.sh"
   cp "$(pwd)/templates/project/.claude/hooks/stop.sh"          "$HOOK_DIR/stop.sh"
   cp "$(pwd)/templates/project/.claude/hooks/pre-compact.sh"   "$HOOK_DIR/pre-compact.sh"
+  cp "$(pwd)/templates/project/.claude/hooks/prompt-submit.sh" "$HOOK_DIR/prompt-submit.sh"
   chmod +x "$HOOK_DIR"/*.sh
 
   # Session-start sources the project-local shared tip catalog and suppresses
@@ -732,4 +733,172 @@ voice_line_count() {
   run_hook_exec "session-start.sh" '{"source":"startup"}'
   [ "$?" -eq 0 ]
   if tip_context | grep -Fq 'Rig voice:'; then return 1; fi
+}
+
+# ── #1074 revision: mid-session switching through prompt-submit ─────────────
+
+write_vibe_epoch() {
+  printf '{"schema_version":1,"name":"%s","intensity":"%s","epoch":%s,"set_at":"2026-12-13T00:00:00Z","source":"rig-vibe"}\n' \
+    "$1" "$2" "$3" > "$RIG_VIBE_FILE"
+}
+
+vibe_cli() {
+  "$REPO/bin/rig-vibe" "$@"
+}
+
+run_prompt_submit() {
+  local payload
+  # No inline brace expansion in a default value: bash ends `"${1:-{...}}"` at
+  # the first `}`, which appended a stray brace to every supplied payload.
+  if [ "$#" -gt 0 ]; then
+    payload="$1"
+  else
+    payload='{"hook_event_name":"UserPromptSubmit"}'
+  fi
+  local infile
+  infile=$(mktemp)
+  printf '%s' "$payload" > "$infile"
+  (cd "$REPO" && exec bash "$HOOK_DIR/prompt-submit.sh" < "$infile" > "$RUN_OUTPUT_FILE" 2>"$TMPDIR/prompt.err")
+  VIBE_PROMPT_STATUS=$?
+  rm -f "$infile"
+}
+
+# prompt-submit emits the plain `additionalContext` shape; session-start emits
+# the `hookSpecificOutput` shape. Read either without changing tip_context.
+prompt_context() {
+  python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+value = d.get('additionalContext')
+if value is None:
+    value = d['hookSpecificOutput']['additionalContext']
+print(value)
+" "$RUN_OUTPUT_FILE" 2>/dev/null || true
+}
+
+prompt_voice_line_count() {
+  prompt_context | grep -c 'Rig voice:' || true
+}
+
+@test "vibe: an epoch bump injects exactly one new line and an unchanged epoch none" {
+  install_vibe_cli
+  write_vibe_epoch joe normal 1
+
+  # First prompt after a start that never recorded a revision: one line.
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: joe (normal). Plumber who has seen every weird pipe'
+
+  # Same revision: silence, not repetition.
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+
+  # A CLI write bumps the revision: exactly one new line for the new voice.
+  vibe_cli set mika --json >/dev/null
+  [ "$(grep -o '"epoch":[0-9]*' "$RIG_VIBE_FILE")" = '"epoch":2' ]
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: mika (normal). Hype coach and wingman'
+  prompt_context | grep -Fq 'At most one aside.'
+
+  # And it stays silent until the next switch.
+  run_prompt_submit
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+
+  # A second switch is noticed for the same session.
+  vibe_cli intensity low >/dev/null
+  run_prompt_submit
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: mika (low).'
+  prompt_context | grep -Fq 'Keep it to an opening clause.'
+}
+
+@test "vibe: a switch to neutral or the shipped default clears with one line" {
+  install_vibe_cli
+  write_vibe_epoch wren normal 1
+  run_prompt_submit
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+
+  vibe_cli off >/dev/null
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: neutral (plain). Narrate plainly from here'
+  run_prompt_submit
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+
+  vibe_cli reset >/dev/null
+  [ ! -e "$RIG_VIBE_FILE" ]
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: avery (normal). Shipped default voice restored'
+  run_prompt_submit
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+}
+
+@test "vibe: the last-emitted revision is per session, not machine-wide" {
+  install_vibe_cli
+  write_vibe_epoch bea normal 1
+  # Another session already received this revision.
+  printf '%s\n' '1:bea:normal' > "$RIG_DIR/memory/sessions/.vibe-epoch-othersession"
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: bea (normal).'
+  # This session's own marker now exists and suppresses the repeat.
+  [ -f "$RIG_DIR/memory/sessions/.vibe-epoch-$$" ]
+  run_prompt_submit
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+  # The other session's position is untouched.
+  [ "$(cat "$RIG_DIR/memory/sessions/.vibe-epoch-othersession")" = '1:bea:normal' ]
+}
+
+@test "vibe: a native session id keys the marker by anchor, not PPID" {
+  install_vibe_cli
+  write_vibe_epoch wren normal 1
+  run_prompt_submit '{"hook_event_name":"UserPromptSubmit","session_id":"native-anchor-1"}'
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: wren (normal).'
+
+  local anchor
+  anchor=$("$REPO/bin/rig" session resolve --agent claude --native-session-id native-anchor-1 --json 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
+  [ -n "$anchor" ]
+  local key
+  key=$(printf '%s' "$anchor" | tr -c 'A-Za-z0-9._-' '_')
+  [ -f "$RIG_DIR/memory/sessions/.vibe-epoch-$key" ]
+  [ ! -f "$RIG_DIR/memory/sessions/.vibe-epoch-$$" ]
+
+  # The same native id at the same revision is silent through the anchor key.
+  run_prompt_submit '{"hook_event_name":"UserPromptSubmit","session_id":"native-anchor-1"}'
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+}
+
+@test "vibe: a corrupt, oversized, or symlinked state stays silent and exits 0" {
+  install_vibe_cli
+  printf 'not json\n' > "$RIG_VIBE_FILE"
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  if prompt_context | grep -Fq 'not json'; then return 1; fi
+
+  rm -f "$RIG_VIBE_FILE"
+  python3 -c 'print("{\"schema_version\":1,\"name\":\"" + "a" * 5000 + "\"}")' > "$RIG_VIBE_FILE"
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  if prompt_context | grep -Fq 'Rig voice: aaa'; then return 1; fi
+
+  rm -f "$RIG_VIBE_FILE"
+  local target="$TMPDIR/target.json"
+  printf '%s' '{"schema_version":1,"name":"joe","intensity":"normal","epoch":9,"set_at":"2026-12-13T00:00:00Z","source":"rig-vibe"}' > "$target"
+  ln -s "$target" "$RIG_VIBE_FILE"
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  if prompt_context | grep -Fq 'Rig voice: joe'; then return 1; fi
+  [ -L "$RIG_VIBE_FILE" ]
 }

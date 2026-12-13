@@ -643,3 +643,217 @@ PY
   assert_state_migrations "$root/.rig-state.json" \
     '["0001-pre-split-global-brain"]'
 }
+
+# ── CLI surface: rig upgrade migrations (read-only) ──────────────────────────
+# The chain must be reachable from the supported CLI, not only by calling the
+# Python module by path. These tests copy the shipped bin/rig into a throwaway
+# project whose layer state is this runner's own, and point the CLI at this
+# checkout as the installer source.
+
+# make_cli_case DIR INSTALLED_VERSION [STATE_VERSION]
+# A minimal project carrying the shipped CLI, .rig/VERSION (the installed
+# version stamp) and a #924 state record. STATE_VERSION defaults to this
+# checkout's VERSION, which is the post-run value #924 writes.
+make_cli_case() {
+  local dir="$1" installed="$2" state_version="${3:-$(cat "$REPO_ROOT/VERSION")}"
+  mkdir -p "$dir/bin" "$dir/.rig/memory"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$dir/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$dir/bin/rig-path.py"
+  chmod +x "$dir/bin/rig"
+  printf '%s\n' "$installed" > "$dir/.rig/VERSION"
+  seed_state "$dir/.rig/.rig-state.json" project opencode repo "$state_version"
+}
+
+cli_field() { # JSON PYTHON_EXPRESSION
+  RIG_JSON="$1" RIG_EXPR="$2" python3 - <<'PY'
+import json
+import os
+
+document = json.loads(os.environ["RIG_JSON"])
+print(eval(os.environ["RIG_EXPR"], {"document": document, "json": json}))
+PY
+}
+
+@test "rig upgrade migrations reports the record and pending chain read-only" {
+  local case_dir="$TEST_ROOT/project"
+  make_cli_case "$case_dir" 1.32.0
+  # A project brain the pre-split step does not recognise: the decision is
+  # apply, so the layer has real pending work rather than a skip.
+  printf '# project brain\n' > "$case_dir/CLAUDE.md"
+  cp "$case_dir/.rig/.rig-state.json" "$TEST_ROOT/state.seeded"
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  [ "$(cli_field "$output" 'document["ok"]')" = "True" ]
+  [ "$(cli_field "$output" 'document["command"]')" = "upgrade-migrations" ]
+  [ "$(cli_field "$output" 'document["target"]')" = "$(cat "$REPO_ROOT/VERSION")" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["layer"]')" = "project" ]
+  # The project layer root is the project, not the directory holding .rig.
+  [ "$(cli_field "$output" 'document["layers"][0]["root"]')" = "$(cd "$case_dir" && pwd -P)" ]
+  # The range starts at the installed stamp, not the post-run value #924
+  # recorded, so a step's FLOOR is checked against the version actually here.
+  [ "$(cli_field "$output" 'document["layers"][0]["from"]')" = "1.32.0" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["recorded"]')" = "[]" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "['0001-pre-split-global-brain']" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["blocked"]')" = "False" ]
+
+  # Read-only: the state record is byte-identical and nothing was applied.
+  cmp -s "$case_dir/.rig/.rig-state.json" "$TEST_ROOT/state.seeded" || {
+    echo "the command rewrote the state record"; return 1
+  }
+  [ ! -e "$case_dir/CLAUDE.md.rig-new" ]
+}
+
+@test "rig upgrade migrations surfaces a step-level mismatch as blocked" {
+  local case_dir="$TEST_ROOT/project" source="$TEST_ROOT/source"
+  make_cli_case "$case_dir" 1.32.0
+  mkdir -p "$source/installer/migrations"
+  cp "$REPO_ROOT/installer/migrations.py" "$source/installer/migrations.py"
+  cp "$REPO_ROOT/installer/rig-state.py" "$source/installer/rig-state.py"
+  printf '1.40.0\n' > "$source/VERSION"
+  cat > "$source/installer/migrations/0001-seeded-conflict.py" <<'PY'
+ID = "0001-seeded-conflict"
+INTRODUCED_IN = "1.33.0"
+FLOOR = "1.16.0"
+
+
+def precondition(context):
+    return {"decision": "mismatch", "reason": "seeded conflict"}
+
+
+def apply(context):
+    raise AssertionError("a mismatch must never be applied")
+
+
+def postcondition(context):
+    return True
+PY
+
+  run env RIG_INSTALLER_SRC="$source" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 3 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["ok"]')" = "False" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["blocked"]')" = "True" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["mismatched"]')" = "['0001-seeded-conflict']" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "[]" ]
+
+  # --from overrides the installed stamp, which is what the FLOOR check reads.
+  run env RIG_INSTALLER_SRC="$source" "$case_dir/bin/rig" upgrade migrations \
+    --from 1.20.0 --json
+  [ "$status" -eq 3 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["layers"][0]["from"]')" = "1.20.0" ]
+}
+
+@test "rig upgrade migrations reports a recorded step as current" {
+  local case_dir="$TEST_ROOT/project"
+  make_cli_case "$case_dir" 1.34.0 1.33.0
+  seed_state "$case_dir/.rig/.rig-state.json" project opencode repo 1.33.0 \
+    '["0001-pre-split-global-brain"]'
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["layers"][0]["recorded"]')" = "['0001-pre-split-global-brain']" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "[]" ]
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"0001-pre-split-global-brain"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"pending"* ]] || { echo "$output"; return 1; }
+}
+
+@test "rig upgrade migrations fails closed on a record from a newer installer" {
+  local case_dir="$TEST_ROOT/project"
+  make_cli_case "$case_dir" 1.32.0
+  seed_state "$case_dir/.rig/.rig-state.json" project opencode repo 1.32.0 \
+    '["0009-future-step"]'
+  cp "$case_dir/.rig/.rig-state.json" "$TEST_ROOT/state.seeded"
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 3 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["ok"]')" = "False" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["blocked"]')" = "True" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["error"]["code"]')" = "state-from-newer-installer" ]
+  [[ "$output" == *"0009-future-step"* ]] || { echo "$output"; return 1; }
+  cmp -s "$case_dir/.rig/.rig-state.json" "$TEST_ROOT/state.seeded" || {
+    echo "a refused report rewrote the state record"; return 1
+  }
+}
+
+@test "rig upgrade migrations includes global layers only with --layer all" {
+  local case_dir="$TEST_ROOT/project" global="$TEST_ROOT/claude"
+  make_cli_case "$case_dir" 1.32.0
+  mkdir -p "$global"
+  seed_state "$global/.rig-state.json" global claude - 1.32.0
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" CLAUDE_CONFIG_DIR="$global" \
+    CODEX_HOME="$TEST_ROOT/codex" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'len(document["layers"])')" = "1" ]
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" CLAUDE_CONFIG_DIR="$global" \
+    CODEX_HOME="$TEST_ROOT/codex" "$case_dir/bin/rig" upgrade migrations --layer all --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'len(document["layers"])')" = "2" ]
+  [ "$(cli_field "$output" '[row["layer"] for row in document["layers"]]')" = "['project', 'global:claude']" ]
+  [ "$(cli_field "$output" 'document["layers"][1]["from"]')" = "1.32.0" ]
+}
+
+@test "rig upgrade migrations resolves the Codex global layer at ~/.agents" {
+  local case_dir="$TEST_ROOT/project" home="$TEST_ROOT/home"
+  make_cli_case "$case_dir" 1.32.0
+  mkdir -p "$home/.agents" "$home/.claude"
+  seed_state "$home/.agents/.rig-state.json" global codex - 1.32.0
+  seed_state "$home/.claude/.rig-state.json" global claude - 1.32.0
+
+  # CODEX_HOME is deliberately unset: the installer writes the Codex global
+  # layer under ~/.agents, not the ~/.codex instruction root. Looking at
+  # ~/.codex here would silently omit the layer while still reporting success.
+  run env -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$home" \
+    RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --layer all --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" '[row["layer"] for row in document["layers"]]')" \
+    = "['project', 'global:claude', 'global:codex']" ]
+  [ "$(cli_field "$output" 'document["layers"][2]["root"]')" \
+    = "$(cd "$home/.agents" && pwd -P)" ]
+}
+
+@test "rig upgrade migrations refuses with 69 when there is no layer state" {
+  local case_dir="$TEST_ROOT/project"
+  make_cli_case "$case_dir" 1.32.0
+  rm -f "$case_dir/.rig/.rig-state.json"
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 69 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["ok"]')" = "False" ]
+  [[ "$output" == *"no layer state"* ]] || { echo "$output"; return 1; }
+
+  run env RIG_INSTALLER_SRC="$TEST_ROOT/missing" "$case_dir/bin/rig" upgrade migrations --json
+  [ "$status" -eq 69 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RIG_INSTALLER_SRC"* ]] || { echo "$output"; return 1; }
+}
+
+@test "rig upgrade migrations validates arguments and documents itself" {
+  local case_dir="$TEST_ROOT/project"
+  make_cli_case "$case_dir" 1.32.0
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --layer nope
+  [ "$status" -eq 64 ] || { echo "$output"; return 1; }
+  # Distinguish argument validation from the pre-change tree, which exits 64
+  # too but only because the verb did not exist.
+  [[ "$output" == *"--layer must be project or all"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"unexpected upgrade subcommand"* ]] || { echo "$output"; return 1; }
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --from
+  [ "$status" -eq 64 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"--from requires a value"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"unexpected upgrade subcommand"* ]] || { echo "$output"; return 1; }
+
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations extra
+  [ "$status" -eq 64 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"unexpected argument: extra"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"unexpected upgrade subcommand"* ]] || { echo "$output"; return 1; }
+
+  run "$case_dir/bin/rig" upgrade migrations --help
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "${lines[0]}" == "Usage: rig upgrade migrations"* ]] || { echo "$output"; return 1; }
+}

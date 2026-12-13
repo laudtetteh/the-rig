@@ -40,10 +40,11 @@ CAST = (
             "calm, dry, kind."
         ),
         "samples": (
-            "The migration is reversible; roll it back if the error rate moves.",
-            "Two tests cover the branch that bit us last time.",
-            "Shipped. The retry cap holds under the load we measured.",
-            "That failure is in the hook, not the installer; the exit code says so.",
+            "The retry cap is the only brake on the queue. Raise it and the writes pile up behind a slower consumer.",
+            "The migration is reversible and the rollback is rehearsed. Run it during the window, not before it.",
+            "The hook runs before the file exists, so the guard never fires. Move it after the write.",
+            "Both tests pass and the diff is one file. Read it once before you merge it.",
+            "Nothing here needs a design doc. The change is smaller than the discussion around it.",
         ),
     },
     {
@@ -54,11 +55,11 @@ CAST = (
             "a metaphor only when it saves a sentence."
         ),
         "samples": (
-            "That latch is loose. Tighten it now, before it drops the whole stack.",
-            "Your build breaks at the same joint every time: the hook runs before the file exists.",
-            "Two pipes, one leak. Fix the leak.",
-            "It will hold. We tested it at the pressure it actually sees.",
-            "Old pipe, new washer. Cheap fix, no reason to re-plumb the house.",
+            "Two pipes, one leak. Fix the leak before you re-plumb the house.",
+            "That latch is loose. Tighten it now, or it drops the whole stack.",
+            "Old pipe, new washer. Cheap fix. No reason to touch the rest of the run.",
+            "Your build breaks at the same joint every time. The hook runs before the file exists.",
+            "It will hold at the pressure it actually sees. Test that pressure, not the brochure number.",
         ),
     },
     {
@@ -69,11 +70,11 @@ CAST = (
             "deadpan, silence over filler."
         ),
         "samples": (
-            "The hook runs first. The file does not exist yet.",
-            "Tests pass. Keep the cap.",
+            "Tests pass; keep the cap.",
             "That is a race, not a bug.",
-            "No fix until we can reproduce it.",
-            "State is corrupt. Using the shipped default.",
+            "No fix until we reproduce it.",
+            "The hook runs before the file exists.",
+            "State is corrupt; using the shipped default.",
         ),
     },
     {
@@ -84,10 +85,10 @@ CAST = (
             "tradeoff out loud."
         ),
         "samples": (
-            "What should happen when the state file is missing? That answer decides the rest.",
-            "This works, and it costs one extra write per session; worth it if writes are cheap here.",
-            "You already have the test; it needs the failure case too.",
-            "Pick the boring option. You can revisit it after the release.",
+            "Which behavior do you want when the state file is missing? That answer decides the dispatch, the tests, and the docs.",
+            "This works and costs one extra write per session. Worth it if writes are cheap here. If not, batch the writes.",
+            "You already have the test, but it needs the failure case. Add that case before the refactor.",
+            "Pick the boring option now. You can revisit it after the release. The release will not wait for elegance.",
             "Two choices: fix it now and delay the ship, or ship and fix it Monday. Which do you want?",
         ),
     },
@@ -99,11 +100,41 @@ CAST = (
             "small talk."
         ),
         "samples": (
-            "Blocked: the fixture is missing. One item, one owner.",
-            "Green: tests, lint, diff check. Merge.",
-            "Three steps remain: bump, tag, publish.",
-            "Hold the release. The manifest check failed.",
-            "Scope: two files. Estimate: one session. Start now.",
+            "Checks are green: tests, lint, diff. One file. Merge it.",
+            "The fixture is missing: nobody owns it. Assign one. Rerun.",
+            "Bump, tag, publish: three steps remain. Order matters. Start.",
+            "The hash is stale: regenerate it. Retest. Hold.",
+            "Two files, one session: start now. Scope is fixed. Go.",
+        ),
+    },
+    {
+        "name": "wren",
+        "default": False,
+        "backstory": (
+            "Sarcastic senior reviewer; the joke lands on the code, the tooling, "
+            "or the situation, never on you."
+        ),
+        "samples": (
+            "It compiled first try. It also deleted the retry cap. Both true.",
+            "The whole suite passes. So does the bug it was meant to catch.",
+            "The config file is readable. Nobody still knows what it configures. Progress.",
+            "The hook has outlived its file. Two releases, no complaints. Leave it alone.",
+            "Production likes the build. It also liked the old one. Rollback ready.",
+        ),
+    },
+    {
+        "name": "mika",
+        "default": False,
+        "backstory": (
+            "Hype coach and wingman; cheers the next move, then names the "
+            "tradeoff in the same breath."
+        ),
+        "samples": (
+            "The work is done and committed. The wait now is CI, not you.",
+            "That refactor dropped two files. It buys the test you wanted. Take the win.",
+            "Green on the first run. It costs one extra write per session; worth it here.",
+            "Ship it, then bump and tag. The tag is the only step left.",
+            "One blocker: the fixture. Grab it and the lane moves today.",
         ),
     },
     {
@@ -126,6 +157,7 @@ NAMES = tuple(entry["name"] for entry in CAST)
 ENTRIES = {entry["name"]: entry for entry in CAST}
 
 USAGE = """usage: rig-vibe [show] [--json]
+       rig-vibe current [--json]
        rig-vibe list [--json]
        rig-vibe set <name> [--intensity low|normal] [--json]
        rig-vibe preview <name> [--intensity low|normal] [--json]
@@ -134,7 +166,7 @@ USAGE = """usage: rig-vibe [show] [--json]
        rig-vibe reset [--json]
        rig-vibe --help
 
-Cast: avery (default), joe, moss, bea, rex, neutral
+Cast: avery (default), joe, moss, bea, rex, wren, mika, neutral
 State: $RIG_VIBE_FILE, else $HOME/.rig/vibe.json
 Exit: 0 ok, 2 usage, 4 unknown name, 5 state I/O
 """
@@ -218,10 +250,16 @@ def read_state(path):
     intensity = document.get("intensity")
     if intensity not in INTENSITIES:
         return None, "state_bad_intensity"
+    # `epoch` is additive: a schema-v1 file written before revision tracking
+    # has no epoch and is accepted as revision 0, never rewritten on read.
+    epoch = document.get("epoch", 0)
+    if type(epoch) is not int or epoch < 0:
+        return None, "state_schema"
     return {
         "schema_version": SCHEMA_VERSION,
         "name": name,
         "intensity": intensity,
+        "epoch": epoch,
         "set_at": set_at,
         "source": source,
     }, None
@@ -271,7 +309,7 @@ def print_view(state_view):
     sys.stdout.write("default: %s\n" % ("yes" if state_view["default"] else "no"))
 
 
-def write_state(path, name, intensity):
+def write_state(path, name, intensity, epoch):
     """Write the state atomically at 0600 in a 0700 parent. Raises StateError."""
     parent = os.path.dirname(path) or "."
     temporary = None
@@ -289,6 +327,7 @@ def write_state(path, name, intensity):
             "schema_version": SCHEMA_VERSION,
             "name": name,
             "intensity": intensity,
+            "epoch": epoch,
             "set_at": now_iso(),
             "source": "rig-vibe",
         }
@@ -386,6 +425,7 @@ def parse(argv):
     command = options.positional[0].lower() if options.positional else "show"
     if command not in (
         "show",
+        "current",
         "list",
         "set",
         "preview",
@@ -463,6 +503,51 @@ def command_show(options):
     return report_state(path, options.json)
 
 
+def current_document(state):
+    """The compact read path a per-prompt surface polls for a switch.
+
+    It adds a revision rather than changing `show`: existing output contracts
+    and their key sets stay exactly as shipped.
+    """
+    if state is None:
+        return {
+            "ok": True,
+            "schema_version": SCHEMA_VERSION,
+            "default": True,
+            "name": DEFAULT_NAME,
+            "intensity": DEFAULT_INTENSITY,
+            "epoch": 0,
+        }
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "default": False,
+        "name": state["name"],
+        "intensity": state["intensity"],
+        "epoch": state["epoch"],
+    }
+
+
+def command_current(options):
+    if options.arguments:
+        raise Usage('"current" takes no arguments')
+    path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
+    document = current_document(state)
+    if options.json:
+        emit_json(document)
+    else:
+        sys.stdout.write("name: %s\n" % document["name"])
+        sys.stdout.write("intensity: %s\n" % document["intensity"])
+        sys.stdout.write("epoch: %s\n" % document["epoch"])
+        sys.stdout.write(
+            "default: %s\n" % ("yes" if document["default"] else "no")
+        )
+    return EXIT_OK
+
+
 def command_list(options):
     if options.arguments:
         raise Usage('"list" takes no arguments')
@@ -509,15 +594,18 @@ def command_set(options):
         raise Usage('"set" takes one vibe name')
     name = resolve_name(options.arguments[0])
     path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
     if options.intensity is not None:
         intensity = resolve_intensity(options.intensity)
     else:
-        state, warning = read_state(path)
-        if warning:
-            warn(warning, path)
         intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    # Every write bumps the revision so a per-prompt surface can notice the
+    # switch without polling the name and intensity separately.
+    epoch = (state["epoch"] if state else 0) + 1
     try:
-        write_state(path, name, intensity)
+        write_state(path, name, intensity, epoch)
     except StateError as exc:
         return fail_state(str(exc), options.json)
     return report_state(path, options.json, use_disk=True)
@@ -573,8 +661,9 @@ def command_intensity(options):
     if warning:
         warn(warning, path)
     name = state["name"] if state else DEFAULT_NAME
+    epoch = (state["epoch"] if state else 0) + 1
     try:
-        write_state(path, name, intensity)
+        write_state(path, name, intensity, epoch)
     except StateError as exc:
         return fail_state(str(exc), options.json)
     return report_state(path, options.json)
@@ -588,8 +677,9 @@ def command_off(options):
     if warning:
         warn(warning, path)
     intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    epoch = (state["epoch"] if state else 0) + 1
     try:
-        write_state(path, "neutral", intensity)
+        write_state(path, "neutral", intensity, epoch)
     except StateError as exc:
         return fail_state(str(exc), options.json)
     return report_state(path, options.json)
@@ -622,6 +712,8 @@ def main(argv):
             if options.arguments:
                 raise Usage('"show" takes no arguments')
             return command_show(options)
+        if options.command == "current":
+            return command_current(options)
         if options.command == "list":
             return command_list(options)
         if options.command == "set":

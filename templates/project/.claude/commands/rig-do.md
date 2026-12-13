@@ -100,6 +100,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `memory write-snapshot` | yes | Writes only what its flags select. |
 | `memory restore-snapshot` | yes | Preview unless `--confirm`. |
 | `memory workflow-lock` | yes | Acquire returns the release token. |
+| `upgrade migrations` | yes | Read-only chain report; `--layer project\|all`, `--from VERSION`; exit 3 refused, 69 no state. |
 | `upgrade rollback` | yes | Dry run unless `--confirm ID`. |
 | `upgrade reports` | yes | Dry-run plan; `--confirm` quarantines old reports. |
 | `upgrade backups` | yes | Dry-run plan; `--base`/`--include-global` select bases. |
