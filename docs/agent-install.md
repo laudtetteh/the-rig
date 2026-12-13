@@ -67,6 +67,9 @@ names `--project-agent codex|opencode`. Upgrades reuse the last successful
 selection from `~/.rig/install-targets.json` and the resolved project
 `.rig/install-targets.json`; explicit selectors take precedence. Selecting `none`
 or deselecting an agent never removes files from an earlier install.
+A flagless upgrade re-selects a proven installed OpenCode project layer, while an
+explicit `--project-agent` deselection lasts for that run only and the summary
+names both the skip and the later restore.
 When every enabled layer explicitly resolves to `none`, the command is a verified
 no-op: it reports the matrix and writes neither destination files nor target metadata.
 Postflight capability checks run against the selected layer; when no check applies

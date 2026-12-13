@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The OpenCode upgrade auto-detect now refuses a symlinked `.opencode` parent as well as a symlinked `.opencode/commands`, so a foreign tree reached through either link is never mistaken for an installed Rig project layer (#1098).
+
 ## [1.39.0] — 2026-12-12
 
 ### Added

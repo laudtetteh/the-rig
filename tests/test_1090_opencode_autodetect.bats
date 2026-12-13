@@ -175,6 +175,39 @@ PYEOF
   [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
 }
 
+@test "a symlinked .opencode parent directory is not evidence of an installed layer" {
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --project-agent claude \
+    --target "$TEST_PROJECT" --strategy merge --tracking repo
+  [ "$status" -eq 0 ]
+
+  # Legacy manifest: no provider provenance, so only on-disk evidence could
+  # apply. `.opencode` itself points at a foreign tree, which makes the
+  # `commands` probe a real directory reached through a symlinked parent.
+  python3 - "$TEST_PROJECT/.rig/memory/.rig-manifest.json" <<'PYEOF'
+import json, sys
+
+path = sys.argv[1]
+with open(path) as handle:
+    data = json.load(handle)
+for entry in data.get("entries", {}).values():
+    if isinstance(entry, dict):
+        entry.pop("provider", None)
+with open(path, "w") as handle:
+    json.dump(data, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PYEOF
+  foreign="$TEST_ROOT/foreign-opencode"
+  mkdir -p "$foreign/commands"
+  printf 'user authored\n' > "$foreign/commands/rig-deploy.md"
+  ln -s "$foreign" "$TEST_PROJECT/.opencode"
+
+  run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
+    --strategy upgrade --tracking repo < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(project_agents)" = "claude" ]
+  [[ "$output" != *"Recovered installed provider layer"* ]] || return 1
+}
+
 @test "a project without OpenCode artifacts is unaffected by the auto-detect" {
   run env HOME="$TEST_HOME" PATH="$TEST_BIN:$PATH" bash "$INSTALLER" --project-only --project-agent claude \
     --target "$TEST_PROJECT" --strategy merge --tracking repo

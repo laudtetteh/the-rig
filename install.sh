@@ -2158,8 +2158,9 @@ add_agent_to_selection() {
 # provider provenance, only a recorded opencode provider proves the layer --
 # a user-authored rig-shaped file must never re-add the provider. Generated
 # artifacts on disk are a fallback for legacy manifests written before
-# provenance was recorded, and only when `.opencode/commands` is a real
-# directory (a symlink is not evidence of a Rig-generated tree) (#1090).
+# provenance was recorded, and only when `.opencode` and `.opencode/commands`
+# are real directories (a symlink, at either level, is not evidence of a
+# Rig-generated tree) (#1090, #1098).
 project_has_opencode_layer() {
   local target="$1" manifest_json="${2:-}"
   python3 - "$manifest_json" "$target" <<'PYEOF'
@@ -2202,8 +2203,13 @@ if isinstance(entries, dict):
 if records_provider and not legacy_opencode_entries:
     raise SystemExit(1)
 
-commands = os.path.join(target, ".opencode", "commands") if target else ""
-if commands and not os.path.islink(commands) and os.path.isdir(commands):
+opencode_dir = os.path.join(target, ".opencode") if target else ""
+commands = os.path.join(opencode_dir, "commands") if opencode_dir else ""
+# A symlinked `.opencode` parent resolves `commands` to a real directory in a
+# foreign tree; generated artifacts reached through it say nothing about what
+# this project installed (#1098).
+real_tree = bool(opencode_dir) and not os.path.islink(opencode_dir) and not os.path.islink(commands)
+if real_tree and os.path.isdir(commands):
     try:
         names = os.listdir(commands)
     except OSError:
