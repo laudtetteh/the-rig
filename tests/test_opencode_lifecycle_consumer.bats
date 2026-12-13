@@ -213,6 +213,40 @@ JS
   [ "$status" -eq 0 ]
 }
 
+@test "#1076: the injected OpenCode tip carries the relay instruction and marker" {
+  command -v node >/dev/null || skip "node is required for the OpenCode tip-relay unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+const tip = "Rig tip (workflow): test"
+const event = (id) => ({ sessionID: "ses_" + id, system: [{ type: "text", text: "system" }] })
+
+const injector = core.createTipInjector({
+  getSession: async () => ({}),
+  collect: async () => tip,
+})
+const target = event("relay")
+if (!(await injector(target))) fail("relay injection did not run")
+if (target.system.length !== 2) fail("expected exactly one injected part")
+const part = target.system[1]
+if (!part || part.type !== "text" || typeof part.text !== "string")
+  fail("injected part is not a text part: " + JSON.stringify(part))
+
+// The person sees nothing on this channel unless the model is told to relay.
+// Claude Code and Codex pair the same body with a relay sentence; OpenCode must
+// not inject bare copy.
+if (!part.text.includes("Rig tip relay:")) fail("relay instruction missing")
+if (!part.text.includes("💡 Rig Tip:")) fail("recognizable marker missing")
+if (!part.text.includes("present this tip to the user")) fail("relay target missing")
+// The catalog body is delivery-neutral: unchanged and last, so it renders
+// identically in every provider.
+if (!part.text.endsWith(tip)) fail("catalog body was not preserved verbatim")
+if (part.text.indexOf("Rig tip (") !== part.text.length - tip.length)
+  fail("relay envelope duplicated or reordered the catalog body")
+JS
+  [ "$status" -eq 0 ]
+}
+
 @test "#1076: the OpenCode collector marks a tip only after the system push" {
   command -v node >/dev/null || skip "node is required for the OpenCode tip-marking unit test"
   run node --input-type=module - "$CORE" <<'JS'

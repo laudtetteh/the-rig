@@ -10,7 +10,11 @@
 //
 // Tip delivery rides the same `context` hook because it is the one verified
 // OpenCode 2.4.2 injection path: the hook's `system` array is mutable and a
-// text part appended there reaches the model request. At most one tip is
+// text part appended there reaches the model request. Because that channel is
+// model-facing, the part carries a relay instruction and the `💡 Rig Tip:`
+// marker (`tipRelayText` in the core) so the next assistant message presents
+// the tip to the person; the catalog body itself is unchanged and matches the
+// Claude Code and Codex copy. At most one tip is
 // collected per session per process, through the same project-local
 // `.rig/contextual-tips.sh` catalog and one-tip/sentinel rules Claude Code and
 // Codex use. Selection and marking are separate (#1076): the collector returns
