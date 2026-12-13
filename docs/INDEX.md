@@ -45,6 +45,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`opencode-installed-delivery-evidence.md`](opencode-installed-delivery-evidence.md) | Recorded evidence that generated commands and skills are delivered and discovered by the pinned runtime |
 | `features/README.md` (optional) | Local feature documentation index, present when feature docs are installed |
 | [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging: the aggregate `ci gate`, exact provider contexts, and the up-to-date combined-result rule (the merge queue is API-blocked) (#1060, #1077) |
+| [`ci-performance.md`](ci-performance.md) | Measured CI cost after the 19-shard recalibration: p50/p90 queue wait and per-PR wall time, the 20-job concurrency ceiling behind the two-wave matrix, and what #1077 still needs (#1077) |
 | [`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) | Design spec for the upgrade reproducibility matrix: the axes, sampled cases, assertions, and required-check list that make upgrade behaviour provable across versions, tracking modes, provider sets, and customization classes |
 | [`review-independence.md`](review-independence.md) | GitHub ruleset, CODEOWNERS, and agent-identity checks for review independence — what they enforce, and the limit that only `/rig-verify` covers (#994) |
 | [`rig-gaps-triage-2026-11-07.md`](rig-gaps-triage-2026-11-07.md) | Preliminary cross-project Rig gap inventory and source references |

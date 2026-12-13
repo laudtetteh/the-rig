@@ -200,6 +200,17 @@ Rules for any test change:
   required check name is not exactly `ci gate`, or if the macOS subset list
   drops, duplicates, or exceeds five test-file groups.
 
+## Gate wall time (#1077)
+
+The gate's cost is measured separately from its definition, in
+[`ci-performance.md`](ci-performance.md). After the 19-shard recalibration
+(#1104) a PR-triggered run measured p50 27.9 minutes dispatch-to-green with a
+p50 queue wait of 0.1 minutes: the time is inside the matrix, not in front of
+it. The 15-minute target in #1077 is therefore still open, and the limiting
+factor is the 20-job account concurrency ceiling against 19 shards plus 5 macOS
+legs, not shard balance. Do not re-plan weights to chase that number without
+reading the measurement first.
+
 ## Downstream upgrade policy classes (issue #564)
 
 Narrow convergence tests once passed while every generic customized Rig-owned
