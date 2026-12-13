@@ -50,6 +50,7 @@ sprint plan
 sprint status
 task inventory
 pr review-metadata
+upgrade migrations
 upgrade rollback
 upgrade reports prune
 upgrade backups prune

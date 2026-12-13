@@ -165,6 +165,9 @@ session binding, including the fork/child parentage the runtime reports),
 `write`/`edit` calls and `shell` commands that reference Rig-protected paths;
 it is pre-write enforcement only. No adapter runs a wrap obligation or controls
 a subagent.
+A flagless upgrade re-selects a proven installed OpenCode project layer, while an
+explicit `--project-agent` deselection lasts for that run only and the summary
+names both the skip and the later restore.
 The installer leaves project `opencode.json` and `opencode.jsonc`, user plugins,
 and MCP registrations alone. The session lifecycle diagram below describes the
 Claude Code and Codex adapters; the OpenCode adapters record their own lifecycle

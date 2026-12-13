@@ -43,37 +43,41 @@ env:
   # measurements in tests/.ci-shard-weights.d/, and planned dynamically from
   # the freshly globbed tests/*.bats inventory. Every Bats file must have an
   # explicit weight in either source, so new tests cannot silently inherit
-  # the old 5s default and skew the hosted wall-clock target.
+  # the old 5s default and skew the hosted wall-clock target. The baseline is
+  # frozen at the two green 18-shard runs (47727778839, 47733074128); the live
+  # table is the override directory.
   #
-  # The baseline weights are per-file medians of two green 18-shard runs on main
-  # (47727778839 at 4f519dd, 47733074128 at fced823), taken from the per-test
-  # TAP timestamps. The 1.46-1.73x drift that once justified a larger count was
-  # the old table's error, not runner variance: against the measured table the
-  # residual actual/planned per shard is 1.00 median, at most 1.13 and 1.19
-  # across those two runs. The old table planned test_rig_verify at 165s when
-  # it took 6s and test_install_d at 442s when it took 578-708s (#991).
+  # #1077 recalibration (2026-12-13). All 205 tests/*.bats files now carry a
+  # hosted measurement in .ci-shard-weights.d/: per-test TAP medians across
+  # four completed runs — main 49067711094 (2fa62755), main 49063051321
+  # (12724899), PR 49063183755 (929cfdab) and PR 49059136816 (1f8a44c2). All
+  # four planned the same matrix, so one analysis tree maps every log
+  # (plan-2fa62755.json). The measurement is checked against the runs
+  # themselves rather than trusted: each shard's TAP sum matches that job's own
+  # startedAt-completedAt duration within 3% in all four runs.
   #
-  #   10404s of measured test time / 15 shards = 694s per shard
+  # Measured cost is 14,798s (4h07m) of test time, 1.34x the old 11,040s
+  # table, and 15 shards no longer fits it: the average-bound plan said 824s
+  # per shard while observed shards ran 405-1443s (6.8-24.0 min), so the old
+  # table's residual was packing error, not runner variance. At 19 shards the
+  # plan is 778.6-782.3s (13.0 min) per shard. 18 plans 822.2s and 17 plans
+  # 870.5s — under the 900s cap but with less headroom — and 20 cannot plan
+  # lower than 782.3s, because tests/test_upgrade_rollback_part2 alone takes
+  # 782.3s. 19 is therefore the smallest count where the heaviest file, not
+  # the average, is the binding constraint.
   #
-  # #1001 split tests/test_install_d.bats at a test boundary, so the 643.3s
-  # single-file floor it used to set is gone: the halves plan 322.7s and 320.6s.
-  # On the post-split table #1001 measured, 16 shards planned 602.9s and 18
-  # planned 578.7s (tests/test_upgrade_rollback) against 643.1s at 15. Three
-  # weight rows have landed since (#980, #984 and #993), and the live plan is
-  # 650.4s at 16, 640.0s at 18 and 693.7s at 15. tests/test_rig_capture.bats is
-  # now the heaviest file at 640.0s, and folding its install into
-  # test_command_name_collisions (#1008) is what lowers that floor next. At 15
-  # the per-shard average binds (693.7s max, 693.6s min) rather than one file,
-  # and the count holds: 16 and 18 add one and three more jobs per run for 43s
-  # and 53s less shard weight, and job count, not shard weight, is what
-  # saturates the 20-slot pool (#991).
+  # Re-measure before changing this number: `python3 tests/measure-ci-timings.py`
+  # against completed runs, with `--shards` naming the plan those logs came
+  # from, then `--write-weights --file ...` to record the sources.
+  # tests/test_ci_shard_planner.bats enforces the 15-minute (900s) cap on
+  # planned weight. Raising the cap would hide a drifted table; the count is
+  # what absorbs drift, and a file that cannot fit is split at a test boundary.
   #
-  # At the measured residual (1.19x) plus the ~45s fixed per-job overhead the
-  # worst observed 15-shard case is 693.7 x 1.19 + 45 = ~870s (14.5 min); the
-  # median case is 693.7 x 1.00 + 45 = ~739s (12.3 min). Both sit under the
-  # 15-minute cap that tests/test_ci_shard_planner.bats enforces on planned
-  # weight. Recheck this number whenever the weights move.
-  SHARD_COUNT: 15
+  # Job count, not shard weight, is what saturates the account's 20-slot pool
+  # (#991); 19 shards add four jobs per run over 15, so pool throughput is
+  # unchanged while a single run's critical path drops from 24 minutes (the
+  # worst observed shard) to about 13.
+  SHARD_COUNT: 19
 
 jobs:
   # Docs-only fast path (#1079). A pull request whose every changed path is

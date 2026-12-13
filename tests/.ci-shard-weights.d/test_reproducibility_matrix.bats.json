@@ -65,6 +65,26 @@
         "run_conclusion": "local only; all 32 tests passed in each run; no hosted run has included this file yet",
         "selection": "measured idle median rounded up to 10.4 s. Replace with the first hosted green per-file TAP interval."
       }
+    },
+    {
+      "seconds": 1.9,
+      "sources": {
+        "analysis_head": "2fa62755f658c1ba21446d0cda5e5178f3f9f12f",
+        "run_ids": [
+          "49067711094",
+          "49063051321",
+          "49063183755",
+          "49059136816"
+        ],
+        "log_files": [
+          "run-49067711094.log",
+          "run-49063051321.log",
+          "run-49063183755.log",
+          "run-49059136816.log"
+        ],
+        "matrix": "plan-2fa62755.json",
+        "method": "median of preceding TAP result intervals, starting at the plan"
+      }
     }
   ]
 }

@@ -1,0 +1,18 @@
+# Focused-run basis for the 8-test revision of tests/test_1090_opencode_autodetect.bats (#1098)
+# Date: 2026-12-13
+# Host: macOS authoring machine (local, saturated by concurrent lane suites; never hosted CI)
+# Revision: the 7-test #1090 file plus one seeded test for a symlinked `.opencode`
+# parent directory (legacy manifest, foreign tree holding commands/rig-deploy.md).
+# Local observations (provisional, not the weight basis):
+# - a concurrent read-only recon ran the 7-test revision to completion here:
+#   34m44s wall, 7/7 pass. That corroborates the "did not finish under load"
+#   note in test_1090_opencode_autodetect.revision-2.txt.
+# - the new test alone, unfixed: 196.7 s wall, failed at `[ "$status" -eq 0 ]`
+#   (the wrongly detected layer wrote through the symlinked parent and the
+#   postflight smoke check failed).
+# - the new test alone, fixed: pass, while a full-file run was also in flight.
+# No weight projection is recorded in the override. It keeps main's hosted
+# measurement (245.3 s, 7 tests, runs 49067711094/49063051321/49063183755/
+# 49059136816), because a local estimate must not become the planned weight.
+# The 8-test file therefore plans at the 7-test weight for one cycle (~3% light
+# on the shard); the next hosted green per-file TAP timing replaces it.
