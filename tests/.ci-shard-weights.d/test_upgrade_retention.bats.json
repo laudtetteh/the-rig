@@ -13,6 +13,26 @@
         "run_conclusion": "local only; no hosted run has included this file yet",
         "selection": "provisional upper bound. The file spawns bin/rig per assertion rather than running install.sh, so the local-to-hosted inflation seen for install-heavy files does not apply directly. Replace with the hosted per-file TAP interval from the first CI run that includes the file."
       }
+    },
+    {
+      "seconds": 11.6,
+      "sources": {
+        "analysis_head": "2fa62755f658c1ba21446d0cda5e5178f3f9f12f",
+        "run_ids": [
+          "49067711094",
+          "49063051321",
+          "49063183755",
+          "49059136816"
+        ],
+        "log_files": [
+          "run-49067711094.log",
+          "run-49063051321.log",
+          "run-49063183755.log",
+          "run-49059136816.log"
+        ],
+        "matrix": "plan-2fa62755.json",
+        "method": "median of preceding TAP result intervals, starting at the plan"
+      }
     }
   ]
 }

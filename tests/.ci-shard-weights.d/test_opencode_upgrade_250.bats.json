@@ -5,11 +5,34 @@
       "seconds": 180.0,
       "sources": {
         "analysis_head": "fced8238c6163f0af7f3d6fa8c3aaaba31f72b5c",
-        "run_ids": ["47727778839", "47733074128"],
+        "run_ids": [
+          "47727778839",
+          "47733074128"
+        ],
         "method": "provisional conservative shard placement from measured comparable historical upgrade file",
         "reference_file": "tests/test_upgrade_base_branch.bats",
         "reference_measured_seconds": 139.6,
         "selection": "replace with measured hosted per-file TAP timing after first CI run; local install-heavy gate intentionally skipped"
+      }
+    },
+    {
+      "seconds": 39.6,
+      "sources": {
+        "analysis_head": "2fa62755f658c1ba21446d0cda5e5178f3f9f12f",
+        "run_ids": [
+          "49067711094",
+          "49063051321",
+          "49063183755",
+          "49059136816"
+        ],
+        "log_files": [
+          "run-49067711094.log",
+          "run-49063051321.log",
+          "run-49063183755.log",
+          "run-49059136816.log"
+        ],
+        "matrix": "plan-2fa62755.json",
+        "method": "median of preceding TAP result intervals, starting at the plan"
       }
     }
   ]
