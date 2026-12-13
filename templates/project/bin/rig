@@ -44,6 +44,7 @@ Commands:
   rig memory write-snapshot Atomically update CONTEXT_SNAPSHOT.md; preserve owned task handoffs
   rig memory restore-snapshot Restore missing task handoffs from a verified snapshot backup
   rig memory workflow-lock Acquire or release an owner-recorded memory workflow lock
+  rig upgrade migrations    Show the versioned migration chain for this layer
   rig upgrade rollback      Undo one completed Rig upgrade
   rig upgrade reports prune Plan or quarantine old upgrade reports
   rig upgrade backups prune Plan or quarantine old .rig-backup transactions
@@ -234,12 +235,20 @@ command_help() {
     worktree) printf 'Usage: rig worktree bootstrap\n';;
     base-remote) printf 'Usage: rig base-remote [--json] [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. --json emits {"remote":"..."}. Exits 2 on a duplicate or invalid\nsetting.\n';;
     upgrade) cat <<'EOF'
-Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]
+Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]
+       rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]
        rig upgrade reports prune [--keep N] [--older-than AGE] [--dry-run | --confirm] [--json]
        rig upgrade backups prune [--keep N] [--base PATH]... [--include-global] [--json]
        rig upgrade quarantine (list | restore STAMP | purge STAMP --confirm STAMP) [--json]
 
-Undoes one completed upgrade, or ages out upgrade state.
+Undoes one completed upgrade, ages out upgrade state, or reports the versioned
+migration chain.
+migrations is read-only: it prints the applied-migrations record and the
+decision the installer would make for each unrecorded step. Applying the chain
+belongs to the installer transaction, which owns the backup and manifest write
+a rewritten file needs. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when
+the project is not the installer source.
+
 rollback restores only the paths that upgrade changed, and refuses anything
 edited since. For an interrupted upgrade, use install.sh --recover.
 
@@ -250,8 +259,9 @@ explicitly purge it. Recovery evidence (.in-progress, its .journal,
 .layer-in-progress and the finalized directories it names, and any directory a
 report's rollback_id still refers to) is never pruned.
 
-Exit codes: 0 done, 3 some paths refused, 64 bad arguments, 69 no such report
-or stash, 70 a restore or quarantine step failed.
+Exit codes: 0 done, 3 some paths refused or a layer the chain refuses, 64 bad
+arguments, 69 no such report, stash, or layer state, 70 a restore or quarantine
+step failed.
 EOF
       ;;
     session) cat <<'EOF'
@@ -7775,6 +7785,205 @@ sys.exit(3 if refusals else 0)
 PY
 }
 
+# ── Versioned upgrade migrations (#925) ──────────────────────────────────────
+# The ordered migration chain replaces proving a historical base by rendering
+# old release tags. The runner lives in the installer checkout
+# (`installer/migrations.py`); this command is the supported read-only surface
+# over it: the applied-migrations record from the layer state file plus the
+# decision the target installer would make for each unrecorded step.
+#
+# Applying the chain is deliberately not reachable here. install.sh owns the
+# upgrade transaction, and a step that rewrites a file must open the same
+# backup/journal entry and manifest write the copy loop does; running `apply`
+# from this CLI would rewrite files with a stale manifest baseline. Until that
+# wiring lands, this command never writes and never calls `migrations.py apply`.
+upgrade_migrations() {
+  local root rigdir
+  root="$(rig_root)" || return 3
+  rigdir="$(rig_dir)" || return 3
+  RIG_MIGRATIONS_ROOT="$root" \
+  RIG_MIGRATIONS_RIG_DIR="$rigdir" \
+  RIG_MIGRATIONS_INSTALLER="${RIG_INSTALLER_SRC:-$root}" \
+  RIG_MIGRATIONS_CLAUDE_ROOT="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+  RIG_MIGRATIONS_CODEX_ROOT="${CODEX_HOME:-$HOME/.codex}" \
+    python3 - "$@" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+
+RIG_DIR = os.path.realpath(os.environ["RIG_MIGRATIONS_RIG_DIR"])
+ROOT = os.path.realpath(os.environ["RIG_MIGRATIONS_ROOT"])
+INSTALLER = os.path.realpath(os.environ["RIG_MIGRATIONS_INSTALLER"])
+GLOBAL_ROOTS = (
+    ("global:claude", os.path.expanduser(os.environ["RIG_MIGRATIONS_CLAUDE_ROOT"])),
+    ("global:codex", os.path.expanduser(os.environ["RIG_MIGRATIONS_CODEX_ROOT"])),
+)
+VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+
+args = sys.argv[1:]
+AS_JSON = "--json" in args
+
+
+def fail(message, code=64):
+    if AS_JSON:
+        print(json.dumps({"ok": False, "error": message}, separators=(",", ":")))
+    else:
+        sys.stderr.write("rig: %s\n" % message)
+    sys.exit(code)
+
+
+def read_version(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except OSError:
+        return None
+    return value if VERSION.match(value) else None
+
+
+layer_mode = "project"
+explicit_from = None
+index = 0
+while index < len(args):
+    argument = args[index]
+    if argument == "--json":
+        index += 1
+        continue
+    if argument in ("--layer", "--from"):
+        if index + 1 >= len(args) or args[index + 1].startswith("-"):
+            fail("%s requires a value" % argument)
+        value = args[index + 1]
+        if argument == "--layer":
+            layer_mode = value
+        else:
+            explicit_from = value
+        index += 2
+        continue
+    fail("unexpected argument: %s" % argument)
+
+if layer_mode not in ("project", "all"):
+    fail("--layer must be project or all")
+if explicit_from is not None and not VERSION.match(explicit_from):
+    fail("--from must be a numeric X.Y.Z version")
+
+runner = os.path.join(INSTALLER, "installer", "migrations.py")
+target = read_version(os.path.join(INSTALLER, "VERSION"))
+if not os.path.isfile(runner) or target is None:
+    fail("set RIG_INSTALLER_SRC to a Rig installer checkout "
+         "(installer/migrations.py and VERSION are required)", 69)
+
+# The project layer's installed stamp is the version actually on disk. The
+# state record's installer_version names the version that *completed* the last
+# run, so using it as the range would hide a step's FLOOR on the first
+# post-#924 run. Global layers carry no version stamp; their record is used.
+# The project layer's files live at the project root, not beside the state
+# file, so the root is passed explicitly; a global state sits in its own root.
+layers = [("project", os.path.join(RIG_DIR, ".rig-state.json"),
+           os.path.join(RIG_DIR, "VERSION"), ROOT)]
+if layer_mode == "all":
+    layers += [(label, os.path.join(root, ".rig-state.json"), None, root)
+               for label, root in GLOBAL_ROOTS]
+present = [entry for entry in layers if os.path.lexists(entry[1])]
+if not present:
+    fail("no layer state at %s; run an upgrade with this installer first"
+         % os.path.join(RIG_DIR, ".rig-state.json"), 69)
+
+rows = []
+blocked = False
+for label, state, stamp, layer_root in present:
+    command = [sys.executable, runner, "plan", "--state", state,
+               "--root", layer_root, "--repo-root", INSTALLER, "--json"]
+    origin = explicit_from or (read_version(stamp) if stamp else None)
+    if origin:
+        command += ["--from", origin]
+    result = subprocess.run(command, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", check=False)
+    if result.returncode == 2:
+        # The runner's refusals are one canonical JSON object on stderr; relay
+        # its code and message rather than flattening them to a sentence.
+        try:
+            failure = json.loads(result.stderr.strip())["error"]
+        except (ValueError, KeyError, TypeError):
+            failure = None
+        if not isinstance(failure, dict):
+            failure = {"code": "migration-refused",
+                       "message": result.stderr.strip() or "migration runner refused the layer"}
+        rows.append({"layer": label, "state": state, "blocked": True,
+                     "error": failure})
+        blocked = True
+        continue
+    if result.returncode != 0:
+        fail("migration runner failed for the %s layer (%d): %s"
+             % (label, result.returncode, result.stderr.strip() or "no output"), 70)
+    try:
+        plan = json.loads(result.stdout)
+        with open(state, encoding="utf-8") as handle:
+            recorded = json.load(handle)["migrations"]
+        steps = plan.get("steps") or []
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        fail("cannot read the %s layer plan or state: %s" % (label, exc), 70)
+    if (not isinstance(steps, list)
+            or not all(isinstance(step, dict) and isinstance(step.get("id"), str)
+                       for step in steps)
+            or not isinstance(recorded, list)
+            or not all(isinstance(item, str) for item in recorded)):
+        fail("migration runner returned an invalid plan for the %s layer" % label, 70)
+    row = {
+        "layer": label,
+        "state": plan.get("state", state),
+        "root": plan.get("root", layer_root),
+        "from": plan.get("from"),
+        "to": plan.get("to"),
+        "recorded": recorded,
+        "pending": [step["id"] for step in steps if step.get("status") == "apply"],
+        "skipped": [step["id"] for step in steps if step.get("status") == "skip"],
+        "mismatched": [step["id"] for step in steps if step.get("status") == "mismatch"],
+        "steps": steps,
+        "blocked": False,
+    }
+    if row["mismatched"]:
+        row["blocked"] = True
+        blocked = True
+    rows.append(row)
+
+if AS_JSON:
+    print(json.dumps({
+        "ok": not blocked,
+        "command": "upgrade-migrations",
+        "installer": INSTALLER,
+        "target": target,
+        "layers": rows,
+    }, sort_keys=True, separators=(",", ":")))
+else:
+    lines = ["migrations: %s (installer %s)" % (target, INSTALLER)]
+    problems = []
+    for row in rows:
+        lines.append("  %s  %s" % (row["layer"], row["state"]))
+        if row["blocked"]:
+            error = row.get("error") or {"code": "precondition-mismatch",
+                                         "message": "the chain refuses this layer"}
+            problems.append("%s: %s (%s)" % (row["layer"], error.get("message", "refused"),
+                                            error.get("code", "refused")))
+            continue
+        lines.append("    range     %s -> %s" % (row["from"], row["to"]))
+        lines.append("    recorded  %s" % (", ".join(row["recorded"]) or "none"))
+        lines.append("    pending   %s" % (", ".join(row["pending"]) or "none"))
+        if row["skipped"]:
+            lines.append("    record-only %s (already satisfied, no file change)"
+                         % ", ".join(row["skipped"]))
+        if row["mismatched"]:
+            lines.append("    mismatch  %s (chain refuses this layer)"
+                         % ", ".join(row["mismatched"]))
+    sys.stdout.write("\n".join(lines) + "\n")
+    for problem in problems:
+        sys.stderr.write("rig: %s\n" % problem)
+sys.exit(3 if blocked else 0)
+PY
+}
+
 # ── Upgrade state retention ───────────────────────────────────────────────────
 # Upgrade reports and per-file backups accumulate on every upgrade and, until
 # this command existed, had no retention policy at all.
@@ -9253,6 +9462,7 @@ EOF
     task:inventory) command_help task;;
     pr:review-metadata) command_help pr;;
     worktree:bootstrap) printf 'Usage: rig worktree bootstrap\n\nRestores missing stealth artifacts in a linked worktree.\n';;
+    upgrade:migrations) printf 'Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]\n\nReports the versioned migration chain read-only: the applied-migrations record\nfrom each layer state file plus the decision the target installer would make\nfor every unrecorded step. The range starts at .rig/VERSION (the version\ninstalled here), falling back to the record. --layer all adds the global\nClaude and Codex layers that have a state file; --from overrides the range\nstart for FLOOR checks. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when\nthe project is not the installer source.\n\nApplying the chain belongs to the installer transaction, which owns the backup\nand manifest write a rewritten file needs, so this command never writes.\n\nExit codes: 0 reported, 3 a layer the chain refuses or a mismatch, 64 bad\narguments, 69 no installer source or no layer state, 70 the runner failed.\n';;
     upgrade:rollback) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
     upgrade:reports) upgrade_retention reports-prune --help;;
     upgrade:backups) upgrade_retention backups-prune --help;;
@@ -9432,6 +9642,7 @@ main() {
       subcommand="${1:-}"; shift || true
       if help_requested "$@" && subcommand_help upgrade "$subcommand" "${1:-}"; then return; fi
       case "$subcommand" in
+        migrations) upgrade_migrations "$@";;
         rollback) upgrade_rollback "$@";;
         reports)
           if [[ "${1:-}" != prune ]]; then
