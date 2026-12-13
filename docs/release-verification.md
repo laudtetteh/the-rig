@@ -54,7 +54,7 @@ The jobs behind the gate are: `classify changed files`; `plan bats shards`;
 symlink, permission, redaction, and upgrade-recovery tests plus gitleaks); and,
 in docs mode only, `docs and index checks` (#1079). They are required *through*
 `ci gate`, never individually: shard names embed their planned weight
-(`bats test suite (shard 3, ~782.3s)` on the 19-shard plan), so a re-plan
+(`bats test suite (shard 3, ~778.7s)` on the 19-shard plan), so a re-plan
 changes the name and a rule pinned to it silently stops matching. The macOS
 groups are planned from macOS TAP measurements and each finishes in about 11-14
 minutes; five is the ceiling because GitHub runs at most five concurrent macOS
@@ -130,7 +130,7 @@ The `ci-gate` job needs every required job (`classify`, `plan-shards`, `test`,
 `macos-portability` is one job id whose five matrix legs (#1093) are all
 covered by that single `needs` edge; a leg that fails makes the job's result
 `failure`, so the gate turns red without a per-group entry.
-Shard job names embed their planned weight (`bats test suite (shard 3, ~782.3s)`
+Shard job names embed their planned weight (`bats test suite (shard 3, ~778.7s)`
 on the 19-shard plan), so requiring them directly means a re-plan changes the
 name and the rule silently stops matching. `tests/test_ci_gate.bats` derives the
 macOS job ids from `runs-on: macos-*` and fails if any of them is missing from
