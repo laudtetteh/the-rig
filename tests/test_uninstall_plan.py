@@ -1245,6 +1245,41 @@ class BaselineCaptureTest(unittest.TestCase):
             self.assertIn("staging-mismatch", changed_anchor.stderr)
             self.assertIn("rig_dir", changed_anchor.stderr)
 
+    def test_a_refused_begin_publishes_no_blob_bytes(self):
+        with tempfile.TemporaryDirectory() as area:
+            root = pathlib.Path(area) / "project"
+            (root / ".claude").mkdir(parents=True)
+            root.joinpath(".claude/settings.json").write_text(
+                '{"env": {"TOKEN": "sk-secret-should-not-leak"}}\n'
+            )
+            outside = pathlib.Path(area) / "outside"
+            outside.mkdir()
+            root.joinpath("ignore-bad").write_bytes(b"\xff\xfe")
+            record = root / ".rig" / "memory" / "install-baseline.json"
+
+            result = self.begin(
+                root,
+                record,
+                merged=[".claude/settings.json"],
+                ignore=["ignore-bad"],
+            )
+            self.assertEqual(result.returncode, 5, result.stderr)
+            self.assertIn("unreadable-path", result.stderr)
+            self.assertFalse(record.exists())
+            self.assertFalse(pathlib.Path(str(record) + ".staging").exists())
+            blob_dir = pathlib.Path(str(record).replace(".json", ".blobs"))
+            self.assertFalse(blob_dir.exists(), "a refused begin published blobs")
+            self.assertNotIn(
+                "sk-secret-should-not-leak",
+                "\n".join(
+                    path.read_text(errors="ignore")
+                    for path in record.parent.glob("**/*")
+                    if path.is_file()
+                )
+                if record.parent.exists()
+                else "",
+            )
+
     def test_finish_refuses_a_required_path_that_was_never_baselined(self):
         with tempfile.TemporaryDirectory() as area:
             root = pathlib.Path(area) / "project"

@@ -15,6 +15,8 @@ setup() {
   TEST_HOME="$TEST_ROOT/home"
   TEST_PROJECT="$TEST_ROOT/project"
   mkdir -p "$TEST_HOME" "$TEST_PROJECT"
+  export TMPDIR="$TEST_ROOT/tmp"
+  mkdir -p "$TMPDIR"
   git -C "$TEST_PROJECT" init -q
   git -C "$TEST_PROJECT" config user.email "test@example.com"
   git -C "$TEST_PROJECT" config user.name "Test"
@@ -25,7 +27,7 @@ teardown() { rm -rf "$TEST_ROOT"; }
 
 install_project() {
   local strategy="$1" agent="${2:-claude}"
-  run env HOME="$TEST_HOME" bash "$INSTALLER" \
+  run env HOME="$TEST_HOME" PYTHONDONTWRITEBYTECODE=1 bash "$INSTALLER" \
     --project-only --project-agent "$agent" --target "$TEST_PROJECT" \
     --project-name Test --tracking repo --base-branch main \
     --strategy "$strategy" </dev/null
@@ -65,21 +67,74 @@ PY
   [ ! -e "${BASELINE}.staging" ] || { echo "upgrade started a new staging record" >&2; return 1; }
 }
 
-@test "a no-agent project run does not leave a staged baseline" {
+@test "a merge-mode no-agent run installs nothing and starts no baseline" {
   install_project merge none
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 
-  [ ! -e "$BASELINE" ] || { echo "unexpected baseline for a no-agent layer" >&2; return 1; }
+  if [ -e "$TEST_PROJECT/.claude/hooks/session-start.sh" ] || [ -x "$TEST_PROJECT/bin/rig" ]; then
+    # If this run ever starts installing project files, merge mode raises no
+    # upgrade warning, so it MUST carry a final baseline. (Today it installs
+    # nothing, which is why the else branch is the live one.)
+    [ -f "$BASELINE" ] || { echo "installed files without a baseline" >&2; return 1; }
+  else
+    [[ "$output" == *"no destination files were written"* ]] || { echo "$output" >&2; return 1; }
+    [ -z "$(find "$TEST_PROJECT" -name 'install-baseline*' -print -quit)" ] || {
+      echo "no-agent run left a baseline artifact" >&2
+      return 1
+    }
+  fi
   [ ! -e "${BASELINE}.staging" ] || { echo "inert staging record left behind" >&2; return 1; }
 }
 
-@test "an upgrade that creates the layer warns that it has no baseline" {
-  install_project upgrade
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [[ "$output" == *"Project layer has no pre-install baseline; it cannot be cleanly uninstalled."* ]] || {
+@test "a refused capture leaves no blob bytes or baseline path" {
+  mkdir -p "$TEST_PROJECT/.claude"
+  printf '{"token": "sk-secret-should-not-leak"}\n' > "$TEST_PROJECT/.mcp.json"
+  printf '{"env": {"TOKEN": "sk-secret-should-not-leak"}}\n' \
+    > "$TEST_PROJECT/.claude/settings.json"
+  mkdir -p "$TEST_ROOT/outside"
+  ln -s "$TEST_ROOT/outside" "$TEST_PROJECT/bin"
+
+  install_project merge
+  [ "$status" -ne 0 ] || { echo "expected the install to fail on the symlinked bin" >&2; return 1; }
+  [[ "$output" == *"Could not capture the pre-install project baseline"* ]] || {
     echo "$output" >&2
     return 1
   }
-  [ ! -e "$BASELINE" ] || { echo "upgrade must not fabricate a baseline" >&2; return 1; }
-  [ ! -e "${BASELINE}.staging" ] || { echo "upgrade must not start a staging record" >&2; return 1; }
+
+  [ -z "$(find "$TEST_PROJECT" -name 'install-baseline*' -print -quit)" ] || {
+    echo "a refused begin left a baseline path behind" >&2
+    return 1
+  }
+  if grep -rq "sk-secret-should-not-leak" "$TEST_PROJECT/.rig" 2>/dev/null; then
+    echo "a token blob survived a refused begin" >&2
+    return 1
+  fi
+  [ -z "$(find "$TMPDIR" -name 'rig-install-baseline-blobs-*' -print -quit)" ] || {
+    echo "staged blob directory survived the refusal" >&2
+    return 1
+  }
+
+  run git -C "$TEST_PROJECT" status --short --untracked-files=all
+  [[ "$output" != *"install-baseline"* ]] || {
+    echo "git status reports a baseline path" >&2
+    return 1
+  }
+}
+
+@test "an upgrade that creates the layer warns that it has no baseline" {
+  run env HOME="$TEST_HOME" PYTHONDONTWRITEBYTECODE=1 bash "$INSTALLER" \
+    --global-only --global-agent claude --strategy upgrade </dev/null
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"Global Claude layer has no pre-install baseline; it cannot be cleanly uninstalled."* ]] || {
+    echo "$output" >&2
+    return 1
+  }
+  [ ! -e "$TEST_HOME/.rig/install-baselines/global-claude.json" ] || {
+    echo "upgrade must not fabricate a baseline" >&2
+    return 1
+  }
+  [ ! -e "$TEST_HOME/.rig/install-baselines/global-claude.json.staging" ] || {
+    echo "upgrade must not start a staging record" >&2
+    return 1
+  }
 }

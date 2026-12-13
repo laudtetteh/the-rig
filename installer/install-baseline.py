@@ -72,6 +72,7 @@ import hashlib
 import json
 import os
 import posixpath
+import shutil
 import stat
 import sys
 import tempfile
@@ -337,6 +338,50 @@ def write_blob(directory, payload):
 def _blob_for_file(directory, path):
     with open(path, "rb") as handle:
         return write_blob(directory, handle.read())
+
+
+def publish_blobs(staged_directory, final_directory):
+    """Move validated staged blobs into the baseline's blob directory.
+
+    Returns `(created_directory, added_digests)` so a caller whose JSON write
+    fails can remove exactly what it published. Nothing is written under the
+    target until every descriptor has validated.
+    """
+    created = not os.path.isdir(final_directory)
+    added = []
+    try:
+        os.makedirs(final_directory, mode=0o700, exist_ok=True)
+        if created:
+            os.chmod(final_directory, 0o700)
+        for name in sorted(os.listdir(staged_directory)):
+            source = os.path.join(staged_directory, name)
+            if not os.path.isfile(source) or os.path.islink(source):
+                continue
+            with open(source, "rb") as handle:
+                payload = handle.read()
+            digest = hashlib.sha256(payload).hexdigest()
+            existed = os.path.exists(os.path.join(final_directory, digest))
+            write_blob(final_directory, payload)
+            if not existed:
+                added.append(digest)
+    except BaseException:
+        unpublish_blobs(final_directory, created, added)
+        raise
+    return created, added
+
+
+def unpublish_blobs(final_directory, created, added):
+    """Remove blobs a failed begin published; keep a pre-existing directory."""
+    for digest in added:
+        try:
+            os.unlink(os.path.join(final_directory, digest))
+        except FileNotFoundError:
+            pass
+    if created:
+        try:
+            os.rmdir(final_directory)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -645,86 +690,98 @@ def begin(args):
                 3,
             )
 
-    blob_dir = blob_directory(final)
-    paths = list(args.rel_path or [])
-    merged = list(args.merged_config or [])
-    ignore_files = list(args.ignore_file or [])
-    rig_paths = list(args.rig_path or [])
-    if args.templates is not None:
-        if args.layer == "project":
-            rig_prefix = None
-            if args.rig_dir:
-                try:
-                    relative = os.path.relpath(
-                        os.path.realpath(args.rig_dir), os.path.realpath(args.root)
-                    )
-                except ValueError:
-                    relative = ""
-                if relative and not relative.startswith(".."):
-                    rig_prefix = relative.replace(os.sep, "/")
-            derived_paths, derived_rig, derived_merged = derive_project_touch_set(
-                args.templates, args.providers or [], args.tracking, rig_prefix
-            )
-            paths.extend(derived_paths)
-            if args.rig_dir is None:
-                derived_rig = []
-            rig_paths.extend(derived_rig)
-            merged.extend(derived_merged)
-        else:
-            derived_paths, derived_merged = derive_global_touch_set(
-                args.host, args.global_templates or args.templates, args.rel_prefix
-            )
-            paths.extend(derived_paths)
-            merged.extend(derived_merged)
-
-    for rel in sorted(set(paths)):
-        if rel in document["paths"]:
-            continue
-        document["paths"][rel] = _capture_path(document, args.root, rel, "paths", blob_dir)
-    for rel in sorted(set(rig_paths)):
-        if args.rig_dir is None:
-            break
-        if rel in document["rig_paths"]:
-            continue
-        document["rig_paths"][rel] = _capture_path(
-            document, args.rig_dir, rel, "rig_paths", blob_dir
-        )
-    for rel in sorted(set(merged)):
-        if rel in document["merged_configs"]:
-            continue
-        document["merged_configs"][rel] = _capture_path(
-            document, args.root, rel, "merged_configs", blob_dir
-        )
-    for rel in sorted(set(ignore_files)):
-        if rel in document["ignore_files"]:
-            continue
-        descriptor = describe(args.root, rel, _anchors(document))
-        lines = []
-        if descriptor.get("state") == "file":
-            try:
-                with open(os.path.join(args.root, rel), "r", encoding="utf-8") as handle:
-                    lines = handle.read().splitlines()
-            except (OSError, UnicodeDecodeError) as exc:
-                raise BaselineError("unreadable-path", f"cannot read {rel}: {exc}", 5) from exc
-        document["ignore_files"][rel] = {"before": descriptor, "lines": lines}
-        document["paths"][rel] = {"before": descriptor}
-
-    if args.agents_file:
-        agents_root = os.path.dirname(os.path.abspath(args.agents_file))
-        agents_rel = os.path.basename(args.agents_file)
-        if "agents_block" not in document:
-            document["agents_block"] = {
-                "path": agents_rel,
-                "root": os.path.realpath(agents_root),
-                "before": describe(agents_root, agents_rel, _anchors(document)),
-                "before_blob": None,
-            }
-            if document["agents_block"]["before"].get("state") == "file":
-                document["agents_block"]["before_blob"] = _blob_for_file(
-                    blob_dir, os.path.abspath(args.agents_file)
+    staged_blobs = tempfile.mkdtemp(prefix="rig-install-baseline-blobs-")
+    published = None
+    try:
+        blob_dir = staged_blobs
+        paths = list(args.rel_path or [])
+        merged = list(args.merged_config or [])
+        ignore_files = list(args.ignore_file or [])
+        rig_paths = list(args.rig_path or [])
+        if args.templates is not None:
+            if args.layer == "project":
+                rig_prefix = None
+                if args.rig_dir:
+                    try:
+                        relative = os.path.relpath(
+                            os.path.realpath(args.rig_dir), os.path.realpath(args.root)
+                        )
+                    except ValueError:
+                        relative = ""
+                    if relative and not relative.startswith(".."):
+                        rig_prefix = relative.replace(os.sep, "/")
+                derived_paths, derived_rig, derived_merged = derive_project_touch_set(
+                    args.templates, args.providers or [], args.tracking, rig_prefix
                 )
+                paths.extend(derived_paths)
+                if args.rig_dir is None:
+                    derived_rig = []
+                rig_paths.extend(derived_rig)
+                merged.extend(derived_merged)
+            else:
+                derived_paths, derived_merged = derive_global_touch_set(
+                    args.host, args.global_templates or args.templates, args.rel_prefix
+                )
+                paths.extend(derived_paths)
+                merged.extend(derived_merged)
 
-    write_staging(staging, document)
+        for rel in sorted(set(paths)):
+            if rel in document["paths"]:
+                continue
+            document["paths"][rel] = _capture_path(document, args.root, rel, "paths", blob_dir)
+        for rel in sorted(set(rig_paths)):
+            if args.rig_dir is None:
+                break
+            if rel in document["rig_paths"]:
+                continue
+            document["rig_paths"][rel] = _capture_path(
+                document, args.rig_dir, rel, "rig_paths", blob_dir
+            )
+        for rel in sorted(set(merged)):
+            if rel in document["merged_configs"]:
+                continue
+            document["merged_configs"][rel] = _capture_path(
+                document, args.root, rel, "merged_configs", blob_dir
+            )
+        for rel in sorted(set(ignore_files)):
+            if rel in document["ignore_files"]:
+                continue
+            descriptor = describe(args.root, rel, _anchors(document))
+            lines = []
+            if descriptor.get("state") == "file":
+                try:
+                    with open(os.path.join(args.root, rel), "r", encoding="utf-8") as handle:
+                        lines = handle.read().splitlines()
+                except (OSError, UnicodeDecodeError) as exc:
+                    raise BaselineError("unreadable-path", f"cannot read {rel}: {exc}", 5) from exc
+            document["ignore_files"][rel] = {"before": descriptor, "lines": lines}
+            document["paths"][rel] = {"before": descriptor}
+
+        if args.agents_file:
+            agents_root = os.path.dirname(os.path.abspath(args.agents_file))
+            agents_rel = os.path.basename(args.agents_file)
+            if "agents_block" not in document:
+                document["agents_block"] = {
+                    "path": agents_rel,
+                    "root": os.path.realpath(agents_root),
+                    "before": describe(agents_root, agents_rel, _anchors(document)),
+                    "before_blob": None,
+                }
+                if document["agents_block"]["before"].get("state") == "file":
+                    document["agents_block"]["before_blob"] = _blob_for_file(
+                        blob_dir, os.path.abspath(args.agents_file)
+                    )
+
+        final_blobs = blob_directory(final)
+        created, added = publish_blobs(staged_blobs, final_blobs)
+        published = (final_blobs, created, added)
+        write_staging(staging, document)
+    except BaseException:
+        if published is not None:
+            unpublish_blobs(*published)
+        raise
+    finally:
+        shutil.rmtree(staged_blobs, ignore_errors=True)
     print(f"install-baseline: staged: {staging}")
     return 0
 
