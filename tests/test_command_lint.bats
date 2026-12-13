@@ -1620,19 +1620,23 @@ PY
   run sweep_actions_check "$COMMAND_DIR/rig-sweep.md"
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 
-  # Seed against the real pre-change command from the base branch, not a stub.
-  local seed="$BATS_TEST_TMPDIR/sweep-seed" ref
+  # Derive the seed from the current real command by deleting its Step 8
+  # section. Unlike a base-branch seed, this cannot rot when the change merges:
+  # the canonical file must keep the section the guard enforces, and the seed
+  # removes exactly that section and nothing else.
+  local seed="$BATS_TEST_TMPDIR/sweep-seed"
   mkdir -p "$seed"
-  if git -C "$REPO_ROOT" rev-parse --verify --quiet origin/main >/dev/null; then
-    ref=origin/main
-  elif git -C "$REPO_ROOT" rev-parse --verify --quiet main >/dev/null; then
-    ref=main
-  else
-    echo "no main ref available to seed the pre-change rig-sweep" >&3
-    return 1
-  fi
-  git -C "$REPO_ROOT" show "$ref:templates/project/.claude/commands/rig-sweep.md" \
-    > "$seed/rig-sweep.md"
+  python3 - "$COMMAND_DIR/rig-sweep.md" "$seed/rig-sweep.md" <<'PY'
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+heading = "## Step 8 — Actions\n"
+start = text.index(heading)
+end = text.find("\n## ", start + len(heading))
+if end < 0:
+    raise SystemExit("Step 8 is not followed by another section")
+open(sys.argv[2], "w", encoding="utf-8").write(text[:start] + text[end + 1:])
+PY
   if grep -q '## Step 8 — Actions' "$seed/rig-sweep.md"; then return 1; fi
   run sweep_actions_check "$seed/rig-sweep.md"
   [ "$status" -ne 0 ]
