@@ -4220,7 +4220,7 @@ def vibe_cli_path(agent):
                          or pathlib.Path.home() / ".agents") / "bin" / "rig-vibe")
 
 
-VIBE_NAMES = frozenset({"avery", "joe", "moss", "bea", "rex", "neutral"})
+VIBE_NAMES = frozenset({"avery", "joe", "moss", "bea", "rex", "wren", "mika", "neutral"})
 vibe_state = pathlib.Path(os.environ.get("RIG_VIBE_FILE") or
                           pathlib.Path.home() / ".rig" / "vibe.json")
 vibe_roots = [("project", vibe_cli_path("project"))]

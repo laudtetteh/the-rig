@@ -61,7 +61,7 @@ json_keys() {
   vibe --help
   [ "$STATUS" -eq 0 ]
   printf '%s' "$OUT" | grep -q '^usage: rig-vibe'
-  for name in avery joe moss bea rex neutral; do
+  for name in avery joe moss bea rex wren mika neutral; do
     printf '%s' "$OUT" | grep -q "$name"
   done
 }
@@ -231,7 +231,7 @@ PY
 import json, sys
 document = json.loads(sys.argv[1])
 assert [row["name"] for row in document["vibes"]] == [
-    "avery", "joe", "moss", "bea", "rex", "neutral",
+    "avery", "joe", "moss", "bea", "rex", "wren", "mika", "neutral",
 ], document
 assert [row["name"] for row in document["vibes"] if row["default"]] == ["avery"], document
 for row in document["vibes"]:
@@ -358,7 +358,8 @@ import json, pathlib, sys
 document = json.loads(sys.argv[2])
 text = pathlib.Path(sys.argv[1]).read_text()
 titles = {"avery": "Avery", "joe": "Joe", "moss": "Moss",
-          "bea": "Bea", "rex": "Rex", "neutral": "Neutral"}
+          "bea": "Bea", "rex": "Rex", "wren": "Wren",
+          "mika": "Mika", "neutral": "Neutral"}
 
 for row in document["vibes"]:
     heading = "## %s\n" % titles[row["name"]]
@@ -411,7 +412,7 @@ for chunk in text.split("\n## ")[1:]:
     title, _, body = chunk.partition("\n")
     sections[title.strip()] = body
 
-for title in ("Avery", "Joe", "Moss", "Bea", "Rex", "Neutral"):
+for title in ("Avery", "Joe", "Moss", "Bea", "Rex", "Wren", "Mika", "Neutral"):
     body = sections[title]
     for key in ("sentence_length", "humor", "warmth", "jargon", "emoji", "banned_phrases"):
         assert "%s:" % key in body, (title, key)
@@ -424,11 +425,175 @@ banned = sections["Global banned filler"]
 for phrase in ('"Great question"', '"Certainly"', '"I\'d be happy to"', '"No worries"'):
     assert phrase in banned, phrase
 
-for title in ("Avery", "Joe", "Moss", "Bea", "Rex", "Neutral"):
+for title in ("Avery", "Joe", "Moss", "Bea", "Rex", "Wren", "Mika", "Neutral"):
     body = sections[title]
     for phrase in ("Great question", "Certainly", "I'd be happy to", "No worries"):
         assert "- %s\n" % phrase in body, (title, phrase)
 
 assert "Never" in sections["Where the voice applies"]
+PY
+}
+
+@test "the new cast members round-trip through set and preview" {
+  for name in wren mika; do
+    vibe set "$name" --json
+    [ "$STATUS" -eq 0 ]
+    [ "$(field "$OUT" name)" = "$name" ]
+    [ "$(field "$OUT" source)" = "rig-vibe" ]
+    [ "$(field "$OUT" default)" = "False" ]
+    vibe --json
+    [ "$STATUS" -eq 0 ]
+    [ "$(field "$OUT" name)" = "$name" ]
+
+    vibe preview "$name" --intensity normal --json
+    [ "$STATUS" -eq 0 ]
+    [ "$(field "$OUT" name)" = "$name" ]
+    python3 - "$OUT" "$name" <<'PY'
+import json, sys
+document = json.loads(sys.argv[1])
+assert document["name"] == sys.argv[2], document
+assert len(document["lines"]) == 4, document
+assert all(line.strip() for line in document["lines"]), document
+assert len(set(document["lines"])) == len(document["lines"]), document
+PY
+
+    vibe preview "$name" --intensity low
+    [ "$STATUS" -eq 0 ]
+    printf '%s' "$OUT" | grep -q "^vibe: $name (low)$"
+    [ "$(printf '%s\n' "$OUT" | grep -c '^- ')" -eq 3 ]
+  done
+}
+
+@test "list names every cast member including the new voices" {
+  vibe list
+  [ "$STATUS" -eq 0 ]
+  for name in avery joe moss bea rex wren mika neutral; do
+    printf '%s\n' "$OUT" | grep -q "^$name"
+  done
+  printf '%s\n' "$OUT" | grep -q '^wren - Sarcastic senior reviewer'
+  printf '%s\n' "$OUT" | grep -q '^mika - Hype coach and wingman'
+}
+
+@test "failure text is byte-identical under every vibe" {
+  local unknown_baseline=""
+  local usage_baseline=""
+  for name in avery joe moss bea rex wren mika neutral; do
+    vibe set "$name" --intensity normal --json
+    [ "$STATUS" -eq 0 ]
+    [ "$(field "$OUT" name)" = "$name" ]
+
+    # Unknown-name failure: the error bytes must not depend on the active vibe.
+    vibe set zed --json
+    [ "$STATUS" -eq 4 ]
+    local unknown_now
+    unknown_now="$(printf 'OUT[%s]\nERR[%s]' "$OUT" "$ERR")"
+    if [ -z "$unknown_baseline" ]; then
+      unknown_baseline="$unknown_now"
+    else
+      [ "$unknown_now" = "$unknown_baseline" ]
+    fi
+
+    # Usage failure: same rule, including the full usage table on stderr.
+    vibe frobnicate
+    [ "$STATUS" -eq 2 ]
+    local usage_now
+    usage_now="$(printf 'OUT[%s]\nERR[%s]' "$OUT" "$ERR")"
+    if [ -z "$usage_baseline" ]; then
+      usage_baseline="$usage_now"
+    else
+      [ "$usage_now" = "$usage_baseline" ]
+    fi
+  done
+  printf '%s' "$unknown_baseline" | grep -q 'error: unknown vibe "zed"'
+  printf '%s' "$usage_baseline" | grep -q 'error: unknown command "frobnicate"'
+}
+
+@test "VIBE.md keeps the never-in list and the widened narration surfaces" {
+  python3 - "$VIBE_DOC" <<'PY'
+import pathlib, sys
+
+text = " ".join(pathlib.Path(sys.argv[1]).read_text().split())
+where = text.split("Where the voice applies", 1)[1].split("Mechanical copy rules", 1)[0].lower()
+
+for surface in (
+    "lane status reports",
+    "review summaries",
+    "refill or blocker lines",
+    "report headers and summaries",
+    "doctor and preflight success lines",
+    "release notes",
+    "refactor or test-run narration",
+):
+    assert surface in where, surface
+
+for never in (
+    "error and failure text",
+    "security findings",
+    "irreversible-action confirmations",
+    "approval gates",
+    "cli/json output",
+    "commit messages",
+    "pr text",
+):
+    assert never in where, never
+assert "tips are not vibed" in where, "tips stay out of the voice"
+PY
+}
+
+@test "cast members differ on opening words, sentence shape, and length band" {
+  # Deterministic structural check over the shipped sample lines plus the
+  # VIBE.md habit table. Two members may not share an opening, a sentence-count
+  # vector, a length band, or a declared habit.
+  vibe list --json
+  [ "$STATUS" -eq 0 ]
+  python3 - "$VIBE" "$VIBE_DOC" "$OUT" <<'PY'
+import json, pathlib, re, subprocess, sys, tempfile, os
+
+cli, doc, listing_raw = sys.argv[1:4]
+members = [row["name"] for row in json.loads(listing_raw)["vibes"]]
+env = dict(os.environ)
+env["RIG_VIBE_FILE"] = str(pathlib.Path(tempfile.mkdtemp()) / "vibe.json")
+
+cards = {}
+for name in members:
+    out = subprocess.run([cli, "preview", name, "--json"], capture_output=True,
+                         text=True, env=env, check=True).stdout
+    cards[name] = json.loads(out)["lines"]
+
+text = pathlib.Path(doc).read_text()
+habits_section = text.split("\n## Cast habits\n", 1)[1].split("\n## ", 1)[0]
+table = dict(re.findall(r"^\| `([a-z]+)` \| [^|]+ \| [^|]+ \| ([^|]+?) \|$",
+                        habits_section, re.M))
+assert set(table) == set(members), (sorted(table), members)
+habit_values = [table[name].strip().lower() for name in members]
+assert len(set(habit_values)) == len(habit_values), habit_values
+
+structured = [name for name in members if name != "neutral"]
+
+def sentence_counts(lines):
+    return tuple(len([part for part in re.split(r"(?<=[.!?])\s+", line.strip()) if part])
+                 for line in lines)
+
+def length_band(lines):
+    lengths = [len(line.split()) for line in lines]
+    return (min(lengths), max(lengths))
+
+def opening(lines):
+    return tuple(lines[0].split()[:2])
+
+signatures = {
+    "sentence shape": [sentence_counts(cards[name]) for name in structured],
+    "length band": [length_band(cards[name]) for name in structured],
+    "opening words": [opening(cards[name]) for name in structured],
+}
+for label, values in signatures.items():
+    assert len(set(values)) == len(values), (label, list(zip(structured, values)))
+
+for name in members:
+    for line in cards[name]:
+        assert not re.search(r"[\U0001F300-\U0001FAFF]", line), (name, "emoji")
+        assert not re.search(r"\b(As %s|I am %s)\b" % (name, name), line, re.I), (name, "persona")
+        for phrase in ("Great question", "Certainly", "I'd be happy to", "No worries"):
+            assert phrase.lower() not in line.lower(), (name, phrase)
 PY
 }

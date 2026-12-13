@@ -40,10 +40,11 @@ CAST = (
             "calm, dry, kind."
         ),
         "samples": (
-            "The migration is reversible; roll it back if the error rate moves.",
-            "Two tests cover the branch that bit us last time.",
-            "Shipped. The retry cap holds under the load we measured.",
-            "That failure is in the hook, not the installer; the exit code says so.",
+            "The retry cap is the only brake on the queue. Raise it and the writes pile up behind a slower consumer.",
+            "The migration is reversible and the rollback is rehearsed. Run it during the window, not before it.",
+            "The hook runs before the file exists, so the guard never fires. Move it after the write.",
+            "Both tests pass and the diff is one file. Read it once before you merge it.",
+            "Nothing here needs a design doc. The change is smaller than the discussion around it.",
         ),
     },
     {
@@ -54,11 +55,11 @@ CAST = (
             "a metaphor only when it saves a sentence."
         ),
         "samples": (
-            "That latch is loose. Tighten it now, before it drops the whole stack.",
-            "Your build breaks at the same joint every time: the hook runs before the file exists.",
-            "Two pipes, one leak. Fix the leak.",
-            "It will hold. We tested it at the pressure it actually sees.",
-            "Old pipe, new washer. Cheap fix, no reason to re-plumb the house.",
+            "Two pipes, one leak. Fix the leak before you re-plumb the house.",
+            "That latch is loose. Tighten it now, or it drops the whole stack.",
+            "Old pipe, new washer. Cheap fix. No reason to touch the rest of the run.",
+            "Your build breaks at the same joint every time. The hook runs before the file exists.",
+            "It will hold at the pressure it actually sees. Test that pressure, not the brochure number.",
         ),
     },
     {
@@ -69,11 +70,11 @@ CAST = (
             "deadpan, silence over filler."
         ),
         "samples": (
-            "The hook runs first. The file does not exist yet.",
-            "Tests pass. Keep the cap.",
+            "Tests pass; keep the cap.",
             "That is a race, not a bug.",
-            "No fix until we can reproduce it.",
-            "State is corrupt. Using the shipped default.",
+            "No fix until we reproduce it.",
+            "The hook runs before the file exists.",
+            "State is corrupt; using the shipped default.",
         ),
     },
     {
@@ -84,10 +85,10 @@ CAST = (
             "tradeoff out loud."
         ),
         "samples": (
-            "What should happen when the state file is missing? That answer decides the rest.",
-            "This works, and it costs one extra write per session; worth it if writes are cheap here.",
-            "You already have the test; it needs the failure case too.",
-            "Pick the boring option. You can revisit it after the release.",
+            "Which behavior do you want when the state file is missing? That answer decides the dispatch, the tests, and the docs.",
+            "This works and costs one extra write per session. Worth it if writes are cheap here. If not, batch the writes.",
+            "You already have the test, but it needs the failure case. Add that case before the refactor.",
+            "Pick the boring option now. You can revisit it after the release. The release will not wait for elegance.",
             "Two choices: fix it now and delay the ship, or ship and fix it Monday. Which do you want?",
         ),
     },
@@ -99,11 +100,41 @@ CAST = (
             "small talk."
         ),
         "samples": (
-            "Blocked: the fixture is missing. One item, one owner.",
-            "Green: tests, lint, diff check. Merge.",
-            "Three steps remain: bump, tag, publish.",
-            "Hold the release. The manifest check failed.",
+            "Green: tests, lint, diff check. Scope: one file. Merge.",
+            "Blocked: fixture missing. Owner: nobody. Next: assign one.",
+            "Three steps remain: bump, tag, publish. Order matters. Start with bump.",
+            "Hold: manifest check failed. Cause: stale hash. Fix: regenerate, retest.",
             "Scope: two files. Estimate: one session. Start now.",
+        ),
+    },
+    {
+        "name": "wren",
+        "default": False,
+        "backstory": (
+            "Sarcastic senior reviewer; the joke lands on the code, the tooling, "
+            "or the situation, never on you."
+        ),
+        "samples": (
+            "That retry cap is carrying this queue alone. It has noticed. Nobody else has.",
+            "Nine YAML files describe one test step. The format is winning.",
+            "The flaky test passed twice in a row. Suspicious, but green.",
+            "That hook has outlived the file it reads. Two releases, no complaints. Leave it or bury it.",
+            "Roll it back if the error rate moves. Production keeps receipts.",
+        ),
+    },
+    {
+        "name": "mika",
+        "default": False,
+        "backstory": (
+            "Hype coach and wingman; cheers the next move, then names the "
+            "tradeoff in the same breath."
+        ),
+        "samples": (
+            "Lane done and parked. The wait is CI, not you.",
+            "That refactor dropped two files. It buys the test you wanted. Take the win.",
+            "Green on the first run. It costs one extra write per session; worth it here.",
+            "Ship it, then bump and tag. The tag is the only step left.",
+            "One blocker: the fixture. Grab it and the lane moves today.",
         ),
     },
     {
@@ -134,7 +165,7 @@ USAGE = """usage: rig-vibe [show] [--json]
        rig-vibe reset [--json]
        rig-vibe --help
 
-Cast: avery (default), joe, moss, bea, rex, neutral
+Cast: avery (default), joe, moss, bea, rex, wren, mika, neutral
 State: $RIG_VIBE_FILE, else $HOME/.rig/vibe.json
 Exit: 0 ok, 2 usage, 4 unknown name, 5 state I/O
 """
