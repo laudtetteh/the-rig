@@ -75,8 +75,14 @@ PY
   run bash -c 'cd "$1" && bin/rig uninstall --help' _ "$PROJECT"
   [ "$status" -eq 0 ]
   [[ "${lines[0]}" == "Usage: rig uninstall"* ]] || { echo "${lines[0]}"; return 1; }
-  [[ "$output" == *"--keep-data"* ]]
-  [[ "$output" == *"never writes"* ]] || [[ "$output" == *"Nothing is written"* ]]
+  case "$output" in
+    *"--keep-data"*) ;;
+    *) echo "help omits --keep-data"; return 1 ;;
+  esac
+  case "$output" in
+    *"never writes"*|*"Nothing is written"*) ;;
+    *) echo "help lost the no-write sentence"; return 1 ;;
+  esac
 }
 
 @test "external tracking: the plan reads the baseline from the external Rig tree" {
