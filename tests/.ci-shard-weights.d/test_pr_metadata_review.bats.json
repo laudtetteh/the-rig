@@ -1,0 +1,20 @@
+{
+  "file": "tests/test_pr_metadata_review.bats",
+  "measurements": [
+    {
+      "seconds": 3.5,
+      "sources": {
+        "analysis_head": "2fa62755f658c1ba21446d0cda5e5178f3f9f12f",
+        "run_ids": [],
+        "log_files": [
+          "run-49067711094.log",
+          "run-49063051321.log",
+          "run-49063183755.log",
+          "run-49059136816.log"
+        ],
+        "matrix": "plan-2fa62755.json",
+        "method": "median of preceding TAP result intervals, starting at the plan"
+      }
+    }
+  ]
+}
