@@ -58,6 +58,7 @@ upgrade quarantine list
 upgrade quarantine restore
 upgrade quarantine purge
 worktree bootstrap
+uninstall
 base-remote
 EOF
 }

@@ -171,6 +171,7 @@ Resolve `REPO=$(git rev-parse --show-toplevel)` first and never call a global `r
 | `rig memory validate` | Validate Rig memory files. Also `/rig-memory`. |
 | `rig memory repair-markers` | Reposition unambiguous Rig memory markers. Also `/rig-memory --repair`. |
 | `rig version` | Print the installed Rig version. Also `/rig-version`. |
+| `rig uninstall` | Plan a clean uninstall from the recorded pre-install baseline and the install manifest: remove, restore, leave in place, or refuse, and write nothing. `--layer project\|global:claude\|global:codex\|all`, `--keep-data`, `--json`. The destructive actuator is not implemented yet (#1075). |
 
 ### Internal and hook verbs
 

@@ -75,6 +75,16 @@ Rows are canonical and sorted by path. `plan_sha256` hashes
 keys and no timestamps, so a second dry run over the same inputs is
 byte-identical. The planner never emits a `delete` for a path whose current
 bytes do not match exactly what the manifest or baseline recorded as installed.
+
+Rig-relative rows: a manifest names the Rig data tree as `.rig/<rel>` in every
+tracking mode, but the baseline stores those paths in two different buckets.
+Repo/exclude tracking folds them into `paths` (the tree is inside the project),
+while external/stealth tracking records them in `rig_paths` relative to the rig
+directory, which lives outside the project anchor. When the caller supplies
+`options["rig_root"]`, `rig_paths` entries become `.rig/<rel>` candidates and
+every `.rig/`-prefixed row is resolved under that root. Callers that omit
+`rig_root` keep the old single-root behaviour, so nothing is planned from a
+bucket whose root the caller never declared.
 """
 
 import argparse
@@ -248,6 +258,7 @@ def _baseline_view(baseline):
     view = {
         "status": "present",
         "paths": {},
+        "rig_paths": {},
         "merged": {},
         "agents_block": None,
         "ignore_lines": [],
@@ -271,6 +282,12 @@ def _baseline_view(baseline):
             if isinstance(entry, dict) and ("before" in entry or "after" in entry)
         }
     view["paths"] = _require_mapping(raw_paths, "baseline.paths")
+    # External and stealth tracking keep the Rig tree outside the project
+    # anchor, so its pre/post descriptors sit in their own bucket, relative to
+    # the rig directory rather than to the project root.
+    view["rig_paths"] = _require_mapping(
+        document.get("rig_paths") or {}, "baseline.rig_paths"
+    )
     view["merged"] = _require_mapping(
         document.get("merged_configs") or {}, "baseline.merged_configs"
     )
@@ -312,6 +329,27 @@ def _unsafe_path(path):
     return None
 
 
+def _rig_prefix(options):
+    """Return the row prefix the manifest uses for Rig-relative paths."""
+    prefix = options.get("rig_prefix") or ".rig"
+    if not isinstance(prefix, str):
+        raise PlanError("rig_prefix must be a string")
+    return prefix.strip("/") or ".rig"
+
+
+def _rig_crumb(path, prefix):
+    """Return the rig-relative crumb of a row, or None when it is not one."""
+    if path == prefix:
+        return ""
+    if isinstance(path, str) and path.startswith(prefix + "/"):
+        return path[len(prefix) + 1 :]
+    return None
+
+
+def _rig_row_path(rel, prefix):
+    return prefix if not rel else f"{prefix}/{rel}"
+
+
 def _path_safety(path, descriptor, options):
     reason = _unsafe_path(path)
     if reason:
@@ -336,6 +374,17 @@ def _path_safety(path, descriptor, options):
             for root in roots
             if isinstance(root, str)
         }
+        # A rig-relative row addresses the rig repository's own tree, which is
+        # a different anchor when tracking is external or stealth.
+        rig_root = options.get("rig_root")
+        if isinstance(rig_root, str) and rig_root:
+            crumb = _rig_crumb(path, _rig_prefix(options))
+            if crumb is not None:
+                expected.add(
+                    posixpath.normpath(posixpath.join(rig_root, crumb))
+                    if crumb
+                    else posixpath.normpath(rig_root)
+                )
         if posixpath.normpath(realpath) not in expected:
             return "path-escape"
     return None
@@ -583,9 +632,18 @@ def plan(baseline, manifest, tree, options=None):
     managed = tuple(options.get("managed_prefixes") or DEFAULT_MANAGED_PREFIXES)
     runtime = tuple(options.get("runtime_prefixes") or DEFAULT_RUNTIME_PREFIXES)
     keep_data = bool(options.get("keep_data"))
+    rig_prefix = _rig_prefix(options)
+    rig_root = options.get("rig_root")
+    rig_enabled = isinstance(rig_root, str) and bool(rig_root)
 
     candidates = set(entries) | set(paths) | set(view["merged"])
     candidates |= set(view["paths"])
+    if rig_enabled:
+        # The rig directory's own tree is only plannable when the caller
+        # declares the root it resolves against; without that, those rows stay
+        # exactly as the manifest alone proves them (i.e. refused).
+        for rel in view["rig_paths"]:
+            candidates.add(_rig_row_path(rel, rig_prefix))
     agents_block = view["agents_block"] or options.get("agents_block")
     if isinstance(agents_block, dict) and isinstance(agents_block.get("path"), str):
         candidates.add(agents_block["path"])
@@ -619,6 +677,13 @@ def plan(baseline, manifest, tree, options=None):
         current = _descriptor(paths.get(path), f"tree[{path}]")
         manifest_entry = entries.get(path)
         entry = view["paths"].get(path)
+        rig_entry = None
+        if rig_enabled:
+            crumb = _rig_crumb(path, rig_prefix)
+            if crumb is not None:
+                rig_entry = view["rig_paths"].get(crumb)
+                if entry is None:
+                    entry = rig_entry
         merged_entry = view["merged"].get(path)
         if merged_entry is None:
             merged_entry = merged_sidecar.get(path)
@@ -629,6 +694,7 @@ def plan(baseline, manifest, tree, options=None):
         )
         has_baseline_evidence = (
             entry is not None
+            or rig_entry is not None
             or path in view["merged"]
             or agents_recorded
             or path in ignore_by_file
@@ -809,14 +875,21 @@ def _has_symlink_ancestor(root, path):
     return False
 
 
-def _current(root, path, agents_path=None, ignore_files=()):
+def _current(root, path, agents_path=None, ignore_files=(), rig_root=None, rig_prefix=".rig"):
     if _unsafe_path(path):
         return {"state": "other"}
-    destination = os.path.join(root, path)
+    base = root
+    relative = path
+    if isinstance(rig_root, str) and rig_root:
+        crumb = _rig_crumb(path, rig_prefix)
+        if crumb is not None:
+            base = rig_root
+            relative = crumb
+    destination = os.path.join(base, relative) if relative else base
     realpath = os.path.join(
         os.path.realpath(os.path.dirname(destination)), os.path.basename(destination)
     )
-    if _has_symlink_ancestor(root, path):
+    if _has_symlink_ancestor(base, relative):
         # Never open a file through a symlinked parent. The planner refuses the
         # row on this flag, so the missing content fields are harmless and no
         # bytes outside the anchor are read.
@@ -890,6 +963,7 @@ def main(argv=None):
     parser.add_argument("--tree", help="synthetic tree JSON (instead of --root)")
     parser.add_argument("--root", help="project or layer root to snapshot read-only")
     parser.add_argument("--rig-dir", help="Rig directory for anchor checks (default: <root>/.rig or baseline anchor)")
+    parser.add_argument("--rig-root", help="root `.rig/`-relative rows resolve against (default: --rig-dir, then <root>/.rig)")
     parser.add_argument("--options", help="planner options JSON")
     parser.add_argument("--keep-data", action="store_true")
     parser.add_argument("--agents-body-sha256")
@@ -931,13 +1005,28 @@ def main(argv=None):
                 candidate = os.path.join(args.root, ".rig")
                 if os.path.isdir(candidate):
                     rig_dir = candidate
+            rig_root = args.rig_root or rig_dir
+            if not rig_root:
+                candidate = os.path.join(args.root, ".rig")
+                if os.path.isdir(candidate):
+                    rig_root = candidate
+            rig_prefix = _rig_prefix(options)
+            if rig_root:
+                options["rig_root"] = os.path.realpath(rig_root)
+                options["rig_prefix"] = rig_prefix
             anchors = [os.path.realpath(args.root)]
             if rig_dir:
                 anchors.append(os.path.realpath(rig_dir))
+            if rig_root:
+                anchors.append(os.path.realpath(rig_root))
             options["anchor_roots"] = sorted(set(anchors))
             entries = _manifest_entries(manifest)
             view = _baseline_view(baseline)
             paths = set(entries) | set(view["paths"]) | set(view["merged"])
+            if options.get("rig_root"):
+                paths |= {
+                    _rig_row_path(rel, rig_prefix) for rel in view["rig_paths"]
+                }
             agents_path = None
             block = view["agents_block"] or options.get("agents_block")
             if isinstance(block, dict) and isinstance(block.get("path"), str):
@@ -951,7 +1040,14 @@ def main(argv=None):
             paths |= ignore_files
             tree = {
                 "paths": {
-                    path: _current(args.root, path, agents_path, ignore_files)
+                    path: _current(
+                        args.root,
+                        path,
+                        agents_path,
+                        ignore_files,
+                        options.get("rig_root"),
+                        rig_prefix,
+                    )
                     for path in sorted(paths)
                     if not _unsafe_path(path)
                 }
