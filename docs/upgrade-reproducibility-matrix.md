@@ -748,9 +748,11 @@ No network (§A6), no credentials, no global git config, no `gh`.
 ### 5.1 Workflow
 
 A new `.github/workflows/version-matrix.yml`, not more jobs inside `ci.yml`:
-the 15-shard suite is the complete-suite gate and its 15-minute planner cap must
-not absorb a second, differently-shaped matrix. This workflow is not planned by
-`plan-ci-shards.py`, so its budget is a per-job hard stop
+the sharded `ci.yml` suite is the complete-suite gate and its 15-minute planner
+cap must not absorb a second, differently-shaped matrix. That suite ran 15
+shards when this spec was written and runs 19 since the #1077 recalibration; the
+cap, not the count, is the constraint this section relies on. This workflow is
+not planned by `plan-ci-shards.py`, so its budget is a per-job hard stop
 (`timeout-minutes: 20`) with a **15-minute design target** per job. The
 15-minute rule still governs every shard in `ci.yml`; nothing here changes it.
 Triggers: `pull_request` to `main`, `schedule` (nightly), `workflow_dispatch`.
@@ -1006,7 +1008,8 @@ Only cases report, and every case is its own bats `@test`.
 
 ### 5.6 Existing jobs
 
-Unchanged: the 15 sharded Bats shards, the macOS bash 3.2 subset, static checks,
+Unchanged: the sharded Bats matrix (15 shards when this spec was written, 19
+since the #1077 recalibration), the macOS bash 3.2 subset, static checks,
 and `security-recovery`. The new workflow does not break
 `test_docs_drift`'s "release verification lists every hosted CI job" check,
 because that check reads `ci.yml` only. `docs/release-verification.md` should
@@ -1201,7 +1204,8 @@ matrix. This spec chooses a separate `version-matrix.yml` and a
 `tests/version-matrix/` directory, and this lane delivers the matrix design
 first. Both are deliberate:
 
-- **Separate workflow.** A 10–13-minute class job cannot join the 15-shard plan
+- **Separate workflow.** A 10–13-minute class job cannot join the shard plan
+  (15 shards when this was written, 19 since the #1077 recalibration)
   without breaching the 15-minute cap or distorting every unrelated file's
   shard; a separate workflow also keeps the required-check list independently
   promotable, which the advisory split (§5.1) depends on.

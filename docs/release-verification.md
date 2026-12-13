@@ -54,11 +54,11 @@ The jobs behind the gate are: `classify changed files`; `plan bats shards`;
 symlink, permission, redaction, and upgrade-recovery tests plus gitleaks); and,
 in docs mode only, `docs and index checks` (#1079). They are required *through*
 `ci gate`, never individually: shard names embed their planned weight
-(`bats test suite (shard 3, ~693.7s)`), so a re-plan changes the name and a
-rule pinned to it silently stops matching. The macOS groups are planned from
-macOS TAP measurements and each finishes in about 11-14 minutes; five is the
-ceiling because GitHub runs at most five concurrent macOS jobs per account
-(#1093).
+(`bats test suite (shard 3, ~782.3s)` on the 19-shard plan), so a re-plan
+changes the name and a rule pinned to it silently stops matching. The macOS
+groups are planned from macOS TAP measurements and each finishes in about 11-14
+minutes; five is the ceiling because GitHub runs at most five concurrent macOS
+jobs per account (#1093).
 
 ## Optional nightly reproducibility matrix (#928)
 
@@ -130,16 +130,19 @@ The `ci-gate` job needs every required job (`classify`, `plan-shards`, `test`,
 `macos-portability` is one job id whose five matrix legs (#1093) are all
 covered by that single `needs` edge; a leg that fails makes the job's result
 `failure`, so the gate turns red without a per-group entry.
-Shard job names embed their planned weight (`bats test suite (shard 3, ~693.7s)`),
-so requiring them directly means a re-plan changes the name and the rule
-silently stops matching. `tests/test_ci_gate.bats` derives the macOS job ids
-from `runs-on: macos-*` and fails if any of them is missing from the gate's
-`needs` or expected-result map, so a new macOS job cannot land unaggregated.
+Shard job names embed their planned weight (`bats test suite (shard 3, ~782.3s)`
+on the 19-shard plan), so requiring them directly means a re-plan changes the
+name and the rule silently stops matching. `tests/test_ci_gate.bats` derives the
+macOS job ids from `runs-on: macos-*` and fails if any of them is missing from
+the gate's `needs` or expected-result map, so a new macOS job cannot land
+unaggregated.
 
 ## Docs-only fast path (#1079)
 
 A pull request whose every changed path is documentation does not run the
-15-shard installer matrix. The `classify` job diffs `origin/<base>...HEAD` with
+19-shard installer matrix (`SHARD_COUNT` was 15 until the #1077 recalibration
+on 2026-12-13 re-planned it from hosted measurements). The `classify` job diffs
+`origin/<base>...HEAD` with
 `git diff --name-only --no-renames` (a full-history checkout, so the diff is
 never truncated the way the PR-files API truncates at 3000 entries) and sets
 `docs_only=true` only when **every** path is one of:
