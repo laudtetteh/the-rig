@@ -38,6 +38,10 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # block ceiling below): global 118 live lines / 14,362 B, project 257 live
 # lines / 13,982 B, Codex global 195 raw lines / 14,469 B. The ceilings move by
 # that measured block plus a small drift guard; the block itself is pinned.
+# #1113 replaced the global brains' retired multiple-choice sentence with a
+# self-contained one: global 118 live lines / 14,415 B, project 258 live lines
+# / 14,020 B (one added decision-rule pointer). Both stay under the ceilings,
+# which are unchanged.
 GLOBAL_BYTE_CEILING=14450
 PROJECT_BYTE_CEILING=14050
 
@@ -461,6 +465,15 @@ REWORDED_GLOBAL = {
     # #967: the same close-out-at-the-limit instruction in memory discipline.
     "Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.":
         "Before ending a session, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.",
+    # Decision prompts moved to the shared contract: the two retiring sentences
+    # now live as one self-contained shape sentence. The global layer must not
+    # dereference a project-only rule file.
+    "Never stack multiple questions in one response.":
+        "Offer 2–4 choices: the recommended option first and marked "
+        "`(Recommended)`, the free-form answer last, one decision per turn.",
+    'When asking, present 2–4 numbered options with "Other (describe below)" as the last choice.':
+        "Offer 2–4 choices: the recommended option first and marked "
+        "`(Recommended)`, the free-form answer last, one decision per turn.",
 }
 
 problems = []

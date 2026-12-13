@@ -49,10 +49,10 @@ teardown() {
   [ "$(find "$REPO_ROOT/templates/global/skills" -maxdepth 1 -type f -name '*.md' | wc -l | tr -d ' ')" -eq 5 ]
   [ "$(find "$REPO_ROOT/templates/global/rig-rules" -maxdepth 1 -type f -name '*.md' | wc -l | tr -d ' ')" -eq 4 ]
   [ "$(find "$REPO_ROOT/templates/project/.rig/processes" -maxdepth 1 -type f -name '*.md' | wc -l | tr -d ' ')" -eq 10 ]
-  [ "$(find "$REPO_ROOT/templates/project/.rig/rules" -maxdepth 1 -type f | wc -l | tr -d ' ')" -eq 7 ]
+  [ "$(find "$REPO_ROOT/templates/project/.rig/rules" -maxdepth 1 -type f | wc -l | tr -d ' ')" -eq 8 ]
   grep -Fq '| On-demand global rules (4) |' "$REPO_ROOT/README.md"
   grep -Fq '| Processes (10) |' "$REPO_ROOT/README.md"
-  grep -Fq '| Rules (7) |' "$REPO_ROOT/README.md"
+  grep -Fq '| Rules (8) |' "$REPO_ROOT/README.md"
 }
 
 @test "full project install covers every project template file or documents an explicit exception" {

@@ -494,11 +494,23 @@ Present one proposal at a time:
 @@ ...
 ```
 
-Write this exact change to `<absolute target>`? (yes / no / edit)
+Use the decision contract at `$RIG_DIR/rules/decision-prompts.md`. On OpenCode
+use the `question` tool and on Claude Code use `AskUserQuestion`; on Codex print
+the fallback block:
+
+```text
+DECISION — Apply Proposal <id> to <target>?
+1. Apply this exact diff (Recommended) — write the diff shown above
+2. Edit the diff — revise it and show the new diff
+3. Decline — write nothing and move to the next proposal
+4. Type your own answer: describe the change you want
+```
 ````
 
-Wait for an answer before touching anything. `edit` revises the diff and asks
-again. `no` reports "Declined - nothing written" and moves to the next proposal.
+Wait for the decision before touching anything. `edit` revises the diff and asks
+again using the same contract. `no` reports "Declined - nothing written" and
+moves to the next proposal. A free-form answer is applied only when it names a
+concrete change; otherwise say what is ambiguous and reprint the options once.
 
 A `contradicts` or `merges` proposal must show the existing statement it
 reconciles or replaces in the diff, and the diff must remove or rewrite that

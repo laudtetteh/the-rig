@@ -145,21 +145,21 @@
   {
    "command": "python3 - \"$@\" <<'PY'\nimport argparse\nimport os\nimport pathlib\n\nDEFAULT_POLICY = (\n    \"[RIG_DIR]/processes/\",\n    \"[RIG_DIR]/rules/\",\n    \"[RIG_DIR]/contextual-tips.sh\",\n    \"[REPO]/.husky/\",\n    \"[REPO]/CLAUDE.md\",\n    \"[REPO]/.rigpath\",\n    \"[REPO]/.claude/hooks/\",\n)\nTRANSIENT = (\"CONTEXT_SNAPSHOT.md\", \"PROGRESS.md\", \"PROGRESS_archive.md\",\n             \"ERRORS.md\", \"ERRORS_archive.md\", \"RIG_GAPS.md\", \"LEARN_LOG.md\")\nDURABLE_ALTERNATIVE = (\"$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project \"\n                       \"rule, or the skill/rule file the lesson belongs to\")\n\nparser = argparse.ArgumentParser()\nparser.add_argument(\"--repo\", required=True)\nparser.add_argument(\"--rig-dir\", required=True)\nparser.add_argument(\"--target\", required=True)\nparser.add_argument(\"--approved\", default=\"\")\nparser.add_argument(\"--confirm\", default=\"\")\nargs = parser.parse_args()\n\nrepo = pathlib.Path(os.path.abspath(os.path.expanduser(args.repo)))\nrig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))\nhome = pathlib.Path(os.path.abspath(os.path.expanduser(\"~\")))\ntarget = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))\n\npolicy_file = rig_dir / \"rules\" / \"protected-paths.txt\"\n# Fail closed: a project policy adds entries but never removes the built-in\n# governance set, so a partial policy cannot silently unprotect a path.\nentries = list(DEFAULT_POLICY)\nsource = \"built-in defaults\"\nif policy_file.is_file():\n    source = \"built-in defaults + \" + str(policy_file)\n    for line in policy_file.read_text(encoding=\"utf-8\").splitlines():\n        line = line.strip()\n        if line and not line.startswith(\"#\") and line not in entries:\n            entries.append(line)\n\n\ndef real(path):\n    return pathlib.Path(os.path.realpath(str(path)))\n\n\ndef same_identity(path, other):\n    # realpath does not fold case, and APFS folds case, so a string compare\n    # lets `rig/RULES/x` pass as a different path from `rig/rules/x`. Compare\n    # filesystem identity instead.\n    try:\n        return os.path.samefile(str(path), str(other))\n    except OSError:\n        return False\n\n\ndef identity_key(path):\n    # Match pre-tool.sh: compare the nearest existing ancestor by filesystem\n    # identity and fold the case of components that do not exist yet. This\n    # catches `DoCs` when `docs` exists (same inode) without equating a\n    # distinct `Docs` directory on a case-sensitive volume.\n    path = os.path.realpath(str(path))\n    missing = []\n    while not os.path.exists(path):\n        parent, name = os.path.split(path)\n        if parent == path:\n            break\n        missing.insert(0, name.casefold())\n        path = parent\n    try:\n        info = os.stat(path)\n    except OSError:\n        return None\n    return (info.st_dev, info.st_ino, tuple(missing))\n\n\ndef within(path, root):\n    root_key = identity_key(root)\n    if root_key is None:\n        return False\n    current = pathlib.Path(os.path.realpath(str(path)))\n    while True:\n        if identity_key(current) == root_key:\n            return True\n        parent = current.parent\n        if parent == current:\n            return False\n        current = parent\n\n\ndef dangling_component(path):\n    current = pathlib.Path(path)\n    while True:\n        if os.path.islink(str(current)) and not os.path.exists(str(current)):\n            return current\n        parent = current.parent\n        if parent == current:\n            return None\n        current = parent\n\n\ndef blocked_ancestor(path):\n    current = path.parent\n    while True:\n        if os.path.lexists(str(current)):\n            return None if os.path.isdir(str(current)) else current\n        parent = current.parent\n        if parent == current:\n            return None\n        current = parent\n\n\nif args.target.rstrip().endswith(\"/\"):\n    print(\"target: \" + str(target))\n    print(\"policy: \" + source)\n    print(\"sensitivity: invalid\")\n    print(\"decision: refuse\")\n    print(\"reason: target is directory-shaped; name the exact file the rule \"\n          \"belongs in\")\n    raise SystemExit(9)\n\nif os.path.islink(str(target)):\n    print(\"target: \" + str(target))\n    print(\"policy: \" + source)\n    print(\"sensitivity: symlink\")\n    print(\"decision: refuse\")\n    print(\"reason: target is a symlink; refusing to write through it or replace \"\n          \"the link\")\n    raise SystemExit(3)\n\ndangling = dangling_component(target)\nif dangling is not None:\n    print(\"target: \" + str(target))\n    print(\"policy: \" + source)\n    print(\"sensitivity: symlink\")\n    print(\"decision: refuse\")\n    print(\"reason: dangling symlink in target path: \" + str(dangling))\n    raise SystemExit(3)\n\nblocked = blocked_ancestor(target)\nif blocked is not None:\n    print(\"target: \" + str(target))\n    print(\"policy: \" + source)\n    print(\"sensitivity: invalid\")\n    print(\"decision: refuse\")\n    print(\"reason: an ancestor of the target is not a directory: \" + str(blocked))\n    raise SystemExit(9)\n\nif target.exists() and not target.is_file():\n    print(\"target: \" + str(target))\n    print(\"policy: \" + source)\n    print(\"sensitivity: invalid\")\n    print(\"decision: refuse\")\n    print(\"reason: target is a directory or not a regular file; name the exact \"\n          \"file the rule belongs in\")\n    raise SystemExit(3)\n\nfolded_name = target.name.casefold()\nif folded_name in {item.casefold() for item in TRANSIENT} \\\n        or folded_name.startswith(\".snapshot-draft-\"):\n    print(\"target: \" + str(target))\n    print(\"policy: \" + source)\n    print(\"sensitivity: transient\")\n    print(\"decision: refuse\")\n    print(\"reason: transient target: the file is regenerated or archived, so a \"\n          \"rule parked there disappears\")\n    print(\"durable alternative: \" + DURABLE_ALTERNATIVE)\n    raise SystemExit(3)\n\nresolved_target = real(target)\nprotected = False\nfor entry in entries:\n    if entry.startswith(\"[RIG_DIR]/\"):\n        base, rest = rig_dir, entry[len(\"[RIG_DIR]/\"):]\n    elif entry.startswith(\"[REPO]/\"):\n        base, rest = repo, entry[len(\"[REPO]/\"):]\n    else:\n        continue\n    candidate = base / rest\n    if rest.endswith(\"/\"):\n        protected = protected or within(resolved_target, candidate)\n    else:\n        protected = protected or same_identity(resolved_target, candidate)\n\nsensitivity = \"protected\" if protected else \"project\"\nshared = False\nfor root in (\".claude\" + \"/skills\", \".agents\" + \"/skills\",\n             \".codex\" + \"/skills\"):\n    if within(resolved_target, home / root):\n        shared = True\nif same_identity(resolved_target, home / \".claude/CLAUDE.md\") \\\n        or same_identity(resolved_target, home / \".codex/AGENTS.md\"):\n    shared = True\nif shared and not protected:\n    sensitivity = \"shared\"\n\napproved = real(os.path.expanduser(args.approved)) if args.approved else None\nconfirmed = real(os.path.expanduser(args.confirm)) if args.confirm else None\n\nprint(\"target: \" + str(target))\nprint(\"policy: \" + source)\nprint(\"sensitivity: \" + sensitivity)\nreason = None\nif approved != resolved_target:\n    reason = (\"approval must name this exact target; rerun with --approved %s\"\n              % target)\nelif sensitivity != \"project\" and confirmed != resolved_target:\n    reason = (\"%s target requires an explicit per-write confirmation naming the \"\n              \"path before a draft is emitted; rerun with --confirm %s\"\n              % (sensitivity, target))\nif reason:\n    print(\"decision: refuse\")\n    print(\"reason: \" + reason)\n    raise SystemExit(3)\nif sensitivity != \"project\":\n    print(\"decision: draft-only\")\n    print(\"delivery: human-applicable patch; never write this target\")\n    print(\"reason: \" + sensitivity + \" target: the blocked write is the delivery \"\n          \"format, not an error. Emit the patch, the evidence, and the validator.\")\nelse:\n    print(\"decision: allow\")\n    print(\"delivery: apply and validate\")\nPY",
    "hook": "allow",
-   "line": 519,
+   "line": 531,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-learn.md"
   },
   {
    "command": "python3 - \"$@\" <<'PY'\nimport argparse\nimport datetime\nimport os\nimport pathlib\nimport re\nimport subprocess\nimport sys\n\nCONFLICT = re.compile(r\"^(<{7}|={7}|>{7})(\\s|$)\", re.MULTILINE)\nPROVENANCE = re.compile(\n    r\"(?:\\*\\*Approved\\*\\*:\\s*|\\brig-learn:\\s*approved\\s+)(\\d{4}-\\d{2}-\\d{2})\")\nTIER = re.compile(r\"tier:\\s*(?:read|check|mechanical\\s+check)\\b\")\nEVIDENCE = re.compile(\n    r'evidence:\\s*(?:\"([^\"]*)\"|([^\"\\n;]*?))\\s*(?:-->|;|$)')\nDEFAULT_POLICY = (\n    \"[RIG_DIR]/processes/\",\n    \"[RIG_DIR]/rules/\",\n    \"[RIG_DIR]/contextual-tips.sh\",\n    \"[REPO]/.husky/\",\n    \"[REPO]/CLAUDE.md\",\n    \"[REPO]/.rigpath\",\n    \"[REPO]/.claude/hooks/\",\n)\nTRANSIENT = (\"CONTEXT_SNAPSHOT.md\", \"PROGRESS.md\", \"PROGRESS_archive.md\",\n             \"ERRORS.md\", \"ERRORS_archive.md\", \"RIG_GAPS.md\", \"LEARN_LOG.md\")\nDURABLE_ALTERNATIVE = (\"$RIG_DIR/memory/PROJECT_CONVENTIONS.md for a project \"\n                       \"rule, or the skill/rule file the lesson belongs to\")\n\n\ndef volume_folds_case(path):\n    # Probe an existing component on the same volume. A case variant resolves\n    # to the same inode only where the filesystem folds case.\n    current = os.path.realpath(str(path))\n    while True:\n        if os.path.exists(current):\n            name = os.path.basename(current)\n            variant = os.path.join(os.path.dirname(current), name.swapcase())\n            if name and variant != current:\n                try:\n                    if os.path.exists(variant) and os.path.samefile(current, variant):\n                        return True\n                except OSError:\n                    pass\n        parent = os.path.dirname(current)\n        if parent == current:\n            return False\n        current = parent\n\n\ndef exact_under(path, root):\n    parts = list(pathlib.Path(os.path.realpath(str(path))).parts)\n    root_parts = list(pathlib.Path(os.path.realpath(str(root))).parts)\n    return len(parts) >= len(root_parts) and parts[:len(root_parts)] == root_parts\n\n\ndef under_target_root(path, root):\n    # Fold only where the volume folds. Identity handles existing aliases; an\n    # exact comparison keeps a distinct `Docs` distinct on a case-sensitive\n    # volume.\n    if volume_folds_case(path):\n        return within(path, root)\n    return exact_under(path, root)\n\n\ndef derive_kind(target, repo, rig_dir):\n    # The target decides its class and its provenance requirement. The caller's\n    # --validate-kind is only a hint: a one-word mistake must not waive the\n    # provenance gate for a rule, skill, or command.\n    if target.name.casefold() == \"skill.md\":\n        return \"skill\"\n    for docs_root in (repo / \"docs\", rig_dir / \"docs\"):\n        if under_target_root(target, docs_root):\n            return \"docs\"\n    if target.parent.name.casefold() == \"commands\":\n        parts = {part.casefold() for part in target.parts}\n        if \".opencode\" in parts:\n            return \"opencode-command\"\n        if \".claude\" in parts:\n            return \"command\"\n    return \"rule\"\n\n\ndef provenance_problems(text):\n    problems = []\n    approved = PROVENANCE.search(text)\n    if not approved:\n        problems.append(\"approving date (**Approved**: YYYY-MM-DD or \"\n                        \"rig-learn: approved YYYY-MM-DD)\")\n    else:\n        try:\n            datetime.date.fromisoformat(approved.group(1))\n        except ValueError:\n            problems.append(\"approving date is not a real calendar date: \"\n                            + approved.group(1))\n    if not TIER.search(text):\n        problems.append(\"enforcement tier (tier: read|check)\")\n    evidence = EVIDENCE.search(text)\n    value = \"\"\n    if evidence:\n        value = (evidence.group(1) if evidence.group(1) is not None\n                 else evidence.group(2) or \"\").strip()\n    if not value:\n        problems.append('quoted evidence (evidence: \"...\")')\n    return problems\n\n\ndef is_provenance_line(line):\n    return bool(PROVENANCE.search(line) or TIER.search(line)\n                or EVIDENCE.search(line))\n\n\ndef mismatch(problems, label, lines):\n    for line in lines:\n        problems.append(label + \": \" + line)\n\n\ndef check_rule(text):\n    problems = []\n    if not text.strip():\n        problems.append(\"file is empty\")\n    if CONFLICT.search(text):\n        problems.append(\"file contains a merge-conflict marker\")\n    return problems\n\n\ndef check_docs(text):\n    problems = check_rule(text)\n    seen = set()\n    for line in text.splitlines():\n        if line.startswith(\"## \"):\n            title = line[3:].strip()\n            if title in seen:\n                problems.append(\"duplicate section heading: \" + title)\n            seen.add(title)\n    return problems\n\n\ndef check_command(path, text):\n    problems = check_rule(text)\n    lines = text.splitlines()\n    expected = \"# Command: /\" + path.stem\n    if not lines or lines[0].strip() != expected:\n        problems.append(\"first line must be: \" + expected)\n    if not any(line.startswith(\"## \") for line in lines):\n        problems.append(\"no level-two section\")\n    return problems\n\n\ndef check_opencode_command(text):\n    # Generated OpenCode commands are Markdown with YAML frontmatter, not the\n    # Claude `# Command: /<slug>` header. Validate their actual shape instead\n    # of forcing them through the Claude command validator.\n    problems = check_rule(text)\n    lines = text.splitlines()\n    if not lines or lines[0].strip() != \"---\":\n        return problems + [\"OpenCode command must start with a YAML frontmatter block\"]\n    try:\n        end = lines.index(\"---\", 1)\n    except ValueError:\n        return problems + [\"frontmatter is never closed with ---\"]\n    fields = {}\n    for line in lines[1:end]:\n        if \":\" in line:\n            key, value = line.split(\":\", 1)\n            fields[key.strip()] = value.strip().strip(\"'\\\"\")\n    if not fields.get(\"description\"):\n        problems.append(\"frontmatter has no description\")\n    return problems\n\n\ndef check_skill(path, text):\n    problems = check_rule(text)\n    lines = text.splitlines()\n    if not lines or lines[0].strip() != \"---\":\n        return problems + [\"SKILL.md must start with a YAML frontmatter block\"]\n    try:\n        end = lines.index(\"---\", 1)\n    except ValueError:\n        return problems + [\"frontmatter is never closed with ---\"]\n    fields = {}\n    for line in lines[1:end]:\n        if \":\" in line:\n            key, value = line.split(\":\", 1)\n            fields[key.strip()] = value.strip().strip(\"'\\\"\")\n    name = fields.get(\"name\", \"\")\n    description = fields.get(\"description\", \"\")\n    if not name:\n        problems.append(\"frontmatter has no name\")\n    elif name != path.parent.name:\n        problems.append(\"frontmatter name %r does not match directory %r\"\n                        % (name, path.parent.name))\n    if not description:\n        problems.append(\"frontmatter has no description\")\n    elif len(description) > 1024:\n        problems.append(\"description is %d characters; the limit is 1024\"\n                        % len(description))\n    return problems\n\n\ndef quick_validate(path):\n    home = pathlib.Path(os.path.expanduser(\"~\"))\n    candidates = []\n    explicit = os.environ.get(\"RIG_LEARN_QUICK_VALIDATE\")\n    if explicit:\n        candidates.append(pathlib.Path(explicit).expanduser())\n    codex_home = os.environ.get(\"CODEX_HOME\")\n    roots = [home / \".claude\" / \"skills\", home / \".agents\" / \"skills\",\n             home / \".codex\" / \"skills\"]\n    if codex_home:\n        roots.append(pathlib.Path(codex_home).expanduser() / \"skills\")\n    for root in roots:\n        # Installed skill creators live under a .system tree.\n        candidates.append(root / \".system\" / \"skill-creator\" / \"scripts\"\n                          / \"quick_validate.py\")\n        candidates.append(root / \"skill-creator\" / \"scripts\" / \"quick_validate.py\")\n        candidates.append(root / \"skill-creator\" / \"quick_validate.py\")\n    for candidate in candidates:\n        if candidate.is_file():\n            result = subprocess.run(\n                [sys.executable, str(candidate), str(path.parent)],\n                capture_output=True, text=True)\n            return candidate, result.returncode, (result.stdout + result.stderr).strip()\n    return None, 0, \"\"\n\n\ndef validate(path, kind):\n    text = path.read_text(encoding=\"utf-8\")\n    problems = []\n    details = \"\"\n    if kind == \"skill\":\n        if path.name.casefold() == \"skill.md\":\n            mismatch(problems, \"skill\", check_skill(path, text))\n            script, status, output = quick_validate(path)\n            if script is not None and status != 0:\n                mismatch(problems, \"quick_validate\", [output or \"reported no detail\"])\n            elif script is not None:\n                details = \"quick_validate: \" + str(script)\n        else:\n            mismatch(problems, \"skill reference\", check_rule(text))\n    elif kind == \"command\":\n        mismatch(problems, \"command\", check_command(path, text))\n    elif kind == \"opencode-command\":\n        mismatch(problems, \"opencode command\", check_opencode_command(text))\n    elif kind == \"docs\":\n        mismatch(problems, \"docs\", check_docs(text))\n    else:\n        mismatch(problems, \"rule\", check_rule(text))\n    return problems, details\n\n\ndef same_identity(path, other):\n    # realpath does not fold case, and APFS folds case, so compare filesystem\n    # identity instead of strings.\n    try:\n        return os.path.samefile(str(path), str(other))\n    except OSError:\n        return False\n\n\ndef identity_key(path):\n    # Match pre-tool.sh: compare the nearest existing ancestor by filesystem\n    # identity and fold the case of components that do not exist yet. This\n    # catches `DoCs` when `docs` exists (same inode) without equating a\n    # distinct `Docs` directory on a case-sensitive volume.\n    path = os.path.realpath(str(path))\n    missing = []\n    while not os.path.exists(path):\n        parent, name = os.path.split(path)\n        if parent == path:\n            break\n        missing.insert(0, name.casefold())\n        path = parent\n    try:\n        info = os.stat(path)\n    except OSError:\n        return None\n    return (info.st_dev, info.st_ino, tuple(missing))\n\n\ndef within(path, root):\n    root_key = identity_key(root)\n    if root_key is None:\n        return False\n    current = pathlib.Path(os.path.realpath(str(path)))\n    while True:\n        if identity_key(current) == root_key:\n            return True\n        parent = current.parent\n        if parent == current:\n            return False\n        current = parent\n\n\ndef dangling_component(path):\n    current = pathlib.Path(path)\n    while True:\n        if os.path.islink(str(current)) and not os.path.exists(str(current)):\n            return current\n        parent = current.parent\n        if parent == current:\n            return None\n        current = parent\n\n\ndef blocked_ancestor(target):\n    # A parent component that exists but is not a directory cannot contain the\n    # target. Catch it before any backup or temp write so the failure is clean.\n    current = target.parent\n    while True:\n        if os.path.lexists(str(current)):\n            return None if os.path.isdir(str(current)) else current\n        parent = current.parent\n        if parent == current:\n            return None\n        current = parent\n\n\ndef sensitivity_of(target, repo, rig_dir, home):\n    policy = rig_dir / \"rules\" / \"protected-paths.txt\"\n    # Fail closed: the project policy adds entries but never removes the\n    # built-in governance set.\n    entries = list(DEFAULT_POLICY)\n    if policy.is_file():\n        for line in policy.read_text(encoding=\"utf-8\").splitlines():\n            line = line.strip()\n            if line and not line.startswith(\"#\") and line not in entries:\n                entries.append(line)\n    resolved = pathlib.Path(os.path.realpath(str(target)))\n    protected = False\n    for entry in entries:\n        if entry.startswith(\"[RIG_DIR]/\"):\n            base, rest = rig_dir, entry[len(\"[RIG_DIR]/\"):]\n        elif entry.startswith(\"[REPO]/\"):\n            base, rest = repo, entry[len(\"[REPO]/\"):]\n        else:\n            continue\n        candidate = base / rest\n        if rest.endswith(\"/\"):\n            protected = protected or within(resolved, candidate)\n        else:\n            protected = protected or same_identity(resolved, candidate)\n    if protected:\n        return \"protected\"\n    for root in (home / \".claude\" / \"skills\", home / \".agents\" / \"skills\",\n                 home / \".codex\" / \"skills\"):\n        if within(resolved, root):\n            return \"shared\"\n    if same_identity(resolved, home / \".claude\" / \"CLAUDE.md\") \\\n            or same_identity(resolved, home / \".codex\" / \"AGENTS.md\"):\n        return \"shared\"\n    return \"project\"\n\n\nparser = argparse.ArgumentParser()\nparser.add_argument(\"--target\", required=True)\nparser.add_argument(\"--content\", required=True)\nparser.add_argument(\"--backup-dir\", required=True)\nparser.add_argument(\"--repo\", required=True)\nparser.add_argument(\"--rig-dir\", required=True)\nparser.add_argument(\"--validate-kind\", default=\"rule\",\n                    choices=(\"skill\", \"command\", \"opencode-command\", \"docs\", \"rule\"))\nparser.add_argument(\"--allow-missing-provenance\", action=\"store_true\")\nparser.add_argument(\"--dry-run\", action=\"store_true\")\nargs = parser.parse_args()\n\ntarget = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))\nrepo = pathlib.Path(os.path.abspath(os.path.expanduser(args.repo)))\nrig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))\nhome = pathlib.Path(os.path.abspath(os.path.expanduser(\"~\")))\ncontent_file = pathlib.Path(args.content)\nbackup_dir = pathlib.Path(args.backup_dir)\n\nif args.target.rstrip().endswith(\"/\"):\n    print(\"refused: target is directory-shaped \" + args.target)\n    print(\"reason: name the exact file the rule belongs in; a directory path \"\n          \"must not be written as a file\")\n    raise SystemExit(9)\n\nif os.path.islink(str(target)):\n    print(\"refused: symlinked target \" + str(target))\n    print(\"reason: writing would follow the link or replace it and destroy the \"\n          \"link; emit a patch instead\")\n    raise SystemExit(8)\n\ndangling = dangling_component(target)\nif dangling is not None:\n    print(\"refused: dangling symlink in target path: \" + str(dangling))\n    print(\"reason: the target's parent chain is incomplete; emit a patch instead\")\n    raise SystemExit(8)\n\nkind = derive_kind(target, repo, rig_dir)\nif args.validate_kind != kind:\n    print(\"notice: --validate-kind %s does not match the target class %s; \"\n          \"using %s\" % (args.validate_kind, kind, kind))\n\nfolded_name = target.name.casefold()\nif folded_name in {item.casefold() for item in TRANSIENT} \\\n        or folded_name.startswith(\".snapshot-draft-\"):\n    print(\"refused: transient target \" + str(target))\n    print(\"reason: the file is regenerated or archived; a rule parked there \"\n          \"disappears\")\n    print(\"durable alternative: \" + DURABLE_ALTERNATIVE)\n    raise SystemExit(5)\n\nsensitivity = sensitivity_of(target, repo, rig_dir, home)\nif sensitivity != \"project\":\n    print(\"refused: \" + sensitivity + \" target \" + str(target))\n    print(\"reason: the target guard delivers a human-applicable patch; the \"\n          \"blocked write is the delivery format\")\n    print(\"delivery: patch\")\n    raise SystemExit(6)\n\nif target.exists() and not target.is_file():\n    print(\"refused: target is a directory or not a regular file \" + str(target))\n    print(\"reason: name the exact file the rule belongs in; a directory cannot \"\n          \"hold one atomic change\")\n    raise SystemExit(9)\n\nblocked = blocked_ancestor(target)\nif blocked is not None:\n    print(\"refused: an ancestor of the target is not a directory: \" + str(blocked))\n    print(\"reason: the target's parent chain is incomplete; name a file in an \"\n          \"existing directory\")\n    raise SystemExit(9)\n\ntry:\n    new_text = content_file.read_text(encoding=\"utf-8\")\nexcept OSError as error:\n    print(\"refused: cannot read content \" + str(content_file))\n    print(\"reason: \" + str(error))\n    raise SystemExit(2)\n\nold_bytes = target.read_bytes() if target.is_file() else None\nold_text = old_bytes.decode(\"utf-8\", \"replace\") if old_bytes is not None else None\n\nif old_bytes is not None and old_bytes == new_text.encode(\"utf-8\"):\n    print(\"already present: \" + str(target))\n    raise SystemExit(0)\n\n# Compare exact lines for provenance, not a whitespace/punctuation fold. A\n# reorder, deletion, or indentation edit is a real change and must be written;\n# only byte-identical content short-circuits above.\nremoved = []\nif old_text is not None:\n    # Count lines, not set membership: a second copy of a line already present\n    # elsewhere is an addition, not part of a pure deletion.\n    remaining = {}\n    for line in old_text.splitlines():\n        if line.strip():\n            remaining[line] = remaining.get(line, 0) + 1\n    added = []\n    for line in new_text.splitlines():\n        if not line.strip():\n            continue\n        if remaining.get(line, 0):\n            remaining[line] -= 1\n        else:\n            added.append(line)\n    removed = [line for line, count in remaining.items() for _ in range(count)]\nelse:\n    added = [line for line in new_text.splitlines() if line.strip()]\n\n# A genuine pure removal deletes rule content, leaves every provenance line\n# intact, and adds no replacement. Deleting a provenance line or repeating a\n# line already present is not a pure removal and must satisfy the gate.\npure_removal = False\nif old_text is not None and not added and removed:\n    pure_removal = not any(is_provenance_line(line) for line in removed)\nif kind in (\"rule\", \"skill\", \"command\", \"opencode-command\") \\\n        and not args.allow_missing_provenance and not pure_removal:\n    missing = provenance_problems(\"\\n\".join(added))\n    if missing:\n        print(\"refused: missing provenance in \" + str(target))\n        for problem in missing:\n            print(\"  - \" + problem)\n        print(\"reason: every codified rule records its approving date, tier, \"\n              \"and evidence so it can be reverted; use \"\n              \"--allow-missing-provenance only for a deliberate exception\")\n        raise SystemExit(7)\n\nif args.dry_run:\n    print(\"dry-run: would write \" + str(target))\n    print(\"dry-run: validation kind is \" + kind)\n    raise SystemExit(0)\n\nbackup_dir.mkdir(parents=True, exist_ok=True)\nstem = re.sub(r\"[^A-Za-z0-9._-]+\", \"_\", str(target)).strip(\"_\")[-120:] or \"target\"\nbackup = backup_dir / stem\nsuffix = 1\nwhile backup.exists():\n    backup = backup_dir / (stem + \".\" + str(suffix))\n    suffix += 1\nif old_bytes is not None:\n    backup.write_bytes(old_bytes)\n    print(\"backup: \" + str(backup))\nelse:\n    print(\"backup: none (new file)\")\n\ntarget.parent.mkdir(parents=True, exist_ok=True)\ntemporary = target.with_name(\".\" + target.name + \".rig-learn-tmp\")\ntry:\n    temporary.write_text(new_text, encoding=\"utf-8\")\n    os.replace(str(temporary), str(target))\nexcept OSError as error:\n    # Never leave the scratch file in the repository when the replace fails.\n    if temporary.exists():\n        temporary.unlink()\n    print(\"refused: could not replace \" + str(target))\n    print(\"reason: \" + str(error))\n    raise SystemExit(9)\n\nproblems, details = validate(target, kind)\nif problems:\n    if old_bytes is None:\n        try:\n            target.unlink()\n        except OSError:\n            pass\n    else:\n        target.write_bytes(old_bytes)\n    print(\"validation failed: \" + str(target))\n    for problem in problems:\n        print(\"  - \" + problem)\n    print(\"rolled-back: \" + str(target))\n    if old_bytes is None:\n        print(\"rolled-back: removed the new file\")\n    raise SystemExit(4)\n\nprint(\"applied: \" + str(target))\nif details:\n    print(details)\nprint(\"provenance-source: \" + str(pathlib.Path(args.content)))\nPY",
    "hook": "allow",
-   "line": 827,
+   "line": 839,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-learn.md"
   },
   {
    "command": "python3 - \"$@\" <<'PY'\nimport argparse\nimport datetime\nimport os\nimport pathlib\n\nDEFAULT_POLICY = (\n    \"[RIG_DIR]/processes/\",\n    \"[RIG_DIR]/rules/\",\n    \"[RIG_DIR]/contextual-tips.sh\",\n    \"[REPO]/.husky/\",\n    \"[REPO]/CLAUDE.md\",\n    \"[REPO]/.rigpath\",\n    \"[REPO]/.claude/hooks/\",\n)\nTRANSIENT = (\"CONTEXT_SNAPSHOT.md\", \"PROGRESS.md\", \"PROGRESS_archive.md\",\n             \"ERRORS.md\", \"ERRORS_archive.md\", \"RIG_GAPS.md\", \"LEARN_LOG.md\")\n\nparser = argparse.ArgumentParser()\nparser.add_argument(\"--rig-dir\", required=True)\nparser.add_argument(\"--repo\", default=\"\")\nparser.add_argument(\"--target\", required=True)\nparser.add_argument(\"--evidence\", required=True)\nparser.add_argument(\"--tier\", default=\"read\", choices=(\"read\", \"check\"))\nparser.add_argument(\"--backup\", default=\"\")\nparser.add_argument(\"--source\", default=\"\")\nparser.add_argument(\"--entry-title\", default=\"\")\nparser.add_argument(\"--dry-run\", action=\"store_true\")\nargs = parser.parse_args()\n\n\ndef same_identity(path, other):\n    try:\n        return os.path.samefile(str(path), str(other))\n    except OSError:\n        return False\n\n\ndef identity_key(path):\n    path = os.path.realpath(str(path))\n    missing = []\n    while not os.path.exists(path):\n        parent, name = os.path.split(path)\n        if parent == path:\n            break\n        missing.insert(0, name.casefold())\n        path = parent\n    try:\n        info = os.stat(path)\n    except OSError:\n        return None\n    return (info.st_dev, info.st_ino, tuple(missing))\n\n\ndef within(path, root):\n    root_key = identity_key(root)\n    if root_key is None:\n        return False\n    current = pathlib.Path(os.path.realpath(str(path)))\n    while True:\n        if identity_key(current) == root_key:\n            return True\n        parent = current.parent\n        if parent == current:\n            return False\n        current = parent\n\n\ndef sensitivity_of(target, rig_dir, repo, home):\n    policy = rig_dir / \"rules\" / \"protected-paths.txt\"\n    entries = list(DEFAULT_POLICY)\n    if policy.is_file():\n        for line in policy.read_text(encoding=\"utf-8\").splitlines():\n            line = line.strip()\n            if line and not line.startswith(\"#\") and line not in entries:\n                entries.append(line)\n    resolved = pathlib.Path(os.path.realpath(str(target)))\n    for entry in entries:\n        if entry.startswith(\"[RIG_DIR]/\"):\n            base, rest = rig_dir, entry[len(\"[RIG_DIR]/\"):]\n        elif entry.startswith(\"[REPO]/\"):\n            if repo is None:\n                continue\n            base, rest = repo, entry[len(\"[REPO]/\"):]\n        else:\n            continue\n        candidate = base / rest\n        if rest.endswith(\"/\"):\n            if within(resolved, candidate):\n                return \"protected\"\n        elif same_identity(resolved, candidate):\n            return \"protected\"\n    for root in (home / \".claude\" / \"skills\", home / \".agents\" / \"skills\",\n                 home / \".codex\" / \"skills\"):\n        if within(resolved, root):\n            return \"shared\"\n    if same_identity(resolved, home / \".claude\" / \"CLAUDE.md\") \\\n            or same_identity(resolved, home / \".codex\" / \"AGENTS.md\"):\n        return \"shared\"\n    return \"project\"\n\n\ndef repo_governed(path):\n    # Without --repo the recorder cannot resolve [REPO]/ policy entries, so a\n    # repo-governed target or source must refuse instead of silently\n    # classifying as project.\n    parts = [part.casefold() for part in path.parts]\n    if path.name.casefold() in (\"claude.md\", \".rigpath\"):\n        return True\n    if \".husky\" in parts:\n        return True\n    return \".claude\" in parts and \"hooks\" in parts\n\n\nrig_dir = pathlib.Path(os.path.abspath(os.path.expanduser(args.rig_dir)))\nrepo = (pathlib.Path(os.path.abspath(os.path.expanduser(args.repo)))\n        if args.repo else None)\nhome = pathlib.Path(os.path.abspath(os.path.expanduser(\"~\")))\ntarget = pathlib.Path(os.path.abspath(os.path.expanduser(args.target)))\nsource = (pathlib.Path(os.path.abspath(os.path.expanduser(args.source)))\n          if args.source else None)\n\nif repo is None:\n    for label, candidate in ((\"target\", target), (\"source\", source)):\n        if candidate is not None and repo_governed(candidate):\n            print(\"refused: --repo is required to classify the \" + label + \" \"\n                  + str(candidate))\n            print(\"reason: a repository-governed path cannot be classified \"\n                  \"without the repository root; rerun with --repo <repo>\")\n            raise SystemExit(6)\n\nfolded_name = target.name.casefold()\nif folded_name in {item.casefold() for item in TRANSIENT} \\\n        or folded_name.startswith(\".snapshot-draft-\"):\n    print(\"refused: transient target \" + str(target))\n    print(\"reason: no apply happened in a regenerated or archived file; record \"\n          \"the durable target instead\")\n    raise SystemExit(5)\n\nsensitivity = sensitivity_of(target, rig_dir, repo, home)\nif sensitivity != \"project\":\n    print(\"refused: \" + sensitivity + \" target \" + str(target))\n    print(\"reason: no apply happened to this target, so it must not be logged as \"\n          \"applied\")\n    print(\"delivery: whoever applies the hand-off records it and names the \"\n          \"pending destination\")\n    raise SystemExit(6)\n\nif source is not None:\n    source_sensitivity = sensitivity_of(source, rig_dir, repo, home)\n    if source_sensitivity != \"project\":\n        print(\"refused: \" + source_sensitivity + \" source \" + str(source))\n        print(\"reason: marking a protected or shared source would write a \"\n              \"governed file; mark the durable project source instead\")\n        raise SystemExit(6)\n\nif args.dry_run:\n    print(\"dry-run: would record \" + args.target)\n    raise SystemExit(0)\n\ntoday = datetime.date.today().isoformat()\nlog = rig_dir / \"memory\" / \"LEARN_LOG.md\"\nlog.parent.mkdir(parents=True, exist_ok=True)\nif not log.is_file():\n    log.write_text(\n        \"# Learn log\\n\\n\"\n        \"Changes promoted by `/rig-learn`, with the evidence that justified each\\n\"\n        \"one and the backup that reverts it. Append-only.\\n\\n\",\n        encoding=\"utf-8\")\nrecord = []\nrecord.append(\"## [\" + today + \"] - \" + target.name)\nrecord.append(\"\")\nrecord.append(\"- **Target**: `\" + str(target) + \"`\")\nrecord.append(\"- **Approved**: \" + today)\nrecord.append(\"- **Tier**: \" + args.tier)\nrecord.append('- **Evidence**: \"' + args.evidence + '\"')\nrecord.append(\"- **Backup**: \" + (\"`\" + args.backup + \"`\" if args.backup\n                                 else \"none (new file)\"))\nrecord.append(\"- **Revert**: restore the backup, or remove the added lines when \"\n              \"there is no backup\")\nrecord.append(\"\")\nwith log.open(\"a\", encoding=\"utf-8\") as handle:\n    handle.write(\"\\n\".join(record) + \"\\n\")\nprint(\"recorded: \" + str(log))\n\nif source is None or not args.entry_title:\n    raise SystemExit(0)\n\nif not source.is_file():\n    print(\"source not marked: not a file: \" + str(source))\n    raise SystemExit(0)\nlines = source.read_text(encoding=\"utf-8\").splitlines()\nmarker = \"[learned: \" + target.name + \"]\"\nfor index, line in enumerate(lines):\n    if line.startswith(\"## \") and args.entry_title in line:\n        if \"[learned:\" in line:\n            print(\"already marked: \" + str(source))\n            raise SystemExit(0)\n        lines[index] = line.rstrip() + \" \" + marker\n        source.write_text(\"\\n\".join(lines) + \"\\n\", encoding=\"utf-8\")\n        print(\"marked: \" + str(source))\n        raise SystemExit(0)\nprint(\"source not marked: no heading contains: \" + args.entry_title)\nPY",
    "hook": "allow",
-   "line": 1391,
+   "line": 1403,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-learn.md"
   },
@@ -264,49 +264,49 @@
   {
    "command": "REPO=$(git rev-parse --show-toplevel)\nDOCS_DIR=\"$REPO/docs/features\"\nls \"$DOCS_DIR/\" 2>/dev/null | grep -i \"<keyword>\" || true\ngrep -ril \"<keyword>\" \"$DOCS_DIR/\" 2>/dev/null || true",
    "hook": "allow",
-   "line": 51,
+   "line": 59,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
   {
    "command": "grep -i \"<keyword>\" \"$RIG_DIR/memory/DECISIONS.md\" 2>/dev/null | head -10 || true",
    "hook": "allow",
-   "line": 64,
+   "line": 72,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
   {
    "command": "grep -i \"<keyword>\" \"$RIG_DIR/memory/ERRORS.md\" 2>/dev/null | head -10 || true",
    "hook": "allow",
-   "line": 70,
+   "line": 78,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
   {
    "command": "grep -i \"<keyword>\" \"$RIG_DIR/memory/PROGRESS.md\" 2>/dev/null | head -5 || true",
    "hook": "allow",
-   "line": 77,
+   "line": 85,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
   {
    "command": "command -v jq >/dev/null 2>&1 || {\n  echo \"rig-recon needs jq for the merged-PR sweep; install jq and retry.\" >&2\n  exit 1\n}\ngh pr list --state merged --limit 200 --json number,title,body,mergedAt \\\n  | jq '.[] | select(.title + .body | ascii_downcase | contains(\"<keyword>\"))'",
    "hook": "allow",
-   "line": 92,
+   "line": 100,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
   {
    "command": "git log --oneline --all | grep -i \"<keyword>\"",
    "hook": "allow",
-   "line": 113,
+   "line": 121,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
   {
    "command": "# File name matches\nfind . -name \"*<keyword>*\" -not -path \"*/node_modules/*\" -not -path \"*/.git/*\"\n\n# Content matches (top files by hit count)\ngrep -rl --include=\"*.md\" --include=\"*.ts\" --include=\"*.js\" \\\n  --include=\"*.py\" --include=\"*.sh\" \"<keyword>\" . \\\n  | grep -v \"node_modules\\|\\.git\"",
    "hook": "allow",
-   "line": 127,
+   "line": 135,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-recon.md"
   },
@@ -516,126 +516,126 @@
   {
    "command": "ls .github/ISSUE_TEMPLATE/ 2>/dev/null",
    "hook": "allow",
-   "line": 87,
+   "line": 90,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || {\n  status=$?\n  [ \"$status\" -eq 3 ] || exit 1\n  PR_LABELS=\n}",
    "hook": "allow",
-   "line": 121,
+   "line": 124,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "gh label list --repo $(gh repo view --json nameWithOwner -q .nameWithOwner)",
    "hook": "allow",
-   "line": 144,
+   "line": 147,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "gh label create \"type: feat\" --color \"#0e8a16\" --description \"New functionality\" --repo \"[owner/repo]\"",
    "hook": "allow",
-   "line": 159,
+   "line": 162,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "git branch --show-current\ngit status --short",
    "hook": "allow",
-   "line": 172,
+   "line": 175,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# branch-case-rename:start\nrename_branch_case_safe() {\n  local desired_branch=\"$1\"\n  local current_branch current_folded desired_folded slug temp_base temp_branch suffix rename_status\n\n  current_branch=$(git branch --show-current) || return\n  if [[ -z \"$current_branch\" ]]; then\n    echo \"Cannot rename a detached HEAD.\" >&2\n    return 1\n  fi\n\n  current_folded=$(printf '%s' \"$current_branch\" | LC_ALL=C tr '[:upper:]' '[:lower:]')\n  desired_folded=$(printf '%s' \"$desired_branch\" | LC_ALL=C tr '[:upper:]' '[:lower:]')\n\n  if [[ \"$current_branch\" != \"$desired_branch\" && \"$current_folded\" == \"$desired_folded\" ]]; then\n    slug=$(printf '%s' \"$current_branch\" | LC_ALL=C tr -c '[:alnum:]._- ' '-' | tr ' ' '-')\n    temp_base=\"tmp/${slug}-rename\"\n    temp_branch=\"$temp_base\"\n    suffix=0\n    while git show-ref --verify --quiet \"refs/heads/$temp_branch\"; do\n      suffix=$((suffix + 1))\n      temp_branch=\"${temp_base}-${suffix}\"\n    done\n\n    git branch -m \"$temp_branch\" || return\n    rename_status=0\n    git branch -m \"$desired_branch\" || rename_status=$?\n    if [[ \"$rename_status\" -ne 0 ]]; then\n      if git branch -m \"$current_branch\"; then\n        echo \"Rename to '$desired_branch' failed; restored '$current_branch'.\" >&2\n      else\n        echo \"Rename to '$desired_branch' failed and rollback failed; branch remains '$temp_branch'.\" >&2\n      fi\n      return \"$rename_status\"\n    fi\n    return 0\n  fi\n\n  git branch -m \"$desired_branch\"\n}\n# branch-case-rename:end\n\nrename_branch_case_safe \"[desired-branch-name]\"",
    "hook": "allow",
-   "line": 182,
+   "line": 185,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"",
    "hook": "allow",
-   "line": 237,
+   "line": 240,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "REMOTE=$(bin/rig base-remote) || exit 1\ngit fetch \"$REMOTE\" \"$BASE\" --quiet 2>/dev/null || true\nAHEAD=$(git rev-list HEAD..\"$REMOTE/$BASE\" --count 2>/dev/null || echo 0)",
    "hook": "allow",
-   "line": 243,
+   "line": 246,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "  git rebase \"$REMOTE/$BASE\"",
    "hook": "allow",
-   "line": 256,
+   "line": 259,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# Read lint-command from CLAUDE.md, or try common linters:\n# npm run lint / eslint . / ruff check . / flake8 / shellcheck",
    "hook": "allow",
-   "line": 288,
+   "line": 291,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# Use the test command from CLAUDE.md or the project's standard:\n# npm test / pytest / bats tests/test_<scope>.bats / etc.",
    "hook": "allow",
-   "line": 302,
+   "line": 305,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# ship-verify-run:start\nREPO=$(git rev-parse --show-toplevel)\ncd \"$REPO\" || exit 1\nBASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\ngit fetch \"$REMOTE\" \"$BASE\" || exit 1\nif TASK_INVENTORY_JSON=$(\"$REPO/bin/rig\" task inventory --json); then\n  RIG_DIR=$(printf '%s' \"$TASK_INVENTORY_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"rig_dir\"])')\nelif [ -f \"$REPO/.rigpath\" ]; then\n  RIG_DIR=$(cat \"$REPO/.rigpath\")\n  case \"$RIG_DIR\" in /*) ;; *) RIG_DIR=\"$REPO/$RIG_DIR\" ;; esac\nelse\n  RIG_DIR=\"$REPO/.rig\"\nfi\nrig_verify_evidence --repo \"$REPO\" --rig-dir \"$RIG_DIR\" --base \"$REMOTE/$BASE\"\n# ship-verify-run:end",
    "hook": "allow",
-   "line": 324,
+   "line": 327,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# ship-changed-paths:start\ncd \"$REPO\" || exit 1\nset -o pipefail\nREMOTE=$(bin/rig base-remote) || exit 1\ngit fetch \"$REMOTE\" \"$BASE\" || exit 1\n{ git diff --name-only \"$REMOTE/$BASE\"...HEAD || exit 1;\n  git diff --cached --name-only || exit 1;\n  git diff --name-only || exit 1;\n  git ls-files --others --exclude-standard || exit 1; } | sort -u || exit 1\n# ship-changed-paths:end",
    "hook": "allow",
-   "line": 465,
+   "line": 468,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "grep -Ec \"Auto-logged by (post-tool|post-commit) hook\" \"$RIG_DIR/memory/PROGRESS.md\" 2>/dev/null || echo 0",
    "hook": "allow",
-   "line": 523,
+   "line": 526,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "cd \"$REPO\" || exit 1\nset -o pipefail\nREMOTE=$(bin/rig base-remote) || exit 1\ngit fetch \"$REMOTE\" \"$BASE\" || exit 1\n{ git diff --name-only \"$REMOTE/$BASE\"...HEAD || exit 1;\n  git diff --cached --name-only || exit 1;\n  git diff --name-only || exit 1;\n  git ls-files --others --exclude-standard || exit 1; } | sort -u || exit 1",
    "hook": "allow",
-   "line": 538,
+   "line": 541,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "if [[ \"$PR_HOST\" == \"github\" ]]; then\n  CURRENT_BRANCH=$(git branch --show-current)\n  PR_JSON=$(gh pr list --head \"$CURRENT_BRANCH\" --json number,body --limit 1 2>/dev/null || echo \"[]\")\nfi",
    "hook": "allow",
-   "line": 575,
+   "line": 578,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "env -u YARN_NO_PROXY <original yarn command>",
    "hook": "allow",
-   "line": 593,
+   "line": 596,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "cat > /tmp/ship-commit-msg.txt << 'EOF'\n[approved commit message]\nEOF\nREPO=$(git rev-parse --show-toplevel)\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
    "hook": "allow",
-   "line": 726,
+   "line": 729,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -643,35 +643,35 @@
    "command": "RIG_COMMIT_POLICY=guarded git commit -F /tmp/ship-commit-msg.txt",
    "gate": "commit",
    "hook": "deny",
-   "line": 735,
+   "line": 738,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "   gh issue comment [N] --body \"Implemented in PR #[M].\n\n   Actual scope: [one sentence on what was actually built]\n   Deviations: [any changes from the original issue description, or 'none']\"",
    "hook": "allow",
-   "line": 780,
+   "line": 783,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" ]] || exit 1\nBASE=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null | head -1)\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1\nCOUNT=$(git rev-list --count \"$REMOTE/$BASE\"..HEAD 2>/dev/null || echo 0)\ncat <<EOF\nBranch:       $BRANCH\nPushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)\nRange:        $REMOTE/$BASE..HEAD\nBase branch:  $BASE\n\nManual PR checklist (pr-host: none):\n- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.\n- [ ] Title: <type(scope): description> with the configured tracker reference.\n- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.\n- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.\n- [ ] Labels: apply the project's type:/area: conventions when the host supports them.\n- [ ] Request review, then merge through the host's own flow.\nEOF\ngit log --oneline \"$REMOTE/$BASE\"..HEAD",
    "hook": "allow",
-   "line": 804,
+   "line": 807,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "CURRENT_BRANCH=$(git branch --show-current)\nEXISTING_PR=$(gh pr list --head \"$CURRENT_BRANCH\" --json number,title,url --jq '.[0]' 2>/dev/null || echo \"\")",
    "hook": "allow",
-   "line": 835,
+   "line": 838,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "PR_NUMBER=$(echo \"$EXISTING_PR\" | python3 -c \"import json,sys; print(json.load(sys.stdin)['number'])\" 2>/dev/null || echo \"\")\nPR_BODY=$(gh pr view \"$PR_NUMBER\" --json body -q .body 2>/dev/null || echo \"\")\nBASE=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nCOMMITS=$(git log \"$REMOTE/${BASE}\"..HEAD --format=\"%s\" 2>/dev/null)",
    "hook": "allow",
-   "line": 845,
+   "line": 848,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -679,21 +679,21 @@
    "command": "python3 -c 'import json,sys; json.dump({\"title\": sys.argv[1], \"body\": open(sys.argv[2]).read()}, open(sys.argv[3], \"w\"))' \\\n  \"[updated title]\" /tmp/ship-pr-body.md /tmp/ship-pr-payload.json\ngh api repos/{owner}/{repo}/pulls/[N] --method PATCH --input /tmp/ship-pr-payload.json\ngh pr view [N] --json title,body",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 878,
+   "line": 881,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# Check both common paths (GitHub accepts both)\nREPO=$(git rev-parse --show-toplevel)\ncat \"$REPO/.github/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/.github/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || \\\ncat \"$REPO/docs/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/docs/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || \\\ncat \"$REPO/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || echo \"\"",
    "hook": "allow",
-   "line": 895,
+   "line": 898,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" && \"$BRANCH\" != \"$BASE\" ]] || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1",
    "hook": "allow",
-   "line": 982,
+   "line": 985,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -701,21 +701,21 @@
    "command": "cat > /tmp/ship-pr-body.md << 'EOF'\n[filled-in template or fallback]\nEOF\ngh pr create \\\n  --title \"type(scope): description\" \\\n  --body-file /tmp/ship-pr-body.md \\\n  --base [BASE_BRANCH] \\\n  --label \"type: [type]\" \\\n  --label \"area: [area]\"",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 1001,
+   "line": 1004,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "REPO=$(git rev-parse --show-toplevel)\nPR_NUMBER=[N]\nTRACKER_JSON=$(python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\") || exit 1\nTRACKING=$(printf '%s' \"$TRACKER_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"tracker\"])') || exit 1\nREVIEW_DIR=$(mktemp -d)\nPR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {\n  status=$?\n  [ \"$status\" -eq 3 ] || exit 1\n  PR_LABELS=\n}\ngh pr view \"$PR_NUMBER\" --json number,state,isDraft,headRefOid,title,body,labels,commits > \"$REVIEW_DIR/pr.json\"\ngh pr diff \"$PR_NUMBER\" --name-only > \"$REVIEW_DIR/files.txt\" || exit 1\nREVIEW_ARGS=(--pr \"$REVIEW_DIR/pr.json\" --files \"$REVIEW_DIR/files.txt\" --issue-tracking \"$TRACKING\" --payload-out \"$REVIEW_DIR/payload.json\")\nif [ -n \"$PR_LABELS\" ]; then\n  REVIEW_ARGS+=(--pr-labels \"$PR_LABELS\")\nfi\nif [[ \"$TRACKING\" == github ]] && gh api graphql \\\n  -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:50){nodes{number}}}}}' \\\n  -F o='{owner}' -F r='{repo}' -F n=\"$PR_NUMBER\" > \"$REVIEW_DIR/closing.json\"; then\n  REVIEW_ARGS+=(--closing \"$REVIEW_DIR/closing.json\")\nfi\n\"$REPO/bin/rig\" pr review-metadata \"${REVIEW_ARGS[@]}\"\necho \"review exit: $?\"",
    "hook": "allow",
-   "line": 1030,
+   "line": 1033,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "gh pr view \"$PR_NUMBER\" --json state,mergedAt",
    "hook": "allow",
-   "line": 1135,
+   "line": 1138,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -897,7 +897,7 @@
   {
    "command": "   gh issue list --state all --search \"$TITLE_OR_PHRASE\" --limit 20 --json number,title,state,url",
    "hook": "allow",
-   "line": 687,
+   "line": 730,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-sweep.md"
   },
@@ -905,7 +905,7 @@
    "command": "# Repeat --label once per label; omit it entirely when the label set is empty.\ngh issue create --title \"$TITLE\" --body-file \"$BODY_FILE\" --label \"$LABEL\"",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 699,
+   "line": 742,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-sweep.md"
   },
@@ -1262,14 +1262,14 @@
   {
    "command": "cd \"$REPO\"\nUPGRADE_BRANCH=\"chore/rig-upgrade-$EXPECTED_VERSION\"\ngit checkout -b \"$UPGRADE_BRANCH\"",
    "hook": "allow",
-   "line": 2146,
+   "line": 2147,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\nRIG_STAGE_PATHS=()\n_rig_stage_candidate() {\n  local p=\"$1\"\n  case \"$p\" in\n    \"\"|.git/*) return 0 ;;\n    .rig/*) [[ \"$TRACKING\" == \"repo\" ]] || return 0 ;;\n  esac\n  # Keep a path that exists, or one git still tracks (a Rig-removed file).\n  if [[ ! -e \"$p\" && -z \"$(git ls-files -- \"$p\")\" ]]; then return 0; fi\n  if git check-ignore -q -- \"$p\"; then return 0; fi\n  if [[ -z \"$(git status --porcelain -- \"$p\")\" ]]; then return 0; fi\n  RIG_STAGE_PATHS+=(\"$p\")\n}\nfor p in ${RIG_WRITTEN_PATHS[@]+\"${RIG_WRITTEN_PATHS[@]}\"}; do\n  _rig_stage_candidate \"$p\"\ndone\nRIG_REAL_STAGED=${#RIG_STAGE_PATHS[@]}\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  for p in .rig/VERSION .rig/memory/.rig-manifest .rig/memory/.rig-manifest.json \\\n           .rig/install-targets.json .rig/contextual-tips.sh; do\n    _rig_stage_candidate \"$p\"\n  done\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 && \"$RIG_REAL_STAGED\" -eq 0 ]]; then\n  # RIG_WRITTEN_PATHS named nothing that changed (e.g. the accumulators were\n  # lost between shell sessions), so only VERSION/manifest bookkeeping would\n  # be committed without the content it describes.\n  echo \"❌ Only .rig bookkeeping files would be staged; RIG_WRITTEN_PATHS names none of the upgraded files.\"\n  echo \"   Nothing staged. Re-derive RIG_WRITTEN_PATHS from Phase 2, or stage the upgrade's files explicitly.\"\n  RIG_STAGE_PATHS=()\nfi\nif [[ ${#RIG_STAGE_PATHS[@]} -gt 0 ]]; then\n  git add -A -- \"${RIG_STAGE_PATHS[@]}\"\nfi\ngit diff --cached --stat\n\n# Anything else changed under Rig-managed paths is listed, never auto-staged:\n# installer edits that print no path (settings.json hook wiring, [REPO_ROOT]\n# substitution, CLAUDE.md rewrites, the .codex/config.toml fallback merge,\n# executable-bit fixes) as well as unrelated user edits. The user decides.\nRIG_MANAGED_PATHSPECS=(.claude .husky .agents .codex .github .gitleaks.toml .mcp.json \\\n  ':(glob).opencode/commands/rig-*.md' ':(glob).opencode/skills/rig-*/SKILL.md' \\\n  CLAUDE.md PROJECT_BRIEF.md docs/INDEX.md docs/features 'bin/rig*')\nif [[ \"$TRACKING\" == \"repo\" ]]; then\n  RIG_MANAGED_PATHSPECS+=(.rig)\nfi\nRIG_LEFTOVER=$(git status --porcelain --untracked-files=all -- \"${RIG_MANAGED_PATHSPECS[@]}\" \\\n  ':(exclude).claude/settings.local.json' ':(exclude).claude/worktrees' \\\n  | awk 'substr($(0), 2, 1) != \" \"' || true)\nif [[ -n \"$RIG_LEFTOVER\" ]]; then\n  echo \"Not staged — other changes under Rig-managed paths (review each; stage only what you intend):\"\n  printf '%s\\n' \"$RIG_LEFTOVER\"\nfi",
    "hook": "allow",
-   "line": 2164,
+   "line": 2165,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
@@ -1277,14 +1277,14 @@
    "command": "cd \"$REPO\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]\"",
    "gate": "commit",
    "hook": "deny",
-   "line": 2231,
+   "line": 2232,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },
   {
    "command": "cd \"$REPO\"\ngit push -u origin \"$UPGRADE_BRANCH\"\ngh pr create --base \"$BASE_BRANCH\" --head \"$UPGRADE_BRANCH\" \\\n  --title \"chore(rig): upgrade to $EXPECTED_VERSION\" \\\n  --body \"Upgrades The Rig from $CURRENT_VERSION to $EXPECTED_VERSION. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 2241,
+   "line": 2242,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-upgrade.md"
   },

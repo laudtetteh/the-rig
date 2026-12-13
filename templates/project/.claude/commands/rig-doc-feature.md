@@ -33,7 +33,15 @@ Examples:
 /rig-doc-feature Stripe webhook handler
 ```
 
-If no argument is given, ask: **"Which feature should I document?"**
+If no argument is given, use the decision contract at
+`$RIG_DIR/rules/decision-prompts.md`:
+
+```text
+DECISION — Which feature should I document?
+1. The feature most recently changed on this branch (Recommended) — derive it from `git log`
+2. A feature named in `docs/INDEX.md`
+3. Type your own answer: name the feature, route, or file
+```
 
 ---
 

@@ -15,7 +15,14 @@ Show the documentation index for this project without loading full doc files.
 1. Read `$DOCS_DIR/INDEX.md`.
    - If absent: say "No `<repo>/docs/INDEX.md` found. Create one with a one-liner per file in `<repo>/docs/`. Use `features/` only for product feature traces. Use `runbooks/` for repeatable operational procedures, `reports/` for one-off validation/audit/status reports, `spikes/` for research packages, and `agent-ops/` for Rig/Claude/Codex/browser/MCP operating notes."
 2. Display the table.
-3. Offer: "Which doc should I load into context?"
+3. Use the decision contract at `$RIG_DIR/rules/decision-prompts.md`:
+
+   ```text
+   DECISION — Which doc should I load into context?
+   1. `docs/INDEX.md` (Recommended) — the index names every doc
+   2. The most recently modified doc under `docs/`
+   3. Type your own answer: name the doc or path
+   ```
 
 ## Usage
 
