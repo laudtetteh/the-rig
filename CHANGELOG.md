@@ -9,6 +9,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.39.0] — 2026-12-12
+
+### Added
+
+- A pre-install baseline is captured before the first write of a layer, so a future uninstall can reverse exactly what the installer changed. The record is two-phase: every `before` descriptor (path state, mode, hash, merged-config bytes, ignore pre-counts) is written and fsynced before the first mutation, and `after` is filled only on the same success gate that writes the layer state; the JSON is written last, mode 0600, never rewritten, and a crash leaves `complete: false`. Capture runs only on a genuine first install — an upgrade, `--preflight`, agent-plan, or a refused run never starts one — and an upgrade that creates a layer without a baseline now warns that the layer is not uninstallable instead of staying silent. A refused capture stages blobs outside the target and removes them, so pre-install config bytes cannot land in the project or the index (#1075).
+
 ## [1.38.1] — 2026-12-12
 
 ### Added
