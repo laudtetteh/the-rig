@@ -7804,8 +7804,6 @@ upgrade_migrations() {
   RIG_MIGRATIONS_ROOT="$root" \
   RIG_MIGRATIONS_RIG_DIR="$rigdir" \
   RIG_MIGRATIONS_INSTALLER="${RIG_INSTALLER_SRC:-$root}" \
-  RIG_MIGRATIONS_CLAUDE_ROOT="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
-  RIG_MIGRATIONS_CODEX_ROOT="${CODEX_HOME:-$HOME/.codex}" \
     python3 - "$@" <<'PY'
 import json
 import os
@@ -7816,9 +7814,24 @@ import sys
 RIG_DIR = os.path.realpath(os.environ["RIG_MIGRATIONS_RIG_DIR"])
 ROOT = os.path.realpath(os.environ["RIG_MIGRATIONS_ROOT"])
 INSTALLER = os.path.realpath(os.environ["RIG_MIGRATIONS_INSTALLER"])
+HOME = os.path.expanduser("~")
+
+
+def _provider_root(variable, fallback):
+    """Resolve a provider root exactly as install.sh and doctor do (#706).
+
+    The Codex global layer lives under the Codex global manifest root, which
+    defaults to ~/.agents -- not the ~/.codex instruction root (#828).
+    """
+
+    value = os.environ.get(variable, "").strip().rstrip("/")
+    base = os.path.expanduser(value) if value else os.path.join(HOME, fallback)
+    return os.path.realpath(base)
+
+
 GLOBAL_ROOTS = (
-    ("global:claude", os.path.expanduser(os.environ["RIG_MIGRATIONS_CLAUDE_ROOT"])),
-    ("global:codex", os.path.expanduser(os.environ["RIG_MIGRATIONS_CODEX_ROOT"])),
+    ("global:claude", _provider_root("CLAUDE_CONFIG_DIR", ".claude")),
+    ("global:codex", _provider_root("CODEX_HOME", ".agents")),
 )
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 

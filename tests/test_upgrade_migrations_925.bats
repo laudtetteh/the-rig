@@ -798,6 +798,25 @@ PY
   [ "$(cli_field "$output" 'document["layers"][1]["from"]')" = "1.32.0" ]
 }
 
+@test "rig upgrade migrations resolves the Codex global layer at ~/.agents" {
+  local case_dir="$TEST_ROOT/project" home="$TEST_ROOT/home"
+  make_cli_case "$case_dir" 1.32.0
+  mkdir -p "$home/.agents" "$home/.claude"
+  seed_state "$home/.agents/.rig-state.json" global codex - 1.32.0
+  seed_state "$home/.claude/.rig-state.json" global claude - 1.32.0
+
+  # CODEX_HOME is deliberately unset: the installer writes the Codex global
+  # layer under ~/.agents, not the ~/.codex instruction root. Looking at
+  # ~/.codex here would silently omit the layer while still reporting success.
+  run env -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$home" \
+    RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --layer all --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" '[row["layer"] for row in document["layers"]]')" \
+    = "['project', 'global:claude', 'global:codex']" ]
+  [ "$(cli_field "$output" 'document["layers"][2]["root"]')" \
+    = "$(cd "$home/.agents" && pwd -P)" ]
+}
+
 @test "rig upgrade migrations refuses with 69 when there is no layer state" {
   local case_dir="$TEST_ROOT/project"
   make_cli_case "$case_dir" 1.32.0
@@ -819,12 +838,20 @@ PY
 
   run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --layer nope
   [ "$status" -eq 64 ] || { echo "$output"; return 1; }
+  # Distinguish argument validation from the pre-change tree, which exits 64
+  # too but only because the verb did not exist.
+  [[ "$output" == *"--layer must be project or all"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"unexpected upgrade subcommand"* ]] || { echo "$output"; return 1; }
 
   run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations --from
   [ "$status" -eq 64 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"--from requires a value"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"unexpected upgrade subcommand"* ]] || { echo "$output"; return 1; }
 
   run env RIG_INSTALLER_SRC="$REPO_ROOT" "$case_dir/bin/rig" upgrade migrations extra
   [ "$status" -eq 64 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"unexpected argument: extra"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"unexpected upgrade subcommand"* ]] || { echo "$output"; return 1; }
 
   run "$case_dir/bin/rig" upgrade migrations --help
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }

@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `rig upgrade migrations` reports the versioned upgrade migration chain read-only: applied ids from each layer's `.rig-state.json`, the steps still pending, and any step the chain refuses for that layer. `--layer all` adds the global Claude and Codex layers, resolving the Codex root at `~/.agents` exactly as the installer writes it. The command never writes; applying the chain stays inside `install.sh`'s upgrade transaction, which owns the backup and manifest write a rewritten file needs (#925).
+
 ### Fixed
 
 - The OpenCode upgrade auto-detect now refuses a symlinked `.opencode` parent as well as a symlinked `.opencode/commands`, so a foreign tree reached through either link is never mistaken for an installed Rig project layer (#1098).
