@@ -116,8 +116,9 @@ record as a replacement for the other two.
 ## The migration runner
 
 `installer/migrations.py` applies ordered, idempotent upgrade steps and records
-the result in the state file. It is a standalone command; nothing in
-`install.sh` calls it yet.
+the result in the state file. `install.sh` calls `apply` once per global layer,
+under its writer lock and before that layer's copy loop; the read-only
+`rig upgrade migrations` surface uses `plan`.
 
 ### Commands
 
@@ -209,13 +210,23 @@ appends are not protected by this check.
   as `CLAUDE.md.rig-new` for a manual merge; `skip` when that sidecar already
   matches the current template.
 
-### What the runner does not do yet
+### What the runner does not do
 
 The shipped step rewrites files atomically but opens no backup/journal entry and
-writes no manifest entry. `install.sh` still owns the upgrade transaction, so the
-wiring slice must integrate the runner before the file-copy loop and, for any
-step that rewrites a file, write the manifest entry and journal the way #835
-does. Until then, a migrated global brain would keep a stale manifest baseline.
+writes no manifest entry. `install.sh` supplies the layer facts around it: it
+runs the chain before the file-copy loop, passes the pre-run installed version
+explicitly for each step's `FLOOR`, writes the new manifest baseline for every
+path a step rewrote, and records a report artifact so the run's journal names
+the change. A legacy layer with no state record keeps the copy-loop behavior
+until its first recorded run.
+
+Two limits remain, and both wait for the next slice. A rewritten file's
+pre-migration bytes are not copied into `.rig-backup`, so a crash between the
+step's atomic replace and the manifest write is recovered by re-running the
+idempotent step rather than by restoring content. The chain is wired for the
+Claude and Codex global layers only: the one shipped step migrates the global
+brain, and applying it at a project root would write the global core beside the
+project brain, so project-layer wiring waits for a project-layer step.
 
 ---
 
