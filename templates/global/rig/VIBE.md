@@ -383,6 +383,37 @@ complete list of bad prose.
 - "Excited to share"
 - "You've got this"
 
+## Switching mid-session
+
+The state file carries a revision, `epoch`, bumped by every `set`, `intensity`,
+and `off` write. `rig-vibe current --json` returns
+`{ok, schema_version, default, name, intensity, epoch}`; it is an additive read
+path, and `show` keeps its shipped key set.
+
+A switch takes effect at the next prompt, for the rest of the session, until the
+next switch:
+
+- **Claude Code:** the `UserPromptSubmit` hook reads `current`, compares the
+  revision with the one this session last received, and injects one
+  `Rig voice:` line when it changed. The per-session marker lives beside the
+  session records (`memory/sessions/.vibe-epoch-<anchor>`), never in the vibe
+  file, so two sessions cannot overwrite each other's position.
+- **Codex:** its `UserPromptSubmit` adapter delegates to that same canonical
+  hook, so it inherits the identical behaviour.
+- **OpenCode:** the `context` plugin runs per request and applies the same
+  comparison in process, keyed by `ses_` session ID.
+- **Compaction and `/clear`:** a context rebuild re-injects the active voice and
+  records the same revision, so the next prompt stays silent.
+
+A switch back to the shipped default (`reset`, or an explicit Avery/`normal`) or
+to `neutral` still injects one clearing line: it stops the previous voice
+instead of leaving it stale. An unchanged revision injects nothing.
+
+**Fallback:** a provider with no per-prompt surface, an install predating this
+release, or a disabled prompt hook gets the session-start injection only; there
+is no live switching there, and the next session is when a switch lands. The
+hooks never claim a switch a provider cannot deliver.
+
 ## Where the voice applies
 
 Narration only, and only where a sentence is already being written:

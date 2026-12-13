@@ -157,6 +157,7 @@ NAMES = tuple(entry["name"] for entry in CAST)
 ENTRIES = {entry["name"]: entry for entry in CAST}
 
 USAGE = """usage: rig-vibe [show] [--json]
+       rig-vibe current [--json]
        rig-vibe list [--json]
        rig-vibe set <name> [--intensity low|normal] [--json]
        rig-vibe preview <name> [--intensity low|normal] [--json]
@@ -249,10 +250,16 @@ def read_state(path):
     intensity = document.get("intensity")
     if intensity not in INTENSITIES:
         return None, "state_bad_intensity"
+    # `epoch` is additive: a schema-v1 file written before revision tracking
+    # has no epoch and is accepted as revision 0, never rewritten on read.
+    epoch = document.get("epoch", 0)
+    if type(epoch) is not int or epoch < 0:
+        return None, "state_schema"
     return {
         "schema_version": SCHEMA_VERSION,
         "name": name,
         "intensity": intensity,
+        "epoch": epoch,
         "set_at": set_at,
         "source": source,
     }, None
@@ -302,7 +309,7 @@ def print_view(state_view):
     sys.stdout.write("default: %s\n" % ("yes" if state_view["default"] else "no"))
 
 
-def write_state(path, name, intensity):
+def write_state(path, name, intensity, epoch):
     """Write the state atomically at 0600 in a 0700 parent. Raises StateError."""
     parent = os.path.dirname(path) or "."
     temporary = None
@@ -320,6 +327,7 @@ def write_state(path, name, intensity):
             "schema_version": SCHEMA_VERSION,
             "name": name,
             "intensity": intensity,
+            "epoch": epoch,
             "set_at": now_iso(),
             "source": "rig-vibe",
         }
@@ -417,6 +425,7 @@ def parse(argv):
     command = options.positional[0].lower() if options.positional else "show"
     if command not in (
         "show",
+        "current",
         "list",
         "set",
         "preview",
@@ -494,6 +503,51 @@ def command_show(options):
     return report_state(path, options.json)
 
 
+def current_document(state):
+    """The compact read path a per-prompt surface polls for a switch.
+
+    It adds a revision rather than changing `show`: existing output contracts
+    and their key sets stay exactly as shipped.
+    """
+    if state is None:
+        return {
+            "ok": True,
+            "schema_version": SCHEMA_VERSION,
+            "default": True,
+            "name": DEFAULT_NAME,
+            "intensity": DEFAULT_INTENSITY,
+            "epoch": 0,
+        }
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "default": False,
+        "name": state["name"],
+        "intensity": state["intensity"],
+        "epoch": state["epoch"],
+    }
+
+
+def command_current(options):
+    if options.arguments:
+        raise Usage('"current" takes no arguments')
+    path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
+    document = current_document(state)
+    if options.json:
+        emit_json(document)
+    else:
+        sys.stdout.write("name: %s\n" % document["name"])
+        sys.stdout.write("intensity: %s\n" % document["intensity"])
+        sys.stdout.write("epoch: %s\n" % document["epoch"])
+        sys.stdout.write(
+            "default: %s\n" % ("yes" if document["default"] else "no")
+        )
+    return EXIT_OK
+
+
 def command_list(options):
     if options.arguments:
         raise Usage('"list" takes no arguments')
@@ -540,15 +594,18 @@ def command_set(options):
         raise Usage('"set" takes one vibe name')
     name = resolve_name(options.arguments[0])
     path = state_path()
+    state, warning = read_state(path)
+    if warning:
+        warn(warning, path)
     if options.intensity is not None:
         intensity = resolve_intensity(options.intensity)
     else:
-        state, warning = read_state(path)
-        if warning:
-            warn(warning, path)
         intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    # Every write bumps the revision so a per-prompt surface can notice the
+    # switch without polling the name and intensity separately.
+    epoch = (state["epoch"] if state else 0) + 1
     try:
-        write_state(path, name, intensity)
+        write_state(path, name, intensity, epoch)
     except StateError as exc:
         return fail_state(str(exc), options.json)
     return report_state(path, options.json, use_disk=True)
@@ -604,8 +661,9 @@ def command_intensity(options):
     if warning:
         warn(warning, path)
     name = state["name"] if state else DEFAULT_NAME
+    epoch = (state["epoch"] if state else 0) + 1
     try:
-        write_state(path, name, intensity)
+        write_state(path, name, intensity, epoch)
     except StateError as exc:
         return fail_state(str(exc), options.json)
     return report_state(path, options.json)
@@ -619,8 +677,9 @@ def command_off(options):
     if warning:
         warn(warning, path)
     intensity = state["intensity"] if state else DEFAULT_INTENSITY
+    epoch = (state["epoch"] if state else 0) + 1
     try:
-        write_state(path, "neutral", intensity)
+        write_state(path, "neutral", intensity, epoch)
     except StateError as exc:
         return fail_state(str(exc), options.json)
     return report_state(path, options.json)
@@ -653,6 +712,8 @@ def main(argv):
             if options.arguments:
                 raise Usage('"show" takes no arguments')
             return command_show(options)
+        if options.command == "current":
+            return command_current(options)
         if options.command == "list":
             return command_list(options)
         if options.command == "set":

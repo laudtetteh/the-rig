@@ -110,14 +110,18 @@ export default {
       }
     }
 
-    const runVibe = async (): Promise<{ show: string; list: string } | null> => {
+    const runVibe = async (): Promise<{ show: string; list: string; current?: string } | null> => {
       const cli = findVibeCli()
       if (!cli) return null
       const show = await runVibeText(cli, ["--json"])
       if (!show) return null
       const list = await runVibeText(cli, ["list", "--json"])
       if (!list) return null
-      return { show, list }
+      // `current` carries the revision, so a mid-session switch is noticed on
+      // the next request. An older CLI without it degrades to the shipped
+      // once-per-session injection rather than going silent.
+      const current = await runVibeText(cli, ["current", "--json"])
+      return current ? { show, list, current } : { show, list }
     }
 
     const getSession = typeof ctx?.session?.get === "function"

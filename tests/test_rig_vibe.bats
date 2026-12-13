@@ -95,9 +95,10 @@ json_keys() {
 import json, re, sys
 with open(sys.argv[1]) as handle:
     state = json.load(handle)
-assert sorted(state) == ["intensity", "name", "schema_version", "set_at", "source"], state
+assert sorted(state) == ["epoch", "intensity", "name", "schema_version", "set_at", "source"], state
 assert state["schema_version"] == 1, state
 assert state["name"] == "joe" and state["intensity"] == "low", state
+assert state["epoch"] == 1, state
 assert state["source"] == "rig-vibe", state
 assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", state["set_at"]), state
 PY
@@ -325,7 +326,7 @@ PY
 }
 
 @test "JSON output is one compact line with stable keys for every query command" {
-  for command in "--json" "list --json" "preview moss --json"; do
+  for command in "--json" "current --json" "list --json" "preview moss --json"; do
     # shellcheck disable=SC2086
     vibe $command
     [ "$STATUS" -eq 0 ]
@@ -538,6 +539,98 @@ for never in (
     assert never in where, never
 assert "tips are not vibed" in where, "tips stay out of the voice"
 PY
+}
+
+@test "current reports name, intensity, and a monotonic epoch" {
+  vibe current --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" epoch)" = "0" ]
+  [ "$(field "$OUT" default)" = "True" ]
+  [ "$(field "$OUT" name)" = "avery" ]
+  [ "$(json_keys "$OUT")" = "default epoch intensity name ok schema_version" ]
+  [ ! -e "$RIG_VIBE_FILE" ]
+
+  vibe set joe --json
+  [ "$STATUS" -eq 0 ]
+  vibe current --json
+  [ "$(field "$OUT" epoch)" = "1" ]
+  [ "$(field "$OUT" name)" = "joe" ]
+  [ "$(field "$OUT" default)" = "False" ]
+
+  vibe intensity low --json
+  [ "$STATUS" -eq 0 ]
+  vibe current --json
+  [ "$(field "$OUT" epoch)" = "2" ]
+  [ "$(field "$OUT" intensity)" = "low" ]
+
+  vibe off --json
+  [ "$STATUS" -eq 0 ]
+  vibe current --json
+  [ "$(field "$OUT" epoch)" = "3" ]
+  [ "$(field "$OUT" name)" = "neutral" ]
+
+  vibe current
+  [ "$STATUS" -eq 0 ]
+  [ "$(printf '%s\n' "$OUT" | head -1)" = "name: neutral" ]
+  printf '%s\n' "$OUT" | grep -q '^epoch: 3$'
+
+  vibe reset --json
+  [ "$STATUS" -eq 0 ]
+  vibe current --json
+  [ "$(field "$OUT" epoch)" = "0" ]
+  [ "$(field "$OUT" default)" = "True" ]
+}
+
+@test "a pre-epoch state file is read as revision 0 and never rewritten" {
+  seed_state '{"schema_version":1,"name":"rex","intensity":"normal","set_at":"2026-01-01T00:00:00Z","source":"rig-vibe"}'
+  vibe current --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" name)" = "rex" ]
+  [ "$(field "$OUT" epoch)" = "0" ]
+  state_unchanged
+  vibe set wren --json
+  [ "$STATUS" -eq 0 ]
+  vibe current --json
+  [ "$(field "$OUT" epoch)" = "1" ]
+  [ "$(field "$OUT" name)" = "wren" ]
+}
+
+@test "current falls back with one warning for every unusable state" {
+  seed_state 'not-json-at-all'
+  vibe current --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" name)" = "avery" ]
+  [ "$(field "$OUT" epoch)" = "0" ]
+  [ "$(printf '%s' "$ERR" | grep -c 'rig-vibe: warning:')" -eq 1 ]
+  state_unchanged
+
+  seed_state '{"schema_version":1,"name":"joe","intensity":"normal","epoch":"two","set_at":"2026-01-01T00:00:00Z","source":"rig-vibe"}'
+  vibe current --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" name)" = "avery" ]
+  [ "$(printf '%s' "$ERR" | grep -c 'rig-vibe: warning:')" -eq 1 ]
+  state_unchanged
+
+  local target="$BATS_TEST_TMPDIR/target.json"
+  printf '%s' '{"schema_version":1,"name":"rex","intensity":"normal","epoch":4,"set_at":"2026-01-01T00:00:00Z","source":"rig-vibe"}' >"$target"
+  cp "$target" "$BATS_TEST_TMPDIR/before"
+  rm -f "$RIG_VIBE_FILE"
+  mkdir -p "$(dirname "$RIG_VIBE_FILE")"
+  ln -s "$target" "$RIG_VIBE_FILE"
+  vibe current --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" epoch)" = "0" ]
+  [ "$(printf '%s' "$ERR" | grep -c 'rig-vibe: warning:')" -eq 1 ]
+  cmp -s "$BATS_TEST_TMPDIR/before" "$target"
+}
+
+@test "a state file with an invalid epoch falls back to the default" {
+  seed_state '{"schema_version":1,"name":"joe","intensity":"normal","epoch":-1,"set_at":"2026-01-01T00:00:00Z","source":"rig-vibe"}'
+  vibe current --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" name)" = "avery" ]
+  [ "$(printf '%s' "$ERR" | grep -c 'rig-vibe: warning:')" -eq 1 ]
+  state_unchanged
 }
 
 @test "cast members differ on opening words, sentence shape, and length band" {
