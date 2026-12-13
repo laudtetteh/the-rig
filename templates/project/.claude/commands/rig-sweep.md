@@ -16,7 +16,7 @@ Steps 1–7 are **read-only**. Until the user approves the filing step:
 - Do not run `bin/rig doctor fix`, `install.sh`, `git worktree prune` (without `-n`), `bin/rig session archive`, or `bin/rig session repair`.
 - Do not "fix while auditing." A verified defect is reported, not repaired. Repair is a separate request after the report.
 
-The only writes in this command are the approved issue creation in **Filing step — separate approval**, the actions the user selects in **Step 8 — Actions**, and a scratch `$BODY_FILE` outside the repository that holds the issue body. Nothing else is written: no repository file, task file, memory entry, tracker field, branch, or worktree. If a step seems to require another write to continue, stop and say so instead.
+The only writes in this command are the approved issue creation in **Filing step — separate approval**, the actions the user selects in **Step 8 — Actions**, plus a scratch `$BODY_FILE` outside the repository that holds the issue body. Nothing else is written: no repository file, task file, memory entry, tracker field, branch, or worktree. If a step seems to require another write to continue, stop and say so instead.
 
 An empty finding section is a valid and expected result. Never add a finding to make the report look thorough, and never present a hypothesis as verified.
 
@@ -704,6 +704,9 @@ exact command or edit it performs:
 When the user answers:
 
 - `none`, `no`, or an empty answer: report "No actions selected. Nothing was written." and stop.
+- `all`: execute every numbered action in list order. `all` is a bulk selection,
+  not a bulk approval: each tracker write, commit, push, destructive command,
+  or repair still stops at its own gate.
 - numbers: execute exactly those actions, in list order. Quote the exact command
   or edit before running it.
 - a free-form answer: treat it as an action only when it names a concrete

@@ -85,8 +85,10 @@ question tool; the tool renders a real choice UI and is always preferred.
 ## Action lists
 
 A command that produces several possible follow-up actions (for example
-`/rig-sweep` and `/rig-learn`) ends with a multi-select action list, not a
-single decision:
+`rig-sweep` and `rig-learn`) ends with a multi-select action list, not a
+single decision. A tracker action in the list must carry exact tracker write
+approval before it runs, and selecting `all` never supplies that approval. The
+example below is illustrative and does not authorize a write:
 
 ````text
 ACTIONS — pick the ones to run (numbers, `all`, or `none`)
@@ -99,8 +101,9 @@ ACTIONS — pick the ones to run (numbers, `all`, or `none`)
 Rules: every action is numbered and names the exact command or edit it performs;
 recommended actions come first and are marked `(Recommended)`; the free-form
 line is last. The list is not capped at four. Nothing in the list runs until the
-user selects. A selected action that needs its own approval (a tracker write, a
-commit, a destructive command) still stops at that approval.
+user selects. `all` selects every numbered action; `none` selects nothing. A
+selected action that needs its own approval (a tracker write, a commit, a
+destructive command) still stops at that approval.
 
 ## Placement
 
