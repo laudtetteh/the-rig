@@ -25,6 +25,11 @@ name: Reproducibility matrix
 # project roots, from two different checkouts of the tree under test, and
 # tests/repro-matrix-path-pair.py requires the two normalized trees to be
 # identical. It adds runs, not cells.
+#
+# A case may carry "baseline": "vX.Y.Z" to pin a concrete release for the
+# `previous` axis. The markers cell uses it because markers need a release pair
+# with a real two-hunk text delta (v1.36.0 -> HEAD); the newest tag below
+# VERSION has no template change, so it cannot produce an overlap at all.
 
 on:
   workflow_dispatch:
@@ -108,6 +113,7 @@ jobs:
           PROVIDERS: ${{ matrix.providers }}
           CLASS: ${{ matrix.class }}
           ROOTS: ${{ matrix.roots }}
+          BASELINE_OVERRIDE: ${{ matrix.baseline }}
         run: |
           set -euo pipefail
 
@@ -135,6 +141,10 @@ jobs:
           SUMMARY2=""
           SUMMARY3=""
           MARKER_PATH=""
+          CONFLICTS_MODE="ours"
+          MARKERS_USER=""
+          MARKERS_EVIDENCE=""
+          MARKERS_REPORT_DIR=""
           STAGED_EVIDENCE="unset"
           DIGEST_STATE="unset"
           STABILITY_STATE="unset"
@@ -173,6 +183,8 @@ jobs:
             ROLLBACK_RC="$ROLLBACK_RC" \
             SUMMARY1="$SUMMARY1" SUMMARY2="$SUMMARY2" SUMMARY3="$SUMMARY3" \
             MARKER_PATH="$MARKER_PATH" STAGED_EVIDENCE="$STAGED_EVIDENCE" \
+            CONFLICTS_MODE="$CONFLICTS_MODE" MARKERS_USER="$MARKERS_USER" \
+            MARKERS_EVIDENCE="$MARKERS_EVIDENCE" MARKERS_REPORT_DIR="$MARKERS_REPORT_DIR" \
             DIGEST_STATE="$DIGEST_STATE" STABILITY_STATE="$STABILITY_STATE" \
             PAIR_STATUS="$PAIR_STATUS" PAIR_DIGEST="$PAIR_DIGEST" \
             ROOT_TARGET="$ROOT_TARGET" ROOT_RIG="$ROOT_RIG" \
@@ -204,6 +216,12 @@ jobs:
               "summary_2": os.environ["SUMMARY2"].splitlines(),
               "summary_3": os.environ["SUMMARY3"].splitlines(),
               "customized_path": os.environ["MARKER_PATH"],
+              "conflicts_mode": os.environ["CONFLICTS_MODE"],
+              "markers": {
+                  "user_block": os.environ["MARKERS_USER"],
+                  "upstream_evidence": os.environ["MARKERS_EVIDENCE"],
+                  "report_dir": os.environ["MARKERS_REPORT_DIR"],
+              },
               "evidence_staged": os.environ["STAGED_EVIDENCE"],
               "second_upgrade_digest": os.environ["DIGEST_STATE"],
               "third_upgrade_digest": os.environ["STABILITY_STATE"],
@@ -296,7 +314,8 @@ jobs:
             local label="$1" source="$2" baseline="$3"
             local candidate="" name path changed review1 review2 review3
             local updated1 updated2 updated3 flagged1 value key
-            local -a tracking_args install_args changed_files
+            local markers_user="" markers_second="" markers_evidence="" markers_rel=""
+            local -a tracking_args install_args changed_files class_args
 
             # The release-pair diff is computed once in the driver; seed this
             # root's candidate search from it.
@@ -312,6 +331,10 @@ jobs:
             TARGET="$ROOT_WORK/deeper/project-$label"
             RIG_ROOT=""
             MARKER_PATH=""
+            MARKERS_USER=""
+            MARKERS_EVIDENCE=""
+            MARKERS_REPORT_DIR=""
+            CONFLICTS_MODE="ours"
             ROOT_TARGET=""
             ROOT_RIG=""
 
@@ -340,6 +363,12 @@ jobs:
               "${tracking_args[@]}"
             )
 
+            # The markers cell upgrades in markers mode from the first upgrade
+            # on. The baseline merge never needs the flag: it is a fresh
+            # install, not a convergence.
+            class_args=()
+            [ "$CLASS" = "markers" ] && class_args=(--conflicts=markers)
+
             bash "$baseline/install.sh" "${install_args[@]}" --strategy merge \
               </dev/null > "$ROOT_WORK/baseline-install.log" 2>&1 \
               || fail "baseline install ($BASELINE_REF) failed: $(tail -c 1200 "$ROOT_WORK/baseline-install.log")"
@@ -358,16 +387,51 @@ jobs:
             # and the class decides whether the release changes it. The
             # changed-file list is computed once from the repository, because
             # it is a property of the release pair, not of a root.
-            for path in "$RIG_ROOT"/processes/*.md; do
-              [ -f "$path" ] || continue
-              name="$(basename "$path")"
-              [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
-              if [ "${#changed_files[@]}" -gt 0 ] && in_list "$name" "${changed_files[@]}"; then
-                [ "$CLASS" = "conflict" ] && [ -z "$candidate" ] && candidate="$path"
-              else
-                [ "$CLASS" = "customized" ] && [ -z "$candidate" ] && candidate="$path"
-              fi
-            done
+            if [ "$CLASS" = "markers" ]; then
+              # A markers cell needs a real hunk overlap: the user and the
+              # incoming release must edit the same lines, and the release
+              # must change something else too so "every non-conflicting
+              # upstream change applied" is asserted rather than assumed.
+              # tests/repro-matrix-markers.py derives that shape from the
+              # actual baseline/incoming pair and writes the user edit.
+              for path in "$RIG_ROOT"/processes/*.md; do
+                [ -f "$path" ] || continue
+                name="$(basename "$path")"
+                [ -f "$baseline/templates/project/.rig/processes/$name" ] || continue
+                [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
+                if python3 "$REPO/tests/repro-matrix-markers.py" \
+                     --installed "$path" \
+                     --baseline-template "$baseline/templates/project/.rig/processes/$name" \
+                     --incoming-template "$REPO/templates/project/.rig/processes/$name" \
+                     --report "$ROOT_WORK/markers.json" \
+                     > "$ROOT_WORK/markers.log" 2>&1; then
+                  candidate="$path"
+                  break
+                fi
+              done
+              [ -n "$candidate" ] \
+                || fail "no installed process file has a two-block upstream delta to overlap; see markers.log: $(tail -c 800 "$ROOT_WORK/markers.log" 2>/dev/null)"
+              MARKER_PATH="$candidate"
+              markers_rel="${candidate#"$TARGET"/}"
+              markers_user="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_block"])' "$ROOT_WORK/markers.json")"
+              markers_second="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_block_second_line"])' "$ROOT_WORK/markers.json")"
+              markers_evidence="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["incoming_evidence"])' "$ROOT_WORK/markers.json")"
+              CONFLICTS_MODE="markers"
+              MARKERS_USER="$markers_user"
+              MARKERS_EVIDENCE="$markers_evidence"
+              MARKERS_REPORT_DIR="$RIG_ROOT/upgrade-conflicts"
+            else
+              for path in "$RIG_ROOT"/processes/*.md; do
+                [ -f "$path" ] || continue
+                name="$(basename "$path")"
+                [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
+                if [ "${#changed_files[@]}" -gt 0 ] && in_list "$name" "${changed_files[@]}"; then
+                  [ "$CLASS" = "conflict" ] && [ -z "$candidate" ] && candidate="$path"
+                else
+                  [ "$CLASS" = "customized" ] && [ -z "$candidate" ] && candidate="$path"
+                fi
+              done
+            fi
 
             case "$CLASS" in
               pristine)
@@ -385,18 +449,24 @@ jobs:
                 printf '%s\n# rewritten by the user; conflicts with the incoming release\n' \
                   "$MARKER" > "$candidate"
                 ;;
+              markers)
+                # The helper already wrote the overlapping user block.
+                ;;
               *)
                 fail "unknown customization class '$CLASS'"
                 ;;
             esac
 
-            if [ -n "$MARKER_PATH" ]; then
+            if [ "$CLASS" = "markers" ]; then
+              grep -qF -- "$markers_user" "$MARKER_PATH" \
+                || fail "the seeded overlapping user block is missing before the upgrade"
+            elif [ -n "$MARKER_PATH" ]; then
               grep -qF "$MARKER" "$MARKER_PATH" || fail "marker missing before the upgrade"
             fi
 
             # ── Upgrade 1: the installer under test over the old tree ────────
             set +e
-            bash "$source/install.sh" "${install_args[@]}" --strategy upgrade \
+            bash "$source/install.sh" "${install_args[@]}" "${class_args[@]}" --strategy upgrade \
               </dev/null > "$ROOT_WORK/upgrade1.log" 2>&1
             UPGRADE1_RC=$?
             set -e
@@ -432,9 +502,73 @@ jobs:
                 [ "$flagged1" -le 1 ] \
                   || fail "conflicts not bounded: $flagged1 flagged artifacts"
                 ;;
+              markers)
+                # Markers mode must write resolvable diff3 boundaries in place,
+                # keep the user's block, apply the non-conflicting upstream
+                # change, and leave exactly one bounded report.
+                [ "$review1" = "1" ] \
+                  || fail "markers upgrade reported review=$review1; a partial merge must require review"
+                [ "$flagged1" -eq 1 ] \
+                  || fail "markers mode flagged $flagged1 artifacts; expected exactly one bounded conflict"
+                if ! python3 - "$MARKER_PATH" "$markers_user" "$markers_second" "$markers_evidence" <<'PY'
+          import sys
+
+          path, user_first, user_second, evidence = sys.argv[1:5]
+          text = open(path, encoding="utf-8").read()
+          order = ["<<<<<<< yours", "||||||| base", "=======", ">>>>>>> incoming"]
+          positions = []
+          cursor = 0
+          for token in order:
+              found = text.find(token, cursor)
+              if found < 0:
+                  raise SystemExit(f"missing or out of order conflict marker {token!r} in {path}")
+              positions.append(found)
+              cursor = found + len(token)
+          if not positions[0] < text.find(user_first) < positions[2]:
+              raise SystemExit("the user's block is not inside the conflict markers")
+          if text.find(user_second) < 0:
+              raise SystemExit("the user's second block line was lost")
+          if text.find(evidence) < positions[3]:
+              raise SystemExit("the non-conflicting upstream change did not apply after the marker block")
+          PY
+                then
+                  fail "markers were not resolvable in place at $MARKER_PATH"
+                fi
+                reports_root="$RIG_ROOT/upgrade-conflicts"
+                [ -d "$reports_root" ] \
+                  || fail "markers mode wrote no conflict report under $reports_root"
+                if ! python3 - "$reports_root" "$markers_rel" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          root, rel = pathlib.Path(sys.argv[1]), sys.argv[2]
+          reports = sorted(root.glob("*/*.json"), key=lambda path: path.stat().st_mtime)
+          if not reports:
+              raise SystemExit(f"no conflict report file under {root}")
+          payload = json.loads(reports[-1].read_text())
+          if payload.get("path") != rel:
+              raise SystemExit(f"latest report names {payload.get('path')!r}, expected {rel!r}")
+          if payload.get("mode") != "markers":
+              raise SystemExit(f"report mode is {payload.get('mode')!r}, expected 'markers'")
+          if not payload.get("conflict_count"):
+              raise SystemExit("report records no conflicts")
+          bounded = payload.get("conflicts") or []
+          if len(bounded) > 50 or payload.get("truncated") not in (False, None):
+              raise SystemExit("conflict report is not bounded")
+          if any(entry.get("resolution") != "markers" for entry in bounded):
+              raise SystemExit("a reported conflict was not resolved with markers")
+          PY
+                then
+                  fail "the conflict report is missing, unbounded, or not in markers mode"
+                fi
+                ;;
             esac
 
-            if [ -n "$MARKER_PATH" ] && [ -f "$MARKER_PATH" ]; then
+            if [ "$CLASS" = "markers" ]; then
+              grep -qF -- "$markers_user" "$MARKER_PATH" \
+                || fail "the user block was overwritten by upgrade 1"
+            elif [ -n "$MARKER_PATH" ] && [ -f "$MARKER_PATH" ]; then
               grep -qF "$MARKER" "$MARKER_PATH" \
                 || fail "customization marker was overwritten by upgrade 1"
             elif [ -n "$MARKER_PATH" ]; then
@@ -447,7 +581,7 @@ jobs:
 
             # ── Upgrade 2: same inputs, no upstream change, must be a no-op ──
             set +e
-            bash "$source/install.sh" "${install_args[@]}" --strategy upgrade \
+            bash "$source/install.sh" "${install_args[@]}" "${class_args[@]}" --strategy upgrade \
               </dev/null > "$ROOT_WORK/upgrade2.log" 2>&1
             UPGRADE2_RC=$?
             set -e
@@ -461,6 +595,12 @@ jobs:
               || fail "second upgrade still requires review ($review2); the tree has not converged"
             [ "${updated2:-0}" = "0" ] \
               || fail "second upgrade updated $updated2 files; the tree is not stable"
+            if [ "$CLASS" = "markers" ]; then
+              grep -qF -- "$markers_user" "$MARKER_PATH" \
+                || fail "the second markers upgrade dropped the user block"
+              grep -qF '<<<<<<< yours' "$MARKER_PATH" \
+                || fail "the second markers upgrade dropped the resolvable markers"
+            fi
 
             tree_digest "$TARGET" "$ROOT_WORK/digest2.txt"
             if cmp -s "$ROOT_WORK/digest1.txt" "$ROOT_WORK/digest2.txt"; then
@@ -477,7 +617,7 @@ jobs:
 
             # ── Upgrade 3: the tree must have stopped moving ────────────────
             set +e
-            bash "$source/install.sh" "${install_args[@]}" --strategy upgrade \
+            bash "$source/install.sh" "${install_args[@]}" "${class_args[@]}" --strategy upgrade \
               </dev/null > "$ROOT_WORK/upgrade3.log" 2>&1
             UPGRADE3_RC=$?
             set -e
@@ -548,7 +688,14 @@ jobs:
 
           # ── Shared fixture: the release pair, stubs, HOME ─────────────────
           mkdir -p "$HOME_DIR" "$WORK/bin"
-          if [ "$VERSION_AXIS" = "current" ]; then
+          if [ -n "${BASELINE_OVERRIDE:-}" ]; then
+            # A pinned release for this case. Verify it is a real tag before
+            # archiving: a typo must name itself, not fail later as "cannot
+            # archive baseline".
+            git -C "$REPO" rev-parse -q --verify "refs/tags/${BASELINE_OVERRIDE}^{commit}" >/dev/null \
+              || fail "baseline override ${BASELINE_OVERRIDE} is not a reachable tag"
+            BASELINE_REF="$BASELINE_OVERRIDE"
+          elif [ "$VERSION_AXIS" = "current" ]; then
             BASELINE_REF="HEAD"
           else
             BASELINE_REF="$(resolve_previous_tag)" \
@@ -617,6 +764,9 @@ jobs:
           detail="stable, customization preserved, evidence not stageable"
           if [ "$PAIR_STATUS" = "path-independent" ]; then
             detail="stable, customization preserved, evidence not stageable, path independent"
+          fi
+          if [ "$CLASS" = "markers" ]; then
+            detail="markers resolvable in place, user block kept, upstream change applied, conflict bounded, stable on re-run, evidence not stageable"
           fi
           write_case "passed" "$detail"
           printf '%s: passed (%ss, baseline %s, roots %s)\n' "$CASE_ID" \

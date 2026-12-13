@@ -1,10 +1,10 @@
 # Upgrade reproducibility matrix (#928)
 
 Status: **partially implemented.** The first CI slice now runs as
-`.github/workflows/reproducibility.yml`: 26 installer-level cells over the four
+`.github/workflows/reproducibility.yml`: 27 installer-level cells over the four
 axes, nightly and on manual dispatch. One of those cells is an A4 path pair: it
 runs at two absolute roots and compares the normalized trees, so the matrix
-executes 27 root-runs. §1.1 records exactly what that workflow
+executes 28 root-runs. §1.1 records exactly what that workflow
 proves and what is still manual. The rest of this document is the **target
 contract** for the per-case `T0`/`T1`/`T2` harness, which is not implemented yet:
 it remains the design the implementation lane follows, and the place to look
@@ -115,27 +115,54 @@ difference is a real defect, not noise. The pointer-file substitution is
 implemented for `stealth`/`external` pairs but this cell does not exercise it;
 those pairs stay manual (below).
 
+**The markers cell.** `previous/repo/claude/markers` upgrades with
+`--conflicts=markers` and proves the one mode a human resolves without a
+re-run. It cannot reuse the adjacent release pair: `previous` currently
+resolves to the newest tag below `VERSION`, and that pair ships no template
+text change, so members of `tests/repro-matrix-cases.json` can pin the concrete
+`baseline` the class needs. The cell pins `v1.36.0`, which has a real multi-hunk
+process-file delta to `HEAD`. `tests/repro-matrix-markers.py` derives the
+overlap from that pair instead of hardcoding a path: it requires two separated
+changed blocks, replaces the first block in the installed baseline with a
+two-line user block, and records a line from the last block as the
+non-conflicting upstream evidence. The cell then requires, in order: the four
+diff3 boundaries (`<<<<<<< yours`, `||||||| base`, `=======`,
+`>>>>>>> incoming`) present and ordered; the user's block inside them; the
+incoming evidence after the closing marker; exactly one flagged artifact with
+review required; and one bounded (`≤50` conflicts, untruncated) report under
+`$RIG_DIR/upgrade-conflicts/` whose `mode` is `markers` and whose resolutions
+are `markers`. The second and third upgrades run with the same flags and must
+keep the markers and user block, report `Updated: 0` with zero review, and
+leave a byte-identical tree — the same stability contract as every other cell.
+Local evidence: on the `v1.36.0 → HEAD` pair the helper selected
+`.rig/processes/SHIP_WORKFLOW.md` line 261 and the incoming evidence line
+`RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1`; `git merge-file --diff3`
+emitted all four boundaries with both user lines inside and the evidence after
+the closing marker. No hosted markers cell has completed yet, so this cell is
+advisory like every other unhosted cell.
+
 | Axis | Values |
 |---|---|
 | installer version | `previous` (newest tag below `VERSION`), `current` (`HEAD`) |
 | tracking mode | `repo`, `local`, `external`, `stealth` |
 | provider set | `claude`, `codex`, `opencode`, `both`, `all` |
-| customization class | `pristine`, `customized`, `conflict` |
+| customization class | `pristine`, `customized`, `conflict`, `markers` |
 
-The product is 120 cells; 26 are scheduled and the other 94 are excluded with a
-written reason. The scheduled set is: every tracking mode × every class at the
-previous baseline with `claude` (12), every provider at `repo`/`pristine` (4),
-the `all` provider with both customization classes (2), current-baseline
-`pristine` at every tracking mode (4), and every provider at current `repo`
-(4). `tests/repro-matrix-cases.json` is the single source; it cannot drift into
+The product is 160 cells; 27 are scheduled and the other 133 are excluded with a
+written reason. The scheduled set is: every non-markers class at every tracking
+mode at the previous baseline with `claude` (12), every provider at
+`repo`/`pristine` (4), the `all` provider with both customization classes (2),
+current-baseline `pristine` at every tracking mode (4), every provider at
+current `repo` (4), and one markers cell (1). `tests/repro-matrix-cases.json` is
+the single source; it cannot drift into
 a green no-op because `tests/repro-matrix-plan.py` fails when a combination is
 neither scheduled nor excluded, when an exclusion has no substantive reason,
 when a case is duplicated, or when an axis value loses its last case.
 `tests/test_reproducibility_matrix.bats` proves that validator and the
-workflow's own wiring, with a seeded negative for each assertion. One of the 26
+workflow's own wiring, with a seeded negative for each assertion. One of the 27
 cells (`previous/repo/claude/customized`) carries `"roots": 2`; the plan
 validator fails if no case is marked, so A4 cannot silently drop out of the
-matrix. That cell still counts once in the 26, but executes 27 root-runs.
+matrix. That cell still counts once in the 27, but executes 28 root-runs.
 
 **What this slice does not prove, and what stays manual:**
 
@@ -145,9 +172,9 @@ matrix. That cell still counts once in the 26, but executes 27 root-runs.
   and the cross-machine claim stay manual until the `paths` job in §4 runs the
   full set. The plan hash half of A4 also waits for `#924`.
 - **The full customization taxonomy.** `conflict` is a whole-file user
-  rewrite. Hunk-level `overlapping`, `structural` and `renamed` classes, and
-  `--conflicts=markers`, are unchanged manual/unit coverage until the harness
-  ships.
+  rewrite, and one `markers` cell now covers a real hunk overlap resolved in
+  place (below). Hunk-level `overlapping`, `structural` and `renamed` classes
+  remain manual/unit coverage until the harness ships.
 - **Crash recovery at injected kill points** (`#926`) and the `.in-progress`
   journal assertions. The workflow never injects a failure.
 - **The global layer.** Every cell is `--project-only`.
@@ -171,7 +198,7 @@ matrix. That cell still counts once in the 26, but executes 27 root-runs.
   stays 20 for every single-root cell: 45 is above twice the documented
   single-root upper bound (2 × 1046 s ≈ 35 min), so it is a hosted projection
   with headroom, not a guarantee that every hosted pair finishes inside it. The
-  raised bound never applies to a single-root cell. 26 cells (27 root-runs) at
+  raised bound never applies to a single-root cell. 27 cells (28 root-runs) at
   the default 20-job concurrency
   should still settle in two waves. Replace these figures with the first hosted
   per-job wall clock before promoting anything to required.
@@ -730,7 +757,7 @@ Triggers: `pull_request` to `main`, `schedule` (nightly), `workflow_dispatch`.
 
 The first slice shipped under the same principle as
 `.github/workflows/reproducibility.yml` (§1.1): a separate, nightly/manual,
-26-cell (27-root-run) installer-level matrix that is not a PR trigger. It is the bootstrap for
+27-cell (28-root-run) installer-level matrix that is not a PR trigger. It is the bootstrap for
 the harness described in this section, not a replacement for it.
 
 Cases are grouped by expected outcome, not only by class, because a required
@@ -1142,6 +1169,7 @@ criterion is unreachable for any customized project.
 | A1 `rig plan` spelling, plan-hash half of A4, A7 | `#924` | Shim falls back to `agent-plan` | `#924` |
 | `L` `none`/`overlapping`/`renamed` cases (green today, §6.3) | — | Yes | — |
 | `A`/`N` synthetic `renamed` cases | — | Yes at `T0`/`T1`; a real `T2` injection is not a rename | — |
+| `--conflicts=markers` cell (one cell, pinned `v1.36.0` baseline) | this slice | Yes: markers resolvable, user block kept, upstream change applied, bounded report, stable re-run | — |
 | `retarget-t0` case green | `#963` — **shipped in v1.36.0** | Yes, because the `T0` baseline records `render` | — |
 | `retarget-t2` case green | `#1014` | Yes, with hash-proven legacy base recovery | — |
 | `--no-tags` migration case (nightly, not in `cases.json` yet) | `#925` | No; the case does not exist until `#925` lands | `#925` chain |
@@ -1292,7 +1320,7 @@ adds no link assertion of its own.
 ## 10. Acceptance for the implementation lane
 
 The checklist below is the harness acceptance, not the CI slice in §1.1. The
-slice is intentionally narrower (26 real-installer cells, 27 root-runs, one
+slice is intentionally narrower (27 real-installer cells, 28 root-runs, one
 A4 root pair, no `T0`/`T1`/`T2` tiers) and does not close any item here.
 
 The follow-up lane is done when:

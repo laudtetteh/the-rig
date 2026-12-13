@@ -66,10 +66,11 @@ ceiling because GitHub runs at most five concurrent macOS jobs per account
 `pull_request`, it is not in the required-check list above, and a red cell must
 not block an unrelated PR. It runs nightly and on manual dispatch.
 
-It covers 26 installer-level cells: installer version (`previous` release tag,
+It covers 27 installer-level cells: installer version (`previous` release tag,
 or `current` HEAD) × tracking mode (`repo`, `local`, `external`, `stealth`) ×
 provider set (`claude`, `codex`, `opencode`, `both`, `all`) × customization class
-(`pristine`, one appended customization, one conflicting rewrite). Each cell
+(`pristine`, one appended customization, one conflicting rewrite, one
+`--conflicts=markers` overlap). Each cell
 installs the baseline with **that release's own installer**, upgrades with the
 installer under test three times, and requires: exit 0, the user customization
 preserved, conflicts bounded to at most one artifact, `Updated: 0` and no
@@ -79,8 +80,8 @@ stageable report, conflict, or backup path.
 
 What remains manual: path independence across two roots (A4), the rest of the
 customization taxonomy (hunk-level `overlapping`, `structural`, `renamed`),
-`--conflicts=markers`, crash injection at kill points, the global layer, and the
-rollback restore itself. The design and the full boundary are in
+crash injection at kill points, the global layer, and the rollback restore
+itself. The design and the full boundary are in
 [`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) §1.1.
 
 Dispatch it before merging a change to `install.sh`, `templates/`, or the

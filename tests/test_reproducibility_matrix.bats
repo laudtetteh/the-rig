@@ -158,6 +158,37 @@ need("upgrade rollback --last --dry-run" in repro_job,
 need("[.]rig-backup/" in repro_job and "diff --cached --name-only" in repro_job,
      "the cell never checks that run evidence is not stageable")
 
+# Markers: a cell that actually upgrades with --conflicts=markers, seeds a real
+# hunk overlap from the release pair, and asserts the markers are resolvable,
+# the user's block survived, the non-conflicting upstream change applied, and
+# the conflict report is bounded. Without every half the cell could pass while
+# overwriting the user or writing nothing.
+need(
+    "--conflicts=markers" in repro_job,
+    "the cell never upgrades with --conflicts=markers",
+)
+need(
+    "repro-matrix-markers.py" in repro_job,
+    "the markers cell does not derive an overlapping user edit from the release pair",
+)
+need(
+    "BASELINE_OVERRIDE: ${{ matrix.baseline }}" in repro_job,
+    "the markers cell cannot pin a baseline with a real text delta",
+)
+need(
+    '<<<<<<< yours' in repro_job and '>>>>>>> incoming' in repro_job,
+    "the markers cell never asserts resolvable diff3 markers in place",
+)
+need(
+    "upgrade-conflicts" in repro_job and "conflict_count" in repro_job
+    and "truncated" in repro_job,
+    "the markers cell never validates the bounded conflict report",
+)
+need(
+    "the second markers upgrade dropped" in repro_job,
+    "the markers cell does not assert the same flags stay stable on a re-run",
+)
+
 need(
     not (pathlib.Path(workflow_path).parent.parent.parent / "tests/repro-matrix").exists(),
     "a committed fixture directory exists; build fixtures in the workflow instead",
@@ -187,7 +218,7 @@ else:
             "version": {"previous", "current"},
             "tracking": {"repo", "local", "external", "stealth"},
             "providers": {"claude", "codex", "opencode", "both", "all"},
-            "class": {"pristine", "customized", "conflict"},
+            "class": {"pristine", "customized", "conflict", "markers"},
         }
         for axis, values in expected.items():
             need(
@@ -210,6 +241,20 @@ else:
         need(
             summary["cells"] == len(cases) + summary["excluded"],
             "coverage arithmetic does not add up",
+        )
+        markers = [case for case in document["cases"] if case["class"] == "markers"]
+        need(markers, "the plan schedules no --conflicts=markers cell")
+        for case in markers:
+            need(
+                case.get("baseline"),
+                "a markers case must pin a baseline with a real text delta",
+            )
+        need(
+            all(
+                case["class"] == "markers" or "baseline" not in case
+                for case in document["cases"]
+            ),
+            "only a markers case may override the previous baseline",
         )
 
 if problems:
@@ -294,7 +339,7 @@ PY
   run python3 "$VALIDATOR" "$PLAN"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   case "$output" in
-    *"120 product cells"*) ;;
+    *"160 product cells"*) ;;
     *) echo "validator output did not report the full product: $output"; return 1 ;;
   esac
 }
@@ -470,7 +515,7 @@ PP
 # stops distinguishing the thing it claims to distinguish.
 
 PATH_PAIR="$REPO_ROOT/tests/repro-matrix-path-pair.py"
-
+MARKERS_HELPER="$REPO_ROOT/tests/repro-matrix-markers.py"
 seed_pair() {
   local base="$1"
   SEED_A="$base/alpha/deep/root-a"
@@ -661,6 +706,112 @@ PY
   [ "$status" -ne 0 ]
   case "$output" in
     *"A4"* | *"two roots"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+# ── Markers: a real hunk overlap, resolved in place ─────────────────────────
+# The workflow never runs on a pull request, so the seeded overlap and the
+# marker/report assertions are tested here against local fixtures. The helper
+# must refuse a pair it cannot turn into two separated changed blocks, because
+# a markers case that silently seeds no overlap would pass while proving
+# nothing.
+
+seed_markers_pair() {
+  local dir="$1"
+  mkdir -p "$dir"
+  {
+    printf 'line 1\n'
+    printf 'BASELINE HEADER LINE\n'
+    for n in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19; do printf 'line %s\n' "$n"; done
+    printf 'BASELINE TAIL LINE\n'
+  } > "$dir/baseline.md"
+  cp "$dir/baseline.md" "$dir/installed.md"
+  {
+    printf 'line 1\n'
+    printf 'INCOMING HEADER LINE\n'
+    for n in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19; do printf 'line %s\n' "$n"; done
+    printf 'INCOMING TAIL LINE\n'
+  } > "$dir/incoming.md"
+}
+
+@test "markers helper seeds a user block and a separate upstream change" {
+  seed_markers_pair "$BATS_TEST_TMPDIR/markers"
+  run python3 "$MARKERS_HELPER" \
+    --installed "$BATS_TEST_TMPDIR/markers/installed.md" \
+    --baseline-template "$BATS_TEST_TMPDIR/markers/baseline.md" \
+    --incoming-template "$BATS_TEST_TMPDIR/markers/incoming.md" \
+    --report "$BATS_TEST_TMPDIR/markers/report.json"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qF 'USER OVERLAP: keep this line' "$BATS_TEST_TMPDIR/markers/installed.md"
+  grep -qF 'USER OVERLAP: second kept line' "$BATS_TEST_TMPDIR/markers/installed.md"
+  run grep -qF 'BASELINE HEADER LINE' "$BATS_TEST_TMPDIR/markers/installed.md"
+  [ "$status" -ne 0 ]
+  python3 - "$BATS_TEST_TMPDIR/markers/report.json" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+assert record["user_block"] == "USER OVERLAP: keep this line", record
+assert record["incoming_evidence"] == "INCOMING TAIL LINE", record
+assert record["first_block"]["baseline"] == [2, 2], record
+PY
+}
+
+@test "seeded markers: a pair with no separable upstream change is refused" {
+  seed_markers_pair "$BATS_TEST_TMPDIR/markers-one"
+  # Same content on both sides: there is no changed block at all.
+  cp "$BATS_TEST_TMPDIR/markers-one/baseline.md" "$BATS_TEST_TMPDIR/markers-one/incoming.md"
+  run python3 "$MARKERS_HELPER" \
+    --installed "$BATS_TEST_TMPDIR/markers-one/installed.md" \
+    --baseline-template "$BATS_TEST_TMPDIR/markers-one/baseline.md" \
+    --incoming-template "$BATS_TEST_TMPDIR/markers-one/incoming.md" \
+    --report "$BATS_TEST_TMPDIR/markers-one/report.json"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  case "$output" in
+    *"no first changed block"* | *"non-adjacent textual changes"*) ;;
+    *) echo "wrong refusal reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded markers: a one-block delta is refused, not silently seeded" {
+  seed_markers_pair "$BATS_TEST_TMPDIR/markers-tight"
+  # Only the header changes; there is no second block to prove that the rest
+  # of the upstream change applied.
+  sed 's/^INCOMING TAIL LINE$/BASELINE TAIL LINE/' \
+    "$BATS_TEST_TMPDIR/markers-tight/incoming.md" \
+    > "$BATS_TEST_TMPDIR/markers-tight/incoming-tight.md"
+  run python3 "$MARKERS_HELPER" \
+    --installed "$BATS_TEST_TMPDIR/markers-tight/installed.md" \
+    --baseline-template "$BATS_TEST_TMPDIR/markers-tight/baseline.md" \
+    --incoming-template "$BATS_TEST_TMPDIR/markers-tight/incoming-tight.md" \
+    --report "$BATS_TEST_TMPDIR/markers-tight/report.json"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+}
+
+@test "seeded: a workflow without --conflicts=markers is rejected" {
+  sed 's/--conflicts=markers/--conflicts=ours/' "$WORKFLOW" \
+    > "$BATS_TEST_TMPDIR/no-markers.yml"
+  run check_structure "$BATS_TEST_TMPDIR/no-markers.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"markers"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a markers case without a pinned baseline is rejected" {
+  python3 - "$PLAN" "$BATS_TEST_TMPDIR/no-markers-baseline.json" <<'PY'
+import json, sys
+
+document = json.load(open(sys.argv[1]))
+for case in document["cases"]:
+    if case["class"] == "markers":
+        case.pop("baseline", None)
+json.dump(document, open(sys.argv[2], "w"))
+PY
+  REPRO_PLAN_MODULE="$VALIDATOR" run check_structure "$WORKFLOW" "$BATS_TEST_TMPDIR/no-markers-baseline.json"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"pin a baseline"*) ;;
     *) echo "wrong rejection reason: $output"; return 1 ;;
   esac
 }

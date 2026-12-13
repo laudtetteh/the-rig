@@ -14,6 +14,7 @@ Usage:
 import argparse
 import itertools
 import json
+import re
 import sys
 
 AXES = ("version", "tracking", "providers", "class")
@@ -52,11 +53,28 @@ def case_ids(document, values):
         if not isinstance(case, dict):
             raise ValueError(f"case {index} must be an object")
         extra = sorted(set(case) - set(AXES))
-        if extra and extra != ["roots"]:
+        if extra and not set(extra) <= {"roots", "baseline"}:
             raise ValueError(
                 f"case {index} must have exactly the keys {', '.join(AXES)} "
-                f"plus the optional 'roots'; got {', '.join(sorted(case))}"
+                f"plus the optional 'roots' and 'baseline'; got "
+                f"{', '.join(sorted(case))}"
             )
+        if "baseline" in case:
+            baseline = case["baseline"]
+            if (
+                not isinstance(baseline, str)
+                or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", baseline)
+            ):
+                raise ValueError(
+                    f"case {index} 'baseline' must be an explicit release tag "
+                    f"(vX.Y.Z): got {baseline!r}"
+                )
+            if case["version"] != "previous":
+                raise ValueError(
+                    f"case {index} pins baseline {baseline!r} on version="
+                    f"{case['version']!r}; an explicit baseline only replaces "
+                    f"the 'previous' release selection"
+                )
         if "roots" in case:
             roots = case["roots"]
             if type(roots) is not int or roots not in (1, 2):
@@ -175,6 +193,8 @@ def emit_matrix(document, values):
         }
         if case.get("roots", 1) == 2:
             row["roots"] = case["roots"]
+        if case.get("baseline"):
+            row["baseline"] = case["baseline"]
         rows.append(row)
     rows.sort(key=lambda row: row["case"])
     return json.dumps({"include": rows}, separators=(",", ":"))
