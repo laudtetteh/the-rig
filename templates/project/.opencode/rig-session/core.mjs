@@ -268,12 +268,57 @@ function bounded(promise, ms) {
 }
 
 /**
+ * Build the one-line guidance for a revision change mid-session. Unlike
+ * `buildVibeLine`, it also speaks for the shipped default and for neutral: a
+ * switch to either must clear the previous voice for the rest of the session.
+ * Returns null when the payload is not the documented shape.
+ */
+export function buildVibeSwitchLine(currentRaw, listRaw) {
+  const current = parseVibeDocument(currentRaw);
+  if (!current || current.ok !== true) return null;
+  const { name, intensity, epoch } = current;
+  if (typeof name !== "string" || !/^[a-z][a-z0-9-]*$/.test(name)) return null;
+  if (!VIBE_INTENSITIES.includes(intensity)) return null;
+  if (!Number.isInteger(epoch) || epoch < 0) return null;
+  if (name === "neutral") {
+    return "Rig voice: neutral (plain). Narrate plainly from here; errors, " +
+      "gates, and technical output never change.";
+  }
+  if (current.default === true || (name === "avery" && intensity === "normal")) {
+    return "Rig voice: avery (normal). Shipped default voice restored; errors, " +
+      "gates, and technical output never change.";
+  }
+  const listing = parseVibeDocument(listRaw);
+  const rows = listing && Array.isArray(listing.vibes) ? listing.vibes : [];
+  const row = rows.find((entry) => isObject(entry) && entry.name === name);
+  const backstory = row && typeof row.backstory === "string" ? row.backstory.trim() : "";
+  if (!backstory || /[\r\n]/.test(backstory)) return null;
+  const clause = intensity === "low" ? "Keep it to an opening clause." : "At most one aside.";
+  const line = `${VIBE_PREFIX}${name} (${intensity}). ${backstory} ${clause} ` +
+    "Narration only; errors, gates, and technical output never change.";
+  return line.length <= 300 ? line : null;
+}
+
+/** The revision token a switch check compares: null when it is malformed. */
+export function vibeRevisionToken(currentRaw) {
+  const current = parseVibeDocument(currentRaw);
+  if (!current || current.ok !== true) return null;
+  const { name, intensity, epoch } = current;
+  if (typeof name !== "string" || !/^[a-z][a-z0-9-]*$/.test(name)) return null;
+  if (!VIBE_INTENSITIES.includes(intensity)) return null;
+  if (!Number.isInteger(epoch) || epoch < 0) return null;
+  return `${epoch}:${name}:${intensity}`;
+}
+
+/**
  * Build the one-line-per-session voice injector.
  *
- * `runVibe` resolves `{ show, list }` from the canonical CLI. `getSession`
- * resolves the runtime session record and is required: without a provable
- * identity the injector cannot rule out a `parentID` child, so it fails closed.
- * A fresh injector is a fresh process; the injected-session guard is in memory.
+ * `runVibe` resolves `{ show, list, current? }` from the canonical CLI.
+ * `getSession` resolves the runtime session record and is required: without a
+ * provable identity the injector cannot rule out a `parentID` child, so it
+ * fails closed. When `current` is present the injector compares its revision
+ * against the last token it emitted for that session and speaks again exactly
+ * once per change; without it the shipped once-per-process behaviour applies.
  */
 export function createVibeInjector({
   runVibe,
@@ -284,25 +329,37 @@ export function createVibeInjector({
 } = {}) {
   if (typeof runVibe !== "function") throw new TypeError("runVibe must be a function");
   if (typeof getSession !== "function") throw new TypeError("getSession must be a function");
-  const injected = new Set();
+  const attempted = new Set();
+  const resolved = new Map();
+  const emitted = new Set();
+  const revisions = new Map();
 
   return async function handleContext(event) {
     const target = selectVibeContext(event);
     if (!target.ok) return false;
-    if (injected.has(target.sessionID)) return false;
-    injected.add(target.sessionID);
+    const sessionID = target.sessionID;
 
-    let lookup;
-    try {
-      lookup = await bounded(getSession(target.sessionID), lookupMs);
-    } catch {
-      return false;
+    if (!resolved.has(sessionID)) {
+      let lookup;
+      try {
+        lookup = await bounded(getSession(sessionID), lookupMs);
+      } catch {
+        lookup = { ok: false };
+      }
+      if (!lookup.ok) {
+        // One failed identity lookup suppresses later attempts, matching the
+        // shipped once-per-process behaviour.
+        resolved.set(sessionID, false);
+        return false;
+      }
+      if (hasParentSession(lookup.value)) {
+        log({ kind: "vibe.skipped_child", sessionID });
+        resolved.set(sessionID, false);
+        return false;
+      }
+      resolved.set(sessionID, true);
     }
-    if (!lookup.ok) return false;
-    if (hasParentSession(lookup.value)) {
-      log({ kind: "vibe.skipped_child", sessionID: target.sessionID });
-      return false;
-    }
+    if (resolved.get(sessionID) !== true) return false;
 
     let result;
     try {
@@ -311,10 +368,28 @@ export function createVibeInjector({
       return false;
     }
     if (!result.ok || !isObject(result.value)) return false;
+
+    if (typeof result.value.current === "string") {
+      const token = vibeRevisionToken(result.value.current);
+      if (!token) return false;
+      if (revisions.get(sessionID) === token) return false;
+      const line = emitted.has(sessionID)
+        ? buildVibeSwitchLine(result.value.current, result.value.list)
+        : buildVibeLine(result.value.show, result.value.list);
+      if (!line) return false;
+      event.system.push({ type: "text", text: line });
+      emitted.add(sessionID);
+      revisions.set(sessionID, token);
+      log({ kind: "vibe.injected", sessionID, chars: line.length, revision: token });
+      return true;
+    }
+
+    if (attempted.has(sessionID)) return false;
+    attempted.add(sessionID);
     const line = buildVibeLine(result.value.show, result.value.list);
     if (!line) return false;
     event.system.push({ type: "text", text: line });
-    log({ kind: "vibe.injected", sessionID: target.sessionID, chars: line.length });
+    log({ kind: "vibe.injected", sessionID, chars: line.length });
     return true;
   };
 }

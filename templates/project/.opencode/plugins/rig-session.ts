@@ -22,7 +22,8 @@
 //     durable end, wrap, or subagent handling. Its one `context` behaviour is
 //     the resident Rig voice line: when the machine-wide `rig-vibe` state is
 //     not the shipped default, one short `Rig voice:` line is appended to the
-//     proven `system` text parts, once per session per process. A `parentID`
+//     proven `system` text parts, once per revision change for a session (and
+//     once per process when the CLI predates revision tracking). A `parentID`
 //     child is skipped because it inherits the parent's line, never a second
 //     one. The cast and its wording come from the canonical CLI, not this file.
 
@@ -110,14 +111,18 @@ export default {
       }
     }
 
-    const runVibe = async (): Promise<{ show: string; list: string } | null> => {
+    const runVibe = async (): Promise<{ show: string; list: string; current?: string } | null> => {
       const cli = findVibeCli()
       if (!cli) return null
       const show = await runVibeText(cli, ["--json"])
       if (!show) return null
       const list = await runVibeText(cli, ["list", "--json"])
       if (!list) return null
-      return { show, list }
+      // `current` carries the revision, so a mid-session switch is noticed on
+      // the next request. An older CLI without it degrades to the shipped
+      // once-per-session injection rather than going silent.
+      const current = await runVibeText(cli, ["current", "--json"])
+      return current ? { show, list, current } : { show, list }
     }
 
     const getSession = typeof ctx?.session?.get === "function"

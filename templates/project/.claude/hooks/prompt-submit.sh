@@ -278,6 +278,118 @@ if [[ -n "$PROMPT_SESSION_JSON" ]]; then
   PROMPT_SESSION_FILE=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; d=json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")); print((d.get("session_file") or "") if d.get("confidence")=="exact" else "")' 2>/dev/null || true)
   PROMPT_SESSION_ANCHOR=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")).get("anchor") or "")' 2>/dev/null || true)
 fi
+# ── Mid-session voice switching ──────────────────────────────────────────────
+# SessionStart emits the active voice once. Every `rig-vibe` write bumps an
+# `epoch` revision in the state file, so this per-prompt surface compares the
+# revision it last emitted for this exact session against the active one and
+# injects exactly one new line when they differ. The marker lives beside the
+# session records, never in the vibe file, so two sessions cannot overwrite
+# each other's position. No CLI, unreadable state, or a malformed payload is
+# silence, never an error.
+
+rig_vibe_cli() {
+  local candidate
+  for candidate in "$REPO/bin/rig-vibe" \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/bin/rig-vibe" \
+    "${CODEX_HOME:-$HOME/.agents}/bin/rig-vibe"; do
+    if [[ -x "$candidate" ]]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 0
+}
+
+rig_vibe_session_key() {
+  local key="${PROMPT_SESSION_ANCHOR:-${PROMPT_NATIVE_ID:-$PPID}}"
+  printf '%s' "$key" | tr -c 'A-Za-z0-9._-' '_'
+}
+
+# Print "<token>\t<name>\t<intensity>\t<default>" for the active state, or
+# nothing when the CLI is absent or the payload is not the documented shape.
+rig_vibe_state_fields() {
+  local cli="$1" current
+  [[ -n "$cli" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  current=$("$cli" current --json 2>/dev/null) || return 0
+  [[ -n "$current" ]] || return 0
+  printf '%s' "$current" | python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    name, intensity, epoch = d.get("name"), d.get("intensity"), d.get("epoch")
+    default = d.get("default")
+    if (d.get("ok") is not True or not isinstance(name, str) or not name
+            or not isinstance(intensity, str) or intensity not in ("low", "normal")
+            or type(epoch) is not int or epoch < 0 or type(default) is not bool):
+        raise ValueError()
+    token = "%d:%s:%s" % (epoch, name, intensity)
+    sys.stdout.buffer.write(("%s\t%s\t%s\t%s\n" % (
+        token, name, intensity, "1" if default else "0")).encode("utf-8"))
+except (ValueError, TypeError, AttributeError):
+    pass
+' 2>/dev/null || true
+}
+
+# Print the one guidance sentence for the active state. A switch back to the
+# shipped default or to neutral still needs a line: it clears the previous
+# voice for the rest of the session instead of leaving it stale.
+rig_vibe_switch_line() {
+  local cli="$1" name="$2" intensity="$3" is_default="$4" listing backstory clause line
+  [[ -n "$cli" ]] || return 0
+  if [[ "$is_default" == 1 || ( "$name" == avery && "$intensity" == normal ) ]]; then
+    printf 'Rig voice: avery (normal). Shipped default voice restored; errors, gates, and technical output never change.'
+    return 0
+  fi
+  if [[ "$name" == neutral ]]; then
+    printf 'Rig voice: neutral (plain). Narrate plainly from here; errors, gates, and technical output never change.'
+    return 0
+  fi
+  listing=$("$cli" list --json 2>/dev/null) || return 0
+  backstory=$(printf '%s' "$listing" | python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    target = sys.argv[1]
+    rows = d.get("vibes") if isinstance(d, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError()
+    for row in rows:
+        if isinstance(row, dict) and row.get("name") == target:
+            value = row.get("backstory")
+            if not isinstance(value, str) or not value.strip() or "\n" in value:
+                raise ValueError()
+            sys.stdout.buffer.write(value.strip().encode("utf-8"))
+            break
+except (ValueError, TypeError, AttributeError):
+    pass
+' "$name" 2>/dev/null) || return 0
+  [[ -n "$backstory" ]] || return 0
+  clause="At most one aside."
+  [[ "$intensity" == low ]] && clause="Keep it to an opening clause."
+  line="Rig voice: ${name} (${intensity}). ${backstory} ${clause} Narration only; errors, gates, and technical output never change."
+  (( ${#line} <= 300 )) && printf '%s' "$line"
+  return 0
+}
+
+VIBE_LINE=""
+VIBE_TOKEN=""
+VIBE_MARKER="$RIG_DIR/memory/sessions/.vibe-epoch-$(rig_vibe_session_key)"
+VIBE_CLI=$(rig_vibe_cli)
+VIBE_FIELDS=$(rig_vibe_state_fields "$VIBE_CLI")
+if [[ -n "$VIBE_FIELDS" ]]; then
+  VIBE_TOKEN="${VIBE_FIELDS%%$'\t'*}"
+  VIBE_REST="${VIBE_FIELDS#*$'\t'}"
+  VIBE_NAME="${VIBE_REST%%$'\t'*}"
+  VIBE_REST="${VIBE_REST#*$'\t'}"
+  VIBE_INTENSITY="${VIBE_REST%%$'\t'*}"
+  VIBE_IS_DEFAULT="${VIBE_REST#*$'\t'}"
+  if [[ ! -f "$VIBE_MARKER" || "$(sed -n '1p' "$VIBE_MARKER" 2>/dev/null)" != "$VIBE_TOKEN" ]]; then
+    VIBE_LINE=$(rig_vibe_switch_line "$VIBE_CLI" "$VIBE_NAME" "$VIBE_INTENSITY" "$VIBE_IS_DEFAULT")
+  fi
+fi
+# ── End mid-session voice switching ──────────────────────────────────────────
+
 HANDOFF_PENDING=false
 if [[ -n "$PROMPT_SESSION_FILE" && -n "$PROMPT_SESSION_ANCHOR" ]] && \
    [[ "$(sed -n '1p' "$HANDOFF_SUGGESTED" 2>/dev/null)" != "$PROMPT_SESSION_ANCHOR" ]]; then
@@ -314,7 +426,7 @@ if [[ -r "$TIP_CATALOG" && ! -f "$RIG_DIR/memory/.rig-tips-disabled" ]]; then
   fi
 fi
 
-if [[ -z "$WARNINGS" && ! -f "$WRAP_NEEDED" && ! -f "$POST_MERGE_PENDING" && "$NUDGE_PENDING" == false && "$HANDOFF_PENDING" == false && -z "$TIP_PENDING" ]]; then
+if [[ -z "$WARNINGS" && ! -f "$WRAP_NEEDED" && ! -f "$POST_MERGE_PENDING" && "$NUDGE_PENDING" == false && "$HANDOFF_PENDING" == false && -z "$TIP_PENDING" && -z "$VIBE_LINE" ]]; then
   exit 0
 fi
 
@@ -392,6 +504,16 @@ if [[ -n "$TIP_PENDING" ]]; then
   WARNINGS+="Rig tip relay: say exactly this to the user before other work: ${TIP_PENDING}"
 fi
 
+# A switched voice leads the payload, like the session-start line: it is a
+# narration instruction that governs this response.
+if [[ -n "$VIBE_LINE" ]]; then
+  if [[ -n "$WARNINGS" ]]; then
+    WARNINGS="${VIBE_LINE}"$'\n\n'"${WARNINGS}"
+  else
+    WARNINGS="$VIBE_LINE"
+  fi
+fi
+
 # Exit cleanly if nothing to report
 [[ -z "$WARNINGS" ]] && exit 0
 
@@ -410,6 +532,11 @@ sys.stdout.buffer.write((json.dumps({'additionalContext': warnings}) + '\n').enc
     if [[ -n "$TIP_PENDING_ID" ]] && declare -F mark_contextual_tip >/dev/null; then
       mark_contextual_tip "$TIP_PENDING_ID" 2>/dev/null || true
       [[ -n "$TIP_SESSION_MARKER" ]] && : > "$TIP_SESSION_MARKER" 2>/dev/null || true
+    fi
+    # Record the emitted revision only after this session received it, so a
+    # failed emit retries the next prompt instead of going silent.
+    if [[ -n "$VIBE_LINE" ]]; then
+      printf '%s\n' "$VIBE_TOKEN" > "$VIBE_MARKER" 2>/dev/null || true
     fi
   fi
 fi

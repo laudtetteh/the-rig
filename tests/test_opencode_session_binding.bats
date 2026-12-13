@@ -397,6 +397,74 @@ JS
   if grep -Fq 'Staff engineer who has survived' "$PLUGIN"; then return 1; fi
 }
 
+@test "#1074: a revision bump re-injects exactly once and an unchanged revision stays silent" {
+  command -v node >/dev/null || skip "node is required for the OpenCode voice switch unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+const show = (name, intensity, isDefault = false) =>
+  JSON.stringify({ ok: true, default: isDefault, name, intensity })
+const current = (name, intensity, epoch, isDefault = false) =>
+  JSON.stringify({ ok: true, default: isDefault, name, intensity, epoch })
+const list = (name, backstory) => JSON.stringify({ ok: true, vibes: [{ name, backstory }] })
+const event = (id) => ({ sessionID: "ses_" + id, system: [{ type: "text", text: "system" }] })
+
+// A switch must be able to clear: neutral and the shipped default both speak.
+const neutralLine = core.buildVibeSwitchLine(current("neutral", "normal", 2), list("neutral", "Plain."))
+if (!neutralLine.includes("neutral (plain)")) fail("neutral switch line missing")
+const cleared = core.buildVibeSwitchLine(current("avery", "normal", 3, true), list("avery", "Staff."))
+if (!cleared.includes("Shipped default voice restored")) fail("default clear line missing")
+if (core.buildVibeSwitchLine(current("joe", "high", 1), list("joe", "Plumber.")) !== null)
+  fail("accepted a bad intensity")
+if (core.buildVibeSwitchLine(current("joe", "normal", -1), list("joe", "Plumber.")) !== null)
+  fail("accepted a negative epoch")
+
+let revision = { name: "joe", intensity: "normal", epoch: 1 }
+const runVibe = async () => ({
+  show: show(revision.name, revision.intensity),
+  list: list(revision.name, "Practical plumber."),
+  current: current(revision.name, revision.intensity, revision.epoch),
+})
+const inject = core.createVibeInjector({ runVibe, getSession: async () => ({}) })
+const first = event("switchone")
+if (!(await inject(first))) fail("first context did not receive the line")
+if (first.system.length !== 2) fail("unexpected first payload")
+if (await inject(event("switchone"))) fail("unchanged revision re-injected")
+
+revision = { name: "mika", intensity: "normal", epoch: 2 }
+const switched = event("switchone")
+if (!(await inject(switched))) fail("changed revision did not re-inject")
+if (switched.system.length !== 2 || !switched.system[1].text.startsWith("Rig voice: mika (normal)."))
+  fail("unexpected switch line")
+const repeat = event("switchone")
+if (await inject(repeat)) fail("the switch repeated")
+if (repeat.system.length !== 1) fail("the repeat mutated the payload")
+
+// A second session at the same revision still receives its own line.
+if (!(await inject(event("switchtwo")))) fail("second session missed its line")
+
+// A parentID child never receives a line, even after a bump.
+revision = { name: "wren", intensity: "normal", epoch: 3 }
+const childInjector = core.createVibeInjector({
+  runVibe,
+  getSession: async () => ({ parentID: "ses_parent123" }),
+})
+const child = event("switchchild")
+if (await childInjector(child)) fail("a parentID child received a switch line")
+if (child.system.length !== 1) fail("child context was mutated")
+
+// Without `current` (an older CLI) the shipped once-per-process behaviour holds.
+const legacy = core.createVibeInjector({
+  runVibe: async () => ({ show: show("joe", "normal"), list: list("joe", "Plumber.") }),
+  getSession: async () => ({}),
+})
+const legacyFirst = event("legacyone")
+if (!(await legacy(legacyFirst))) fail("legacy path stopped injecting")
+if (await legacy(event("legacyone"))) fail("legacy path re-injected")
+JS
+  [ "$status" -eq 0 ]
+}
+
 @test "#1074: the bash and OpenCode voice lines are byte-identical" {
   command -v node >/dev/null || skip "node is required for the cross-provider voice parity test"
   local project="$BATS_TEST_TMPDIR/vibeparity" bash_line js_line

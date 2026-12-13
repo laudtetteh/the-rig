@@ -385,10 +385,10 @@ else:
 # body, and spend the leftover on a short truncation note.
 CHECKPOINT_TRUNCATION_NOTE="Checkpoint truncated to fit Claude Code's 10000-character injection cap. Run /rig-wrap to refresh it."
 fit_checkpoint() {
-  local context="$1" warnings="$2" note="$3" full excess keep kept
+  local context="$1" warnings="$2" note="$3" voice="${4:-}" full excess keep kept
   # Same sentinel rule as build_context: count the checkpoint's trailing
   # newlines instead of letting command substitution hide them.
-  full=$(assemble_context "$context" "$warnings" "" ""; printf x)
+  full=$(assemble_context "$context" "$warnings" "" "" "$voice"; printf x)
   full=${full%x}
   excess=$(( $(snapshot_char_count "$full") + $(snapshot_char_count "$note") + 2 - RIG_CONTEXT_SNAPSHOT_CAP_CHARS ))
   if [[ "$excess" -le 0 ]]; then
@@ -399,7 +399,7 @@ fit_checkpoint() {
   [[ "$keep" -lt 0 ]] && keep=0
   kept=$(keep_checkpoint_header "$context" "$keep"; printf x)
   kept=${kept%x}
-  assemble_context "${kept}"$'\n\n'"${note}" "$warnings" "" ""
+  assemble_context "${kept}"$'\n\n'"${note}" "$warnings" "" "" "$voice"
 }
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -526,13 +526,17 @@ print(json.dumps({
   printf '%s' "$uuid" > "/tmp/.rig-session-${SESSION_PID}.uuid" 2>/dev/null || true
 }
 
-# Print the short `Rig voice:` line for a non-default active vibe, or nothing.
+# Print "<token>\t<line>" for a non-default active vibe. The token is
+# "<epoch>:<name>:<intensity>" and is recorded per session so the per-prompt
+# surface stays silent until the next switch. The line is empty for the shipped
+# default and for neutral; a switch to either is announced by prompt-submit
+# instead, because at session start there is no stale voice to clear.
 # The cast, its names, and its backstories live in the canonical rig-vibe CLI;
 # this hook only reads its JSON and adds the intensity clause. An absent CLI,
 # unreadable state, or unexpected payload yields no line and no error.
-rig_vibe_line() {
+rig_vibe_state() {
   command -v python3 >/dev/null 2>&1 || return 0
-  local cli="" candidate show list
+  local cli="" candidate current list
   for candidate in "$REPO/bin/rig-vibe" \
     "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/bin/rig-vibe" \
     "${CODEX_HOME:-$HOME/.agents}/bin/rig-vibe"; do
@@ -542,44 +546,46 @@ rig_vibe_line() {
     fi
   done
   [[ -n "$cli" ]] || return 0
-  show=$("$cli" --json 2>/dev/null) || return 0
-  [[ -n "$show" ]] || return 0
+  current=$("$cli" current --json 2>/dev/null) || return 0
+  [[ -n "$current" ]] || return 0
   list=$("$cli" list --json 2>/dev/null) || return 0
   [[ -n "$list" ]] || return 0
-  printf '%s\n%s\n' "$show" "$list" | python3 -c '
-import json, sys
+  printf '%s\n%s\n' "$current" "$list" | python3 -c '
+import json, re, sys
 try:
     lines = sys.stdin.buffer.read().decode("utf-8", "replace").splitlines()
-    show = json.loads(lines[0])
+    current = json.loads(lines[0])
     listing = json.loads(lines[1])
 except (ValueError, IndexError, TypeError):
     raise SystemExit(0)
-if not isinstance(show, dict) or show.get("ok") is not True or show.get("default") is True:
+if not isinstance(current, dict) or current.get("ok") is not True:
     raise SystemExit(0)
-name = show.get("name")
-intensity = show.get("intensity")
-if not isinstance(name, str) or name == "neutral" or intensity not in ("low", "normal"):
+name = current.get("name")
+intensity = current.get("intensity")
+epoch = current.get("epoch")
+if (not isinstance(name, str) or not re.match(r"^[a-z][a-z0-9-]*$", name)
+        or intensity not in ("low", "normal") or type(epoch) is not int or epoch < 0):
     raise SystemExit(0)
-# Avery at normal is the shipped voice, whether or not it was written
-# explicitly; an explicit low intensity is still worth naming.
-if name == "avery" and intensity == "normal":
-    raise SystemExit(0)
-backstory = ""
-rows = listing.get("vibes") if isinstance(listing, dict) else None
-if isinstance(rows, list):
-    for row in rows:
-        if isinstance(row, dict) and row.get("name") == name:
-            if isinstance(row.get("backstory"), str):
-                backstory = row["backstory"].strip()
-            break
-if not backstory or "\n" in backstory:
-    raise SystemExit(0)
-clause = "Keep it to an opening clause." if intensity == "low" else "At most one aside."
-line = ("Rig voice: %s (%s). %s %s Narration only; errors, gates, and technical "
-        "output never change." % (name, intensity, backstory, clause))
-if len(line) > 300:
-    raise SystemExit(0)
-sys.stdout.buffer.write(line.encode("utf-8"))
+token = "%d:%s:%s" % (epoch, name, intensity)
+line = ""
+# The shipped default and neutral inject nothing at session start.
+if current.get("default") is not True and name != "neutral" and not (name == "avery" and intensity == "normal"):
+    backstory = ""
+    rows = listing.get("vibes") if isinstance(listing, dict) else None
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict) and row.get("name") == name:
+                if isinstance(row.get("backstory"), str):
+                    backstory = row["backstory"].strip()
+                break
+    if backstory and "\n" not in backstory:
+        clause = "Keep it to an opening clause." if intensity == "low" else "At most one aside."
+        candidate = ("Rig voice: %s (%s). %s %s Narration only; errors, gates, and technical "
+                     "output never change." % (name, intensity, backstory, clause))
+        if len(candidate) <= 300:
+            line = candidate
+# Bytes out: the line may carry non-ASCII from the CLI.
+sys.stdout.buffer.write((token + "\t" + line).encode("utf-8"))
 '
 }
 
@@ -628,7 +634,13 @@ case "$SOURCE" in
       SNAPSHOT_WARNING=$(snapshot_size_warning "$CONTEXT")
     fi
     WARNINGS=$(flag_warnings)
-    VOICE=$(rig_vibe_line 2>/dev/null || true)
+    VIBE_STATE=$(rig_vibe_state 2>/dev/null || true)
+    VIBE_TOKEN=""
+    VOICE=""
+    if [[ "$VIBE_STATE" == *$'\t'* ]]; then
+      VIBE_TOKEN="${VIBE_STATE%%$'\t'*}"
+      VOICE="${VIBE_STATE#*$'\t'}"
+    fi
 
     # Select the tip but do not mark it yet: the sentinel is spent only after
     # the provider-facing JSON is written.
@@ -661,6 +673,13 @@ case "$SOURCE" in
     fi
     if emit_context "$FULL_CTX" "$STATE_MESSAGE"; then
       [[ -n "$TIP_ID" ]] && mark_contextual_tip "$TIP_ID" 2>/dev/null || true
+      # Record the revision this session received so prompt-submit stays
+      # silent until the next `rig-vibe` write bumps it.
+      if [[ -n "$VIBE_TOKEN" ]]; then
+        VIBE_KEY=$(printf '%s' "${SESSION_UUID:-$SESSION_PID}" | tr -c 'A-Za-z0-9._-' '_')
+        printf '%s\n' "$VIBE_TOKEN" \
+          > "$SESSION_DIR/.vibe-epoch-$VIBE_KEY" 2>/dev/null || true
+      fi
     fi
     ;;
 
@@ -762,14 +781,29 @@ print(json.dumps({
       exit 0
     fi
     WARNINGS=$(flag_warnings)
+    VIBE_STATE=$(rig_vibe_state 2>/dev/null || true)
+    VIBE_TOKEN=""
+    VOICE=""
+    if [[ "$VIBE_STATE" == *$'\t'* ]]; then
+      VIBE_TOKEN="${VIBE_STATE%%$'\t'*}"
+      VOICE="${VIBE_STATE#*$'\t'}"
+    fi
     if [[ "$CONTEXT_IS_CHECKPOINT" == 1 ]]; then
       CHECKPOINT_STALE=$(checkpoint_staleness_note "$COMPACT_CHECKPOINT")
       [[ -n "$CHECKPOINT_STALE" ]] && WARNINGS="${CHECKPOINT_STALE}${WARNINGS:+$'\n\n'}${WARNINGS}"
-      FULL_CTX=$(fit_checkpoint "$CONTEXT" "$WARNINGS" "$CHECKPOINT_TRUNCATION_NOTE")
+      FULL_CTX=$(fit_checkpoint "$CONTEXT" "$WARNINGS" "$CHECKPOINT_TRUNCATION_NOTE" "$VOICE")
     else
-      FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "" "$SNAPSHOT_WARNING")
+      FULL_CTX=$(build_context "$CONTEXT" "$WARNINGS" "" "$SNAPSHOT_WARNING" "$VOICE")
     fi
-    emit_context "$FULL_CTX"
+    if emit_context "$FULL_CTX"; then
+      # A context rebuild after compaction keeps the active voice visible and
+      # records the revision, so prompt-submit does not repeat it.
+      if [[ -n "$VIBE_TOKEN" ]]; then
+        VIBE_KEY=$(printf '%s' "${SESSION_UUID:-$SESSION_PID}" | tr -c 'A-Za-z0-9._-' '_')
+        printf '%s\n' "$VIBE_TOKEN" \
+          > "$SESSION_DIR/.vibe-epoch-$VIBE_KEY" 2>/dev/null || true
+      fi
+    fi
     ;;
 
   clear)
@@ -782,7 +816,13 @@ print(json.dumps({
     fi
 
     PROJECT_NAME=$(basename "$REPO")
-    emit_context "Project: ${PROJECT_NAME}. Session cleared — run $(rig_workflow_invocation rig-status) for current state."
+    VIBE_STATE=$(rig_vibe_state 2>/dev/null || true)
+    CLEAR_CTX="Project: ${PROJECT_NAME}. Session cleared — run $(rig_workflow_invocation rig-status) for current state."
+    if [[ "$VIBE_STATE" == *$'\t'* ]]; then
+      CLEAR_VOICE="${VIBE_STATE#*$'\t'}"
+      [[ -n "$CLEAR_VOICE" ]] && CLEAR_CTX="${CLEAR_VOICE}"$'\n\n'"${CLEAR_CTX}"
+    fi
+    emit_context "$CLEAR_CTX"
     ;;
 
   *)
