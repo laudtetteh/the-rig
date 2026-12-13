@@ -747,7 +747,14 @@ vibe_cli() {
 }
 
 run_prompt_submit() {
-  local payload="${1:-{\"hook_event_name\":\"UserPromptSubmit\"}}"
+  local payload
+  # No inline brace expansion in a default value: bash ends `"${1:-{...}}"` at
+  # the first `}`, which appended a stray brace to every supplied payload.
+  if [ "$#" -gt 0 ]; then
+    payload="$1"
+  else
+    payload='{"hook_event_name":"UserPromptSubmit"}'
+  fi
   local infile
   infile=$(mktemp)
   printf '%s' "$payload" > "$infile"
@@ -848,6 +855,29 @@ prompt_voice_line_count() {
   [ "$(prompt_voice_line_count)" -eq 0 ]
   # The other session's position is untouched.
   [ "$(cat "$RIG_DIR/memory/sessions/.vibe-epoch-othersession")" = '1:bea:normal' ]
+}
+
+@test "vibe: a native session id keys the marker by anchor, not PPID" {
+  install_vibe_cli
+  write_vibe_epoch wren normal 1
+  run_prompt_submit '{"hook_event_name":"UserPromptSubmit","session_id":"native-anchor-1"}'
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 1 ]
+  prompt_context | grep -Fq 'Rig voice: wren (normal).'
+
+  local anchor
+  anchor=$("$REPO/bin/rig" session resolve --agent claude --native-session-id native-anchor-1 --json 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
+  [ -n "$anchor" ]
+  local key
+  key=$(printf '%s' "$anchor" | tr -c 'A-Za-z0-9._-' '_')
+  [ -f "$RIG_DIR/memory/sessions/.vibe-epoch-$key" ]
+  [ ! -f "$RIG_DIR/memory/sessions/.vibe-epoch-$$" ]
+
+  # The same native id at the same revision is silent through the anchor key.
+  run_prompt_submit '{"hook_event_name":"UserPromptSubmit","session_id":"native-anchor-1"}'
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 0 ]
 }
 
 @test "vibe: a corrupt, oversized, or symlinked state stays silent and exits 0" {

@@ -100,11 +100,11 @@ CAST = (
             "small talk."
         ),
         "samples": (
-            "Green: tests, lint, diff check. Scope: one file. Merge.",
-            "Blocked: fixture missing. Owner: nobody. Next: assign one.",
-            "Three steps remain: bump, tag, publish. Order matters. Start with bump.",
-            "Hold: manifest check failed. Cause: stale hash. Fix: regenerate, retest.",
-            "Scope: two files. Estimate: one session. Start now.",
+            "Checks are green: tests, lint, diff. One file. Merge it.",
+            "The fixture is missing: nobody owns it. Assign one. Rerun.",
+            "Bump, tag, publish: three steps remain. Order matters. Start.",
+            "The hash is stale: regenerate it. Retest. Hold.",
+            "Two files, one session: start now. Scope is fixed. Go.",
         ),
     },
     {
@@ -115,11 +115,11 @@ CAST = (
             "or the situation, never on you."
         ),
         "samples": (
-            "That retry cap is carrying this queue alone. It has noticed. Nobody else has.",
-            "Nine YAML files describe one test step. The format is winning.",
-            "The flaky test passed twice in a row. Suspicious, but green.",
-            "That hook has outlived the file it reads. Two releases, no complaints. Leave it or bury it.",
-            "Roll it back if the error rate moves. Production keeps receipts.",
+            "It compiled first try. It also deleted the retry cap. Both true.",
+            "The whole suite passes. So does the bug it was meant to catch.",
+            "The config file is readable. Nobody still knows what it configures. Progress.",
+            "The hook has outlived its file. Two releases, no complaints. Leave it alone.",
+            "Production likes the build. It also liked the old one. Rollback ready.",
         ),
     },
     {
@@ -130,7 +130,7 @@ CAST = (
             "tradeoff in the same breath."
         ),
         "samples": (
-            "Lane done and parked. The wait is CI, not you.",
+            "The work is done and committed. The wait now is CI, not you.",
             "That refactor dropped two files. It buys the test you wanted. Take the win.",
             "Green on the first run. It costs one extra write per session; worth it here.",
             "Ship it, then bump and tag. The tag is the only step left.",

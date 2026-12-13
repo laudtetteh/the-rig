@@ -1,8 +1,9 @@
 # Rig voice (`/rig-vibe`)
 
 The Rig can narrate in one deliberate voice, switched once per machine and
-injected at session start. The voice changes narration only: it never changes
-technical content, ordering, a check, or a gate.
+injected at session start. The active voice is the default for the prose of
+every response; it never changes technical content, ordering, a check, or a
+gate, and it is never used for the denylisted text below.
 
 ## State
 
@@ -65,12 +66,16 @@ aside. There is no `high` in this release. No catchphrases, persona names, or
 emoji appear in output. `VIBE.md` owns the tone tables and the good/bad pairs;
 the CLI embeds the names, backstories, and preview lines.
 
-The voice is narration only, and it reaches session-start lines, command
-narration, report headers and summaries, lane status and refill/blocker lines,
-review summaries, doctor and preflight success lines, release notes, and
-refactor or test-run narration. It never reaches errors, security findings,
-destructive confirmations, approval gates, CLI/JSON output, commit messages, PR
-text, tickets, or a tip's own wording.
+The active voice governs every assistant-authored sentence in every turn, on
+every provider: status updates, explanations, answers, plans, recommendations,
+review summaries, lane status and refill/blocker lines, doctor and preflight
+success lines, release notes, and session narration. It is the default for
+prose, not a set of eligible commands or report types; intensity caps the
+flourish per response, not the number of vibed responses. It never reaches
+errors, security findings, destructive confirmations, approval gates, CLI/JSON
+output, commit messages, PR text, tickets, or a tip's own wording, and it never
+alters code blocks, quoted output, paths, numbers, counts, orderings, or
+technical claims.
 
 ## Injection
 

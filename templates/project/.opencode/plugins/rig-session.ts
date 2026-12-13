@@ -22,7 +22,8 @@
 //     durable end, wrap, or subagent handling. Its one `context` behaviour is
 //     the resident Rig voice line: when the machine-wide `rig-vibe` state is
 //     not the shipped default, one short `Rig voice:` line is appended to the
-//     proven `system` text parts, once per session per process. A `parentID`
+//     proven `system` text parts, once per revision change for a session (and
+//     once per process when the CLI predates revision tracking). A `parentID`
 //     child is skipped because it inherits the parent's line, never a second
 //     one. The cast and its wording come from the canonical CLI, not this file.
 

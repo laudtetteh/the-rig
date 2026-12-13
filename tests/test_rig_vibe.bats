@@ -509,35 +509,73 @@ PY
   printf '%s' "$usage_baseline" | grep -q 'error: unknown command "frobnicate"'
 }
 
-@test "VIBE.md keeps the never-in list and the widened narration surfaces" {
+@test "VIBE.md makes the voice the default for prose with an exhaustive denylist" {
   python3 - "$VIBE_DOC" <<'PY'
 import pathlib, sys
 
 text = " ".join(pathlib.Path(sys.argv[1]).read_text().split())
 where = text.split("Where the voice applies", 1)[1].split("Mechanical copy rules", 1)[0].lower()
 
-for surface in (
-    "lane status reports",
-    "review summaries",
-    "refill or blocker lines",
+# Default-on: prose is governed unless denylisted. An allowlist or an
+# enumerated set of eligible surfaces inverts the contract.
+for forbidden in (
+    "narration only",
+    "only where a sentence is already being written",
     "report headers and summaries",
-    "doctor and preflight success lines",
-    "release notes",
-    "refactor or test-run narration",
 ):
-    assert surface in where, surface
+    assert forbidden not in where, forbidden
+
+for required in (
+    "every assistant-authored sentence in every turn",
+    "default for prose",
+    "not a set of eligible commands or report types",
+    "caps the flourish per response, not the number of vibed responses",
+):
+    assert required in where, required
 
 for never in (
     "error and failure text",
     "security findings",
-    "irreversible-action confirmations",
+    "data-loss and irreversible-action confirmations",
     "approval gates",
     "cli/json output",
     "commit messages",
     "pr text",
+    "ticket text",
+    "anything the user pastes",
 ):
     assert never in where, never
+
+for untouched in (
+    "code blocks",
+    "file contents",
+    "quoted output",
+    "command lines",
+    "paths",
+    "numbers",
+    "counts",
+    "orderings",
+    "technical claims",
+):
+    assert untouched in where, untouched
+
 assert "tips are not vibed" in where, "tips stay out of the voice"
+assert "degradation is per provider" in where, "fallback is per provider, not a skip"
+PY
+}
+
+@test "the voice contract and command body never frame the voice as an allowlist" {
+  python3 - "$VIBE_DOC" "$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-vibe.md" <<'PY'
+import pathlib, sys
+
+for path in sys.argv[1:]:
+    text = " ".join(pathlib.Path(path).read_text().split()).lower()
+    for forbidden in (
+        "narration only",
+        "only where a sentence is already being written",
+        "the voice changes narration only",
+    ):
+        assert forbidden not in text, (path, forbidden)
 PY
 }
 
@@ -660,6 +698,22 @@ table = dict(re.findall(r"^\| `([a-z]+)` \| [^|]+ \| [^|]+ \| ([^|]+?) \|$",
 assert set(table) == set(members), (sorted(table), members)
 habit_values = [table[name].strip().lower() for name in members]
 assert len(set(habit_values)) == len(habit_values), habit_values
+
+# The habit string alone can be reworded without changing the shape. Pin the
+# primary structural keyword each member's habit must lead with, and require the
+# set to be pairwise distinct: no two members may share a shape.
+primaries = {
+    "avery": "verdict",
+    "joe": "object",
+    "moss": "claim",
+    "bea": "question",
+    "rex": "label",
+    "wren": "concession",
+    "mika": "cheer",
+}
+for name, keyword in primaries.items():
+    assert table[name].strip().lower().startswith(keyword), (name, table[name])
+assert len(set(primaries.values())) == len(primaries), primaries
 
 structured = [name for name in members if name != "neutral"]
 

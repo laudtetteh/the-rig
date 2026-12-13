@@ -1,7 +1,8 @@
 # Command: /rig-vibe
 
-Show or switch The Rig's voice. The voice changes narration only; it never
-changes technical content, ordering, or a gate.
+Show or switch The Rig's voice. The active voice applies to the prose of every
+response by default; it never changes technical content, ordering, or a gate, and
+it is never used for the denylisted text in "Never" below.
 
 The canonical implementation is the `rig-vibe` CLI installed at
 `$CLAUDE_DIR/bin/rig-vibe`, `${CODEX_HOME:-$HOME/.agents}/bin/rig-vibe`, and
@@ -61,10 +62,11 @@ aside. There is no `high` in this release.
 
 1. Run the installed CLI with the user's arguments and show its output verbatim.
 2. On success, adopt the returned name/intensity for the rest of this session's
-   narration — summaries, report headers, doctor success lines, the `/rig-ship`
-   post-PR sentence, lane status reports, review summaries, refill/blocker
-   lines, and refactor or test-run narration. Do not restate the cast unless the
-   user asked for `list` or `preview`.
+   prose — every assistant-authored sentence, at every turn: progress and status
+   updates, explanations, answers, plans, recommendations, review summaries, lane
+   status and refill/blocker lines, doctor success lines, and session narration.
+   It is the default for prose, not a set of eligible commands. Do not restate
+   the cast unless the user asked for `list` or `preview`.
 3. A mid-session switch takes effect at the next prompt, not the next session.
    Every `set`/`off`/`reset`/`intensity` write bumps the state `epoch`; the
    per-prompt surfaces (`UserPromptSubmit` for Claude and Codex, the `context`
@@ -81,9 +83,13 @@ aside. There is no `high` in this release.
 
 ## Never
 
-- Never change error text, security findings, data-loss or irreversible-action
-  confirmations, approval gates, CLI/JSON output, commit messages, PR text, or
-  ticket text.
+- The never-in list is exhaustive, not a sample: never change error text,
+  security findings, data-loss or irreversible-action confirmations, approval
+  gates, CLI/JSON output, commit messages, PR text, ticket text, or anything the
+  user pastes.
+- Outside that list the voice is the default for all assistant prose, but it
+  never touches code blocks, file contents, quoted output, command lines, paths,
+  numbers, counts, orderings, or technical claims.
 - Never edit the tip catalog or wrap a tip in the voice; tips are not vibed in
   this release.
 - Never write `$HOME/.rig/vibe.json` yourself. Only the CLI writes it.
