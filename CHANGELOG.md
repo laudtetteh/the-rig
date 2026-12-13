@@ -9,6 +9,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.38.1] — 2026-12-12
+
+### Added
+
+- The nightly reproducibility matrix gains a `--conflicts=markers` cell: a two-block overlapping customization is upgraded with markers enabled, and the cell requires ordered diff3 markers with the user's block inside them, the upstream change applied after them, exactly one bounded conflict report with `mode: markers`, and stable markers across two re-runs. Advisory, nightly-only, and never triggered by a pull request (#928).
+
 ## [1.38.0] — 2026-12-12
 
 ### Added
