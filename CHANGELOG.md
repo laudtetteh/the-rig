@@ -11,6 +11,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The nightly reproducibility matrix gains the seven remaining #928 cells. Four close the customization taxonomy: `non-overlapping` appends a line the release does not touch, `overlapping` resolves a real hunk overlap in the default `ours` mode while applying every non-conflicting hunk, `structural` keeps a user `.codex/config.toml` key through the managed merge, and `renamed` carries a `v1.27.1` `task.md` edit forward to `rig-task.md`. Three are scenario cells: `crash` SIGKILLs an upgrade mid-copy and requires `install.sh --recover` to clear the journal before a converging replay, `global` upgrades both global provider roots under a throwaway `HOME` and asserts the layer report, and `rollback` confirms a restore and compares the restored bytes to the report's pre-upgrade backup. Each cell is its own case, so a failure names the class; the matrix stays nightly and manual, and adding the PR trigger remains a separate owner decision (#928).
 - `rig upgrade migrations` reports the versioned upgrade migration chain read-only: applied ids from each layer's `.rig-state.json`, the steps still pending, and any step the chain refuses for that layer. `--layer all` adds the global Claude and Codex layers, resolving the Codex root at `~/.agents` exactly as the installer writes it. The command never writes; applying the chain stays inside `install.sh`'s upgrade transaction, which owns the backup and manifest write a rewritten file needs (#925).
 
 ### Fixed

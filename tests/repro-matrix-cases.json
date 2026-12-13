@@ -4,7 +4,19 @@
     "version": ["previous", "current"],
     "tracking": ["repo", "local", "external", "stealth"],
     "providers": ["claude", "codex", "opencode", "both", "all"],
-    "class": ["pristine", "customized", "conflict", "markers"]
+    "class": [
+      "pristine",
+      "customized",
+      "conflict",
+      "markers",
+      "non-overlapping",
+      "overlapping",
+      "structural",
+      "renamed",
+      "crash",
+      "global",
+      "rollback"
+    ]
   },
   "cases": [
     {"version": "previous", "tracking": "repo", "providers": "claude", "class": "pristine"},
@@ -36,7 +48,15 @@
     {"version": "current", "tracking": "repo", "providers": "codex", "class": "pristine"},
     {"version": "current", "tracking": "repo", "providers": "opencode", "class": "pristine"},
     {"version": "current", "tracking": "repo", "providers": "both", "class": "pristine"},
-    {"version": "current", "tracking": "repo", "providers": "all", "class": "pristine"}
+    {"version": "current", "tracking": "repo", "providers": "all", "class": "pristine"},
+
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "non-overlapping", "baseline": "v1.36.0"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "overlapping", "baseline": "v1.36.0"},
+    {"version": "previous", "tracking": "repo", "providers": "codex", "class": "structural"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "renamed", "baseline": "v1.27.1"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "crash"},
+    {"version": "previous", "tracking": "repo", "providers": "both", "class": "global"},
+    {"version": "previous", "tracking": "repo", "providers": "claude", "class": "rollback"}
   ],
   "exclusions": [
     {
@@ -86,6 +106,90 @@
     {
       "when": {"version": ["previous"], "tracking": ["repo"], "providers": ["codex", "opencode", "both", "all"], "class": ["markers"]},
       "reason": "The claude cell already crosses a real hunk overlap with markers; provider selection changes which payload is installed, not how a conflicting hunk is resolved. Provider coverage runs on the pristine and customized cells, so this cross product adds no marker branch."
+    },
+    {
+      "when": {"version": ["current"], "class": ["non-overlapping"]},
+      "reason": "An appended line needs an upstream delta to prove it was not overwritten. current-to-current has none, and the previous-baseline cell already proves the marker survives the one apply that could touch it; a second apply is the customized cell's stability check."
+    },
+    {
+      "when": {"class": ["non-overlapping"], "providers": ["codex", "opencode", "both", "all"]},
+      "reason": "The non-overlapping fixture appends a line to a process file the release does not change, which the convergence engine resolves before any provider write path runs. The provider payload is independent of that resolution, so only the claude cell is scheduled."
+    },
+    {
+      "when": {"class": ["non-overlapping"], "tracking": ["local", "external", "stealth"]},
+      "reason": "The appended-line resolution happens before any tracking-specific root or ignore decision, so repo tracking proves the class. Tracking coverage is sampled on the pristine, customized and conflict cells and is not re-run for every taxonomy variant."
+    },
+    {
+      "when": {"version": ["current"], "class": ["overlapping"]},
+      "reason": "A hunk overlap needs a real upstream text delta, and current-to-current has none by construction. The pinned-baseline cell is the only shape that can produce the conflict; a current-baseline repeat would assert nothing that cell does not."
+    },
+    {
+      "when": {"class": ["overlapping"], "providers": ["codex", "opencode", "both", "all"]},
+      "reason": "The overlap is resolved by the text merge helper from the release pair, before and independently of which provider payload is installed. Provider coverage runs on the pristine and customized cells, so a provider cross product here re-runs the merge helper with no new branch."
+    },
+    {
+      "when": {"class": ["overlapping"], "tracking": ["local", "external", "stealth"]},
+      "reason": "Resolving an overlapping hunk is a convergence-engine property, not a tracking property: the same merge helper runs before the tracking-specific write path. Repo tracking proves it, and tracking itself is covered by the pristine, customized and conflict cells."
+    },
+    {
+      "when": {"version": ["current"], "class": ["structural"]},
+      "reason": "The structural fixture asserts that a user key in .codex/config.toml survives an upgrade that rewrites managed keys. With no upstream delta a current-baseline apply rewrites nothing, so the assertion would pass vacuously; the previous-baseline cell is the meaningful one."
+    },
+    {
+      "when": {"class": ["structural"], "providers": ["claude", "opencode", "both", "all"]},
+      "reason": "A structural fixture is defined by a .codex/config.toml key, which only the codex selector installs and merges. The other provider sets have no structural target in this slice, so scheduling them would either skip the assertion or fail for the wrong reason."
+    },
+    {
+      "when": {"class": ["structural"], "tracking": ["local", "external", "stealth"]},
+      "reason": "The merge into .codex/config.toml runs before any tracking-specific root decision and targets a path inside the project either way, so repo tracking proves the class. Tracking is sampled elsewhere rather than multiplied across every fixture class."
+    },
+    {
+      "when": {"version": ["current"], "class": ["renamed"]},
+      "reason": "A rename needs a baseline that predates the successor path. Current-to-current ships no rename by construction, and the cell's pinned v1.27.1 baseline is the release boundary that carries a real task.md to rig-task.md rename to test."
+    },
+    {
+      "when": {"class": ["renamed"], "providers": ["codex", "opencode", "both", "all"]},
+      "reason": "The real rename in this support window is a Claude command path (.claude/commands/task.md to rig-task.md). Provider selection moves the rename to a different family that ships no real history, so the claude cell is the only honest one to schedule."
+    },
+    {
+      "when": {"class": ["renamed"], "tracking": ["local", "external", "stealth"]},
+      "reason": "Rename carry-forward is resolved in the convergence engine from the manifest's recorded lineage and does not depend on where .rig/ lives. Repo tracking proves it, and tracking coverage is sampled on cells whose assertions differ by tracking."
+    },
+    {
+      "when": {"version": ["current"], "class": ["crash"]},
+      "reason": "A crash cell kills the upgrade mid-write and proves --recover restores the transaction. At the current baseline there is no version-boundary work to interrupt in a way that differs from the previous-baseline cell, so a second cell would duplicate the same journal path."
+    },
+    {
+      "when": {"class": ["crash"], "providers": ["codex", "opencode", "both", "all"]},
+      "reason": "The injection point is a copied process file and the recovery journal, both provider independent. Provider selection only changes how many files the interrupted run had already written, which is not the property under test, so one claude cell covers the kill and recovery path."
+    },
+    {
+      "when": {"class": ["crash"], "tracking": ["local", "external", "stealth"]},
+      "reason": "Recovery reads the transaction journal under the project backup base and restores the same relative paths in every tracking mode; local, external and stealth move the Rig root, not the journal semantics. Repo proves the recovery contract."
+    },
+    {
+      "when": {"version": ["current"], "class": ["global"]},
+      "reason": "The global cell upgrades a previous-release global layer. A current-to-current global run has no upstream change to report, which is the documented no-op shape, so it would assert the absence of a report rather than the layer upgrade."
+    },
+    {
+      "when": {"class": ["global"], "providers": ["claude", "codex", "opencode", "all"]},
+      "reason": "The global layer is exactly two provider roots, Claude Code and Codex, and OpenCode has no global layer. The both selector is the only value that installs and upgrades both real roots in one run; claude-only and codex-only would test half of a layer this cell exists to prove."
+    },
+    {
+      "when": {"class": ["global"], "tracking": ["local", "external", "stealth"]},
+      "reason": "A global-only run has no project target, so tracking mode cannot apply to it: the cell installs under a throwaway HOME and asserts the global report root. Scheduling it once is the honest coverage; repeating it per tracking value would rename the same run."
+    },
+    {
+      "when": {"version": ["current"], "class": ["rollback"]},
+      "reason": "Rollback restores the paths a completed upgrade changed. current-to-current changes no byte, writes no report, and correctly has nothing to roll back, so only the previous-baseline cell can assert that the restored bytes match the pre-upgrade backup."
+    },
+    {
+      "when": {"class": ["rollback"], "providers": ["codex", "opencode", "both", "all"]},
+      "reason": "The report the rollback consumes records artifact changes the same way for every provider, and the restore loop is provider independent. One claude cell proves the restore; provider breadth is covered by the cells that install different payloads."
+    },
+    {
+      "when": {"class": ["rollback"], "tracking": ["local", "external", "stealth"]},
+      "reason": "Rollback resolves its anchors from the running installation and restores report-recorded relative paths; the storage root changes with tracking, not the restore contract. Repo tracking proves it, and A3 already covers tracking-specific evidence visibility."
     }
   ]
 }
