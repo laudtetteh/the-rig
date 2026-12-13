@@ -1083,6 +1083,29 @@ uses that report to undo one completed upgrade after a dry-run review. It is
 not a replacement for `install.sh --recover`, which only handles interrupted
 transactions. Your customizations are safe.
 
+### Upgrade migrations
+
+Upgrades are moving from proving a historical base by rendering old release
+tags to ordered, idempotent migrations. The chain ships in the installer under
+`installer/migrations/`, and each applied id is recorded in the layer's
+`.rig-state.json`. Inspect it read-only:
+
+```bash
+bin/rig upgrade migrations                    # this project's layer
+bin/rig upgrade migrations --layer all        # add the global Claude and Codex layers
+bin/rig upgrade migrations --json
+```
+
+The report prints the applied ids, the steps still pending, and any step the
+chain refuses for this layer. The range starts at `.rig/VERSION` (the version
+installed here); `--from` overrides it for a floor check. Set
+`RIG_INSTALLER_SRC` when the project is not the installer source.
+
+The command never writes. Applying the chain belongs to `install.sh`'s upgrade
+transaction, which owns the backup and manifest write a rewritten file needs.
+With `--json`, exit 3 means a layer needs review, 69 means no installer source
+or no layer state.
+
 ### Upgrade state retention
 
 Reports under `upgrade-reports/` and finalized transaction directories under
