@@ -63,14 +63,16 @@ Rows and their meanings:
 |---|---|
 | `delete` | Rig installed the path and its bytes still match what was installed. |
 | `restore` | The path existed before the install. The recorded pre-install bytes are what a future actuator would put back. |
-| `keep` | User-owned prose, a shared directory, an already-edited file, or `--keep-data`. Always reported. |
-| `refuse` | No recorded baseline for the path, a symlink, a case collision, or a path outside both anchors. Nothing is planned for it. |
+| `keep` | User-owned prose, a shared directory, an already-edited file, a path the installer manages but never baselined, or `--keep-data`. Always reported. |
+| `refuse` | The whole layer has no baseline (or an incomplete one), a symlink, a case collision, or a path outside both anchors. A refusal is the only thing that makes the plan exit `3`. |
 | `ignore` | Already absent, or not a Rig path. |
 
-A missing baseline is a refusal with an inventory, not a fallback. A path with
-no baseline record is reported as **left in place** — the planner never deletes
-or restores from an assumption. The same applies to a path whose current bytes
-no longer match the manifest: an edited file is `keep`, not `delete`.
+A missing baseline is a refusal with an inventory, not a fallback: no row in
+that layer can be trusted. A single path with no baseline record is different —
+it is **kept** and reported as `unbaselined`, because a dry run deletes nothing
+and an unprovable path must never be destroyed or block the rest of the plan.
+The same applies to a path whose current bytes no longer match the manifest: an
+edited file is `keep`, not `delete`.
 
 ## The `--keep-data` decision
 
@@ -80,14 +82,20 @@ planner already encodes this in `DEFAULT_RUNTIME_PREFIXES`
 than adding a second opinion.
 
 **Data — kept by `--keep-data`, and removed without it only when the baseline
-and manifest prove The Rig created it and it is unmodified:**
+and manifest prove The Rig created it and it is unmodified.** These are the
+locations the installer and the installed CLI actually write, all at the Rig
+root (inside `.rig/` for repo/exclude tracking, inside the external tree for
+external/stealth tracking):
 
 - `.rig/memory/sessions/` — session records and their index
 - `.rig/memory/tips/` — tip delivery state
 - `.rig/memory/agent-artifacts.jsonl` — captured agent artifacts
-- `.rig/memory/upgrade-reports/` — upgrade reports
-- `.rig/memory/upgrade-conflicts/` — conflict reports
-- `.rig/.rig-backup/`, `.rig-backup/` — pre-upgrade backup transactions
+- `.rig/upgrade-reports/` — upgrade reports (`install.sh` `upgrade_report_dir()`)
+- `.rig/upgrade-conflicts/` — per-run conflict reports (`install.sh` `upgrade_conflict_root()`)
+- `.rig/backups/` — external backup transactions and `doctor fix` backups
+- `.rig/preflight-snapshots/` — pre-flight snapshots (external/stealth tracking)
+- `.rig-backup/` — pre-upgrade and pre-flight backup state (repo/exclude tracking)
+- `.rig/.rig-backup/` — the same transaction layout when it sits under the Rig directory
 
 **Always preserved, with or without `--keep-data`, because it is user-owned
 prose rather than Rig data:**
@@ -124,7 +132,7 @@ This slice ships the user-facing verb over the shipped planner. Still open on
 - removing an emptied Rig directory, `.rigpath`, and the bottom-up delete order;
 - the `.rig/VIBE.md` touch set: a project install copies the voice contract from
   `templates/global/rig/VIBE.md` after the project baseline's declared touch set
-  is derived, so the planner correctly refuses it as unbaselined. The fix
+  is derived, so the plan keeps it as `unbaselined` and cannot remove it. The fix
   belongs in the baseline capture, not here.
 
 ## Verifying a plan
@@ -133,5 +141,6 @@ The plan is deterministic: equal inputs produce byte-identical JSON, including
 `plan_sha256`, so a re-run is a stable check that nothing changed between two
 observations of the tree. `tests/test_uninstall_cli.bats` runs a real
 `external`-tracking install and asserts the plan reads the baseline from the
-external Rig tree, that a second run is byte-identical, that no write happens,
-and that a missing baseline refuses with an inventory.
+external Rig tree, that a second run is byte-identical, that no write happens
+(including inside `.git`), that a clean install exits `0`, and that a missing
+baseline refuses with an inventory.

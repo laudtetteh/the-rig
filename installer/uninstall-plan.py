@@ -25,7 +25,7 @@ fail-closed: an unproven path is never scheduled for destruction.
   7   manifest entry has no owner (legacy sidecar)       keep     legacy-no-owner
   8   baseline missing                                   refuse   no-baseline
   9   baseline incomplete                                refuse   incomplete-baseline
- 10   no baseline evidence, manifest/merged/agents path  refuse   unbaselined
+ 10   no baseline evidence, manifest/merged/agents path  keep     unbaselined
  11   no baseline evidence, current under managed prefix keep     unbaselined-unowned
  12   no baseline evidence, current outside prefixes     ignore   not-rig
  13   no baseline evidence, current absent               ignore   already-removed
@@ -122,15 +122,34 @@ DEFAULT_MANAGED_PREFIXES = (
 )
 
 # Runtime evidence that survives `--keep-data`. These paths are not user prose;
-# they are Rig-generated session, upgrade, and backup state.
+# they are Rig-generated session, upgrade, backup, and report state. Every
+# prefix is the location the installer or the installed CLI actually writes,
+# relative to the project root (the rig directory inside it, or the external
+# rig tree whose rows are still named `.rig/<rel>`):
+#
+#   <rig>/upgrade-reports/          install.sh upgrade_report_dir()      (:3935, :3937)
+#   <rig>/upgrade-conflicts/        install.sh upgrade_conflict_root()   (:5602, :5604)
+#   <rig>/backups/                  install.sh BACKUP_DIR (external)     (:4647)
+#                                   bin/rig doctor-fix backups           (:1674)
+#   <rig>/preflight-snapshots/      install.sh preflight_snapshot_project() (:4936)
+#   <target>/.rig-backup/           install.sh BACKUP_DIR (repo/exclude) (:4649)
+#                                   its nested preflight-snapshots/      (:4938)
+#   <rig>/memory/sessions/          bin/rig session records
+#   <rig>/memory/tips/              tips delivery state
+#   <rig>/memory/agent-artifacts.jsonl
+#
+# `$HOME/.rig/upgrade-reports` is the machine-level report root (install.sh
+# :3770); it is outside every layer tree, so a layer plan never sees it.
 DEFAULT_RUNTIME_PREFIXES = (
+    ".rig/upgrade-reports/",
+    ".rig/upgrade-conflicts/",
+    ".rig/backups/",
+    ".rig/preflight-snapshots/",
+    ".rig/.rig-backup/",
+    ".rig-backup/",
     ".rig/memory/sessions/",
     ".rig/memory/tips/",
     ".rig/memory/agent-artifacts.jsonl",
-    ".rig/memory/upgrade-reports/",
-    ".rig/memory/upgrade-conflicts/",
-    ".rig/.rig-backup/",
-    ".rig-backup/",
 )
 
 
@@ -752,7 +771,11 @@ def plan(baseline, manifest, tree, options=None):
 
         # Nothing may be deleted, restored, or block-edited without a baseline
         # record for THIS path. A manifest merged-config hash is not a
-        # baseline, so a path known only from the manifest refuses.
+        # baseline, so a path the installer manages but never baselined is
+        # kept and reported. This does not block: a dry run deletes nothing,
+        # and a path with no pre-install record can never be proven removable.
+        # The whole-layer gate above (no or incomplete baseline) is different:
+        # that refuses, because no row in the layer can be trusted.
         if not has_baseline_evidence:
             if (
                 manifest_entry is not None
@@ -760,7 +783,7 @@ def plan(baseline, manifest, tree, options=None):
                 or path == agents_path
             ):
                 rows.append(
-                    _row(path, "refuse", "unbaselined", None, _after(None, manifest_entry))
+                    _row(path, "keep", "unbaselined", None, _after(None, manifest_entry))
                 )
             elif current.get("state") != "absent":
                 if _is_under(path, managed):

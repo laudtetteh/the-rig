@@ -49,13 +49,13 @@ setup() {
 }
 
 # A content, mode, and membership snapshot: enough to prove a dry run wrote
-# nothing, without depending on mtimes.
+# nothing, including inside `.git` (the reviewer's full-tree proof covered it).
 tree_snapshot() {
   python3 - "$1" <<'PY'
 import hashlib, os, sys
 root = sys.argv[1]
 for base, directories, files in os.walk(root):
-    directories[:] = sorted(name for name in directories if name != ".git")
+    directories[:] = sorted(directories)
     for name in sorted(directories):
         print("D " + os.path.relpath(os.path.join(base, name), root))
     for name in sorted(files):
@@ -81,6 +81,8 @@ PY
 
 @test "external tracking: the plan reads the baseline from the external Rig tree" {
   run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$PROJECT"
+  # Capture the CLI's own status before any follow-up `run` replaces it.
+  cli_status="$status"
   [ -n "$output" ]
 
   run python3 - "$EXTERNAL" "$output" <<'PY'
@@ -123,6 +125,9 @@ for row in plan["plan"]["rows"]:
         assert row["before"] is not None, row
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  # A clean external install plans real removals and keeps what it cannot
+  # prove (e.g. `.rig/VIBE.md`); it is not a refusal, so it exits 0.
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 }
 
 @test "a dry run writes nothing and a second run is byte-identical" {
@@ -164,35 +169,56 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "--keep-data preserves Rig runtime state and keeps user prose either way" {
+@test "--keep-data preserves the real runtime state dirs and keeps user prose either way" {
   fixture="$BATS_TEST_TMPDIR/keepdata"
-  mkdir -p "$fixture/bin" "$fixture/.rig/memory/sessions"
+  mkdir -p "$fixture/bin" "$fixture/.rig/memory/sessions" \
+    "$fixture/.rig/upgrade-reports" "$fixture/.rig/upgrade-conflicts/run-1" \
+    "$fixture/.rig/backups/2026-12-13T00-00-00" \
+    "$fixture/.rig/preflight-snapshots/2026-12-13_1"
   cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
   chmod +x "$fixture/bin/rig"
   printf 'session record' > "$fixture/.rig/memory/sessions/session-1.json"
+  printf '{"run": 1}' > "$fixture/.rig/upgrade-reports/run-1.json"
+  printf '{"conflict": 1}' > "$fixture/.rig/upgrade-conflicts/run-1/report.json"
+  printf '{"preflight": 1}' > "$fixture/.rig/backups/2026-12-13T00-00-00/preflight.json"
+  printf '{"snapshot": 1}' > "$fixture/.rig/preflight-snapshots/2026-12-13_1/manifest.json"
+  printf 'user prose' > "$fixture/.rig/memory/PROGRESS.md"
   python3 - "$fixture" <<'PY'
 import hashlib, json, os, sys
 root = sys.argv[1]
-session = ".rig/memory/sessions/session-1.json"
-raw = open(os.path.join(root, session), "rb").read()
-digest = hashlib.sha256(raw).hexdigest()
-baseline = {
-    "schema_version": 1,
-    "baseline": "complete",
-    "complete": True,
-    "paths": {
-        session: {
-            "before": {"state": "absent"},
-            "after": {"state": "file", "sha256": digest,
-                      "size": len(raw), "mode": "644"},
-        }
-    },
+data = (
+    ".rig/memory/sessions/session-1.json",
+    # The installer writes these at the rig root, never under memory/
+    # (install.sh:3935,3937 upgrade reports; :5602,5604 conflicts;
+    #  :4647 backups; :4936 preflight-snapshots).
+    ".rig/upgrade-reports/run-1.json",
+    ".rig/upgrade-conflicts/run-1/report.json",
+    ".rig/backups/2026-12-13T00-00-00/preflight.json",
+    ".rig/preflight-snapshots/2026-12-13_1/manifest.json",
+)
+prose = ".rig/memory/PROGRESS.md"
+paths = {}
+entries = {}
+for relative in data:
+    raw = open(os.path.join(root, relative), "rb").read()
+    digest = hashlib.sha256(raw).hexdigest()
+    paths[relative] = {
+        "before": {"state": "absent"},
+        "after": {"state": "file", "sha256": digest,
+                  "size": len(raw), "mode": "644"},
+    }
+    entries[relative] = {"owner": "rig", "sha256": digest}
+raw = open(os.path.join(root, prose), "rb").read()
+paths[prose] = {
+    "before": {"state": "absent"},
+    "after": {"state": "file", "sha256": hashlib.sha256(raw).hexdigest(),
+              "size": len(raw), "mode": "644"},
 }
-manifest = {
-    "schema_version": 1,
-    "entries": {session: {"owner": "rig", "sha256": digest}},
-}
+entries[prose] = {"owner": "user", "sha256": hashlib.sha256(raw).hexdigest()}
+baseline = {"schema_version": 1, "baseline": "complete", "complete": True,
+            "paths": paths}
+manifest = {"schema_version": 1, "entries": entries}
 memory = os.path.join(root, ".rig", "memory")
 open(os.path.join(memory, "install-baseline.json"), "w").write(
     json.dumps(baseline, indent=2))
@@ -201,25 +227,47 @@ open(os.path.join(memory, ".rig-manifest.json"), "w").write(
 PY
 
   run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  plain_status="$status"
   run python3 - "$output" <<'PY'
 import json, sys
-rows = {row["path"]: row for row in json.loads(sys.argv[1])["plan"]["rows"]}
-row = rows[".rig/memory/sessions/session-1.json"]
-assert (row["action"], row["reason"]) == ("delete", "rig-owned-unchanged"), row
+plan = json.loads(sys.argv[1])
+rows = {row["path"]: row for row in plan["plan"]["rows"]}
+# Without --keep-data, real Rig data is removable once proven unmodified.
+for path in (".rig/memory/sessions/session-1.json",
+             ".rig/upgrade-reports/run-1.json",
+             ".rig/upgrade-conflicts/run-1/report.json",
+             ".rig/backups/2026-12-13T00-00-00/preflight.json",
+             ".rig/preflight-snapshots/2026-12-13_1/manifest.json"):
+    assert (rows[path]["action"], rows[path]["reason"]) == (
+        "delete", "rig-owned-unchanged"), (path, rows[path])
+assert rows[".rig/memory/PROGRESS.md"]["reason"] == "owner-user"
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$plain_status" -eq 0 ] || { echo "cli exit was $plain_status"; return 1; }
 
   run bash -c 'cd "$1" && bin/rig uninstall --keep-data --json' _ "$fixture"
+  kept_status="$status"
   run python3 - "$output" <<'PY'
 import json, sys
 plan = json.loads(sys.argv[1])
 assert plan["keep_data"] is True
 rows = {row["path"]: row for row in plan["plan"]["rows"]}
-row = rows[".rig/memory/sessions/session-1.json"]
-assert (row["action"], row["reason"]) == ("keep", "keep-data"), row
+# Seed of the reviewer's defect: a real .rig/upgrade-reports/ row planned for
+# deletion under --keep-data. It must be kept, and so must the other real data
+# dirs (conflicts, backups, preflight snapshots, sessions).
+for path in (".rig/memory/sessions/session-1.json",
+             ".rig/upgrade-reports/run-1.json",
+             ".rig/upgrade-conflicts/run-1/report.json",
+             ".rig/backups/2026-12-13T00-00-00/preflight.json",
+             ".rig/preflight-snapshots/2026-12-13_1/manifest.json"):
+    assert (rows[path]["action"], rows[path]["reason"]) == (
+        "keep", "keep-data"), (path, rows[path])
+assert rows[".rig/memory/PROGRESS.md"]["reason"] == "owner-user"
 assert plan["ok"] is True
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$kept_status" -eq 0 ] || { echo "cli exit was $kept_status"; return 1; }
+  [ -f "$fixture/.rig/upgrade-reports/run-1.json" ]
   [ -f "$fixture/.rig/memory/sessions/session-1.json" ]
 }
 
@@ -307,15 +355,119 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "bad flags are usage errors and a missing planner is unavailable" {
+@test "a clean install exits 0: managed-but-unbaselined paths are kept, not refused" {
+  # A default stealth install installs the git hooks and copies .rig/VIBE.md
+  # outside the baseline's declared touch set. They can never be proven
+  # removable, so they must be kept and reported -- not refused, which would
+  # make a clean install exit 3 even though nothing blocks a future actuator.
+  fixture="$BATS_TEST_TMPDIR/clean-install"
+  mkdir -p "$fixture/bin" "$fixture/.rig/memory" "$fixture/.git/hooks"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  printf 'rig' > "$fixture/bin/rig.dist"
+  printf 'voice' > "$fixture/.rig/VIBE.md"
+  for hook in commit-msg post-commit post-merge pre-commit; do
+    printf '#!/bin/sh\n' > "$fixture/.git/hooks/$hook"
+  done
+  printf '#!/bin/sh\n' > "$fixture/.git/hooks/filter-commit-message-inplace.sh"
+  python3 - "$fixture" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+
+def digest(path):
+    return hashlib.sha256(open(os.path.join(root, path), "rb").read()).hexdigest()
+
+unbaselined = (
+    ".git/hooks/commit-msg",
+    ".git/hooks/filter-commit-message-inplace.sh",
+    ".git/hooks/post-commit",
+    ".git/hooks/post-merge",
+    ".git/hooks/pre-commit",
+    ".rig/VIBE.md",
+)
+# One genuinely baselined, unchanged Rig-owned file, so the plan still has a
+# real removal and is not empty.
+baselined = "bin/rig.dist"
+entries = {path: {"owner": "rig", "sha256": digest(path)}
+           for path in unbaselined}
+entries[baselined] = {"owner": "rig", "sha256": digest(baselined)}
+baseline = {
+    "schema_version": 1,
+    "baseline": "complete",
+    "complete": True,
+    "paths": {
+        baselined: {
+            "before": {"state": "absent"},
+            "after": {"state": "file", "sha256": digest(baselined),
+                      "size": 3, "mode": "644"},
+        }
+    },
+}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps({"schema_version": 1, "entries": entries}, indent=2))
+PY
+
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  cli_status="$status"
+  run python3 - "$output" <<'PY'
+import json, sys
+plan = json.loads(sys.argv[1])
+assert plan["plan"]["status"] == "ok", plan["plan"]["status"]
+assert plan["ok"] is True, plan
+rows = {row["path"]: row for row in plan["plan"]["rows"]}
+for path in (".git/hooks/commit-msg",
+             ".git/hooks/filter-commit-message-inplace.sh",
+             ".git/hooks/post-commit",
+             ".git/hooks/post-merge",
+             ".git/hooks/pre-commit",
+             ".rig/VIBE.md"):
+    assert (rows[path]["action"], rows[path]["reason"]) == (
+        "keep", "unbaselined"), (path, rows[path])
+# "No delete/restore rows" for the unbaselined set: unprovable never destroys.
+for row in plan["plan"]["rows"]:
+    if row["path"] in (".git/hooks/commit-msg",
+                       ".git/hooks/filter-commit-message-inplace.sh",
+                       ".git/hooks/post-commit",
+                       ".git/hooks/post-merge",
+                       ".git/hooks/pre-commit",
+                       ".rig/VIBE.md"):
+        assert row["action"] not in ("delete", "restore"), row
+assert not [row for row in plan["plan"]["rows"] if row["action"] == "refuse"]
+assert rows["bin/rig.dist"]["action"] == "delete", rows["bin/rig.dist"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; false; }
+}
+
+@test "bad flags are usage errors with the shared error shape and a missing planner is unavailable" {
   run bash -c 'cd "$1" && bin/rig uninstall --layer nope --json' _ "$PROJECT"
   [ "$status" -eq 64 ]
-  [[ "$output" == *'"error"'* ]] || { echo "$output"; return 1; }
+  run python3 - "$output" <<'PY'
+import json, sys
+failure = json.loads(sys.argv[1])
+assert failure["ok"] is False
+assert failure["error"] == "usage", failure["error"]
+assert isinstance(failure["message"], str) and failure["message"], failure
+assert "error" not in failure["message"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 
   run bash -c 'cd "$1" && bin/rig uninstall --confirm --json' _ "$PROJECT"
   [ "$status" -eq 64 ]
+  [[ "$output" == *'"error":"usage"'* ]] || { echo "$output"; return 1; }
 
   run bash -c 'cd "$1" && env -u RIG_INSTALLER_SRC bin/rig uninstall --json' _ "$PROJECT"
   [ "$status" -eq 69 ]
-  [[ "$output" == *"RIG_INSTALLER_SRC"* ]] || { echo "$output"; return 1; }
+  run python3 - "$output" <<'PY'
+import json, sys
+failure = json.loads(sys.argv[1])
+assert failure["error"] == "unavailable", failure["error"]
+assert "RIG_INSTALLER_SRC" in failure["message"], failure["message"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

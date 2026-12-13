@@ -146,13 +146,17 @@ class PlannerTest(unittest.TestCase):
         self.assert_row(result, "bin/rig", "keep", "user-modified")
         self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
 
-    def test_manifest_path_missing_from_baseline_is_refused(self):
+    def test_manifest_path_missing_from_baseline_is_kept_not_blocked(self):
+        # The installer manages the path but no pre-install state exists, so it
+        # can never be proven removable. It is kept and reported; it does not
+        # refuse the plan (a dry run deletes nothing).
         baseline = {"schema_version": 1, "paths": {}}
         manifest = {"entries": {"bin/rig": {"owner": "rig", "sha256": sha("v1")}}}
         tree = {"paths": {"bin/rig": file_state("v1")}}
         result = uninstall_plan.plan(baseline, manifest, tree)
-        self.assert_row(result, "bin/rig", "refuse", "unbaselined")
-        self.assertEqual(result["status"], "refused")
+        self.assert_row(result, "bin/rig", "keep", "unbaselined")
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
 
     def test_unowned_current_path_under_managed_prefix_is_kept(self):
         tree = {"paths": {".rig/processes/workflow.md": file_state("unknown")}}
@@ -282,9 +286,10 @@ class PlannerTest(unittest.TestCase):
         self.assert_row(result, ".claude/settings.json", "keep", "unrestorable-config")
         self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
 
-    def test_unbaselined_merged_config_is_refused(self):
+    def test_unbaselined_merged_config_is_kept_not_blocked(self):
         # A manifest-side merged-config hash is not a baseline. Without a
-        # baseline entry the planner cannot prove what was there first.
+        # baseline entry the planner cannot prove what was there first, so the
+        # config is kept and reported rather than refusing the whole plan.
         baseline = {"schema_version": 1, "paths": {}}
         manifest = {
             "entries": {},
@@ -294,8 +299,9 @@ class PlannerTest(unittest.TestCase):
         }
         tree = {"paths": {".claude/settings.json": file_state("rig config")}}
         result = uninstall_plan.plan(baseline, manifest, tree)
-        self.assert_row(result, ".claude/settings.json", "refuse", "unbaselined")
-        self.assertEqual(result["status"], "refused")
+        self.assert_row(result, ".claude/settings.json", "keep", "unbaselined")
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(any(row["action"] == "delete" for row in result["rows"]), result)
 
     def test_merged_config_owned_by_user_is_never_restored_or_deleted(self):
         baseline = {
@@ -577,7 +583,64 @@ class PlannerTest(unittest.TestCase):
         removed = uninstall_plan.plan(baseline, manifest, tree)
         self.assert_row(removed, runtime, "delete", "rig-owned-unchanged")
 
-    # -- the rig tree in external/stealth tracking ---------------------------
+    def test_keep_data_covers_the_real_report_backup_and_snapshot_dirs(self):
+        # The installer writes these at the rig root, not under memory/
+        # (install.sh upgrade_report_dir/upgrade_conflict_root/BACKUP_DIR/
+        # preflight_snapshot_project). A prefix list that only guards
+        # memory/upgrade-reports would plan a real report for deletion.
+        runtime = (
+            ".rig/upgrade-reports/run-1.json",
+            ".rig/upgrade-conflicts/run-1/report.json",
+            ".rig/backups/2026-12-13T00-00-00/preflight.json",
+            ".rig/backups/doctor-fix/skills/rig-x/SKILL.md",
+            ".rig/preflight-snapshots/2026-12-13_1/manifest.json",
+            ".rig/.rig-backup/2026-12-13_1/bin/rig",
+            ".rig-backup/2026-12-13_1/bin/rig",
+        )
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                path: {"before": {"state": "absent"}, "after": file_state("state")}
+                for path in runtime
+            },
+        }
+        manifest = {
+            "entries": {
+                path: {"owner": "rig", "sha256": sha("state")} for path in runtime
+            }
+        }
+        tree = {"paths": {path: file_state("state") for path in runtime}}
+        kept = uninstall_plan.plan(baseline, manifest, tree, {"keep_data": True})
+        for path in runtime:
+            self.assert_row(kept, path, "keep", "keep-data")
+        self.assertEqual(kept["status"], "ok")
+        removed = uninstall_plan.plan(baseline, manifest, tree)
+        for path in runtime:
+            self.assert_row(removed, path, "delete", "rig-owned-unchanged")
+
+    def test_the_report_prefix_matches_the_real_directory_not_a_lookalike(self):
+        # Guard against the original defect returning: `--keep-data` must match
+        # the rig-root report directory the installer writes, not a fabricated
+        # memory/upgrade-reports/ look-alike (nothing writes that path).
+        real = ".rig/upgrade-reports/run-1.json"
+        fake = ".rig/memory/upgrade-reports/run-1.json"
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                real: {"before": {"state": "absent"}, "after": file_state("r")},
+                fake: {"before": {"state": "absent"}, "after": file_state("r")},
+            },
+        }
+        manifest = {
+            "entries": {
+                real: {"owner": "rig", "sha256": sha("r")},
+                fake: {"owner": "rig", "sha256": sha("r")},
+            }
+        }
+        tree = {"paths": {real: file_state("r"), fake: file_state("r")}}
+        result = uninstall_plan.plan(baseline, manifest, tree, {"keep_data": True})
+        self.assert_row(result, real, "keep", "keep-data")
+        self.assert_row(result, fake, "delete", "rig-owned-unchanged")
 
     def _external_fixture(self):
         """A layer whose Rig tree lives outside the project anchor.
@@ -643,10 +706,11 @@ class PlannerTest(unittest.TestCase):
         baseline, manifest, tree = self._external_fixture()
         result = uninstall_plan.plan(baseline, manifest, tree)
         # The manifest names the path, but the baseline bucket it would need is
-        # not resolvable without a root, so every Rig-tree row stays refused.
-        self.assert_row(result, ".rig/processes/SHIP_WORKFLOW.md", "refuse",
+        # not resolvable without a root, so every Rig-tree row is kept and
+        # reported as unbaselined instead of being planned for destruction.
+        self.assert_row(result, ".rig/processes/SHIP_WORKFLOW.md", "keep",
                         "unbaselined")
-        self.assert_row(result, ".rig/VERSION", "refuse", "unbaselined")
+        self.assert_row(result, ".rig/VERSION", "keep", "unbaselined")
         self.assertFalse(
             any(row["action"] in ("delete", "restore")
                 for row in result["rows"] if row["path"].startswith(".rig/")),
@@ -817,6 +881,7 @@ class PlannerTest(unittest.TestCase):
             ("keep", "owner-user"),
             ("keep", "shared-directory"),
             ("keep", "type-conflict"),
+            ("keep", "unbaselined"),
             ("keep", "unbaselined-unowned"),
             ("keep", "unrestorable"),
             ("keep", "unrestorable-block"),
@@ -829,7 +894,6 @@ class PlannerTest(unittest.TestCase):
             ("refuse", "no-baseline"),
             ("refuse", "path-escape"),
             ("refuse", "symlink"),
-            ("refuse", "unbaselined"),
             ("refuse", "unsafe-path"),
             ("restore", "agents-block-restore"),
             ("restore", "ignore-line-remove"),

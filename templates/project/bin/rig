@@ -278,16 +278,19 @@ Every path is classified from evidence, never guessed:
   Restore   The path existed before the install; its recorded pre-install
             bytes are what a future actuator would put back.
   Left      User-owned prose (CLAUDE.md, memory, tasks, feature docs), a shared
-            directory, or anything edited since install.
-  Refused   No recorded pre-install baseline for the path, a symlink, a case
-            collision, or a path outside both anchors. Left in place.
+            directory, anything edited since install, or a path the installer
+            manages but never baselined. Left in place, never destroyed.
+  Refused   The whole layer has no baseline (or an incomplete one), a symlink,
+            a case collision, or a path outside both anchors. Only a refusal
+            makes the plan exit 3.
 
 --layer defaults to project. A project uninstall never touches a global layer:
 global:claude and global:codex are explicit, and `all` selects project plus
-both. --keep-data preserves Rig runtime state under the project Rig directory:
-memory/sessions/, memory/tips/, memory/agent-artifacts.jsonl,
-memory/upgrade-reports/, memory/upgrade-conflicts/, .rig-backup/. User prose is
-kept regardless: it is user-owned, not Rig data.
+both. --keep-data preserves the Rig runtime state the installer writes under
+the project Rig directory: upgrade-reports/, upgrade-conflicts/, backups/,
+preflight-snapshots/, .rig-backup/, memory/sessions/, memory/tips/, and
+memory/agent-artifacts.jsonl. User prose is kept regardless: it is user-owned,
+not Rig data.
 
 Set RIG_INSTALLER_SRC to a Rig installer checkout when the project is not the
 installer source (installer/uninstall-plan.py is required).
@@ -9367,13 +9370,20 @@ KEEP_DATA = "--keep-data" in args
 layer_mode = "project"
 
 
-def fail(message, code=64):
+def fail(code, message, status=64):
+    """Emit the CLI's established failure shape and exit.
+
+    `error` is a stable code (`usage`, `unavailable`, `planner-failed`) and
+    `message` is the prose, matching `usage_error()` and `unavailable()` in the
+    bash dispatcher rather than putting prose in `error`.
+    """
     if AS_JSON:
-        print(json.dumps({"ok": False, "command": "uninstall", "error": message},
-                         separators=(",", ":")))
+        print(json.dumps({"ok": False, "command": "uninstall",
+                          "error": code, "message": message},
+                         sort_keys=True, separators=(",", ":")))
     else:
         sys.stderr.write("rig: %s\n" % message)
-    sys.exit(code)
+    sys.exit(status)
 
 
 index = 0
@@ -9384,17 +9394,17 @@ while index < len(args):
         continue
     if argument == "--layer":
         if index + 1 >= len(args) or args[index + 1].startswith("-"):
-            fail("--layer requires a value")
+            fail("usage", "--layer requires a value")
         layer_mode = args[index + 1]
         index += 2
         continue
-    fail("unexpected argument: %s" % argument)
+    fail("usage", "unexpected argument: %s" % argument)
 
 if layer_mode not in LAYER_NAMES + ("all",):
-    fail("--layer must be project, global:claude, global:codex, or all")
+    fail("usage", "--layer must be project, global:claude, global:codex, or all")
 
 if not os.path.isfile(PLANNER):
-    fail("set RIG_INSTALLER_SRC to a Rig installer checkout "
+    fail("unavailable", "set RIG_INSTALLER_SRC to a Rig installer checkout "
          "(installer/uninstall-plan.py is required)", 69)
 
 
@@ -9479,19 +9489,22 @@ def plan_layer(layer):
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace", check=False)
     if result.returncode not in (0, 3):
-        fail("uninstall planner failed for the %s layer (%d): %s"
+        fail("unavailable" if result.returncode == 69 else "planner-failed",
+             "uninstall planner failed for the %s layer (%d): %s"
              % (layer["layer"], result.returncode,
                 result.stderr.strip() or "no output"),
              69 if result.returncode == 69 else 70)
     try:
         document = json.loads(result.stdout)
     except ValueError as exc:
-        fail("uninstall planner returned invalid JSON for the %s layer: %s"
+        fail("planner-failed",
+             "uninstall planner returned invalid JSON for the %s layer: %s"
              % (layer["layer"], exc), 70)
     if (not isinstance(document, dict)
             or not isinstance(document.get("rows"), list)
             or not isinstance(document.get("plan_sha256"), str)):
-        fail("uninstall planner returned no plan for the %s layer" % layer["layer"], 70)
+        fail("planner-failed",
+             "uninstall planner returned no plan for the %s layer" % layer["layer"], 70)
     return {
         "layer": layer["layer"],
         "root": layer["root"],
