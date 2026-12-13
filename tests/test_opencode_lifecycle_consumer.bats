@@ -234,15 +234,18 @@ if (!part || part.type !== "text" || typeof part.text !== "string")
 
 // The person sees nothing on this channel unless the model is told to relay.
 // Claude Code and Codex pair the same body with a relay sentence; OpenCode must
-// not inject bare copy.
-if (!part.text.includes("Rig tip relay:")) fail("relay instruction missing")
-if (!part.text.includes("💡 Rig Tip:")) fail("recognizable marker missing")
-if (!part.text.includes("present this tip to the user")) fail("relay target missing")
-// The catalog body is delivery-neutral: unchanged and last, so it renders
-// identically in every provider.
-if (!part.text.endsWith(tip)) fail("catalog body was not preserved verbatim")
-if (part.text.indexOf("Rig tip (") !== part.text.length - tip.length)
-  fail("relay envelope duplicated or reordered the catalog body")
+// not inject bare copy. The marker is prepended once to the unchanged body, so
+// the rendered line is `💡 Rig tip (<category>): …` — never a second label.
+const rendered = "💡 " + tip
+if (!part.text.endsWith(rendered)) fail("rendered line is not marker + unchanged body")
+const instruction = part.text.slice(0, part.text.length - rendered.length)
+if (!instruction.includes("Rig tip relay:")) fail("relay instruction missing")
+if (!instruction.includes("present the following line to the user"))
+  fail("relay target missing")
+if ((part.text.match(/💡/g) || []).length !== 1) fail("marker is not unique")
+if ((part.text.match(/Rig tip \(/g) || []).length !== 1) fail("label is not unique")
+if (instruction.includes("💡")) fail("instruction carries a second marker")
+if (instruction.includes("Rig tip (")) fail("instruction carries a second label")
 JS
   [ "$status" -eq 0 ]
 }

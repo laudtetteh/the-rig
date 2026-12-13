@@ -300,9 +300,12 @@ function normalizeTokens(tokens) {
 // selected.
 //
 // The tipped part is not bare catalog copy: `system` is model-facing, so the
-// part carries the same relay sentence Claude Code and Codex use plus the
-// `💡 Rig Tip:` marker (see `tipRelayText`). Without it the model receives the
-// tip and the person never does.
+// part carries the relay sentence Claude Code and Codex use
+// (`Rig tip relay: say exactly this to the user before other work:`) and then
+// the catalog body with one `💡 ` marker in front. Claude/Codex have no marker;
+// this adds it once, before the unchanged body, rather than a second label
+// inside the instruction. Without the relay the model receives the tip and the
+// person never does.
 export const TIP_SOURCE = "startup";
 export const TIP_TIMEOUT_MS = 2000;
 export const TIP_MAX_CHARS = 2000;
@@ -312,11 +315,11 @@ export const TIP_CATALOG_NAME = "contextual-tips.sh";
 // the person. Claude Code and Codex pair their tip with an explicit relay
 // instruction in `additionalContext`, and OpenCode needs the same shape on the
 // only channel it has. The catalog body stays byte-identical; this envelope is
-// delivery only.
-export const TIP_RELAY_MARKER = "💡 Rig Tip:";
+// delivery only. The marker is prepended here, so the rendered line is
+// `💡 Rig tip (<category>): …` with exactly one label.
+export const TIP_MARKER = "💡 ";
 export const TIP_RELAY_INSTRUCTION =
-  "Rig tip relay: in your next assistant message, before other work, present this tip to the user. "
-  + "Begin with \"" + TIP_RELAY_MARKER + "\" and then repeat the tip text verbatim:";
+  "Rig tip relay: in your next assistant message, before other work, present the following line to the user exactly as written, including the leading marker:";
 // A session-identity lookup is bounded; an unbounded await would block the
 // first model request on an unresponsive runtime.
 export const TIP_SESSION_LOOKUP_MS = 1000;
@@ -380,12 +383,13 @@ export function tipInjectionPart(text) {
 }
 
 /**
- * Wrap validated catalog copy in the relay instruction the user-visible
- * providers already use. The body is appended unchanged so a tip reads the same
- * in every provider; only the delivery sentence is OpenCode-specific.
+ * Wrap validated catalog copy in the relay instruction Claude Code and Codex
+ * use and prepend the single `💡 ` marker. The body is appended unchanged, so
+ * the rendered line is `💡 Rig tip (<category>): …` — one label, not a second
+ * one invented by the instruction.
  */
 export function tipRelayText(tip) {
-  return TIP_RELAY_INSTRUCTION + "\n" + tip;
+  return TIP_RELAY_INSTRUCTION + "\n" + TIP_MARKER + tip;
 }
 
 /**
