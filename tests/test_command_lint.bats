@@ -13,6 +13,7 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 COMMAND_DIR="$REPO_ROOT/templates/project/.claude/commands"
+DECISION_CONTRACT="$REPO_ROOT/templates/project/.rig/rules/decision-prompts.md"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -1205,4 +1206,344 @@ PY
   [[ "$block" != *"jsonl"* ]] || return 1
   [[ "$block" != *"settings.json"* ]] || return 1
   [[ "$block" != *"python"* ]] || return 1
+}
+
+# ── Decision contract ─────────────────────────────────────────────────────────
+#
+# The owner has asked since the project's first weeks for a decision prompt the
+# user can see and answer: multiple choice, the recommendation first and marked,
+# and a free-form answer last. Prose paragraphs ending in "?" defeat that. The
+# contract is provider-specific: OpenCode has a native `question` tool, Claude
+# Code has `AskUserQuestion`, and Codex prints a fallback block. These checks
+# fail closed when a command drops the pointer, a decision block is malformed,
+# or /rig-sweep stops offering numbered, committable actions.
+
+check_decision_contract() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+if not path.is_file():
+    print("missing contract: " + str(path))
+    raise SystemExit(1)
+text = path.read_text(encoding="utf-8")
+problems = []
+
+for heading in ("## Decide or act", "## One decision per turn", "## Option shape",
+                "## Provider mapping", "## Fallback block",
+                "## Action lists", "## Placement"):
+    if heading not in text:
+        problems.append("missing section: " + heading)
+
+if "## Provider mapping" in text:
+    section = text.split("## Provider mapping", 1)[1].split("\n## ", 1)[0]
+    rows = {}
+    for line in section.splitlines():
+        if line.startswith("| ") and " | " in line:
+            name = line.split("|")[1].strip()
+            if name and name != "Provider":
+                rows[name] = line
+    for provider in ("OpenCode", "Claude Code", "Codex"):
+        if provider not in rows:
+            problems.append("provider mapping has no %s row" % provider)
+    if "OpenCode" in rows:
+        row = rows["OpenCode"]
+        if "`question`" not in row:
+            problems.append("OpenCode row does not name the native `question` tool")
+        if "opencode.tool.question" not in row:
+            problems.append("OpenCode row does not verify the installed tool id")
+    if "Claude Code" in rows:
+        if "`AskUserQuestion`" not in rows["Claude Code"]:
+            problems.append("Claude Code row does not name `AskUserQuestion`")
+    if "Codex" in rows:
+        row = rows["Codex"]
+        if "fallback" not in row.lower():
+            problems.append("Codex row does not route to the fallback block")
+        if "request_user_input" not in row or "experimental" not in row.lower():
+            problems.append(
+                "Codex row hides that `request_user_input` is experimental and off by default")
+    if "no single mechanism is the generic path" not in text.lower():
+        problems.append("the contract does not reject a generic mechanism")
+else:
+    problems.append("cannot inspect the provider mapping")
+
+for phrase in ("(Recommended)", "Type your own answer", "DECISION —",
+               "ACTIONS —", "2–4 choices", "one decision per turn",
+               "last thing in the turn"):
+    if phrase not in text:
+        problems.append("contract is missing: %r" % phrase)
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
+}
+
+decision_blocks_check() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+fence = re.compile(r"^(`{3,}|~{3,})")
+option = re.compile(r"^(\d+)\.\s+(.*)$")
+problems = []
+
+
+def validate(name, start, body):
+    options = []
+    for offset, line in enumerate(body):
+        match = option.match(line.strip())
+        if match:
+            options.append((int(match.group(1)), match.group(2).strip(), start + offset))
+    if not 2 <= len(options) <= 4:
+        problems.append("%s:%d: decision block has %d options; expected 2-4"
+                        % (name, start, len(options)))
+        return
+    numbers = [number for number, _, _ in options]
+    if numbers != list(range(1, len(options) + 1)):
+        problems.append("%s:%d: options are not numbered sequentially from 1: %r"
+                        % (name, start, numbers))
+    if "(Recommended)" not in options[0][1]:
+        problems.append("%s:%d: the first (recommended) option is not marked (Recommended)"
+                        % (name, options[0][2]))
+    if not options[-1][1].startswith("Type your own answer:"):
+        problems.append("%s:%d: the last option is not the free-form answer"
+                        % (name, options[-1][2]))
+    for _, label, line in options[:-1]:
+        if "Type your own answer" in label:
+            problems.append("%s:%d: the free-form answer is not last" % (name, line))
+    if "(Recommended)" in " ".join(label for _, label, _ in options[1:]):
+        problems.append("%s:%d: a later option is also marked (Recommended)"
+                        % (name, start))
+
+
+for path in sorted(root.glob("*.md")):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip().startswith("DECISION — "):
+            continue
+        opener = index - 1
+        while opener >= 0 and not lines[opener].strip():
+            opener -= 1
+        match = fence.match(lines[opener].strip()) if opener >= 0 else None
+        if match is None:
+            problems.append("%s:%d: decision block is not fenced" % (path.name, index + 1))
+            continue
+        marker = match.group(1)
+        closer = index + 1
+        while closer < len(lines):
+            end = fence.match(lines[closer].strip())
+            if end and end.group(1)[0] == marker[0] and len(end.group(1)) >= len(marker):
+                break
+            closer += 1
+        if closer >= len(lines):
+            problems.append("%s:%d: decision block fence is never closed"
+                            % (path.name, index + 1))
+            continue
+        validate(path.name, index + 1, lines[index + 1:closer])
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
+}
+
+decision_refs_check() {
+  python3 - "$1" "$2" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+command_dir, contract = Path(sys.argv[1]), sys.argv[2]
+asks = re.compile(
+    r"ask:\s*\*\*[\"']?(?:which|what)"
+    r"|\bask the user which task\b"
+    r"|\bwrite this exact change\b[^\n]*\?",
+    re.I,
+)
+problems = []
+for path in sorted(command_dir.glob("*.md")):
+    text = path.read_text(encoding="utf-8")
+    if asks.search(text) and "decision-prompts.md" not in text:
+        problems.append("%s: asks a question without referencing %s"
+                        % (path.name, contract))
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
+}
+
+bare_question_check() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+problems = []
+for path in sorted(root.glob("*.md")):
+    text = path.read_text(encoding="utf-8")
+    if "decision-prompts.md" in text:
+        continue
+    lines, in_fence, paragraph, last = text.splitlines(), False, [], ""
+    for line in lines + [""]:
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            paragraph = []
+            continue
+        if in_fence:
+            continue
+        if not line.strip():
+            if paragraph:
+                last = paragraph[-1].strip()
+                paragraph = []
+            continue
+        paragraph.append(line)
+    if last.endswith("?") and not last.startswith(">"):
+        problems.append("%s: ends with a bare question and no decision contract"
+                        % path.name)
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
+}
+
+sweep_actions_check() {
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+lines = text.splitlines()
+problems = []
+option = re.compile(r"^(\d+)\.\s+(.*)$")
+
+for required in ("## Step 8 — Actions", "$RIG_DIR/rules/decision-prompts.md",
+                 "No action runs before the selection",
+                 "No actions selected. Nothing was written."):
+    if required not in text:
+        problems.append("rig-sweep.md: missing %r" % required)
+
+starts = [i for i, line in enumerate(lines) if line.strip().startswith("ACTIONS — ")]
+if not starts:
+    problems.append("rig-sweep.md: no ACTIONS block")
+else:
+    index = starts[0]
+    closer = index + 1
+    while closer < len(lines) and not lines[closer].strip().startswith("```"):
+        closer += 1
+    body = [line.strip() for line in lines[index + 1:closer] if line.strip()]
+    entries = [match for match in (option.match(line) for line in body) if match]
+    if len(entries) < 2:
+        problems.append("rig-sweep.md: ACTIONS has no numbered entries")
+    else:
+        if "(Recommended)" not in entries[0].group(2):
+            problems.append("rig-sweep.md: the first action is not marked (Recommended)")
+        if not entries[-1].group(2).startswith("Type your own action:"):
+            problems.append("rig-sweep.md: the free-form action is not last")
+        for match in entries[:-1]:
+            if "Type your own action" in match.group(2):
+                problems.append("rig-sweep.md: the free-form action is not last")
+        if "exact command or edit" not in text:
+            problems.append("rig-sweep.md: actions do not name the exact command or edit")
+
+if problems:
+    print("\n".join(problems))
+    raise SystemExit(1)
+PY
+}
+
+@test "decision contract is provider-specific and verifies each installed tool" {
+  run check_decision_contract "$DECISION_CONTRACT"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+  [ -f "$DECISION_CONTRACT" ]
+}
+
+@test "command decision blocks are recommended-first, free-form-last, and at most four" {
+  run decision_blocks_check "$COMMAND_DIR"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+}
+
+@test "decision block guard detects each malformed seed independently" {
+  local bad="$BATS_TEST_TMPDIR/decision-seeds"
+  mkdir -p "$bad"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' '```text' \
+    'DECISION — Pick one' '1. Alpha (Recommended)' '2. Beta' \
+    '3. Type your own answer: name it' '```' > "$bad/valid.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' '```text' \
+    'DECISION — Pick one' '1. Alpha' '2. Beta (Recommended)' \
+    '3. Type your own answer: name it' '```' > "$bad/recommendation-not-first.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' '```text' \
+    'DECISION — Pick one' '1. Alpha (Recommended)' \
+    '2. Type your own answer: name it' '3. Beta' '```' > "$bad/free-form-not-last.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' '```text' \
+    'DECISION — Pick one' '1. Alpha (Recommended)' '2. Beta' '3. Gamma' '4. Delta' \
+    '5. Type your own answer: name it' '```' > "$bad/too-many.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' '```text' \
+    'DECISION — Pick one' '1. Alpha (Recommended)' '2. Beta' '```' > "$bad/no-free-form.md"
+
+  run decision_blocks_check "$bad"
+  [ "$status" -ne 0 ]
+  local expected
+  for expected in recommendation-not-first free-form-not-last too-many no-free-form; do
+    [[ "$output" == *"$expected.md"* ]] || return 1
+  done
+  [[ "$output" != *"valid.md"* ]] || return 1
+
+  rm -rf "$bad"
+  mkdir -p "$bad"
+  cp "$COMMAND_DIR/rig-sweep.md" "$bad/"
+  run decision_blocks_check "$bad"
+  [ "$status" -eq 0 ]
+}
+
+@test "commands that ask a question reference the shared decision contract" {
+  run decision_refs_check "$COMMAND_DIR" "$DECISION_CONTRACT"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+
+  local seed="$BATS_TEST_TMPDIR/ask-seed"
+  mkdir -p "$seed"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' \
+    'If no argument is given, ask: **"Which feature should I document?"**' \
+    > "$seed/bare.md"
+  run decision_refs_check "$seed" "$DECISION_CONTRACT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bare.md"* ]]
+}
+
+@test "a command ending in a bare question fails without the decision contract" {
+  local seed="$BATS_TEST_TMPDIR/bare-tail"
+  mkdir -p "$seed"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' \
+    'Explain the tradeoffs and then ask which approach to take?' \
+    > "$seed/bare.md"
+  run bare_question_check "$seed"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bare.md"* ]]
+
+  rm -f "$seed/bare.md"
+  printf '%s\n' '# Command: /rig-fixture' '## Ask' \
+    'Use `$RIG_DIR/rules/decision-prompts.md` for the choice.' \
+    > "$seed/pointed.md"
+  run bare_question_check "$seed"
+  [ "$status" -eq 0 ]
+}
+
+@test "rig-sweep ends with numbered, recommended-first committable actions" {
+  run sweep_actions_check "$COMMAND_DIR/rig-sweep.md"
+  if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
+
+  # Seed: the pre-change shape (a report, no Actions section) must fail. This
+  # is the /rig-sweep case the change fixes; it failed on origin/main.
+  local seed="$BATS_TEST_TMPDIR/sweep-seed"
+  mkdir -p "$seed"
+  printf '%s\n' '# Command: /rig-sweep' '## Step 7 — Rank the report' \
+    'Report each finding with its fix and stop.' > "$seed/rig-sweep.md"
+  run sweep_actions_check "$seed/rig-sweep.md"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no ACTIONS block"* || "$output" == *"Step 8"* ]]
 }

@@ -50,7 +50,9 @@ Match the argument against:
 2. **Partial slug match** — any filename containing the argument
 3. **Title match** — any feature whose `# Feature: <title>` line contains the argument (case-insensitive)
 
-If multiple docs match, list them and ask: **"Which feature did you mean?"**
+If multiple docs match, list them and ask which one using the decision contract
+at `$RIG_DIR/rules/decision-prompts.md`: recommend the exact slug match, list
+the other candidates, and put the free-form answer last.
 
 If no docs match, say:
 > "No feature doc found for `<arg>`. Available docs:"

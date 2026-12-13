@@ -50,7 +50,10 @@ Do not interpret either state as an empty task list.
 For `state: installed` with `ok: true`, read task files in
 `$RIG_DIR/tasks/active/` (ignore `.gitkeep`). If there is exactly one task file,
 confirm it.
-If there are multiple, ask the user which task is being shipped. If there are
+If there are multiple, ask which task is being shipped using the decision
+contract at `$RIG_DIR/rules/decision-prompts.md`: recommend the task the
+branch's commits and issue reference point at, list the other active tasks, and
+put the free-form answer last. If there are
 none, stop and say: "No active task found. Move a task to `$RIG_DIR/tasks/active/`
 before shipping."
 

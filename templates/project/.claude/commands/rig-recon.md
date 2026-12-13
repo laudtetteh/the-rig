@@ -29,7 +29,15 @@ Examples:
 /rig-recon PROGRESS.md --depth shallow
 ```
 
-If no argument is given, ask: **"What topic or feature should I research?"**
+If no argument is given, use the decision contract at
+`$RIG_DIR/rules/decision-prompts.md`:
+
+```text
+DECISION — What should I research?
+1. The area touched by the most recent commit (Recommended) — derive it from `git log -1`
+2. A topic listed in the project's `README.md` or `docs/INDEX.md`
+3. Type your own answer: topic, feature, or path
+```
 
 **Depth flag** (optional):
 - `--depth shallow` *(default)* — commit messages, file list, and brief code skim

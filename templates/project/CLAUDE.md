@@ -436,3 +436,4 @@ Read and follow each rule file from `$RIG_DIR/rules/`:
 - `$RIG_DIR/rules/git-conventions.md`
 - `$RIG_DIR/rules/security.md`
 - `$RIG_DIR/rules/verification.md`
+- `$RIG_DIR/rules/decision-prompts.md`

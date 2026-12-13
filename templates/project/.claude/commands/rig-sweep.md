@@ -16,7 +16,7 @@ Steps 1–7 are **read-only**. Until the user approves the filing step:
 - Do not run `bin/rig doctor fix`, `install.sh`, `git worktree prune` (without `-n`), `bin/rig session archive`, or `bin/rig session repair`.
 - Do not "fix while auditing." A verified defect is reported, not repaired. Repair is a separate request after the report.
 
-The only writes in this command are the approved issue creation in **Filing step — separate approval**, plus a scratch `$BODY_FILE` outside the repository that holds the issue body. Nothing else is written: no repository file, task file, memory entry, tracker field, branch, or worktree. If a step seems to require another write to continue, stop and say so instead.
+The only writes in this command are the approved issue creation in **Filing step — separate approval**, the actions the user selects in **Step 8 — Actions**, and a scratch `$BODY_FILE` outside the repository that holds the issue body. Nothing else is written: no repository file, task file, memory entry, tracker field, branch, or worktree. If a step seems to require another write to continue, stop and say so instead.
 
 An empty finding section is a valid and expected result. Never add a finding to make the report look thorough, and never present a hypothesis as verified.
 
@@ -675,6 +675,46 @@ Never convert an unknown into a pass. "No findings" for a section you could not 
 - **No count you did not compute.** If a number came from an earlier report, recompute it or drop it.
 - **Do not audit the audit.** This command does not review its own output for defects; it reports them and stops.
 - **One session, no scope creep.** Do not fold in another session's unfinished work unless it appears in the tracker, the tree, or the task files you were told to read.
+
+## Step 8 — Actions
+
+End the report with a numbered action list, built with the action-list format in
+`$RIG_DIR/rules/decision-prompts.md`:
+
+```text
+ACTIONS — pick the ones to run (numbers, `all`, or `none`)
+1. <fix> (Recommended) — `<exact command or edit>`
+2. <fix> — `<exact command or edit>`
+3. Type your own action: describe it and the command it should run
+```
+
+Every actionable finding gets exactly one action, and every action names the
+exact command or edit it performs:
+
+- Recommended actions come first, each marked `(Recommended)`. Put the smallest
+  safe repair of a reproduced silent-wrongness finding first.
+- A `question`-state finding and a could-not-determine item never gets an
+  action. Do not include an action whose content is only "investigate"; name
+  what it changes.
+- A tracker write, commit, push, destructive command, or repair keeps its own
+  exact approval. Selecting it authorizes starting that step, not skipping the
+  gate.
+- No action runs before the selection. The audit itself remains read-only.
+
+When the user answers:
+
+- `none`, `no`, or an empty answer: report "No actions selected. Nothing was written." and stop.
+- numbers: execute exactly those actions, in list order. Quote the exact command
+  or edit before running it.
+- a free-form answer: treat it as an action only when it names a concrete
+  command or edit. Otherwise say what is ambiguous and reprint the list once.
+- an action whose target changed after the report (a moved file, a closed PR, a
+  new commit): stop that action, report the drift, and do not substitute a
+  different repair.
+
+Report one line per action: `✓ <action> — <result>` or
+`✗ <action> — <reason>`. Do not re-audit the audit, and do not add an action
+the user did not pick.
 
 ## Filing step — separate approval
 

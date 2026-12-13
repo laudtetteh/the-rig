@@ -22,9 +22,17 @@ Examples:
 /rig-refresh-feature-doc user auth
 ```
 
-If no argument is given, ask: **"Which feature doc should I refresh?"**
+If no argument is given, use the decision contract at
+`$RIG_DIR/rules/decision-prompts.md`:
+
+```text
+DECISION — Which feature doc should I refresh?
+1. The most recently modified doc under `docs/features/` (Recommended) — derive it from `git log -1 -- docs/features`
+2. A doc named in `docs/INDEX.md`
+3. Type your own answer: doc name or path
+```
 If the argument doesn't match any existing doc, list the docs in
-`$DOCS_DIR` and ask the user to confirm which one.
+`$DOCS_DIR` and ask the user to confirm which one using the same contract.
 
 ---
 

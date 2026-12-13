@@ -461,6 +461,14 @@ REWORDED_GLOBAL = {
     # #967: the same close-out-at-the-limit instruction in memory discipline.
     "Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.":
         "Before ending a session, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.",
+    # Decision prompts moved to the shared contract: the two retiring sentences
+    # now live as one pointer to the project's decision rule file.
+    "Never stack multiple questions in one response.":
+        "Follow `$RIG_DIR/rules/decision-prompts.md`: recommended option first and marked "
+        "`(Recommended)`, the user's own answer last, one decision per turn.",
+    'When asking, present 2–4 numbered options with "Other (describe below)" as the last choice.':
+        "Follow `$RIG_DIR/rules/decision-prompts.md`: recommended option first and marked "
+        "`(Recommended)`, the user's own answer last, one decision per turn.",
 }
 
 problems = []
