@@ -125,9 +125,6 @@ This slice ships the user-facing verb over the shipped planner. Still open on
 [#1075](https://github.com/laudtetteh/the-rig/issues/1075):
 
 - the destructive actuator with quarantine and an explicit `--confirm <plan_sha256>`;
-- the fixture matrix beyond the external-tracking case added with this verb
-  (stealth, a project with a pre-existing `.claude/settings.json`, and a
-  customized project);
 - surgical JSON/TOML unmerge for an edited merged config (currently `keep`);
 - removing an emptied Rig directory, `.rigpath`, and the bottom-up delete order;
 - the `.rig/VIBE.md` touch set: a project install copies the voice contract from
@@ -139,8 +136,19 @@ This slice ships the user-facing verb over the shipped planner. Still open on
 
 The plan is deterministic: equal inputs produce byte-identical JSON, including
 `plan_sha256`, so a re-run is a stable check that nothing changed between two
-observations of the tree. `tests/test_uninstall_cli.bats` runs a real
-`external`-tracking install and asserts the plan reads the baseline from the
-external Rig tree, that a second run is byte-identical, that no write happens
-(including inside `.git`), that a clean install exits `0`, and that a missing
-baseline refuses with an inventory.
+observations of the tree. `tests/test_uninstall_cli.bats` builds real installer
+fixtures and asserts:
+
+- the `external` fixture reads its baseline from the external Rig tree, a
+  second run is byte-identical, a dry run writes nothing (including inside
+  `.git`), and a missing baseline refuses with an inventory;
+- the `stealth` fixture plans against its external Rig root, keeps its
+  unbaselined `.git/hooks/` scripts as `keep/unbaselined`, and exits `0`;
+- the pre-existing-settings fixture records the original `.claude/settings.json`
+  bytes in the baseline, plans `restore`/`merged-config-restore` (never
+  `delete`) while untouched, and switches to `keep`/`user-edited-config` after
+  a user edit;
+- the customized fixture keeps a user-edited Rig-owned command as
+  `keep`/`user-modified` while still planning unchanged Rig files for deletion;
+- a clean install exits `0`, `--keep-data` selects only Rig runtime state, and
+  a global layer is never implied by a project plan.

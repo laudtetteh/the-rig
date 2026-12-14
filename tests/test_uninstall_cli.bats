@@ -20,11 +20,34 @@ setup_file() {
   mkdir -p "$HOME"
   PROJECT="$BATS_FILE_TMPDIR/project"
   EXTERNAL="$BATS_FILE_TMPDIR/external-rig"
-  mkdir -p "$PROJECT"
-  git -C "$PROJECT" init -q
-  git -C "$PROJECT" config user.email "test@example.com"
-  git -C "$PROJECT" config user.name "Test"
-  run bash "$INSTALLER" --project-only \
+  STEALTH_PROJECT="$BATS_FILE_TMPDIR/stealth-project"
+  STEALTH_EXTERNAL="$BATS_FILE_TMPDIR/stealth-external"
+  SETTINGS_PROJECT="$BATS_FILE_TMPDIR/settings-project"
+  SETTINGS_EXTERNAL="$BATS_FILE_TMPDIR/settings-external"
+  SETTINGS_BEFORE="$BATS_FILE_TMPDIR/settings-before.json"
+  CUSTOM_PROJECT="$BATS_FILE_TMPDIR/custom-project"
+  CUSTOM_EXTERNAL="$BATS_FILE_TMPDIR/custom-external"
+
+  for fixture in "$PROJECT" "$STEALTH_PROJECT" "$SETTINGS_PROJECT" "$CUSTOM_PROJECT"; do
+    mkdir -p "$fixture"
+    git -C "$fixture" init -q
+    git -C "$fixture" config user.email "test@example.com"
+    git -C "$fixture" config user.name "Test"
+  done
+  mkdir -p "$SETTINGS_PROJECT/.claude"
+  printf '{"permissions":{"allow":["Bash(ls:*)"]}}\n' > "$SETTINGS_BEFORE"
+  cp "$SETTINGS_BEFORE" "$SETTINGS_PROJECT/.claude/settings.json"
+
+  # Build all four real-install fixtures concurrently, each with a private
+  # HOME so the installer cannot share provider state between them. The target
+  # project for each fixture is independent, as is its external Rig tree.
+  local home_external="$BATS_FILE_TMPDIR/home-external"
+  local home_stealth="$BATS_FILE_TMPDIR/home-stealth"
+  local home_settings="$BATS_FILE_TMPDIR/home-settings"
+  local home_custom="$BATS_FILE_TMPDIR/home-custom"
+  mkdir -p "$home_external" "$home_stealth" "$home_settings" "$home_custom"
+
+  HOME="$home_external" bash "$INSTALLER" --project-only \
     --target "$PROJECT" \
     --project-name UninstallFixture \
     --tracking external \
@@ -32,10 +55,56 @@ setup_file() {
     --project-agent claude \
     --base-branch main \
     --strategy merge \
-    --auto-approve-md
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    --auto-approve-md > "$BATS_FILE_TMPDIR/install-external.log" 2>&1 &
+  pid_external=$!
+  HOME="$home_stealth" bash "$INSTALLER" --project-only \
+    --target "$STEALTH_PROJECT" \
+    --project-name StealthFixture \
+    --tracking stealth \
+    --rig-dir "$STEALTH_EXTERNAL" \
+    --project-agent claude \
+    --base-branch main \
+    --strategy merge \
+    --auto-approve-md > "$BATS_FILE_TMPDIR/install-stealth.log" 2>&1 &
+  pid_stealth=$!
+  HOME="$home_settings" bash "$INSTALLER" --project-only \
+    --target "$SETTINGS_PROJECT" \
+    --project-name SettingsFixture \
+    --tracking external \
+    --rig-dir "$SETTINGS_EXTERNAL" \
+    --project-agent claude \
+    --base-branch main \
+    --strategy merge \
+    --auto-approve-md > "$BATS_FILE_TMPDIR/install-settings.log" 2>&1 &
+  pid_settings=$!
+  HOME="$home_custom" bash "$INSTALLER" --project-only \
+    --target "$CUSTOM_PROJECT" \
+    --project-name CustomFixture \
+    --tracking external \
+    --rig-dir "$CUSTOM_EXTERNAL" \
+    --project-agent claude \
+    --base-branch main \
+    --strategy merge \
+    --auto-approve-md > "$BATS_FILE_TMPDIR/install-custom.log" 2>&1 &
+  pid_custom=$!
+
+  wait "$pid_external" || { cat "$BATS_FILE_TMPDIR/install-external.log"; return 1; }
+  wait "$pid_stealth" || { cat "$BATS_FILE_TMPDIR/install-stealth.log"; return 1; }
+  wait "$pid_settings" || { cat "$BATS_FILE_TMPDIR/install-settings.log"; return 1; }
+  wait "$pid_custom" || { cat "$BATS_FILE_TMPDIR/install-custom.log"; return 1; }
+
   [ -f "$EXTERNAL/memory/install-baseline.json" ]
   [ -f "$EXTERNAL/memory/.rig-manifest.json" ]
+  [ -f "$STEALTH_EXTERNAL/memory/install-baseline.json" ]
+  [ -f "$STEALTH_PROJECT/.rigpath" ]
+  [ -f "$SETTINGS_EXTERNAL/memory/install-baseline.json" ]
+  [ -f "$SETTINGS_PROJECT/.claude/settings.json" ]
+  [ -f "$CUSTOM_EXTERNAL/memory/install-baseline.json" ]
+  [ -f "$CUSTOM_PROJECT/.claude/commands/rig-run.md" ]
+
+  # Seed the customized-file fixture: edit one Rig-owned command after install.
+  printf '\n<!-- user customization -->\n' \
+    >> "$CUSTOM_PROJECT/.claude/commands/rig-run.md"
 }
 
 setup() {
@@ -45,6 +114,13 @@ setup() {
   mkdir -p "$HOME"
   PROJECT="$BATS_FILE_TMPDIR/project"
   EXTERNAL="$BATS_FILE_TMPDIR/external-rig"
+  STEALTH_PROJECT="$BATS_FILE_TMPDIR/stealth-project"
+  STEALTH_EXTERNAL="$BATS_FILE_TMPDIR/stealth-external"
+  SETTINGS_PROJECT="$BATS_FILE_TMPDIR/settings-project"
+  SETTINGS_EXTERNAL="$BATS_FILE_TMPDIR/settings-external"
+  SETTINGS_BEFORE="$BATS_FILE_TMPDIR/settings-before.json"
+  CUSTOM_PROJECT="$BATS_FILE_TMPDIR/custom-project"
+  CUSTOM_EXTERNAL="$BATS_FILE_TMPDIR/custom-external"
   export RIG_INSTALLER_SRC="$REPO_ROOT"
 }
 
@@ -133,6 +209,191 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   # A clean external install plans real removals and keeps what it cannot
   # prove (e.g. `.rig/VIBE.md`); it is not a refusal, so it exits 0.
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "stealth tracking: the dry-run plan reads the external rig root and exits 0" {
+  run bash -c 'cd "$1" && bin/rig uninstall --dry-run --json' _ "$STEALTH_PROJECT"
+  cli_status="$status"
+  run python3 - "$STEALTH_PROJECT" "$STEALTH_EXTERNAL" "$output" <<'PY'
+import hashlib, json, os, sys
+project = os.path.realpath(sys.argv[1])
+external = os.path.realpath(sys.argv[2])
+plan = json.loads(sys.argv[3])
+assert plan["command"] == "uninstall", plan
+assert plan["dry_run"] is True, plan
+assert plan["layer"] == "project", plan
+assert plan["installed"] is True, plan
+assert plan["ok"] is True, plan
+assert os.path.realpath(plan["rig_dir"]) == external, plan["rig_dir"]
+assert os.path.realpath(plan["rig_dir"]) != project, plan["rig_dir"]
+assert plan["plan"]["status"] == "ok", plan["plan"]["status"]
+assert plan["plan"]["baseline"] in ("present", "complete"), plan["plan"]["baseline"]
+
+baseline_path = os.path.join(external, "memory", "install-baseline.json")
+baseline = json.load(open(baseline_path))
+assert baseline["selection"]["tracking"] == "stealth", baseline["selection"]
+assert os.path.isdir(os.path.join(external, "processes")), external
+assert not os.path.exists(os.path.join(project, ".rig")), (
+    "stealth install must not write .rig inside the project")
+
+rows = {row["path"]: row for row in plan["plan"]["rows"]}
+# The external .rig/ tree is planned through the external rig root, not guessed
+# from a project-relative .rig/ that stealth tracking never creates.
+assert rows[".rig/processes/SHIP_WORKFLOW.md"]["action"] == "delete", (
+    rows.get(".rig/processes/SHIP_WORKFLOW.md"))
+assert rows[".rig/processes/SHIP_WORKFLOW.md"]["reason"] == "rig-owned-unchanged"
+assert rows[".rig/memory/PROGRESS.md"]["action"] == "keep", (
+    rows.get(".rig/memory/PROGRESS.md"))
+assert rows[".rig/memory/PROGRESS.md"]["reason"] == "owner-user"
+assert rows[".claude/commands/rig-run.md"]["action"] == "delete"
+
+# Every baselined external path must be evidenced, never misresolved under the
+# project root as an unbaselined refusal.
+for relative in baseline.get("rig_paths", {}):
+    path = ".rig/" + relative
+    assert path in rows, "no plan row for baselined external path " + path
+    assert rows[path]["action"] != "refuse", (path, rows[path])
+
+# Stealth installs hooks into .git/hooks without baselining them; they must be
+# reported as keep/unbaselined, never planned for deletion.
+for hook in ("commit-msg", "filter-commit-message-inplace.sh",
+             "post-commit", "post-merge", "pre-commit"):
+    path = ".git/hooks/" + hook
+    assert path in rows, "no plan row for stealth hook " + path
+    assert (rows[path]["action"], rows[path]["reason"]) == (
+        "keep", "unbaselined"), (path, rows[path])
+    assert os.path.isfile(os.path.join(project, path)), path
+
+for row in plan["plan"]["rows"]:
+    assert row["action"] != "refuse", row
+    if row["action"] == "delete":
+        assert row["reason"] in ("rig-owned-unchanged", "rig-created-dir",
+                                 "merged-config-created", "agents-block-remove"), row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "pre-existing settings: the plan restores the user's original file and never deletes it" {
+  before_sha="$(python3 - "$SETTINGS_PROJECT/.claude/settings.json" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+)"
+  run bash -c 'cd "$1" && bin/rig uninstall --dry-run --json' _ "$SETTINGS_PROJECT"
+  cli_status="$status"
+  run python3 - "$SETTINGS_PROJECT" "$SETTINGS_EXTERNAL" "$SETTINGS_BEFORE" "$before_sha" "$output" <<'PY'
+import hashlib, json, os, sys
+project, external, original_path, before_sha = sys.argv[1:5]
+plan = json.loads(sys.argv[5])
+original = open(original_path, "rb").read()
+original_sha = hashlib.sha256(original).hexdigest()
+
+baseline = json.load(open(os.path.join(external, "memory", "install-baseline.json")))
+merged = baseline["merged_configs"][".claude/settings.json"]
+assert merged["before"]["state"] == "file", merged["before"]
+assert merged["before"]["sha256"] == original_sha, merged["before"]
+assert merged["after"]["sha256"] == before_sha, merged["after"]
+assert merged["after"]["sha256"] != original_sha, merged["after"]
+before_blob = os.path.join(external, "memory", "install-baseline.blobs",
+                           merged["before_blob"])
+assert open(before_blob, "rb").read() == original, before_blob
+
+rows = {row["path"]: row for row in plan["plan"]["rows"]}
+row = rows[".claude/settings.json"]
+assert row["action"] == "restore", row
+assert row["reason"] == "merged-config-restore", row
+assert row["action"] != "delete", row
+assert row["before"]["state"] == "file", row
+assert row["before"]["sha256"] == original_sha, row
+assert row["after"]["sha256"] == before_sha, row
+assert plan["ok"] is True, plan
+assert plan["plan"]["status"] == "ok", plan["plan"]["status"]
+
+# The dry run leaves the user's file intact: the original key and the Rig's
+# merged hooks are both still on disk.
+settings_file = os.path.join(project, ".claude", "settings.json")
+assert os.path.isfile(settings_file), settings_file
+assert hashlib.sha256(open(settings_file, "rb").read()).hexdigest() == before_sha
+settings = json.load(open(settings_file))
+assert "Bash(ls:*)" in settings["permissions"]["allow"], settings.get("permissions")
+assert settings.get("hooks"), settings
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+
+  # A user edit on top of the merged settings switches the row to keep: the
+  # planner never falls back to deleting a modified pre-existing file.
+  python3 - "$SETTINGS_PROJECT/.claude/settings.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["userAdded"] = True
+open(path, "w").write(json.dumps(data, indent=2) + "\n")
+PY
+  run bash -c 'cd "$1" && bin/rig uninstall --dry-run --json' _ "$SETTINGS_PROJECT"
+  cli_status="$status"
+  run python3 - "$SETTINGS_BEFORE" "$output" <<'PY'
+import hashlib, json, sys
+original_sha = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()
+plan = json.loads(sys.argv[2])
+rows = {row["path"]: row for row in plan["plan"]["rows"]}
+row = rows[".claude/settings.json"]
+assert row["action"] == "keep", row
+assert row["reason"] == "user-edited-config", row
+assert row["action"] != "delete", row
+assert row["before"]["sha256"] == original_sha, row
+assert plan["ok"] is True, plan
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "customized files: a user-edited Rig file is kept as user-modified, never deleted" {
+  custom_file="$CUSTOM_PROJECT/.claude/commands/rig-run.md"
+  before_sha="$(python3 - "$custom_file" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+)"
+  run bash -c 'cd "$1" && bin/rig uninstall --dry-run --json' _ "$CUSTOM_PROJECT"
+  cli_status="$status"
+  run python3 - "$CUSTOM_PROJECT" "$CUSTOM_EXTERNAL" "$before_sha" "$output" <<'PY'
+import hashlib, json, os, sys
+project, external, current_sha = sys.argv[1:4]
+plan = json.loads(sys.argv[4])
+assert plan["ok"] is True, plan
+assert plan["plan"]["status"] == "ok", plan["plan"]["status"]
+rows = {row["path"]: row for row in plan["plan"]["rows"]}
+
+path = ".claude/commands/rig-run.md"
+row = rows[path]
+assert row["action"] == "keep", row
+assert row["reason"] == "user-modified", row
+assert row["action"] != "delete", row
+assert row["before"]["state"] == "absent", row
+assert row["after"]["sha256"] != current_sha, row
+assert row["after"]["sha256"] != hashlib.sha256(
+    open(os.path.join(project, path), "rb").read()).hexdigest(), row
+assert not [r for r in plan["plan"]["rows"]
+            if r["path"] == path and r["action"] in ("delete", "restore")], row
+
+# The plan still removes an unchanged Rig-owned file, so keeping the edited
+# one is a per-path decision rather than a blanket refusal.
+unchanged = rows[".claude/commands/rig-audit.md"]
+assert (unchanged["action"], unchanged["reason"]) == (
+    "delete", "rig-owned-unchanged"), unchanged
+
+# The customized bytes are still on disk, untouched by the dry run.
+disk = os.path.join(project, path)
+assert os.path.isfile(disk), disk
+raw = open(disk, "rb").read()
+assert hashlib.sha256(raw).hexdigest() == current_sha
+assert b"<!-- user customization -->" in raw, raw[-120:]
+assert os.path.isfile(os.path.join(external, "memory", "install-baseline.json"))
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 }
 
