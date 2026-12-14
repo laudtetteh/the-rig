@@ -15,6 +15,7 @@ _seed_minimal_source() {
   cp -a "$REPO_ROOT/install.sh" "$REPO_ROOT/VERSION" "$REPO_ROOT/installer" "$src/"
   cp "$REPO_ROOT/templates/project/.claude/agents/code-reviewer.md" "$src/templates/project/.claude/agents/"
   cp "$REPO_ROOT/templates/project/.claude/settings.json" "$src/templates/project/.claude/"
+  cp "$REPO_ROOT/templates/project/CLAUDE.md" "$src/templates/project/"
   cp "$REPO_ROOT/templates/project/.claude/commands/rig-ship.md" \
      "$src/templates/project/.claude/commands/"
   printf '{"template": true}\n' > "$src/templates/project/.claude/agents/merge-probe.json"
@@ -28,9 +29,10 @@ _seed_minimal_source() {
 
 _run_installer() {
   local src="$1" strategy="$2"
+  shift 2
   run env HOME="$HOME" bash "$src/install.sh" --project-only \
     --target "$PROJECT" --project-name Fixture --tracking repo \
-    --project-agent claude --base-branch main --strategy "$strategy" </dev/null
+    --project-agent claude --base-branch main --strategy "$strategy" "$@" </dev/null
 }
 
 setup_file() {
@@ -174,6 +176,33 @@ for row in rows:
 assert not bad, (rows, bad)
 text = pathlib.Path(sys.argv[2]).read_text()
 assert "[REPO_ROOT]" not in text
+PY
+}
+
+@test "plan --auto-approve-md projects fresh CLAUDE.md rewrite" {
+  rm -f "$PROJECT/CLAUDE.md"
+
+  _run_installer "$SOURCE" agent-plan --auto-approve-md
+  [ "$status" -eq 0 ] || [ "$status" -eq 3 ]
+  printf '%s\n' "$output" | tail -1 > "$PLAN_FILE"
+  _run_installer "$SOURCE" agent-upgrade --auto-approve-md
+  [ "$status" -eq 0 ] || [ "$status" -eq 3 ]
+
+  python3 - "$PLAN_FILE" "$PROJECT" <<'PY'
+import hashlib, json, pathlib, sys
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text())
+root = pathlib.Path(sys.argv[2])
+rows = plan["artifacts"]
+target = root / "CLAUDE.md"
+assert target.is_file(), rows
+text = target.read_text()
+assert "auto-approve-md: on" in text, text[:400]
+assert "auto-approve-md: off" not in text, text[:400]
+writing = [r for r in rows if r.get("expected_sha256")]
+assert any(r["path"] == "CLAUDE.md" and r["action"] == "update" for r in writing), writing
+for row in writing:
+    actual = hashlib.sha256((root / row["path"]).read_bytes()).hexdigest()
+    assert row["expected_sha256"] == actual, (row, actual)
 PY
 }
 

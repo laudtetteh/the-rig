@@ -2686,16 +2686,37 @@ path.write_text(path.read_text(encoding="utf-8").replace("[Project Name]", sys.a
 PYEOF
   fi
   modes="$(project_template_placeholders "$rel")"
-  [[ -n "$modes" ]] || return 0
-  project_artifact_shipped "$rel" || return 0
-  base_esc="$(sed_escape_replacement "${BASE_BRANCH:-}")"
-  upstream_esc="$(sed_escape_replacement "${UPSTREAM_REPO:-}")"
-  case " $modes " in
-    *" base "*) sed_inplace "s/\\[BASE_BRANCH\\]/${base_esc}/g" "$file" ;;
-  esac
-  case " $modes " in
-    *" upstream "*) [[ -n "${UPSTREAM_REPO:-}" ]] && sed_inplace "s/\\[UPSTREAM_REPO\\]/${upstream_esc}/g" "$file" ;;
-  esac
+  if [[ -n "$modes" ]] && project_artifact_shipped "$rel"; then
+    base_esc="$(sed_escape_replacement "${BASE_BRANCH:-}")"
+    upstream_esc="$(sed_escape_replacement "${UPSTREAM_REPO:-}")"
+    case " $modes " in
+      *" base "*) sed_inplace "s/\\[BASE_BRANCH\\]/${base_esc}/g" "$file" ;;
+    esac
+    case " $modes " in
+      *" upstream "*) [[ -n "${UPSTREAM_REPO:-}" ]] && sed_inplace "s/\\[UPSTREAM_REPO\\]/${upstream_esc}/g" "$file" ;;
+    esac
+  fi
+  if [[ "$rel" == "CLAUDE.md" && "${PROJECT_CLAUDE_PRESERVED_USER:-false}" != true ]]; then
+    # Real post-copy tracking block: external/stealth rewrites .rig/ imports
+    # to the external Rig directory before the auto-approve sed below.
+    if [[ "${RIG_TRACKING:-}" == external || "${RIG_TRACKING:-}" == stealth ]]; then
+      python3 - "$file" "${EXTERNAL_RIG_DIR:-}" <<'PYEOF' 2>/dev/null || true
+import pathlib, sys
+target, rig_dir = sys.argv[1:]
+path = pathlib.Path(target)
+content = path.read_text(encoding="utf-8")
+content = content.replace("@.rig/", "@" + rig_dir + "/")
+content = content.replace("`.rig/memory/", "`" + rig_dir + "/memory/")
+content = content.replace("`.rig/tasks/", "`" + rig_dir + "/tasks/")
+path.write_text(content, encoding="utf-8")
+PYEOF
+    fi
+    # --auto-approve-md only rewrites a fresh project CLAUDE.md (one whose
+    # destination did not pre-exist), after every substitution above.
+    if [[ "${INSTALL_AUTO_APPROVE_MD:-false}" == true && "${_CLAUDE_MD_PREEXISTED:-true}" != true ]]; then
+      sed_inplace 's/^auto-approve-md: off\([[:space:]]*#.*\)\{0,1\}$/auto-approve-md: on\1/' "$file"
+    fi
+  fi
   return 0
 }
 
