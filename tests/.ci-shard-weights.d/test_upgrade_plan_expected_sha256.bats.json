@@ -2,16 +2,16 @@
   "file": "tests/test_upgrade_plan_expected_sha256.bats",
   "measurements": [
     {
-      "seconds": 60.0,
+      "seconds": 80.0,
       "sources": {
         "analysis_head": "4e2952be44bc532739e8cfeb5d557dde20b56019",
         "log_files": [
           "tests/fixtures/ci-timings/test_upgrade_plan_expected_sha256.local-20261214.txt"
         ],
-        "method": "local/provisional, not a hosted TAP timing. Three tests each restore a pre-seeded fixture and run agent-plan plus agent-upgrade on a minimal installer source; the three-file local group took 74 s wall with no hosted conversion applied, so 60 s is a provisional per-file weight. Replace with the first hosted green per-file TAP timing.",
-        "local_wall_seconds": 74,
-        "installer_invocations": 7,
-        "test_count": 3,
+        "method": "local/provisional, not a hosted TAP timing. Five tests each restore a pre-seeded fixture and run agent-plan plus agent-upgrade on a minimal installer source; the three-file local group took 92 s wall with no hosted conversion applied, so 80 s is a provisional per-file weight. Replace with the first hosted green per-file TAP timing.",
+        "local_wall_seconds": 92,
+        "installer_invocations": 11,
+        "test_count": 5,
         "selection": "replace with the first hosted green per-file TAP timing"
       }
     }

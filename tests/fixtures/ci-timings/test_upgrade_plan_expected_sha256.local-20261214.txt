@@ -1,11 +1,11 @@
 Local provisional timing observation, not a hosted TAP measurement.
 
 Command:
-  bats tests/test_bats_assertion_safety.bats tests/test_rig_plan_readonly.bats tests/test_upgrade_plan_expected_sha256.bats
+  bats tests/test_upgrade_plan_expected_sha256.bats tests/test_rig_plan_readonly.bats tests/test_bats_assertion_safety.bats
 
-Result: 10 tests passed; wall 74 seconds for the three-file group (of which the
-new three-test file is effectively the whole cost: one seed install in
-setup_file plus two minimal-source installer runs per test, seven in total).
+Result: 12 tests passed; wall 92 seconds for the three-file group (of which
+the five-test new file is effectively the whole cost: one seed install in
+setup_file plus two minimal-source installer runs per test, eleven in total).
 The two existing files use a fake installer and finish in about a second.
-Weight recorded provisionally as 60 s pending the first hosted green per-file
+Weight recorded provisionally as 80 s pending the first hosted green per-file
 TAP timing.

@@ -40,6 +40,14 @@ setup_file() {
   local base="$BATS_FILE_TMPDIR/source-base"
   rig_fixture_init_project "$proj"
   _seed_minimal_source "$base"
+  # A tagged historical template so the convergence engine can prove a base
+  # for a placeholder-bearing command and produce a real merge result.
+  git -C "$base" init -q
+  git -C "$base" config user.email test@example.com
+  git -C "$base" config user.name Test
+  git -C "$base" add .
+  git -C "$base" commit -qm "seed"
+  git -C "$base" tag v1.0.0
   run env HOME="$HOME" bash "$base/install.sh" --project-only \
     --target "$proj" --project-name Fixture --tracking repo \
     --project-agent claude --base-branch main --strategy merge </dev/null
@@ -116,6 +124,56 @@ actual = hashlib.sha256(path.read_bytes()).hexdigest()
 assert expected == actual, (expected, actual)
 merged = json.loads(path.read_text())
 assert merged == {"template": True, "local": True, "upstream": True}, merged
+PY
+}
+
+@test "plan converged rendered command row hashes bytes after substitution" {
+  printf '\nlocal customization line\n' >> "$PROJECT/.claude/commands/rig-ship.md"
+
+  _plan_and_apply
+
+  python3 - "$PLAN_FILE" "$PROJECT/.claude/commands/rig-ship.md" <<'PY'
+import hashlib, json, pathlib, sys
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text())
+rows = [r for r in plan["artifacts"] if r["path"] == ".claude/commands/rig-ship.md"]
+assert len(rows) == 1, rows
+row = rows[0]
+assert row["action"] == "merge" and row["classification"] == "converged", row
+expected = row.get("expected_sha256")
+assert expected, row
+path = pathlib.Path(sys.argv[2])
+actual = hashlib.sha256(path.read_bytes()).hexdigest()
+assert expected == actual, (expected, actual)
+text = path.read_text()
+assert "[BASE_BRANCH]" not in text, "final file was not substituted"
+assert "--base main" in text
+assert "local customization line" in text
+PY
+}
+
+@test "plan moved-project settings rows hash bytes after rewrite and render" {
+  local moved="$BATS_TEST_TMPDIR/moved-project"
+  cp -a "$PROJECT" "$moved"
+  export PROJECT="$moved"
+
+  _plan_and_apply
+
+  python3 - "$PLAN_FILE" "$PROJECT/.claude/settings.json" <<'PY'
+import hashlib, json, pathlib, sys
+plan = json.loads(pathlib.Path(sys.argv[1]).read_text())
+rows = [r for r in plan["artifacts"] if r["path"] == ".claude/settings.json"]
+assert rows, plan["artifacts"]
+assert any(r["action"] in ("merge", "rewrite") for r in rows), rows
+actual = hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()
+bad = []
+for row in rows:
+    if row["action"] in ("merge", "rewrite", "update"):
+        expected = row.get("expected_sha256")
+        if not expected or expected != actual:
+            bad.append((row, expected, actual))
+assert not bad, (rows, bad)
+text = pathlib.Path(sys.argv[2]).read_text()
+assert "[REPO_ROOT]" not in text
 PY
 }
 
