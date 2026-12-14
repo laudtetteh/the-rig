@@ -854,8 +854,10 @@ PY
   # same value in more than one case block.
   sed 's/structural)/structural-removed)/g' \
     "$WORKFLOW" > "$BATS_TEST_TMPDIR/no-structural.yml"
-  ! grep -q '^              structural)$' "$BATS_TEST_TMPDIR/no-structural.yml" \
-    || { echo "sed left a structural arm behind"; return 1; }
+  if grep -q '^              structural)$' "$BATS_TEST_TMPDIR/no-structural.yml"; then
+    echo "sed left a structural arm behind"
+    return 1
+  fi
   run check_structure "$BATS_TEST_TMPDIR/no-structural.yml" "$PLAN"
   [ "$status" -ne 0 ]
   case "$output" in
