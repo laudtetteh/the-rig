@@ -1,0 +1,18 @@
+1..12
+ok 1 rig apply --plan applies an authorized plan with markers mode and verifies content
+ok 2 rig plan --json emits the full rows its preview_hash covers
+ok 3 rig apply refuses a tampered plan without invoking the installer
+ok 4 rig apply refuses a stale plan when the tree or installer source changed
+ok 5 rig apply seal refuses when a plan path changes during verification and runs no installer
+ok 6 rig apply refuses a conflict action rather than resolving it
+ok 7 rig apply refuses merge rows without expected_sha256 and verifies merged bytes when present
+ok 8 rig apply verifies update content against the post-run manifest when no expected_sha256 exists
+ok 9 rig apply fails when the post-apply tree diverges from the authorized plan
+ok 10 rig apply post-checks a refused installer run and reports partial writes
+ok 11 rig apply maps installer failure to upgrade exit codes and refuses without markers support
+ok 12 rig apply refuses unreadable malformed and unknown plans with upgrade exit codes
+
+real 33.318
+user 17.004
+sys 10.768
+host: macOS (darwin), loaded at measurement time (load averages 5.9-7.0); local provisional, no hosted TAP timing yet

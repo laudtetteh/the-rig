@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_doctor_explain.bats",
+  "measurements": [
+    {
+      "seconds": 10,
+      "sources": {
+        "analysis_head": "cb98037d73a8fbaf453f2bc5063a754977f81842",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_doctor_explain.local-20261214.txt"
+        ],
+        "method": "local provisional measurement of the full file on a loaded macOS host (load averages 5.9-7.0 during the run): 4 doctor --explain tests, 6.482 s wall (user 3.265 s, sys 1.717 s), rounded up to 10 s; no hosted TAP timing exists yet",
+        "test_count": 4,
+        "measured_wall_seconds": 6.482,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}
