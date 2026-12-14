@@ -262,6 +262,60 @@ PY
   [[ "$output" == *"0 surface differences"* ]] || return 1
 }
 
+@test "snapshot hook classifier isolates each worker sentinel and stays uniform" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 - "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" <<'PY'
+import importlib.util, os, shlex, sys, tempfile
+spec = importlib.util.spec_from_file_location("snapshot", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as temporary:
+    base = os.path.join(temporary, "base")
+    os.makedirs(base)
+    project = module.build_project(module.HOOK, base)
+    # Wrap the real hook so every worker records the sentinel path it resolves
+    # before delegating to the unchanged hook.
+    hooks_dir = os.path.join(project, ".claude", "hooks")
+    original = os.path.join(hooks_dir, "pre-tool.sh")
+    moved = os.path.join(hooks_dir, "pre-tool-real.sh")
+    os.replace(original, moved)
+    log = os.path.join(temporary, "sentinels.log")
+    with open(original, "w", encoding="utf-8") as handle:
+        handle.write(
+            "#!/bin/bash\n"
+            'hook_dir="$(cd "$(dirname "$0")" && pwd -P)"\n'
+            'root="$(cd "$hook_dir/../.." && pwd -P)"\n'
+            'printf "%%s\\n" "$root/.rig/memory/.rig-commit-ok" >> %s\n'
+            'exec bash "$hook_dir/pre-tool-real.sh" "$@"\n'
+            % shlex.quote(log))
+    allowed = "gh auth status 2>&1"
+    denied = "tee .mcp.json"
+    worker_slots = 8
+    for run in range(3):
+        open(log, "w", encoding="utf-8").close()
+        verdicts = module.hook_verdicts(project, [allowed] * 24)
+        assert len(verdicts) == 24, verdicts
+        assert all(entry == {"verdict": "allow", "gate": ""}
+                   for entry in verdicts), (run, verdicts)
+        sentinels = [line for line in open(log, encoding="utf-8").read().splitlines()
+                     if line.strip()]
+        assert sentinels, "no worker invoked the hook"
+        unique = set(sentinels)
+        assert len(unique) == worker_slots, (run, sorted(unique))
+        assert all(path != os.path.join(project, ".rig/memory/.rig-commit-ok")
+                   for path in unique), sorted(unique)
+        assert all(os.path.basename(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.dirname(path))))).startswith(
+                "rig-hook-worker.") for path in unique), sorted(unique)
+
+    # A genuinely denied fence still denies in every worker copy.
+    denied_verdicts = module.hook_verdicts(project, [denied] * 16)
+    assert len(denied_verdicts) == 16, denied_verdicts
+    assert all(entry["verdict"] == "deny" for entry in denied_verdicts), denied_verdicts
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "the offset notice cannot mask a verdict flip" {
   command -v node >/dev/null || skip "node is required for the OpenCode surface"
   local flipped="$BATS_TEST_TMPDIR/shifted-flipped-snapshot.json"
