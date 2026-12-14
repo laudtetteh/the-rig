@@ -238,6 +238,55 @@ PY
   [[ "$output" == *"command: "* ]] || return 1
 }
 
+@test "a fence that only shifted by one line passes with the offset notice" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local shifted="$BATS_TEST_TMPDIR/shifted-snapshot.json"
+  python3 - "$REPO_ROOT/tests/fixtures/security/bash-guard-snapshot.json" "$shifted" <<'PY'
+import json, sys
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+# Every fence keeps its path, command, and both verdicts; only the start
+# lines move, as they do when a row is added above a fence (#1120).
+for entry in document["fences"]:
+    entry["line"] += 1
+assert document["fences"], "snapshot must not be empty"
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --check --snapshot-file "$shifted"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"shifted by line offset only; no verdict changes"* ]] || return 1
+  # The counts still report the full inventory and the allow/deny breakdown,
+  # and the shifted fences are not counted as new additions.
+  [[ "$output" == *"shipped Bash fences match the snapshot"* ]] || return 1
+  [[ "$output" == *"0 new allowed"* ]] || return 1
+  [[ "$output" == *"0 surface differences"* ]] || return 1
+}
+
+@test "the offset notice cannot mask a verdict flip" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local flipped="$BATS_TEST_TMPDIR/shifted-flipped-snapshot.json"
+  python3 - "$REPO_ROOT/tests/fixtures/security/bash-guard-snapshot.json" "$flipped" <<'PY'
+import json, sys
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in document["fences"]:
+    entry["line"] += 1
+changed = None
+for entry in document["fences"]:
+    if entry["hook"] == "allow" and entry["opencode"] == "allow":
+        entry["hook"] = "deny"
+        changed = entry["command"]
+        break
+assert changed, "snapshot must contain an allowed fence to flip"
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  run python3 "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" \
+    --check --snapshot-file "$flipped"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" != *"shifted by line offset only"* ]] || return 1
+  [[ "$output" == *"BASH GUARD REMOVED FENCE"* ]] || return 1
+  [[ "$output" == *"BASH GUARD NEW ALLOWED FENCE"* ]] || return 1
+}
+
 # ── Seeds: the tests fail when the decision they cover is reverted ──────────
 
 @test "seed: an allow-everything hook fails the bypass matrix" {
