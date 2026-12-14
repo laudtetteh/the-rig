@@ -66,23 +66,30 @@ jobs per account (#1093).
 `pull_request`, it is not in the required-check list above, and a red cell must
 not block an unrelated PR. It runs nightly and on manual dispatch.
 
-It covers 27 installer-level cells: installer version (`previous` release tag,
+It covers 34 installer-level cells: installer version (`previous` release tag,
 or `current` HEAD) × tracking mode (`repo`, `local`, `external`, `stealth`) ×
-provider set (`claude`, `codex`, `opencode`, `both`, `all`) × customization class
-(`pristine`, one appended customization, one conflicting rewrite, one
-`--conflicts=markers` overlap). Each cell
+provider set (`claude`, `codex`, `opencode`, `both`, `all`) × customization and
+scenario class (`pristine`, one appended customization, one conflicting
+rewrite, one `--conflicts=markers` overlap, plus the remaining #928 cells:
+`non-overlapping`, `overlapping`, `structural`, `renamed`, `crash`, `global`,
+and `rollback`). Each cell
 installs the baseline with **that release's own installer**, upgrades with the
 installer under test three times, and requires: exit 0, the user customization
 preserved, conflicts bounded to at most one artifact, `Updated: 0` and no
 review on the second and third upgrades, a byte-identical tree between the
 second and third, a clean `rig upgrade rollback --last --dry-run`, and no
-stageable report, conflict, or backup path.
+stageable report, conflict, or backup path. The `crash` cell instead SIGKILLs
+the upgrade mid-copy and requires `install.sh --recover` to clear the journal
+before a converging replay; the `global` cell upgrades both global roots under a
+throwaway `HOME`; the `rollback` cell confirms a restore and compares the
+restored bytes to the report's backup.
 
-What remains manual: path independence across two roots (A4), the rest of the
-customization taxonomy (hunk-level `overlapping`, `structural`, `renamed`),
-crash injection at kill points, the global layer, and the rollback restore
-itself. The design and the full boundary are in
-[`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) §1.1.
+What remains manual: path independence across two roots (A4 beyond the one
+scheduled pair), the full class × baseline × provider cross product, the
+`T0`/`T1`/`T2` fixture tiers, crash injection at the other kill points, and
+global rollback and shared-root locking. The design and the full boundary are in
+[`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) §1.1
+and §1.2.
 
 Dispatch it before merging a change to `install.sh`, `templates/`, or the
 upgrade engine, and after a release tag when the new adjacent pair should be

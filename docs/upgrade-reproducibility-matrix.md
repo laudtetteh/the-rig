@@ -1,10 +1,10 @@
 # Upgrade reproducibility matrix (#928)
 
 Status: **partially implemented.** The first CI slice now runs as
-`.github/workflows/reproducibility.yml`: 27 installer-level cells over the four
+`.github/workflows/reproducibility.yml`: 34 installer-level cells over the four
 axes, nightly and on manual dispatch. One of those cells is an A4 path pair: it
 runs at two absolute roots and compares the normalized trees, so the matrix
-executes 28 root-runs. §1.1 records exactly what that workflow
+executes 35 root-runs. §1.1 records exactly what that workflow
 proves and what is still manual. The rest of this document is the **target
 contract** for the per-case `T0`/`T1`/`T2` harness, which is not implemented yet:
 it remains the design the implementation lane follows, and the place to look
@@ -146,23 +146,69 @@ advisory like every other unhosted cell.
 | installer version | `previous` (newest tag below `VERSION`), `current` (`HEAD`) |
 | tracking mode | `repo`, `local`, `external`, `stealth` |
 | provider set | `claude`, `codex`, `opencode`, `both`, `all` |
-| customization class | `pristine`, `customized`, `conflict`, `markers` |
+| customization class | `pristine`, `customized`, `conflict`, `markers`, `non-overlapping`, `overlapping`, `structural`, `renamed`, `crash`, `global`, `rollback` |
 
-The product is 160 cells; 27 are scheduled and the other 133 are excluded with a
+The class axis carries the four original customization classes plus the seven
+cells added for the remaining #928 coverage. §1.2 defines them; the first four
+keep their original fixtures unchanged.
+
+The product is 440 cells; 34 are scheduled and the other 406 are excluded with a
 written reason. The scheduled set is: every non-markers class at every tracking
 mode at the previous baseline with `claude` (12), every provider at
 `repo`/`pristine` (4), the `all` provider with both customization classes (2),
 current-baseline `pristine` at every tracking mode (4), every provider at
-current `repo` (4), and one markers cell (1). `tests/repro-matrix-cases.json` is
+current `repo` (4), one markers cell (1), and the seven cells in §1.2 (7).
+`tests/repro-matrix-cases.json` is
 the single source; it cannot drift into
 a green no-op because `tests/repro-matrix-plan.py` fails when a combination is
 neither scheduled nor excluded, when an exclusion has no substantive reason,
 when a case is duplicated, or when an axis value loses its last case.
 `tests/test_reproducibility_matrix.bats` proves that validator and the
-workflow's own wiring, with a seeded negative for each assertion. One of the 27
+workflow's own wiring, with a seeded negative for each assertion. One of the 34
 cells (`previous/repo/claude/customized`) carries `"roots": 2`; the plan
 validator fails if no case is marked, so A4 cannot silently drop out of the
-matrix. That cell still counts once in the 27, but executes 28 root-runs.
+matrix. That cell still counts once in the 34, but executes 35 root-runs.
+
+### 1.2 The remaining #928 cells
+
+Seven cells close the gaps §1.1 originally left manual. Each is a real case with
+its own job, so a failure names the case; each adds at most one installer
+invocation beyond the standard baseline plus three upgrades, so it stays inside
+the single-root 20-minute budget.
+
+| Class | Baseline | Axis | What the cell asserts |
+|---|---|---|---|
+| `non-overlapping` | pinned `v1.36.0` | `repo` / `claude` | The user inserts a line in a process file the release changes, at a location it does not touch. The upstream hunk must apply beside the insert, nothing may be flagged for review, and the second and third applies must change no byte. |
+| `overlapping` | pinned `v1.36.0` | `repo` / `claude` | A two-block overlap is seeded from the release pair, then upgraded in the default `ours` mode. Every non-conflicting upstream hunk must apply, the user's side of the overlap must be kept, no diff3 marker may be written, and exactly one bounded report with `mode: ours` must name the path. |
+| `structural` | `previous` | `repo` / `codex` | The user adds `model = "gpt-5"` to `.codex/config.toml`, where the release writes the managed `project_doc_fallback_filenames` key. Both keys must survive, the file must still parse as TOML, nothing may be flagged, and a re-run must change no byte. |
+| `renamed` | pinned `v1.27.1` | `repo` / `claude` | A user edit on `.claude/commands/task.md`, the path the release renames. The edit must land on `rig-task.md`, the preserved old path must keep it, and the apply must be review-free. |
+| `crash` | `previous` | `repo` / `claude` | A `cp` shim on `PATH` blocks on a selected destination; the harness SIGKILLs the installer mid-write. `install.sh --recover` must remove the half-written created file and clear both `.in-progress` and `.layer-in-progress`; the replay must restore the incoming bytes, record the hash in the manifest, and stop moving. |
+| `global` | `previous` | `repo` / `both` | A `--global-only` upgrade of both real roots under a throwaway `HOME`. It must write exactly one report under `$HOME/.rig/upgrade-reports` naming `layer: global`, both provider roots, real changes and finalized backups; the second run must report `Updated: 0`, add no report, leave no recovery journal, and write nothing into its invocation directory. |
+| `rollback` | `previous` | `repo` / `claude` | The first upgrade must leave a restorable report. `rig upgrade rollback --confirm` must exit 0, print its completion line, and put one modified path back to exactly the bytes in the pre-upgrade backup the report names; the replay must converge and the final apply must change no byte. |
+
+The taxonomy is four cells, not one, because #928's own acceptance says a
+failure must name the class: folding them into a single composite cell would
+report "the taxonomy failed" and hide which hunk-level path broke. `crash`,
+`global` and `rollback` are scenario classes rather than fixtures; they use the
+class axis because that is the axis a failure is named by.
+
+Three of the cells pin a baseline for the same reason the markers cell does: the
+adjacent release pair ships no overlapping process-file text delta and no
+rename, so `non-overlapping` and `overlapping` pin `v1.36.0` and `renamed` pins
+`v1.27.1`. Pinning is
+limited to those four classes (markers included) by the plan validator and the
+harness test — a
+pinned baseline is only honest where the selected release pair carries the
+fixture shape the class depends on.
+
+**Seeded failures.** The workflow at `aeb7ec6` has no branch for any of these
+seven values: its class dispatch ends in `fail "unknown customization class
+'$CLASS'"`, and its cell never runs `--recover`, `--global-only`, or `rollback
+--confirm`. Every new cell therefore fails against `aeb7ec6` with that message
+(or the missing-branch structural error) before reaching an installer, and
+`tests/test_reproducibility_matrix.bats` encodes the failure as a seeded
+negative: removing one arm or one flag from the workflow must be rejected by
+the checker.
 
 **What this slice does not prove, and what stays manual:**
 
@@ -171,16 +217,31 @@ matrix. That cell still counts once in the 27, but executes 28 root-runs.
   two roots on one runner. `repo`/`local`/`external` pairs, provider variation
   and the cross-machine claim stay manual until the `paths` job in §4 runs the
   full set. The plan hash half of A4 also waits for `#924`.
-- **The full customization taxonomy.** `conflict` is a whole-file user
-  rewrite, and one `markers` cell now covers a real hunk overlap resolved in
-  place (below). Hunk-level `overlapping`, `structural` and `renamed` classes
-  remain manual/unit coverage until the harness ships.
-- **Crash recovery at injected kill points** (`#926`) and the `.in-progress`
-  journal assertions. The workflow never injects a failure.
-- **The global layer.** Every cell is `--project-only`.
-- **Rollback restores bytes.** A dry-run plan is asserted whenever the upgrade
-  wrote a report; the restore itself stays with the rollback suites. A
-  current-baseline cell legitimately has no report to roll back.
+- **The full customization taxonomy across every baseline and provider.**
+  `conflict` is a whole-file user rewrite, `markers` resolves a real hunk
+  overlap in place, and §1.2 adds `non-overlapping`, `overlapping`,
+  `structural` and `renamed` cells at one baseline each. What stays with the
+  target harness is the cross product: every class at every baseline, provider
+  and tracking mode, and the `T1`/`T2` tiers that prove historical file sets
+  rather than one release pair.
+- **Crash recovery at every kill point.** §1.2's `crash` cell kills one copy
+  mid-write and requires `--recover` plus a converging replay. The four kill
+  points (before copy, mid-copy, after copy, after commit) and the journal-level
+  idempotence assertions stay with `#926`'s kill matrix; the cell proves the
+  contract survives through the real installer at a release boundary, not the
+  full injection matrix.
+- **The global layer beyond one upgrade.** §1.2's `global` cell upgrades both
+  provider roots once from a previous baseline and asserts the report, the
+  no-op second run, and the absence of a project write or recovery journal.
+  Global rollback, the shared external-root lock across different homes, and
+  the Codex trust path stay with their own suites. OpenCode still has no global
+  layer, and the cell does not invent one.
+- **Rollback restores every type of change.** §1.2's `rollback` cell confirms
+  one restore and compares the bytes of one modified path against the report's
+  pre-upgrade backup. Created-file deletion, refusal after a later user edit,
+  and the exit-code contract (0/3/70) stay with the rollback suites. Every other
+  cell still asserts only a dry-run plan, and a current-baseline cell
+  legitimately has no report to roll back.
 - **Per-case reporting (A5).** A failure names the cell in the job name and
   uploads `case.json` plus logs, but the honest "never report a class-level
   result" contract in §5.5 belongs to the harness.
@@ -198,10 +259,18 @@ matrix. That cell still counts once in the 27, but executes 28 root-runs.
   stays 20 for every single-root cell: 45 is above twice the documented
   single-root upper bound (2 × 1046 s ≈ 35 min), so it is a hosted projection
   with headroom, not a guarantee that every hosted pair finishes inside it. The
-  raised bound never applies to a single-root cell. 27 cells (28 root-runs) at
+  raised bound never applies to a single-root cell. 34 cells (35 root-runs) at
   the default 20-job concurrency
   should still settle in two waves. Replace these figures with the first hosted
-  per-job wall clock before promoting anything to required.
+  per-job wall clock before promoting anything to required. The `crash` and
+  `rollback` cells add one extra installer invocation each (the killed upgrade
+  and the replay after the confirm) inside the same single-root budget, so
+  their runtimes need the same hosted measurement as every other cell. On
+  2026-12-13 the `global` cell passed locally in 1994 s for one baseline merge
+  plus two global upgrades while three unrelated installer lanes ran installer
+  suites on the same host. That is a saturated-host number, not a hosted
+  measurement, and it is recorded here so the first hosted run can be compared
+  against it rather than promoted on a projection.
 
 This workflow does not replace `ci.yml`'s shard plan, does not add a check to
 branch protection, and must not be added to the required-check list. See
@@ -309,6 +378,11 @@ failure most needs to name.
 | `overlapping` | User edited a line the incoming release also changes. Must apply every non-conflicting hunk, keep the user's side on the overlap, and report exactly that conflict. |
 | `structural` | User changed one key in a structured file (`.codex/config.toml`, command frontmatter) where the release changes other keys. Must apply every other key. `settings.json` is not a structural fixture: it is merged by `merge_settings_json`, which `#927` deliberately leaves outside the convergence engine. |
 | `renamed` | User customized an artifact whose path the release renames: one table rename (`/task` → `/rig-task`) and one unmatched-content rename carried by lineage. Must land on the successor and preserve the old path. |
+
+These five classes are the target harness's fixture taxonomy. The shipped CI
+slice also uses the class axis for three scenario cells that are not fixtures —
+`crash`, `global` and `rollback` — because the class axis is what names a
+failure. Their assertions and axes are in §1.2, not duplicated here.
 
 ### 2.6 The PR case set
 
@@ -1173,12 +1247,14 @@ criterion is unreachable for any customized project.
 | `L` `none`/`overlapping`/`renamed` cases (green today, §6.3) | — | Yes | — |
 | `A`/`N` synthetic `renamed` cases | — | Yes at `T0`/`T1`; a real `T2` injection is not a rename | — |
 | `--conflicts=markers` cell (one cell, pinned `v1.36.0` baseline) | this slice | Yes: markers resolvable, user block kept, upstream change applied, bounded report, stable re-run | — |
+| `non-overlapping`, `overlapping`, `structural`, `renamed` cells (§1.2) | this slice | Yes, one cell each at one baseline: appended line kept, `ours` overlap resolved with one bounded report, user `.codex/config.toml` key kept, real `task.md` carry-forward | — |
 | `retarget-t0` case green | `#963` — **shipped in v1.36.0** | Yes, because the `T0` baseline records `render` | — |
 | `retarget-t2` case green | `#1014` | Yes, with hash-proven legacy base recovery | — |
 | `--no-tags` migration case (nightly, not in `cases.json` yet) | `#925` | No; the case does not exist until `#925` lands | `#925` chain |
-| Journal-level idempotence (op-level, not tree-level) and recovery cases at the four kill points | `#926` | Tree-level A2 only; `.in-progress` ignore assertion only | `#926` injection points |
+| Journal-level idempotence (op-level, not tree-level) and recovery cases at the four kill points | `#926` | One real SIGKILL cell plus `.in-progress` assertions (§1.2); op-level cases stay with `#926` | `#926` injection points |
 | `structural` TOML/frontmatter cases | `#927` — **shipped in v1.35.0** | Build now; promote after first green | — |
 | `renamed` general-lineage support | `#927` + `#984` — **both shipped in v1.36.0** | Build the class job now; promote after first green | — |
+| `global` and `rollback` cells (§1.2) | this slice | Yes: both global roots upgraded under a throwaway `HOME` with one layer report; one confirmed restore compared to the report's backup bytes | — |
 | Provider capability manifest | `#933` — **closed; `installer/opencode-capabilities.json` exists** | Read it now; no wait | — |
 | Backup ignore (A3b green), `repo`/`local` | `#980` — **shipped in v1.36.0** | Yes | — |
 | Backup ignore (A3b green), `external` | `#1013` | Advisory until first hosted green | — |
@@ -1324,7 +1400,7 @@ adds no link assertion of its own.
 ## 10. Acceptance for the implementation lane
 
 The checklist below is the harness acceptance, not the CI slice in §1.1. The
-slice is intentionally narrower (27 real-installer cells, 28 root-runs, one
+slice is intentionally narrower (34 real-installer cells, 35 root-runs, one
 A4 root pair, no `T0`/`T1`/`T2` tiers) and does not close any item here.
 
 The follow-up lane is done when:

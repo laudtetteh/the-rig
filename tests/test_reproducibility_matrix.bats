@@ -218,7 +218,11 @@ else:
             "version": {"previous", "current"},
             "tracking": {"repo", "local", "external", "stealth"},
             "providers": {"claude", "codex", "opencode", "both", "all"},
-            "class": {"pristine", "customized", "conflict", "markers"},
+            "class": {
+                "pristine", "customized", "conflict", "markers",
+                "non-overlapping", "overlapping", "structural", "renamed",
+                "crash", "global", "rollback",
+            },
         }
         for axis, values in expected.items():
             need(
@@ -249,13 +253,55 @@ else:
                 case.get("baseline"),
                 "a markers case must pin a baseline with a real text delta",
             )
+        pinned_ok = {"markers", "non-overlapping", "overlapping", "renamed"}
         need(
             all(
-                case["class"] == "markers" or "baseline" not in case
+                case["class"] in pinned_ok or "baseline" not in case
                 for case in document["cases"]
             ),
-            "only a markers case may override the previous baseline",
+            "only a markers, non-overlapping, overlapping or renamed case may "
+            "override the previous baseline",
         )
+        by_class = {}
+        for case in document["cases"]:
+            by_class.setdefault(case["class"], []).append(case)
+        for value in ("non-overlapping", "overlapping", "structural",
+                      "renamed", "crash", "global", "rollback"):
+            need(
+                len(by_class.get(value, [])) == 1,
+                f"expected exactly one scheduled {value} cell, found "
+                f"{len(by_class.get(value, []))}",
+            )
+
+        # ── The remaining #928 cells must be wired, not just listed ────────
+        # A class value with no branch in the cell either fails every run as
+        # "unknown customization class" or falls through an arm that asserts the
+        # wrong thing. The class axis is where a failure is named, so each value
+        # has to be an actual arm of the cell's dispatch.
+        for value in document.get("axes", {}).get("class", []):
+            need(
+                re.search(
+                    rf"(?m)^ {{14}}(?:[a-z-]+\|)*{re.escape(value)}[|)]",
+                    repro_job,
+                ),
+                f"the cell has no dispatch branch for class {value}",
+            )
+        for needle, message in (
+            ("kill -9", "the crash cell never kills the installer"),
+            ("--recover", "the crash cell never runs install.sh --recover"),
+            (".layer-in-progress", "the crash cell never asserts the recovery journal"),
+            ("--global-only", "the matrix never runs a global-layer upgrade"),
+            ("run_global_root", "the workflow defines no global cell runner"),
+            ('$HOME_DIR/.rig/upgrade-reports', "the global cell never reads the HOME report root"),
+            ("--confirm", "the rollback cell never confirms a restore"),
+            ("Rolled back", "the rollback cell never asserts a completed restore"),
+            ("rollback_backup_sha", "the rollback cell never compares restored bytes"),
+            ('model = "gpt-5"', "the structural cell never seeds a user key"),
+            ("project_doc_fallback_filenames", "the structural cell never asserts the managed key"),
+            ("rig-task.md", "the renamed cell never asserts the successor path"),
+            ("interrupted copy", "the crash cell never asserts partial bytes were written"),
+        ):
+            need(needle in repro_job, message)
 
 if problems:
     print("\n".join(problems))
@@ -339,7 +385,7 @@ PY
   run python3 "$VALIDATOR" "$PLAN"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   case "$output" in
-    *"160 product cells"*) ;;
+    *"440 product cells"*) ;;
     *) echo "validator output did not report the full product: $output"; return 1 ;;
   esac
 }
@@ -449,6 +495,9 @@ PP
   [ "$status" -ne 0 ]
   case "$output" in
     *"providers dimension"*) ;;
+    # Removing an axis value also orphans the class only that value scheduled,
+    # so the plan's own coverage check rejects it before the axis-set check.
+    *"no case covers"*) ;;
     *) echo "wrong rejection reason: $output"; return 1 ;;
   esac
 }
@@ -794,6 +843,56 @@ PY
   [ "$status" -ne 0 ]
   case "$output" in
     *"markers"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a class with no executable branch is rejected" {
+  # The seam is a real arm of the class dispatch: a plan value without one is
+  # exactly the failure a reviewer should catch before it becomes a red cell.
+  # Every arm naming the class is rewritten, because the cell dispatches the
+  # same value in more than one case block.
+  sed 's/structural)/structural-removed)/g' \
+    "$WORKFLOW" > "$BATS_TEST_TMPDIR/no-structural.yml"
+  if grep -q '^              structural)$' "$BATS_TEST_TMPDIR/no-structural.yml"; then
+    echo "sed left a structural arm behind"
+    return 1
+  fi
+  run check_structure "$BATS_TEST_TMPDIR/no-structural.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"branch for class structural"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a crash cell without --recover is rejected" {
+  sed 's/--recover/--preflight/' "$WORKFLOW" > "$BATS_TEST_TMPDIR/no-recover.yml"
+  run check_structure "$BATS_TEST_TMPDIR/no-recover.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"recover"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a matrix without a global-layer cell is rejected" {
+  sed 's/--global-only/--project-only/g' "$WORKFLOW" \
+    > "$BATS_TEST_TMPDIR/no-global.yml"
+  run check_structure "$BATS_TEST_TMPDIR/no-global.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"global"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a rollback cell without --confirm is rejected" {
+  sed 's/--confirm/--dry-run/g' "$WORKFLOW" > "$BATS_TEST_TMPDIR/no-confirm.yml"
+  run check_structure "$BATS_TEST_TMPDIR/no-confirm.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"confirm"*) ;;
     *) echo "wrong rejection reason: $output"; return 1 ;;
   esac
 }

@@ -27,9 +27,26 @@ name: Reproducibility matrix
 # identical. It adds runs, not cells.
 #
 # A case may carry "baseline": "vX.Y.Z" to pin a concrete release for the
-# `previous` axis. The markers cell uses it because markers need a release pair
-# with a real two-hunk text delta (v1.36.0 -> HEAD); the newest tag below
-# VERSION has no template change, so it cannot produce an overlap at all.
+# `previous` axis. The markers, overlapping and renamed cells use it: the
+# global layer and the process templates need a release pair with a real delta
+# (v1.36.0 -> HEAD for the text merges, v1.27.1 -> HEAD for the
+# task.md -> rig-task.md rename), and the newest tag below VERSION has no
+# template change, so it cannot produce an overlap or a carried rename at all.
+#
+# The class axis also names the remaining #928 cells beyond the four original
+# customization classes. Each is a real installer run, not a rename of one:
+#   non-overlapping, overlapping  hunk-level taxonomy; overlapping upgrades in
+#                                 the default `ours` mode, not markers
+#   structural                    a user key in .codex/config.toml must survive
+#                                 the merge of the managed keys
+#   renamed                       the real v1.27.1 task.md -> rig-task.md
+#                                 carry-forward, with the user edit preserved
+#   crash                         SIGKILL a copy mid-write, then --recover,
+#                                 then a replay that must converge
+#   global                        --global-only upgrade of both provider roots
+#                                 under a throwaway HOME (never --project-only)
+#   rollback                      rig upgrade rollback --confirm must restore
+#                                 the exact pre-upgrade bytes of a changed path
 
 on:
   workflow_dispatch:
@@ -137,6 +154,7 @@ jobs:
           UPGRADE2_RC=""
           UPGRADE3_RC=""
           ROLLBACK_RC=""
+          ROLLBACK_CONFIRM_RC=""
           SUMMARY1=""
           SUMMARY2=""
           SUMMARY3=""
@@ -181,6 +199,7 @@ jobs:
             BASELINE_REF="$BASELINE_REF" UPGRADE1_RC="$UPGRADE1_RC" \
             UPGRADE2_RC="$UPGRADE2_RC" UPGRADE3_RC="$UPGRADE3_RC" \
             ROLLBACK_RC="$ROLLBACK_RC" \
+            ROLLBACK_CONFIRM_RC="$ROLLBACK_CONFIRM_RC" \
             SUMMARY1="$SUMMARY1" SUMMARY2="$SUMMARY2" SUMMARY3="$SUMMARY3" \
             MARKER_PATH="$MARKER_PATH" STAGED_EVIDENCE="$STAGED_EVIDENCE" \
             CONFLICTS_MODE="$CONFLICTS_MODE" MARKERS_USER="$MARKERS_USER" \
@@ -211,6 +230,7 @@ jobs:
                   "upgrade_2": os.environ["UPGRADE2_RC"],
                   "upgrade_3": os.environ["UPGRADE3_RC"],
                   "rollback_dry_run": os.environ["ROLLBACK_RC"],
+                  "rollback_confirm": os.environ["ROLLBACK_CONFIRM_RC"],
               },
               "summary_1": os.environ["SUMMARY1"].splitlines(),
               "summary_2": os.environ["SUMMARY2"].splitlines(),
@@ -304,6 +324,133 @@ jobs:
             return 1
           }
 
+          # ── Global layer: both provider roots, throwaway HOME ──────────────
+          # One cell whose root is $HOME, not a project. --global-only has a
+          # different backup base, a different writer lock and its own report
+          # root ($HOME/.rig/upgrade-reports), so no --project-only cell proves
+          # it. The case runs both real global roots: Claude Code under
+          # ~/.claude and Codex under ~/.agents. OpenCode has no global layer.
+          run_global_root() {
+            local label="$1" source="$2" baseline="$3"
+            local agents cwd reports count reports_ok=0 updated2
+
+            ROOT_LABEL="$label"
+            ROOT_WORK="$WORK/global/$label"
+            cwd="$ROOT_WORK/cwd"
+            reports="$HOME_DIR/.rig/upgrade-reports"
+            case "$PROVIDERS" in
+              claude|codex|both) agents="$PROVIDERS" ;;
+              *) agents="both" ;;
+            esac
+            mkdir -p "$cwd"
+            ROOT_TARGET="$HOME_DIR"
+            ROOT_RIG=""
+            MARKER_PATH=""
+            CONFLICTS_MODE="not-applicable"
+
+            ( cd "$cwd" && bash "$baseline/install.sh" --global-only \
+                --global-agent "$agents" --strategy merge ) \
+              </dev/null > "$ROOT_WORK/baseline-global.log" 2>&1 \
+              || fail "global baseline install ($BASELINE_REF) failed: $(tail -c 1200 "$ROOT_WORK/baseline-global.log")"
+            [ -d "$HOME_DIR/.claude" ] \
+              || fail "the global baseline install wrote no Claude provider root"
+            [ -d "$HOME_DIR/.agents" ] \
+              || fail "the global baseline install wrote no Codex provider root"
+            [ ! -d "$reports" ] \
+              || fail "a fresh global install wrote an upgrade report at $reports"
+
+            set +e
+            ( cd "$cwd" && bash "$source/install.sh" --global-only \
+                --global-agent "$agents" --strategy upgrade ) \
+              </dev/null > "$ROOT_WORK/upgrade1.log" 2>&1
+            UPGRADE1_RC=$?
+            set -e
+            [ "$UPGRADE1_RC" -eq 0 ] \
+              || fail "global upgrade 1 exited $UPGRADE1_RC: $(tail -c 1200 "$ROOT_WORK/upgrade1.log")"
+            SUMMARY1="$(grep -E '^(Updated|Merged|Converged|Removed obsolete|Carried forward)' "$ROOT_WORK/upgrade1.log" || true)"
+
+            count="$(ls "$reports"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+            [ "$count" = "1" ] \
+              || fail "a global upgrade wrote $count reports under $reports; expected exactly one"
+            # The report must name the layer and both roots, carry a real
+            # change, and point at a backup that survived finalization. A
+            # report that says the layer is a project, or whose backup path
+            # still says .in-progress, is the failure this cell exists to see.
+            if ! python3 - "$reports" <<'PY'
+          import glob
+          import json
+          import os
+          import sys
+
+          reports = sorted(glob.glob(os.path.join(sys.argv[1], "*.json")))
+          if len(reports) != 1:
+              raise SystemExit(f"expected exactly one global report, found {len(reports)}")
+          document = json.load(open(reports[0], encoding="utf-8"))
+          if document.get("layer") != "global":
+              raise SystemExit(f"report layer is {document.get('layer')!r}, expected 'global'")
+          if sorted(document.get("roots") or {}) != ["claude", "codex"]:
+              raise SystemExit(f"report names roots {sorted(document.get('roots') or {})}, expected claude and codex")
+          if document.get("status") != "success":
+              raise SystemExit(f"report status is {document.get('status')!r}")
+          changes = document.get("changes") or []
+          if not changes:
+              raise SystemExit("global upgrade report records no changes")
+          backed = 0
+          for change in changes:
+              # A created file has no pre-state to back up; everything the
+              # layer replaced must name a finalized backup.
+              if change.get("operation") == "created":
+                  continue
+              backup = change.get("backup_path")
+              if not backup:
+                  raise SystemExit(f"change {change.get('path')!r} has no backup_path")
+              if ".in-progress" in backup:
+                  raise SystemExit(f"change {change.get('path')!r} still points at .in-progress")
+              if not os.path.isfile(backup):
+                  raise SystemExit(f"change {change.get('path')!r} backup is missing: {backup}")
+              backed += 1
+          if backed == 0:
+              raise SystemExit("no replaced global file carries a finalized backup")
+          PY
+            then
+              fail "the global upgrade report is missing its layer, both roots, real changes, or finalized backups"
+            fi
+            reports_ok=1
+
+            set +e
+            ( cd "$cwd" && bash "$source/install.sh" --global-only \
+                --global-agent "$agents" --strategy upgrade ) \
+              </dev/null > "$ROOT_WORK/upgrade2.log" 2>&1
+            UPGRADE2_RC=$?
+            set -e
+            [ "$UPGRADE2_RC" -eq 0 ] \
+              || fail "global upgrade 2 exited $UPGRADE2_RC: $(tail -c 1200 "$ROOT_WORK/upgrade2.log")"
+            SUMMARY2="$(grep -E '^(Updated|Merged|Converged|Removed obsolete|Carried forward)' "$ROOT_WORK/upgrade2.log" || true)"
+            updated2="$(summary_value Updated "$ROOT_WORK/upgrade2.log")"
+            [ "${updated2:-0}" = "0" ] \
+              || fail "second global upgrade updated $updated2 files; the global layer is not stable"
+            count="$(ls "$reports"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+            [ "$count" = "1" ] \
+              || fail "a no-op global upgrade wrote a second report ($count under $reports)"
+
+            # Global-only must not write a project layer into the directory it
+            # was invoked from, and it must leave no recovery journal behind.
+            [ -z "$(find "$cwd" -mindepth 1 -print -quit 2>/dev/null)" ] \
+              || fail "a global-only run wrote into its invocation directory: $(find "$cwd" -mindepth 1 -print | head -n 3 | tr '\n' ' ')"
+            [ ! -e "$HOME_DIR/.rig-backup/.layer-in-progress" ] \
+              || fail "a successful global upgrade left a .layer-in-progress record"
+            [ -z "$(find "$HOME_DIR" -name .in-progress -print -quit 2>/dev/null)" ] \
+              || fail "a successful global upgrade left an unfinished .in-progress transaction"
+
+            SUMMARY3=""
+            DIGEST_STATE="not-applicable"
+            STABILITY_STATE="stable"
+            ROLLBACK_RC="not-applicable"
+            STAGED_EVIDENCE="not-applicable"
+            [ "$reports_ok" -eq 1 ] || fail "global report assertions did not run"
+            printf '%s: global root %s passed (%s)\n' "$CASE_ID" "$label" "$HOME_DIR"
+          }
+
           # ── One root: baseline install, customization, three upgrades ─────
           # $1 is a short label (a, b, …), $2 the checkout whose install.sh is
           # the upgrade under test, $3 the archived baseline tree. The two
@@ -316,6 +463,20 @@ jobs:
             local updated1 updated2 updated3 flagged1 value key
             local markers_user="" markers_second="" markers_evidence="" markers_rel=""
             local -a tracking_args install_args changed_files class_args
+            local rollback_id="" rollback_rel="" rollback_backup_sha="" rollback_after_sha=""
+            local rollback_target="" rollback_facts="" crash_dest="" crash_work=""
+            local crash_pid="" crash_shim_pid="" recover_rc="" crash_evidence=""
+            local attempts=0 successor="" crash_hash=""
+            local nonoverlap_name="" nonoverlap_evidence=""
+
+            # The global cell never installs a project layer, so it runs before
+            # the project root, tracking args and candidate search below.
+            case "$CLASS" in
+              global)
+                run_global_root "$label" "$source" "$baseline"
+                return 0
+                ;;
+            esac
 
             # The release-pair diff is computed once in the driver; seed this
             # root's candidate search from it.
@@ -387,60 +548,149 @@ jobs:
             # and the class decides whether the release changes it. The
             # changed-file list is computed once from the repository, because
             # it is a property of the release pair, not of a root.
-            if [ "$CLASS" = "markers" ]; then
-              # A markers cell needs a real hunk overlap: the user and the
-              # incoming release must edit the same lines, and the release
-              # must change something else too so "every non-conflicting
-              # upstream change applied" is asserted rather than assumed.
-              # tests/repro-matrix-markers.py derives that shape from the
-              # actual baseline/incoming pair and writes the user edit.
-              for path in "$RIG_ROOT"/processes/*.md; do
-                [ -f "$path" ] || continue
-                name="$(basename "$path")"
-                [ -f "$baseline/templates/project/.rig/processes/$name" ] || continue
-                [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
-                if python3 "$REPO/tests/repro-matrix-markers.py" \
-                     --installed "$path" \
-                     --baseline-template "$baseline/templates/project/.rig/processes/$name" \
-                     --incoming-template "$REPO/templates/project/.rig/processes/$name" \
-                     --report "$ROOT_WORK/markers.json" \
-                     > "$ROOT_WORK/markers.log" 2>&1; then
-                  candidate="$path"
-                  break
-                fi
-              done
-              [ -n "$candidate" ] \
-                || fail "no installed process file has a two-block upstream delta to overlap; see markers.log: $(tail -c 800 "$ROOT_WORK/markers.log" 2>/dev/null)"
-              MARKER_PATH="$candidate"
-              markers_rel="${candidate#"$TARGET"/}"
-              markers_user="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_block"])' "$ROOT_WORK/markers.json")"
-              markers_second="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_block_second_line"])' "$ROOT_WORK/markers.json")"
-              markers_evidence="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["incoming_evidence"])' "$ROOT_WORK/markers.json")"
-              CONFLICTS_MODE="markers"
-              MARKERS_USER="$markers_user"
-              MARKERS_EVIDENCE="$markers_evidence"
-              MARKERS_REPORT_DIR="$RIG_ROOT/upgrade-conflicts"
-            else
-              for path in "$RIG_ROOT"/processes/*.md; do
-                [ -f "$path" ] || continue
-                name="$(basename "$path")"
-                [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
-                if [ "${#changed_files[@]}" -gt 0 ] && in_list "$name" "${changed_files[@]}"; then
-                  [ "$CLASS" = "conflict" ] && [ -z "$candidate" ] && candidate="$path"
-                else
-                  [ "$CLASS" = "customized" ] && [ -z "$candidate" ] && candidate="$path"
-                fi
-              done
-            fi
+            case "$CLASS" in
+              markers|overlapping)
+                # Both cells need a real hunk overlap: the user and the
+                # incoming release must edit the same lines, and the release
+                # must change something else too so "every non-conflicting
+                # upstream change applied" is asserted rather than assumed.
+                # tests/repro-matrix-markers.py derives that shape from the
+                # actual baseline/incoming pair and writes the user edit. The
+                # markers cell then resolves in place; the overlapping cell
+                # keeps the default `ours` mode, which must still apply every
+                # non-conflicting hunk.
+                for path in "$RIG_ROOT"/processes/*.md; do
+                  [ -f "$path" ] || continue
+                  name="$(basename "$path")"
+                  [ -f "$baseline/templates/project/.rig/processes/$name" ] || continue
+                  [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
+                  if python3 "$REPO/tests/repro-matrix-markers.py" \
+                       --installed "$path" \
+                       --baseline-template "$baseline/templates/project/.rig/processes/$name" \
+                       --incoming-template "$REPO/templates/project/.rig/processes/$name" \
+                       --report "$ROOT_WORK/markers.json" \
+                       > "$ROOT_WORK/markers.log" 2>&1; then
+                    candidate="$path"
+                    break
+                  fi
+                done
+                [ -n "$candidate" ] \
+                  || fail "no installed process file has a two-block upstream delta to overlap; see markers.log: $(tail -c 800 "$ROOT_WORK/markers.log" 2>/dev/null)"
+                MARKER_PATH="$candidate"
+                markers_rel="${candidate#"$TARGET"/}"
+                markers_user="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_block"])' "$ROOT_WORK/markers.json")"
+                markers_second="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_block_second_line"])' "$ROOT_WORK/markers.json")"
+                markers_evidence="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["incoming_evidence"])' "$ROOT_WORK/markers.json")"
+                [ "$CLASS" = "markers" ] && CONFLICTS_MODE="markers"
+                MARKERS_USER="$markers_user"
+                MARKERS_EVIDENCE="$markers_evidence"
+                MARKERS_REPORT_DIR="$RIG_ROOT/upgrade-conflicts"
+                ;;
+              renamed)
+                # The real rename in the support window. The pinned baseline
+                # ships .claude/commands/task.md and HEAD ships rig-task.md, so
+                # the user edit is on the path the release moves. Injecting a
+                # synthetic old path into a real tag would leave it untracked
+                # and the resolver would correctly refuse it as untracked.
+                MARKER_PATH="$TARGET/.claude/commands/task.md"
+                [ -f "$MARKER_PATH" ] \
+                  || fail "the pinned baseline ($BASELINE_REF) ships no .claude/commands/task.md to rename"
+                printf '\n%s appended to the path the release renames\n' "$MARKER" >> "$MARKER_PATH"
+                ;;
+              structural)
+                # A user key the release does not manage must survive the merge
+                # that writes the managed keys. .codex/config.toml is the only
+                # structural target this slice can seed honestly: settings.json
+                # is merged by merge_settings_json, outside the convergence
+                # engine (#927), so it would test a different code path.
+                MARKER_PATH="$TARGET/.codex/config.toml"
+                [ -f "$MARKER_PATH" ] \
+                  || fail "the codex baseline install wrote no .codex/config.toml"
+                # Prepend, so the user key is top-level even if the file ends
+                # inside a table; appending could silently make it a table key.
+                { printf 'model = "gpt-5"\n'; cat "$MARKER_PATH"; } > "$MARKER_PATH.user" \
+                  && mv "$MARKER_PATH.user" "$MARKER_PATH" \
+                  || fail "could not seed the user key into .codex/config.toml"
+                ;;
+              crash|rollback)
+                # No customization: these cells assert the recovery journal and
+                # the completed-upgrade rollback, not marker preservation.
+                ;;
+              *)
+                for path in "$RIG_ROOT"/processes/*.md; do
+                  [ -f "$path" ] || continue
+                  name="$(basename "$path")"
+                  [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
+                  if [ "${#changed_files[@]}" -gt 0 ] && in_list "$name" "${changed_files[@]}"; then
+                    [ "$CLASS" = "conflict" ] && [ -z "$candidate" ] && candidate="$path"
+                  else
+                    case "$CLASS" in
+                      customized) [ -z "$candidate" ] && candidate="$path" ;;
+                    esac
+                  fi
+                done
+                ;;
+            esac
 
             case "$CLASS" in
-              pristine)
+              pristine|crash|rollback)
                 ;;
               customized)
                 [ -n "$candidate" ] \
                   || fail "no installed process file is unchanged between $BASELINE_REF and HEAD"
                 MARKER_PATH="$candidate"
                 printf '\n%s appended by the reproducibility matrix\n' "$MARKER" >> "$candidate"
+                ;;
+              non-overlapping)
+                # A user insert in a file the release changes, at a location it
+                # does not touch: the merge must apply the upstream hunk and
+                # keep the user's lines with no conflict. This needs a pinned
+                # pair with a real text delta, so the newest tag is too quiet.
+                # The file is the first changed process file that also adds a
+                # line free of the two placeholders the installer substitutes,
+                # because the template line itself is the evidence to grep for.
+                for path in "$RIG_ROOT"/processes/*.md; do
+                  [ -f "$path" ] || continue
+                  name="$(basename "$path")"
+                  [ -f "$baseline/templates/project/.rig/processes/$name" ] || continue
+                  [ -f "$REPO/templates/project/.rig/processes/$name" ] || continue
+                  in_list "$name" "${changed_files[@]}" || continue
+                  evidence="$(python3 - \
+                    "$baseline/templates/project/.rig/processes/$name" \
+                    "$REPO/templates/project/.rig/processes/$name" <<'PY'
+          import sys
+
+          before = set(open(sys.argv[1], encoding="utf-8").read().splitlines())
+          for line in open(sys.argv[2], encoding="utf-8").read().splitlines():
+              # [BASE_BRANCH] and [UPSTREAM_REPO] are substituted on install, so
+              # the template line would never match the installed file.
+              if not line.strip() or line in before:
+                  continue
+              if "[BASE_BRANCH]" in line or "[UPSTREAM_REPO]" in line:
+                  continue
+              print(line)
+              break
+          else:
+              raise SystemExit("no substitutable upstream line")
+          PY
+                  )" || continue
+                  [ -n "$evidence" ] || continue
+                  candidate="$path"
+                  nonoverlap_name="$name"
+                  nonoverlap_evidence="$evidence"
+                  break
+                done
+                [ -n "$candidate" ] \
+                  || fail "no changed process file adds a line the installed tree can prove; cannot seed the non-overlapping cell"
+                MARKER_PATH="$candidate"
+                python3 - "$candidate" "$MARKER" <<'PY'
+          import sys
+
+          path, marker = sys.argv[1:3]
+          lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+          lines.insert(1, marker + " inserted where the release does not change\n")
+          open(path, "w", encoding="utf-8").writelines(lines)
+          PY
                 ;;
               conflict)
                 [ -n "$candidate" ] \
@@ -449,19 +699,91 @@ jobs:
                 printf '%s\n# rewritten by the user; conflicts with the incoming release\n' \
                   "$MARKER" > "$candidate"
                 ;;
-              markers)
-                # The helper already wrote the overlapping user block.
+              markers|overlapping|renamed|structural)
+                # The seeding branch above already wrote the fixture.
                 ;;
               *)
                 fail "unknown customization class '$CLASS'"
                 ;;
             esac
 
-            if [ "$CLASS" = "markers" ]; then
-              grep -qF -- "$markers_user" "$MARKER_PATH" \
-                || fail "the seeded overlapping user block is missing before the upgrade"
-            elif [ -n "$MARKER_PATH" ]; then
-              grep -qF "$MARKER" "$MARKER_PATH" || fail "marker missing before the upgrade"
+            case "$CLASS" in
+              markers|overlapping)
+                grep -qF -- "$markers_user" "$MARKER_PATH" \
+                  || fail "the seeded overlapping user block is missing before the upgrade"
+                ;;
+              structural)
+                grep -qF 'model = "gpt-5"' "$MARKER_PATH" \
+                  || fail "the seeded .codex/config.toml user key is missing before the upgrade"
+                ;;
+              pristine|crash|rollback)
+                ;;
+              *)
+                grep -qF "$MARKER" "$MARKER_PATH" || fail "marker missing before the upgrade"
+                ;;
+            esac
+
+            # ── Crash injection: SIGKILL a copy mid-write, then recover ───────
+            # The kill point is a copy barrier, not a timing guess: a shim on
+            # PATH blocks when the installer writes the selected destination,
+            # the harness SIGKILLs the installer, releases the shim, and
+            # requires --recover to remove the half-written file it created and
+            # clear both journals. The next upgrade then replays the same work
+            # and must converge. #926 owns the unit-level kill matrix; this
+            # cell proves the same recovery contract through the real
+            # installer at a release boundary.
+            if [ "$CLASS" = "crash" ]; then
+              crash_dest="$TARGET/.claude/commands/rig-status.md"
+              crash_work="$ROOT_WORK/crash"
+              mkdir -p "$crash_work/shim"
+              cat > "$crash_work/shim/cp" <<'SH'
+          #!/usr/bin/env bash
+          destination="${@: -1}"
+          if [ "$destination" = "$RIG_KILL_DEST" ]; then
+            printf 'interrupted copy\n' > "$destination"
+            printf '%s\n' "$$" > "$RIG_KILL_BARRIER"
+            while [ -e "$RIG_KILL_BARRIER" ]; do sleep 0.05; done
+          fi
+          exec /bin/cp "$@"
+          SH
+              chmod +x "$crash_work/shim/cp"
+              rm -f "$crash_dest"
+              RIG_KILL_DEST="$crash_dest" RIG_KILL_BARRIER="$crash_work/barrier" \
+                PATH="$crash_work/shim:$PATH" \
+                bash "$source/install.sh" "${install_args[@]}" "${class_args[@]}" --strategy upgrade \
+                </dev/null > "$ROOT_WORK/crash-upgrade.log" 2>&1 &
+              crash_pid=$!
+              attempts=0
+              while [ ! -f "$crash_work/barrier" ] && [ "$attempts" -lt 3600 ] \
+                    && kill -0 "$crash_pid" 2>/dev/null; do
+                sleep 0.05
+                attempts=$((attempts + 1))
+              done
+              [ -f "$crash_work/barrier" ] \
+                || fail "the crash barrier never fired; the upgrade never copied $crash_dest: $(tail -c 800 "$ROOT_WORK/crash-upgrade.log")"
+              kill -9 "$crash_pid" 2>/dev/null || true
+              wait "$crash_pid" 2>/dev/null || true
+              crash_shim_pid="$(cat "$crash_work/barrier")"
+              kill -9 "$crash_shim_pid" 2>/dev/null || true
+              rm -f "$crash_work/barrier"
+              [ -f "$TARGET/.rig-backup/.layer-in-progress" ] \
+                || fail "the killed upgrade left no .layer-in-progress record for --recover"
+              grep -qF 'interrupted copy' "$crash_dest" \
+                || fail "the kill did not land mid-write: $crash_dest has no partial bytes"
+              set +e
+              bash "$source/install.sh" "${install_args[@]}" --recover \
+                </dev/null > "$ROOT_WORK/recover.log" 2>&1
+              recover_rc=$?
+              set -e
+              [ "$recover_rc" -eq 0 ] \
+                || fail "install.sh --recover exited $recover_rc after the SIGKILL: $(tail -c 1200 "$ROOT_WORK/recover.log")"
+              [ ! -e "$crash_dest" ] \
+                || fail "recovery kept the partially written created file $crash_dest"
+              [ ! -e "$TARGET/.rig-backup/.in-progress" ] \
+                || fail "recovery left an unfinished .in-progress transaction"
+              [ ! -e "$TARGET/.rig-backup/.layer-in-progress" ] \
+                || fail "recovery left the .layer-in-progress record"
+              crash_evidence="SIGKILL mid-copy recovered by --recover (exit $recover_rc)"
             fi
 
             # ── Upgrade 1: the installer under test over the old tree ────────
@@ -493,6 +815,37 @@ jobs:
                 # for review; the marker check below is the substantive assertion.
                 [ "$flagged1" -eq 0 ] \
                   || fail "customized file was flagged though the release does not change it"
+                ;;
+              non-overlapping)
+                # The release changes the same file elsewhere. The merge must
+                # apply those hunks and keep the user's insert without review.
+                [ "$review1" = "0" ] \
+                  || fail "non-overlapping upgrade required review ($review1); a clean merge must not"
+                [ "$flagged1" -eq 0 ] \
+                  || fail "non-overlapping merge was flagged ($flagged1); the user edit does not overlap the release"
+                ;;
+              structural)
+                # A user key in a structured file needs no review: the merge
+                # applies every managed key and keeps the user's own key.
+                [ "$review1" = "0" ] \
+                  || fail "structural upgrade required review ($review1) for a user key the release does not change"
+                [ "$flagged1" -eq 0 ] \
+                  || fail "structural file was flagged though the release does not change the user's key"
+                ;;
+              renamed)
+                # The real v1.27.1 carry-forward is review-free (#984): the
+                # customization lands on the successor path on the first apply.
+                [ "$review1" = "0" ] \
+                  || fail "renamed upgrade required review ($review1); carry-forward must be review-free"
+                [ "$flagged1" -eq 0 ] \
+                  || fail "renamed path was flagged ($flagged1) instead of carried forward"
+                ;;
+              crash|rollback)
+                # No user edit, so the replay after recovery/rollback must be
+                # review-free. The crash and restore assertions are their own
+                # blocks; this keeps a stray conflict from hiding behind them.
+                [ "$review1" = "0" ] || [ "$review1" = "" ] \
+                  || fail "$CLASS upgrade required review ($review1) with no user edit"
                 ;;
               conflict)
                 [ "$review1" = "0" ] || [ "$review1" = "1" ] \
@@ -563,21 +916,175 @@ jobs:
                   fail "the conflict report is missing, unbounded, or not in markers mode"
                 fi
                 ;;
+              overlapping)
+                # The default `ours` mode must apply every non-conflicting
+                # upstream hunk, keep the user's side of the one overlap, and
+                # leave no diff3 markers behind. It must still report exactly
+                # that one conflict, bounded, with mode "ours".
+                [ "$review1" = "1" ] \
+                  || fail "overlapping upgrade reported review=$review1; a partial merge must require review"
+                [ "$flagged1" -eq 1 ] \
+                  || fail "overlapping mode flagged $flagged1 artifacts; expected exactly one bounded conflict"
+                grep -qF -- "$markers_user" "$MARKER_PATH" \
+                  || fail "the user's side of the overlap was lost in ours mode"
+                grep -qF -- "$markers_second" "$MARKER_PATH" \
+                  || fail "the user's second line was lost in ours mode"
+                if grep -qF '<<<<<<< yours' "$MARKER_PATH"; then
+                  fail "the overlapping cell wrote diff3 markers; only --conflicts=markers may"
+                fi
+                grep -qF -- "$markers_evidence" "$MARKER_PATH" \
+                  || fail "ours mode did not apply the non-conflicting upstream change"
+                reports_root="$RIG_ROOT/upgrade-conflicts"
+                [ -d "$reports_root" ] \
+                  || fail "overlapping mode wrote no conflict report under $reports_root"
+                if ! python3 - "$reports_root" "$markers_rel" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          root, rel = pathlib.Path(sys.argv[1]), sys.argv[2]
+          reports = sorted(root.glob("*/*.json"), key=lambda path: path.stat().st_mtime)
+          if not reports:
+              raise SystemExit(f"no conflict report file under {root}")
+          payload = json.loads(reports[-1].read_text())
+          if payload.get("path") != rel:
+              raise SystemExit(f"latest report names {payload.get('path')!r}, expected {rel!r}")
+          if payload.get("mode") != "ours":
+              raise SystemExit(f"report mode is {payload.get('mode')!r}, expected 'ours'")
+          if not payload.get("conflict_count"):
+              raise SystemExit("report records no conflicts")
+          bounded = payload.get("conflicts") or []
+          if len(bounded) > 50 or payload.get("truncated") not in (False, None):
+              raise SystemExit("conflict report is not bounded")
+          PY
+                then
+                  fail "the overlapping conflict report is missing, unbounded, or not in ours mode"
+                fi
+                ;;
             esac
 
-            if [ "$CLASS" = "markers" ]; then
-              grep -qF -- "$markers_user" "$MARKER_PATH" \
-                || fail "the user block was overwritten by upgrade 1"
-            elif [ -n "$MARKER_PATH" ] && [ -f "$MARKER_PATH" ]; then
-              grep -qF "$MARKER" "$MARKER_PATH" \
-                || fail "customization marker was overwritten by upgrade 1"
-            elif [ -n "$MARKER_PATH" ]; then
-              # A rename may carry the customization to a successor path.
-              grep -rqF "$MARKER" "$RIG_ROOT" \
-                || fail "customization was lost after upgrade 1"
-            fi
+            case "$CLASS" in
+              markers)
+                grep -qF -- "$markers_user" "$MARKER_PATH" \
+                  || fail "the user block was overwritten by upgrade 1"
+                ;;
+              non-overlapping)
+                grep -qF "$MARKER" "$MARKER_PATH" \
+                  || fail "the user insert was overwritten by upgrade 1"
+                grep -qF -- "$nonoverlap_evidence" "$MARKER_PATH" \
+                  || fail "the upstream change did not apply beside the user insert"
+                ;;
+              overlapping)
+                grep -qF -- "$markers_user" "$MARKER_PATH" \
+                  || fail "the user block was overwritten by upgrade 1"
+                grep -qF -- "$markers_evidence" "$MARKER_PATH" \
+                  || fail "the upstream change was lost after upgrade 1"
+                ;;
+              structural)
+                # Both keys must be present after the merge: the user's own
+                # key and the managed fallback. The file must still parse.
+                if ! python3 - "$MARKER_PATH" <<'PY'
+          import sys
+          import tomllib
+
+          path = sys.argv[1]
+          with open(path, "rb") as handle:
+              document = tomllib.load(handle)
+          if document.get("model") != "gpt-5":
+              raise SystemExit("the user's model key was overwritten")
+          if not document.get("project_doc_fallback_filenames"):
+              raise SystemExit("the managed project_doc_fallback_filenames key was not applied")
+          PY
+                then
+                  fail "the structural merge did not keep the user key and apply the managed key"
+                fi
+                ;;
+              renamed)
+                successor="$TARGET/.claude/commands/rig-task.md"
+                [ -f "$successor" ] \
+                  || fail "the release did not install the successor path rig-task.md"
+                grep -qF "$MARKER" "$successor" \
+                  || fail "the customization did not carry forward to rig-task.md"
+                [ -f "$MARKER_PATH" ] && grep -qF "$MARKER" "$MARKER_PATH" \
+                  || fail "the preserved old path task.md lost the customization"
+                ;;
+              crash)
+                # The replay must have recreated the deleted path with the
+                # incoming release's bytes, and record that hash in the
+                # manifest: recovery left no stale bookkeeping behind.
+                crash_hash="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TARGET/.claude/commands/rig-status.md")"
+                grep -qF "$crash_hash  .claude/commands/rig-status.md" "$RIG_ROOT/memory/.rig-manifest" \
+                  || fail "the replayed upgrade did not record rig-status.md in the manifest"
+                cmp -s "$TARGET/.claude/commands/rig-status.md" \
+                  "$source/templates/project/.claude/commands/rig-status.md" \
+                  || fail "the replayed upgrade did not restore the incoming bytes"
+                ;;
+              pristine|rollback)
+                ;;
+              *)
+                grep -qF "$MARKER" "$MARKER_PATH" \
+                  || fail "customization marker was overwritten by upgrade 1"
+                ;;
+            esac
 
             tree_digest "$TARGET" "$ROOT_WORK/digest1.txt"
+
+            if [ "$CLASS" = "rollback" ]; then
+              # ── Rollback restore: the completed upgrade must be reversible ──
+              # The report names each changed path's pre-upgrade backup. Pick
+              # one modified path, confirm with the report's own id, and require
+              # the destination to hold exactly the backup bytes afterwards.
+              if ! rollback_facts="$(python3 - "$RIG_ROOT/upgrade-reports" "$TARGET" <<'PY'
+          import glob
+          import hashlib
+          import json
+          import os
+          import sys
+
+          root, target = sys.argv[1:3]
+          reports = sorted(glob.glob(os.path.join(root, "*.json")), key=os.path.getmtime)
+          if not reports:
+              raise SystemExit("the first upgrade wrote no report to roll back")
+          document = json.load(open(reports[-1], encoding="utf-8"))
+          rollback_id = document.get("rollback_id") or ""
+          if not rollback_id:
+              raise SystemExit("the newest report has no rollback_id")
+          for change in document.get("changes") or []:
+              if change.get("operation") != "modified":
+                  continue
+              rel = change.get("path") or ""
+              backup = change.get("backup_path") or ""
+              after = (change.get("after") or {}).get("hash") or ""
+              path = os.path.join(target, rel)
+              if not (rel and backup and after and os.path.isfile(backup) and os.path.isfile(path)):
+                  continue
+              digest = hashlib.sha256(open(backup, "rb").read()).hexdigest()
+              print("\t".join((rollback_id, rel, path, digest, after)))
+              break
+          else:
+              raise SystemExit("the report records no modified path to restore")
+          PY
+              )"; then
+                fail "the first upgrade left no restorable report to confirm"
+              fi
+              IFS="$(printf '\t')" read -r rollback_id rollback_rel rollback_target \
+                rollback_backup_sha rollback_after_sha <<< "$rollback_facts"
+              [ -n "$rollback_id" ] && [ -n "$rollback_target" ] \
+                || fail "the rollback fixture could not be read from the report"
+              set +e
+              "$TARGET/bin/rig" upgrade rollback --id "$rollback_id" \
+                --confirm "$rollback_id" > "$ROOT_WORK/rollback-confirm.log" 2>&1
+              ROLLBACK_CONFIRM_RC=$?
+              set -e
+              [ "$ROLLBACK_CONFIRM_RC" -eq 0 ] \
+                || fail "rollback --confirm exited $ROLLBACK_CONFIRM_RC: $(tail -c 800 "$ROOT_WORK/rollback-confirm.log")"
+              grep -q '^Rolled back ' "$ROOT_WORK/rollback-confirm.log" \
+                || fail "rollback --confirm printed no completion line"
+              [ "$(sha256_file "$rollback_target")" = "$rollback_backup_sha" ] \
+                || fail "rollback did not restore $rollback_rel to its pre-upgrade bytes"
+              [ "$rollback_after_sha" != "$rollback_backup_sha" ] \
+                || fail "$rollback_rel was not actually changed by the upgrade"
+            fi
 
             # ── Upgrade 2: same inputs, no upstream change, must be a no-op ──
             set +e
@@ -593,13 +1100,32 @@ jobs:
             updated2="$(summary_value Updated "$ROOT_WORK/upgrade2.log")"
             [ "$review2" = "0" ] \
               || fail "second upgrade still requires review ($review2); the tree has not converged"
-            [ "${updated2:-0}" = "0" ] \
-              || fail "second upgrade updated $updated2 files; the tree is not stable"
+            if [ "$CLASS" = "rollback" ]; then
+              # This apply is the replay after the rollback, so it must change
+              # bytes again. The third apply is the no-op assertion for this
+              # class; requiring 0 here would contradict the restore.
+              :
+            else
+              [ "${updated2:-0}" = "0" ] \
+                || fail "second upgrade updated $updated2 files; the tree is not stable"
+            fi
             if [ "$CLASS" = "markers" ]; then
               grep -qF -- "$markers_user" "$MARKER_PATH" \
                 || fail "the second markers upgrade dropped the user block"
               grep -qF '<<<<<<< yours' "$MARKER_PATH" \
                 || fail "the second markers upgrade dropped the resolvable markers"
+            fi
+            if [ "$CLASS" = "overlapping" ]; then
+              grep -qF -- "$markers_user" "$MARKER_PATH" \
+                || fail "the second overlapping upgrade dropped the user block"
+              grep -qF -- "$markers_evidence" "$MARKER_PATH" \
+                || fail "the second overlapping upgrade dropped the upstream change"
+            fi
+            if [ "$CLASS" = "non-overlapping" ]; then
+              grep -qF "$MARKER" "$MARKER_PATH" \
+                || fail "the second non-overlapping upgrade dropped the user insert"
+              grep -qF -- "$nonoverlap_evidence" "$MARKER_PATH" \
+                || fail "the second non-overlapping upgrade dropped the upstream change"
             fi
 
             tree_digest "$TARGET" "$ROOT_WORK/digest2.txt"
@@ -643,6 +1169,11 @@ jobs:
             fi
 
             # ── Rollback dry-run for this upgrade's report ──────────────────
+            if [ "$CLASS" = "rollback" ]; then
+              # This cell already confirmed the restore above; replaying the
+              # dry run would resolve the report the confirm just consumed.
+              ROLLBACK_RC="not-applicable"
+            else
             set +e
             "$TARGET/bin/rig" upgrade rollback --last --dry-run \
               > "$ROOT_WORK/rollback.log" 2>&1
@@ -669,6 +1200,7 @@ jobs:
                 || fail "rollback dry-run exited $ROLLBACK_RC: $(tail -c 800 "$ROOT_WORK/rollback.log")"
               grep -qE '^(Rollback plan for |\{)' "$ROOT_WORK/rollback.log" \
                 || fail "rollback dry-run printed no plan"
+            fi
             fi
 
             # ── Reports, conflicts and backups must not be stageable ────────
@@ -765,9 +1297,32 @@ jobs:
           if [ "$PAIR_STATUS" = "path-independent" ]; then
             detail="stable, customization preserved, evidence not stageable, path independent"
           fi
-          if [ "$CLASS" = "markers" ]; then
-            detail="markers resolvable in place, user block kept, upstream change applied, conflict bounded, stable on re-run, evidence not stageable"
-          fi
+          case "$CLASS" in
+            markers)
+              detail="markers resolvable in place, user block kept, upstream change applied, conflict bounded, stable on re-run, evidence not stageable"
+              ;;
+            non-overlapping)
+              detail="user insert kept, upstream hunk applied beside it, zero review, no byte change on re-runs, evidence not stageable"
+              ;;
+            overlapping)
+              detail="non-conflicting upstream hunk applied, user side of the overlap kept, one bounded conflict in ours mode, stable on re-run, evidence not stageable"
+              ;;
+            structural)
+              detail="user .codex/config.toml key kept, managed key applied, file still valid TOML, stable on re-run, evidence not stageable"
+              ;;
+            renamed)
+              detail="customization carried from task.md to rig-task.md, old path preserved, zero review, stable on re-run, evidence not stageable"
+              ;;
+            crash)
+              detail="$crash_evidence, partial created file removed, journals cleared, replay converged with the incoming bytes, stable on re-run, evidence not stageable"
+              ;;
+            global)
+              detail="both global roots upgraded under a throwaway HOME, one layer report with finalized backups, second run updated 0 files, no project write, no recovery journal"
+              ;;
+            rollback)
+              detail="rollback --confirm restored the pre-upgrade backup bytes of a modified path, replay converged, final run updated 0 files, evidence not stageable"
+              ;;
+          esac
           write_case "passed" "$detail"
           printf '%s: passed (%ss, baseline %s, roots %s)\n' "$CASE_ID" \
             "$(( $(date +%s) - STARTED_EPOCH ))" "$BASELINE_REF" "$ROOTS"
