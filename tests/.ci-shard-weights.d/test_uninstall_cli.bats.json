@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_uninstall_cli.bats",
+  "measurements": [
+    {
+      "seconds": 90.0,
+      "sources": {
+        "analysis_head": "00c1190271cd50c79e3572f1ba0652e2004f4e5d",
+        "log_files": [
+          "tests/fixtures/ci-timings/uninstall-cli-local-20261213.txt"
+        ],
+        "method": "conservative provisional weight from a focused local Bats wall time for the rig uninstall CLI over a real external-tracking install fixture",
+        "local_wall_seconds": [87.5, 70.6],
+        "test_count": 8,
+        "selection": "replace with measured hosted per-file TAP timing after the first green CI run"
+      }
+    }
+  ]
+}

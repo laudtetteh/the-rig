@@ -105,6 +105,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `upgrade reports` | yes | Dry-run plan; `--confirm` quarantines old reports. |
 | `upgrade backups` | yes | Dry-run plan; `--base`/`--include-global` select bases. |
 | `upgrade quarantine` | yes | `list`, `restore STAMP`, or `purge STAMP --confirm STAMP`. |
+| `uninstall` | yes | Read-only plan; `--layer project\|global:claude\|global:codex\|all`; exit 3 refused, 69 no planner. |
 | `codex` | n/a | Launcher. Not executed; see **Launchers**. |
 | `claude` | n/a | Launcher. Not executed; see **Launchers**. |
 | `base-remote` | yes | Prints the configured base remote; `--json` emits `{"remote": "..."}`. |
