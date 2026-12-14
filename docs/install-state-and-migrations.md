@@ -70,8 +70,8 @@ no-op upgrade leaves the file byte-identical. When a run changes any other
 field, that run's timestamp replaces it.
 
 `migrations` is the application log the migration runner appends to. The
-installer preserves an existing list unchanged; because the runner is not wired
-into `install.sh`, a newly created record starts empty.
+installer preserves an existing list unchanged; a newly created record starts
+empty because a fresh layer has no migrations to record yet.
 
 ### Write behavior
 
