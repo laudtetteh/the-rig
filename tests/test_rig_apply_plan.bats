@@ -8,19 +8,57 @@ setup() {
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$CASE_ROOT/bin/rig"
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$CASE_ROOT/bin/rig-path.py"
   chmod +x "$CASE_ROOT/bin/rig"
+  printf 'before-a\n' > "$CASE_ROOT/a"
+  printf 'keep-b\n' > "$CASE_ROOT/b"
+  printf 'keep-c\n' > "$CASE_ROOT/c"
+  export EXPECTED_HASH
+  EXPECTED_HASH="$(python3 - "$CASE_ROOT/a" <<'PY'
+import hashlib, pathlib, sys
+print(hashlib.sha256(b'after-a\n').hexdigest())
+PY
+)"
   cat > "$SOURCE/install.sh" <<'SH'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "--help" || " $* " == *" --help "* ]]; then
+  echo "Usage: ./install.sh --conflicts <mode>"
+  if [[ -n "${RIG_TEST_NO_MARKERS:-}" ]]; then
+    echo "  --conflicts <mode> ours | ask"
+  else
+    echo "  --conflicts <mode> ours | markers | ask"
+    echo "  markers - write resolvable diff3 markers in place"
+  fi
+  exit 0
+fi
 case " $* " in
   *" --strategy agent-plan "*)
     [[ " $* " == *" --project-only "* ]] || exit 1
     [[ " $* " == *" --target "* ]] || exit 1
+    printf 'plan\n' >> "$RIG_TEST_PLAN_LOG"
     cat "$RIG_TEST_PLAN_DOC"
-    exit "${RIG_TEST_STATUS:-0}"
+    rc="${RIG_TEST_STATUS:-0}"
+    if [[ -n "${RIG_TEST_MID_PLAN_TOUCH:-}" ]]; then
+      printf 'mid-plan change\n' >> "$RIG_TEST_MID_PLAN_TOUCH"
+    fi
+    exit "$rc"
     ;;
   *" --strategy agent-upgrade "*)
     printf '%s\n' "$*" >> "$RIG_TEST_APPLY_LOG"
     [[ -z "${RIG_TEST_APPLY_FAIL:-}" ]] || { echo "installer failed" >&2; exit "$RIG_TEST_APPLY_FAIL"; }
-    [[ -z "${RIG_TEST_MAX_ARGS:-}" ]] || printf '%s\n' "$#" >> "$RIG_TEST_MAX_ARGS_LOG"
+    if [[ "${RIG_TEST_APPLY_WRITE:-1}" == 1 ]]; then
+      if [[ -n "${RIG_TEST_APPLY_WRITE_TO:-}" ]]; then
+        printf '%s' "${RIG_TEST_APPLY_CONTENT:-after-a}" > "$RIG_TEST_APPLY_WRITE_TO"
+      fi
+      if [[ -n "${RIG_TEST_MANIFEST_REL:-}" ]]; then
+        python3 - "$RIG_TEST_MANIFEST_PATH" "$RIG_TEST_MANIFEST_REL" "$RIG_TEST_APPLY_WRITE_TO" <<'PY'
+import hashlib, json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+doc = {"schema_version": 1, "entries": {sys.argv[2]: {
+    "owner": "rig", "mode": "644",
+    "sha256": hashlib.sha256(pathlib.Path(sys.argv[3]).read_bytes()).hexdigest()}}}
+path.write_text(json.dumps(doc))
+PY
+      fi
+    fi
     if [[ -n "${RIG_TEST_POST_PLAN_DOC:-}" && -f "$RIG_TEST_POST_PLAN_DOC" ]]; then
       cp "$RIG_TEST_POST_PLAN_DOC" "$RIG_TEST_PLAN_DOC"
     fi
@@ -34,24 +72,32 @@ SH
   export RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/plan.json"
   export RIG_TEST_POST_PLAN_DOC="$BATS_TEST_TMPDIR/post-plan.json"
   export RIG_TEST_APPLY_LOG="$BATS_TEST_TMPDIR/apply.log"
-  cat > "$RIG_TEST_PLAN_DOC" <<'JSON'
-{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"c","action":"skip","classification":"user-owned-preserved","reason":"user-owned"},{"path":"a","action":"update","classification":"unmodified-since-install","reason":"incoming version"},{"path":"b","action":"none","classification":"up-to-date","reason":"unchanged"}]}
+  export RIG_TEST_PLAN_LOG="$BATS_TEST_TMPDIR/plan.log"
+  export RIG_TEST_APPLY_WRITE_TO="$CASE_ROOT/a"
+  export RIG_TEST_APPLY_CONTENT=$'after-a\n'
+  export RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/plan.json"
+  export RIG_TEST_APPLY_ORIG="$BATS_TEST_TMPDIR/plan-orig.json"
+  cat > "$RIG_TEST_PLAN_DOC" <<JSON
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"c","action":"skip","classification":"user-owned-preserved","reason":"user-owned"},{"path":"a","action":"update","classification":"unmodified-since-install","reason":"incoming version","expected_sha256":"$EXPECTED_HASH"},{"path":"b","action":"none","classification":"up-to-date","reason":"unchanged"}]}
 JSON
+  cp "$RIG_TEST_PLAN_DOC" "$RIG_TEST_APPLY_ORIG"
   cat > "$RIG_TEST_POST_PLAN_DOC" <<'JSON'
 {"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"c","action":"skip","classification":"user-owned-preserved","reason":"user-owned"},{"path":"a","action":"none","classification":"up-to-date","reason":"unchanged"},{"path":"b","action":"none","classification":"up-to-date","reason":"unchanged"}]}
 JSON
 }
 
 make_plan() {
+  cp "$RIG_TEST_APPLY_ORIG" "$RIG_TEST_PLAN_DOC"
   env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" plan --json > "$BATS_TEST_TMPDIR/saved-plan.json"
+  : > "$RIG_TEST_PLAN_LOG"
   printf '%s\n' "$BATS_TEST_TMPDIR/saved-plan.json"
 }
 
-@test "rig apply --plan applies an authorized plan and verifies the post-state" {
+@test "rig apply --plan applies an authorized plan with markers mode and verifies content" {
   local plan; plan="$(make_plan)"
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 0 ]
-  RIG_APPLY_JSON="$output" PLAN_FILE="$plan" python3 - <<'PY'
+  RIG_APPLY_JSON="$output" PLAN_FILE="$plan" EXPECTED="$EXPECTED_HASH" python3 - <<'PY'
 import json, os
 result = json.loads(os.environ['RIG_APPLY_JSON'])
 plan = json.loads(open(os.environ['PLAN_FILE']).read())
@@ -59,28 +105,31 @@ assert result['ok'] is True and result['complete'] is True, result
 assert result['command'] == 'apply', result
 assert result['plan_hash'] == plan['preview_hash'], result
 assert result['applied'] == [{'path': 'a', 'action': 'update'}], result
+assert result['verified'] == [{'path': 'a', 'action': 'update',
+                               'sha256': os.environ['EXPECTED'],
+                               'basis': 'expected_sha256'}], result
 assert result['held'] == [{'path': 'c', 'classification': 'user-owned-preserved'}], result
 assert result['unchanged'] == ['b'], result
 PY
-  # The installer was handed the authorized work with the deterministic
-  # non-interactive conflict mode, never asking a question.
-  grep -Fq -- "--strategy agent-upgrade --conflicts=ours" "$RIG_TEST_APPLY_LOG"
+  # Non-resolving mode only: markers is passed, ours/ask never is.
+  grep -Fq -- "--strategy agent-upgrade --conflicts=markers" "$RIG_TEST_APPLY_LOG"
   grep -Fq -- "--project-only --target" "$RIG_TEST_APPLY_LOG"
   grep -Fq -- "$(cd "$CASE_ROOT" && pwd -P)" "$RIG_TEST_APPLY_LOG"
+  [[ "$(cat "$RIG_TEST_APPLY_LOG")" != *"--conflicts=ours"* ]]
   [[ "$(cat "$RIG_TEST_APPLY_LOG")" != *"--conflicts=ask"* ]]
-  [[ "$(cat "$RIG_TEST_APPLY_LOG")" != *"--conflicts=markers"* ]]
 }
 
 @test "rig plan --json emits the full rows its preview_hash covers" {
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" plan --json
   [ "$status" -eq 0 ]
-  RIG_PLAN_JSON="$output" python3 - <<'PY'
+  RIG_PLAN_JSON="$output" EXPECTED="$EXPECTED_HASH" python3 - <<'PY'
 import json, os
 result = json.loads(os.environ['RIG_PLAN_JSON'])
 assert [row['path'] for row in result['rows']] == ['a', 'b', 'c'], result
 assert result['rows'][0] == {'path': 'a', 'action': 'update',
                              'classification': 'unmodified-since-install',
-                             'reason': 'incoming version'}, result['rows'][0]
+                             'reason': 'incoming version',
+                             'expected_sha256': os.environ['EXPECTED']}, result['rows'][0]
 PY
 }
 
@@ -135,6 +184,23 @@ PY
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
 
+@test "rig apply seal refuses when a plan path changes during verification and runs no installer" {
+  local plan; plan="$(make_plan)"
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_MID_PLAN_TOUCH="$CASE_ROOT/a" \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  RIG_APPLY_JSON="$output" CASE_ROOT="$CASE_ROOT" python3 - <<'PY'
+import json, os
+result = json.loads(os.environ['RIG_APPLY_JSON'])
+assert result['ok'] is False and result['error'] == 'plan_stale', result
+assert any(path.startswith('a (sha256:') for path in result['paths']), result
+assert any('mid-plan change' not in path for path in result['paths']), result
+PY
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+  # Only the pre-invocation re-plan ran; the installer was never invoked.
+  [ "$(wc -l < "$RIG_TEST_PLAN_LOG" | tr -d ' ')" -eq 1 ]
+}
+
 @test "rig apply refuses a conflict action rather than resolving it" {
   # A success-status plan that still carries a conflict classification is
   # refused: apply never decides a conflict on the caller's behalf.
@@ -167,18 +233,113 @@ JSON
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
 
+@test "rig apply refuses merge rows without expected_sha256 and verifies merged bytes when present" {
+  cat > "$BATS_TEST_TMPDIR/merge-unverifiable.json" <<'JSON'
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"merge","classification":"converged","reason":"clean merge"}]}
+JSON
+  RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/merge-unverifiable.json" \
+    "$CASE_ROOT/bin/rig" plan --json > "$BATS_TEST_TMPDIR/merge-unverifiable-plan.json"
+  run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/merge-unverifiable-plan.json" --json
+  [ "$status" -eq 3 ]
+  RIG_APPLY_JSON="$output" python3 - <<'PY'
+import json, os
+result = json.loads(os.environ['RIG_APPLY_JSON'])
+assert result['error'] == 'plan_unverifiable', result
+assert any('a (merge, expected_sha256 missing)' == path for path in result['paths']), result
+PY
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  local merged_hash
+  merged_hash="$(python3 -c 'import hashlib; print(hashlib.sha256(b"merged-a\n").hexdigest())')"
+  cat > "$BATS_TEST_TMPDIR/merge.json" <<JSON
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"merge","classification":"converged","reason":"clean merge","expected_sha256":"$merged_hash"}]}
+JSON
+  RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/merge.json" \
+    "$CASE_ROOT/bin/rig" plan --json > "$BATS_TEST_TMPDIR/merge-plan.json"
+  cat > "$RIG_TEST_POST_PLAN_DOC" <<'JSON'
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"none","classification":"up-to-date","reason":"unchanged"}]}
+JSON
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/merge.json" \
+    RIG_TEST_APPLY_CONTENT=$'merged-a\n' \
+    "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/merge-plan.json" --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"action":"merge"'* ]]
+
+  # Wrong merged bytes diverge.
+  : > "$RIG_TEST_APPLY_LOG"
+  printf 'before-a\n' > "$CASE_ROOT/a"
+  cat > "$BATS_TEST_TMPDIR/merge.json" <<JSON
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"merge","classification":"converged","reason":"clean merge","expected_sha256":"$merged_hash"}]}
+JSON
+  RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/merge.json" \
+    "$CASE_ROOT/bin/rig" plan --json > "$BATS_TEST_TMPDIR/merge-plan2.json"
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/merge.json" \
+    RIG_TEST_APPLY_CONTENT=$'not-the-merged-bytes\n' \
+    "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/merge-plan2.json" --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"error":"apply_diverged"'* ]]
+  [[ "$output" == *'merged bytes do not match expected_sha256'* ]]
+}
+
+@test "rig apply verifies update content against the post-run manifest when no expected_sha256 exists" {
+  cat > "$BATS_TEST_TMPDIR/manifest-plan-doc.json" <<'JSON'
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"update","classification":"unmodified-since-install","reason":"incoming version"}]}
+JSON
+  RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/manifest-plan-doc.json" \
+    "$CASE_ROOT/bin/rig" plan --json > "$BATS_TEST_TMPDIR/manifest-plan.json"
+  cat > "$RIG_TEST_POST_PLAN_DOC" <<'JSON'
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"none","classification":"up-to-date","reason":"unchanged"}]}
+JSON
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/manifest-plan-doc.json" \
+    RIG_TEST_MANIFEST_REL="a" RIG_TEST_MANIFEST_PATH="$CASE_ROOT/.rig/memory/.rig-manifest.json" \
+    RIG_TEST_APPLY_CONTENT=$'after-a\n' \
+    "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/manifest-plan.json" --json
+  [ "$status" -eq 0 ]
+  RIG_APPLY_JSON="$output" python3 - <<'PY'
+import json, os
+result = json.loads(os.environ['RIG_APPLY_JSON'])
+assert result['verified'][0]['basis'] == 'manifest', result
+assert result['verified'][0]['action'] == 'update', result
+PY
+
+  # A post-run manifest baseline that disagrees with the bytes is divergence.
+  printf 'before-a\n' > "$CASE_ROOT/a"
+  rm -f "$CASE_ROOT/.rig/memory/.rig-manifest.json"
+  cat > "$BATS_TEST_TMPDIR/manifest-plan-doc.json" <<'JSON'
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"a","action":"update","classification":"unmodified-since-install","reason":"incoming version"}]}
+JSON
+  RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/manifest-plan-doc.json" \
+    "$CASE_ROOT/bin/rig" plan --json > "$BATS_TEST_TMPDIR/manifest-plan2.json"
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/manifest-plan-doc.json" \
+    RIG_TEST_APPLY_CONTENT=$'after-a\n' \
+    "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/manifest-plan2.json" --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"error":"apply_diverged"'* ]]
+  [[ "$output" == *'no post-run manifest baseline'* ]]
+}
+
 @test "rig apply fails when the post-apply tree diverges from the authorized plan" {
   local plan; plan="$(make_plan)"
   # The installer reports success but leaves the authorized update pending.
-  cp "$RIG_TEST_PLAN_DOC" "$RIG_TEST_POST_PLAN_DOC"
-  run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_APPLY_WRITE=0 \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
   RIG_APPLY_JSON="$output" python3 - <<'PY'
 import json, os
 result = json.loads(os.environ['RIG_APPLY_JSON'])
 assert result['ok'] is False and result['error'] == 'apply_diverged', result
-assert any('a (authorized=update observed=update)' == path for path in result['paths']), result
+assert any('content unchanged from the sealed pre-state' in path for path in result['paths']), result
 PY
+
+  # Missing post-plan row is not accepted as proof of a write.
+  plan="$(make_plan)"
+  cat > "$RIG_TEST_POST_PLAN_DOC" <<'JSON'
+{"schema_version":1,"mode":"plan","status":"success","artifacts":[{"path":"b","action":"none","classification":"up-to-date","reason":"unchanged"}]}
+JSON
+  run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"error":"apply_diverged"'* ]]
+  [[ "$output" == *'post-plan has no row for the authorized update'* ]]
 
   # A change outside the authorized plan is also divergence.
   plan="$(make_plan)"
@@ -188,17 +349,42 @@ JSON
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
   [[ "$output" == *'"error":"apply_diverged"'* ]]
-  [[ "$output" == *'e (authorized=None observed=update)'* ]]
+  [[ "$output" == *'e (post-plan carries an action not authorized by the plan'* ]]
 }
 
-@test "rig apply maps installer failure to upgrade exit codes" {
+@test "rig apply post-checks a refused installer run and reports partial writes" {
   local plan; plan="$(make_plan)"
+  # Exit 3 with no path change is a plain refusal.
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_APPLY_WRITE=0 RIG_TEST_POST_PLAN_DOC="" \
+    RIG_TEST_APPLY_STATUS=3 "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"error":"apply_refused"'* ]]
+  # The post-check re-plan ran after the installer exited 3.
+  [ "$(wc -l < "$RIG_TEST_PLAN_LOG" | tr -d ' ')" -eq 2 ]
+
+  # Exit 3 after writing a sealed path must be attributed as apply_partial.
+  : > "$RIG_TEST_PLAN_LOG"
+  : > "$RIG_TEST_APPLY_LOG"
+  local before after
+  before="$(python3 -c 'import hashlib; print(hashlib.sha256(b"before-a\n").hexdigest())')"
+  after="$(python3 -c 'import hashlib; print(hashlib.sha256(b"after-a\n").hexdigest())')"
+  printf 'before-a\n' > "$CASE_ROOT/a"
   run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_POST_PLAN_DOC="" RIG_TEST_APPLY_STATUS=3 \
     "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"apply_refused"'* ]]
-  : > "$RIG_TEST_APPLY_LOG"
-  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_POST_PLAN_DOC="" RIG_TEST_APPLY_FAIL=1 \
+  RIG_APPLY_JSON="$output" BEFORE="$before" AFTER="$after" python3 - <<'PY'
+import json, os
+result = json.loads(os.environ['RIG_APPLY_JSON'])
+assert result['ok'] is False and result['error'] == 'apply_partial', result
+expected = "a (sha256:%s -> sha256:%s)" % (os.environ['BEFORE'], os.environ['AFTER'])
+assert result['paths'] == [expected], result
+PY
+  [ "$(wc -l < "$RIG_TEST_PLAN_LOG" | tr -d ' ')" -eq 2 ]
+}
+
+@test "rig apply maps installer failure to upgrade exit codes and refuses without markers support" {
+  local plan; plan="$(make_plan)"
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_APPLY_FAIL=1 RIG_TEST_APPLY_WRITE=0 \
     "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 70 ]
   RIG_APPLY_JSON="$output" python3 - <<'PY'
@@ -207,6 +393,13 @@ result = json.loads(os.environ['RIG_APPLY_JSON'])
 assert result['ok'] is False and result['error'] == 'apply_failed', result
 assert 'installer failed' in result['detail'], result
 PY
+
+  rm -f "$RIG_TEST_APPLY_LOG"
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"error":"conflicts_mode_unavailable"'* ]]
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
 
 @test "rig apply refuses unreadable malformed and unknown plans with upgrade exit codes" {

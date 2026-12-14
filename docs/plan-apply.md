@@ -9,11 +9,12 @@ two verbs that consume that work deterministically: `rig apply --plan` and
 
 The envelope keeps `schema_version`, `mode`, `status`, `installer_version`,
 `source_fingerprint`, `preview_hash`, `preview_only`, `actions`, and `holds`,
-and now also carries `rows`: every per-path row (`path`, `action`,
-`classification`, `reason`) sorted in canonical order. `preview_hash` is the
-SHA-256 of the canonical JSON of `status`, `installer_version`,
-`source_fingerprint`, and `rows`, so a saved file can be verified against its
-own contents.
+and carries `rows`: every per-path row (`path`, `action`, `classification`,
+`reason`, plus optional `expected_sha256`, `expected_mode`, and
+`expected_absent` when the installer emits them) sorted in canonical order.
+`preview_hash` is the SHA-256 of the canonical JSON of `status`,
+`installer_version`, `source_fingerprint`, and `rows`, so a saved file can be
+verified against its own contents.
 
 `rig plan` remains read-only and exits `3` when the preview contains
 review-required paths. A saved hash still authorizes nothing by itself.
@@ -22,10 +23,10 @@ review-required paths. A saved hash still authorizes nothing by itself.
 
 Applies one plan document produced by `rig plan --json`. Before any write:
 
-1. The file must parse as a schema v1 `mode: "plan"` document with unique
-   paths and only the known action vocabulary (`update`, `merge`, `remove`,
-   `rewrite`, `skip`, `none`). Malformed input exits `3` with
-   `error: "invalid_plan"`.
+1. The file must parse as a schema v1 `mode: "plan"` document with unique,
+   relative, traversal-free paths and only the known action vocabulary
+   (`update`, `merge`, `remove`, `rewrite`, `skip`, `none`). Malformed input
+   exits `3` with `error: "invalid_plan"`.
 2. `preview_hash` is recomputed from the file's own rows, status, installer
    version, and source fingerprint. A mismatch is refused as
    `error: "plan_hash_mismatch"` (exit `3`): the file was edited after it was
@@ -35,32 +36,58 @@ Applies one plan document produced by `rig plan --json`. Before any write:
    `converged-partial`, `backup-failed`, `replacement-missing`) is refused as
    `error: "plan_requires_review"` (exit `3`) and named by path. Apply never
    resolves a conflict or guesses a decision.
-4. `rig plan --json` is run again. If the fresh `preview_hash` differs, the
-   plan is stale and refused as `error: "plan_stale"` (exit `3`) with both
-   hashes.
-5. Only then is the installer invoked, non-interactively, as
+4. A plan row with action `merge` must carry an authorized `expected_sha256`;
+   without it apply refuses as `error: "plan_unverifiable"` (exit `3`) rather
+   than executing a merge whose bytes it cannot bind to the plan.
+5. The installer must advertise `--conflicts=markers` in its `--help` output.
+   `markers` is the only conflict mode apply ever passes: it writes resolvable
+   markers instead of choosing a side, so apply cannot resolve a hunk the plan
+   did not authorize. Without that support apply refuses as
+   `error: "conflicts_mode_unavailable"` (exit `3`) and runs nothing.
+6. Every plan path is sealed before verification: a content fingerprint
+   (existence, type, and SHA-256 for regular files) is captured for every row
+   path. `rig plan --json` is run again; a different `preview_hash` is
+   `error: "plan_stale"` (exit `3`). Then the seal is re-checked immediately
+   before invocation; any content difference is `plan_stale` with the changed
+   path states and the installer is not run.
+7. Only then is the installer invoked, non-interactively, as
    `install.sh --project-only --target <root> --strategy agent-upgrade
-   --conflicts=ours`. No prompt is shown and no agent judgement is involved.
-   Installer exit `3` is reported as `apply_refused` (exit `3`); any other
-   non-zero exit is `apply_failed` (exit `70`).
-6. The plan is re-run after apply. Every authorized action must have reached
-   its expected post-state (an `update` is gone or `none`; a `merge` is `none`
-   or a clean re-converged row; `remove`/`rewrite` are gone), and no path
-   outside the authorized plan may carry a new action. Otherwise the command
-   fails as `error: "apply_diverged"` (exit `3`) naming each mismatch.
+   --conflicts=markers`. No prompt is shown and no agent judgement is involved.
+8. The seal and the plan are always checked after the invocation, including
+   when the installer exits `3`. If a sealed path changed during a refused
+   run, apply reports `error: "apply_partial"` (exit `3`) with the exact
+   `path (sha256:… -> sha256:…)` states; if nothing changed it reports
+   `apply_refused` (exit `3`). Any other non-zero exit is `apply_failed`
+   (exit `70`), still listing changed sealed paths when present.
+9. On success, the post-state is verified by content and rows: an `update`
+   must have a `none` post-plan row, must exist, must differ from its sealed
+   pre-state hash, and must equal the row's `expected_sha256` when present or
+   the post-run manifest's `sha256` baseline otherwise; a `merge` must equal
+   its `expected_sha256`; a `remove` must be absent; a `rewrite` must have a
+   `none` row, changed content, and match `expected_sha256` when present. Any
+   sealed path that changed outside the authorized plan, or any post-plan
+   action outside it, is divergence: `error: "apply_diverged"` (exit `3`)
+   naming each mismatch.
 
 `--json` emits `{"ok":true,"complete":true,"command":"apply","plan_hash":…,
-"installer_version":…,"applied":[…],"held":[…],"unchanged":[…]}` on success.
-Refusals emit `{"ok":false,"complete":false,"command":"apply","error":…}`
-with the same exit codes as the `upgrade` namespace: `0` applied and
-verified, `3` refused/stale/tampered/diverged, `64` bad arguments, `69` plan
-unreadable or no installer source, `70` apply failed.
+"installer_version":…,"applied":[…],"verified":[…],"held":[…],
+"unchanged":[…]}` on success. Refusals emit `{"ok":false,"complete":false,
+"command":"apply","error":…}` with the same exit codes as the `upgrade`
+namespace: `0` applied and verified, `3` refused/stale/partial/unverifiable/
+diverged, `64` bad arguments, `69` plan unreadable or no installer source,
+`70` apply failed.
 
-Known limit: the installer still owns classification and execution, and
-`install.sh` does not yet consume the plan file directly. Apply constrains
-behaviour around it — hash verification, review refusal, deterministic flags,
-and post-state verification — rather than feeding the authorized rows into the
-installer transaction. Wiring the plan into `install.sh` is a separate change.
+Known gaps that require `install.sh` changes (`install.sh` is owned by #1115;
+this command waits on them rather than claiming the guarantee):
+- The agent-plan JSON emitted from `UPGRADE_ARTIFACT_RECORDS` /
+  `record_upgrade_result` carries no `expected_sha256`. Until it does, apply
+  refuses `merge` rows as `plan_unverifiable`, and `update` rows fall back to
+  the post-run manifest baseline rather than a plan-bound content hash.
+- `install.sh` does not accept a sealed tree fingerprint or a plan file, so a
+  write landing between apply's seal re-check and the installer's own read is
+  outside apply's control. A `--conflicts=refuse` mode (abort instead of
+  writing markers on a partial convergence) and a sealed-invocation contract
+  in `attempt_convergence_merge`/`_copy_upgrade_existing` would close it.
 
 ## `doctor --explain [--check NAME] [--json]`
 
