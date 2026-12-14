@@ -97,6 +97,82 @@ if "Stop before starting" in body or "unavailable in the OpenCode project delive
 PYEOF
 }
 
+@test "every OpenCode plugin import resolves against its sibling core module" {
+  # The captured failure this guards: #1076 and the 2026-12-12 server log
+  # reported `SyntaxError: Export named 'isTestedVersion' not found in
+  # ../rig-lifecycle/core.mjs`. The plugin then never registers, no lifecycle
+  # log is written, and nothing reports it. A static parse catches the split
+  # before a runtime has to.
+  python3 - "$ADAPTERS" <<'PYEOF'
+import pathlib
+import re
+import shutil
+import sys
+import tempfile
+
+root = pathlib.Path(sys.argv[1])
+if not (root / "plugins").is_dir():
+    raise SystemExit(f"missing plugin root: {root / 'plugins'}")
+
+IMPORT_RE = re.compile(
+    r"""^[ \t]*import\s*\{([^}]*)\}\s*from\s*["'](\.\./rig-[a-z0-9-]+/core\.mjs)["']""",
+    re.MULTILINE,
+)
+EXPORT_RE = re.compile(
+    r"\bexport\s+(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)"
+)
+EXPORT_LIST_RE = re.compile(r"\bexport\s*\{([^}]*)\}")
+
+
+def exports_of(core):
+    text = core.read_text(errors="replace")
+    names = set(EXPORT_RE.findall(text))
+    for block in EXPORT_LIST_RE.findall(text):
+        for item in block.split(","):
+            name = item.strip().split(" as ")[-1].strip()
+            if name:
+                names.add(name)
+    return names
+
+
+def pairing_problems(tree_root):
+    problems = []
+    for plugin in sorted((tree_root / "plugins").glob("rig-*.ts")):
+        text = plugin.read_text(errors="replace")
+        for block, specifier in IMPORT_RE.findall(text):
+            core = (plugin.parent / specifier).resolve()
+            if not core.is_file():
+                problems.append(f"{plugin.name}: missing {specifier}")
+                continue
+            available = exports_of(core)
+            for item in block.split(","):
+                name = item.strip().split(" as ")[0].strip()
+                if name and name not in available:
+                    problems.append(f"{plugin.name}: {name} is not exported by {specifier}")
+    return problems
+
+
+problems = pairing_problems(root)
+if problems:
+    raise SystemExit("plugin/core pairing broken:\n" + "\n".join(problems))
+
+# Seeded: reproduce the exact historical failure in a copy and require the same
+# check to report it. A guard that cannot fail is not a guard.
+with tempfile.TemporaryDirectory() as tmp:
+    copy = pathlib.Path(tmp) / ".opencode"
+    shutil.copytree(root, copy)
+    target = copy / "rig-lifecycle" / "core.mjs"
+    text = target.read_text()
+    seeded = text.replace("export function isTestedVersion(", "function isTestedVersion(", 1)
+    if seeded == text:
+        raise SystemExit("seed failed: could not remove the isTestedVersion export")
+    target.write_text(seeded)
+    observed = pairing_problems(copy)
+    if not any("isTestedVersion" in item for item in observed):
+        raise SystemExit("seeded missing export was not detected: " + repr(observed))
+PYEOF
+}
+
 @test "every adapter directory carries a core module and a plugin entry" {
   local name
   for name in "$ADAPTERS"/rig-*/; do

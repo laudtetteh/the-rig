@@ -14,7 +14,11 @@ injection path.
   when `CONTEXT_SNAPSHOT.md` is absent; only the snapshot block is skipped.
 - **OpenCode** receives tips through the project `rig-lifecycle` adapter at the
   first model request of a user session, using the verified `context` hook's
-  mutable `system` parts. Invocations render as `/rig-x`. The adapter attempts
+  mutable `system` parts. Invocations render as `/rig-x`. Because that channel
+  is model-facing, the injected part carries the same relay instruction Claude
+  Code and Codex use and prepends one `💡 ` marker, so the next assistant
+  message presents a single line — `💡 Rig tip (<category>): <unchanged body>` —
+  with no second label; the catalog body itself is unchanged. The adapter attempts
   once per native session per process, skips `parentID` children (subagents)
   but not user forks, delivers only on the tested 2.4.2 standalone `context` path; on the pinned 2.5.0
 runtime tips stay off until the fresh-load probe passes. It runs the catalog

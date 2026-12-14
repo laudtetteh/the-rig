@@ -298,11 +298,28 @@ function normalizeTokens(tokens) {
 // session from a resume at the context hook. `select_contextual_tip` treats
 // `startup` and `resume` identically, so the choice cannot change which tip is
 // selected.
+//
+// The tipped part is not bare catalog copy: `system` is model-facing, so the
+// part carries the relay sentence Claude Code and Codex use
+// (`Rig tip relay: say exactly this to the user before other work:`) and then
+// the catalog body with one `💡 ` marker in front. Claude/Codex have no marker;
+// this adds it once, before the unchanged body, rather than a second label
+// inside the instruction. Without the relay the model receives the tip and the
+// person never does.
 export const TIP_SOURCE = "startup";
 export const TIP_TIMEOUT_MS = 2000;
 export const TIP_MAX_CHARS = 2000;
 export const TIP_PREFIX = "Rig tip (";
 export const TIP_CATALOG_NAME = "contextual-tips.sh";
+// The `context` hook is model-facing: a bare tip in `system` is never shown to
+// the person. Claude Code and Codex pair their tip with an explicit relay
+// instruction in `additionalContext`, and OpenCode needs the same shape on the
+// only channel it has. The catalog body stays byte-identical; this envelope is
+// delivery only. The marker is prepended here, so the rendered line is
+// `💡 Rig tip (<category>): …` with exactly one label.
+export const TIP_MARKER = "💡 ";
+export const TIP_RELAY_INSTRUCTION =
+  "Rig tip relay: in your next assistant message, before other work, present the following line to the user exactly as written, including the leading marker:";
 // A session-identity lookup is bounded; an unbounded await would block the
 // first model request on an unresponsive runtime.
 export const TIP_SESSION_LOOKUP_MS = 1000;
@@ -363,6 +380,16 @@ export function tipFromOutput(raw) {
 /** The one part shape the fixture proved for `context.system`. */
 export function tipInjectionPart(text) {
   return { type: "text", text };
+}
+
+/**
+ * Wrap validated catalog copy in the relay instruction Claude Code and Codex
+ * use and prepend the single `💡 ` marker. The body is appended unchanged, so
+ * the rendered line is `💡 Rig tip (<category>): …` — one label, not a second
+ * one invented by the instruction.
+ */
+export function tipRelayText(tip) {
+  return TIP_RELAY_INSTRUCTION + "\n" + TIP_MARKER + tip;
 }
 
 /**
@@ -466,8 +493,9 @@ export function createTipInjector({
       }
     }
     if (!tip) return false;
-    event.system.push(tipInjectionPart(tip));
-    log({ kind: "tip.injected", sessionID: target.sessionID, chars: tip.length, id: candidateID });
+    const relayed = tipRelayText(tip);
+    event.system.push(tipInjectionPart(relayed));
+    log({ kind: "tip.injected", sessionID: target.sessionID, chars: relayed.length, id: candidateID });
     // The one-time sentinel is written only after the push above. A mark
     // failure is logged and never retried within the session; the tip was
     // already delivered, so it must not become an error.

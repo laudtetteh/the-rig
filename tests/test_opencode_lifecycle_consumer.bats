@@ -213,6 +213,43 @@ JS
   [ "$status" -eq 0 ]
 }
 
+@test "#1076: the injected OpenCode tip carries the relay instruction and marker" {
+  command -v node >/dev/null || skip "node is required for the OpenCode tip-relay unit test"
+  run node --input-type=module - "$CORE" <<'JS'
+const core = await import("file://" + process.argv[2])
+const fail = (message) => { throw new Error(message) }
+const tip = "Rig tip (workflow): test"
+const event = (id) => ({ sessionID: "ses_" + id, system: [{ type: "text", text: "system" }] })
+
+const injector = core.createTipInjector({
+  getSession: async () => ({}),
+  collect: async () => tip,
+})
+const target = event("relay")
+if (!(await injector(target))) fail("relay injection did not run")
+if (target.system.length !== 2) fail("expected exactly one injected part")
+const part = target.system[1]
+if (!part || part.type !== "text" || typeof part.text !== "string")
+  fail("injected part is not a text part: " + JSON.stringify(part))
+
+// The person sees nothing on this channel unless the model is told to relay.
+// Claude Code and Codex pair the same body with a relay sentence; OpenCode must
+// not inject bare copy. The marker is prepended once to the unchanged body, so
+// the rendered line is `💡 Rig tip (<category>): …` — never a second label.
+const rendered = "💡 " + tip
+if (!part.text.endsWith(rendered)) fail("rendered line is not marker + unchanged body")
+const instruction = part.text.slice(0, part.text.length - rendered.length)
+if (!instruction.includes("Rig tip relay:")) fail("relay instruction missing")
+if (!instruction.includes("present the following line to the user"))
+  fail("relay target missing")
+if ((part.text.match(/💡/g) || []).length !== 1) fail("marker is not unique")
+if ((part.text.match(/Rig tip \(/g) || []).length !== 1) fail("label is not unique")
+if (instruction.includes("💡")) fail("instruction carries a second marker")
+if (instruction.includes("Rig tip (")) fail("instruction carries a second label")
+JS
+  [ "$status" -eq 0 ]
+}
+
 @test "#1076: the OpenCode collector marks a tip only after the system push" {
   command -v node >/dev/null || skip "node is required for the OpenCode tip-marking unit test"
   run node --input-type=module - "$CORE" <<'JS'
