@@ -439,6 +439,89 @@ pathlib.Path(destination).write_text(content.replace("[REPO_ROOT]", escaped), en
 PYEOF
 }
 
+# SHA-256 of the bytes a template write will leave on disk. Project templates
+# rendered by the post-copy substitution pass keep their placeholders until
+# after the copy loop, so the raw src hash is not the content that lands.
+# expected_sha256 in the agent-plan JSON must bind to the final bytes (#1107).
+expected_write_hash() {
+  local src="$1" base="${2:-}" rel="${3:-}" rendered
+  rendered="$(rendered_project_template_hash "$src" "$base" "$rel")"
+  if [[ -n "$rendered" ]]; then
+    printf '%s\n' "$rendered"
+  else
+    sha256_file "$src"
+  fi
+}
+
+# SHA-256 of the bytes a project .claude/settings.json will hold after the
+# post-copy steps (optional SubagentStart injection and [REPO_ROOT] render).
+# Mirrors those steps on a temp copy; never touches the target.
+expected_settings_hash() {
+  local input="$1" base="${2:-}" rel="${3:-}" abs_target tmp
+  if [[ "$rel" != ".claude/settings.json" ]] || ! is_project_upgrade_base "$base" "$rel"; then
+    sha256_file "$input"
+    return 0
+  fi
+  [[ -f "$input" ]] || return 0
+  abs_target="$(cd "$TARGET" && pwd)"
+  tmp="$(mktemp /tmp/rig-settings-expected-XXXXXX)"
+  cp "$input" "$tmp"
+  if [[ "${INSTALL_SUBAGENTS:-false}" == true ]]; then
+    python3 - "$tmp" <<'PYEOF' 2>/dev/null || true
+import json, sys
+path = sys.argv[1]
+try:
+    with open(path) as handle:
+        data = json.load(handle)
+except Exception:
+    raise SystemExit(0)
+hooks = data.setdefault("hooks", {})
+if "SubagentStart" not in hooks:
+    hooks["SubagentStart"] = [{"hooks": [{"type": "command",
+        "command": "bash [REPO_ROOT]/.claude/hooks/subagent-start.sh"}]}]
+    with open(path, "w") as handle:
+        json.dump(data, handle, indent=2)
+        handle.write("\n")
+PYEOF
+  fi
+  render_repo_root_settings "$tmp" "$tmp" "$abs_target" 2>/dev/null || true
+  sha256_file "$tmp"
+  rm -f "$tmp"
+}
+
+# SHA-256 of a moved-project settings.json after the old-root rewrite and the
+# same post-copy settings rendering. Dry-run leaves the file untouched, so
+# simulate the rewrite on a temp copy.
+expected_rewritten_settings_hash() {
+  local path="$1" old_root="$2" new_root="$3" base="${4:-}" rel="${5:-}" tmp
+  [[ -f "$path" ]] || return 0
+  tmp="$(mktemp /tmp/rig-settings-rewrite-XXXXXX)"
+  if ! python3 - "$path" "$tmp" "$old_root" "$new_root" <<'PYEOF' 2>/dev/null
+import json, sys
+source, destination, old_root, new_root = sys.argv[1:]
+with open(source) as handle:
+    data = json.load(handle)
+def rewrite(value):
+    if isinstance(value, dict):
+        return {key: rewrite(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [rewrite(item) for item in value]
+    if isinstance(value, str):
+        return value.replace(old_root, new_root)
+    return value
+with open(destination, "w") as handle:
+    json.dump(rewrite(data), handle, indent=2)
+    handle.write("\n")
+PYEOF
+  then
+    rm -f "$tmp"
+    sha256_file "$path"
+    return 0
+  fi
+  expected_settings_hash "$tmp" "$base" "$rel"
+  rm -f "$tmp"
+}
+
 # ── Manifest helpers ──────────────────────────────────────────────────────────
 # The manifest lives at $MANIFEST_FILE and records the SHA256 of each installed
 # artifact at the time it was last installed by the installer. Format per line:
@@ -2495,14 +2578,16 @@ PROJECT_CLAUDE_PRESERVED_USER=false
 _PROJECT_RECOVERED_OPENCODE=false
 _PROJECT_PRESENT_UNSELECTED_OPENCODE=false
 # Full per-artifact log, one entry per record_upgrade_result() call, encoded as
-# "<rel>\x1e<result>\x1e<detail>" (US = 0x1E, never legal in a path or in the
-# JSON-encoded detail payload). Consumed only by the agent-plan/agent-upgrade
-# JSON emitter at the end of the script to build the "artifacts"/"conflicts"
-# arrays; unrelated to (and additive with) the *_COUNT bookkeeping above,
-# which existing human-oriented output already relies on unchanged. `detail`
-# is an optional JSON-encoded array of specific conflicting keys/lines (see
-# attempt_convergence_merge()); empty for every result code that predates
-# issue #444 lane 444-C.
+# "<rel>\x1e<result>\x1e<detail>\x1e<expected_sha256>" (US = 0x1E, never legal
+# in a path or in the JSON-encoded detail payload). Consumed only by the
+# agent-plan/agent-upgrade JSON emitter at the end of the script to build the
+# "artifacts"/"conflicts" arrays; unrelated to (and additive with) the
+# *_COUNT bookkeeping above, which existing human-oriented output already
+# relies on unchanged. `detail` is an optional JSON-encoded array of specific
+# conflicting keys/lines (see attempt_convergence_merge()); empty for every
+# result code that predates issue #444 lane 444-C. `expected_sha256` is the
+# hash of the bytes a writing row will leave on disk (#1107), empty for rows
+# that do not write.
 UPGRADE_ARTIFACT_RECORDS=()
 
 # Describe what a skipped customized Rig-owned file leaves outdated, so the
@@ -2550,8 +2635,8 @@ merged_command_parity_impact() {
 
 record_upgrade_result() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
-  local result="$1" rel="${2:-}" detail="${3:-}"
-  UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${rel}"$'\x1e'"${result}"$'\x1e'"${detail}"
+  local result="$1" rel="${2:-}" detail="${3:-}" expected="${4:-}"
+  UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${rel}"$'\x1e'"${result}"$'\x1e'"${detail}"$'\x1e'"${expected}"
   case "$result" in
     updated) UPGRADE_UPDATED_COUNT=$((UPGRADE_UPDATED_COUNT + 1)) ;;
     merged) UPGRADE_MERGED_COUNT=$((UPGRADE_MERGED_COUNT + 1)) ;;
@@ -5267,8 +5352,16 @@ copy_file() {
           "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" ""
       fi
     fi
+    local _created_expected=""
+    if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
+      if [[ -n "$rel" && "$rel" == ".claude/settings.json" ]]; then
+        _created_expected="$(expected_settings_hash "$src" "$base" "$rel")"
+      else
+        _created_expected="$(expected_write_hash "$src" "$base" "$rel")"
+      fi
+    fi
     success "Created ${dest#${base}/}"
-    record_upgrade_result updated "${rel:-${dest#${base}/}}"
+    record_upgrade_result updated "${rel:-${dest#${base}/}}" "" "$_created_expected"
     # Record ALL files in the manifest (not just Rig-owned) so the Upgrade
     # strategy can later detect whether any file has been customized.
     # settings.json is excluded — it's always smart-merged, not hash-tracked.
@@ -5957,8 +6050,10 @@ prompt_customized_file_choice() {
     case "${choice:-}" in
       o|O)
         _upgrade_write "$src" "$dest" "$base"
+        local _prompt_expected
+        _prompt_expected="$(expected_write_hash "$src" "$base" "$rel")"
         success "Updated (overwritten): ${rel}"
-        record_upgrade_result updated "$rel"
+        record_upgrade_result updated "$rel" "" "$_prompt_expected"
         write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
         return
         ;;
@@ -6042,8 +6137,10 @@ _copy_upgrade_existing() {
         [[ -n "$base" ]] && ensure_upgrade_transaction "$base"
         _upgrade_write "$tmp_merged" "$dest" "$base"
       fi
+      local _merged_settings_expected
+      _merged_settings_expected="$(expected_settings_hash "$tmp_merged" "$base" "$rel")"
       success "Merged .claude/settings.json"
-      record_upgrade_result merged "$rel"
+      record_upgrade_result merged "$rel" "" "$_merged_settings_expected"
     else
       info "Skipped settings.json (merge failed — see warning above)"
     fi
@@ -6077,8 +6174,10 @@ _copy_upgrade_existing() {
       # exactly as piped/CI stdin already did; _upgrade_write keeps a backup.
       if confirm "Overwrite ${rel} with new version?" "y"; then
         _upgrade_write "$src" "$dest" "$base"
+        local _sha_missing_expected
+        _sha_missing_expected="$(expected_write_hash "$src" "$base" "$rel")"
         success "Updated: ${rel}"
-        record_upgrade_result updated "$rel"
+        record_upgrade_result updated "$rel" "" "$_sha_missing_expected"
       else
         info "Skipped: ${rel}"
         record_upgrade_result skipped-customized "$rel"
@@ -6169,8 +6268,10 @@ PYEOF
         _upgrade_write "$src" "$dest" "$base"
         write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
       fi
+      local _legacy_restore_expected
+      _legacy_restore_expected="$(expected_write_hash "$src" "$base" "$rel")"
       success "Updated: ${rel}"
-      record_upgrade_result updated "$rel"
+      record_upgrade_result updated "$rel" "" "$_legacy_restore_expected"
       return
     fi
   fi
@@ -6206,8 +6307,10 @@ PYEOF
       record_upgrade_result skipped-customized "$rel"
     elif [[ "$rig_owned_default" == true ]] || is_rig_owned "$rel"; then
       _upgrade_write "$src" "$dest" "$base"
+      local _untracked_owned_expected
+      _untracked_owned_expected="$(expected_write_hash "$src" "$base" "$rel")"
       success "Updated: ${rel}"
-      record_upgrade_result updated "$rel"
+      record_upgrade_result updated "$rel" "" "$_untracked_owned_expected"
       write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
     else
       info "Skipped (user-owned, no prior manifest entry): ${rel}"
@@ -6218,8 +6321,10 @@ PYEOF
   elif [[ "$dest_hash" == "$manifest_hash" ]]; then
     # Matches manifest → unmodified since install. Safe to overwrite.
     _upgrade_write "$src" "$dest" "$base"
+    local _manifest_match_expected
+    _manifest_match_expected="$(expected_write_hash "$src" "$base" "$rel")"
     success "Updated: ${rel}"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$_manifest_match_expected"
     write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
   else
     # dest_hash differs from manifest_hash -- user has customized this file.
@@ -6249,6 +6354,8 @@ except Exception:
     print(0)' "$MERGE_CONFLICTS" 2>/dev/null || echo 0)"
 
     if [[ "$_merge_rc" -eq 0 ]]; then
+      local _converged_expected
+      _converged_expected="$(sha256_file "$MERGE_OUTPUT")"
       if [[ "$AGENT_DRY_RUN" != true ]]; then
         _merged_write_preserving_mode "$MERGE_OUTPUT" "$dest" "$base"
         # Baseline = what Rig itself would install here, so the merged
@@ -6274,11 +6381,11 @@ except Exception:
           [[ -n "$_report_path" ]] && echo "  Conflict report: $_report_path"
           blank
         fi
-        record_upgrade_result converged-partial "$rel" "$MERGE_CONFLICTS"
+        record_upgrade_result converged-partial "$rel" "$MERGE_CONFLICTS" "$_converged_expected"
         return
       fi
       success "Converged: ${rel}"
-      record_upgrade_result converged "$rel"
+      record_upgrade_result converged "$rel" "" "$_converged_expected"
       return
     fi
 
@@ -6373,8 +6480,10 @@ _copy_global_file_upgrade() {
     ensure_upgrade_transaction "$base"
     record_created "$base" "$dest"
     [[ "$AGENT_DRY_RUN" == true ]] || cp "$src" "$dest"
+    local _global_created_expected
+    _global_created_expected="$(expected_write_hash "$src" "$base" "$rel")"
     success "Created: ${rel}"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$_global_created_expected"
     write_manifest_entry "$(sha256_file "$dest")" "$rel" "$manifest_file" "$dest"
     if upgrade_report_enabled && [[ -n "$base" && "$dest" == "$base"/* ]]; then
       record_report_artifact "created" "$base" "${dest#"$base"/}" \
@@ -6430,7 +6539,9 @@ migrate_pre_split_global_brain() {
   # as refused). A customized brain is not written by the chain, so it still
   # falls through to the preserve-and-sidecar path below.
   if was_written_this_run "$dest"; then
-    record_upgrade_result updated "$rel"
+    local _chain_written_expected
+    _chain_written_expected="$(sha256_file "$src")"
+    record_upgrade_result updated "$rel" "" "$_chain_written_expected"
     return 0
   fi
 
@@ -6454,7 +6565,7 @@ migrate_pre_split_global_brain() {
       write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
     fi
     success "Migrated: ${rel} (adopted the on-demand rule split)"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$new_hash"
     return 0
   fi
 
@@ -6545,7 +6656,7 @@ migrate_contextual_tips_catalog() {
     fi
     write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
     success "Updated: ${rel}"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$new_hash"
     return
   fi
 
@@ -7008,6 +7119,8 @@ carry_forward_renamed_customization() {
     return 1
   fi
 
+  local carry_expected
+  carry_expected="$(sha256_file "$MERGE_OUTPUT")"
   _upgrade_write "$MERGE_OUTPUT" "$new_path" "$base"
   rm -f "$MERGE_OUTPUT"
   # Baseline is what Rig itself would install at the new path, never the
@@ -7037,12 +7150,12 @@ except Exception:
     # The copy loop already classified the new path this run; replace that row
     # so one path has exactly one classification and one action (#920 review).
     drop_upgrade_result "$new_rel"
-    record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS"
+    record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS" "$carry_expected"
   else
     success "Carried customization from $old_rel into $new_rel"
     info "  The old file is preserved; delete $old_rel once $new_rel is reviewed."
     drop_upgrade_result "$new_rel"
-    record_upgrade_result converged "$new_rel"
+    record_upgrade_result converged "$new_rel" "" "$carry_expected"
   fi
   record_upgrade_result carried-forward "$old_rel"
   return 0
@@ -7791,7 +7904,7 @@ _stealth_install_git_hook() {
   fi
   write_manifest_entry "$(sha256_file "$hook_dest")" "$rel" "$MANIFEST_FILE" "$hook_dest"
   success "Stealth: installed $hook_name → .git/hooks/"
-  record_upgrade_result updated "$rel"
+  record_upgrade_result updated "$rel" "" "$src_hash"
 }
 
 # ── PRE-INSTALL BASELINE (#1075) ─────────────────────────────────────────────
@@ -9861,8 +9974,12 @@ PYEOF
         error "Could not update moved-project paths in .claude/settings.json."
         exit 1
       }
+      local _migrated_expected
+      _migrated_expected="$(expected_rewritten_settings_hash \
+        "$TARGET/.claude/settings.json" "$_PREVIOUS_PROJECT_ROOT" "$TARGET_ABS" \
+        "$TARGET" ".claude/settings.json")"
       success "Updated moved-project paths in .claude/settings.json"
-      record_upgrade_result migrated ".claude/settings.json"
+      record_upgrade_result migrated ".claude/settings.json" "" "$_migrated_expected"
     fi
   fi
 
@@ -11019,13 +11136,19 @@ for line in records_text.split("\n"):
     path, sep, rest = line.partition("\x1e")
     if not sep:
         continue
-    result, _, detail_raw = rest.partition("\x1e")
+    result, sep2, rest2 = rest.partition("\x1e")
+    if sep2:
+        detail_raw, _, expected_sha = rest2.partition("\x1e")
+    else:
+        detail_raw, expected_sha = "", ""
     entry = {
         "path": path,
         "classification": CLASSIFICATION.get(result, result),
         "action": ACTION.get(result, "unknown"),
         "reason": REASON.get(result, result),
     }
+    if expected_sha:
+        entry["expected_sha256"] = expected_sha
     artifacts.append(entry)
     if result in REPAIR_GUIDANCE:
         # issue #444 lane 444-C: when the convergence engine attempted a
