@@ -389,8 +389,11 @@ Seven files, seven purposes:
 `bin/rig plan --json` is a project-only, read-only view of that same
 `agent-plan` classifier. It sorts actions and held paths, and returns a
 `preview_hash` bound to the reported rows, status, installer version, and
-installer source files. The hash is informational: it does not seal target
-file contents and cannot authorize a later apply. Set `RIG_INSTALLER_SRC` to
+installer source files, plus the full sorted `rows` list. The hash does not
+seal target file contents and authorizes nothing by itself: `rig apply --plan
+FILE` recomputes it from the saved rows, re-plans and refuses unless the fresh
+hash still matches, refuses review-required plans, and verifies the post-apply
+state (see [`plan-apply.md`](plan-apply.md)). Set `RIG_INSTALLER_SRC` to
 an up-to-date installer checkout when running from an installed project;
 `rig plan` never writes an upgrade state file or applies changes.
 

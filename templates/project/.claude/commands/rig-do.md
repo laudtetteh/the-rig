@@ -71,7 +71,8 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | Verb | `--json` | Notes |
 |---|---|---|
 | `doctor` | yes | Read-only installation diagnosis. |
-| `plan` | yes | Read-only upgrade preview; the hash is informational. |
+| `plan` | yes | Read-only upgrade preview; its saved JSON is rig apply's input. |
+| `apply` | yes | Applies exactly one saved plan; refuses tampered, stale, or review-required plans. |
 | `doctor fix` | yes | Previews by default; writes only with `--confirm`. |
 | `connector preflight` | yes | Requires `--skill ID`. |
 | `worktree bootstrap` | no | Prints text and rejects any extra argument. |
