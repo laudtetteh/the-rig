@@ -28,6 +28,7 @@ import concurrent.futures
 import glob
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -253,39 +254,79 @@ def gate_from_stderr(stderr):
     return ""
 
 
+def _worker_projects(project, count):
+    """Clone the fixture project once per hook worker (#1122).
+
+    The commit gate consumes or rewrites `.rig-commit-ok` inside the project
+    it inspects, so parallel hook processes sharing one project raced on that
+    sentinel. Each worker gets its own temporary project (and therefore its own
+    sentinel, rules, and Git directory) under the fixture's temp area; the
+    caller removes the returned copies by deleting each parent directory.
+    """
+    parent = os.path.dirname(os.path.abspath(project))
+    workers = []
+    try:
+        for _ in range(count):
+            root = tempfile.mkdtemp(prefix="rig-hook-worker.", dir=parent)
+            worker = os.path.join(root, os.path.basename(os.path.abspath(project)))
+            workers.append(worker)
+            shutil.copytree(project, worker, symlinks=True)
+    except BaseException:
+        for worker in workers:
+            shutil.rmtree(os.path.dirname(worker), ignore_errors=True)
+        raise
+    return workers
+
+
 def hook_verdicts(project, commands):
     env = dict(os.environ, RIG_SESSION_LOG=os.devnull)
-    hook = os.path.join(project, ".claude/hooks/pre-tool.sh")
+    if not commands:
+        return []
+    workers = _worker_projects(project, min(8, len(commands)))
+    available = queue.Queue()
+    for worker in workers:
+        available.put(worker)
 
     def one(command):
-        # The commit gate is an independent control; recreate its approval
-        # sentinel per fence so the snapshot isolates the protected-path rule.
+        worker = available.get()
         try:
-            os.makedirs(os.path.join(project, ".rig", "memory"), exist_ok=True)
-            with open(os.path.join(project, ".rig/memory/.rig-commit-ok"), "w",
-                      encoding="utf-8") as handle:
-                handle.write("snapshot fixture\n")
-        except OSError:
-            pass
-        payload = json.dumps({
-            "hook_event_name": "PreToolUse",
-            "tool_name": "Bash",
-            "tool_input": {"command": command},
-            "cwd": project,
-        })
-        result = subprocess.run(["bash", hook], input=payload.encode(),
-                                capture_output=True, cwd=project, env=env)
-        stderr = result.stderr.decode("utf-8", "replace")
-        if result.returncode == 0:
-            return {"verdict": "allow", "gate": ""}
-        if result.returncode == 2:
-            return {"verdict": "deny", "gate": gate_from_stderr(stderr)}
-        return {"verdict": "error:" + str(result.returncode), "gate": ""}
+            hook = os.path.join(worker, ".claude/hooks/pre-tool.sh")
+            # The commit gate is an independent control; recreate its approval
+            # sentinel per fence so the snapshot isolates the protected-path
+            # rule. The sentinel lives in this worker's own project copy, so no
+            # other worker can consume or overwrite it.
+            try:
+                os.makedirs(os.path.join(worker, ".rig", "memory"), exist_ok=True)
+                with open(os.path.join(worker, ".rig/memory/.rig-commit-ok"), "w",
+                          encoding="utf-8") as handle:
+                    handle.write("snapshot fixture\n")
+            except OSError:
+                pass
+            payload = json.dumps({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": command},
+                "cwd": worker,
+            })
+            result = subprocess.run(["bash", hook], input=payload.encode(),
+                                    capture_output=True, cwd=worker, env=env)
+            stderr = result.stderr.decode("utf-8", "replace")
+            if result.returncode == 0:
+                return {"verdict": "allow", "gate": ""}
+            if result.returncode == 2:
+                return {"verdict": "deny", "gate": gate_from_stderr(stderr)}
+            return {"verdict": "error:" + str(result.returncode), "gate": ""}
+        finally:
+            available.put(worker)
 
-    # The hook is independent per command and writes only to os.devnull here,
-    # so the snapshot can fan out without ordering concerns.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        return list(pool.map(one, commands))
+    try:
+        # Parallel classification is safe because no two workers share a
+        # project directory or sentinel path.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(workers)) as pool:
+            return list(pool.map(one, commands))
+    finally:
+        for worker in workers:
+            shutil.rmtree(os.path.dirname(worker), ignore_errors=True)
 
 
 def opencode_verdicts(project, commands, core_path):
