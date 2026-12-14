@@ -49,6 +49,7 @@ Commands:
   rig upgrade reports prune Plan or quarantine old upgrade reports
   rig upgrade backups prune Plan or quarantine old .rig-backup transactions
   rig upgrade quarantine    List, restore, or purge quarantined upgrade state
+  rig uninstall             Plan a clean uninstall; never writes in this version
   rig codex                 Launch Codex with Rig context
   rig claude                Launch Claude Code with Rig context
   rig base-remote           Print the configured base remote (default origin)
@@ -262,6 +263,40 @@ report's rollback_id still refers to) is never pruned.
 Exit codes: 0 done, 3 some paths refused or a layer the chain refuses, 64 bad
 arguments, 69 no such report, stash, or layer state, 70 a restore or quarantine
 step failed.
+EOF
+      ;;
+    uninstall) cat <<'EOF'
+Usage: rig uninstall [--dry-run] [--keep-data] [--json]
+                     [--layer project|global:claude|global:codex|all]
+
+Plans a clean uninstall from the recorded pre-install baseline, the install
+manifest, and the current tree. Nothing is written: --dry-run is the only mode
+this version has, and the destructive actuator is a later slice of #1075.
+
+Every path is classified from evidence, never guessed:
+  Remove    Rig installed it and the bytes still match what it installed.
+  Restore   The path existed before the install; its recorded pre-install
+            bytes are what a future actuator would put back.
+  Left      User-owned prose (CLAUDE.md, memory, tasks, feature docs), a shared
+            directory, anything edited since install, or a path the installer
+            manages but never baselined. Left in place, never destroyed.
+  Refused   The whole layer has no baseline (or an incomplete one), a symlink,
+            a case collision, or a path outside both anchors. Only a refusal
+            makes the plan exit 3.
+
+--layer defaults to project. A project uninstall never touches a global layer:
+global:claude and global:codex are explicit, and `all` selects project plus
+both. --keep-data preserves the Rig runtime state the installer writes under
+the project Rig directory: upgrade-reports/, upgrade-conflicts/, backups/,
+preflight-snapshots/, .rig-backup/, memory/sessions/, memory/tips/, and
+memory/agent-artifacts.jsonl. User prose is kept regardless: it is user-owned,
+not Rig data.
+
+Set RIG_INSTALLER_SRC to a Rig installer checkout when the project is not the
+installer source (installer/uninstall-plan.py is required).
+
+Exit codes: 0 plan is clean, 3 at least one path refused, 64 bad arguments,
+69 the planner or a layer's state is unavailable, 70 a plan could not be read.
 EOF
       ;;
     session) cat <<'EOF'
@@ -9286,6 +9321,267 @@ fail("unexpected upgrade retention action %s" % action)
 PY
 }
 
+# ── Uninstall (#1075) ────────────────────────────────────────────────────────
+# The user-facing surface over the read-only planner
+# (`installer/uninstall-plan.py`). The plan is the planner's own document, never
+# a parallel format: this wrapper only resolves the layer's root, manifest and
+# baseline, runs one planner per selected layer, and renders the rows.
+#
+# It writes nothing. `--dry-run` is accepted for symmetry and is the only mode
+# this version has; the destructive actuator is a later slice of #1075 and is
+# not reachable from here. A path without recorded pre-install evidence is
+# reported as left in place (the planner refuses it), never deleted.
+uninstall() {
+  local root rigdir
+  root="$(rig_root)" || return 3
+  rigdir="$(rig_dir)" || return 3
+  RIG_UNINSTALL_ROOT="$root" \
+  RIG_UNINSTALL_RIG_DIR="$rigdir" \
+  RIG_UNINSTALL_INSTALLER="${RIG_INSTALLER_SRC:-$root}" \
+  RIG_UNINSTALL_HOME="$HOME" \
+  RIG_UNINSTALL_CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}" \
+  RIG_UNINSTALL_CODEX_HOME="${CODEX_HOME:-}" \
+    python3 - "$@" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.realpath(os.environ["RIG_UNINSTALL_ROOT"])
+RIG_DIR = os.path.realpath(os.environ["RIG_UNINSTALL_RIG_DIR"])
+INSTALLER = os.path.realpath(os.environ["RIG_UNINSTALL_INSTALLER"])
+HOME = os.path.realpath(os.path.expanduser(os.environ.get("RIG_UNINSTALL_HOME") or "~"))
+CLAUDE_CONFIG_DIR = (os.environ.get("RIG_UNINSTALL_CLAUDE_CONFIG_DIR") or "").strip().rstrip("/")
+CODEX_HOME = (os.environ.get("RIG_UNINSTALL_CODEX_HOME") or "").strip().rstrip("/")
+
+PLANNER = os.path.join(INSTALLER, "installer", "uninstall-plan.py")
+LAYER_NAMES = ("project", "global:claude", "global:codex")
+SECTIONS = (
+    ("delete", "Remove"),
+    ("restore", "Restore to its pre-install bytes"),
+    ("keep", "Left in place"),
+    ("refuse", "Refused - left in place, nothing proven safe"),
+    ("ignore", "Nothing to do"),
+)
+
+args = sys.argv[1:]
+AS_JSON = "--json" in args
+KEEP_DATA = "--keep-data" in args
+layer_mode = "project"
+
+
+def fail(code, message, status=64):
+    """Emit the CLI's established failure shape and exit.
+
+    `error` is a stable code (`usage`, `unavailable`, `planner-failed`) and
+    `message` is the prose, matching `usage_error()` and `unavailable()` in the
+    bash dispatcher rather than putting prose in `error`.
+    """
+    if AS_JSON:
+        print(json.dumps({"ok": False, "command": "uninstall",
+                          "error": code, "message": message},
+                         sort_keys=True, separators=(",", ":")))
+    else:
+        sys.stderr.write("rig: %s\n" % message)
+    sys.exit(status)
+
+
+index = 0
+while index < len(args):
+    argument = args[index]
+    if argument in ("--json", "--dry-run", "--keep-data"):
+        index += 1
+        continue
+    if argument == "--layer":
+        if index + 1 >= len(args) or args[index + 1].startswith("-"):
+            fail("usage", "--layer requires a value")
+        layer_mode = args[index + 1]
+        index += 2
+        continue
+    fail("usage", "unexpected argument: %s" % argument)
+
+if layer_mode not in LAYER_NAMES + ("all",):
+    fail("usage", "--layer must be project, global:claude, global:codex, or all")
+
+if not os.path.isfile(PLANNER):
+    fail("unavailable", "set RIG_INSTALLER_SRC to a Rig installer checkout "
+         "(installer/uninstall-plan.py is required)", 69)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def recorded_root(path):
+    document = read_json(path)
+    if isinstance(document, dict):
+        anchor = document.get("anchor")
+        if isinstance(anchor, dict) and isinstance(anchor.get("root"), str):
+            return anchor["root"]
+    return None
+
+
+def project_layer():
+    """The project layer always lives where `.rigpath` points (#1075)."""
+    return {
+        "layer": "project",
+        "root": ROOT,
+        "rig_dir": RIG_DIR,
+        "baseline": os.path.join(RIG_DIR, "memory", "install-baseline.json"),
+        "manifest": os.path.join(RIG_DIR, "memory", ".rig-manifest.json"),
+    }
+
+
+def global_layer(host):
+    """Resolve one global layer exactly as install.sh does (#706, #828).
+
+    The baseline names the root it was captured against, so a relocated or
+    later-changed environment still plans the tree that was actually installed.
+    The Codex manifest sits under the Codex global manifest root (`~/.agents`
+    by default), which is not always the layer's path base.
+    """
+    baseline = os.path.join(HOME, ".rig", "install-baselines", "global-%s.json" % host)
+    anchor_root = recorded_root(baseline)
+    if host == "claude":
+        root = os.path.realpath(anchor_root or CLAUDE_CONFIG_DIR
+                                or os.path.join(HOME, ".claude"))
+        manifest_root = root
+    else:
+        manifest_root = os.path.realpath(CODEX_HOME or os.path.join(HOME, ".agents"))
+        root = os.path.realpath(anchor_root or CODEX_HOME or HOME)
+    candidates = [os.path.join(manifest_root, ".rig-global-manifest.json")]
+    if root != manifest_root:
+        candidates.append(os.path.join(root, ".rig-global-manifest.json"))
+    manifest = next((path for path in candidates if os.path.exists(path)), candidates[0])
+    return {
+        "layer": "global:" + host,
+        "root": root,
+        "baseline": baseline,
+        "manifest": manifest,
+    }
+
+
+def plan_layer(layer):
+    installed = os.path.exists(layer["manifest"]) or os.path.exists(layer["baseline"])
+    if not installed:
+        # Idempotency: a layer that was never installed (or is already gone)
+        # has no plan and no candidates. `rig uninstall` twice is a no-op.
+        return {
+            "layer": layer["layer"],
+            "root": layer["root"],
+            "rig_dir": layer.get("rig_dir"),
+            "installed": False,
+            "plan": None,
+        }
+    command = [sys.executable, PLANNER, "--root", layer["root"], "--json"]
+    if layer.get("rig_dir"):
+        command += ["--rig-dir", layer["rig_dir"]]
+    if os.path.exists(layer["baseline"]):
+        command += ["--baseline", layer["baseline"]]
+    if os.path.exists(layer["manifest"]):
+        command += ["--manifest", layer["manifest"]]
+    if KEEP_DATA:
+        command.append("--keep-data")
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", errors="replace", check=False)
+    if result.returncode not in (0, 3):
+        fail("unavailable" if result.returncode == 69 else "planner-failed",
+             "uninstall planner failed for the %s layer (%d): %s"
+             % (layer["layer"], result.returncode,
+                result.stderr.strip() or "no output"),
+             69 if result.returncode == 69 else 70)
+    try:
+        document = json.loads(result.stdout)
+    except ValueError as exc:
+        fail("planner-failed",
+             "uninstall planner returned invalid JSON for the %s layer: %s"
+             % (layer["layer"], exc), 70)
+    if (not isinstance(document, dict)
+            or not isinstance(document.get("rows"), list)
+            or not isinstance(document.get("plan_sha256"), str)):
+        fail("planner-failed",
+             "uninstall planner returned no plan for the %s layer" % layer["layer"], 70)
+    return {
+        "layer": layer["layer"],
+        "root": layer["root"],
+        "rig_dir": layer.get("rig_dir"),
+        "installed": installed,
+        "plan": document,
+    }
+
+
+selected = LAYER_NAMES if layer_mode == "all" else (layer_mode,)
+layers = [project_layer() if name == "project" else global_layer(name.split(":", 1)[1])
+          for name in selected]
+results = [plan_layer(layer) for layer in layers]
+blocked = any(row["plan"] and row["plan"].get("status") != "ok" for row in results)
+
+
+def render(row, lines):
+    plan = row["plan"]
+    lines.append("Uninstall plan (%s) - dry run, nothing will be written" % row["layer"])
+    lines.append("  root      %s" % row["root"])
+    if row.get("rig_dir"):
+        lines.append("  rig dir   %s" % row["rig_dir"])
+    if not row["installed"]:
+        lines.append("  status    no Rig install recorded here; nothing to do")
+        return
+    lines.append("  baseline  %s" % plan.get("baseline"))
+    counts = {action: 0 for action, _ in SECTIONS}
+    for item in plan["rows"]:
+        if item.get("action") in counts:
+            counts[item["action"]] += 1
+    lines.append("  summary   %d remove, %d restore, %d left, %d refused, %d already clean"
+                 % (counts["delete"], counts["restore"], counts["keep"],
+                    counts["refuse"], counts["ignore"]))
+    if plan.get("baseline") == "missing":
+        lines.append("  no recorded pre-install baseline for this layer: no path can be")
+        lines.append("  proven removable, so every candidate below is inventoried and kept.")
+    if KEEP_DATA:
+        lines.append("  keep-data Rig runtime state (sessions, tips, upgrade reports,")
+        lines.append("            backups) is preserved even when the plan would remove it.")
+    for action, title in SECTIONS:
+        entries = [item for item in plan["rows"] if item.get("action") == action]
+        if not entries:
+            continue
+        lines.append("")
+        lines.append("%s (%d)" % (title, len(entries)))
+        for item in entries:
+            lines.append("  %s  [%s]" % (item.get("path"), item.get("reason")))
+    lines.append("")
+    lines.append("plan sha256 %s" % plan.get("plan_sha256"))
+
+
+if AS_JSON:
+    if len(results) == 1:
+        payload = {"ok": not blocked, "command": "uninstall", "dry_run": True,
+                   "keep_data": KEEP_DATA}
+        payload.update(results[0])
+        if payload.get("rig_dir") is None:
+            payload.pop("rig_dir", None)
+    else:
+        payload = {"ok": not blocked, "command": "uninstall", "dry_run": True,
+                   "keep_data": KEEP_DATA, "layers": results}
+    print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+else:
+    lines = []
+    for row in results:
+        render(row, lines)
+        lines.append("")
+    lines.append("No changes were made: this version plans only and never writes.")
+    if KEEP_DATA:
+        lines.append("--keep-data preserves Rig runtime state under the project Rig directory.")
+    sys.stdout.write("\n".join(lines).rstrip() + "\n")
+    if blocked:
+        sys.stderr.write("rig: the plan refuses at least one path; see the refusal section above\n")
+sys.exit(3 if blocked else 0)
+PY
+}
+
 # Print help for one subcommand. Returns 1 when the subcommand has no help
 # text, so the caller can fall through to its usual usage error.
 subcommand_help() {
@@ -9631,6 +9927,7 @@ main() {
     claude) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help claude; else launch_claude "$@"; fi;;
     codex) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help codex; else launch_codex "$@"; fi;;
     plan) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help plan; else rig_plan "$@"; fi;;
+    uninstall) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help uninstall; else uninstall "$@"; fi;;
     doctor) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help doctor; else doctor "$@"; fi;;
     connector) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help connector; else exec "$(dirname "${BASH_SOURCE[0]}")/rig-connector-preflight" "$@"; fi;;
     worktree) shift

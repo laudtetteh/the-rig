@@ -12,14 +12,14 @@
   {
    "command": "\"$REPO/bin/rig\" --help            # /rig-do --help\n\"$REPO/bin/rig\" <verb> --help     # /rig-do <verb> --help",
    "hook": "allow",
-   "line": 117,
+   "line": 118,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-do.md"
   },
   {
    "command": "cd <REPO> && bin/rig claude <args...>\ncd <REPO> && bin/rig codex <args...>",
    "hook": "allow",
-   "line": 142,
+   "line": 143,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-do.md"
   },

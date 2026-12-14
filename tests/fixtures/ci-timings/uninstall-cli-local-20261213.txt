@@ -1,0 +1,21 @@
+# rig uninstall CLI (#1075) — focused local Bats wall time, 2026-12-13
+# command: bats --timing tests/test_uninstall_cli.bats
+# host: Darwin x86_64
+
+1..9
+ok 1 rig uninstall --help documents the verb and exits 0 in 945ms
+ok 2 external tracking: the plan reads the baseline from the external Rig tree in 1526ms
+ok 3 a dry run writes nothing and a second run is byte-identical in 2617ms
+ok 4 a missing external baseline refuses with an inventory instead of guessing in 1355ms
+ok 5 --keep-data preserves the real runtime state dirs and keeps user prose either way in 2244ms
+ok 6 a global-only layer is planned on request and never implied by the project layer in 2971ms
+ok 7 an uninstalled project is a no-op, not an error in 1571ms
+ok 8 a clean install exits 0: managed-but-unbaselined paths are kept, not refused in 1803ms
+ok 9 bad flags are usage errors with the shared error shape and a missing planner is unavailable in 2462ms
+
+# setup_file installs the external-tracking fixture once with install.sh (~59 s
+# of the total; the install is the fixture, not overhead). Per-test times above
+# sum to ~14 s. Review fixes added the clean-install and keep-data cases.
+# wall time: 87.5 s (cold), 70.6 s (warm, second run), ~75 s after review fixes
+# provisional weight: 90.0 s (above the cold local run; replace with the first
+# measured hosted per-file TAP timing)
