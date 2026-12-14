@@ -31,9 +31,11 @@ the record is filled rather than skipped.
 `--from` is the installed version used for each step's `FLOOR` check and for
 the reported range; it does not filter steps. A layer older than a step's
 `FLOOR` is refused with `below-floor` and the exact uncovered range. A
-recorded step is reported `already-applied` and its functions are not called,
-so replaying a completed chain is a true no-op. `migrations` is an application
-log, not a sorted set: ids are appended in the order they ran.
+recorded step is reported `already-applied` and its `apply`/`postcondition` are
+not called. Its read-only `precondition` may be evaluated again so a replay can
+report the paths it considers current and let the caller repair a stale
+manifest baseline. `migrations` is an application log, not a sorted set: ids
+are appended in the order they ran.
 
 State is the #924 record and nothing else. This runner loads
 `installer/rig-state.py` and reuses its validator, canonical serializer and
@@ -41,12 +43,13 @@ atomic writer; it appends ids to the existing document's `migrations` list and
 leaves every other key untouched. The `.rig-manifest` sidecar stays the
 per-file provenance authority.
 
-Wiring slice (not this one): `install.sh` still owns the upgrade transaction,
-so the step that adopts #835 deliberately does not open a backup/journal entry
-or rewrite the manifest. A later slice must call this runner before the file
-copy loop and, for any step that rewrites a file, write the manifest entry and
-journal exactly as #835 does, then let the copy loop see the migrated shape.
-Without that, a rewritten global brain keeps a stale manifest baseline.
+Wiring: `install.sh` owns the upgrade transaction. It calls this runner before
+the file copy loop and, for any step that rewrites a file, writes the manifest
+entry under the layer-root rel and records a report artifact; the step itself
+opens no backup entry. A recorded step's read-only `precondition` is re-read on
+a replay so a baseline left stale by a crash between the atomic replace and the
+manifest write can be repaired. There is no content backup: the step is
+idempotent, so recovery re-derives the content.
 
 Failure is closed and structured: one canonical JSON object on stderr, exit 2,
 and no step is recorded unless its postcondition held. Every refusal after the
@@ -463,6 +466,25 @@ def result_of(command, args, setup, reports, applied, dry_run):
     }
 
 
+def recorded_details(step, context):
+    """Return a recorded step's current precondition details, read-only.
+
+    `apply()` and `postcondition()` never run for an id the state already
+    records, so a replay has no path to repair a stale manifest baseline with.
+    `precondition()` is the read-only half of the contract; asking it again is
+    how the caller learns which file the step considers current. A failure here
+    is not a refusal: the repair is optional and the replay is still a no-op.
+    """
+    try:
+        raw = step["module"].precondition(context)
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    details = raw.get("details")
+    return details if isinstance(details, dict) else None
+
+
 def run_apply(args):
     setup = prepare(args)
     state_module = setup["state_module"]
@@ -471,8 +493,13 @@ def run_apply(args):
     applied_now = []
     for step in setup["selected"]:
         if step["id"] in setup["recorded"]:
+            details = recorded_details(
+                step, context_for(args, setup, step, True)
+            )
             reports.append(
-                step_report(step, "already-applied", "recorded in the state file")
+                step_report(
+                    step, "already-applied", "recorded in the state file", details
+                )
             )
             continue
         context = context_for(args, setup, step, bool(args.dry_run))

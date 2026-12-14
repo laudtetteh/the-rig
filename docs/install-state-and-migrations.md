@@ -8,12 +8,13 @@ Two upgrade features shipped for issues #924 and #925: a per-layer install state
 record and an ordered migration runner. They are related but not yet a complete
 upgrade path.
 
-**Current status.** `install.sh` writes the state record after a successful run.
-The migration runner ships as a standalone tool but **is not wired into the
-install or upgrade path**: `install.sh` never invokes `installer/migrations.py`.
-Historical-base resolution (`resolve_historical_base()` in `install.sh` and
-`installer/resolve-historical-base.py`) is still the upgrade mechanism. The
-wiring slice for #925, and the authority decision for #924 A2, remain open.
+**Current status.** `install.sh` writes the state record after a successful run
+and, on an upgrade, applies the versioned migration chain for each global layer
+before that layer's copy loop. Historical-base resolution
+(`resolve_historical_base()` in `install.sh` and
+`installer/resolve-historical-base.py`) remains in the upgrade path until the
+chain has a release of evidence behind it. Project-layer wiring and the
+authority decision for #924 A2 remain open.
 
 ---
 
@@ -69,8 +70,8 @@ no-op upgrade leaves the file byte-identical. When a run changes any other
 field, that run's timestamp replaces it.
 
 `migrations` is the application log the migration runner appends to. The
-installer preserves an existing list unchanged; because the runner is not wired
-into `install.sh`, a newly created record starts empty.
+installer preserves an existing list unchanged; a newly created record starts
+empty because a fresh layer has no migrations to record yet.
 
 ### Write behavior
 
@@ -116,8 +117,9 @@ record as a replacement for the other two.
 ## The migration runner
 
 `installer/migrations.py` applies ordered, idempotent upgrade steps and records
-the result in the state file. It is a standalone command; nothing in
-`install.sh` calls it yet.
+the result in the state file. `install.sh` calls `apply` once per global layer,
+under its writer lock and before that layer's copy loop; the read-only
+`rig upgrade migrations` surface uses `plan`.
 
 ### Commands
 
@@ -166,7 +168,9 @@ A step's `precondition` decides what happens:
   satisfied for this layer.
 - `mismatch` — stop the chain; the layer is in a shape the step will not touch.
 
-A recorded step is reported `already-applied` and its functions are not called.
+A recorded step is reported `already-applied`; its `apply` and `postcondition`
+are not called, and its read-only `precondition` is re-read only so the caller
+can report (and repair) the paths it considers current.
 The `migrations` list is an application log, not a sorted set: ids are appended
 in the order they ran.
 
@@ -209,13 +213,25 @@ appends are not protected by this check.
   as `CLAUDE.md.rig-new` for a manual merge; `skip` when that sidecar already
   matches the current template.
 
-### What the runner does not do yet
+### What the runner does not do
 
 The shipped step rewrites files atomically but opens no backup/journal entry and
-writes no manifest entry. `install.sh` still owns the upgrade transaction, so the
-wiring slice must integrate the runner before the file-copy loop and, for any
-step that rewrites a file, write the manifest entry and journal the way #835
-does. Until then, a migrated global brain would keep a stale manifest baseline.
+writes no manifest entry. `install.sh` supplies the layer facts around it: it
+runs the chain before the file-copy loop, passes the pre-run installed version
+explicitly for each step's `FLOOR`, writes the new manifest baseline for every
+path a step rewrote, and records a report artifact so the run's journal names
+the change. A legacy layer with no state record keeps the copy-loop behavior
+until its first recorded run. A crash between the runner's atomic replace and
+the manifest write is repaired on the next run: the recorded step's read-only
+`precondition` still names the file and `install.sh` rewrites the stale
+baseline, so provenance heals instead of skipping forever.
+
+Two limits remain. A rewritten file's pre-migration bytes are not copied into
+`.rig-backup`, so recovery restores provenance, not content; the idempotent
+step re-derives the content. The chain is wired for the Claude and Codex global
+layers only: the one shipped step migrates the global brain, and applying it at
+a project root would write the global core beside the project brain, so
+project-layer wiring waits for a project-layer step.
 
 ---
 
