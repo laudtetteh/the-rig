@@ -22,15 +22,14 @@ A symlinked or non-regular `CLAUDE.md` is a skip, matching #835: that function
 bails out and lets the copy loop classify the destination as a conflict. The
 chain must not halt on a shape it cannot write through.
 
-Wiring slice (not this one): this step writes atomically in place and opens no
-backup/journal entry, because `install.sh` still owns the upgrade transaction.
-It also deliberately writes no manifest entry. The next slice must, for this
-step, do both the way #835 does -- `_upgrade_write` under the guard base and
-`write_manifest_entry` with the new hash -- because the global `CLAUDE.md` is
-user-owned: the ordinary upgrade path preserves user-owned files and will not
-re-derive a fresh baseline for a file it did not copy. Without that wiring the
-migrated brain keeps a stale manifest baseline and the next upgrade reports it
-as customized.
+Wiring: this step writes atomically in place and opens no backup/journal
+entry, because `install.sh` still owns the upgrade transaction. `install.sh`
+does the manifest half after the step runs: it writes `write_manifest_entry` with
+the post-step hash under the layer-root rel, so the next upgrade does not treat
+the migrated brain as customized, and a re-run repairs a baseline left stale by
+a crash between the atomic replace and that write. There is deliberately no
+content backup: recovery re-derives the content from this idempotent step, and
+the file is never partially written.
 """
 
 import hashlib
@@ -109,13 +108,20 @@ def precondition(context):
     installed = _sha256_file(path)
     template = _template_hash(context)
     if installed == template:
-        return _decision("skip", "already the split core")
+        # `path` lets a replay repair a stale manifest baseline: this file is
+        # the shipped core, so the manifest row must name it and hold this hash.
+        return _decision("skip", "already the split core", path=path)
     if installed in PRE_SPLIT_HASHES:
         return _decision(
             "apply", "installed brain is a known unmodified pre-split template"
         )
     if os.path.isfile(sidecar) and _sha256_file(sidecar) == template:
-        return _decision("skip", "the split core is already written beside it")
+        return _decision(
+            "skip",
+            "the split core is already written beside it",
+            path=path,
+            sidecar=sidecar,
+        )
     return _decision(
         "apply",
         "brain is customized or not a known shipped template; keeping it",

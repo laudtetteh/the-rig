@@ -6423,6 +6423,17 @@ migrate_pre_split_global_brain() {
   [[ "$rel" == "CLAUDE.md" && "$manifest_file" == "$GLOBAL_MANIFEST_FILE" ]] || return 1
   [[ -f "$dest" && ! -L "$dest" ]] || return 1
 
+  # #925: the versioned chain runs before the copy loop. When it migrated this
+  # brain it already wrote the manifest entry and the report artifact, so the
+  # copy loop must count the file as updated instead of re-classifying the
+  # freshly written core as a user-owned skip (which an agent upgrade reports
+  # as refused). A customized brain is not written by the chain, so it still
+  # falls through to the preserve-and-sidecar path below.
+  if was_written_this_run "$dest"; then
+    record_upgrade_result updated "$rel"
+    return 0
+  fi
+
   local new_hash dest_hash sidecar
   new_hash="$(sha256_file "$src")"
   dest_hash="$(sha256_file "$dest")"
@@ -7833,6 +7844,279 @@ warn_upgrade_without_baseline() {
   fi
 }
 
+# ── VERSIONED UPGRADE MIGRATIONS (#925) ──────────────────────────────────────
+# The ordered chain in installer/migrations/ replaces proving a historical base
+# by rendering old release tags. installer/migrations.py owns the chain and
+# records every id it applies in the layer's #924 state file; install.sh owns
+# the upgrade transaction, so the chain runs here -- under the global writer
+# lock and before the copy loop -- and this script supplies the two things the
+# runner deliberately does not do:
+#
+#   * the pre-run installed version, read from the live stamp (or the state
+#     record for a global layer, which has no .rig/VERSION) before this run
+#     rewrites it. The record's installer_version names the version that
+#     *completed* the last run, so passing it back would hide a step's FLOOR on
+#     the first post-#924 upgrade;
+#   * the manifest baseline and a report entry for every path a step rewrote,
+#     so a later upgrade does not report the migrated file as customized.
+#
+# Fail closed but read-only first: `plan` runs the same selection and FLOOR
+# checks without writing, so below-floor, state-from-newer-installer and a
+# precondition mismatch abort before the runner (or the copy loop) touches a
+# single file. A refusal relays the runner's canonical JSON error verbatim.
+#
+# Only a layer with an existing state record can migrate: a pre-#924 layer has
+# nowhere to record an id and no pre-run version to check a FLOOR against, so
+# it keeps the legacy copy-loop behavior and gets its first record at the end
+# of this run.
+#
+# The only shipped step migrates the *global* brain: applied to a project root
+# it would write the global core beside the project brain. The helper is
+# layer-agnostic, but this slice calls it for the two global layers only.
+upgrade_migrations_version_le() {
+  python3 - "$1" "$2" <<'PY'
+import re
+import sys
+
+def parse(value):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", value or "")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+left, right = parse(sys.argv[1]), parse(sys.argv[2])
+raise SystemExit(0 if left is not None and right is not None and left <= right else 1)
+PY
+}
+
+# Print the version this layer was at before the run. The live stamp wins when
+# the layer has one; a global layer only has the state record, which has not
+# been rewritten yet at this point in the run. Exit 1 when neither is usable.
+upgrade_migrations_pre_run_version() {
+  python3 - "$1" "${2:-}" <<'PY'
+import json
+import re
+import sys
+
+state_path, stamp_path = sys.argv[1:3]
+version = re.compile(r"^\d+\.\d+\.\d+$")
+if stamp_path:
+    try:
+        with open(stamp_path, "r", encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except (OSError, UnicodeError):
+        value = ""
+    if version.match(value):
+        print(value)
+        raise SystemExit(0)
+try:
+    with open(state_path, "r", encoding="utf-8") as handle:
+        value = json.load(handle).get("installer_version")
+except (OSError, UnicodeError, ValueError):
+    raise SystemExit(1)
+if not isinstance(value, str) or not version.match(value):
+    raise SystemExit(1)
+print(value)
+PY
+}
+
+upgrade_migrations_refuse() {
+  local label="$1" error_file="$2"
+  error "Versioned migrations refused the ${label} layer; the upgrade stopped before any file in that layer was copied."
+  if [[ -s "$error_file" ]]; then
+    cat "$error_file" >&2
+  else
+    printf '%s\n' '{"error":{"code":"migration-refused","message":"the migration runner refused this layer"},"ok":false}' >&2
+  fi
+}
+
+# run_upgrade_migrations LABEL STATE ROOT MANIFEST BASE [VERSION-STAMP]
+run_upgrade_migrations() {
+  local label="$1" state="$2" root="$3" manifest_file="$4" base="$5"
+  local stamp="${6:-}"
+  [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
+  # agent-plan classifies only: it must not write state, manifest, or files.
+  [[ "$AGENT_DRY_RUN" != true ]] || return 0
+  [[ -f "$state" ]] || return 0
+  [[ -n "$base" && -n "$manifest_file" ]] || return 0
+  [[ -n "$INSTALLER_VERSION" && "$INSTALLER_VERSION" != unknown ]] || return 0
+
+  local version plan_file error_file apply_file
+  if ! version="$(upgrade_migrations_pre_run_version "$state" "$stamp")"; then
+    warn "Versioned migrations skipped for the ${label} layer: its pre-run version is unknown."
+    return 0
+  fi
+  # A downgrade has no forward chain to run. Refuse to spend the chain's
+  # invalid-range error on it: the legacy copy path has always allowed the tree
+  # to be rewritten downward.
+  if ! upgrade_migrations_version_le "$version" "$INSTALLER_VERSION"; then
+    warn "Versioned migrations skipped for the ${label} layer: ${version} is newer than installer ${INSTALLER_VERSION}."
+    return 0
+  fi
+
+  plan_file="$(rig_temp_file "migrations-plan-${label//[^A-Za-z0-9]/_}")"
+  error_file="$(rig_temp_file "migrations-error-${label//[^A-Za-z0-9]/_}")"
+  if ! python3 "$SCRIPT_DIR/installer/migrations.py" plan \
+      --state "$state" --root "$root" \
+      --from "$version" --to "$INSTALLER_VERSION" --json \
+      >"$plan_file" 2>"$error_file"; then
+    upgrade_migrations_refuse "$label" "$error_file"
+    return 2
+  fi
+  # A mismatch is a plan decision, not a runner failure, so surface it in the
+  # same structured shape before apply can record an earlier step.
+  if ! python3 - "$plan_file" >/dev/null <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    plan = json.load(handle)
+steps = plan.get("steps") or []
+for step in steps:
+    if step.get("status") == "mismatch":
+        refusal = {
+            "ok": False,
+            "error": {
+                "code": "precondition-mismatch",
+                "message": "migration %s refuses this layer: %s"
+                % (step.get("id"), step.get("reason") or "no reason given"),
+                "migration": step.get("id"),
+                "reason": step.get("reason") or "",
+                "requested": "%s -> %s" % (plan.get("from"), plan.get("to")),
+                "applied": [],
+            },
+        }
+        sys.stderr.write(
+            json.dumps(refusal, sort_keys=True, separators=(",", ":")) + "\n"
+        )
+        raise SystemExit(3)
+PY
+  then
+    # The mismatch branch already wrote its canonical JSON to stderr; the
+    # helper only needs to add the human line and stop.
+    error "Versioned migrations refused the ${label} layer; the upgrade stopped before any file in that layer was copied."
+    return 2
+  fi
+  # Always run `apply`, even when every step is already recorded. The runner
+  # writes nothing for a completed chain, and its recorded-step report carries
+  # the read-only precondition details a provenance repair needs; gating on
+  # "unrecorded steps exist" is exactly what left a stale baseline unhealed
+  # after a crash (review F2).
+  apply_file="$(rig_temp_file "migrations-apply-${label//[^A-Za-z0-9]/_}")"
+  if ! python3 "$SCRIPT_DIR/installer/migrations.py" apply \
+      --state "$state" --root "$root" \
+      --from "$version" --to "$INSTALLER_VERSION" --json \
+      >"$apply_file" 2>"$error_file"; then
+    upgrade_migrations_refuse "$label" "$error_file"
+    return 2
+  fi
+
+  # The runner records the ids and rewrites the files; this loop restores the
+  # two layer facts it does not touch. A path a step rewrote must get a new
+  # manifest baseline (or the next upgrade calls it customized) and a report
+  # entry (or the change is invisible to the run's journal). A sidecar the step
+  # created is reported but stays out of the manifest: it is not Rig-owned.
+  local status layer_rel base_rel path pre_hash post_hash post_mode rows
+  if ! rows="$(python3 - "$apply_file" "$root" "$base" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+apply_path, root, base = sys.argv[1:4]
+
+def digest(path):
+    try:
+        with open(path, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return ""
+
+with open(apply_path, "r", encoding="utf-8") as handle:
+    result = json.load(handle)
+for step in result.get("steps") or []:
+    status = step.get("status")
+    if status not in ("applied", "skipped", "already-applied"):
+        continue
+    details = step.get("details")
+    if not isinstance(details, dict):
+        continue
+    path = details.get("path")
+    if not isinstance(path, str) or os.path.islink(path) or not os.path.isfile(path):
+        continue
+    # Two rels: the manifest and the copy loop key a layer file relative to the
+    # layer root ("CLAUDE.md"); the upgrade report keys it relative to the
+    # guard base actually written (".claude/CLAUDE.md"). Using the base rel for
+    # the manifest writes a phantom ".claude/CLAUDE.md" key and leaves the real
+    # row stale, which is the #1115 review's F1.
+    layer_rel = os.path.relpath(path, root)
+    base_rel = os.path.relpath(path, base)
+    if layer_rel.startswith(".." + os.sep) or layer_rel == "..":
+        continue
+    if base_rel.startswith(".." + os.sep) or base_rel == "..":
+        continue
+    sidecar = details.get("sidecar")
+    if isinstance(sidecar, str) and os.path.isfile(sidecar):
+        # A preserved brain: only the first run creates the sidecar, and the
+        # brain's manifest baseline must never be re-pointed at user content.
+        if status != "applied":
+            continue
+        side_layer = os.path.relpath(sidecar, root)
+        side_base = os.path.relpath(sidecar, base)
+        if side_layer.startswith(".." + os.sep) or side_base.startswith(".." + os.sep):
+            continue
+        print("\x1e".join(("sidecar", side_layer, side_base, sidecar, "",
+                           digest(sidecar))))
+        continue
+    pre_hash = details.get("previous_sha256") if status == "applied" else ""
+    if not isinstance(pre_hash, str):
+        pre_hash = ""
+    print("\x1e".join((status, layer_rel, base_rel, path, pre_hash,
+                       digest(path))))
+PY
+)"; then
+    error "Versioned migrations applied to the ${label} layer but their result could not be read; the manifest was not refreshed."
+    return 2
+  fi
+  if [[ -z "$rows" ]]; then
+    return 0
+  fi
+  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash; do
+    [[ -n "$path" ]] || continue
+    post_mode="$(manifest_artifact_mode "$path")"
+    if [[ "$status" == "sidecar" ]]; then
+      record_report_artifact "created" "$base" "$base_rel" \
+        "" "" "absent" "$post_hash" "$post_mode" "file" ""
+      info "Migration sidecar written: ${layer_rel}"
+      continue
+    fi
+    if [[ "$status" == "applied" ]]; then
+      record_report_artifact "modified" "$base" "$base_rel" \
+        "$pre_hash" "$post_mode" "file" "$post_hash" "$post_mode" "file" ""
+      if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
+        error "Versioned migrations rewrote ${layer_rel} but its manifest entry could not be written."
+        return 2
+      fi
+      mark_written_this_run "$path"
+      success "Migrated: ${layer_rel} (versioned migration chain)"
+      continue
+    fi
+    # skipped / already-applied: the id is recorded, but a crash between the
+    # runner's atomic replace and this manifest write leaves the baseline
+    # stale. A re-run must heal it instead of reporting a no-op forever. The
+    # step's current shape is the authority: these rows only exist when the
+    # precondition named a regular file as already the shipped content.
+    if [[ "$(read_manifest_hash "$layer_rel" "$manifest_file")" == "$post_hash" ]]; then
+      continue
+    fi
+    if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
+      error "Versioned migrations could not repair the manifest baseline for ${layer_rel}."
+      return 2
+    fi
+    mark_written_this_run "$path"
+    info "Repaired manifest baseline: ${layer_rel}"
+  done <<< "$rows"
+  return 0
+}
+
 # ── BASE BRANCH PRE-FLIGHT ───────────────────────────────────────────────────
 # Reject an unusable base branch before the global layer writes anything
 # (issue #659). The project layer re-resolves it once the target is final;
@@ -7913,6 +8197,22 @@ if [[ "$DO_GLOBAL" == true && "$GLOBAL_AGENT" != none ]]; then
     if ! python3 "$SCRIPT_DIR/installer/codex-global-brain.py" check --file "$_codex_agents_file" >/dev/null; then
       error "Refusing to update the Codex global pointer block; $_codex_agents_file was left unchanged."
       exit 1
+    fi
+  fi
+
+  # ── VERSIONED MIGRATIONS (#925) ────────────────────────────────────────────
+  # Under the writer lock, before the first global copy. A refusal here exits
+  # with the runner's canonical error and leaves the layer unwritten.
+  if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
+    if has_agent "$GLOBAL_AGENT" claude; then
+      run_upgrade_migrations "global:claude" \
+        "$CLAUDE_CONFIG_ROOT/.rig-state.json" "$CLAUDE_CONFIG_ROOT" \
+        "$GLOBAL_MANIFEST_FILE" "$CLAUDE_GUARD_BASE" "" || exit 2
+    fi
+    if has_agent "$GLOBAL_AGENT" codex; then
+      run_upgrade_migrations "global:codex" \
+        "$CODEX_GLOBAL_ROOT/.rig-state.json" "$CODEX_GLOBAL_ROOT" \
+        "$CODEX_GLOBAL_MANIFEST_FILE" "$CODEX_GLOBAL_BASE" "" || exit 2
     fi
   fi
 
