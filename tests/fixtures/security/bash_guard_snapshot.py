@@ -9,7 +9,10 @@ of the guard:
     through the real Claude PreToolUse hook and through the OpenCode guard core,
     and compares the two verdicts with the committed snapshot. An added,
     removed, or changed fence fails without a deliberate snapshot update, and
-    the failure names the file, line number, and command.
+    the failure names the file, line number, and command. A fence that only
+    moved to a different start line — every (path, command, hook, opencode)
+    tuple unchanged — passes with a notice, because an offset carries no
+    security signal (#1120).
   * `--cases` runs tests/fixtures/security/bash-guard-cases.json through both
     surfaces. The table is shared so the two implementations cannot drift.
   * `--update` regenerates the snapshot from the current tree.
@@ -20,6 +23,7 @@ Usage:
     python3 tests/fixtures/security/bash_guard_snapshot.py --update
 """
 import argparse
+import collections
 import concurrent.futures
 import glob
 import json
@@ -386,6 +390,20 @@ def update(hook_path, core_path, snapshot_path=SNAPSHOT):
     return 0
 
 
+def verdict_multiset(entries):
+    """The part of a fence that carries the security signal.
+
+    Identity is the path plus the command text; the signal is both surface
+    verdicts plus the Claude-only gate. The start line is deliberately absent:
+    adding a row above a fence shifts every fence below it without changing
+    what runs or what either surface decides (#1120).
+    """
+    return collections.Counter(
+        (entry["path"], entry["command"], entry["hook"], entry["opencode"],
+         entry.get("gate", ""))
+        for entry in entries)
+
+
 def check(hook_path, core_path, snapshot_path=SNAPSHOT):
     expected = load_snapshot(snapshot_path)
     if expected is None:
@@ -394,12 +412,15 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
     actual = collect(hook_path, core_path)
     expected_by_key = {(entry["path"], entry["line"], entry["command"]): entry
                        for entry in expected}
-    failures = 0
     differences = 0
     new_denied = 0
     new_allowed = 0
     gated = 0
     seen = set()
+    unmatched = 0
+    # Failure text is held until the offset question is settled: an entry that
+    # only moved to another start line is not a new, removed, or changed fence.
+    report = []
     for entry in actual:
         key = (entry["path"], entry["line"], entry["command"])
         seen.add(key)
@@ -414,42 +435,53 @@ def check(hook_path, core_path, snapshot_path=SNAPSHOT):
                   "  hook=%s opencode=%s" % (key[0], key[1], key[2],
                                             entry["hook"], entry["opencode"]))
         if want is None:
+            unmatched += 1
             # A complete inventory detects both new denials and new commands
             # that need an explicit verdict recorded before shipping.
             if "deny" in (entry["hook"], entry["opencode"]):
                 new_denied += 1
-                failures += 1
-                print("BASH GUARD NEW DENIED FENCE\n  %s:%s\n  command: %s\n"
-                      "  hook=%s opencode=%s gate=%s"
-                      % (key[0], key[1], key[2], entry["hook"],
-                         entry["opencode"], entry.get("gate", "")))
+                report.append("BASH GUARD NEW DENIED FENCE\n  %s:%s\n  command: %s\n"
+                              "  hook=%s opencode=%s gate=%s"
+                              % (key[0], key[1], key[2], entry["hook"],
+                                 entry["opencode"], entry.get("gate", "")))
             else:
                 new_allowed += 1
-                failures += 1
-                print("BASH GUARD NEW ALLOWED FENCE\n  %s:%s\n  command: %s"
-                      % key)
+                report.append("BASH GUARD NEW ALLOWED FENCE\n  %s:%s\n  command: %s"
+                              % key)
             continue
         if (want["hook"] != entry["hook"] or want["opencode"] != entry["opencode"]
                 or want.get("gate") != entry.get("gate")):
-            failures += 1
-            print("BASH GUARD SNAPSHOT MISMATCH\n  %s:%s\n  command: %s\n"
-                  "  snapshot: hook=%s opencode=%s gate=%s\n"
-                  "  actual:   hook=%s opencode=%s gate=%s"
-                  % (key[0], key[1], key[2], want["hook"], want["opencode"],
-                     want.get("gate"), entry["hook"], entry["opencode"],
-                     entry.get("gate")))
+            report.append("BASH GUARD SNAPSHOT MISMATCH\n  %s:%s\n  command: %s\n"
+                          "  snapshot: hook=%s opencode=%s gate=%s\n"
+                          "  actual:   hook=%s opencode=%s gate=%s"
+                          % (key[0], key[1], key[2], want["hook"], want["opencode"],
+                             want.get("gate"), entry["hook"], entry["opencode"],
+                             entry.get("gate")))
     for key in expected_by_key.keys() - seen:
-        failures += 1
-        print("BASH GUARD REMOVED FENCE\n  %s:%s\n  command: %s" % key)
+        report.append("BASH GUARD REMOVED FENCE\n  %s:%s\n  command: %s" % key)
+    if report:
+        if verdict_multiset(actual) == verdict_multiset(expected):
+            # Every fence the snapshot knows is still here, with the same
+            # command and the same two verdicts, and no fence is unaccounted
+            # for. The only difference is where the fences start, so there is
+            # no security signal to report. Anything else — an added, removed,
+            # or changed fence — falls through to the messages below.
+            print("%d fences shifted by line offset only; no verdict changes"
+                  % unmatched)
+            # The shifted fences are accounted for, so the summary's "new
+            # allowed" count must not report them as unreviewed additions.
+            new_allowed = 0
+        else:
+            for message in report:
+                print(message)
+            print("%d snapshot entries differ (%d new denied, %d new allowed fences). "
+                  "Review the added, removed, or changed fences and regenerate "
+                  "deliberately with --update."
+                  % (len(report), new_denied, new_allowed))
+            return 1
     if differences:
         print("%d fences disagree between the Claude and OpenCode surfaces. "
               "The two implementations must return the same verdict." % differences)
-    if failures:
-        print("%d snapshot entries differ (%d new denied, %d new allowed fences). "
-              "Review the added, removed, or changed fences and regenerate "
-              "deliberately with --update."
-              % (failures, new_denied, new_allowed))
-        return 1
     allow = sum(1 for entry in actual if entry["hook"] == "allow"
                 and entry["opencode"] == "allow")
     deny = sum(1 for entry in actual if entry["hook"] == "deny"
