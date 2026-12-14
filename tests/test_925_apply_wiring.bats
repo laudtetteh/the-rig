@@ -66,6 +66,7 @@ degrade() {
     RIG_VERSION="$version" RIG_OLD_BRAIN="$OLD_BRAIN" RIG_BRAIN="$brain" \
     python3 - <<'PY'
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -87,6 +88,22 @@ if os.environ["RIG_BRAIN"] == "old":
     brain = [p for p in glob.glob(os.path.join(root, "*.md"))
              if os.path.basename(p).startswith("CLAUDE")][0]
     shutil.copyfile(os.environ["RIG_OLD_BRAIN"], brain)
+    # Make the manifest hold the pre-migration baseline, not the current
+    # template hash. A wire that writes nothing (or writes the wrong rel) now
+    # leaves a detectably stale row instead of passing by coincidence.
+    with open(os.environ["RIG_OLD_BRAIN"], "rb") as handle:
+        stale = hashlib.sha256(handle.read()).hexdigest()
+    rel = os.path.basename(brain)
+    manifest = os.path.join(root, ".rig-global-manifest")
+    with open(manifest, encoding="utf-8") as handle:
+        lines = handle.readlines()
+    for index, line in enumerate(lines):
+        if line.startswith("#") or not line.strip():
+            continue
+        if line.rstrip("\n").split("  ", 1)[1] == rel:
+            lines[index] = "%s  %s\n" % (stale, rel)
+    with open(manifest, "w", encoding="utf-8") as handle:
+        handle.writelines(lines)
 PY
 }
 
@@ -134,11 +151,78 @@ assert recorded == actual, (recorded, actual)
 PY
 }
 
+manifest_hash() { # ROOT REL
+  env RIG_ROOT="$1" RIG_REL="$2" python3 - <<'PY'
+import os
+
+root, rel = os.environ["RIG_ROOT"], os.environ["RIG_REL"]
+with open(os.path.join(root, ".rig-global-manifest"), encoding="utf-8") as handle:
+    for line in handle:
+        if line.startswith("#") or not line.strip():
+            continue
+        digest, name = line.rstrip("\n").split("  ", 1)
+        if name == rel:
+            print(digest)
+            break
+PY
+}
+
+manifest_has_key() { # ROOT REL
+  env RIG_ROOT="$1" RIG_REL="$2" python3 - <<'PY'
+import os
+import sys
+
+root, rel = os.environ["RIG_ROOT"], os.environ["RIG_REL"]
+with open(os.path.join(root, ".rig-global-manifest"), encoding="utf-8") as handle:
+    for line in handle:
+        if line.startswith("#") or not line.strip():
+            continue
+        name = line.rstrip("\n").split("  ", 1)[1]
+        if name == rel:
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+file_hash() { # PATH
+  env RIG_PATH="$1" python3 - <<'PY'
+import hashlib
+import os
+
+with open(os.environ["RIG_PATH"], "rb") as handle:
+    print(hashlib.sha256(handle.read()).hexdigest())
+PY
+}
+
+set_manifest_hash() { # ROOT REL HASH
+  env RIG_ROOT="$1" RIG_REL="$2" RIG_HASH="$3" python3 - <<'PY'
+import os
+
+root, rel, digest = (
+    os.environ["RIG_ROOT"], os.environ["RIG_REL"], os.environ["RIG_HASH"])
+path = os.path.join(root, ".rig-global-manifest")
+with open(path, encoding="utf-8") as handle:
+    lines = handle.readlines()
+for index, line in enumerate(lines):
+    if line.startswith("#") or not line.strip():
+        continue
+    if line.rstrip("\n").split("  ", 1)[1] == rel:
+        lines[index] = "%s  %s\n" % (digest, rel)
+with open(path, "w", encoding="utf-8") as handle:
+    handle.writelines(lines)
+PY
+}
+
 @test "an old global layer applies the chain, records it, and repairs the manifest" {
   run_install merge
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   require_fixture_state
   degrade 1.24.0 old
+  local stale_hash post_hash
+  stale_hash="$(manifest_hash "$CLAUDE_ROOT" "CLAUDE.md")"
+  post_hash="$(file_hash "$REPO_ROOT/templates/global/CLAUDE.md")"
+  [ -n "$stale_hash" ]
+  [ "$stale_hash" != "$post_hash" ]
 
   run_install upgrade
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -148,11 +232,21 @@ PY
   cmp -s "$CLAUDE_ROOT/CLAUDE.md" "$REPO_ROOT/templates/global/CLAUDE.md" || {
     echo "the chain did not migrate the pre-split brain"; return 1; }
   [ ! -e "$CLAUDE_ROOT/CLAUDE.md.rig-new" ]
+  # The baseline row is the layer-root rel and moved from the pre-migration
+  # hash to the post-migration one. A base-rel write leaves CLAUDE.md stale and
+  # adds a phantom .claude/CLAUDE.md key.
   assert_manifest_matches "$CLAUDE_ROOT" "CLAUDE.md"
+  [ "$(manifest_hash "$CLAUDE_ROOT" "CLAUDE.md")" = "$post_hash" ]
+  if manifest_has_key "$CLAUDE_ROOT" ".claude/CLAUDE.md"; then
+    echo "the manifest gained a base-relative phantom key"; return 1
+  fi
 
   # The chain ran, not the legacy copy-loop special case, and the project layer
-  # was deliberately left to a future project-layer step.
-  [[ "$output" == *"versioned migration chain"* ]] || { echo "$output"; return 1; }
+  # was deliberately left to a future project-layer step. The user-facing line
+  # names the layer-root rel; the phantom .claude/ key is checked above.
+  [[ "$output" == *"Migrated: CLAUDE.md (versioned migration chain)"* ]] || {
+    echo "$output"; return 1; }
+  [[ "$output" != *"Migrated: .claude/CLAUDE.md"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"adopted the on-demand rule split"* ]] || { echo "$output"; return 1; }
   # The copy loop must not re-classify the freshly written global core as a
   # user-owned skip; an agent upgrade would report that as refused. The
@@ -211,6 +305,49 @@ PY
   [[ "$output" != *"Migrated:"* ]] || { echo "$output"; return 1; }
   assert_global_state "$CLAUDE_ROOT/.rig-state.json" \
     '["0001-pre-split-global-brain"]' "$(cat "$REPO_ROOT/VERSION")"
+}
+
+@test "a recorded migration with a stale baseline repairs it on re-run" {
+  run_install merge
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  require_fixture_state
+
+  # Simulate the crash window directly: the brain is already the split core
+  # (the merge install), the runner recorded the id after its atomic replace,
+  # and the manifest write never happened. The next upgrade must heal the
+  # baseline, not report already-applied and leave provenance stale forever.
+  local post_hash stale_hash
+  post_hash="$(file_hash "$CLAUDE_ROOT/CLAUDE.md")"
+  stale_hash="0000000000000000000000000000000000000000000000000000000000000000"
+  set_manifest_hash "$CLAUDE_ROOT" "CLAUDE.md" "$stale_hash"
+  env RIG_STATE="$CLAUDE_ROOT/.rig-state.json" python3 - <<'PY'
+import json
+import os
+
+path = os.environ["RIG_STATE"]
+with open(path, encoding="utf-8") as handle:
+    document = json.load(handle)
+document["migrations"] = ["0001-pre-split-global-brain"]
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(json.dumps(document, sort_keys=True,
+                            separators=(",", ":")) + "\n")
+PY
+  [ "$(manifest_hash "$CLAUDE_ROOT" "CLAUDE.md")" = "$stale_hash" ]
+  [ "$(state_migrations "$CLAUDE_ROOT/.rig-state.json")" \
+    = '["0001-pre-split-global-brain"]' ]
+
+  run_install upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(manifest_hash "$CLAUDE_ROOT" "CLAUDE.md")" = "$post_hash" ] || {
+    echo "the replay left the baseline stale"; return 1; }
+  assert_manifest_matches "$CLAUDE_ROOT" "CLAUDE.md"
+  [[ "$output" == *"Repaired manifest baseline: CLAUDE.md"* ]] || {
+    echo "$output"; return 1; }
+  assert_global_state "$CLAUDE_ROOT/.rig-state.json" \
+    '["0001-pre-split-global-brain"]' "$(cat "$REPO_ROOT/VERSION")"
+  if manifest_has_key "$CLAUDE_ROOT" ".claude/CLAUDE.md"; then
+    echo "the repair wrote a base-relative phantom key"; return 1
+  fi
 }
 
 @test "a legacy layer with no state record keeps the copy-loop behavior" {

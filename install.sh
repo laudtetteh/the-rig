@@ -7939,7 +7939,7 @@ run_upgrade_migrations() {
   [[ -n "$base" && -n "$manifest_file" ]] || return 0
   [[ -n "$INSTALLER_VERSION" && "$INSTALLER_VERSION" != unknown ]] || return 0
 
-  local version plan_file error_file apply_file summary
+  local version plan_file error_file apply_file
   if ! version="$(upgrade_migrations_pre_run_version "$state" "$stamp")"; then
     warn "Versioned migrations skipped for the ${label} layer: its pre-run version is unknown."
     return 0
@@ -7963,7 +7963,7 @@ run_upgrade_migrations() {
   fi
   # A mismatch is a plan decision, not a runner failure, so surface it in the
   # same structured shape before apply can record an earlier step.
-  if ! summary="$(python3 - "$plan_file" <<'PY'
+  if ! python3 - "$plan_file" >/dev/null <<'PY'
 import json
 import sys
 
@@ -7988,16 +7988,18 @@ for step in steps:
             json.dumps(refusal, sort_keys=True, separators=(",", ":")) + "\n"
         )
         raise SystemExit(3)
-print(sum(1 for step in steps if step.get("status") in ("apply", "skip")))
 PY
-)"; then
+  then
     # The mismatch branch already wrote its canonical JSON to stderr; the
     # helper only needs to add the human line and stop.
     error "Versioned migrations refused the ${label} layer; the upgrade stopped before any file in that layer was copied."
     return 2
   fi
-  [[ "${summary:-0}" -gt 0 ]] || return 0
-
+  # Always run `apply`, even when every step is already recorded. The runner
+  # writes nothing for a completed chain, and its recorded-step report carries
+  # the read-only precondition details a provenance repair needs; gating on
+  # "unrecorded steps exist" is exactly what left a stale baseline unhealed
+  # after a crash (review F2).
   apply_file="$(rig_temp_file "migrations-apply-${label//[^A-Za-z0-9]/_}")"
   if ! python3 "$SCRIPT_DIR/installer/migrations.py" apply \
       --state "$state" --root "$root" \
@@ -8012,7 +8014,7 @@ PY
   # manifest baseline (or the next upgrade calls it customized) and a report
   # entry (or the change is invisible to the run's journal). A sidecar the step
   # created is reported but stays out of the manifest: it is not Rig-owned.
-  local kind rel path pre_hash post_hash post_mode rows
+  local status layer_rel base_rel path pre_hash post_hash post_mode rows
   if ! rows="$(python3 - "$apply_file" "$root" "$base" <<'PY'
 import hashlib
 import json
@@ -8031,27 +8033,44 @@ def digest(path):
 with open(apply_path, "r", encoding="utf-8") as handle:
     result = json.load(handle)
 for step in result.get("steps") or []:
-    if step.get("status") != "applied":
+    status = step.get("status")
+    if status not in ("applied", "skipped", "already-applied"):
         continue
     details = step.get("details")
     if not isinstance(details, dict):
         continue
     path = details.get("path")
-    if not isinstance(path, str) or not os.path.isfile(path):
+    if not isinstance(path, str) or os.path.islink(path) or not os.path.isfile(path):
         continue
-    rel = os.path.relpath(path, base)
-    if rel.startswith(".." + os.sep) or rel == "..":
+    # Two rels: the manifest and the copy loop key a layer file relative to the
+    # layer root ("CLAUDE.md"); the upgrade report keys it relative to the
+    # guard base actually written (".claude/CLAUDE.md"). Using the base rel for
+    # the manifest writes a phantom ".claude/CLAUDE.md" key and leaves the real
+    # row stale, which is the #1115 review's F1.
+    layer_rel = os.path.relpath(path, root)
+    base_rel = os.path.relpath(path, base)
+    if layer_rel.startswith(".." + os.sep) or layer_rel == "..":
+        continue
+    if base_rel.startswith(".." + os.sep) or base_rel == "..":
         continue
     sidecar = details.get("sidecar")
     if isinstance(sidecar, str) and os.path.isfile(sidecar):
-        side_rel = os.path.relpath(sidecar, base)
-        if not side_rel.startswith(".." + os.sep):
-            print("\t".join(("sidecar", side_rel, sidecar, "", digest(sidecar))))
+        # A preserved brain: only the first run creates the sidecar, and the
+        # brain's manifest baseline must never be re-pointed at user content.
+        if status != "applied":
+            continue
+        side_layer = os.path.relpath(sidecar, root)
+        side_base = os.path.relpath(sidecar, base)
+        if side_layer.startswith(".." + os.sep) or side_base.startswith(".." + os.sep):
+            continue
+        print("\x1e".join(("sidecar", side_layer, side_base, sidecar, "",
+                           digest(sidecar))))
         continue
-    pre_hash = details.get("previous_sha256")
+    pre_hash = details.get("previous_sha256") if status == "applied" else ""
     if not isinstance(pre_hash, str):
         pre_hash = ""
-    print("\t".join(("manifest", rel, path, pre_hash, digest(path))))
+    print("\x1e".join((status, layer_rel, base_rel, path, pre_hash,
+                       digest(path))))
 PY
 )"; then
     error "Versioned migrations applied to the ${label} layer but their result could not be read; the manifest was not refreshed."
@@ -8060,23 +8079,40 @@ PY
   if [[ -z "$rows" ]]; then
     return 0
   fi
-  while IFS=$'\t' read -r kind rel path pre_hash post_hash; do
-    [[ -n "$path" && -n "$rel" ]] || continue
+  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash; do
+    [[ -n "$path" ]] || continue
     post_mode="$(manifest_artifact_mode "$path")"
-    if [[ "$kind" == "manifest" ]]; then
-      record_report_artifact "modified" "$base" "$rel" \
+    if [[ "$status" == "sidecar" ]]; then
+      record_report_artifact "created" "$base" "$base_rel" \
+        "" "" "absent" "$post_hash" "$post_mode" "file" ""
+      info "Migration sidecar written: ${layer_rel}"
+      continue
+    fi
+    if [[ "$status" == "applied" ]]; then
+      record_report_artifact "modified" "$base" "$base_rel" \
         "$pre_hash" "$post_mode" "file" "$post_hash" "$post_mode" "file" ""
-      if ! write_manifest_entry "$post_hash" "$rel" "$manifest_file" "$path"; then
-        error "Versioned migrations rewrote ${rel} but its manifest entry could not be written."
+      if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
+        error "Versioned migrations rewrote ${layer_rel} but its manifest entry could not be written."
         return 2
       fi
       mark_written_this_run "$path"
-      success "Migrated: ${rel} (versioned migration chain)"
-    else
-      record_report_artifact "created" "$base" "$rel" \
-        "" "" "absent" "$post_hash" "$post_mode" "file" ""
-      info "Migration sidecar written: ${rel}"
+      success "Migrated: ${layer_rel} (versioned migration chain)"
+      continue
     fi
+    # skipped / already-applied: the id is recorded, but a crash between the
+    # runner's atomic replace and this manifest write leaves the baseline
+    # stale. A re-run must heal it instead of reporting a no-op forever. The
+    # step's current shape is the authority: these rows only exist when the
+    # precondition named a regular file as already the shipped content.
+    if [[ "$(read_manifest_hash "$layer_rel" "$manifest_file")" == "$post_hash" ]]; then
+      continue
+    fi
+    if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
+      error "Versioned migrations could not repair the manifest baseline for ${layer_rel}."
+      return 2
+    fi
+    mark_written_this_run "$path"
+    info "Repaired manifest baseline: ${layer_rel}"
   done <<< "$rows"
   return 0
 }

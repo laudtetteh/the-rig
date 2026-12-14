@@ -8,12 +8,13 @@ Two upgrade features shipped for issues #924 and #925: a per-layer install state
 record and an ordered migration runner. They are related but not yet a complete
 upgrade path.
 
-**Current status.** `install.sh` writes the state record after a successful run.
-The migration runner ships as a standalone tool but **is not wired into the
-install or upgrade path**: `install.sh` never invokes `installer/migrations.py`.
-Historical-base resolution (`resolve_historical_base()` in `install.sh` and
-`installer/resolve-historical-base.py`) is still the upgrade mechanism. The
-wiring slice for #925, and the authority decision for #924 A2, remain open.
+**Current status.** `install.sh` writes the state record after a successful run
+and, on an upgrade, applies the versioned migration chain for each global layer
+before that layer's copy loop. Historical-base resolution
+(`resolve_historical_base()` in `install.sh` and
+`installer/resolve-historical-base.py`) remains in the upgrade path until the
+chain has a release of evidence behind it. Project-layer wiring and the
+authority decision for #924 A2 remain open.
 
 ---
 
@@ -167,7 +168,9 @@ A step's `precondition` decides what happens:
   satisfied for this layer.
 - `mismatch` — stop the chain; the layer is in a shape the step will not touch.
 
-A recorded step is reported `already-applied` and its functions are not called.
+A recorded step is reported `already-applied`; its `apply` and `postcondition`
+are not called, and its read-only `precondition` is re-read only so the caller
+can report (and repair) the paths it considers current.
 The `migrations` list is an application log, not a sorted set: ids are appended
 in the order they ran.
 
@@ -218,15 +221,17 @@ runs the chain before the file-copy loop, passes the pre-run installed version
 explicitly for each step's `FLOOR`, writes the new manifest baseline for every
 path a step rewrote, and records a report artifact so the run's journal names
 the change. A legacy layer with no state record keeps the copy-loop behavior
-until its first recorded run.
+until its first recorded run. A crash between the runner's atomic replace and
+the manifest write is repaired on the next run: the recorded step's read-only
+`precondition` still names the file and `install.sh` rewrites the stale
+baseline, so provenance heals instead of skipping forever.
 
-Two limits remain, and both wait for the next slice. A rewritten file's
-pre-migration bytes are not copied into `.rig-backup`, so a crash between the
-step's atomic replace and the manifest write is recovered by re-running the
-idempotent step rather than by restoring content. The chain is wired for the
-Claude and Codex global layers only: the one shipped step migrates the global
-brain, and applying it at a project root would write the global core beside the
-project brain, so project-layer wiring waits for a project-layer step.
+Two limits remain. A rewritten file's pre-migration bytes are not copied into
+`.rig-backup`, so recovery restores provenance, not content; the idempotent
+step re-derives the content. The chain is wired for the Claude and Codex global
+layers only: the one shipped step migrates the global brain, and applying it at
+a project root would write the global core beside the project brain, so
+project-layer wiring waits for a project-layer step.
 
 ---
 
