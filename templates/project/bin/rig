@@ -2604,6 +2604,284 @@ if isinstance(state_agents, list) and "opencode" in state_agents:
 else:
     check("opencode_runtime_version", True, "OpenCode is not selected", state=SKIPPED)
 
+# Every shipped OpenCode plugin is loaded as TypeScript against a sibling ESM
+# core module. A binding the core does not export raises a SyntaxError that
+# silently unloads the plugin, so doctor compares each installed plugin's
+# imports with the exports in the module it imports. Comments and string
+# literals are blanked before export extraction so commented-out exports do not
+# count. Static only: no runtime is loaded and nothing is imported.
+def opencode_strip_code(text, keep_strings=False):
+    """Blank comments, regex literals, and string contents in JS/TS."""
+    out = []
+    i = 0
+    n = len(text)
+
+    def regex_allowed(index):
+        j = index - 1
+        while j >= 0 and text[j].isspace():
+            j -= 1
+        if j < 0:
+            return True
+        prev = text[j]
+        if prev in "([{,;:=!?&|+-*%^~<>":
+            return True
+        if prev.isalnum() or prev in "_$":
+            k = j
+            while k >= 0 and (text[k].isalnum() or text[k] in "_$"):
+                k -= 1
+            word = text[k + 1:j + 1]
+            return word in {"return", "case", "throw", "typeof", "delete", "void",
+                            "instanceof", "in", "of", "yield", "await", "else", "do", "new"}
+        return False
+
+    while i < n:
+        char = text[i]
+        following = text[i + 1] if i + 1 < n else ""
+        if char == "/" and following == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if char == "/" and following == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        if char == "/" and following not in ("/", "*") and regex_allowed(i):
+            out.append("/")
+            i += 1
+            in_class = False
+            while i < n:
+                current = text[i]
+                if current == "\n":
+                    break
+                if current == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                if current == "[":
+                    in_class = True
+                elif current == "]":
+                    in_class = False
+                elif current == "/" and not in_class:
+                    out.append("/")
+                    i += 1
+                    while i < n and text[i].isalpha():
+                        out.append(text[i])
+                        i += 1
+                    break
+                out.append(" ")
+                i += 1
+            continue
+        if char in ("'", '"', "`"):
+            quote = char
+            if keep_strings:
+                out.append(char)
+                i += 1
+                while i < n:
+                    current = text[i]
+                    if current == "\\" and i + 1 < n:
+                        out.append(current)
+                        out.append(text[i + 1])
+                        i += 2
+                        continue
+                    out.append(current)
+                    i += 1
+                    if current == quote:
+                        break
+                continue
+            out.append(quote)
+            i += 1
+            while i < n:
+                current = text[i]
+                if current == "\\" and i + 1 < n:
+                    out.append(" ")
+                    out.append("\n" if text[i + 1] == "\n" else " ")
+                    i += 2
+                    continue
+                if current == quote:
+                    out.append(quote)
+                    i += 1
+                    break
+                out.append("\n" if current == "\n" else " ")
+                i += 1
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+def opencode_module_exports(text):
+    """Return (named export names, has_default_export) from real code only."""
+    stripped = opencode_strip_code(text)
+    names = set(re.findall(
+        r"\bexport\s+(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)",
+        stripped))
+    has_default = bool(re.search(r"\bexport\s+default\b", stripped))
+    for block in re.findall(r"\bexport\s*\{([^}]*)\}", stripped):
+        for item in block.split(","):
+            entry = item.strip()
+            if not entry:
+                continue
+            target = entry.split(" as ")[-1].strip() if " as " in entry else entry
+            if target == "default":
+                has_default = True
+            elif re.fullmatch(r"[A-Za-z_$][\w$]*", target):
+                names.add(target)
+    return names, has_default
+
+def opencode_import_clause(clause):
+    """Split an import clause into default name, namespace flag, named names."""
+    clause = re.sub(r"^type\s+", "", clause.strip())
+    parsed = {"default": None, "namespace": False, "named": []}
+
+    def add_named(block):
+        for item in block.split(","):
+            entry = re.sub(r"^type\s+", "", item.strip())
+            name = entry.split(" as ")[0].strip()
+            if name:
+                parsed["named"].append(name)
+
+    if clause.startswith("{"):
+        add_named(clause[1:clause.rfind("}")])
+    elif clause.startswith("*"):
+        parsed["namespace"] = True
+    elif "," in clause:
+        first, rest = clause.split(",", 1)
+        parsed["default"] = first.strip()
+        rest = rest.strip()
+        if rest.startswith("*"):
+            parsed["namespace"] = True
+        elif rest.startswith("{"):
+            add_named(rest[1:rest.rfind("}")])
+    elif clause:
+        parsed["default"] = clause
+    return parsed
+
+def opencode_plugin_pairing():
+    """Compare installed rig-*.ts imports with sibling module exports."""
+    plugins_dir = root / ".opencode" / "plugins"
+    if not safe_content_directory(plugins_dir):
+        return 0, 0, [], None
+    try:
+        candidates = sorted(path for path in plugins_dir.glob("rig-*.ts")
+                            if path.is_file() or path.is_symlink())
+    except OSError:
+        candidates = []
+    problems = []
+    evidence = []
+    plugins_checked = 0
+    imports_checked = 0
+    clause = r"""(?:type\s+)?(?:\{[\s\S]*?\}|\*\s+as\s+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[\s\S]*?\}|\*\s+as\s+[A-Za-z_$][\w$]*))?)"""
+    import_pattern = re.compile(
+        r"""^[ \t]*import\s+(""" + clause + r""")\s+from\s*["']([^"']+)["']""",
+        re.MULTILINE)
+    side_effect_pattern = re.compile(
+        r"""^[ \t]*import\s*["']([^"']+)["']""", re.MULTILINE)
+    for plugin in candidates:
+        plugin_rel = plugin.relative_to(root).as_posix()
+        if not regular_content_file(plugin):
+            problems.append(f"{plugin.name} is not a regular file")
+            continue
+        plugins_checked += 1
+        plugin_code = opencode_strip_code(read(plugin), keep_strings=True)
+        statements = []
+        for clause_text, specifier in import_pattern.findall(plugin_code):
+            statements.append((opencode_import_clause(clause_text), specifier))
+        for specifier in side_effect_pattern.findall(plugin_code):
+            statements.append(({"default": None, "namespace": False, "named": []}, specifier))
+        recognized_relative = 0
+        for parsed, specifier in statements:
+            if not specifier.startswith("."):
+                continue
+            recognized_relative += 1
+            target = (plugin.parent / specifier).resolve()
+            try:
+                target_rel = target.relative_to(root).as_posix()
+            except ValueError:
+                problems.append(f"{plugin.name} imports {specifier}, which resolves outside the project")
+                evidence.append({"source": "plugin", "claim": f"{plugin_rel} imports",
+                                 "value": specifier + " (outside project)"})
+                continue
+            imported_names = parsed["named"]
+            if imported_names:
+                evidence.append({"source": "plugin",
+                                 "claim": f"{plugin_rel} named imports from {specifier}",
+                                 "value": ", ".join(imported_names)})
+            if parsed["default"] is not None:
+                evidence.append({"source": "plugin",
+                                 "claim": f"{plugin_rel} default import from {specifier}",
+                                 "value": parsed["default"]})
+            if parsed["namespace"]:
+                evidence.append({"source": "plugin",
+                                 "claim": f"{plugin_rel} namespace import from {specifier}",
+                                 "value": "*"})
+            if not regular_content_file(target):
+                problems.append(
+                    f"{plugin.name} imports from {specifier}, but {target_rel} is missing or not a regular file")
+                evidence.append({"source": "module", "claim": f"{target_rel} state",
+                                 "value": "missing or not a regular file"})
+                continue
+            try:
+                target_text = read(target)
+                exports, has_default = opencode_module_exports(target_text)
+            except (OSError, ValueError) as exc:
+                problems.append(
+                    f"{plugin.name} imports from {specifier}, but {target_rel} could not be parsed: {exc}")
+                evidence.append({"source": "module", "claim": f"{target_rel} parse",
+                                 "value": "failed"})
+                continue
+            evidence.append({"source": "module", "claim": f"{target_rel} exports",
+                             "value": ", ".join(sorted(exports)) or "(none)"})
+            if parsed["namespace"]:
+                evidence.append({"source": "module", "claim": f"{target_rel} namespace module",
+                                 "value": "readable regular file"})
+            if parsed["default"] is not None and not has_default:
+                problems.append(
+                    f"{plugin.name} imports the default export from {specifier}, which has no default export")
+                evidence.append({"source": "module",
+                                 "claim": f"default export in {specifier}", "value": "absent"})
+            for name in sorted(set(imported_names)):
+                imports_checked += 1
+                if name not in exports:
+                    problems.append(
+                        f"{plugin.name} imports '{name}' from {specifier}, which does not export it")
+                    evidence.append({"source": "module",
+                                     "claim": f"{name} exported by {specifier}", "value": "absent"})
+        if recognized_relative == 0:
+            problems.append(
+                f"{plugin.name} has no recognized import from a sibling module")
+            evidence.append({"source": "plugin",
+                             "claim": f"{plugin_rel} recognized sibling imports", "value": "0"})
+    return plugins_checked, imports_checked, problems, evidence or None
+
+if target_metadata_invalid:
+    check("opencode_plugin_import_parity", True,
+          "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_plugin_import_parity", True, "OpenCode is not selected", state=SKIPPED)
+else:
+    checked_plugins, checked_imports, pairing_problems, pairing_evidence = opencode_plugin_pairing()
+    if not checked_plugins:
+        check("opencode_plugin_import_parity", True,
+              "OpenCode plugin files are absent; the adapter checks report that", state=SKIPPED)
+    elif pairing_problems:
+        check("opencode_plugin_import_parity", False,
+              "plugin/core export mismatch: " + "; ".join(pairing_problems),
+              fix="preview a project-only Rig installer upgrade to install a matching plugin/core pair",
+              evidence=pairing_evidence)
+    else:
+        check("opencode_plugin_import_parity", True,
+              f"static import/export parity: {checked_imports} named imports across "
+              f"{checked_plugins} plugins resolve", evidence=pairing_evidence)
+
 if rigpath.exists():
     raw_text = read(rigpath)
     raw = raw_text.strip()
@@ -4390,51 +4668,6 @@ else:
               state=ADVISORY)
     else:
         check("vibe", True, detail)
-
-# ── OpenCode session-adapter import/export parity (#1074) ───────────────────
-# The runtime loads the TypeScript adapter against the ESM core. A static
-# mismatch fails every imported binding, and the runtime does not report it as
-# a binding failure, so doctor compares the named imports with the exports.
-opencode_session_plugin = root / ".opencode" / "plugins" / "rig-session.ts"
-opencode_session_core = root / ".opencode" / "rig-session" / "core.mjs"
-if target_metadata_invalid:
-    check("opencode_session_import_parity", True,
-          "requires valid install-target metadata", state=SKIPPED)
-elif "opencode" not in target_agents:
-    check("opencode_session_import_parity", True, "OpenCode is not selected", state=SKIPPED)
-elif not (opencode_session_plugin.is_file() and opencode_session_core.is_file()):
-    check("opencode_session_import_parity", True,
-          "session adapter files are absent; opencode_session_binding reports that", state=SKIPPED)
-else:
-    try:
-        plugin_text = read(opencode_session_plugin)
-        core_text = read(opencode_session_core)
-        import_match = re.search(
-            r'''import\s*\{([^}]*)\}\s*from\s*["']\.\./rig-session/core\.mjs["']''',
-            plugin_text, re.S)
-        if import_match is None:
-            raise ValueError("no named import from ../rig-session/core.mjs")
-        imported = []
-        for item in import_match.group(1).split(","):
-            name = item.strip().split()
-            if name:
-                imported.append(name[0])
-        exported = set(re.findall(
-            r"export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)",
-            core_text))
-        missing = sorted(name for name in imported if name not in exported)
-    except (OSError, ValueError) as exc:
-        check("opencode_session_import_parity", False,
-              f"cannot compare the installed session adapter pair: {exc}",
-              fix="preview a project-only Rig installer upgrade")
-    else:
-        if missing:
-            check("opencode_session_import_parity", False,
-                  "rig-session.ts imports names the core does not export: " + ", ".join(missing),
-                  fix="preview a project-only Rig installer upgrade to install a matching pair")
-        else:
-            check("opencode_session_import_parity", True,
-                  f"static import/export parity: {len(imported)} named imports resolve")
 
 codex_runtime_id = os.environ.get("CODEX_THREAD_ID", "")
 if target_metadata_invalid:
