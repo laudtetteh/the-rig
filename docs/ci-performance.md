@@ -3,9 +3,14 @@
 Issue #1077 set one numeric acceptance clause for the hosted gate: p50 per-PR
 wall time, dispatch to green `ci gate` with queue wait included, at or under 15
 minutes. The shard recalibration merged as #1104 (`f30590e`) on
-2026-12-13T10:41:23Z with a 19-shard plan whose slowest planned shard is
-782.3 s. This document records what the runs after that merge actually
-measure, and states plainly what is still unproven.
+2026-12-13T10:41:23Z with a 19-shard plan whose slowest planned shard was then
+782.3 s; seven later test files raised the live table to 212 files and
+15,584.2 s, and the slowest shard on the current 19-shard plan is 820.3 s.
+The owner's 2026-12-15 decision amended the acceptance to the measured floor
+after the single-wave repack could not fit under 900 s per job (see
+[Single-wave repack and amended acceptance](#single-wave-repack-and-amended-acceptance-2026-12-15)).
+This document records what the runs after that merge actually measure, and
+states plainly what is still unproven.
 
 The gate's *definition* (which jobs must pass, and the aggregate `ci gate`
 context) is in [`release-verification.md`](release-verification.md). This file
@@ -88,7 +93,7 @@ p50 6.0 min (max 11.3), matrix wall p50 32.1 min, total p50 41.7 min. The
 recalibration cut p50 dispatch-to-green by about 14 minutes and p50 queue wait
 from 6.0 to 0.1 minutes. Both moves are real. Neither reaches 15 minutes.
 
-## Why a 782-second plan produces a 27-minute gate
+## Why an 820-second plan produces a 27-minute gate
 
 A run wants 19 shards plus 5 macOS legs, plus four short jobs (classify, plan,
 static, security) that finish inside the first minute. That is 24 long jobs for
@@ -110,10 +115,10 @@ minutes. Run 49125745288 is the clean example: 15 shards and 5 macOS legs start
 at 0.3–0.5 min, macOS legs end at 10.8–13.8 min, and shards 0, 1, 2 and 18
 start at 10.8–11.6 min and end at 22.7–24.7 min.
 
-So the gate is two waves, not one: the 782.3 s planned maximum is the *work*
-inside a shard, while the gate's floor is roughly twice that, because four
-shards cannot start until the macOS legs release their slots. Individual jobs
-finish inside 15 minutes; the run does not.
+So the gate is two waves, not one: the 820.3 s planned maximum on the live
+plan is the *work* inside a shard, while the gate's floor is roughly twice
+that, because four shards cannot start until the macOS legs release their
+slots. Individual jobs finish inside 15 minutes; the run does not.
 
 ## Concurrency: what 3, 4 or 5 staged PRs actually cost
 
@@ -143,33 +148,83 @@ is therefore not the binding constraint at current throughput; the 20-slot
 pool is. Whether 4–5 staged PRs behave worse than 2 is the part that remains
 unmeasured.
 
+## Single-wave repack and amended acceptance (2026-12-15)
+
+The owner's 2026-12-15 decision asked for one wave: at most 20 long jobs with
+every job under 900 s, re-measured, and explicitly allowed amending the
+acceptance to the measured floor if that cannot be built.
+
+It cannot be built on the live table (212 files, 15,584.2 s):
+
+| Plan | Shards | macOS legs | Long jobs | Max planned shard |
+|---|---|---|---|---|
+| 15 shards + 5 macOS | 15 | 5 | 20 | 1,039.0 s (17.3 min) — over 900 s |
+| 16 shards + 5 macOS | 16 | 5 | 21 | 974.1 s — over 900 s |
+| 17 shards + 5 macOS | 17 | 5 | 22 | 916.8 s — over 900 s |
+| 18 shards + 5 macOS | 18 | 5 | 23 | 865.8 s (under cap) |
+| 19 shards + 5 macOS (live) | 19 | 5 | 24 | 820.3 s (under cap) |
+| 20 shards + 5 macOS | 20 | 5 | 25 | 782.3 s (under cap) |
+
+- **macOS cannot fold below five legs under 900 s.** Five completed
+  full-matrix runs put the five legs at 3,193–3,972 s total (4 macOS TAP
+  medians sum to 3,429 s of test time). The best four-leg balance of those
+  medians is 824/830/884/891 s *before* 11–64 s of per-job overhead, so every
+  four-leg layout puts at least one job over 900 s. Five is also GitHub's
+  concurrent macOS cap (#1093).
+- **Ubuntu shards cannot go below 18 under 900 s.** 17 shards plan 916.8 s,
+  16 plan 974.1 s and 15 plan 1,039.0 s. 18 plans 865.8 s.
+- **18 + 5 = 23 long jobs, still three over the 20-job ceiling**, so the
+  two-wave layout survives any count that respects the cap. Reducing 19 to 18
+  is a net loss: still three spill jobs and every shard is 45.5 s heavier.
+- **The one single-wave shape is 15 shards + 5 macOS = 20 long jobs.** It
+  plans 1,039.0 s (17.3 min) per shard, 139 s over the 900 s policy cap, before
+  runner variance. The heaviest single file is already 782.3 s, so the
+  remaining spread cannot absorb 139 s per shard without splitting test
+  content.
+
+The measured single-wave floor is therefore **17.3 min of planned shard work**
+(20 long jobs: 15 Ubuntu shards + 5 macOS legs), and the 900 s-compliant floor
+is the two-wave count: 23–25 long jobs. Reaching 15 minutes needs the total
+shard work to fall below 13,500 s (15 shard slots × 900 s): the live table is
+15,584.2 s, so 2,084.2 s (15.4 %) must leave the matrix, the macOS subset must
+stop occupying the PR run's slot budget, or the account ceiling must grow.
+None of those is a repack.
+
+**Amended acceptance.** #1077's target is the measured floor, not 15 minutes:
+the single-wave floor is 17.3 minutes of planned work (15 Ubuntu shards + 5
+macOS legs), and 15 minutes is unreachable without cutting at least 2,084.2 s
+of shard work or changing the matrix shape. The 900 s per-job cap stays at 15
+minutes, so the deployed two-wave 19-shard matrix at p50 27.9 minutes remains
+the current shape; any change that brings total shard work below 13,500 s
+re-opens the 15-minute target.
+
 ## Status of #1077
 
-The p50 clause is **not met**: 27.9 minutes against a 15-minute target, at
-n = 9 in the window this clause was waiting on. #1077 should stay open.
+The original p50 clause (15 minutes) is **amended to the measured floor** as
+of 2026-12-15; the measured p50 of the deployed two-wave matrix is 27.9
+minutes (n = 9). #1077 stays open until a matrix-shape change or a 13,500 s
+work budget is scheduled.
 
 The gap is arithmetic, and it does not close by rebalancing shards again:
 
-- 19 shards plan 14,798 s of work in total. With 5 macOS legs holding 5 of the
-  20 slots, 15 slots remain; 14,798 s ÷ 15 is 16.4 minutes even in a perfect
-  single-wave layout with no queue wait at all.
+- 19 shards plan 15,584.2 s of work in total. With 5 macOS legs holding 5 of
+  the 20 slots, 15 slots remain; 15,584.2 s ÷ 15 is 17.3 minutes even in a
+  perfect single-wave layout with no queue wait at all.
 - A 15-minute ceiling at 15 parallel slots allows 13,500 s of shard work. The
-  suite plans 9.6% more than that, and it grows with every new test file.
-- Dropping to 20 long jobs per run is not reachable while 5 macOS legs and 19
-  shards share one workflow on a 20-slot account: 19 + 5 = 24.
+  suite plans 15.4 % more than that, and it grows with every new test file.
+- Dropping to 20 long jobs per run while keeping every job under 900 s is not
+  reachable: 18 shards + 5 macOS = 23 long jobs, and the 20-job single-wave
+  shape needs 1,039.0 s shards.
 
-Reaching 15 minutes is therefore a matrix-shape decision — not more shards, not
-tighter weights: fewer concurrent long jobs, less total test wall time, or the
-macOS subset moved off the PR run's slot budget — and it should be scheduled as
-one, not folded into a fix wave.
+What would let #1077's 15-minute target close, in order:
 
-What would let #1077 close, in order:
-
-1. A matrix-shape decision that gets a run's long jobs to 20 or fewer.
+1. A matrix-shape change that cuts total shard work to 13,500 s or less, moves
+   the macOS subset off the PR run's slot budget, or raises the account's
+   20-job ceiling.
 2. At least 8 completed PR runs after that change, with p50 dispatch-to-green
-   at or under 15 minutes.
+   at or under the amended measured floor.
 3. At least one window with 4–5 concurrently staged PR runs, to test the
    staging-budget claim rather than assert it.
 
-Until 1 and 2 exist, any p50 quoted for the 15-minute target describes the
-current two-wave layout, not the target.
+Until 1 and 2 exist, any p50 quoted against 15 minutes describes the current
+two-wave layout, not a reachable target.
