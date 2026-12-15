@@ -2230,3 +2230,130 @@ p=c["opencode_plugin_import_parity"]
 assert p["state"] == "fail", p
 assert "rig-session.ts" in p["detail"] and "bindWithRetry" in p["detail"], p'
 }
+
+@test "#1109: plugin parity fails closed on default, namespace, and commented export false passes" {
+  mkdir -p "$CASE_DIR/.opencode/plugins" \
+    "$CASE_DIR/.opencode/rig-guard" \
+    "$CASE_DIR/.opencode/rig-session" \
+    "$CASE_DIR/.opencode/rig-lifecycle" \
+    "$CASE_DIR/.opencode/rig-observer"
+  cp "$BATS_TEST_DIRNAME"/../templates/project/.opencode/plugins/rig-*.ts \
+    "$CASE_DIR/.opencode/plugins/"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-guard/core.mjs" \
+    "$CASE_DIR/.opencode/rig-guard/core.mjs"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-session/core.mjs" \
+    "$CASE_DIR/.opencode/rig-session/core.mjs"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-lifecycle/core.mjs" \
+    "$CASE_DIR/.opencode/rig-lifecycle/core.mjs"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-observer/core.mjs" \
+    "$CASE_DIR/.opencode/rig-observer/core.mjs"
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+
+  # 1a. Default import from a module with no default export must fail.
+  python3 - "$CASE_DIR/.opencode/plugins/rig-observer.ts" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = 'import { classify, isTestedVersion, mergeRecord, recordKey, resolveRigDir } from "../rig-observer/core.mjs"'
+if old not in text:
+    raise SystemExit("seed failed: observer named import not found")
+path.write_text(text.replace(old, 'import observerCore from "../rig-observer/core.mjs"', 1))
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-observer.ts" in p["detail"], p
+assert "default export" in p["detail"] and "../rig-observer/core.mjs" in p["detail"], p'
+
+  # 1b. Namespace import is recognized; a missing target still fails.
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-observer.ts" \
+    "$CASE_DIR/.opencode/plugins/rig-observer.ts"
+  python3 - "$CASE_DIR/.opencode/plugins/rig-observer.ts" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = 'import { classify, isTestedVersion, mergeRecord, recordKey, resolveRigDir } from "../rig-observer/core.mjs"'
+path.write_text(text.replace(old, 'import * as observerCore from "../rig-observer/core.mjs"', 1))
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -le 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "pass", p
+assert "4 plugins" in p["detail"], p'
+
+  python3 - "$CASE_DIR/.opencode/plugins/rig-observer.ts" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+path.write_text(text.replace("../rig-observer/core.mjs", "../rig-observer/missing.mjs", 1))
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-observer.ts" in p["detail"] and "missing" in p["detail"], p'
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-observer.ts" \
+    "$CASE_DIR/.opencode/plugins/rig-observer.ts"
+
+  # 2a. A commented-out export must not count as an export.
+  python3 - "$CASE_DIR/.opencode/rig-session/core.mjs" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+seeded = text.replace("export function decide({", "// export function decide({", 1)
+if seeded == text:
+    raise SystemExit("seed failed: decide export not found")
+path.write_text(seeded)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-session.ts" in p["detail"] and "decide" in p["detail"], p'
+
+  # 2b. An export-looking string literal must not count as an export.
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-session/core.mjs" \
+    "$CASE_DIR/.opencode/rig-session/core.mjs"
+  python3 - "$CASE_DIR/.opencode/rig-session/core.mjs" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+seeded = text.replace(
+    "export async function bindWithRetry(",
+    'const fakeExport = "export async function bindWithRetry(";\nasync function bindWithRetry(', 1)
+if seeded == text:
+    raise SystemExit("seed failed: bindWithRetry export not found")
+path.write_text(seeded)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-session.ts" in p["detail"] and "bindWithRetry" in p["detail"], p'
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-session/core.mjs" \
+    "$CASE_DIR/.opencode/rig-session/core.mjs"
+
+  # 3. A plugin with no recognized sibling import must fail, not silently pass.
+  python3 - "$CASE_DIR/.opencode/plugins/rig-observer.ts" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+lines = [line for line in text.splitlines() if "../rig-observer/core.mjs" not in line]
+seeded = "\n".join(lines) + "\n"
+if seeded == text:
+    raise SystemExit("seed failed: observer core import not found")
+path.write_text(seeded)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-observer.ts" in p["detail"] and "no recognized import" in p["detail"], p'
+}
