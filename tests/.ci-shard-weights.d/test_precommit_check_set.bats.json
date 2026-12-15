@@ -1,0 +1,15 @@
+{
+  "file": "tests/test_precommit_check_set.bats",
+  "measurements": [
+    {
+      "seconds": 1.0,
+      "sources": {
+        "analysis_head": "f3e808ceb925925689a4b79a2c475534620538a7",
+        "run_ids": [
+          "local"
+        ],
+        "method": "local provisional timing of the three-test mapping guard; replace with first hosted TAP measurement"
+      }
+    }
+  ]
+}

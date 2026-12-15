@@ -230,7 +230,9 @@ Deliver:
 2. Implement <scope>.
 3. Add focused tests; seed each assertion so it fails before the fix.
 4. Run ONLY these focused checks: <commands>. Never run the full local test
-   suite; CI owns the complete suite.
+   suite; CI owns the complete suite. Immediately before committing, also run
+   the local pre-commit check set in `$RIG_DIR/rules/verification.md` for every
+   file class your assembled diff touches.
 5. Commit after the pre-ship checklist (no debug code, no secrets, error paths
    handled). Do NOT push, open a PR, or write GitHub until the parent approves
    the commit gate.
