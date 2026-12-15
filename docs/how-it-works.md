@@ -376,7 +376,9 @@ Seven files, seven purposes:
   444-B) `base_revision`/`generator`/`provider` — provenance metadata used by
   the historical-base resolver and `bin/rig doctor`. `base_revision` only
   orders the scan; the merge base is proven by SHA256 equality against rendered
-  release-tagged template content. An entry written before lane 444-B simply lacks these
+  release-tagged template content, or taken first from the top-level
+  `migration_baselines` record a versioned migration wrote beside the manifest
+  entry. An entry written before lane 444-B simply lacks these
   three fields (legacy/unknown provenance, not an error). A `base_revision`
   claiming an installer version newer than the one currently running (issue
   #463) is reported as its own `future_revision` finding, distinct from

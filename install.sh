@@ -1488,6 +1488,153 @@ print("\t".join(fields))
 PYEOF
 }
 
+# Record the migrated baseline a versioned migration established for one path
+# (issue #925). The manifest entry already carries the baseline hash; this
+# stores the bytes behind that hash as a content-addressed blob under
+# `<manifest dir>/migration-baselines/<sha256>` (`<rig>/memory/
+# migration-baselines/` for the project layer, the provider root for a global
+# layer) and records only {sha256, migration, version, blob} in the metadata
+# sidecar's top-level `migration_baselines` map keyed by layer-root rel. A
+# later three-way merge can then use the migrated shape directly instead of
+# proving it by scanning historical release tags, without duplicating whole
+# files into the metadata JSON. Retention is manual: superseded blobs are
+# harmless orphans and must not be pruned while any retained upgrade report or
+# sidecar entry still references them.
+#
+# Caller contract: the bytes at PATH must be the baseline the step established
+# (the same bytes the manifest row is written to). On replay, a future step
+# that returns `details.path` for an already-applied step while the current
+# file has been user-edited must not reach here with those user bytes as the
+# baseline; 0001-pre-split-global-brain only names `path` when it is already
+# the shipped core, so it cannot hit that case today.
+#
+# A no-op replay leaves both the blob and the sidecar byte-identical.
+record_migration_baseline() {
+  local rel="$1" path="$2" hash="$3" migration_id="$4"
+  local manifest_file="${5:-$MANIFEST_FILE}"
+  [[ -n "$rel" && -n "$path" && -n "$hash" && -n "$migration_id" ]] || return 0
+  [[ "$AGENT_DRY_RUN" == true ]] && return 0
+  local metadata_file="${manifest_file}.json"
+  [[ -f "$metadata_file" ]] || return 0
+  upgrade_manifest_mutation_allowed "$manifest_file" "$rel" || return 0
+  local blob_rel="migration-baselines/${hash}"
+  local check_status
+  set +e
+  python3 - "$metadata_file" "$rel" "$path" "$hash" "$migration_id" \
+      "${INSTALLER_VERSION:-}" "$blob_rel" <<'PYEOF'
+import hashlib
+import json
+import os
+import sys
+
+metadata, rel, path, digest, migration_id, version, blob_rel = sys.argv[1:8]
+try:
+    with open(metadata, encoding="utf-8") as handle:
+        document = json.load(handle)
+except (OSError, ValueError):
+    raise SystemExit(2)
+if not isinstance(document, dict) or document.get("schema_version") != 1:
+    raise SystemExit(2)
+try:
+    with open(path, "rb") as handle:
+        content = handle.read()
+except OSError:
+    raise SystemExit(2)
+if hashlib.sha256(content).hexdigest() != digest:
+    raise SystemExit(2)
+entry = {
+    "sha256": digest,
+    "migration": migration_id,
+    "version": version or None,
+    "blob": blob_rel,
+}
+baselines = document.get("migration_baselines")
+if not isinstance(baselines, dict):
+    baselines = {}
+existing = baselines.get(rel)
+if isinstance(existing, dict):
+    same = all(existing.get(key) == entry[key] for key in entry)
+    if same and set(existing) == set(entry):
+        blob_path = os.path.join(
+            os.path.dirname(os.path.abspath(metadata)),
+            *blob_rel.split("/")
+        )
+        try:
+            with open(blob_path, "rb") as handle:
+                blob = handle.read()
+        except OSError:
+            blob = None
+        if blob is not None and hashlib.sha256(blob).hexdigest() == digest:
+            raise SystemExit(3)
+PYEOF
+  check_status=$?
+  set -e
+  if [[ "$check_status" -eq 3 ]]; then
+    return 0
+  fi
+  [[ "$check_status" -eq 0 ]] || return 1
+  journal_manifest_mutation "$manifest_file" "$metadata_file" || return 1
+  snapshot_upgrade_metadata
+  python3 - "$metadata_file" "$rel" "$path" "$hash" "$migration_id" \
+    "${INSTALLER_VERSION:-}" "$blob_rel" <<'PYEOF' || return 1
+import hashlib
+import json
+import os
+import sys
+import tempfile
+
+metadata, rel, path, digest, migration_id, version, blob_rel = sys.argv[1:8]
+with open(metadata, encoding="utf-8") as handle:
+    document = json.load(handle)
+with open(path, "rb") as handle:
+    content = handle.read()
+if hashlib.sha256(content).hexdigest() != digest:
+    raise SystemExit(2)
+directory = os.path.dirname(os.path.abspath(metadata)) or "."
+blob_path = os.path.join(directory, *blob_rel.split("/"))
+os.makedirs(os.path.dirname(blob_path), exist_ok=True)
+try:
+    with open(blob_path, "rb") as handle:
+        current_blob = handle.read()
+except OSError:
+    current_blob = None
+if current_blob is None or hashlib.sha256(current_blob).hexdigest() != digest:
+    descriptor, temporary_blob = tempfile.mkstemp(
+        prefix=".migration-baseline.", dir=os.path.dirname(blob_path)
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_blob, blob_path)
+        temporary_blob = None
+    finally:
+        if temporary_blob is not None and os.path.exists(temporary_blob):
+            os.unlink(temporary_blob)
+baselines = document.get("migration_baselines")
+if not isinstance(baselines, dict):
+    baselines = {}
+baselines[rel] = {
+    "sha256": digest,
+    "migration": migration_id,
+    "version": version or None,
+    "blob": blob_rel,
+}
+document["migration_baselines"] = baselines
+fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
+try:
+    with os.fdopen(fd, "w") as handle:
+        json.dump(document, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.replace(temporary, metadata)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PYEOF
+  return 0
+}
+
 # Record that `old_rel` was carried into `to`, keyed by the content hash the old
 # file had at that moment (issue #984). A later run with the same content is a
 # no-op; an edit changes source_sha256 and the carry may run again. Additive
@@ -5680,6 +5827,63 @@ if isinstance(render, dict) and render:
 PYEOF
 }
 
+# Resolve the base recorded by a versioned migration for one artifact (#925).
+# The migration wiring stores the migrated baseline bytes as a content-
+# addressed blob and names it in the manifest metadata sidecar's
+# `migration_baselines` map. A record is trusted only when its sha256 equals
+# the manifest baseline hash the merge is resolving, its blob path is the
+# canonical content-addressed one, and the blob's bytes still hash to that
+# value, so a stale, hand-edited, or wrong blob record cannot become a guessed
+# base. On success prints two lines: the temp file holding the base content
+# and the source "migrated-baseline". Returns 1 when no matching record
+# exists, leaving the caller to fall back to resolve_historical_base().
+resolve_migrated_baseline() {
+  local rel="$1" manifest_hash="$2" manifest_file="${3:-$MANIFEST_FILE}"
+  [[ -n "$rel" && -n "$manifest_hash" && -n "$manifest_file" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  local metadata_file="${manifest_file}.json"
+  [[ -f "$metadata_file" ]] || return 1
+  python3 - "$metadata_file" "$rel" "$manifest_hash" <<'PYEOF' 2>/dev/null
+import hashlib
+import json
+import os
+import sys
+import tempfile
+
+metadata, rel, expected = sys.argv[1:4]
+if len(expected) != 64 or any(ch not in "0123456789abcdef" for ch in expected):
+    raise SystemExit(1)
+try:
+    with open(metadata, encoding="utf-8") as handle:
+        document = json.load(handle)
+except (OSError, ValueError):
+    raise SystemExit(1)
+baselines = document.get("migration_baselines")
+entry = baselines.get(rel) if isinstance(baselines, dict) else None
+expected_blob = "migration-baselines/" + expected
+if not isinstance(entry, dict) or entry.get("sha256") != expected:
+    raise SystemExit(1)
+if entry.get("blob") != expected_blob:
+    raise SystemExit(1)
+blob_path = os.path.join(
+    os.path.dirname(os.path.abspath(metadata)),
+    *expected_blob.split("/")
+)
+try:
+    with open(blob_path, "rb") as handle:
+        content = handle.read()
+except OSError:
+    raise SystemExit(1)
+if hashlib.sha256(content).hexdigest() != expected:
+    raise SystemExit(1)
+fd, temporary = tempfile.mkstemp(prefix=".rig-migbase.")
+with os.fdopen(fd, "wb") as handle:
+    handle.write(content)
+print(temporary)
+print("migrated-baseline")
+PYEOF
+}
+
 # Resolve the trusted historical base for one customized artifact.
 # On success prints two lines: the temp file holding the proven base content
 # and the selection source (installed-version, recorded-baseline, worktree, or
@@ -5998,6 +6202,7 @@ _merged_write_preserving_mode() {
 # evaluated as shell. Never writes to $dest itself.
 attempt_convergence_merge() {
   local src="$1" dest="$2" rel="$3" manifest_hash="${4:-}" installed_version="${5:-}"
+  local manifest_file="${6:-${MANIFEST_FILE:-}}"
   local tool out report status base base_arg base_failure resolved base_source
   local _mode="$UPGRADE_CONFLICT_MODE" _mode_note="" _stderr_target="/dev/null"
   command -v python3 >/dev/null 2>&1 || {
@@ -6009,13 +6214,21 @@ attempt_convergence_merge() {
     printf '{"ok":false,"output":"","conflicts":[],"reason":"no merge helper for this path"}\n'
     return 1
   }
-  # A proven historical base turns the conservative 2-way rule into a real
-  # three-way merge. Failure here is not fatal: the helpers still run without
-  # --base and report a conflict rather than guessing.
+  # A proven base turns the conservative 2-way rule into a real three-way
+  # merge. #925: a path whose layer ran a versioned migration has its migrated
+  # baseline recorded in the manifest metadata; use those bytes directly and
+  # only fall back to proving a historical base from release tags when no
+  # recorded baseline matches. Failure here is not fatal: the helpers still run
+  # without --base and report a conflict rather than guessing.
   base_arg=()
   base=""
   base_source=""
-  if resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
+  if resolved="$(resolve_migrated_baseline "$rel" "$manifest_hash" "$manifest_file")"; then
+    base="${resolved%%$'\n'*}"
+    base_source="migrated-baseline"
+    base_arg=(--base "$base")
+    base_failure=""
+  elif resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
     base="${resolved%%$'\n'*}"
     if [[ "$resolved" == *$'\n'* ]]; then
       base_source="${resolved#*$'\n'}"
@@ -6448,7 +6661,7 @@ PYEOF
     # converged behind the operator's back.
     local _merge_raw _merge_rc _conflict_count _report_path
     _merge_rc=0
-    if _merge_raw="$(attempt_convergence_merge "$src" "$dest" "$rel" "$manifest_hash")"; then
+    if _merge_raw="$(attempt_convergence_merge "$src" "$dest" "$rel" "$manifest_hash" "" "$manifest_file")"; then
       _merge_rc=0
     else
       _merge_rc=1
@@ -7222,7 +7435,7 @@ carry_forward_renamed_customization() {
   # several releases earlier. Otherwise every command rename introduced since
   # that baseline is an add/add conflict and the default `ours` keeps the old
   # name in the new skill.
-  raw="$(attempt_convergence_merge "$carry_incoming" "$old_path" "$old_rel" "$old_hash" "${UPGRADE_INSTALLED_VERSION:-}")" || true
+  raw="$(attempt_convergence_merge "$carry_incoming" "$old_path" "$old_rel" "$old_hash" "${UPGRADE_INSTALLED_VERSION:-}" "$manifest_file")" || true
   read_merge_report "$raw"
   if [[ "$MERGE_STATUS" == "refused" ]]; then
     # No partial merge possible for this pair. Keep the existing warning so
@@ -8240,7 +8453,7 @@ PY
   # manifest baseline (or the next upgrade calls it customized) and a report
   # entry (or the change is invisible to the run's journal). A sidecar the step
   # created is reported but stays out of the manifest: it is not Rig-owned.
-  local status layer_rel base_rel path pre_hash post_hash post_mode rows
+  local status layer_rel base_rel path pre_hash post_hash step_id post_mode rows
   if ! rows="$(python3 - "$apply_file" "$root" "$base" <<'PY'
 import hashlib
 import json
@@ -8262,6 +8475,7 @@ for step in result.get("steps") or []:
     status = step.get("status")
     if status not in ("applied", "skipped", "already-applied"):
         continue
+    step_id = step.get("id") or ""
     details = step.get("details")
     if not isinstance(details, dict):
         continue
@@ -8290,13 +8504,13 @@ for step in result.get("steps") or []:
         if side_layer.startswith(".." + os.sep) or side_base.startswith(".." + os.sep):
             continue
         print("\x1e".join(("sidecar", side_layer, side_base, sidecar, "",
-                           digest(sidecar))))
+                           digest(sidecar), step_id)))
         continue
     pre_hash = details.get("previous_sha256") if status == "applied" else ""
     if not isinstance(pre_hash, str):
         pre_hash = ""
     print("\x1e".join((status, layer_rel, base_rel, path, pre_hash,
-                       digest(path))))
+                       digest(path), step_id)))
 PY
 )"; then
     error "Versioned migrations applied to the ${label} layer but their result could not be read; the manifest was not refreshed."
@@ -8305,7 +8519,7 @@ PY
   if [[ -z "$rows" ]]; then
     return 0
   fi
-  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash; do
+  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash step_id; do
     [[ -n "$path" ]] || continue
     post_mode="$(manifest_artifact_mode "$path")"
     if [[ "$status" == "sidecar" ]]; then
@@ -8321,6 +8535,11 @@ PY
         error "Versioned migrations rewrote ${layer_rel} but its manifest entry could not be written."
         return 2
       fi
+      if ! record_migration_baseline "$layer_rel" "$path" "$post_hash" \
+          "$step_id" "$manifest_file"; then
+        error "Versioned migrations rewrote ${layer_rel} but its migration baseline could not be recorded."
+        return 2
+      fi
       mark_written_this_run "$path"
       success "Migrated: ${layer_rel} (versioned migration chain)"
       continue
@@ -8330,15 +8549,27 @@ PY
     # stale. A re-run must heal it instead of reporting a no-op forever. The
     # step's current shape is the authority: these rows only exist when the
     # precondition named a regular file as already the shipped content.
-    if [[ "$(read_manifest_hash "$layer_rel" "$manifest_file")" == "$post_hash" ]]; then
-      continue
+    if [[ "$(read_manifest_hash "$layer_rel" "$manifest_file")" != "$post_hash" ]]; then
+      if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
+        error "Versioned migrations could not repair the manifest baseline for ${layer_rel}."
+        return 2
+      fi
+      mark_written_this_run "$path"
+      info "Repaired manifest baseline: ${layer_rel}"
     fi
-    if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
-      error "Versioned migrations could not repair the manifest baseline for ${layer_rel}."
+    # Backfill or heal the recorded migration baseline even on a no-op
+    # replay: a state id recorded by an older slice, or before a crash, may
+    # have no baseline blob beside the manifest yet. The helper leaves the
+    # metadata and blob byte-identical when the record is already current.
+    # Caveat for future steps: `path` is only a baseline here when the step's
+    # contract guarantees the current bytes are the shipped shape; a step
+    # returning `path` for an already-applied step over user-edited bytes must
+    # not reach this backfill (0001 cannot hit that today).
+    if ! record_migration_baseline "$layer_rel" "$path" "$post_hash" \
+        "$step_id" "$manifest_file"; then
+      error "Versioned migrations could not record the migration baseline for ${layer_rel}."
       return 2
     fi
-    mark_written_this_run "$path"
-    info "Repaired manifest baseline: ${layer_rel}"
   done <<< "$rows"
   return 0
 }
