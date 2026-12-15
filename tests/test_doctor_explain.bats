@@ -68,13 +68,13 @@ PY
   tamper
   run bash -c 'cd "$1" && bin/rig doctor --explain --check manifest_mode_hash' _ "$CASE_ROOT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Check: manifest_mode_hash (fail)"* ]]
-  [[ "$output" == *"finding: "*"hash mismatch"* ]]
-  [[ "$output" == *"evidence chain:"* ]]
-  [[ "$output" == *"[manifest] entries['.claude/rig-file.md'].sha256 = "* ]]
-  [[ "$output" == *"[disk] sha256($EXPECTED_FILE) = "* ]]
-  [[ "$output" == *"[manifest] entries['.claude/rig-file.md'].local_sha256 = absent"* ]]
-  [[ "$output" == *"fix: "* ]]
+  case "$output" in *"Check: manifest_mode_hash (fail)"*) ;; *) return 1 ;; esac
+  case "$output" in *"finding: "*"hash mismatch"*) ;; *) return 1 ;; esac
+  case "$output" in *"evidence chain:"*) ;; *) return 1 ;; esac
+  case "$output" in *"[manifest] entries['.claude/rig-file.md'].sha256 = "*) ;; *) return 1 ;; esac
+  case "$output" in *"[disk] sha256($EXPECTED_FILE) = "*) ;; *) return 1 ;; esac
+  case "$output" in *"[manifest] entries['.claude/rig-file.md'].local_sha256 = absent"*) ;; *) return 1 ;; esac
+  case "$output" in *"fix: "*) ;; *) return 1 ;; esac
   # Every evidence line is a numbered source/claim/value triple.
   local line
   while IFS= read -r line; do
@@ -104,10 +104,10 @@ PY
 
   run bash -c 'cd "$1" && bin/rig doctor --explain' _ "$CASE_ROOT"
   [ "$status" -eq 3 ]
-  [[ "$output" == *"Check: manifest_mode_hash (fail)"* ]]
-  [[ "$output" == *"evidence chain:"* ]]
-  [[ "$output" == *"Check: issue_tracking (fail)"* ]]
-  [[ "$output" == *"evidence chain: none recorded"* ]]
+  case "$output" in *"Check: manifest_mode_hash (fail)"*) ;; *) return 1 ;; esac
+  case "$output" in *"evidence chain:"*) ;; *) return 1 ;; esac
+  case "$output" in *"Check: issue_tracking (fail)"*) ;; *) return 1 ;; esac
+  case "$output" in *"evidence chain: none recorded"*) ;; *) return 1 ;; esac
 }
 
 @test "doctor --explain --check accepts a passing check and rejects unknown or misplaced flags" {
@@ -123,7 +123,7 @@ PY
 
   run bash -c 'cd "$1" && bin/rig doctor --explain --check no_such_check --json' _ "$CASE_ROOT"
   [ "$status" -eq 64 ]
-  [[ "$output" == *'"error":"unknown_check"'* ]]
+  case "$output" in *'"error":"unknown_check"'*) ;; *) return 1 ;; esac
 
   run bash -c 'cd "$1" && bin/rig doctor --check manifest_mode_hash' _ "$CASE_ROOT"
   [ "$status" -eq 64 ]

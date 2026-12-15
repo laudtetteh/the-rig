@@ -121,7 +121,7 @@ assert os.path.exists(os.environ['TARGET_FILE'])
 PY
   # The real installer wrote the incoming bytes; no conflict markers exist.
   [ "$(_file_hash "$TARGET_FILE")" = "$expected" ]
-  ! grep -q '^<<<<<<<' "$TARGET_FILE"
+  if grep -q '^<<<<<<<' "$TARGET_FILE"; then return 1; fi
 }
 
 @test "integration: a mid-plan content change trips the seal before the installer runs" {
@@ -145,7 +145,7 @@ assert os.environ['BEFORE'] in result['paths'][0].split(' -> ')[0], result
 PY
   # Only the pre-invocation re-plan reached the installer; agent-upgrade never ran.
   grep -Fq 'agent-plan' "$log"
-  ! grep -Fq 'agent-upgrade' "$log"
+  if grep -Fq 'agent-upgrade' "$log"; then return 1; fi
   # The concurrent edit is what is on disk; the installer did not overwrite it.
   grep -Fq 'mid-plan concurrent edit' "$TARGET_FILE"
 }
@@ -188,6 +188,6 @@ PY
   [ "$(_file_hash "$TARGET_FILE")" = "$local_hash" ]
   [ "$(_file_hash "$TARGET_FILE")" = "$before_hash" ]
   grep -Fq 'LOCAL change to the shared line' "$TARGET_FILE"
-  ! grep -q '^<<<<<<<' "$TARGET_FILE"
-  ! grep -Fq 'UPSTREAM change to the shared line' "$TARGET_FILE"
+  if grep -q '^<<<<<<<' "$TARGET_FILE"; then return 1; fi
+  if grep -Fq 'UPSTREAM change to the shared line' "$TARGET_FILE"; then return 1; fi
 }

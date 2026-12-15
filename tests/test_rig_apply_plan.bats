@@ -115,8 +115,8 @@ PY
   grep -Fq -- "--strategy agent-upgrade --conflicts=markers" "$RIG_TEST_APPLY_LOG"
   grep -Fq -- "--project-only --target" "$RIG_TEST_APPLY_LOG"
   grep -Fq -- "$(cd "$CASE_ROOT" && pwd -P)" "$RIG_TEST_APPLY_LOG"
-  [[ "$(cat "$RIG_TEST_APPLY_LOG")" != *"--conflicts=ours"* ]]
-  [[ "$(cat "$RIG_TEST_APPLY_LOG")" != *"--conflicts=ask"* ]]
+  case "$(cat "$RIG_TEST_APPLY_LOG")" in *"--conflicts=ours"*) return 1 ;; esac
+  case "$(cat "$RIG_TEST_APPLY_LOG")" in *"--conflicts=ask"*) return 1 ;; esac
 }
 
 @test "rig plan --json emits the full rows its preview_hash covers" {
@@ -164,7 +164,7 @@ path.write_text(json.dumps(doc))
 PY
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"plan_hash_mismatch"'* ]]
+  case "$output" in *'"error":"plan_hash_mismatch"'*) ;; *) return 1 ;; esac
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
 
@@ -229,7 +229,7 @@ JSON
   run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_PLAN_DOC="$BATS_TEST_TMPDIR/refused.json" \
     "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/refused-plan.json" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"plan_refused"'* ]]
+  case "$output" in *'"error":"plan_refused"'*) ;; *) return 1 ;; esac
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
 
@@ -263,7 +263,7 @@ JSON
     RIG_TEST_APPLY_CONTENT=$'merged-a\n' \
     "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/merge-plan.json" --json
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"action":"merge"'* ]]
+  case "$output" in *'"action":"merge"'*) ;; *) return 1 ;; esac
 
   # Wrong merged bytes diverge.
   : > "$RIG_TEST_APPLY_LOG"
@@ -277,8 +277,8 @@ JSON
     RIG_TEST_APPLY_CONTENT=$'not-the-merged-bytes\n' \
     "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/merge-plan2.json" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"apply_diverged"'* ]]
-  [[ "$output" == *'merged bytes do not match expected_sha256'* ]]
+  case "$output" in *'"error":"apply_diverged"'*) ;; *) return 1 ;; esac
+  case "$output" in *'merged bytes do not match expected_sha256'*) ;; *) return 1 ;; esac
 }
 
 @test "rig apply verifies update content against the post-run manifest when no expected_sha256 exists" {
@@ -314,8 +314,8 @@ JSON
     RIG_TEST_APPLY_CONTENT=$'after-a\n' \
     "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/manifest-plan2.json" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"apply_diverged"'* ]]
-  [[ "$output" == *'no post-run manifest baseline'* ]]
+  case "$output" in *'"error":"apply_diverged"'*) ;; *) return 1 ;; esac
+  case "$output" in *'no post-run manifest baseline'*) ;; *) return 1 ;; esac
 }
 
 @test "rig apply fails when the post-apply tree diverges from the authorized plan" {
@@ -338,8 +338,8 @@ PY
 JSON
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"apply_diverged"'* ]]
-  [[ "$output" == *'post-plan has no row for the authorized update'* ]]
+  case "$output" in *'"error":"apply_diverged"'*) ;; *) return 1 ;; esac
+  case "$output" in *'post-plan has no row for the authorized update'*) ;; *) return 1 ;; esac
 
   # A change outside the authorized plan is also divergence.
   plan="$(make_plan)"
@@ -348,8 +348,8 @@ JSON
 JSON
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"apply_diverged"'* ]]
-  [[ "$output" == *'e (post-plan carries an action not authorized by the plan'* ]]
+  case "$output" in *'"error":"apply_diverged"'*) ;; *) return 1 ;; esac
+  case "$output" in *'e (post-plan carries an action not authorized by the plan'*) ;; *) return 1 ;; esac
 }
 
 @test "rig apply post-checks a refused installer run and reports partial writes" {
@@ -358,7 +358,7 @@ JSON
   run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_APPLY_WRITE=0 RIG_TEST_POST_PLAN_DOC="" \
     RIG_TEST_APPLY_STATUS=3 "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"apply_refused"'* ]]
+  case "$output" in *'"error":"apply_refused"'*) ;; *) return 1 ;; esac
   # The post-check re-plan ran after the installer exited 3.
   [ "$(wc -l < "$RIG_TEST_PLAN_LOG" | tr -d ' ')" -eq 2 ]
 
@@ -398,19 +398,19 @@ PY
   run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
     "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"conflicts_mode_unavailable"'* ]]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
 
 @test "rig apply refuses unreadable malformed and unknown plans with upgrade exit codes" {
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/missing.json" --json
   [ "$status" -eq 69 ]
-  [[ "$output" == *'"error":"plan_unreadable"'* ]]
+  case "$output" in *'"error":"plan_unreadable"'*) ;; *) return 1 ;; esac
 
   printf '{not json\n' > "$BATS_TEST_TMPDIR/bad.json"
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$BATS_TEST_TMPDIR/bad.json" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"invalid_plan"'* ]]
+  case "$output" in *'"error":"invalid_plan"'*) ;; *) return 1 ;; esac
 
   local plan; plan="$(make_plan)"
   python3 - "$plan" <<'PY'
@@ -421,7 +421,7 @@ path.write_text(json.dumps(doc))
 PY
   run env RIG_INSTALLER_SRC="$SOURCE" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *'"error":"invalid_plan"'* ]]
+  case "$output" in *'"error":"invalid_plan"'*) ;; *) return 1 ;; esac
 
   run env "$CASE_ROOT/bin/rig" apply --json
   [ "$status" -eq 64 ]
@@ -434,6 +434,6 @@ PY
   plan="$(make_plan)"
   run env RIG_INSTALLER_SRC="$BATS_TEST_TMPDIR/nope" "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 69 ]
-  [[ "$output" == *'"error":"installer_unavailable"'* ]]
+  case "$output" in *'"error":"installer_unavailable"'*) ;; *) return 1 ;; esac
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
 }
