@@ -132,8 +132,12 @@ with the install or left behind.
 
 Global-layer data under `~/.rig/projects/<project>/` and
 `~/.rig/upgrade-reports/` sits outside every global layer's tree, so this
-planner never sees it and never plans its deletion. A future actuator needs its
-own explicit decision for that machine-level data; it is not implied by
+planner never sees it and never plans its deletion. `--keep-data` already
+preserves project `upgrade-reports/` on uninstall; machine-level reports at
+`~/.rig/upgrade-reports/` are instead read and retired through
+`rig upgrade reports list --global` and `rig upgrade reports prune --global`
+(quarantine-first, under `~/.rig-backup/.quarantine/`). A future actuator needs
+its own explicit decision for that machine-level data; it is not implied by
 `--layer global:claude` or `global:codex`.
 
 ## What remains open

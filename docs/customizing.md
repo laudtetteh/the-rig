@@ -1113,9 +1113,13 @@ Reports under `upgrade-reports/` and finalized transaction directories under
 retention is a manual command, and its default is a dry run:
 
 ```bash
+bin/rig upgrade reports list                      # read-only project report index
+bin/rig upgrade reports list --global             # read-only global report index
 bin/rig upgrade reports prune                     # plan: keep 10, older than 14d
 bin/rig upgrade reports prune --keep 20 --older-than 30d
 bin/rig upgrade reports prune --confirm           # move the planned entries
+bin/rig upgrade reports prune --global            # plan for $HOME/.rig/upgrade-reports
+bin/rig upgrade reports prune --global --confirm  # quarantine global entries
 bin/rig upgrade backups prune                     # plan: keep 5, older than 14d
 bin/rig upgrade backups prune --include-global --confirm
 bin/rig upgrade quarantine list                   # this project's stashes
@@ -1123,6 +1127,17 @@ bin/rig upgrade quarantine list --all-bases       # every base this project used
 bin/rig upgrade quarantine restore 20261210_120000
 bin/rig upgrade quarantine purge 20261210_120000 --confirm 20261210_120000
 ```
+
+Global-layer reports written by global-only or combined upgrades live under
+`$HOME/.rig/upgrade-reports/` (outside every project base). `reports list
+--global` exposes their index — id, rollback_id, path, metadata directory,
+layer, status, change count, and backup paths — as the read path a future
+`rollback --global` uses before prune moves a report. `reports prune --global`
+applies the same keep-and-age policy as project reports and quarantines into
+`$HOME/.rig-backup/.quarantine/<stamp>/`; the newest global report and any
+report named by a layer transaction record are exempt, and a quarantined
+report is restored with `quarantine restore STAMP --base "$HOME"` (or
+`--include-global` when `$HOME` is a default global base).
 
 A confirmed prune never deletes. It moves each entry into
 `<base>/.rig-backup/.quarantine/<stamp>/`, records where it came from in that
@@ -1160,7 +1175,10 @@ These entries are never pruned:
   finalizes or rolls the layer back;
 - any finalized directory an existing report's `rollback_id` still refers to,
   including its `_n` siblings, because that report's rollback needs it;
-- the newest report, which is the one `rig upgrade rollback --last` selects;
+- the newest report, which is the one `rig upgrade rollback --last` selects
+  (and `rollback --global --last` would select for the global report list),
+  and any report whose id a readable layer transaction record still names,
+  because recovery or rollback still needs it;
 - `preflight-snapshots/`, which has its own cap in `install.sh`;
 - anything whose name is not a Rig-generated `<timestamp>_<pid>` id. An
   unexpected name is treated as unknown and left alone.
