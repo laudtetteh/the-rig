@@ -2604,6 +2604,103 @@ if isinstance(state_agents, list) and "opencode" in state_agents:
 else:
     check("opencode_runtime_version", True, "OpenCode is not selected", state=SKIPPED)
 
+# Every shipped OpenCode plugin is loaded as TypeScript against a sibling ESM
+# core module. A named import that the core does not export raises a
+# SyntaxError that silently unloads the plugin, so doctor compares each
+# installed plugin's named imports with the exports in the module it imports.
+# Static only: no runtime is loaded and nothing is imported.
+def opencode_module_exports(text):
+    names = set(re.findall(
+        r"\bexport\s+(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)",
+        text))
+    for block in re.findall(r"\bexport\s*\{([^}]*)\}", text):
+        for item in block.split(","):
+            name = item.strip().split(" as ")[-1].strip()
+            if name:
+                names.add(name)
+    return names
+
+def opencode_plugin_pairing():
+    """Compare installed rig-*.ts named imports with sibling module exports."""
+    plugins_dir = root / ".opencode" / "plugins"
+    if not safe_content_directory(plugins_dir):
+        return 0, 0, [], None
+    try:
+        candidates = sorted(path for path in plugins_dir.glob("rig-*.ts")
+                            if path.is_file() or path.is_symlink())
+    except OSError:
+        candidates = []
+    problems = []
+    evidence = []
+    plugins_checked = 0
+    imports_checked = 0
+    import_pattern = re.compile(
+        r"""(?:^|[;\n])[ \t]*import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']""",
+        re.MULTILINE)
+    for plugin in candidates:
+        plugin_rel = plugin.relative_to(root).as_posix()
+        if not regular_content_file(plugin):
+            problems.append(f"{plugin.name} is not a regular file")
+            continue
+        plugins_checked += 1
+        for block, specifier in import_pattern.findall(read(plugin)):
+            if not specifier.startswith("."):
+                continue
+            target = (plugin.parent / specifier).resolve()
+            try:
+                target_rel = target.relative_to(root).as_posix()
+            except ValueError:
+                problems.append(f"{plugin.name} imports {specifier}, which resolves outside the project")
+                evidence.append({"source": "plugin", "claim": f"{plugin_rel} imports",
+                                 "value": specifier + " (outside project)"})
+                continue
+            imported_names = []
+            for item in block.split(","):
+                entry = re.sub(r"^type\s+", "", item.strip())
+                name = entry.split(" as ")[0].strip()
+                if name:
+                    imported_names.append(name)
+            if not imported_names:
+                continue
+            evidence.append({"source": "plugin", "claim": f"{plugin_rel} named imports from {specifier}",
+                             "value": ", ".join(imported_names)})
+            if not regular_content_file(target):
+                problems.append(
+                    f"{plugin.name} imports from {specifier}, but {target_rel} is missing or not a regular file")
+                evidence.append({"source": "module", "claim": f"{target_rel} state", "value": "missing or not a regular file"})
+                continue
+            exports = opencode_module_exports(read(target))
+            evidence.append({"source": "module", "claim": f"{target_rel} exports",
+                             "value": ", ".join(sorted(exports)) or "(none)"})
+            for name in sorted(set(imported_names)):
+                imports_checked += 1
+                if name not in exports:
+                    problems.append(
+                        f"{plugin.name} imports '{name}' from {specifier}, which does not export it")
+                    evidence.append({"source": "module",
+                                     "claim": f"{name} exported by {specifier}", "value": "absent"})
+    return plugins_checked, imports_checked, problems, evidence or None
+
+if target_metadata_invalid:
+    check("opencode_plugin_import_parity", True,
+          "requires valid install-target metadata", state=SKIPPED)
+elif "opencode" not in target_agents:
+    check("opencode_plugin_import_parity", True, "OpenCode is not selected", state=SKIPPED)
+else:
+    checked_plugins, checked_imports, pairing_problems, pairing_evidence = opencode_plugin_pairing()
+    if not checked_plugins:
+        check("opencode_plugin_import_parity", True,
+              "OpenCode plugin files are absent; the adapter checks report that", state=SKIPPED)
+    elif pairing_problems:
+        check("opencode_plugin_import_parity", False,
+              "plugin/core export mismatch: " + "; ".join(pairing_problems),
+              fix="preview a project-only Rig installer upgrade to install a matching plugin/core pair",
+              evidence=pairing_evidence)
+    else:
+        check("opencode_plugin_import_parity", True,
+              f"static import/export parity: {checked_imports} named imports across "
+              f"{checked_plugins} plugins resolve", evidence=pairing_evidence)
+
 if rigpath.exists():
     raw_text = read(rigpath)
     raw = raw_text.strip()
@@ -4390,51 +4487,6 @@ else:
               state=ADVISORY)
     else:
         check("vibe", True, detail)
-
-# ── OpenCode session-adapter import/export parity (#1074) ───────────────────
-# The runtime loads the TypeScript adapter against the ESM core. A static
-# mismatch fails every imported binding, and the runtime does not report it as
-# a binding failure, so doctor compares the named imports with the exports.
-opencode_session_plugin = root / ".opencode" / "plugins" / "rig-session.ts"
-opencode_session_core = root / ".opencode" / "rig-session" / "core.mjs"
-if target_metadata_invalid:
-    check("opencode_session_import_parity", True,
-          "requires valid install-target metadata", state=SKIPPED)
-elif "opencode" not in target_agents:
-    check("opencode_session_import_parity", True, "OpenCode is not selected", state=SKIPPED)
-elif not (opencode_session_plugin.is_file() and opencode_session_core.is_file()):
-    check("opencode_session_import_parity", True,
-          "session adapter files are absent; opencode_session_binding reports that", state=SKIPPED)
-else:
-    try:
-        plugin_text = read(opencode_session_plugin)
-        core_text = read(opencode_session_core)
-        import_match = re.search(
-            r'''import\s*\{([^}]*)\}\s*from\s*["']\.\./rig-session/core\.mjs["']''',
-            plugin_text, re.S)
-        if import_match is None:
-            raise ValueError("no named import from ../rig-session/core.mjs")
-        imported = []
-        for item in import_match.group(1).split(","):
-            name = item.strip().split()
-            if name:
-                imported.append(name[0])
-        exported = set(re.findall(
-            r"export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)",
-            core_text))
-        missing = sorted(name for name in imported if name not in exported)
-    except (OSError, ValueError) as exc:
-        check("opencode_session_import_parity", False,
-              f"cannot compare the installed session adapter pair: {exc}",
-              fix="preview a project-only Rig installer upgrade")
-    else:
-        if missing:
-            check("opencode_session_import_parity", False,
-                  "rig-session.ts imports names the core does not export: " + ", ".join(missing),
-                  fix="preview a project-only Rig installer upgrade to install a matching pair")
-        else:
-            check("opencode_session_import_parity", True,
-                  f"static import/export parity: {len(imported)} named imports resolve")
 
 codex_runtime_id = os.environ.get("CODEX_THREAD_ID", "")
 if target_metadata_invalid:

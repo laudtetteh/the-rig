@@ -2154,33 +2154,79 @@ assert "cannot be verified" in t["detail"], t
 assert "re-arms the review" in t["detail"], t'
 }
 
-@test "#1074: OpenCode session adapter import/export parity is checked statically" {
-  mkdir -p "$CASE_DIR/.opencode/plugins" "$CASE_DIR/.opencode/rig-session"
-  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-session.ts" \
-    "$CASE_DIR/.opencode/plugins/rig-session.ts"
+@test "#1109: OpenCode plugin import/export parity is checked statically for every shipped plugin" {
+  # The fixture runs the installed copy of bin/rig ($CASE_DIR/bin/rig copied
+  # from templates/project/bin/rig in setup), not the repository checkout.
+  mkdir -p "$CASE_DIR/.opencode/plugins" \
+    "$CASE_DIR/.opencode/rig-guard" \
+    "$CASE_DIR/.opencode/rig-session" \
+    "$CASE_DIR/.opencode/rig-lifecycle" \
+    "$CASE_DIR/.opencode/rig-observer"
+  cp "$BATS_TEST_DIRNAME"/../templates/project/.opencode/plugins/rig-*.ts \
+    "$CASE_DIR/.opencode/plugins/"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-guard/core.mjs" \
+    "$CASE_DIR/.opencode/rig-guard/core.mjs"
   cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-session/core.mjs" \
     "$CASE_DIR/.opencode/rig-session/core.mjs"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-lifecycle/core.mjs" \
+    "$CASE_DIR/.opencode/rig-lifecycle/core.mjs"
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-observer/core.mjs" \
+    "$CASE_DIR/.opencode/rig-observer/core.mjs"
   printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
 
+  # Pristine copy: all four shipped plugins resolve against their core modules.
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -le 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
-p=c["opencode_session_import_parity"]
+p=c["opencode_plugin_import_parity"]
 assert p["state"] == "pass", p
-assert "named imports resolve" in p["detail"], p'
+assert "named imports" in p["detail"] and "4 plugins" in p["detail"], p
+assert "evidence" not in p, p'
 
-  # Remove one export the adapter imports: the runtime would fail to bind.
-  python3 - "$CASE_DIR/.opencode/rig-session/core.mjs" <<'PY'
+  # Seed the historical rig-lifecycle failure: remove isTestedVersion export.
+  python3 - "$CASE_DIR/.opencode/rig-lifecycle/core.mjs" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
-text = text.replace("export function decide({", "function decide({")
-path.write_text(text)
+seeded = text.replace("export function isTestedVersion(", "function isTestedVersion(", 1)
+if seeded == text:
+    raise SystemExit("seed failed: isTestedVersion export not found")
+path.write_text(seeded)
 PY
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
-p=c["opencode_session_import_parity"]
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail" and p["ok"] is False, p
+assert "rig-lifecycle.ts" in p["detail"], p
+assert "isTestedVersion" in p["detail"], p
+assert "does not export" in p["detail"], p
+assert "evidence" not in p, p'
+
+  # --explain reports the recorded import/export evidence for the failure.
+  run "$CASE_DIR/bin/rig" doctor --explain --check opencode_plugin_import_parity --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); f=d["findings"][0]
+assert f["name"] == "opencode_plugin_import_parity" and f["state"] == "fail", f
+assert any(step["source"] == "module" and step["value"] == "absent" and "isTestedVersion" in step["claim"] for step in f["evidence"]), f
+assert d["no_recorded_evidence"] == [], d'
+
+  # Restore the lifecycle core and seed the rig-session bindWithRetry failure.
+  cp "$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-lifecycle/core.mjs" \
+    "$CASE_DIR/.opencode/rig-lifecycle/core.mjs"
+  python3 - "$CASE_DIR/.opencode/rig-session/core.mjs" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+seeded = text.replace("export async function bindWithRetry(", "async function bindWithRetry(", 1)
+if seeded == text:
+    raise SystemExit("seed failed: bindWithRetry export not found")
+path.write_text(seeded)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
 assert p["state"] == "fail", p
-assert "decide" in p["detail"], p'
+assert "rig-session.ts" in p["detail"] and "bindWithRetry" in p["detail"], p'
 }
