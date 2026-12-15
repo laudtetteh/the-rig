@@ -49,14 +49,18 @@ local suite.
 | If the diff touches | Run before committing |
 |---|---|
 | any `./tests/*.bats` | `bats ./tests/test_bats_assertion_safety.bats` |
-| a new `./tests/*.bats` (add its weight record under `./tests/.ci-shard-weights.d/`) | `python3 ./tests/plan-ci-shards.py --shards "$SHARD_COUNT" --check` |
-| any shell fence in `./templates/project/.claude/commands/` or `./templates/project/.rig/processes/` | `python3 ./tests/fixtures/security/bash_guard_snapshot.py --check` |
+| a new `./tests/*.bats` (add its weight record under `./tests/.ci-shard-weights.d/`) | `SHARD_COUNT=$(awk '/^  SHARD_COUNT:/ {print $2; exit}' ./.github/workflows/ci.yml); python3 ./tests/plan-ci-shards.py --shards "$SHARD_COUNT" --check` |
+| any edit in `./templates/global/` | `bats ./tests/test_brain_injection_budget.bats ./tests/test_template_parity.bats` |
+| any edit in `./templates/project/.claude/commands/` or `./templates/project/.rig/processes/` | `bats ./tests/test_command_lint.bats ./tests/test_command_cli_contract.bats ./tests/test_docs_drift.bats` and, when a shell fence changed, `python3 ./tests/fixtures/security/bash_guard_snapshot.py --check` |
+| a new template file or any `./templates/project/.rig/rules/` or `./templates/project/.rig/processes/` file | `bats ./tests/test_template_parity.bats` |
 | any `./docs/` change | `bats ./tests/test_docs_drift.bats` |
 | a new verb in `./templates/project/bin/rig` | `bats ./tests/test_rig_do_command.bats ./tests/test_cli_subcommand_help.bats` |
+| a shell script: `./install.sh`, `./templates/project/.claude/hooks/`, or `./templates/project/.husky/` | `bash -n` each changed script (for example `bash -n ./install.sh`) |
 
-`SHARD_COUNT` is the shard count from `./.github/workflows/ci.yml` (currently
-19). A test asserting a new feature is absent must not seed its fixture from
-`origin/main`; use a pre-change local commit or a fixture you control.
+The planner command reads `SHARD_COUNT` from `./.github/workflows/ci.yml`
+(currently 19). A test asserting a new feature is absent must not seed its
+fixture from `origin/main`; use a pre-change local commit or a fixture you
+control.
 
 ---
 
