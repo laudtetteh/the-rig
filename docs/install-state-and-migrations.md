@@ -223,25 +223,42 @@ writes no manifest entry. `install.sh` supplies the layer facts around it: it
 runs the chain before the file-copy loop, passes the pre-run installed version
 explicitly for each step's `FLOOR`, writes the new manifest baseline for every
 path a step rewrote, records a report artifact so the run's journal names the
-change, and stores the migrated baseline bytes in the manifest metadata
-sidecar's top-level `migration_baselines` map (keyed by layer-root rel, with
-`sha256`, `content_b64`, `migration`, and `version`). A legacy layer with no
-state record keeps the copy-loop behavior until its first recorded run. A crash
-between the runner's atomic replace and the manifest write is repaired on the
-next run: the recorded step's read-only `precondition` still names the file and
-`install.sh` rewrites the stale baseline (and backfills the recorded baseline
-content), so provenance heals instead of skipping forever.
+change, and stores the migrated baseline bytes as a content-addressed blob at
+`<manifest dir>/migration-baselines/<sha256>` (so
+`<rig>/memory/migration-baselines/<sha256>` for the project layer and
+`<provider root>/migration-baselines/<sha256>` for a global layer). The
+metadata sidecar's top-level `migration_baselines` map, keyed by layer-root rel,
+records only `sha256`, `migration`, `version`, and the relative `blob` path;
+the manifest JSON therefore grows by a few fields per migrated path instead of
+the whole file content. A legacy layer with no state record keeps the
+copy-loop behavior until its first recorded run. A crash between the runner's
+atomic replace and the manifest write is repaired on the next run: the recorded
+step's read-only `precondition` still names the file and `install.sh` rewrites
+the stale baseline (and backfills the recorded baseline blob), so provenance
+heals instead of skipping forever.
 
 ### How a merge consumes the recorded baseline
 
 Before calling the historical-base resolver, `attempt_convergence_merge`
 looks up the path in `migration_baselines`. The record is used only when its
-`sha256` equals the manifest baseline hash the merge is resolving and the
-stored bytes still hash to it; the base is written to a temporary file and the
-report records `base_source: migrated-baseline`. When no matching record exists
-(for example a path no migration has handled, or a baseline the manifest no
-longer names), the merge falls back unchanged to `resolve_historical_base()`
-and its tag scan. Neither path guesses: a mismatch in either hash is a miss.
+`sha256` equals the manifest baseline hash the merge is resolving, its `blob`
+path is the canonical content-addressed one, and the blob's bytes still hash
+to that value; the base is written to a temporary file and the report records
+`base_source: migrated-baseline`. When no matching record exists (for example a
+path no migration has handled, a baseline the manifest no longer names, or a
+stale/tampered record), the merge falls back unchanged to
+`resolve_historical_base()` and its tag scan. Neither path guesses: a mismatch
+in any hash is a miss.
+
+### Migration baseline blob retention
+
+Baseline blobs are content-addressed and immutable; superseded records leave
+their old blobs behind as harmless orphans because nothing scans or deletes
+them automatically. Any future retention or prune command must leave every blob
+referenced by a live `migration_baselines` entry or by a retained upgrade report
+in place, and may remove only blobs no manifest sidecar or retained report
+references. Deleting a live blob turns that path's merge into a resolver miss
+(which is safe but loses the migrated base).
 
 Two limits remain. A rewritten file's pre-migration bytes are not copied into
 `.rig-backup`, so recovery restores provenance, not content; the idempotent

@@ -1008,8 +1008,9 @@ What each field means:
   proves the base by comparing the manifest's recorded SHA256 hash against
   rendered template content from reachable release tags and, first, the current
   worktree candidate. A path whose layer ran a versioned migration checks the
-  sidecar's top-level `migration_baselines` record first; its recorded bytes
-  are used only when their SHA256 matches the manifest baseline, and the
+  sidecar's top-level `migration_baselines` record first; its content-addressed
+  baseline blob (`migration-baselines/<sha256>`) is used only when the record's
+  SHA256 matches the manifest baseline and the blob still hashes to it, and the
   report's `base_source` is `migrated-baseline`. Otherwise the resolver runs
   unchanged. There is no separate per-file template version yet, so
   `base_revision` is set to the installer's own `VERSION` at write time (the
@@ -1110,12 +1111,16 @@ installed here); `--from` overrides it for a floor check. Set
 
 The command never writes. Applying the chain belongs to `install.sh`'s upgrade
 transaction, which owns the backup and manifest write a rewritten file needs.
-For each migrated path the transaction also records the migrated baseline bytes
-in `.rig-global-manifest.json` / `.rig-manifest.json` under
-`migration_baselines`, and the merge engine consumes that record before trying
-the tag-based resolver; paths with no recorded migration baseline keep the
-resolver fallback. With `--json`, exit 3 means a layer needs review, 69 means no
-installer source or no layer state.
+For each migrated path the transaction also stores the migrated baseline bytes
+as a content-addressed blob under `migration-baselines/<sha256>` beside the
+manifest and records its `sha256`, `migration`, `version`, and `blob` path in
+`.rig-global-manifest.json` / `.rig-manifest.json` under `migration_baselines`.
+The merge engine consumes that record before trying the tag-based resolver;
+paths with no recorded migration baseline keep the resolver fallback, and
+superseded blobs are harmless orphans that future pruning must not delete while
+a manifest entry or retained upgrade report still references them. With
+`--json`, exit 3 means a layer needs review, 69 means no installer source or no
+layer state.
 
 ### Upgrade state retention
 
