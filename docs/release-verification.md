@@ -54,7 +54,7 @@ The jobs behind the gate are: `classify changed files`; `plan bats shards`;
 symlink, permission, redaction, and upgrade-recovery tests plus gitleaks); and,
 in docs mode only, `docs and index checks` (#1079). They are required *through*
 `ci gate`, never individually: shard names embed their planned weight
-(`bats test suite (shard 3, ~778.7s)` on the 19-shard plan), so a re-plan
+(`bats test suite (shard 3, ~820.3s)` on the 19-shard plan), so a re-plan
 changes the name and a rule pinned to it silently stops matching. The macOS
 groups are planned from macOS TAP measurements and each finishes in about 11-14
 minutes; five is the ceiling because GitHub runs at most five concurrent macOS
@@ -137,7 +137,7 @@ The `ci-gate` job needs every required job (`classify`, `plan-shards`, `test`,
 `macos-portability` is one job id whose five matrix legs (#1093) are all
 covered by that single `needs` edge; a leg that fails makes the job's result
 `failure`, so the gate turns red without a per-group entry.
-Shard job names embed their planned weight (`bats test suite (shard 3, ~778.7s)`
+Shard job names embed their planned weight (`bats test suite (shard 3, ~820.3s)`
 on the 19-shard plan), so requiring them directly means a re-plan changes the
 name and the rule silently stops matching. `tests/test_ci_gate.bats` derives the
 macOS job ids from `runs-on: macos-*` and fails if any of them is missing from
@@ -213,9 +213,22 @@ The gate's cost is measured separately from its definition, in
 [`ci-performance.md`](ci-performance.md). After the 19-shard recalibration
 (#1104) a PR-triggered run measured p50 27.9 minutes dispatch-to-green with a
 p50 queue wait of 0.1 minutes: the time is inside the matrix, not in front of
-it. The 15-minute target in #1077 is therefore still open, and the limiting
-factor is the 20-job account concurrency ceiling against 19 shards plus 5 macOS
-legs, not shard balance. Do not re-plan weights to chase that number without
+it. The limiting factor is the 20-job account concurrency ceiling against 19
+shards plus 5 macOS legs, not shard balance.
+
+On 2026-12-15 the owner decision amended #1077's acceptance to the measured
+floor after a single-wave repack was shown not to fit under the 900 s per-job
+cap (`SHARD_COUNT` stays 19; 212 files, 15,584.2 s): macOS cannot fold below
+five legs under 900 s (best four-leg balance 824–891 s of test time before
+job overhead; observed five-leg totals 3,193–3,972 s), Ubuntu shards need at
+least 18 under the cap (18 plan 865.8 s; 17 plan 916.8 s), and 18 + 5 = 23
+long jobs still exceeds the 20-slot ceiling. The only single-wave shape, 15
+shards + 5 macOS = 20 long jobs, plans 1,039.0 s (17.3 min) per shard, 139 s
+over the 900 s cap. The amended acceptance is the measured floor: 17.3 minutes
+of planned single-wave work, or the deployed two-wave shape's measured p50,
+with 15 minutes reachable only by cutting total shard work below 13,500 s
+(from 15,584.2 s), moving the macOS subset off the PR slot budget, or raising
+the account ceiling. Do not re-plan weights to chase the old number without
 reading the measurement first.
 
 ## Downstream upgrade policy classes (issue #564)
