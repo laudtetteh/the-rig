@@ -8309,9 +8309,12 @@ warn_upgrade_without_baseline() {
 # it keeps the legacy copy-loop behavior and gets its first record at the end
 # of this run.
 #
-# The only shipped step migrates the *global* brain: applied to a project root
-# it would write the global core beside the project brain. The helper is
-# layer-agnostic, but this slice calls it for the two global layers only.
+# The only shipped step migrates the *global* brain and declares
+# `LAYER = "global"`, so the runner reads the layer from the state record and
+# never offers it a project root (whose user-owned CLAUDE.md shares the
+# filename). The same helper is wired for the two global layers and the
+# project layer; a project layer with no applicable step still runs plan/apply
+# as a true no-op, and a project-layer step declares `LAYER = "project"`.
 upgrade_migrations_version_le() {
   python3 - "$1" "$2" <<'PY'
 import re
@@ -9751,6 +9754,33 @@ PYEOF
     _installed_version="${UPGRADE_INSTALLED_VERSION:-unknown}"
     _changelog_path="${_RIG_TEST_CHANGELOG:-$SCRIPT_DIR/CHANGELOG.md}"
     _show_breaking_changes "$_installed_version" "$_changelog_path"
+  fi
+
+  # ── VERSIONED MIGRATIONS (#925) ────────────────────────────────────────────
+  # Same transaction as the global layers: under the writer lock, before the
+  # project copy loop, with the pre-run installed version from the live stamp.
+  # The runner reads the layer from the state record, so global-only steps are
+  # never offered here; a layer with no applicable steps runs as a true no-op.
+  # A refusal exits with the runner's canonical error and leaves the project
+  # layer uncopied. A pre-#924 layer has no state record and keeps the legacy
+  # copy-loop behavior until its first recorded run.
+  if [[ "$COLLISION_STRATEGY" == upgrade && "$PROJECT_AGENT" != none &&
+        "$AGENT_DRY_RUN" != true ]]; then
+    _project_migration_state="$(dirname "$PROJECT_TARGET_STATE")/.rig-state.json"
+    _project_migration_stamp="$_installed_version_file"
+    [[ -L "$_installed_version_file" ]] && _project_migration_stamp=""
+    if [[ -f "$_project_migration_state" && -f "$MANIFEST_FILE" ]]; then
+      acquire_global_writer_lock || exit 2
+      if run_upgrade_migrations "project" \
+          "$_project_migration_state" "$TARGET" "$MANIFEST_FILE" "$TARGET" \
+          "$_project_migration_stamp"; then
+        release_global_writer_lock
+      else
+        _project_migration_status=$?
+        release_global_writer_lock
+        exit "$_project_migration_status"
+      fi
+    fi
   fi
 
   blank

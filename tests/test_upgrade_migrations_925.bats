@@ -16,10 +16,12 @@
 #     exit 2, never a traceback;
 #   * a realistic post-#924 record (installer_version already at the new
 #     release, migrations empty) still selects the pre-split step;
-#   * the pre-split global-brain step is provider-neutral: Claude and Codex
-#     global roots and an OpenCode-only project layer all record it, a
-#     customized brain is preserved beside the new core, and a symlinked brain
-#     is skipped rather than halting the chain.
+#   * the pre-split global-brain step is global-layer scoped: Claude and Codex
+#     global roots record it, a project layer skips it, a customized brain is
+#     preserved beside the new core, and a symlinked brain is skipped rather
+#     than halting the chain;
+#   * optional LAYER attributes route project-only and global-only steps, and
+#     a concurrent append to `migrations` is merged rather than lost.
 #
 # No installer run is needed: each test seeds a schema-v1 state record and
 # drives installer/migrations.py directly. Run with:
@@ -519,7 +521,138 @@ PY
     '["0001-pre-split-global-brain"]'
 }
 
-@test "the pre-split brain step is provider-neutral across claude, codex and opencode" {
+@test "layer-scoped steps run only for the declared layer" {
+  [ -f "$RUNNER" ]
+  cat > "$CHAIN/0001-global-step.py" <<'EOF'
+import os
+
+ID = "0001-global-step"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+LAYER = "global"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "global step"}
+
+
+def apply(context):
+    with open(os.path.join(context["root"], "chain.log"), "a",
+              encoding="utf-8") as handle:
+        handle.write(context["migration_id"] + "\n")
+    return {"reason": "global step"}
+
+
+def postcondition(context):
+    return True
+EOF
+  cat > "$CHAIN/0002-project-step.py" <<'EOF'
+import os
+
+ID = "0002-project-step"
+INTRODUCED_IN = "1.2.0"
+FLOOR = "1.0.0"
+LAYER = "project"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "project step"}
+
+
+def apply(context):
+    with open(os.path.join(context["root"], "chain.log"), "a",
+              encoding="utf-8") as handle:
+        handle.write(context["migration_id"] + "\n")
+    return {"reason": "project step"}
+
+
+def postcondition(context):
+    return True
+EOF
+  cat > "$CHAIN/0003-shared-step.py" <<'EOF'
+import os
+
+ID = "0003-shared-step"
+INTRODUCED_IN = "1.3.0"
+FLOOR = "1.0.0"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "shared step"}
+
+
+def apply(context):
+    with open(os.path.join(context["root"], "chain.log"), "a",
+              encoding="utf-8") as handle:
+        handle.write(context["migration_id"] + "\n")
+    return {"reason": "shared step"}
+
+
+def postcondition(context):
+    return True
+EOF
+  local project="$TEST_ROOT/project" global="$TEST_ROOT/global"
+  mkdir -p "$project" "$global"
+  seed_state "$project/.rig-state.json" project opencode repo 1.0.0
+  seed_state "$global/.rig-state.json" global claude - 1.0.0
+
+  run python3 "$RUNNER" apply --state "$project/.rig-state.json" \
+    --root "$project" --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  printf '0002-project-step\n0003-shared-step\n' > "$TEST_ROOT/project.expected"
+  cmp -s "$project/chain.log" "$TEST_ROOT/project.expected" || {
+    echo "project chain.log:"; cat "$project/chain.log"; return 1; }
+  assert_state_migrations "$project/.rig-state.json" \
+    '["0002-project-step","0003-shared-step"]'
+
+  run python3 "$RUNNER" apply --state "$global/.rig-state.json" \
+    --root "$global" --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  printf '0001-global-step\n0003-shared-step\n' > "$TEST_ROOT/global.expected"
+  cmp -s "$global/chain.log" "$TEST_ROOT/global.expected" || {
+    echo "global chain.log:"; cat "$global/chain.log"; return 1; }
+  assert_state_migrations "$global/.rig-state.json" \
+    '["0001-global-step","0003-shared-step"]'
+}
+
+@test "a concurrent append to migrations is merged rather than lost" {
+  [ -f "$RUNNER" ]
+  cat > "$CHAIN/0001-concurrent-append.py" <<'EOF'
+import json
+
+ID = "0001-concurrent-append"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "seeded"}
+
+
+def apply(context):
+    path = context["state_path"]
+    with open(path, encoding="utf-8") as handle:
+        document = json.load(handle)
+    document["migrations"] = document["migrations"] + ["0009-concurrent-step"]
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(document, sort_keys=True,
+                               separators=(",", ":")) + "\n")
+    return {"reason": "seeded concurrent append"}
+
+
+def postcondition(context):
+    return True
+EOF
+  seed_state "$STATE" project opencode repo 1.0.0
+
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  assert_state_migrations "$STATE" \
+    '["0009-concurrent-step","0001-concurrent-append"]'
+}
+
+@test "the pre-split brain step is provider-neutral across claude and codex and skips the project layer" {
   [ -f "$RUNNER" ]
   local claude_root="$TEST_ROOT/claude" codex_root="$TEST_ROOT/codex"
   local project_rig="$TEST_ROOT/project/.rig"
@@ -555,14 +688,26 @@ PY
   assert_state_migrations "$codex_root/.rig-state.json" \
     '["0001-pre-split-global-brain"]'
 
-  # An OpenCode-only project layer has no global brain either.
+  # A project layer never sees the global-brain step, even when its own
+  # user-owned CLAUDE.md is byte-equal to the pre-split global core.
+  cp "$OLD_BRAIN" "$TEST_ROOT/project/CLAUDE.md"
   run python3 "$RUNNER" apply --state "$project_rig/.rig-state.json" \
-    --root "$project_rig" --migrations-dir "$MIGRATIONS_DIR" \
+    --root "$TEST_ROOT/project" --migrations-dir "$MIGRATIONS_DIR" \
     --from 1.32.1 --to 1.33.0 --json
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [ ! -e "$project_rig/CLAUDE.md" ]
-  assert_state_migrations "$project_rig/.rig-state.json" \
-    '["0001-pre-split-global-brain"]'
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert result["applied"] == [], result
+assert result["steps"] == [], result
+PY
+  cmp -s "$TEST_ROOT/project/CLAUDE.md" "$OLD_BRAIN" || {
+    echo "a project brain was rewritten by the global step"; return 1
+  }
+  [ ! -e "$TEST_ROOT/project/CLAUDE.md.rig-new" ]
+  assert_state_migrations "$project_rig/.rig-state.json" '[]'
 
   # Replaying the Claude layer is a no-op on an already-migrated tree.
   local before="$TEST_ROOT/brain.after"
@@ -695,8 +840,23 @@ PY
   # recorded, so a step's FLOOR is checked against the version actually here.
   [ "$(cli_field "$output" 'document["layers"][0]["from"]')" = "1.32.0" ]
   [ "$(cli_field "$output" 'document["layers"][0]["recorded"]')" = "[]" ]
-  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "['0001-pre-split-global-brain']" ]
+  # The pre-split step is global-only, so the project layer has no pending
+  # work even with a project brain at the old version.
+  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "[]" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["steps"]')" = "[]" ]
   [ "$(cli_field "$output" 'document["layers"][0]["blocked"]')" = "False" ]
+
+  # The global layer still reports the step as pending.
+  local global="$TEST_ROOT/claude"
+  mkdir -p "$global"
+  seed_state "$global/.rig-state.json" global claude - 1.32.0
+  cp "$OLD_BRAIN" "$global/CLAUDE.md"
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" CLAUDE_CONFIG_DIR="$global" \
+    CODEX_HOME="$TEST_ROOT/codex" "$case_dir/bin/rig" upgrade migrations \
+    --layer all --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["layers"][1]["pending"]')" \
+    = "['0001-pre-split-global-brain']" ]
 
   # Read-only: the state record is byte-identical and nothing was applied.
   cmp -s "$case_dir/.rig/.rig-state.json" "$TEST_ROOT/state.seeded" || {

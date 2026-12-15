@@ -44,6 +44,9 @@ INTRODUCED_IN = "1.33.0"
 # The hashes below are the complete set of distinct upstream global-brain
 # templates shipped between v1.16.0 and v1.32.1, the last pre-split release.
 FLOOR = "1.16.0"
+# The global brain only. A project root also has a user-owned CLAUDE.md, and
+# this step would write the global core beside it as a `.rig-new` sidecar.
+LAYER = "global"
 
 BRAIN = "CLAUDE.md"
 SIDECAR_SUFFIX = ".rig-new"

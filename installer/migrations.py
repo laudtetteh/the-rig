@@ -7,6 +7,7 @@ A migration is one file in `installer/migrations/`, named
   ID             the applied-migrations id; must equal the filename stem
   INTRODUCED_IN  the release that introduced the change, `X.Y.Z`
   FLOOR          optional oldest installed version the step understands
+  LAYER          optional `project` or `global`; omitted means both layers
   precondition(context)   read-only; returns a decision dict
   apply(context)          performs the step; returns a result dict
   postcondition(context)  read-only; returns True or a result dict
@@ -19,14 +20,17 @@ A migration is one file in `installer/migrations/`, named
                                             will not touch; stop the chain
 
 Selection is by target, not by the installed version: every step whose
-`INTRODUCED_IN` is at or below `--to` is a candidate, and every candidate not
-listed in the state record's `migrations` list is evaluated. That is
-deliberate. #924 writes `installer_version` as the version that *completed* a
-run, so the first record an upgraded layer gets already names the new release;
-an `(installed, target]` filter would then hide every step older than the
-record and silently migrate nothing. Steps are idempotent and their
-preconditions decide apply/skip, so re-examining an old step is how a gap in
-the record is filled rather than skipped.
+`INTRODUCED_IN` is at or below `--to` and whose optional `LAYER` matches the
+state record's layer (`global` or `project`; omitted means both) is a
+candidate, and every candidate not listed in the state record's `migrations`
+list is evaluated. That is deliberate. #924 writes `installer_version` as the
+version that *completed* a run, so the first record an upgraded layer gets
+already names the new release; an `(installed, target]` filter would then hide
+every step older than the record and silently migrate nothing. Steps are
+idempotent and their preconditions decide apply/skip, so re-examining an old
+step is how a gap in the record is filled rather than skipped. Layer scoping
+keeps a global-brain step from ever being offered a project root whose
+user-owned `CLAUDE.md` shares the filename.
 
 `--from` is the installed version used for each step's `FLOOR` check and for
 the reported range; it does not filter steps. A layer older than a step's
@@ -167,6 +171,12 @@ def load_chain(directory):
             )
         introduced = getattr(module, "INTRODUCED_IN", None)
         floor = getattr(module, "FLOOR", None)
+        layer = getattr(module, "LAYER", None)
+        if layer is not None and layer not in ("project", "global"):
+            raise MigrationError(
+                "invalid-migration",
+                f"migration {stem} LAYER must be project or global, got {layer!r}",
+            )
         for attribute in ("precondition", "apply", "postcondition"):
             if not callable(getattr(module, attribute, None)):
                 raise MigrationError(
@@ -179,6 +189,7 @@ def load_chain(directory):
                 introduced, f"INTRODUCED_IN of {stem}"
             ),
             "floor": parse_version(floor, f"FLOOR of {stem}") if floor else None,
+            "layer": layer,
             "module": module,
             "path": path,
         }
@@ -277,13 +288,18 @@ def validate_recorded(chain, document):
 
 
 def select_steps(chain, document, requested_to):
-    """Every step at or below the target; the record decides what still runs.
+    """Every matching-layer step at or below the target.
 
-    The lower bound is the record, not `from`: see the module docstring.
+    The lower bound is the record, not `from`: see the module docstring. A
+    step without LAYER applies to both layers; a layer-scoped step is only
+    offered to the layer it declares.
     """
     recorded = set(applied_ids(document))
+    layer = document.get("layer")
     return [
-        step for step in chain if step["introduced_in"] <= requested_to
+        step for step in chain
+        if step["introduced_in"] <= requested_to
+        and (step["layer"] is None or step["layer"] == layer)
     ], recorded
 
 
@@ -363,8 +379,12 @@ def write_migrations(state_module, state_path, document, expected, updated, appl
     """Append through rig-state.py's canonical atomic writer.
 
     Re-read first: a concurrent writer could have touched the record since this
-    run loaded it, and overwriting that silently would lose a layer fact. The
-    only field this runner may change is `migrations`.
+    run loaded it, and overwriting that silently would lose a layer fact. Any
+    non-`migrations` field must match the loaded view or the run is refused.
+    A concurrent append to `migrations` (current = expected + extra ids) is
+    merged instead of lost: the extra ids stay first, then this step's ids.
+    Returns the migrations list written so the caller's in-memory document
+    matches the record for the next step.
     """
     try:
         current = state_module.read_existing(state_path)
@@ -391,7 +411,17 @@ def write_migrations(state_module, state_path, document, expected, updated, appl
             f"state record changed during the run: {state_path}",
             applied=list(applied),
         )
-    write_document(state_module, state_path, current, updated, applied)
+    current_migrations = current["migrations"]
+    if len(current_migrations) < len(expected) or \
+            current_migrations[:len(expected)] != expected:
+        raise MigrationError(
+            "state-changed",
+            f"state record changed during the run: {state_path}",
+            applied=list(applied),
+        )
+    merged = list(current_migrations) + list(updated[len(expected):])
+    write_document(state_module, state_path, current, merged, applied)
+    return merged
 
 
 def write_document(state_module, state_path, document, migrations, applied):
@@ -519,7 +549,7 @@ def run_apply(args):
                 reports.append(step_report(step, "would-record", reason, details))
                 continue
             updated = list(document["migrations"]) + [step["id"]]
-            write_migrations(
+            document["migrations"] = write_migrations(
                 state_module,
                 args.state,
                 document,
@@ -527,7 +557,6 @@ def run_apply(args):
                 updated,
                 applied_now,
             )
-            document["migrations"] = updated
             applied_now.append(step["id"])
             reports.append(step_report(step, "skipped", reason, details))
             continue
@@ -548,7 +577,7 @@ def run_apply(args):
                 applied=applied_now,
             )
         updated = list(document["migrations"]) + [step["id"]]
-        write_migrations(
+        document["migrations"] = write_migrations(
             state_module,
             args.state,
             document,
@@ -556,7 +585,6 @@ def run_apply(args):
             updated,
             applied_now,
         )
-        document["migrations"] = updated
         applied_now.append(step["id"])
         reports.append(
             step_report(
