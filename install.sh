@@ -439,6 +439,41 @@ pathlib.Path(destination).write_text(content.replace("[REPO_ROOT]", escaped), en
 PYEOF
 }
 
+# Deferred expected_sha256 descriptor for a row that writes DEST (#1107).
+# A real run records the actual destination path and hashes the final on-disk
+# file after every post-copy substitution has run. A dry run (agent-plan)
+# cannot write the target, so it snapshots the would-be bytes and projects the
+# same post-copy transforms onto that snapshot at finalization. Descriptors:
+#   file:<dest>      real run, hash final on-disk file
+#   project:<tmp>    dry run, project-scoped post-copy transforms
+#   global:<tmp>     dry run, no project post-copy transforms
+expected_write_descriptor() {
+  local content="$1" dest="$2" base="${3:-}" rel="${4:-}" scope snap
+  if [[ "${AGENT_DRY_RUN:-false}" != true ]]; then
+    printf 'file:%s\n' "$dest"
+    return 0
+  fi
+  scope="global"
+  is_project_upgrade_base "$base" "$rel" && scope="project"
+  snap="$(rig_temp_file expected-snapshot)"
+  if [[ -f "$content" ]]; then
+    cp "$content" "$snap" 2>/dev/null || : > "$snap"
+  else
+    : > "$snap"
+  fi
+  printf '%s:%s\n' "$scope" "$snap"
+}
+
+# expected_write_descriptor runs in a command substitution (a subshell), so
+# remember the settings snapshot in the caller when the descriptor is
+# project-scoped. A moved-project migrated row then starts from the same
+# merged bytes the real run rewrites.
+remember_expected_settings_snapshot() {
+  case "${1:-}" in
+    project:*) _DRY_RUN_SETTINGS_SNAPSHOT="${1#project:}" ;;
+  esac
+}
+
 # ── Manifest helpers ──────────────────────────────────────────────────────────
 # The manifest lives at $MANIFEST_FILE and records the SHA256 of each installed
 # artifact at the time it was last installed by the installer. Format per line:
@@ -2332,11 +2367,9 @@ print(value if isinstance(value, str) else "")
 PYEOF
 }
 
-rewrite_project_root_references() {
+_rewrite_project_root_file() {
   local path="$1" old_root="$2" new_root="$3" tmp
   [[ -f "$path" && -n "$old_root" && "$old_root" != "$new_root" ]] || return 0
-  # agent-plan: classification only, never rewrite moved-project paths.
-  [[ "$AGENT_DRY_RUN" == true ]] && return 0
   tmp="$(mktemp "${path}.tmp.XXXXXX")"
   if ! python3 - "$path" "$tmp" "$old_root" "$new_root" <<'PYEOF'
 import json, sys
@@ -2360,6 +2393,14 @@ PYEOF
     return 1
   fi
   mv "$tmp" "$path"
+}
+
+rewrite_project_root_references() {
+  local path="$1" old_root="$2" new_root="$3"
+  [[ -f "$path" && -n "$old_root" && "$old_root" != "$new_root" ]] || return 0
+  # agent-plan: classification only, never rewrite moved-project paths.
+  [[ "$AGENT_DRY_RUN" == true ]] && return 0
+  _rewrite_project_root_file "$path" "$old_root" "$new_root"
 }
 
 run_capability_smoke() {
@@ -2495,15 +2536,23 @@ PROJECT_CLAUDE_PRESERVED_USER=false
 _PROJECT_RECOVERED_OPENCODE=false
 _PROJECT_PRESENT_UNSELECTED_OPENCODE=false
 # Full per-artifact log, one entry per record_upgrade_result() call, encoded as
-# "<rel>\x1e<result>\x1e<detail>" (US = 0x1E, never legal in a path or in the
-# JSON-encoded detail payload). Consumed only by the agent-plan/agent-upgrade
-# JSON emitter at the end of the script to build the "artifacts"/"conflicts"
-# arrays; unrelated to (and additive with) the *_COUNT bookkeeping above,
-# which existing human-oriented output already relies on unchanged. `detail`
-# is an optional JSON-encoded array of specific conflicting keys/lines (see
-# attempt_convergence_merge()); empty for every result code that predates
-# issue #444 lane 444-C.
+# "<rel>\x1e<result>\x1e<detail>\x1e<expected_sha256>" (US = 0x1E, never legal
+# in a path or in the JSON-encoded detail payload). Consumed only by the
+# agent-plan/agent-upgrade JSON emitter at the end of the script to build the
+# "artifacts"/"conflicts" arrays; unrelated to (and additive with) the
+# *_COUNT bookkeeping above, which existing human-oriented output already
+# relies on unchanged. `detail` is an optional JSON-encoded array of specific
+# conflicting keys/lines (see attempt_convergence_merge()); empty for every
+# result code that predates issue #444 lane 444-C. `expected_sha256` is
+# resolved at finalization after post-copy substitutions: real runs record a
+# file:<dest> descriptor and hash the final on-disk bytes, while dry-run plans
+# record a temp snapshot and project the same transforms onto it (#1107).
+# Empty for rows that do not write.
 UPGRADE_ARTIFACT_RECORDS=()
+# Last dry-run snapshot of the would-be project settings content, so a later
+# moved-project migrated row starts from the same merged bytes the real run
+# rewrites (#1107).
+_DRY_RUN_SETTINGS_SNAPSHOT=""
 
 # Describe what a skipped customized Rig-owned file leaves outdated, so the
 # classic upgrade summary states the impact instead of only listing a path.
@@ -2550,8 +2599,8 @@ merged_command_parity_impact() {
 
 record_upgrade_result() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
-  local result="$1" rel="${2:-}" detail="${3:-}"
-  UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${rel}"$'\x1e'"${result}"$'\x1e'"${detail}"
+  local result="$1" rel="${2:-}" detail="${3:-}" expected="${4:-}"
+  UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${rel}"$'\x1e'"${result}"$'\x1e'"${detail}"$'\x1e'"${expected}"
   case "$result" in
     updated) UPGRADE_UPDATED_COUNT=$((UPGRADE_UPDATED_COUNT + 1)) ;;
     merged) UPGRADE_MERGED_COUNT=$((UPGRADE_MERGED_COUNT + 1)) ;;
@@ -2590,6 +2639,149 @@ record_upgrade_result() {
       UPGRADE_CARRIED_FORWARD_COUNT=$((UPGRADE_CARRIED_FORWARD_COUNT + 1))
       ;;
   esac
+}
+
+# Post-copy transforms applied to a dry-run snapshot of project
+# .claude/settings.json: moved-project rewrite, optional SubagentStart
+# injection, then the [REPO_ROOT] render. Mirrors the real project block.
+_project_settings_postcopy_transform() {
+  local file="$1"
+  if [[ -n "${_PREVIOUS_PROJECT_ROOT:-}" && -n "${TARGET_ABS:-}" &&
+        "$_PREVIOUS_PROJECT_ROOT" != "$TARGET_ABS" ]]; then
+    _rewrite_project_root_file "$file" "$_PREVIOUS_PROJECT_ROOT" "$TARGET_ABS" || return 1
+  fi
+  if [[ "${INSTALL_SUBAGENTS:-false}" == true && -f "$file" ]]; then
+    python3 - "$file" <<'PYEOF' 2>/dev/null || true
+import json, sys
+path = sys.argv[1]
+try:
+    with open(path) as handle:
+        data = json.load(handle)
+except Exception:
+    raise SystemExit(0)
+hooks = data.setdefault("hooks", {})
+if "SubagentStart" not in hooks:
+    hooks["SubagentStart"] = [{"hooks": [{"type": "command",
+        "command": "bash [REPO_ROOT]/.claude/hooks/subagent-start.sh"}]}]
+    with open(path, "w") as handle:
+        json.dump(data, handle, indent=2)
+        handle.write("\n")
+PYEOF
+  fi
+  render_repo_root_settings "$file" "$file" "${TARGET_ABS:-$TARGET}" 2>/dev/null || true
+  return 0
+}
+
+# Post-copy project template transforms for a dry-run snapshot: [Project Name]
+# on CLAUDE.md, then [BASE_BRANCH]/[UPSTREAM_REPO] for the paths the real
+# substitution block renders.
+_project_template_postcopy_transform() {
+  local file="$1" rel="$2" modes base_esc upstream_esc
+  [[ -f "$file" ]] || return 0
+  if [[ "$rel" == "CLAUDE.md" && "${PROJECT_CLAUDE_PRESERVED_USER:-false}" != true ]]; then
+    python3 - "$file" "${PROJECT_NAME:-}" <<'PYEOF' 2>/dev/null || true
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+path.write_text(path.read_text(encoding="utf-8").replace("[Project Name]", sys.argv[2]), encoding="utf-8")
+PYEOF
+  fi
+  modes="$(project_template_placeholders "$rel")"
+  if [[ -n "$modes" ]] && project_artifact_shipped "$rel"; then
+    base_esc="$(sed_escape_replacement "${BASE_BRANCH:-}")"
+    upstream_esc="$(sed_escape_replacement "${UPSTREAM_REPO:-}")"
+    case " $modes " in
+      *" base "*) sed_inplace "s/\\[BASE_BRANCH\\]/${base_esc}/g" "$file" ;;
+    esac
+    case " $modes " in
+      *" upstream "*) [[ -n "${UPSTREAM_REPO:-}" ]] && sed_inplace "s/\\[UPSTREAM_REPO\\]/${upstream_esc}/g" "$file" ;;
+    esac
+  fi
+  if [[ "$rel" == "CLAUDE.md" && "${PROJECT_CLAUDE_PRESERVED_USER:-false}" != true ]]; then
+    # Real post-copy tracking block: external/stealth rewrites .rig/ imports
+    # to the external Rig directory before the auto-approve sed below.
+    if [[ "${RIG_TRACKING:-}" == external || "${RIG_TRACKING:-}" == stealth ]]; then
+      python3 - "$file" "${EXTERNAL_RIG_DIR:-}" <<'PYEOF' 2>/dev/null || true
+import pathlib, sys
+target, rig_dir = sys.argv[1:]
+path = pathlib.Path(target)
+content = path.read_text(encoding="utf-8")
+content = content.replace("@.rig/", "@" + rig_dir + "/")
+content = content.replace("`.rig/memory/", "`" + rig_dir + "/memory/")
+content = content.replace("`.rig/tasks/", "`" + rig_dir + "/tasks/")
+path.write_text(content, encoding="utf-8")
+PYEOF
+    fi
+    # --auto-approve-md only rewrites a fresh project CLAUDE.md (one whose
+    # destination did not pre-exist), after every substitution above.
+    if [[ "${INSTALL_AUTO_APPROVE_MD:-false}" == true && "${_CLAUDE_MD_PREEXISTED:-true}" != true ]]; then
+      sed_inplace 's/^auto-approve-md: off\([[:space:]]*#.*\)\{0,1\}$/auto-approve-md: on\1/' "$file"
+    fi
+  fi
+  return 0
+}
+
+_expected_projected_hash() {
+  local scope="$1" file="$2" rel="$3"
+  if [[ ! -f "$file" ]]; then
+    printf '\n'
+    return 0
+  fi
+  if [[ "$scope" == "project" ]]; then
+    if [[ "$rel" == ".claude/settings.json" ]]; then
+      _project_settings_postcopy_transform "$file" || true
+    else
+      _project_template_postcopy_transform "$file" "$rel"
+    fi
+  fi
+  sha256_file "$file"
+}
+
+# Resolve every deferred expected_sha256 descriptor after all writes and
+# post-copy substitutions have finished. Real runs hash the final on-disk
+# file; dry runs hash the transformed snapshot and remove it.
+finalize_expected_hashes() {
+  local index=0 record rel rest result detail desc hash scope path
+  local -a resolved=()
+  while [[ "$index" -lt "${#UPGRADE_ARTIFACT_RECORDS[@]}" ]]; do
+    record="${UPGRADE_ARTIFACT_RECORDS[$index]}"
+    index=$((index + 1))
+    rel="${record%%$'\x1e'*}"
+    rest="${record#*$'\x1e'}"
+    result="${rest%%$'\x1e'*}"
+    rest="${rest#*$'\x1e'}"
+    detail="${rest%%$'\x1e'*}"
+    case "$rest" in
+      *$'\x1e'*) desc="${rest#*$'\x1e'}" ;;
+      *) desc="" ;;
+    esac
+    hash=""
+    case "$desc" in
+      file:*)
+        path="${desc#file:}"
+        hash="$(sha256_file "$path")"
+        ;;
+      project:*|global:*)
+        scope="${desc%%:*}"
+        path="${desc#*:}"
+        hash="$(_expected_projected_hash "$scope" "$path" "$rel")"
+        rm -f "$path"
+        ;;
+      "")
+        hash=""
+        ;;
+      *)
+        # Direct hash fallback (no current writer passes one).
+        hash="$desc"
+        ;;
+    esac
+    resolved[${#resolved[@]}]="${rel}"$'\x1e'"${result}"$'\x1e'"${detail}"$'\x1e'"${hash}"
+  done
+  UPGRADE_ARTIFACT_RECORDS=()
+  index=0
+  while [[ "$index" -lt "${#resolved[@]}" ]]; do
+    UPGRADE_ARTIFACT_RECORDS[${#UPGRADE_ARTIFACT_RECORDS[@]}]="${resolved[$index]}"
+    index=$((index + 1))
+  done
 }
 
 # Drop every earlier record for REL and roll back the counters it contributed.
@@ -5267,8 +5459,15 @@ copy_file() {
           "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" ""
       fi
     fi
+    local _created_expected=""
+    if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
+      _created_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
+      if [[ "$rel" == ".claude/settings.json" ]]; then
+        remember_expected_settings_snapshot "$_created_expected"
+      fi
+    fi
     success "Created ${dest#${base}/}"
-    record_upgrade_result updated "${rel:-${dest#${base}/}}"
+    record_upgrade_result updated "${rel:-${dest#${base}/}}" "" "$_created_expected"
     # Record ALL files in the manifest (not just Rig-owned) so the Upgrade
     # strategy can later detect whether any file has been customized.
     # settings.json is excluded — it's always smart-merged, not hash-tracked.
@@ -5957,8 +6156,10 @@ prompt_customized_file_choice() {
     case "${choice:-}" in
       o|O)
         _upgrade_write "$src" "$dest" "$base"
+        local _prompt_expected
+        _prompt_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
         success "Updated (overwritten): ${rel}"
-        record_upgrade_result updated "$rel"
+        record_upgrade_result updated "$rel" "" "$_prompt_expected"
         write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
         return
         ;;
@@ -6042,8 +6243,11 @@ _copy_upgrade_existing() {
         [[ -n "$base" ]] && ensure_upgrade_transaction "$base"
         _upgrade_write "$tmp_merged" "$dest" "$base"
       fi
+      local _merged_settings_expected
+      _merged_settings_expected="$(expected_write_descriptor "$tmp_merged" "$dest" "$base" "$rel")"
+      remember_expected_settings_snapshot "$_merged_settings_expected"
       success "Merged .claude/settings.json"
-      record_upgrade_result merged "$rel"
+      record_upgrade_result merged "$rel" "" "$_merged_settings_expected"
     else
       info "Skipped settings.json (merge failed — see warning above)"
     fi
@@ -6077,8 +6281,10 @@ _copy_upgrade_existing() {
       # exactly as piped/CI stdin already did; _upgrade_write keeps a backup.
       if confirm "Overwrite ${rel} with new version?" "y"; then
         _upgrade_write "$src" "$dest" "$base"
+        local _sha_missing_expected
+        _sha_missing_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
         success "Updated: ${rel}"
-        record_upgrade_result updated "$rel"
+        record_upgrade_result updated "$rel" "" "$_sha_missing_expected"
       else
         info "Skipped: ${rel}"
         record_upgrade_result skipped-customized "$rel"
@@ -6169,8 +6375,10 @@ PYEOF
         _upgrade_write "$src" "$dest" "$base"
         write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
       fi
+      local _legacy_restore_expected
+      _legacy_restore_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
       success "Updated: ${rel}"
-      record_upgrade_result updated "$rel"
+      record_upgrade_result updated "$rel" "" "$_legacy_restore_expected"
       return
     fi
   fi
@@ -6206,8 +6414,10 @@ PYEOF
       record_upgrade_result skipped-customized "$rel"
     elif [[ "$rig_owned_default" == true ]] || is_rig_owned "$rel"; then
       _upgrade_write "$src" "$dest" "$base"
+      local _untracked_owned_expected
+      _untracked_owned_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
       success "Updated: ${rel}"
-      record_upgrade_result updated "$rel"
+      record_upgrade_result updated "$rel" "" "$_untracked_owned_expected"
       write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
     else
       info "Skipped (user-owned, no prior manifest entry): ${rel}"
@@ -6218,8 +6428,10 @@ PYEOF
   elif [[ "$dest_hash" == "$manifest_hash" ]]; then
     # Matches manifest → unmodified since install. Safe to overwrite.
     _upgrade_write "$src" "$dest" "$base"
+    local _manifest_match_expected
+    _manifest_match_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
     success "Updated: ${rel}"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$_manifest_match_expected"
     write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
   else
     # dest_hash differs from manifest_hash -- user has customized this file.
@@ -6249,6 +6461,8 @@ except Exception:
     print(0)' "$MERGE_CONFLICTS" 2>/dev/null || echo 0)"
 
     if [[ "$_merge_rc" -eq 0 ]]; then
+      local _converged_expected
+      _converged_expected="$(expected_write_descriptor "$MERGE_OUTPUT" "$dest" "$base" "$rel")"
       if [[ "$AGENT_DRY_RUN" != true ]]; then
         _merged_write_preserving_mode "$MERGE_OUTPUT" "$dest" "$base"
         # Baseline = what Rig itself would install here, so the merged
@@ -6274,11 +6488,11 @@ except Exception:
           [[ -n "$_report_path" ]] && echo "  Conflict report: $_report_path"
           blank
         fi
-        record_upgrade_result converged-partial "$rel" "$MERGE_CONFLICTS"
+        record_upgrade_result converged-partial "$rel" "$MERGE_CONFLICTS" "$_converged_expected"
         return
       fi
       success "Converged: ${rel}"
-      record_upgrade_result converged "$rel"
+      record_upgrade_result converged "$rel" "" "$_converged_expected"
       return
     fi
 
@@ -6373,8 +6587,10 @@ _copy_global_file_upgrade() {
     ensure_upgrade_transaction "$base"
     record_created "$base" "$dest"
     [[ "$AGENT_DRY_RUN" == true ]] || cp "$src" "$dest"
+    local _global_created_expected
+    _global_created_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
     success "Created: ${rel}"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$_global_created_expected"
     write_manifest_entry "$(sha256_file "$dest")" "$rel" "$manifest_file" "$dest"
     if upgrade_report_enabled && [[ -n "$base" && "$dest" == "$base"/* ]]; then
       record_report_artifact "created" "$base" "${dest#"$base"/}" \
@@ -6430,7 +6646,9 @@ migrate_pre_split_global_brain() {
   # as refused). A customized brain is not written by the chain, so it still
   # falls through to the preserve-and-sidecar path below.
   if was_written_this_run "$dest"; then
-    record_upgrade_result updated "$rel"
+    local _chain_written_expected
+    _chain_written_expected="$(expected_write_descriptor "$src" "$dest" "" "$rel")"
+    record_upgrade_result updated "$rel" "" "$_chain_written_expected"
     return 0
   fi
 
@@ -6453,8 +6671,10 @@ migrate_pre_split_global_brain() {
       fi
       write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
     fi
+    local _global_migrated_expected
+    _global_migrated_expected="$(expected_write_descriptor "$src" "$dest" "" "$rel")"
     success "Migrated: ${rel} (adopted the on-demand rule split)"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$_global_migrated_expected"
     return 0
   fi
 
@@ -6544,8 +6764,10 @@ migrate_contextual_tips_catalog() {
       return 0
     fi
     write_manifest_entry "$new_hash" "$rel" "$manifest_file" "$dest"
+    local _tips_expected
+    _tips_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
     success "Updated: ${rel}"
-    record_upgrade_result updated "$rel"
+    record_upgrade_result updated "$rel" "" "$_tips_expected"
     return
   fi
 
@@ -7008,6 +7230,8 @@ carry_forward_renamed_customization() {
     return 1
   fi
 
+  local carry_expected
+  carry_expected="$(expected_write_descriptor "$MERGE_OUTPUT" "$new_path" "$base" "$new_rel")"
   _upgrade_write "$MERGE_OUTPUT" "$new_path" "$base"
   rm -f "$MERGE_OUTPUT"
   # Baseline is what Rig itself would install at the new path, never the
@@ -7037,12 +7261,12 @@ except Exception:
     # The copy loop already classified the new path this run; replace that row
     # so one path has exactly one classification and one action (#920 review).
     drop_upgrade_result "$new_rel"
-    record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS"
+    record_upgrade_result converged-partial "$new_rel" "$MERGE_CONFLICTS" "$carry_expected"
   else
     success "Carried customization from $old_rel into $new_rel"
     info "  The old file is preserved; delete $old_rel once $new_rel is reviewed."
     drop_upgrade_result "$new_rel"
-    record_upgrade_result converged "$new_rel"
+    record_upgrade_result converged "$new_rel" "" "$carry_expected"
   fi
   record_upgrade_result carried-forward "$old_rel"
   return 0
@@ -7790,8 +8014,10 @@ _stealth_install_git_hook() {
       "$_gh_backup"
   fi
   write_manifest_entry "$(sha256_file "$hook_dest")" "$rel" "$MANIFEST_FILE" "$hook_dest"
+  local _stealth_expected
+  _stealth_expected="$(expected_write_descriptor "$hook_src" "$hook_dest" "" "$rel")"
   success "Stealth: installed $hook_name → .git/hooks/"
-  record_upgrade_result updated "$rel"
+  record_upgrade_result updated "$rel" "" "$_stealth_expected"
 }
 
 # ── PRE-INSTALL BASELINE (#1075) ─────────────────────────────────────────────
@@ -9861,8 +10087,17 @@ PYEOF
         error "Could not update moved-project paths in .claude/settings.json."
         exit 1
       }
+      _migrated_source="$_DRY_RUN_SETTINGS_SNAPSHOT"
+      _migrated_expected=""
+      if [[ -z "$_migrated_source" || ! -f "$_migrated_source" ]]; then
+        _migrated_source="$TARGET/.claude/settings.json"
+      fi
+      _migrated_expected="$(expected_write_descriptor \
+        "$_migrated_source" "$TARGET/.claude/settings.json" \
+        "$TARGET" ".claude/settings.json")"
+      remember_expected_settings_snapshot "$_migrated_expected"
       success "Updated moved-project paths in .claude/settings.json"
-      record_upgrade_result migrated ".claude/settings.json"
+      record_upgrade_result migrated ".claude/settings.json" "" "$_migrated_expected"
     fi
   fi
 
@@ -10883,6 +11118,29 @@ if [[ -n "$AGENT_MODE" ]]; then
   # report is written for both outcomes (issue #562). agent-plan never reaches
   # here with AGENT_DRY_RUN true because write_upgrade_report() no-ops on it.
   write_upgrade_report "$_agent_status"
+  # Resolve expected_sha256 descriptors now that every write and post-copy
+  # substitution (including moved-project settings rewrite, SubagentStart
+  # injection, [REPO_ROOT]/[BASE_BRANCH]/[Project Name] rendering, rename
+  # carry-forward, and stealth hook install) has finished (#1107).
+  finalize_expected_hashes
+  # Writers intentionally outside the plan row vocabulary (#1107), and why
+  # apply must not verify them:
+  #   * .rig/VERSION (and external $RIG_DIR/VERSION): stamped directly with the
+  #     installer version; it has no template/manifest classification row, so a
+  #     plan row would have no matching post-apply "none" row and apply's
+  #     update check would diverge. The upgrade report/rollback metadata owns
+  #     its pre/post state instead.
+  #   * .codex/config.toml CLAUDE.md-fallback merge: an additive edit to a
+  #     shared user config via merge-codex-config.py, not a Rig-owned file
+  #     with a path baseline; the plan vocabulary cannot express a partial
+  #     shared-file merge without claiming the whole file.
+  #   * Global --notifications helper (bin/rig-notify) and global
+  #     settings.json hook wiring: written only in the global layer, while
+  #     `rig apply` is project-only; the project plan does not claim them.
+  #   * .rig-new sidecars (global brain split, contextual-tips catalog):
+  #     advisory copies written beside a preserved file, not the live target
+  #     path; the main path is reported as a skip and apply must not delete or
+  #     verify sidecars.
   # The artifact log is passed via a temp file, not a pipe: python3 - <<'PYEOF'
   # already claims stdin to read its own script source, so piping data into
   # the same stdin would silently discard it (the heredoc redirect wins over
@@ -11019,13 +11277,19 @@ for line in records_text.split("\n"):
     path, sep, rest = line.partition("\x1e")
     if not sep:
         continue
-    result, _, detail_raw = rest.partition("\x1e")
+    result, sep2, rest2 = rest.partition("\x1e")
+    if sep2:
+        detail_raw, _, expected_sha = rest2.partition("\x1e")
+    else:
+        detail_raw, expected_sha = "", ""
     entry = {
         "path": path,
         "classification": CLASSIFICATION.get(result, result),
         "action": ACTION.get(result, "unknown"),
         "reason": REASON.get(result, result),
     }
+    if expected_sha:
+        entry["expected_sha256"] = expected_sha
     artifacts.append(entry)
     if result in REPAIR_GUIDANCE:
         # issue #444 lane 444-C: when the convergence engine attempted a
