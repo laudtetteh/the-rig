@@ -439,6 +439,7 @@ PY
 @test "--keep-data preserves the real runtime state dirs and keeps user prose either way" {
   fixture="$BATS_TEST_TMPDIR/keepdata"
   mkdir -p "$fixture/bin" "$fixture/.rig/memory/sessions" \
+    "$fixture/.rig/memory/.rig-watch" \
     "$fixture/.rig/upgrade-reports" "$fixture/.rig/upgrade-conflicts/run-1" \
     "$fixture/.rig/backups/2026-12-13T00-00-00" \
     "$fixture/.rig/preflight-snapshots/2026-12-13_1"
@@ -446,6 +447,7 @@ PY
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
   chmod +x "$fixture/bin/rig"
   printf 'session record' > "$fixture/.rig/memory/sessions/session-1.json"
+  printf '{"pid": 123}\n' > "$fixture/.rig/memory/.rig-watch/123.json"
   printf '{"run": 1}' > "$fixture/.rig/upgrade-reports/run-1.json"
   printf '{"conflict": 1}' > "$fixture/.rig/upgrade-conflicts/run-1/report.json"
   printf '{"preflight": 1}' > "$fixture/.rig/backups/2026-12-13T00-00-00/preflight.json"
@@ -456,6 +458,9 @@ import hashlib, json, os, sys
 root = sys.argv[1]
 data = (
     ".rig/memory/sessions/session-1.json",
+    # The watcher registry is written by the persistent watcher and cleaned by
+    # rig doctor/wrap (templates/project/bin/rig:4772).
+    ".rig/memory/.rig-watch/123.json",
     # The installer writes these at the rig root, never under memory/
     # (install.sh:3935,3937 upgrade reports; :5602,5604 conflicts;
     #  :4647 backups; :4936 preflight-snapshots).
@@ -501,6 +506,7 @@ plan = json.loads(sys.argv[1])
 rows = {row["path"]: row for row in plan["plan"]["rows"]}
 # Without --keep-data, real Rig data is removable once proven unmodified.
 for path in (".rig/memory/sessions/session-1.json",
+             ".rig/memory/.rig-watch/123.json",
              ".rig/upgrade-reports/run-1.json",
              ".rig/upgrade-conflicts/run-1/report.json",
              ".rig/backups/2026-12-13T00-00-00/preflight.json",
@@ -523,6 +529,7 @@ rows = {row["path"]: row for row in plan["plan"]["rows"]}
 # deletion under --keep-data. It must be kept, and so must the other real data
 # dirs (conflicts, backups, preflight snapshots, sessions).
 for path in (".rig/memory/sessions/session-1.json",
+             ".rig/memory/.rig-watch/123.json",
              ".rig/upgrade-reports/run-1.json",
              ".rig/upgrade-conflicts/run-1/report.json",
              ".rig/backups/2026-12-13T00-00-00/preflight.json",

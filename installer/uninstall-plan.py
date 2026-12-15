@@ -137,6 +137,15 @@ DEFAULT_MANAGED_PREFIXES = (
 #   <rig>/memory/sessions/          bin/rig session records
 #   <rig>/memory/tips/              tips delivery state
 #   <rig>/memory/agent-artifacts.jsonl
+#   <rig>/memory/.rig-watch/        watcher registry + status/log files   (bin/rig :4772)
+#   <rig>/memory/session-decisions/ rig session decision append          (bin/rig :700)
+#   <rig>/memory/snapshot-backups/  bin/rig-snapshot.py write-snapshot   (:282, :317)
+#   <rig>/memory/workflow-lock-archive/ bin/rig-snapshot.py stale-lock recovery (:663)
+#   <rig>/memory/artifacts-trash/   /rig-wrap artifacts cleanup          (rig-wrap.md:668)
+#   <rig>/memory/opencode-observations.jsonl  installed observer plugin  (rig-observer.ts:32; rig :6147)
+#   <rig>/memory/opencode-lifecycle.jsonl     installed lifecycle plugin (rig :2909; core.mjs:63)
+#   <rig>/memory/opencode-lifecycle.jsonl.1   the rotated log            (rig-lifecycle.ts:91)
+#   <rig>/memory/verification-evidence.json/.md  /rig-verify writer      (rig-verify.md:786)
 #
 # `$HOME/.rig/upgrade-reports` is the machine-level report root (install.sh
 # :3770); it is outside every layer tree, so a layer plan never sees it.
@@ -150,6 +159,16 @@ DEFAULT_RUNTIME_PREFIXES = (
     ".rig/memory/sessions/",
     ".rig/memory/tips/",
     ".rig/memory/agent-artifacts.jsonl",
+    ".rig/memory/.rig-watch/",
+    ".rig/memory/session-decisions/",
+    ".rig/memory/snapshot-backups/",
+    ".rig/memory/workflow-lock-archive/",
+    ".rig/memory/artifacts-trash/",
+    ".rig/memory/opencode-observations.jsonl",
+    ".rig/memory/opencode-lifecycle.jsonl",
+    ".rig/memory/opencode-lifecycle.jsonl.1",
+    ".rig/memory/verification-evidence.json",
+    ".rig/memory/verification-evidence.md",
 )
 
 

@@ -90,6 +90,14 @@ external/stealth tracking):
 - `.rig/memory/sessions/` — session records and their index
 - `.rig/memory/tips/` — tip delivery state
 - `.rig/memory/agent-artifacts.jsonl` — captured agent artifacts
+- `.rig/memory/.rig-watch/` — persistent watcher registry, status, and change logs (`bin/rig` `rig doctor`/`wrap` registry check)
+- `.rig/memory/session-decisions/` — per-session decision ledger (`rig session decision`)
+- `.rig/memory/snapshot-backups/` — snapshot backups written by `rig memory write-snapshot`
+- `.rig/memory/workflow-lock-archive/` — stale workflow-lock archives from `rig memory workflow-lock`
+- `.rig/memory/artifacts-trash/` — quarantined scratch from `/rig-wrap` artifact cleanup
+- `.rig/memory/opencode-observations.jsonl` — OpenCode event observer log consumed by `rig session reconcile`
+- `.rig/memory/opencode-lifecycle.jsonl` (and rotated `.jsonl.1`) — OpenCode lifecycle/compaction observer log
+- `.rig/memory/verification-evidence.json`, `.rig/memory/verification-evidence.md` — `/rig-verify` evidence output
 - `.rig/upgrade-reports/` — upgrade reports (`install.sh` `upgrade_report_dir()`)
 - `.rig/upgrade-conflicts/` — per-run conflict reports (`install.sh` `upgrade_conflict_root()`)
 - `.rig/backups/` — external backup transactions and `doctor fix` backups
