@@ -41,7 +41,7 @@ waiting on a remote, asynchronous result.
 | `--interval N` | Pending cadence in seconds: used while any watched PR is pending. Default 120. |
 | `--idle-interval N` | Terminal cadence in seconds: used when every watched PR is terminal (green or failed). Default 300. |
 | `--timeout N` | Stop after N seconds. Default 0, meaning no timeout. With `--once`, an unset timeout means the old 3600. |
-| `--max-age N` | Hard stop after N seconds, so a session that never wraps cannot leave an unkillable watcher. Default 28800 (8 h); `0` disables the bound, mirroring `--timeout 0`. |
+| `--max-age N` | Hard stop after N seconds, so a session that never wraps cannot leave an unkillable watcher. Default 28800 (8 h); `0` disables the bound, mirroring `--timeout 0`. The stop is recorded as `kind=max-age` in the status file and change log, and `/rig-lanes` restarts the watcher on its next report. |
 | `--once` | Settle and exit with the scripted contract: `0` all green, `1` any failure or unreadable response, `2` timeout. With `--board`, classify once and make no merge call. |
 | `--json` | One JSON object per change plus a final summary object. For scripted callers, not for every cycle by eye. |
 | `--quiet` | Write the artifacts and exit codes; print nothing to stdout. |
@@ -64,7 +64,10 @@ a clean stop: a signal, `--timeout`, or `--max-age`.
 The status artifacts are the token discipline. The current-state table is
 rewritten each cycle and read on demand; the change log is append-only and
 survives the session. A background watcher's stdout can be discarded: the files
-carry the state.
+carry the state. Every clean stop writes one `stop <reason> kind=<kind>` line to
+the change log and one `- stop-reason: <kind>` field to the status file, where
+`kind` is `max-age`, `timeout`, `signal`, or `other`. A crash writes neither, so
+a reader can always tell a bound expiry from a died process.
 
 A `skipped` or `neutral` conclusion is reported as `skipping`, the same bucket
 `gh pr checks` uses. It is never counted as green: an all-skipped suite is not
@@ -389,8 +392,9 @@ say nothing about the new one.
 ### The watcher stopped
 
 A `stop` line in the change log names the reason: `signal:TERM`, `signal:INT`,
-`timeout after Ns`, or `max-age reached (Ns)`. The final status snapshot is the
-last observed state per PR.
+`timeout after Ns`, or `max-age reached (Ns)`, and carries `kind=`. The final
+status snapshot is the last observed state per PR and repeats the reason in its
+`- stop-reason:` field.
 
 - **Signal** — the watcher was stopped on purpose. Act on the final snapshot;
   restart only if the obligation is still open and the session is still active.
@@ -400,6 +404,11 @@ last observed state per PR.
   row `pending-checks`.
 - **`--once` exit `2`** — the same timeout report; the run never reached a
   terminal state.
+
+A registry entry whose pid is gone **and** whose artifacts carry no
+`- stop-reason:` field is a crash, not an expiry: reconcile the board with
+`gh pr list` before starting a replacement. `/rig-lanes` runs this check before
+every report.
 
 ## Step 5 — Re-review a moved head
 
@@ -966,14 +975,17 @@ PY
 
 write_status() {
   # "$1" is the state note. Rewrites the current-state table atomically.
+  # STOP_KIND is set just before a final write so a reader can tell a bound
+  # expiry (`max-age`, `timeout`) from a deliberate stop (`signal`) or a crash
+  # (no `- stop-reason:` field at all) without parsing the note text.
   [ -n "$STATUS_FILE" ] || return 0
   mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null || true
   python3 - "$STATUS_FILE" "$1" "$(now_utc)" "$CADENCE" "$QUEUE_KIND" \
-    "$SELECTED" "$$" "$STATE_DIR/rows" <<'PY' 2>/dev/null || true
+    "$SELECTED" "$$" "$STATE_DIR/rows" "$STOP_KIND" <<'PY' 2>/dev/null || true
 import os
 import sys
 
-path, note, now, cadence, queue, selected, pid, rows_path = sys.argv[1:9]
+path, note, now, cadence, queue, selected, pid, rows_path, stop_kind = sys.argv[1:10]
 rows = []
 if os.path.isfile(rows_path):
     with open(rows_path, encoding="utf-8") as handle:
@@ -985,6 +997,10 @@ lines = [
     "# rig-watch status",
     "",
     "- state: %s" % note,
+]
+if stop_kind:
+    lines.append("- stop-reason: %s" % stop_kind)
+lines += [
     "- updated: %s" % now,
     "- pid: %s" % pid,
     "- queue: %s (%s open)" % (queue, selected),
@@ -1082,12 +1098,24 @@ START=$SECONDS
 CYCLES=0
 GOING=1
 STOP_REASON=""
+STOP_KIND=""
 CADENCE=""
 LAST_SUMMARY="starting"
 SELECTED=0
 GH_PID=""
 WATCHDOG_PID=""
 SLEEP_PID=""
+
+stop_kind() {
+  # "$1" is the human stop reason. Prints the stable kind the status file
+  # carries, so a later liveness check names the reason instead of guessing.
+  case "$1" in
+    max-age*) printf 'max-age\n' ;;
+    timeout*) printf 'timeout\n' ;;
+    signal:*) printf 'signal\n' ;;
+    *) printf 'other\n' ;;
+  esac
+}
 
 check_bound() {
   # Sets STOP_REASON and returns 0 when a persistent bound is reached.
@@ -1122,8 +1150,9 @@ cap_pause() {
 
 finish() {
   # "$1" exit code, "$2" stop reason, "$3" summary text.
+  STOP_KIND="$(stop_kind "$2")"
   write_status "stopped ($2)"
-  log_line "stop $2 cycles=$CYCLES"
+  log_line "stop $2 kind=$STOP_KIND cycles=$CYCLES elapsed=$((SECONDS - START))s"
   remove_registry
   emit_summary "$3" "$1"
   exit "$1"

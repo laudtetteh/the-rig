@@ -86,6 +86,151 @@ first and expect one rebuild.
 7. **Close out** — stop this session's watchers, write the final board, and hand
    off open lanes with branch, head, PR, and next action.
 
+## Watcher liveness before reporting
+
+Run this before every report, before the refill check. It reads the registry and
+starts nothing; act on its one-line verdict. `$REPO` and `$RIG_DIR` from the
+preflight are reused when already set.
+
+```bash
+REPO=${REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}
+[ -n "$REPO" ] || exit 1
+if [ -z "${RIG_DIR:-}" ]; then
+  if [ -e "$REPO/.rigpath" ] || [ -L "$REPO/.rigpath" ]; then
+    RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+  else
+    RIG_DIR="$REPO/.rig"
+  fi
+fi
+ANCHOR="${RIG_WATCH_ANCHOR:-}"
+if [ -z "$ANCHOR" ]; then
+  ANCHOR=$("$REPO/bin/rig" session current --json 2>/dev/null | python3 -c 'import json,sys
+try: d=json.load(sys.stdin)
+except ValueError: d={}
+print(d.get("anchor") or "" if d.get("ok") is True else "")' 2>/dev/null)
+fi
+python3 - "$RIG_DIR/memory/.rig-watch" "$ANCHOR" <<'PY'
+import glob, json, os, sys
+
+registry, anchor = sys.argv[1], sys.argv[2]
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def stop_reason(status_file, log_file):
+    # The watcher writes "- stop-reason: <kind>" to the status file on every
+    # clean stop, so a bound expiry is never confused with a crash.
+    if status_file and os.path.isfile(status_file):
+        try:
+            for line in open(status_file, encoding="utf-8"):
+                if line.startswith("- stop-reason:"):
+                    return line.split(":", 1)[1].strip()
+        except OSError:
+            pass
+    last = ""
+    if log_file and os.path.isfile(log_file):
+        try:
+            for line in open(log_file, encoding="utf-8"):
+                if " stop " in line:
+                    last = line.split(" stop ", 1)[1].strip()
+        except OSError:
+            pass
+    for prefix, kind in (("max-age", "max-age"), ("timeout", "timeout"),
+                         ("signal:", "signal")):
+        if last.startswith(prefix):
+            return kind
+    return ""
+
+
+entries = []
+for path in glob.glob(os.path.join(registry, "*.json")):
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        continue  # unreadable entries are tolerated; the watcher prunes them
+    if not isinstance(data, dict):
+        continue
+    pid = data.get("pid")
+    if not isinstance(pid, int) or pid <= 0:
+        continue
+    entries.append({
+        "pid": pid,
+        "anchor": str(data.get("anchor") or ""),
+        "queue": str(data.get("queue") or ""),
+        "started": str(data.get("started") or ""),
+        "status_file": str(data.get("status_file") or ""),
+        "log_file": str(data.get("log_file") or ""),
+    })
+
+live = [entry for entry in entries if alive(entry["pid"])]
+all_open = [entry for entry in live if entry["queue"] == "all-open"]
+if all_open:
+    chosen = next((e for e in all_open if anchor and e["anchor"] == anchor),
+                  all_open[0])
+    owner = ("self" if anchor and chosen["anchor"] == anchor else
+             "other" if chosen["anchor"] else "unattributed")
+    print("rig-lanes watcher: reuse pid=%d owner=%s queue=all-open"
+          % (chosen["pid"], owner))
+    raise SystemExit(0)
+if live:
+    print("rig-lanes watcher: stop-first pid=%d queue=%s"
+          % (live[0]["pid"], live[0]["queue"] or "unknown"))
+    raise SystemExit(0)
+
+dead = [entry for entry in entries if not alive(entry["pid"])]
+if not dead:
+    logs = sorted(glob.glob(os.path.join(registry, "changes-*.log")),
+                  key=os.path.getmtime, reverse=True)
+    for path in logs:
+        pid_text = os.path.basename(path)[len("changes-"):-len(".log")]
+        if not pid_text.isdigit() or alive(int(pid_text)):
+            continue
+        dead = [{"pid": int(pid_text),
+                 "status_file": os.path.join(registry, "status-%s.md" % pid_text),
+                 "log_file": path}]
+        break
+if dead:
+    prior = sorted(dead, key=lambda e: (e.get("started", ""), e["pid"]))[-1]
+    kind = stop_reason(prior.get("status_file"), prior.get("log_file")) or "crash"
+    print("rig-lanes watcher: start reason=%s prior-pid=%d"
+          % (kind, prior["pid"]))
+else:
+    print("rig-lanes watcher: start reason=none")
+PY
+```
+
+Act on the verdict:
+
+- **`reuse`** — a watcher is live and watches every open PR. Start nothing; say
+  `Watcher: running (pid N, reused)`.
+- **`stop-first`** — the live watcher does not watch the full queue. Stop it with
+  `SIGTERM`, wait for it to exit, then start exactly one all-open watcher. Never
+  leave two running.
+- **`start reason=none`** — start exactly one watcher with the `/rig-watch` Step 3
+  recipe; say `Watcher: started (none running)`.
+- **`start reason=max-age`** — the 8 h `--max-age` bound expired. That is a bound,
+  not a failure: start one watcher, keep the prior status file as evidence, and
+  re-read every open PR before reporting. Say `Watcher: restarted after max-age
+  expiry (prior pid N)`.
+- **`start reason=timeout|signal`** — a deliberate stop. Restart only while the
+  obligation is open; say how it stopped.
+- **`start reason=crash`** — the process died without a stop record. Start one
+  watcher, reconcile the board against `gh pr list` first, and name the crash in
+  the report.
+
+A stale registry entry (dead pid) is never an error: report it, then start the one
+watcher, which prunes it at registration. Do not change `--max-age` to hide an
+expiry; the liveness check is what keeps coverage, and the bound is the safety
+valve.
+
 ## Dependency
 
 `gh` is required for PR discovery, checks, review metadata, and merge-gate
@@ -131,4 +276,7 @@ board, dispatch no lane, and start no watcher until the user approves the plan.
 
 Keep the status scannable: lanes active vs target, open PR count, CI state,
 watcher state, the next merge, refilled lanes, and blocked lanes with the exact
-constraint. Detail belongs in the board file and the PR bodies.
+constraint. The watcher line always names how it got there — `running (pid N,
+reused)`, `started (none running)`, or `restarted after max-age expiry (prior
+pid N)`. Never report a board without first running the liveness check above.
+Detail belongs in the board file and the PR bodies.

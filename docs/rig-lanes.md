@@ -101,6 +101,15 @@ refill check live in
 7. **Close out** — stop this session's watchers, write the final board, and hand
    off open lanes.
 
+Before every report — ahead of the refill — the command runs a pre-report
+liveness check over the registry. It starts nothing itself and prints one
+verdict: reuse the live watcher, replace a live watcher that does not cover the
+whole queue, or start exactly one and name why (`none`, `max-age`, `timeout`,
+`signal`, `crash`). A `max-age` expiry is a clean bound stop — the watcher's
+status file carries `- stop-reason: max-age` — while a crash leaves no stop
+record at all. The 8 h `--max-age` stays a safety valve; the check is what keeps
+coverage across a longer session.
+
 ## `gh` requirement
 
 `/rig-lanes` requires the GitHub CLI (`gh`), authenticated for the repository,
