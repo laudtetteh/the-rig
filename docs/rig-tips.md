@@ -2,9 +2,8 @@
 
 Rig tips are short, deterministic suggestions that teach one workflow at the
 moment its evidence appears. They are product text, not documentation the agent
-reads later: at most one tip is injected at session start and at most one more
-mid-session, per session per process, and only by the providers with a verified
-injection path.
+reads later: delivery is capped at one tip per turn, and only by the providers
+with a verified injection path.
 
 ## Delivery and cadence
 
@@ -12,6 +11,9 @@ injection path.
   and, mid-session, through the `UserPromptSubmit` hook. Invocations render as
   `/rig-x` and `$rig-x` respectively. A session start may deliver one tip even
   when `CONTEXT_SNAPSHOT.md` is absent; only the snapshot block is skipped.
+  Session start and the first prompt share one turn: a tip delivered at session
+  start consumes that turn's marker at the first prompt and suppresses a second
+  delivery, leaving the next candidate unspent for the next prompt.
 - **OpenCode** receives tips through the project `rig-lifecycle` adapter at the
   first model request of a user session, using the verified `context` hook's
   mutable `system` parts. Invocations render as `/rig-x`. Because that channel
@@ -25,10 +27,13 @@ runtime tips stay off until the fresh-load probe passes. It runs the catalog
 locally with a 2 s bound, injects only
   catalog copy, and writes the sentinel only after the part reaches `system`.
 - Selection sources are `startup`, `resume`, `prompt`, and `fork`. At most
-  **one** tip is delivered per session start; `UserPromptSubmit` is capped at
-  one tip per session and probes at most once per ten minutes
-  (`RIG_TIP_PROMPT_THROTTLE_SECONDS`). The catalog priority decides which one
-  wins; the rest stay eligible.
+  **one** tip is delivered per turn: a session start delivers at most one, and
+  `UserPromptSubmit` delivers one per prompt while deferring the rest. A
+  deferred candidate keeps its sentinel unspent and waits for the next prompt.
+  The catalog priority decides which one wins. A `UserPromptSubmit` probe that
+  emits no tip is throttled for ten minutes (`RIG_TIP_PROMPT_THROTTLE_SECONDS`);
+  a delivered tip clears that throttle so the next prompt may probe at once for
+  the deferred candidate.
 - Selection and marking are separate: `select_contextual_tip` returns a
   candidate without writing anything, and the sentinel is written only after
   the provider-facing context was emitted. A failed emit leaves the tip
@@ -67,11 +72,11 @@ the same commands.
 |---|---|
 | `$RIG_DIR/memory/.rig-tips-disabled` | Disable all tips for this project. Create the file; delete it to re-enable. |
 | `$RIG_DIR/memory/tips/.tip-<id>-shown` | Per-tip one-time sentinel. Remove it to make one tip eligible again. |
-| `$RIG_DIR/memory/tips/.tip-session-*` | Per-session cap marker: that session already received its one mid-session tip. |
-| `$RIG_DIR/memory/tips/.tip-attempt-*` | Probe throttle marker; the next mid-session evidence check waits ten minutes. |
-| Remove `$RIG_DIR/memory/tips/` | Reset every tip and the per-session markers. |
+| `$RIG_DIR/memory/tips/.tip-turn-*` | Per-turn cap marker: session start delivered a tip for the current turn. The first prompt consumes it without selecting, so the turn shows one tip and the next prompt can show the deferred candidate. |
+| `$RIG_DIR/memory/tips/.tip-attempt-*` | No-tip probe throttle marker; after a probe that emitted no tip, the next mid-session evidence check waits ten minutes. |
+| Remove `$RIG_DIR/memory/tips/` | Reset every tip and the per-turn and throttle markers. |
 | `RIG_TIP_RESET_SECONDS` | Override the 30-day re-eligibility window (tests and debugging). |
-| `RIG_TIP_PROMPT_THROTTLE_SECONDS` | Override the ten-minute mid-session probe interval (tests and debugging). |
+| `RIG_TIP_PROMPT_THROTTLE_SECONDS` | Override the ten-minute mid-session no-tip probe interval (tests and debugging). |
 
 ## Trigger model
 
@@ -99,7 +104,8 @@ provider's invocation form. OpenCode applies the matrix at the first model
 request of a user session, once per session per process; `parentID` children
 (subagents) are skipped and user forks are not. Claude Code and Codex also
 re-check the matrix during a session through `UserPromptSubmit`, under the
-one-tip cap and ten-minute probe throttle.
+one-tip-per-turn cap and the no-tip probe throttle; a candidate deferred by the
+startup tip waits for the next prompt.
 
 Every shipped command has either a tip or a recorded reason it does not. "No
 tip" entries are deliberate: they are either user-initiated with no local

@@ -131,8 +131,11 @@ WARNINGS=""
 # A tip selected from the shared catalog is appended to the same
 # additionalContext payload as the housekeeping reminders. Selection happens
 # before the fast path because evidence can appear mid-session; marking happens
-# only after the provider accepted the JSON. One tip per session and a short
-# attempt throttle keep the evidence probe off the common path.
+# only after the provider accepted the JSON. Delivery is capped at one tip per
+# turn: a tip delivered at session start leaves a turn marker this hook consumes
+# without selecting, and the deferred candidate can surface on the next prompt.
+# A probe that emits no tip is throttled so the evidence check stays off the
+# common prompt path.
 
 # True when a marker file was touched within $2 seconds.
 tip_attempt_recent() {
@@ -402,16 +405,21 @@ fi
 # here: a failed emit must not spend the tip's 30-day cooldown.
 TIP_PENDING=""
 TIP_PENDING_ID=""
-TIP_SESSION_MARKER=""
+TIP_TURN_MARKER=""
+TIP_ATTEMPT_MARKER=""
 TIP_CATALOG="$RIG_DIR/contextual-tips.sh"
 if [[ -r "$TIP_CATALOG" && ! -f "$RIG_DIR/memory/.rig-tips-disabled" ]]; then
   TIP_SESSION_KEY="${PROMPT_SESSION_ANCHOR:-${PROMPT_NATIVE_ID:-$PPID}}"
   TIP_SESSION_KEY=$(printf '%s' "$TIP_SESSION_KEY" | tr -c 'A-Za-z0-9._-' '_')
-  TIP_SESSION_MARKER="$RIG_DIR/memory/tips/.tip-session-${TIP_SESSION_KEY}"
+  TIP_TURN_MARKER="$RIG_DIR/memory/tips/.tip-turn-${TIP_SESSION_KEY}"
   TIP_ATTEMPT_MARKER="$RIG_DIR/memory/tips/.tip-attempt-${TIP_SESSION_KEY}"
   TIP_THROTTLE_SECONDS="${RIG_TIP_PROMPT_THROTTLE_SECONDS:-600}"
-  if [[ ! -f "$TIP_SESSION_MARKER" ]] &&
-    ! tip_attempt_recent "$TIP_ATTEMPT_MARKER" "$TIP_THROTTLE_SECONDS"; then
+  if [[ -f "$TIP_TURN_MARKER" ]]; then
+    # Session start already delivered this turn's tip. Consume its turn marker
+    # and spend nothing, leaving the deferred candidate eligible for the next
+    # prompt.
+    rm -f "$TIP_TURN_MARKER" "$TIP_ATTEMPT_MARKER" 2>/dev/null || true
+  elif ! tip_attempt_recent "$TIP_ATTEMPT_MARKER" "$TIP_THROTTLE_SECONDS"; then
     # Spend the throttle before the probe so a slow or failing probe does not
     # run on every prompt in the window.
     mkdir -p "$RIG_DIR/memory/tips" 2>/dev/null && touch "$TIP_ATTEMPT_MARKER" 2>/dev/null || true
@@ -531,7 +539,9 @@ sys.stdout.buffer.write((json.dumps({'additionalContext': warnings}) + '\n').enc
 " 2>/dev/null; then
     if [[ -n "$TIP_PENDING_ID" ]] && declare -F mark_contextual_tip >/dev/null; then
       mark_contextual_tip "$TIP_PENDING_ID" 2>/dev/null || true
-      [[ -n "$TIP_SESSION_MARKER" ]] && : > "$TIP_SESSION_MARKER" 2>/dev/null || true
+      # A delivered tip lets the very next prompt probe for the deferred
+      # candidate; only no-tip and failed probes keep the attempt throttle.
+      [[ -n "$TIP_ATTEMPT_MARKER" ]] && rm -f "$TIP_ATTEMPT_MARKER" 2>/dev/null || true
     fi
     # Record the emitted revision only after this session received it, so a
     # failed emit retries the next prompt instead of going silent.

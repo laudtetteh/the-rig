@@ -643,10 +643,17 @@ case "$SOURCE" in
     fi
 
     # Select the tip but do not mark it yet: the sentinel is spent only after
-    # the provider-facing JSON is written.
+    # the provider-facing JSON is written. Session start and the first prompt
+    # share one visible turn, so a delivered startup tip leaves a per-session
+    # turn marker that the next prompt consumes instead of emitting a second
+    # tip; the deferred candidate stays unspent for the prompt after that.
     TIP_SELECTION=""
     TIP_ID=""
     TIPS=""
+    TIP_SESSION_KEY="${SESSION_UUID:-${NATIVE_SESSION_ID:-$SESSION_PID}}"
+    TIP_SESSION_KEY=$(printf '%s' "$TIP_SESSION_KEY" | tr -c 'A-Za-z0-9._-' '_')
+    TIP_TURN_MARKER="$RIG_DIR/memory/tips/.tip-turn-${TIP_SESSION_KEY}"
+    rm -f "$TIP_TURN_MARKER" 2>/dev/null || true
     if [[ -r "$RIG_DIR/contextual-tips.sh" ]]; then
       # shellcheck source=/dev/null
       if source "$RIG_DIR/contextual-tips.sh" 2>/dev/null; then
@@ -672,7 +679,11 @@ case "$SOURCE" in
       export RIG_PUBLIC_SESSION_TITLE
     fi
     if emit_context "$FULL_CTX" "$STATE_MESSAGE"; then
-      [[ -n "$TIP_ID" ]] && mark_contextual_tip "$TIP_ID" 2>/dev/null || true
+      if [[ -n "$TIP_ID" ]]; then
+        mark_contextual_tip "$TIP_ID" 2>/dev/null || true
+        mkdir -p "$RIG_DIR/memory/tips" 2>/dev/null || true
+        : > "$TIP_TURN_MARKER" 2>/dev/null || true
+      fi
       # Record the revision this session received so prompt-submit stays
       # silent until the next `rig-vibe` write bumps it.
       if [[ -n "$VIBE_TOKEN" ]]; then
