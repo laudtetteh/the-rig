@@ -637,6 +637,41 @@ class PlannerTest(unittest.TestCase):
         removed = uninstall_plan.plan(baseline, manifest, tree)
         self.assert_row(removed, runtime, "delete", "rig-owned-unchanged")
 
+    def test_keep_data_preserves_captures_and_snapshot_transients(self):
+        # rig-capture writes durable command-output logs under memory/captures
+        # (bin/rig-capture:118); rig-snapshot.py owns the snapshot locks,
+        # sentinels, drafts, and atomic temp files under memory/ (see
+        # rig-snapshot.py:123,320,379,483,491,617,625).
+        runtime = (
+            ".rig/memory/captures/2026-12-13_1-test.log",
+            ".rig/memory/.snapshot-draft-abc123.md",
+            ".rig/memory/.snapshot-shared-draft-abc123.md",
+            ".rig/memory/.snapshot-xyz.tmp",
+            ".rig/memory/.snapshot-write.lock",
+            ".rig/memory/.snapshot-write-in-progress",
+            ".rig/memory/.memory-workflow-gate.lock",
+            ".rig/memory/.memory-workflow-in-progress",
+        )
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                path: {"before": {"state": "absent"}, "after": file_state("state")}
+                for path in runtime
+            },
+        }
+        manifest = {
+            "entries": {
+                path: {"owner": "rig", "sha256": sha("state")} for path in runtime
+            }
+        }
+        tree = {"paths": {path: file_state("state") for path in runtime}}
+        kept = uninstall_plan.plan(baseline, manifest, tree, {"keep_data": True})
+        for path in runtime:
+            self.assert_row(kept, path, "keep", "keep-data")
+        removed = uninstall_plan.plan(baseline, manifest, tree)
+        for path in runtime:
+            self.assert_row(removed, path, "delete", "rig-owned-unchanged")
+
     def test_keep_data_covers_other_cli_runtime_state(self):
         # Each path has a shipped writer: rig session decisions, snapshot
         # backups and lock archives, OpenCode observer/lifecycle logs, and

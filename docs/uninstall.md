@@ -82,10 +82,10 @@ planner already encodes this in `DEFAULT_RUNTIME_PREFIXES`
 than adding a second opinion.
 
 **Data — kept by `--keep-data`, and removed without it only when the baseline
-and manifest prove The Rig created it and it is unmodified.** These are the
-locations the installer and the installed CLI actually write, all at the Rig
-root (inside `.rig/` for repo/exclude tracking, inside the external tree for
-external/stealth tracking):
+and manifest prove The Rig created it and it is unmodified.** The shipped
+planner covers these runtime locations written by the installer, CLI, hooks,
+and commands, all at the Rig root (inside `.rig/` for repo/exclude tracking,
+inside the external tree for external/stealth tracking):
 
 - `.rig/memory/sessions/` — session records and their index
 - `.rig/memory/tips/` — tip delivery state
@@ -94,7 +94,12 @@ external/stealth tracking):
 - `.rig/memory/session-decisions/` — per-session decision ledger (`rig session decision`)
 - `.rig/memory/snapshot-backups/` — snapshot backups written by `rig memory write-snapshot`
 - `.rig/memory/workflow-lock-archive/` — stale workflow-lock archives from `rig memory workflow-lock`
-- `.rig/memory/artifacts-trash/` — quarantined scratch from `/rig-wrap` artifact cleanup
+- `.rig/memory/artifacts-trash/` — quarantined user content (scratch moved there by `/rig-wrap` artifact cleanup after user confirmation); kept under `--keep-data` as quarantined content, not prose
+- `.rig/memory/captures/` — durable command-output capture logs (`bin/rig-capture`)
+- `.rig/memory/.snapshot-draft-*.md`, `.rig/memory/.snapshot-shared-draft-*.md` — snapshot drafts written by `/rig-wrap` and `/rig-post-merge`
+- `.rig/memory/.snapshot-*.tmp` — atomic snapshot-write temp files (`bin/rig-snapshot.py`)
+- `.rig/memory/.snapshot-write.lock`, `.rig/memory/.snapshot-write-in-progress` — snapshot write lock and sentinel (`bin/rig-snapshot.py`)
+- `.rig/memory/.memory-workflow-gate.lock`, `.rig/memory/.memory-workflow-in-progress` — memory workflow lock and sentinel (`bin/rig-snapshot.py`)
 - `.rig/memory/opencode-observations.jsonl` — OpenCode event observer log consumed by `rig session reconcile`
 - `.rig/memory/opencode-lifecycle.jsonl` (and rotated `.jsonl.1`) — OpenCode lifecycle/compaction observer log
 - `.rig/memory/verification-evidence.json`, `.rig/memory/verification-evidence.md` — `/rig-verify` evidence output
@@ -104,6 +109,10 @@ external/stealth tracking):
 - `.rig/preflight-snapshots/` — pre-flight snapshots (external/stealth tracking)
 - `.rig-backup/` — pre-upgrade and pre-flight backup state (repo/exclude tracking)
 - `.rig/.rig-backup/` — the same transaction layout when it sits under the Rig directory
+
+Hook and process markers/locks not listed above (for example `.wrap-needed`,
+`.post-merge-pending`, `.rig-commit-ok`, `.session-obligations.lock`, and
+`.compact-checkpoint-*.md`) are not yet in the runtime prefix list.
 
 **Always preserved, with or without `--keep-data`, because it is user-owned
 prose rather than Rig data:**

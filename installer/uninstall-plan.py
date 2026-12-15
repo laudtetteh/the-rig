@@ -88,6 +88,7 @@ bucket whose root the caller never declared.
 """
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -141,11 +142,23 @@ DEFAULT_MANAGED_PREFIXES = (
 #   <rig>/memory/session-decisions/ rig session decision append          (bin/rig :700)
 #   <rig>/memory/snapshot-backups/  bin/rig-snapshot.py write-snapshot   (:282, :317)
 #   <rig>/memory/workflow-lock-archive/ bin/rig-snapshot.py stale-lock recovery (:663)
-#   <rig>/memory/artifacts-trash/   /rig-wrap artifacts cleanup          (rig-wrap.md:668)
+#   <rig>/memory/artifacts-trash/   /rig-wrap quarantined user scratch   (rig-wrap.md:668)
+#   <rig>/memory/captures/          rig-capture command-output logs      (bin/rig-capture:118)
+#   <rig>/memory/.snapshot-draft-*.md, .snapshot-shared-draft-*.md  /rig-wrap scripts
+#   <rig>/memory/.snapshot-*.tmp    rig-snapshot.py atomic_write temp    (:123)
+#   <rig>/memory/.snapshot-write.lock, .snapshot-write-in-progress  rig-snapshot.py
+#                                   (:320, :379, :483, :491)
+#   <rig>/memory/.memory-workflow-gate.lock, .memory-workflow-in-progress
+#                                   rig-snapshot.py workflow lock        (:617, :625)
 #   <rig>/memory/opencode-observations.jsonl  installed observer plugin  (rig-observer.ts:32; rig :6147)
 #   <rig>/memory/opencode-lifecycle.jsonl     installed lifecycle plugin (rig :2909; core.mjs:63)
 #   <rig>/memory/opencode-lifecycle.jsonl.1   the rotated log            (rig-lifecycle.ts:91)
 #   <rig>/memory/verification-evidence.json/.md  /rig-verify writer      (rig-verify.md:786)
+#
+# A prefix ending in `/` matches that directory and everything under it; other
+# entries match the exact path or a directory beneath it. An entry containing
+# `*` is an fnmatch pattern for dynamic runtime filenames. Hook/process markers
+# and locks outside this list are not covered yet.
 #
 # `$HOME/.rig/upgrade-reports` is the machine-level report root (install.sh
 # :3770); it is outside every layer tree, so a layer plan never sees it.
@@ -164,6 +177,14 @@ DEFAULT_RUNTIME_PREFIXES = (
     ".rig/memory/snapshot-backups/",
     ".rig/memory/workflow-lock-archive/",
     ".rig/memory/artifacts-trash/",
+    ".rig/memory/captures/",
+    ".rig/memory/.snapshot-draft-*.md",
+    ".rig/memory/.snapshot-shared-draft-*.md",
+    ".rig/memory/.snapshot-*.tmp",
+    ".rig/memory/.snapshot-write.lock",
+    ".rig/memory/.snapshot-write-in-progress",
+    ".rig/memory/.memory-workflow-gate.lock",
+    ".rig/memory/.memory-workflow-in-progress",
     ".rig/memory/opencode-observations.jsonl",
     ".rig/memory/opencode-lifecycle.jsonl",
     ".rig/memory/opencode-lifecycle.jsonl.1",
@@ -432,7 +453,10 @@ def _is_under(path, prefixes):
     for prefix in prefixes:
         if not isinstance(prefix, str) or not prefix:
             continue
-        if prefix.endswith("/"):
+        if "*" in prefix:
+            if fnmatch.fnmatchcase(path, prefix):
+                return True
+        elif prefix.endswith("/"):
             if path == prefix[:-1] or path.startswith(prefix):
                 return True
         elif path == prefix or path.startswith(prefix + "/"):
