@@ -1987,10 +1987,11 @@ def check(name, ok, detail, fix=None, state=None, evidence=None):
     item = {"name": name, "ok": state != "fail", "state": state, "detail": str(detail)}
     if fix and state in ("fail", ADVISORY):
         item["fix"] = str(fix)
-    if evidence:
+    if evidence and os.environ.get("RIG_DOCTOR_EXPLAIN") == "1":
         # Recorded evidence is what `doctor --explain` prints verbatim: each
         # step names the source, the claim read from it, and the value. It is
-        # collected while the check runs, not reconstructed afterwards.
+        # collected while the check runs, not reconstructed afterwards. Only
+        # included on --explain so plain --json keeps its documented schema.
         item["evidence"] = evidence
     checks.append(item)
     return item
