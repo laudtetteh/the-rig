@@ -9,15 +9,18 @@ record and an ordered migration runner. They are related but not yet a complete
 upgrade path.
 
 **Current status.** `install.sh` writes the state record after a successful run
-and, on an upgrade, applies the versioned migration chain for each global layer
-before that layer's copy loop. For every path a step migrated, the installer
-also records that baseline's bytes in the manifest metadata sidecar, and the
-merge engine uses the recorded baseline first (reporting `base_source:
+and, on an upgrade, applies the versioned migration chain for the global
+layers and the project layer before each layer's copy loop. Steps are
+layer-scoped: the only shipped step migrates the global brain and declares
+`LAYER = "global"`, so a project layer with no project-layer step yet runs the
+chain as a true no-op. For every path a step migrated, the installer also
+records that baseline's bytes in the manifest metadata sidecar, and the merge
+engine uses the recorded baseline first (reporting `base_source:
 migrated-baseline`). Historical-base resolution (`resolve_historical_base()`
 in `install.sh` and `installer/resolve-historical-base.py`) remains the fallback
-for paths the chain does not cover yet; the only shipped step migrates the
-global brain, so customized-file merges generally still depend on the resolver.
-Project-layer wiring and the authority decision for #924 A2 remain open.
+for paths the chain does not cover yet; because no project-layer step ships
+yet, customized-file merges generally still depend on the resolver. The
+authority decision for #924 A2 remains open.
 
 ---
 
@@ -120,9 +123,9 @@ record as a replacement for the other two.
 ## The migration runner
 
 `installer/migrations.py` applies ordered, idempotent upgrade steps and records
-the result in the state file. `install.sh` calls `apply` once per global layer,
-under its writer lock and before that layer's copy loop; the read-only
-`rig upgrade migrations` surface uses `plan`.
+the result in the state file. `install.sh` calls `apply` once per layer (the
+two global layers and the project layer), under its writer lock and before that
+layer's copy loop; the read-only `rig upgrade migrations` surface uses `plan`.
 
 ### Commands
 
@@ -147,16 +150,20 @@ declare:
 - `ID` — the applied-migrations id, which must equal the filename stem.
 - `INTRODUCED_IN` — the release that introduced the change, as `X.Y.Z`.
 - `FLOOR` — optional oldest installed version the step understands.
+- `LAYER` — optional `project` or `global`; omitted means the step applies to
+  both layers. A layer-scoped step is only offered to a state record declaring
+  that layer, so a global-brain step cannot touch a project's own `CLAUDE.md`.
 - `precondition(context)` — read-only; returns `apply`, `skip`, or `mismatch`.
 - `apply(context)` — performs the step.
 - `postcondition(context)` — read-only; returns a bool or a result dict.
 
 The chain is loaded in filename order and refused unless filename order and
-`INTRODUCED_IN` order agree. Selection is by target, not by the installed
-version: every step whose `INTRODUCED_IN` is at or below `--to` is a candidate,
-and every candidate not already listed in the state record's `migrations` list
-is evaluated. A gap in the record is therefore healed by running the
-unrecorded older steps, not skipped.
+`INTRODUCED_IN` order agree. Selection is by target and layer, not by the
+installed version: every step whose `INTRODUCED_IN` is at or below `--to` and
+whose `LAYER` matches the state record's layer is a candidate, and every
+candidate not already listed in the state record's `migrations` list is
+evaluated. A gap in the record is therefore healed by running the unrecorded
+older steps, not skipped.
 
 `--from` does not filter the selection. It is the installed version used for
 each selected step's `FLOOR` check and for the reported range. If an unrecorded
@@ -192,21 +199,30 @@ Important codes include:
 | `invalid-state` | The record repeats an id, or cannot be re-read before an append |
 | `precondition-mismatch` | A step declares the layer's shape unsupported and stops the chain |
 | `postcondition-failed` | A step ran but did not produce its required result; nothing is recorded for it |
-| `state-changed` | The re-read record no longer matches this run's loaded view. Changes to any field other than `migrations` are refused; a concurrent append to `migrations` is normalized to this run's expected list and is not detected |
+| `state-changed` | The re-read record no longer matches this run's loaded view. Changes to any field other than `migrations`, or a rewrite that removes/reorders expected ids, are refused; a concurrent append is merged, deduplicated, and chain-ordered |
 
 The runner reuses `installer/rig-state.py`'s validator, canonical serializer,
-and atomic writer. It re-reads the record before appending and refuses
-`state-changed` when another writer changed a field other than `migrations`. The
-comparison normalizes `migrations` to this run's expected list, so a concurrent
-append to that list is not detected and this run's list replaces it. Concurrent
-layer facts are therefore not silently overwritten, but concurrent migration
-appends are not protected by this check.
+and atomic writer. A per-state advisory file lock (keyed by the canonical state
+path in the runtime temp directory) covers the whole read-merge-write
+transaction, so concurrent runner processes serialize even outside the
+installer's shell writer lock. It re-reads the record, refuses `state-changed`
+when another writer changed a field other than `migrations`, and merges a
+concurrent append to `migrations` (the re-read list is the expected list plus
+extra ids) as a unique, order-preserving log: ids already recorded keep their
+position, new ids are deduplicated and ordered by the chain's filename order,
+and two writers recording the same step collapse to one id. Concurrent layer
+facts are therefore not silently overwritten and concurrent migration appends
+are neither lost nor duplicated.
+
+`install.sh` also runs each layer's chain under its writer lock before copying
+that layer, which is the primary serialization; the runner's file lock and
+re-read merge cover a writer outside that lock or a crash/heal boundary.
 
 ### The first step
 
 `0001-pre-split-global-brain.py` adopts the pre-split global-brain rule from
-#835 as a replayable step. It is introduced in `1.33.0` with a `FLOOR` of
-`1.16.0`:
+#835 as a replayable global-layer step (`LAYER = "global"`). It is introduced
+in `1.33.0` with a `FLOOR` of `1.16.0`:
 
 - No global `CLAUDE.md`, or a symlinked/non-regular one: `skip`.
 - The installed file is already the split core: `skip`.
@@ -263,9 +279,15 @@ references. Deleting a live blob turns that path's merge into a resolver miss
 Two limits remain. A rewritten file's pre-migration bytes are not copied into
 `.rig-backup`, so recovery restores provenance, not content; the idempotent
 step re-derives the content. The chain is wired for the Claude and Codex global
-layers only: the one shipped step migrates the global brain, and applying it at
-a project root would write the global core beside the project brain, so
-project-layer wiring waits for a project-layer step.
+layers and the project layer, with steps scoped by `LAYER`; no project-layer
+step ships yet, so a project layer whose state has no project-layer work runs
+the chain as a no-op and a converged project upgrade stays byte-identical
+aside from the flat manifest's entry order. A project-layer step must declare
+`LAYER = "project"` and return `details.path` under the project root (the
+manifest keys layer-root rels from that root); paths in an external/stealth
+`.rig/` tree are outside that root and need the mapping extended before a
+project step can rewrite them. Customized-file merges on paths no step has
+migrated still use `resolve_historical_base()`.
 
 ---
 

@@ -1,0 +1,5 @@
+1..4
+ok 1 a project layer skips the global-brain step and a no-step run is byte-identical
+ok 2 a project-layer step runs before the project copy loop and records its baseline
+ok 3 a converged no-step project upgrade leaves the layer byte-identical
+ok 4 a refused project migration aborts before the project copy loop

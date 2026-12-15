@@ -16,10 +16,12 @@
 #     exit 2, never a traceback;
 #   * a realistic post-#924 record (installer_version already at the new
 #     release, migrations empty) still selects the pre-split step;
-#   * the pre-split global-brain step is provider-neutral: Claude and Codex
-#     global roots and an OpenCode-only project layer all record it, a
-#     customized brain is preserved beside the new core, and a symlinked brain
-#     is skipped rather than halting the chain.
+#   * the pre-split global-brain step is global-layer scoped: Claude and Codex
+#     global roots record it, a project layer skips it, a customized brain is
+#     preserved beside the new core, and a symlinked brain is skipped rather
+#     than halting the chain;
+#   * optional LAYER attributes route project-only and global-only steps, and
+#     a concurrent append to `migrations` is merged rather than lost.
 #
 # No installer run is needed: each test seeds a schema-v1 state record and
 # drives installer/migrations.py directly. Run with:
@@ -102,6 +104,104 @@ def apply(context):
 def postcondition(context):
     return True
 EOF
+}
+
+# A step whose apply() waits on a two-process barrier, then on role B waits
+# until the peer writer's id is recorded in state. That makes two runner
+# processes deterministically hold the same loaded view before either appends.
+make_barrier_step() { # DIR ID
+  local dir="$1" id="$2"
+  mkdir -p "$dir"
+  cat > "$dir/0001-$id.py" <<EOF
+import json
+import os
+import time
+
+ID = "0001-$id"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+
+
+def _wait_for_peer(context):
+    directory = os.path.join(context["root"], "barrier")
+    os.makedirs(directory, exist_ok=True)
+    role = os.environ.get("RIG_TEST_ROLE", "?")
+    marker = os.path.join(directory, "arrived-" + role)
+    with open(marker, "w", encoding="utf-8") as handle:
+        handle.write(role)
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        arrived = [name for name in os.listdir(directory)
+                   if name.startswith("arrived-")]
+        if len(arrived) >= 2:
+            return
+        time.sleep(0.02)
+    raise RuntimeError("barrier timed out")
+
+
+def _wait_for_recorded(context):
+    target = os.environ.get("RIG_TEST_WAIT_ID", context["migration_id"])
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            with open(context["state_path"], encoding="utf-8") as handle:
+                recorded = json.load(handle).get("migrations") or []
+        except (OSError, ValueError):
+            recorded = []
+        if target in recorded:
+            return
+        time.sleep(0.02)
+    raise RuntimeError("peer writer did not record " + target)
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "barrier step"}
+
+
+def apply(context):
+    _wait_for_peer(context)
+    if os.environ.get("RIG_TEST_ROLE") == "B":
+        _wait_for_recorded(context)
+    return {"reason": "barrier step"}
+
+
+def postcondition(context):
+    return True
+EOF
+}
+
+run_concurrent_runners() { # STATE ROOT DIR_A DIR_B WAIT_ID
+  env RIG_MIG_RUNNER="$RUNNER" RIG_MIG_STATE="$1" RIG_MIG_ROOT="$2" \
+      RIG_MIG_DIR_A="$3" RIG_MIG_DIR_B="$4" RIG_MIG_WAIT_ID="$5" \
+    python3 - <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+runner = os.environ["RIG_MIG_RUNNER"]
+state = os.environ["RIG_MIG_STATE"]
+root = os.environ["RIG_MIG_ROOT"]
+dirs = {"A": os.environ["RIG_MIG_DIR_A"], "B": os.environ["RIG_MIG_DIR_B"]}
+procs = []
+for role in ("A", "B"):
+    command = [sys.executable, runner, "apply", "--state", state,
+               "--root", root, "--migrations-dir", dirs[role],
+               "--from", "1.0.0", "--to", "1.5.0", "--json"]
+    env = dict(os.environ, RIG_TEST_ROLE=role,
+               RIG_TEST_WAIT_ID=os.environ["RIG_MIG_WAIT_ID"])
+    procs.append(subprocess.Popen(command, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, env=env))
+for role, proc in zip(("A", "B"), procs):
+    out, err = proc.communicate(timeout=30)
+    if proc.returncode != 0:
+        sys.stderr.write("%s failed (%d): %s%s\n"
+                         % (role, proc.returncode, out, err))
+        raise SystemExit(1)
+with open(state, encoding="utf-8") as handle:
+    document = json.load(handle)
+print(json.dumps(document["migrations"], separators=(",", ":")))
+PY
 }
 
 three_steps() {
@@ -519,7 +619,277 @@ PY
     '["0001-pre-split-global-brain"]'
 }
 
-@test "the pre-split brain step is provider-neutral across claude, codex and opencode" {
+@test "layer-scoped steps run only for the declared layer" {
+  [ -f "$RUNNER" ]
+  cat > "$CHAIN/0001-global-step.py" <<'EOF'
+import os
+
+ID = "0001-global-step"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+LAYER = "global"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "global step"}
+
+
+def apply(context):
+    with open(os.path.join(context["root"], "chain.log"), "a",
+              encoding="utf-8") as handle:
+        handle.write(context["migration_id"] + "\n")
+    return {"reason": "global step"}
+
+
+def postcondition(context):
+    return True
+EOF
+  cat > "$CHAIN/0002-project-step.py" <<'EOF'
+import os
+
+ID = "0002-project-step"
+INTRODUCED_IN = "1.2.0"
+FLOOR = "1.0.0"
+LAYER = "project"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "project step"}
+
+
+def apply(context):
+    with open(os.path.join(context["root"], "chain.log"), "a",
+              encoding="utf-8") as handle:
+        handle.write(context["migration_id"] + "\n")
+    return {"reason": "project step"}
+
+
+def postcondition(context):
+    return True
+EOF
+  cat > "$CHAIN/0003-shared-step.py" <<'EOF'
+import os
+
+ID = "0003-shared-step"
+INTRODUCED_IN = "1.3.0"
+FLOOR = "1.0.0"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "shared step"}
+
+
+def apply(context):
+    with open(os.path.join(context["root"], "chain.log"), "a",
+              encoding="utf-8") as handle:
+        handle.write(context["migration_id"] + "\n")
+    return {"reason": "shared step"}
+
+
+def postcondition(context):
+    return True
+EOF
+  local project="$TEST_ROOT/project" global="$TEST_ROOT/global"
+  mkdir -p "$project" "$global"
+  seed_state "$project/.rig-state.json" project opencode repo 1.0.0
+  seed_state "$global/.rig-state.json" global claude - 1.0.0
+
+  run python3 "$RUNNER" apply --state "$project/.rig-state.json" \
+    --root "$project" --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  printf '0002-project-step\n0003-shared-step\n' > "$TEST_ROOT/project.expected"
+  cmp -s "$project/chain.log" "$TEST_ROOT/project.expected" || {
+    echo "project chain.log:"; cat "$project/chain.log"; return 1; }
+  assert_state_migrations "$project/.rig-state.json" \
+    '["0002-project-step","0003-shared-step"]'
+
+  run python3 "$RUNNER" apply --state "$global/.rig-state.json" \
+    --root "$global" --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  printf '0001-global-step\n0003-shared-step\n' > "$TEST_ROOT/global.expected"
+  cmp -s "$global/chain.log" "$TEST_ROOT/global.expected" || {
+    echo "global chain.log:"; cat "$global/chain.log"; return 1; }
+  assert_state_migrations "$global/.rig-state.json" \
+    '["0001-global-step","0003-shared-step"]'
+}
+
+@test "a concurrent append to migrations is merged rather than lost" {
+  [ -f "$RUNNER" ]
+  cat > "$CHAIN/0001-concurrent-append.py" <<'EOF'
+import json
+
+ID = "0001-concurrent-append"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "seeded"}
+
+
+def apply(context):
+    path = context["state_path"]
+    with open(path, encoding="utf-8") as handle:
+        document = json.load(handle)
+    document["migrations"] = document["migrations"] + ["0009-concurrent-step"]
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(document, sort_keys=True,
+                               separators=(",", ":")) + "\n")
+    return {"reason": "seeded concurrent append"}
+
+
+def postcondition(context):
+    return True
+EOF
+  seed_state "$STATE" project opencode repo 1.0.0
+
+  run python3 "$RUNNER" apply --state "$STATE" --root "$LAYER" \
+    --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  assert_state_migrations "$STATE" \
+    '["0001-concurrent-append","0009-concurrent-step"]'
+}
+
+@test "two concurrent appends of the same step collapse to one id" {
+  [ -f "$RUNNER" ]
+  local dir="$TEST_ROOT/same-step" root="$TEST_ROOT/same-root"
+  local state="$TEST_ROOT/same-state.json"
+  make_barrier_step "$dir" shared-step
+  mkdir -p "$root"
+  seed_state "$state" project opencode repo 1.0.0
+  local result
+  result="$(run_concurrent_runners "$state" "$root" "$dir" "$dir" \
+    "0001-shared-step")" || { echo "concurrent same-id appends failed"; return 1; }
+  [ "$result" = '["0001-shared-step"]' ] || {
+    echo "migrations: $result"; return 1; }
+}
+
+@test "two concurrent appends of different ids keep both in chain order" {
+  [ -f "$RUNNER" ]
+  local dir_a="$TEST_ROOT/step-two" dir_b="$TEST_ROOT/step-one"
+  local root="$TEST_ROOT/different-root" state="$TEST_ROOT/different-state.json"
+  # Writer A records the later filename first; writer B waits for it before
+  # recording the earlier one. The merged log must still be chain order.
+  make_barrier_step "$dir_a" step-two
+  make_barrier_step "$dir_b" step-one
+  mkdir -p "$root"
+  seed_state "$state" project opencode repo 1.0.0
+  local result
+  result="$(run_concurrent_runners "$state" "$root" "$dir_a" "$dir_b" \
+    "0001-step-two")" || { echo "concurrent different-id appends failed"; return 1; }
+  [ "$result" = '["0001-step-one","0001-step-two"]' ] || {
+    echo "migrations: $result"; return 1; }
+}
+
+@test "a mixed concurrent append merges to a unique chain-ordered log" {
+  [ -f "$RUNNER" ]
+  local state="$TEST_ROOT/mixed-state.json"
+  seed_state "$state" project opencode repo 1.0.0
+  env RIG_MIG_RUNNER="$RUNNER" RIG_MIG_STATE="$state" python3 - <<'PY'
+import importlib.util
+import json
+import os
+
+runner = os.environ["RIG_MIG_RUNNER"]
+state = os.environ["RIG_MIG_STATE"]
+spec = importlib.util.spec_from_file_location("rig_migrations", runner)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+state_module = module.load_state_module()
+with open(state, encoding="utf-8") as handle:
+    base = json.load(handle)
+
+# Concurrent writer already recorded 0003; our loaded view only knows 0001 and
+# our step is 0002. The merged log must be unique chain order 0001,0002,0003.
+current = dict(base)
+current["migrations"] = ["0001-step-one", "0003-step-three"]
+loaded = dict(base)
+loaded["migrations"] = ["0001-step-one"]
+state_module.atomic_write(state, state_module.canonical_bytes(current))
+merged = module.write_migrations(
+    state_module, state, loaded, ["0001-step-one"],
+    ["0001-step-one", "0002-step-two"], [])
+assert merged == ["0001-step-one", "0002-step-two", "0003-step-three"], merged
+with open(state, encoding="utf-8") as handle:
+    assert json.load(handle)["migrations"] == merged
+
+# A duplicate of a concurrently recorded step also collapses without reorder.
+current["migrations"] = ["0001-step-one", "0002-step-two", "0003-step-three"]
+loaded["migrations"] = ["0001-step-one", "0002-step-two"]
+state_module.atomic_write(state, state_module.canonical_bytes(current))
+merged = module.write_migrations(
+    state_module, state, loaded, ["0001-step-one", "0002-step-two"],
+    ["0001-step-one", "0002-step-two", "0003-step-three"], [])
+assert merged == ["0001-step-one", "0002-step-two", "0003-step-three"], merged
+PY
+}
+
+@test "the migration append lock covers read, merge, and write" {
+  [ -f "$RUNNER" ]
+  local state="$TEST_ROOT/locked-state.json"
+  seed_state "$state" project opencode repo 1.0.0
+  env RIG_MIG_RUNNER="$RUNNER" RIG_MIG_STATE="$state" python3 - <<'PY'
+import importlib.util
+import os
+import threading
+import time
+
+runner = os.environ["RIG_MIG_RUNNER"]
+state = os.environ["RIG_MIG_STATE"]
+spec = importlib.util.spec_from_file_location("rig_migrations", runner)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+state_module = module.load_state_module()
+with open(state, encoding="utf-8") as handle:
+    initial = __import__("json").load(handle)
+real_read = state_module.read_existing
+guard = threading.Lock()
+active = [0]
+max_active = [0]
+
+
+def slow_read(path):
+    with guard:
+        active[0] += 1
+        max_active[0] = max(max_active[0], active[0])
+    time.sleep(0.15)
+    try:
+        return real_read(path)
+    finally:
+        with guard:
+            active[0] -= 1
+
+
+state_module.read_existing = slow_read
+barrier = threading.Barrier(2)
+errors = []
+
+
+def writer(step_id):
+    try:
+        document = dict(initial)
+        barrier.wait(timeout=10)
+        module.write_migrations(
+            state_module, state, document, [], [step_id], [])
+    except Exception as exc:  # surfaced below
+        errors.append(exc)
+
+
+threads = [threading.Thread(target=writer, args=(step_id,))
+           for step_id in ("0001-step-a", "0001-step-b")]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join(timeout=20)
+assert not errors, errors
+assert max_active[0] == 1, max_active
+with open(state, encoding="utf-8") as handle:
+    recorded = __import__("json").load(handle)["migrations"]
+assert recorded == ["0001-step-a", "0001-step-b"], recorded
+PY
+}
+
+@test "the pre-split brain step is provider-neutral across claude and codex and skips the project layer" {
   [ -f "$RUNNER" ]
   local claude_root="$TEST_ROOT/claude" codex_root="$TEST_ROOT/codex"
   local project_rig="$TEST_ROOT/project/.rig"
@@ -555,14 +925,26 @@ PY
   assert_state_migrations "$codex_root/.rig-state.json" \
     '["0001-pre-split-global-brain"]'
 
-  # An OpenCode-only project layer has no global brain either.
+  # A project layer never sees the global-brain step, even when its own
+  # user-owned CLAUDE.md is byte-equal to the pre-split global core.
+  cp "$OLD_BRAIN" "$TEST_ROOT/project/CLAUDE.md"
   run python3 "$RUNNER" apply --state "$project_rig/.rig-state.json" \
-    --root "$project_rig" --migrations-dir "$MIGRATIONS_DIR" \
+    --root "$TEST_ROOT/project" --migrations-dir "$MIGRATIONS_DIR" \
     --from 1.32.1 --to 1.33.0 --json
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [ ! -e "$project_rig/CLAUDE.md" ]
-  assert_state_migrations "$project_rig/.rig-state.json" \
-    '["0001-pre-split-global-brain"]'
+  JSON_OUTPUT="$output" python3 - <<'PY'
+import json
+import os
+
+result = json.loads(os.environ["JSON_OUTPUT"])
+assert result["applied"] == [], result
+assert result["steps"] == [], result
+PY
+  cmp -s "$TEST_ROOT/project/CLAUDE.md" "$OLD_BRAIN" || {
+    echo "a project brain was rewritten by the global step"; return 1
+  }
+  [ ! -e "$TEST_ROOT/project/CLAUDE.md.rig-new" ]
+  assert_state_migrations "$project_rig/.rig-state.json" '[]'
 
   # Replaying the Claude layer is a no-op on an already-migrated tree.
   local before="$TEST_ROOT/brain.after"
@@ -695,8 +1077,23 @@ PY
   # recorded, so a step's FLOOR is checked against the version actually here.
   [ "$(cli_field "$output" 'document["layers"][0]["from"]')" = "1.32.0" ]
   [ "$(cli_field "$output" 'document["layers"][0]["recorded"]')" = "[]" ]
-  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "['0001-pre-split-global-brain']" ]
+  # The pre-split step is global-only, so the project layer has no pending
+  # work even with a project brain at the old version.
+  [ "$(cli_field "$output" 'document["layers"][0]["pending"]')" = "[]" ]
+  [ "$(cli_field "$output" 'document["layers"][0]["steps"]')" = "[]" ]
   [ "$(cli_field "$output" 'document["layers"][0]["blocked"]')" = "False" ]
+
+  # The global layer still reports the step as pending.
+  local global="$TEST_ROOT/claude"
+  mkdir -p "$global"
+  seed_state "$global/.rig-state.json" global claude - 1.32.0
+  cp "$OLD_BRAIN" "$global/CLAUDE.md"
+  run env RIG_INSTALLER_SRC="$REPO_ROOT" CLAUDE_CONFIG_DIR="$global" \
+    CODEX_HOME="$TEST_ROOT/codex" "$case_dir/bin/rig" upgrade migrations \
+    --layer all --json
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cli_field "$output" 'document["layers"][1]["pending"]')" \
+    = "['0001-pre-split-global-brain']" ]
 
   # Read-only: the state record is byte-identical and nothing was applied.
   cmp -s "$case_dir/.rig/.rig-state.json" "$TEST_ROOT/state.seeded" || {

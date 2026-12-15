@@ -1,0 +1,19 @@
+{
+  "file": "tests/test_925_project_layer_wiring.bats",
+  "measurements": [
+    {
+      "seconds": 125.0,
+      "sources": {
+        "analysis_head": "352f35faf16dc14a91e6c0c7c9bf2bfa18f990bd",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_925_project_layer_wiring.local-20261215.txt"
+        ],
+        "method": "local/provisional, not a hosted TAP timing. One full run on this host measured 189.46 s wall for four tests and six installer invocations (two tests use a copied minimal source tree to add a seeded project-layer step or mismatch). 125.0 s rounds up from the adjacent ~3.1x local-to-hosted ratio (61 s) with headroom for the extra copied-source setup. Selection remains: replace with the first hosted green per-file TAP timing.",
+        "local_wall_seconds": 189.46,
+        "installer_invocations": 6,
+        "test_count": 4,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}
