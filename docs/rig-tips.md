@@ -26,6 +26,11 @@ with a verified injection path.
 runtime tips stay off until the fresh-load probe passes. It runs the catalog
 locally with a 2 s bound, injects only
   catalog copy, and writes the sentinel only after the part reaches `system`.
+- `rig doctor`'s `opencode_plugin_import_parity` check verifies every shipped
+  OpenCode plugin's named imports resolve to exports in its sibling `core.mjs`
+  module. A missing export fails doctor with the plugin, export, and module
+  named and is recorded as `--explain` evidence; without it, a mismatched pair
+  silently unloads the plugin and the tip adapter never runs.
 - Selection sources are `startup`, `resume`, `prompt`, and `fork`. At most
   **one** tip is delivered per turn: a session start delivers at most one, and
   `UserPromptSubmit` delivers one per prompt while deferring the rest. A
