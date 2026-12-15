@@ -1,0 +1,9 @@
+1..3
+ok 1 integration: real install.sh applies an authorized update and verifies its bytes
+ok 2 integration: a mid-plan content change trips the seal before the installer runs
+ok 3 integration: a conflict the plan refused is never resolved by apply
+
+real 34.913
+user 19.751
+sys 12.601
+host: macOS (darwin), loaded at measurement time (load averages 5.9-7.0); local provisional, no hosted TAP timing yet

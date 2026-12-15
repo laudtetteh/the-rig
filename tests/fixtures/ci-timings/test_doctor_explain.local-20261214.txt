@@ -1,0 +1,10 @@
+1..4
+ok 1 doctor --explain --check prints the evidence chain for a real manifest drift finding
+ok 2 doctor --explain prints the chain as labelled steps, not a narrative
+ok 3 doctor --explain reports a failing check with no recorded evidence instead of inventing one
+ok 4 doctor --explain --check accepts a passing check and rejects unknown or misplaced flags
+
+real 6.482
+user 3.265
+sys 1.717
+host: macOS (darwin), loaded at measurement time (load averages 5.9-7.0); local provisional, no hosted TAP timing yet
