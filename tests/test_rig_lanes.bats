@@ -13,7 +13,8 @@ setup() {
   TEST_ROOT="$(mktemp -d)"
   REPO="$TEST_ROOT/repo"
   RIG_DIR="$REPO/.rig"
-  mkdir -p "$REPO/bin" "$RIG_DIR/memory" "$RIG_DIR/tasks/active"
+  WATCH_REGISTRY="$RIG_DIR/memory/.rig-watch"
+  mkdir -p "$REPO/bin" "$RIG_DIR/memory" "$RIG_DIR/tasks/active" "$WATCH_REGISTRY"
   printf 'base-branch: main\n' > "$REPO/CLAUDE.md"
   cp "$TIPS" "$RIG_DIR/contextual-tips.sh"
   git -C "$REPO" init -q -b main
@@ -53,6 +54,59 @@ tip_fn() {
   local fn="$1"
   run env REPO="$REPO" RIG_DIR="$RIG_DIR" bash -c \
     'source "$1"; "$2"' _ "$RIG_DIR/contextual-tips.sh" "$fn"
+}
+
+# The pre-report watcher liveness check is the only bash fence in the command
+# body. Pull it out so the seeded scenarios run the shipped code, not a copy.
+extract_liveness_block() {
+  python3 - "$COMMAND" "$TEST_ROOT/liveness.sh" <<'PY'
+import pathlib
+import sys
+
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+start = None
+for index, line in enumerate(lines):
+    if line.strip().startswith("```bash"):
+        start = index + 1
+        break
+if start is None:
+    raise SystemExit("liveness fence missing")
+for index in range(start, len(lines)):
+    if lines[index].strip() == "```":
+        block = "\n".join(lines[start:index])
+        if "rig-lanes watcher:" not in block:
+            raise SystemExit("first bash fence is not the liveness block")
+        pathlib.Path(sys.argv[2]).write_text(block + "\n")
+        raise SystemExit(0)
+raise SystemExit("unterminated liveness fence")
+PY
+}
+
+run_liveness() {
+  run env REPO="$REPO" RIG_DIR="$RIG_DIR" \
+    RIG_WATCH_ANCHOR="${1:-anchor-a}" bash "$TEST_ROOT/liveness.sh"
+}
+
+# Registry entries are written the way the watcher writes them.
+write_entry() {
+  # "$1" pid, "$2" anchor, "$3" queue, rest: optional status/log overrides.
+  python3 - "$WATCH_REGISTRY" "$@" <<'PY'
+import json
+import os
+import sys
+
+registry, pid, anchor, queue = sys.argv[1:5]
+payload = {
+    "pid": int(pid),
+    "anchor": anchor,
+    "queue": queue,
+    "started": "2026-12-15T00:00:00Z",
+    "status_file": os.path.join(registry, "status-%s.md" % pid),
+    "log_file": os.path.join(registry, "changes-%s.log" % pid),
+}
+with open(os.path.join(registry, "%s.json" % pid), "w", encoding="utf-8") as handle:
+    json.dump(payload, handle)
+PY
 }
 
 @test "rig-lanes command is a thin adapter with every flag and hard rule" {
@@ -217,6 +271,93 @@ tip_fn() {
     grep -Fq '$RIG_DIR/processes/LANES_WORKFLOW.md' "$surface"
   done
   grep -Fq '$rig-lanes' "$codex/rig-lanes/references/command.md"
+}
+
+@test "lanes liveness: no registry entry starts exactly one watcher and says why" {
+  extract_liveness_block
+  run_liveness
+  [ "$status" -eq 0 ]
+  [ "$output" = "rig-lanes watcher: start reason=none" ]
+}
+
+@test "lanes liveness: a live all-open watcher is reused, never duplicated" {
+  extract_liveness_block
+  write_entry $$ anchor-a all-open
+  run_liveness anchor-a
+  [ "$status" -eq 0 ]
+  [ "$output" = "rig-lanes watcher: reuse pid=$$ owner=self queue=all-open" ]
+  case "$output" in
+    *"start "*)
+      echo "liveness must never start a second watcher while one is live"
+      return 1
+      ;;
+  esac
+}
+
+@test "lanes liveness: another session's live all-open watcher is reused, not replaced" {
+  extract_liveness_block
+  write_entry $$ other-anchor all-open
+  run_liveness anchor-a
+  [ "$output" = "rig-lanes watcher: reuse pid=$$ owner=other queue=all-open" ]
+}
+
+@test "lanes liveness: a live narrow-queue watcher is stopped before one is started" {
+  extract_liveness_block
+  write_entry $$ anchor-a current-branch
+  run_liveness anchor-a
+  [ "$output" = "rig-lanes watcher: stop-first pid=$$ queue=current-branch" ]
+}
+
+@test "lanes liveness: max-age expiry is named from the stop record, not guessed" {
+  extract_liveness_block
+  write_entry 999999 anchor-a all-open
+  printf -- '- stop-reason: max-age\n' > "$WATCH_REGISTRY/status-999999.md"
+  printf '2026-12-15T08:00:00Z stop max-age reached (28800s) kind=max-age cycles=9\n' \
+    > "$WATCH_REGISTRY/changes-999999.log"
+  run_liveness
+  [ "$output" = "rig-lanes watcher: start reason=max-age prior-pid=999999" ]
+}
+
+@test "lanes liveness: a clean expiry removes the entry and only artifacts remain" {
+  # The watcher deletes its registry entry on a clean max-age stop, so the
+  # surviving artifact pair is the normal shape a report has to read.
+  extract_liveness_block
+  printf -- '- stop-reason: max-age\n' > "$WATCH_REGISTRY/status-999999.md"
+  printf '2026-12-15T08:00:00Z stop max-age reached (28800s) kind=max-age cycles=9\n' \
+    > "$WATCH_REGISTRY/changes-999999.log"
+  run_liveness
+  [ "$output" = "rig-lanes watcher: start reason=max-age prior-pid=999999" ]
+}
+
+@test "lanes liveness: a crash has no stop record and is named as a crash" {
+  extract_liveness_block
+  write_entry 999999 anchor-a all-open
+  printf '2026-12-15T00:00:00Z start pid=999999 queue=all-open\n' \
+    > "$WATCH_REGISTRY/changes-999999.log"
+  printf '# rig-watch status\n\n- state: running\n' \
+    > "$WATCH_REGISTRY/status-999999.md"
+  run_liveness
+  [ "$output" = "rig-lanes watcher: start reason=crash prior-pid=999999" ]
+}
+
+@test "lanes liveness: an unreadable registry entry is tolerated, not fatal" {
+  extract_liveness_block
+  printf 'not json\n' > "$WATCH_REGISTRY/broken.json"
+  run_liveness
+  [ "$status" -eq 0 ]
+  [ "$output" = "rig-lanes watcher: start reason=none" ]
+}
+
+@test "lanes liveness: the check runs before the refill and keeps the 8h bound" {
+  grep -Fq '## Watcher liveness before reporting' "$COMMAND"
+  grep -Fq 'rig-lanes watcher: start reason=' "$COMMAND"
+  grep -Fq 'start reason=max-age' "$COMMAND"
+  grep -Fq 'Check the watcher first' "$WORKFLOW"
+  grep -Fq 'stop-reason: max-age' "$WORKFLOW"
+  grep -Fq 'restarted after max-age expiry (prior pid' "$WORKFLOW"
+  # The bound stays the 8 h safety valve; the check is what restores coverage.
+  [ "$(grep -Eho -- '--max-age [0-9]+' "$COMMAND" "$WORKFLOW" | sort -u)" = \
+    "--max-age 28800" ]
 }
 
 @test "lanes-board tip has a catalog row, suppression, and a provider-rendered invocation" {

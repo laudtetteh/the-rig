@@ -46,6 +46,13 @@ run_install() { # STRATEGY
     --strategy "$1" --non-interactive < /dev/null
 }
 
+run_global_install() { # STRATEGY
+  run env HOME="$TEST_HOME" CLAUDE_CONFIG_DIR="$CLAUDE_ROOT" \
+    CODEX_HOME="$CODEX_ROOT" \
+    bash "$INSTALLER" --global-only --global-agent claude \
+    --strategy "$1" --non-interactive < /dev/null
+}
+
 
 # A fresh merge install must have written both layer records; without this a
 # missing record would look like a degrade() bug instead of an install bug.
@@ -76,14 +83,18 @@ project = os.environ["RIG_PROJECT"]
 state_paths = [os.path.join(root, ".rig-state.json"),
                os.path.join(project, ".rig", ".rig-state.json")]
 for path in state_paths:
+    if not os.path.exists(path):
+        continue
     with open(path, encoding="utf-8") as handle:
         document = json.load(handle)
     document["installer_version"] = os.environ["RIG_VERSION"]
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(document, sort_keys=True,
                                 separators=(",", ":")) + "\n")
-with open(os.path.join(project, ".rig", "VERSION"), "w", encoding="utf-8") as handle:
-    handle.write(os.environ["RIG_VERSION"] + "\n")
+project_version = os.path.join(project, ".rig", "VERSION")
+if os.path.exists(project_version):
+    with open(project_version, "w", encoding="utf-8") as handle:
+        handle.write(os.environ["RIG_VERSION"] + "\n")
 if os.environ["RIG_BRAIN"] == "old":
     brain = [p for p in glob.glob(os.path.join(root, "*.md"))
              if os.path.basename(p).startswith("CLAUDE")][0]
@@ -213,6 +224,131 @@ with open(path, "w", encoding="utf-8") as handle:
 PY
 }
 
+# seed_customized_baseline REL MODE
+# Rewrites the installed REL as a customization of an older synthetic baseline
+# and points its manifest baseline at that older content. MODE "migrated" also
+# records the migration baseline blob beside the sidecar (what the migration
+# wiring writes); "unmigrated" records none, leaving the resolver as the only
+# base source. "stale" records an entry whose sha256 does not match the
+# manifest baseline; "tampered" records a matching sha256 but stores different
+# bytes at the canonical blob path. The older baseline renames the file's
+# heading and adds a legacy footer that the incoming template lacks, so the
+# incoming heading conflicts with the customization while the footer deletion
+# applies cleanly.
+seed_customized_baseline() {
+  local rel="$1" mode="$2"
+  env RIG_CLAUDE_ROOT="$CLAUDE_ROOT" RIG_REL="$rel" RIG_MODE="$mode" \
+    python3 - <<'PY'
+import hashlib
+import json
+import os
+
+root = os.environ["RIG_CLAUDE_ROOT"]
+rel = os.environ["RIG_REL"]
+mode = os.environ["RIG_MODE"]
+path = os.path.join(root, rel)
+with open(path, encoding="utf-8") as handle:
+    template = handle.read()
+heading = next(line for line in template.splitlines() if line.startswith("# "))
+old = template.replace(heading + "\n", heading + " old\n", 1)
+old += "Legacy footer.\n"
+current = template.replace(heading + "\n", heading + " mine\n", 1)
+current += "Legacy footer.\n"
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(current)
+
+digest = hashlib.sha256(old.encode("utf-8")).hexdigest()
+manifest = os.path.join(root, ".rig-global-manifest")
+with open(manifest, encoding="utf-8") as handle:
+    lines = handle.readlines()
+for index, line in enumerate(lines):
+    if line.startswith("#") or not line.strip():
+        continue
+    if line.rstrip("\n").split("  ", 1)[1] == rel:
+        lines[index] = "%s  %s\n" % (digest, rel)
+with open(manifest, "w", encoding="utf-8") as handle:
+    handle.writelines(lines)
+
+metadata = manifest + ".json"
+with open(metadata, encoding="utf-8") as handle:
+    document = json.load(handle)
+document["entries"][rel]["sha256"] = digest
+if mode != "unmigrated":
+    baselines = document.get("migration_baselines")
+    if not isinstance(baselines, dict):
+        baselines = {}
+    recorded_sha = "0" * 64 if mode == "stale" else digest
+    blob_rel = "migration-baselines/" + recorded_sha
+    baselines[rel] = {
+        "sha256": recorded_sha,
+        "migration": "0001-pre-split-global-brain",
+        "version": "1.32.0",
+        "blob": blob_rel,
+    }
+    document["migration_baselines"] = baselines
+    blob_path = os.path.join(root, "migration-baselines", recorded_sha)
+    os.makedirs(os.path.dirname(blob_path), exist_ok=True)
+    payload = current if mode == "tampered" else old
+    with open(blob_path, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+with open(metadata, "w", encoding="utf-8") as handle:
+    json.dump(document, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PY
+}
+
+@test "a migrated path merges on the recorded baseline while an unmigrated path keeps the resolver" {
+  run_global_install merge
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$CLAUDE_ROOT/.rig-state.json" ] || {
+    echo "no global state record after the fixture install"; echo "$output"; return 1; }
+  degrade 1.24.0 old
+  run_global_install upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  seed_customized_baseline "rig-rules/workflow.md" migrated
+  seed_customized_baseline "rig-rules/code-quality.md" unmigrated
+  seed_customized_baseline "rig-rules/git-conventions.md" stale
+  seed_customized_baseline "rig-rules/global-skills.md" tampered
+
+  run_global_install upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  grep -Fq "# Workflow mine" "$CLAUDE_ROOT/rig-rules/workflow.md" || {
+    echo "the migrated customization was not merged"; echo "$output" | tail -40; return 1; }
+  if grep -Fq "Legacy footer." "$CLAUDE_ROOT/rig-rules/workflow.md"; then
+    echo "the incoming deletion was not applied from the recorded migration baseline"
+    return 1
+  fi
+  # The report names the base path the merge actually used. The unmigrated file
+  # and the stale/tampered records follow the old resolver path: no historical
+  # revision reproduces their baselines, so the merge refuses and preserves the
+  # customization.
+  if [[ "$output" != *"Base selection: migrated-baseline"* ]]; then
+    echo "the merge did not record the migrated-baseline base source"
+    echo "$output" | tail -60; return 1
+  fi
+  local rel
+  for rel in "rig-rules/code-quality.md" "rig-rules/git-conventions.md" \
+             "rig-rules/global-skills.md"; do
+    if [[ "$output" != *"Customized file detected: $rel"* ]]; then
+      echo "$rel did not follow the resolver refusal path"
+      echo "$output" | tail -60; return 1
+    fi
+    if [[ "$rel" == "rig-rules/code-quality.md" ]]; then
+      grep -Fq "# Code quality defaults mine" "$CLAUDE_ROOT/$rel" || {
+        echo "the unmigrated customization was not preserved"; echo "$output" | tail -40; return 1; }
+    elif [[ "$rel" == "rig-rules/git-conventions.md" ]]; then
+      grep -Fq "# Git conventions mine" "$CLAUDE_ROOT/$rel" || {
+        echo "the stale record became a merge base"; echo "$output" | tail -40; return 1; }
+    else
+      grep -Fq "# Global skills mine" "$CLAUDE_ROOT/$rel" || {
+        echo "the tampered blob became a merge base"; echo "$output" | tail -40; return 1; }
+    fi
+    grep -Fq "Legacy footer." "$CLAUDE_ROOT/$rel" || {
+      echo "$rel changed despite a refused merge"; echo "$output" | tail -40; return 1; }
+  done
+}
+
 @test "an old global layer applies the chain, records it, and repairs the manifest" {
   run_install merge
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -240,6 +376,31 @@ PY
   if manifest_has_key "$CLAUDE_ROOT" ".claude/CLAUDE.md"; then
     echo "the manifest gained a base-relative phantom key"; return 1
   fi
+  # #925: the migrated baseline is recorded as a content-addressed blob beside
+  # the sidecar so a later merge does not need a historical tag lookup without
+  # duplicating the whole file into the manifest metadata JSON.
+  env RIG_META="$CLAUDE_ROOT/.rig-global-manifest.json" \
+    RIG_TEMPLATE="$REPO_ROOT/templates/global/CLAUDE.md" \
+    RIG_POST="$post_hash" python3 - <<'PY'
+import hashlib
+import json
+import os
+
+with open(os.environ["RIG_META"], encoding="utf-8") as handle:
+    document = json.load(handle)
+entry = (document.get("migration_baselines") or {}).get("CLAUDE.md")
+assert isinstance(entry, dict), document.keys()
+with open(os.environ["RIG_TEMPLATE"], "rb") as handle:
+    expected = handle.read()
+assert entry["sha256"] == os.environ["RIG_POST"], entry
+assert entry["migration"] == "0001-pre-split-global-brain", entry
+assert set(entry) == {"sha256", "migration", "version", "blob"}, entry
+assert entry["blob"] == "migration-baselines/" + os.environ["RIG_POST"], entry
+assert hashlib.sha256(expected).hexdigest() == os.environ["RIG_POST"]
+blob = os.path.join(os.path.dirname(os.environ["RIG_META"]), entry["blob"])
+with open(blob, "rb") as handle:
+    assert handle.read() == expected
+PY
 
   # The chain ran, not the legacy copy-loop special case, and the project layer
   # was deliberately left to a future project-layer step. The user-facing line
