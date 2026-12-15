@@ -239,7 +239,7 @@ command_help() {
     base-remote) printf 'Usage: rig base-remote [--json] [CLAUDE.md]\n\nPrints the base remote configured by git-remote: in CLAUDE.md, or origin when\nit is absent or that file does not exist. Base fetches, base-branch detection\nand read-only comparisons use this remote; a branch push keeps the branch\nupstream. --json emits {"remote":"..."}. Exits 2 on a duplicate or invalid\nsetting.\n';;
     upgrade) cat <<'EOF'
 Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]
-       rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]
+       rig upgrade rollback (--last | --id ID) [--global] [--dry-run | --confirm ID] [--json]
        rig upgrade reports list [--global] [--json]
        rig upgrade reports prune [--global] [--keep N] [--older-than AGE]
                                  [--dry-run | --confirm] [--json]
@@ -255,7 +255,11 @@ a rewritten file needs. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when
 the project is not the installer source.
 
 rollback restores only the paths that upgrade changed, and refuses anything
-edited since. For an interrupted upgrade, use install.sh --recover.
+edited since. Without --global it is project-only. With --global it undoes the
+latest global-layer upgrade under $HOME/.rig/upgrade-reports/ only when every
+recorded global root matches and each artifact and manifest pair still matches
+the report's poststate; any installed project may invoke it. For an interrupted
+upgrade, use install.sh --recover.
 
 reports list is read-only: it prints the report index for this project, or
 for the machine-level global reports under $HOME/.rig/upgrade-reports/ with
@@ -7245,6 +7249,1182 @@ launch_codex() {
   exec codex "$@"
 }
 
+# ── Global completed-upgrade rollback (#721) ──────────────────────────────────
+# Undoes one completed *global-layer* upgrade from the separate report
+# install.sh writes under $HOME/.rig/upgrade-reports. Enforces the owner
+# decision of 2026-12-15: latest report only with exact poststate, any
+# installed project may invoke when the configured global roots match exactly,
+# backups are live, and deletion requires proof the selected upgrade created
+# the artifact. The #926 global writer lock is held for the whole
+# validate/restore/manifest transaction, and writes are journaled as an #926
+# layer transaction so an interrupted restore is recoverable by
+# install.sh --global-only --recover.
+upgrade_rollback_global() {
+  RIG_GLOBAL_HOME="$HOME" \
+  RIG_GLOBAL_REPORTS_DIR="$HOME/.rig/upgrade-reports" \
+  RIG_GLOBAL_PROJECT_ROOT="$(rig_root 2>/dev/null || pwd -P)" \
+    python3 - "$@" <<'PY'
+import errno, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, time
+from datetime import datetime, timezone
+
+HOME_RAW = os.environ.get("RIG_GLOBAL_HOME") or os.environ.get("HOME") or os.path.expanduser("~")
+HOME_DIR = os.path.realpath(HOME_RAW)
+REPORTS_DIR = os.environ.get("RIG_GLOBAL_REPORTS_DIR") or os.path.join(HOME_RAW, ".rig", "upgrade-reports")
+REPORTS_DIR = os.path.realpath(REPORTS_DIR)
+PROJECT_ROOT = os.environ.get("RIG_GLOBAL_PROJECT_ROOT") or os.getcwd()
+
+args = list(sys.argv[1:])
+if "--help" in args or "-h" in args:
+    print("""Usage: rig upgrade rollback (--last | --id ID) [--global] [--dry-run | --confirm ID] [--json]
+
+Undoes one completed upgrade using the report that run wrote.
+Without --global only this project's paths are restored. With --global it
+restores one completed global-layer upgrade from $HOME/.rig/upgrade-reports:
+only the latest global report is eligible, the configured global roots must
+match the report's recorded roots, and every artifact and manifest pair must
+still match the report's poststate. For an interrupted upgrade, use
+install.sh --recover.
+
+Exit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.""")
+    sys.exit(0)
+
+want_global = "--global" in args
+args = [arg for arg in args if arg != "--global"]
+want_last = "--last" in args
+dry_run = "--dry-run" in args
+as_json = "--json" in args
+
+
+def flag_value(name):
+    if name in args:
+        index = args.index(name)
+        if index + 1 < len(args):
+            value = args[index + 1]
+            if not value.startswith("-"):
+                return value
+    return None
+
+
+report_id = flag_value("--id")
+confirm = flag_value("--confirm")
+
+
+def valid_report_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._-]+", value) is not None
+
+
+def fail(message, code=64):
+    if as_json:
+        print(json.dumps({"ok": False, "error": message}, separators=(",", ":")))
+    else:
+        sys.stderr.write("rig: %s\n" % message)
+    sys.exit(code)
+
+
+if not want_global:
+    fail("internal error: global rollback invoked without --global")
+if "--id" in args and not report_id:
+    fail("--id requires a report id")
+if "--confirm" in args and not confirm:
+    fail("--confirm requires a report id")
+if report_id and not valid_report_id(report_id):
+    fail("--id contains unsupported characters")
+if confirm and not valid_report_id(confirm):
+    fail("--confirm contains unsupported characters")
+if not want_last and not report_id:
+    fail("specify --last or --id <report-id>")
+if not dry_run and not confirm:
+    fail("refusing to roll back without --dry-run or --confirm <report-id>")
+if dry_run and confirm:
+    fail("--dry-run and --confirm are mutually exclusive")
+# ── Configured global roots (derived here, never trusted from the report) ────
+
+def provider_root(variable, fallback):
+    value = (os.environ.get(variable) or "").strip().rstrip("/")
+    base = os.path.expanduser(value) if value else os.path.join(HOME_RAW, fallback)
+    return os.path.realpath(base)
+
+
+CLAUDE_ROOT = provider_root("CLAUDE_CONFIG_DIR", ".claude")
+CODEX_OVERRIDE = bool((os.environ.get("CODEX_HOME") or "").strip())
+if CODEX_OVERRIDE:
+    CODEX_GLOBAL_ROOT = provider_root("CODEX_HOME", ".agents")
+    CODEX_GLOBAL_BASE = CODEX_GLOBAL_ROOT
+    CODEX_INSTRUCTION_ROOT = CODEX_GLOBAL_ROOT
+else:
+    CODEX_GLOBAL_ROOT = os.path.realpath(os.path.join(HOME_RAW, ".agents"))
+    CODEX_GLOBAL_BASE = HOME_DIR
+    CODEX_INSTRUCTION_ROOT = os.path.realpath(os.path.join(HOME_RAW, ".codex"))
+
+
+def guard_base(root_real):
+    if root_real == HOME_DIR or root_real.startswith(HOME_DIR.rstrip(os.sep) + os.sep):
+        return HOME_DIR
+    return os.path.dirname(root_real)
+
+
+CLAUDE_GUARD_BASE = guard_base(CLAUDE_ROOT)
+RECOVERY_BASES = {HOME_DIR, CLAUDE_GUARD_BASE, CLAUDE_ROOT, CODEX_GLOBAL_BASE}
+
+EXPECTED_ROOTS = {
+    "claude": {
+        "path": CLAUDE_ROOT,
+        "manifest": os.path.join(CLAUDE_ROOT, ".rig-global-manifest"),
+        "metadata_path": os.path.join(CLAUDE_ROOT, ".rig-global-manifest.json"),
+        "base": CLAUDE_ROOT,
+        "instruction_root": None,
+    },
+    "codex": {
+        "path": CODEX_GLOBAL_ROOT,
+        "manifest": os.path.join(CODEX_GLOBAL_ROOT, ".rig-global-manifest"),
+        "metadata_path": os.path.join(CODEX_GLOBAL_ROOT, ".rig-global-manifest.json"),
+        "base": CODEX_GLOBAL_BASE,
+        "instruction_root": CODEX_INSTRUCTION_ROOT,
+    },
+}
+
+
+# ── Global writer lock (#926 lock paths; held across validate + restore) ─────
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def lock_paths():
+    roots_for_lock = {HOME_DIR, guard_base(CLAUDE_ROOT), guard_base(CODEX_GLOBAL_ROOT)}
+    paths = set()
+    for root in roots_for_lock:
+        canonical = os.path.realpath(root)
+        digest = hashlib.sha256(os.fsencode(canonical)).hexdigest()[:32]
+        paths.add("/tmp/.rig-global-upgrade-%s-%s.lock" % (os.getuid(), digest))
+    return sorted(paths)
+
+
+def lock_identity(path, fd):
+    disk = os.lstat(path)
+    opened = os.fstat(fd)
+    if not stat.S_ISREG(disk.st_mode) or not stat.S_ISREG(opened.st_mode):
+        raise ValueError("lock path is not a regular file")
+    if (disk.st_dev, disk.st_ino) != (opened.st_dev, opened.st_ino):
+        raise ValueError("lock path changed while opening it")
+    if disk.st_uid != os.getuid() or disk.st_mode & 0o077:
+        raise ValueError("lock file must be owned by this user and private")
+
+
+def lock_owner_from(fd):
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        value = json.loads(os.read(fd, 8192))
+        return value if isinstance(value, dict) else {}
+    except (ValueError, UnicodeDecodeError, OSError):
+        return {}
+
+
+def lock_process_start(pid):
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "lstart="],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def lock_stale_reason(owner):
+    try:
+        pid = int(owner["pid"])
+        if pid <= 0:
+            return "invalid recorded pid"
+        os.kill(pid, 0)
+    except (KeyError, ValueError, TypeError):
+        return "invalid recorded pid" if owner else ""
+    except ProcessLookupError:
+        return "recorded process is no longer running"
+    except PermissionError:
+        return ""
+    recorded = owner.get("process_start", "")
+    observed = lock_process_start(pid)
+    if recorded and observed and recorded != observed:
+        return "pid was reused by a different process"
+    return ""
+
+
+def lock_describe(owner):
+    if not owner:
+        return "owner metadata unavailable"
+    project = str(owner.get("project", "unknown")).replace("\n", " ")
+    return "project=%s, pid=%s, started_at=%s" % (
+        project, owner.get("pid", "unknown"), owner.get("started_at", "unknown"))
+
+
+def write_lock_owner(path, lock_fd, owner):
+    flags = os.O_WRONLY | os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        lock_identity(path, lock_fd)
+        opened = os.fstat(fd)
+        locked = os.fstat(lock_fd)
+        if (opened.st_dev, opened.st_ino) != (locked.st_dev, locked.st_ino):
+            raise ValueError("lock file changed before owner metadata write")
+        payload = ((json.dumps(owner, sort_keys=True) + "\n").encode()
+                   if owner is not None else b"")
+        os.ftruncate(fd, 0)
+        os.write(fd, payload)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+LOCKS_HELD = []
+
+
+def acquire_global_lock():
+    raw_timeout = (os.environ.get("RIG_GLOBAL_LOCK_TIMEOUT_SEC") or "10").strip()
+    try:
+        timeout = int(raw_timeout)
+    except ValueError:
+        fail("RIG_GLOBAL_LOCK_TIMEOUT_SEC must be an integer from 1 through 60", 64)
+    if not 1 <= timeout <= 60:
+        fail("RIG_GLOBAL_LOCK_TIMEOUT_SEC must be an integer from 1 through 60", 64)
+    owner_root = os.path.realpath(PROJECT_ROOT or os.getcwd())
+    for path in lock_paths():
+        try:
+            flags = os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW
+            fd = os.open(path, flags, 0o600)
+            try:
+                lock_identity(path, fd)
+            except Exception:
+                os.close(fd)
+                raise
+            deadline = time.monotonic() + timeout
+            reported = False
+            while True:
+                try:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
+                    owner = lock_owner_from(fd)
+                    if not reported:
+                        if not as_json:
+                            sys.stderr.write(
+                                "Global upgrade lock busy (%s); waiting up to %ss.\n"
+                                % (lock_describe(owner), timeout))
+                        reported = True
+                    if time.monotonic() >= deadline:
+                        latest_owner = lock_owner_from(fd) or owner
+                        os.close(fd)
+                        fail("global upgrade lock timed out waiting for %s"
+                             % lock_describe(latest_owner), 69)
+                    time.sleep(0.2)
+            lock_identity(path, fd)
+            previous = lock_owner_from(fd)
+            stale = lock_stale_reason(previous)
+            if stale and not as_json:
+                sys.stderr.write(
+                    "Reclaimed stale global upgrade lock: %s; evidence: %s.\n"
+                    % (lock_describe(previous), stale))
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            write_lock_owner(path, fd, {
+                "project": owner_root,
+                "pid": os.getpid(),
+                "started_at": now,
+                "process_start": lock_process_start(os.getpid()),
+            })
+            LOCKS_HELD.append((path, fd))
+        except (OSError, ValueError) as exc:
+            fail("global upgrade lock: %s" % exc, 69)
+
+
+def release_global_lock():
+    status = 0
+    while LOCKS_HELD:
+        path, fd = LOCKS_HELD.pop()
+        try:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            write_lock_owner(path, fd, None)
+        except (OSError, ValueError):
+            status = 1
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return status
+
+import atexit
+atexit.register(release_global_lock)
+if not dry_run:
+    acquire_global_lock()
+
+
+if not os.path.isdir(REPORTS_DIR):
+    fail("no global upgrade reports found at %s" % REPORTS_DIR, 69)
+
+candidates = sorted(
+    name for name in os.listdir(REPORTS_DIR)
+    if name.endswith(".json") and not name.startswith("rollback_")
+)
+if not candidates:
+    fail("no global upgrade reports found at %s" % REPORTS_DIR, 69)
+
+
+def load(name):
+    try:
+        with open(os.path.join(REPORTS_DIR, name)) as handle:
+            document = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+selected = None
+selected_name = ""
+if want_last:
+    latest_name = candidates[-1]
+    selected = load(latest_name)
+    if selected is None:
+        fail("latest global upgrade report is unreadable in %s" % REPORTS_DIR, 69)
+    selected_name = latest_name[: -len(".json")]
+else:
+    for name in reversed(candidates):
+        document = load(name)
+        if document is None:
+            continue
+        if report_id in (document.get("rollback_id"), name[: -len(".json")]):
+            selected = document
+            selected_name = name[: -len(".json")]
+            break
+    if selected is None:
+        fail("no upgrade report matches id %s" % report_id, 69)
+
+latest_candidate = candidates[-1][: -len(".json")]
+if selected_name != latest_candidate:
+    fail("global report %s is not the latest global report (%s)"
+         % (selected_name, latest_candidate), 69)
+
+rollback_id = selected.get("rollback_id") or ""
+if not valid_report_id(rollback_id):
+    fail("upgrade report rollback_id contains unsupported characters", 69)
+if selected.get("schema_version") != 1:
+    fail("unsupported upgrade report schema_version %r; upgrade The Rig first"
+         % (selected.get("schema_version"),), 69)
+if selected.get("layer") != "global":
+    fail("upgrade report is not a global-layer report", 69)
+if confirm and confirm != rollback_id:
+    fail("confirmation token does not match this report's rollback id (%s)" % rollback_id)
+
+def root_matches(recorded, expected):
+    return isinstance(recorded, str) and recorded and \
+        os.path.realpath(recorded) == os.path.realpath(expected)
+
+
+roots = selected.get("roots")
+if not isinstance(roots, dict):
+    fail("global upgrade report has no root records", 69)
+for name in ("claude", "codex"):
+    record = roots.get(name)
+    expected = EXPECTED_ROOTS[name]
+    if not isinstance(record, dict):
+        fail("global upgrade report is missing its %s root record" % name, 69)
+    if not root_matches(record.get("path"), expected["path"]):
+        fail("global upgrade report recorded a different %s root (%s); "
+             "global roots must match the configured roots exactly"
+             % (name, record.get("path")), 69)
+    manifest_record = record.get("manifest")
+    if not isinstance(manifest_record, dict):
+        fail("global upgrade report is missing its %s manifest record" % name, 69)
+    if not root_matches(manifest_record.get("path"), expected["manifest"]) or \
+            not root_matches(manifest_record.get("metadata_path"), expected["metadata_path"]):
+        fail("global upgrade report recorded a different %s manifest path" % name, 69)
+    if name == "codex":
+        if not root_matches(record.get("instruction_root"), expected["instruction_root"]):
+            fail("global upgrade report recorded a different codex instruction root (%s)"
+                 % (record.get("instruction_root"),), 69)
+
+# ── Validation helpers ────────────────────────────────────────────────────────
+
+HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+
+def valid_report_id_value(value):
+    return value == "absent" or (isinstance(value, str) and HEX_DIGEST.fullmatch(value) is not None)
+
+
+def octal_mode(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-7]{3,4}", value):
+        return int(value, 8)
+    return None
+
+
+def digest(path):
+    try:
+        with open(path, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def digest_state(path):
+    if os.path.islink(path):
+        return "symlink"
+    if not os.path.lexists(path):
+        return "absent"
+    if not os.path.isfile(path):
+        return "other"
+    value = digest(path)
+    return value if value is not None else "unreadable"
+
+
+def mode_of(path):
+    try:
+        return oct(os.stat(path, follow_symlinks=False).st_mode & 0o777)[2:]
+    except OSError:
+        return None
+
+
+def path_type(path):
+    if os.path.islink(path):
+        return "symlink"
+    if os.path.isdir(path):
+        return "directory"
+    if os.path.isfile(path):
+        return "file"
+    if os.path.exists(path):
+        return "other"
+    return "absent"
+
+
+def contains(root, path):
+    root = root.rstrip(os.sep) or os.sep
+    return path == root or path.startswith(root + os.sep)
+
+
+def under_configured_root(root_real, candidate):
+    parent = os.path.realpath(os.path.dirname(candidate) or ".")
+    normalized = os.path.join(parent, os.path.basename(candidate))
+    return contains(root_real, normalized)
+
+
+def no_symlink_from(root_real, candidate):
+    """Reject any symlink component from ROOT_REAL to CANDIDATE (incl. final)."""
+    try:
+        rel = os.path.relpath(candidate, root_real)
+    except ValueError:
+        return False
+    if rel == ".":
+        return False
+    if rel.startswith(".." + os.sep) or rel == ".." or os.path.isabs(rel):
+        return False
+    current = root_real
+    for part in rel.split(os.sep):
+        if part in ("", ".", ".."):
+            return False
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            return False
+    return True
+
+
+def unsafe_relpath(root, rel):
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or os.path.isabs(rel):
+        return "path is not relative"
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return "path contains a traversal component"
+    if ".rig-backup" in parts:
+        return "path targets Rig backup state"
+    current = root
+    for part in parts[:-1]:
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            return "path crosses a symlink at %s" % part
+    if not contains(os.path.realpath(root), os.path.realpath(os.path.dirname(os.path.join(root, rel)) or ".")):
+        return "path resolves outside its storage root"
+    return None
+
+
+def load_manifest_entries(snapshot_dir, root, suffix=""):
+    path = os.path.join(snapshot_dir, root, ".rig-global-manifest%s.json" % suffix)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return None
+    try:
+        with open(path) as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("schema_version") != 1:
+        return None
+    entries = record.get("entries")
+    if not isinstance(entries, dict):
+        return None
+    return entries
+
+
+def backup_matches_expected(backup, storage_root, rel, before_hash):
+    if not isinstance(backup, str) or not backup or not rollback_id:
+        return "its backup is unavailable", None
+    if os.path.islink(backup):
+        return "its backup is a symlink", None
+    slot_re = re.compile(r"^%s(?:_[0-9]+)?$" % re.escape(rollback_id))
+    backup_root = os.path.join(storage_root, ".rig-backup")
+    if os.path.islink(backup_root):
+        return "its backup root is a symlink", None
+    if not os.path.isdir(backup_root):
+        return "its backup is unavailable", None
+    # The report path must resolve to the rollback id's own slot under the
+    # configured storage root, not just anywhere the report names.
+    normalized = os.path.normpath(os.path.abspath(backup))
+    marker = os.sep + ".rig-backup" + os.sep
+    if marker not in normalized:
+        return "its backup lies outside the global storage root", None
+    tail = normalized.split(marker, 1)[1]
+    parts = tail.split(os.sep)
+    if len(parts) < 2 or not slot_re.fullmatch(parts[0]):
+        return "its backup is not in this upgrade's backup directory", None
+    expected = os.path.join(backup_root, parts[0], rel)
+    if os.path.realpath(backup) != os.path.realpath(expected):
+        return "its backup is not in this upgrade's backup directory", None
+    if not no_symlink_from(storage_root, expected):
+        if os.path.islink(expected):
+            return "its backup is a symlink", None
+        return "its backup path contains a symlink", None
+    if not os.path.isfile(expected):
+        return "its backup is unavailable", None
+    backup_digest = digest(expected)
+    if backup_digest is None:
+        return "its backup is unreadable", None
+    if backup_digest != before_hash:
+        return "its backup no longer matches the recorded pre-state", None
+    return None, expected
+
+
+# ── Validation (read-only; no mutation, no journal, no lock for dry-run) ─────
+
+snapshot_meta = selected.get("metadata") or {}
+snapshot_recorded = snapshot_meta.get("snapshot_dir") if isinstance(snapshot_meta, dict) else None
+snapshot_expected = {
+    os.path.join(REPORTS_DIR, rollback_id + ".metadata"),
+    os.path.join(REPORTS_DIR, selected_name + ".metadata"),
+}
+snapshot_dir = None
+snapshot_error = None
+if (isinstance(snapshot_recorded, str) and snapshot_recorded
+        and not os.path.islink(snapshot_recorded)
+        and os.path.isdir(snapshot_recorded)
+        and os.path.realpath(snapshot_recorded) in
+        {os.path.realpath(p) for p in snapshot_expected}):
+    snapshot_dir = os.path.realpath(snapshot_recorded)
+else:
+    snapshot_error = "its metadata snapshot is unavailable or outside the report directory"
+
+refusals = []
+plan = []  # artifact actions: restore/delete
+manifest_plan = []  # manifest actions: restore/delete
+
+if snapshot_error:
+    refusals.append({"path": "metadata snapshot", "reason": snapshot_error})
+
+# 1. Manifest poststate and pre-snapshot restore plan.
+manifest_before_entries = {}
+for name in ("claude", "codex"):
+    record = roots.get(name) or {}
+    manifest_record = record.get("manifest") if isinstance(record, dict) else {}
+    expected = EXPECTED_ROOTS[name]
+    entries = {}
+    for field_pair, dest_key, snap_name in (
+        (("after", "before"), "manifest", ".rig-global-manifest"),
+        (("metadata_after", "metadata_before"), "metadata_path", ".rig-global-manifest.json"),
+    ):
+        after_value = manifest_record.get(field_pair[0])
+        before_value = manifest_record.get(field_pair[1])
+        dest = expected[dest_key]
+        if not valid_report_id_value(after_value) or not valid_report_id_value(before_value):
+            refusals.append({
+                "path": dest,
+                "reason": "manifest record has invalid %s/%s digests" % field_pair,
+            })
+            continue
+        current_state = digest_state(dest)
+        if after_value == "absent":
+            if current_state != "absent":
+                refusals.append({
+                    "path": dest,
+                    "reason": "manifest pair changed since the upgrade (expected absent poststate)",
+                })
+                continue
+        elif current_state != after_value:
+            refusals.append({
+                "path": dest,
+                "reason": "manifest digest differs from the report's recorded poststate",
+            })
+            continue
+        if before_value == "absent":
+            if after_value != "absent":
+                manifest_plan.append({
+                    "action": "delete",
+                    "path": dest,
+                    "base": expected["base"],
+                    "category": "manifest",
+                })
+            continue
+        if snapshot_dir is None:
+            continue
+        source = os.path.join(snapshot_dir, name, snap_name)
+        if (os.path.islink(source) or not os.path.isfile(source)
+                or digest(source) != before_value):
+            refusals.append({
+                "path": dest,
+                "reason": "metadata snapshot's pre-upgrade manifest is missing or does not match the recorded before digest",
+            })
+            continue
+        manifest_plan.append({
+            "action": "restore",
+            "path": dest,
+            "source": source,
+            "mode": oct(stat.S_IMODE(os.stat(source).st_mode))[2:],
+            "base": expected["base"],
+            "category": "manifest",
+        })
+    manifest_before_entries[name] = entries
+
+# 2. Artifact poststate, proof, and backup validation.
+for change in selected.get("changes", []):
+    if not isinstance(change, dict):
+        refusals.append({"path": "changes", "reason": "malformed change entry in report"})
+        continue
+    provider = change.get("provider_root")
+    rel = change.get("path")
+    operation = change.get("operation")
+    storage_recorded = change.get("storage_root")
+    if provider not in ("claude", "codex"):
+        refusals.append({"path": str(rel), "reason": "unknown provider root %r in report" % (provider,)})
+        continue
+    if not isinstance(storage_recorded, str) or not storage_recorded:
+        refusals.append({"path": str(rel), "reason": "change has no storage root"})
+        continue
+    storage_root = os.path.realpath(storage_recorded)
+    if storage_root not in RECOVERY_BASES:
+        refusals.append({
+            "path": str(rel),
+            "reason": "storage root is not a configured global root",
+        })
+        continue
+    if not isinstance(rel, str):
+        refusals.append({"path": str(rel), "reason": "malformed path in report"})
+        continue
+    reason = unsafe_relpath(storage_root, rel)
+    if reason:
+        refusals.append({"path": rel, "reason": reason})
+        continue
+    target = os.path.join(storage_root, rel)
+    allowed_target_roots = [CLAUDE_ROOT] if provider == "claude" else \
+        [CODEX_GLOBAL_ROOT, CODEX_INSTRUCTION_ROOT]
+    if not any(under_configured_root(root, target) for root in allowed_target_roots):
+        refusals.append({
+            "path": rel,
+            "reason": "destination is outside the recorded global root",
+        })
+        continue
+    if os.path.islink(target):
+        refusals.append({"path": rel, "reason": "destination is now a symlink"})
+        continue
+    if operation not in ("created", "modified", "deleted"):
+        refusals.append({
+            "path": rel,
+            "reason": "unsupported operation %r in report" % (operation,),
+        })
+        continue
+    after = change.get("after") if isinstance(change.get("after"), dict) else {}
+    before = change.get("before") if isinstance(change.get("before"), dict) else {}
+    actual_type = path_type(target)
+    if operation in ("created", "modified"):
+        if actual_type != "file":
+            refusals.append({
+                "path": rel,
+                "reason": "destination is now %s, not a file" % actual_type,
+            })
+            continue
+        if after.get("type") != "file":
+            refusals.append({"path": rel, "reason": "report post-state is not a file"})
+            continue
+        after_hash = after.get("hash")
+        if not isinstance(after_hash, str) or not HEX_DIGEST.fullmatch(after_hash):
+            refusals.append({"path": rel, "reason": "report post-state has no valid hash"})
+            continue
+        if digest(target) != after_hash:
+            refusals.append({"path": rel, "reason": "edited since the upgrade"})
+            continue
+        if after.get("mode") is not None:
+            if octal_mode(after.get("mode")) is None:
+                refusals.append({"path": rel, "reason": "recorded post-state mode is not a valid octal mode"})
+                continue
+            if mode_of(target) != after["mode"]:
+                refusals.append({"path": rel, "reason": "mode changed since the upgrade"})
+                continue
+    elif operation == "deleted":
+        if actual_type != "absent":
+            refusals.append({
+                "path": rel,
+                "reason": "recreated since the upgrade (now %s)" % actual_type,
+            })
+            continue
+        if after.get("type") != "absent":
+            refusals.append({"path": rel, "reason": "deleted operation records a present post-state"})
+            continue
+
+    if operation == "created":
+        if before.get("type") != "absent":
+            refusals.append({"path": rel, "reason": "created file also records a pre-existing file"})
+            continue
+        if change.get("absent_before") is not True:
+            refusals.append({"path": rel, "reason": "created file lacks an explicit absent_before proof"})
+            continue
+        if change.get("backup_missing"):
+            refusals.append({"path": rel, "reason": "its backup is missing"})
+            continue
+        if snapshot_dir is None:
+            refusals.append({"path": rel, "reason": "cannot prove creation without the metadata snapshot"})
+            continue
+        pre_entries = load_manifest_entries(snapshot_dir, provider, "")
+        post_entries = load_manifest_entries(snapshot_dir, provider, ".after")
+        if pre_entries is None:
+            refusals.append({
+                "path": rel,
+                "reason": "pre-upgrade manifest snapshot is missing or unreadable; cannot prove the selected upgrade created it",
+            })
+            continue
+        if post_entries is None:
+            refusals.append({
+                "path": rel,
+                "reason": "post-upgrade manifest snapshot is missing or unreadable; cannot prove the selected upgrade created it",
+            })
+            continue
+        if rel in pre_entries:
+            refusals.append({
+                "path": rel,
+                "reason": "pre-upgrade manifest already records this path; cannot prove the selected upgrade created it",
+            })
+            continue
+        plan.append({"action": "delete", "path": rel, "target": target,
+                     "base": storage_root, "category": "artifact"})
+        continue
+
+    # modified or deleted: restore from a verified pre-state backup.
+    if before.get("type") != "file":
+        refusals.append({"path": rel, "reason": "report pre-state is not a file"})
+        continue
+    before_hash = before.get("hash")
+    if not isinstance(before_hash, str) or not HEX_DIGEST.fullmatch(before_hash):
+        refusals.append({"path": rel, "reason": "its recorded pre-state has no valid hash to verify against"})
+        continue
+    before_mode = before.get("mode")
+    if octal_mode(before_mode) is None:
+        refusals.append({"path": rel, "reason": "recorded pre-state mode is not a valid octal mode"})
+        continue
+    if change.get("backup_missing"):
+        refusals.append({"path": rel, "reason": "its backup is missing"})
+        continue
+    backup = change.get("backup_path")
+    if not backup:
+        refusals.append({"path": rel, "reason": "its backup is unavailable"})
+        continue
+    backup_reason, backup_expected = backup_matches_expected(
+        backup, storage_root, rel, before_hash)
+    if backup_reason:
+        refusals.append({"path": rel, "reason": backup_reason})
+        continue
+    if operation == "deleted":
+        # Retired files must carry both their original bytes and mode in the
+        # backup, not just a hash in a report.
+        if mode_of(backup_expected) != before_mode:
+            refusals.append({
+                "path": rel,
+                "reason": "its backup mode does not match the recorded pre-state mode",
+            })
+            continue
+    plan.append({
+        "action": "restore",
+        "path": rel,
+        "target": target,
+        "backup": backup_expected,
+        "mode": before_mode,
+        "base": storage_root,
+        "category": "artifact",
+    })
+
+plan_complete = not refusals
+public_result = {
+    "ok": plan_complete,
+    "complete": plan_complete,
+    "layer": "global",
+    "rollback_id": rollback_id,
+    "report": selected.get("schema_version"),
+    "version": selected.get("version"),
+    "would_restore": [
+        {
+            "path": p["path"], "target": p["target"], "action": "restore",
+            "backup": p["backup"], "mode": p["mode"],
+        }
+        for p in plan if p["action"] == "restore"
+    ],
+    "would_delete": [
+        {"path": p["path"], "target": p["target"], "action": "delete"}
+        for p in plan if p["action"] == "delete"
+    ],
+    "would_restore_metadata": [
+        p["path"] for p in manifest_plan
+        if p["action"] == "restore" and plan_complete
+    ],
+    "would_delete_metadata": [
+        p["path"] for p in manifest_plan
+        if p["action"] == "delete" and plan_complete
+    ],
+    "metadata_skipped": (
+        None if plan_complete
+        else "would be skipped because some paths are refused"
+    ),
+    "refused": refusals,
+    "dry_run": bool(dry_run and not confirm),
+}
+
+
+def emit_dry_run():
+    if as_json:
+        print(json.dumps(public_result, separators=(",", ":")))
+    else:
+        print("Rollback plan for %s (global)" % rollback_id)
+        print("  restore: %d" % len(public_result["would_restore"]))
+        for item in public_result["would_restore"]:
+            print("    - %s" % item["path"])
+        print("  delete:  %d" % len(public_result["would_delete"]))
+        for item in public_result["would_delete"]:
+            print("    - %s" % item["path"])
+        print("  metadata: %d" % (
+            len(public_result["would_restore_metadata"])
+            + len(public_result["would_delete_metadata"])
+            if plan_complete else 0))
+        print("  refused: %d" % len(refusals))
+        for item in refusals:
+            print("    - %s (%s)" % (item["path"], item["reason"]))
+        if plan_complete:
+            print("\nConfirm with: rig upgrade rollback --global --id %s --confirm %s"
+                  % (rollback_id, rollback_id))
+
+
+if dry_run and not confirm:
+    emit_dry_run()
+    sys.exit(0)
+
+# Whole-rollback refusal: nothing is mutated, no transaction is opened, and
+# no rollback outcome report is written when validation says no.
+if refusals:
+    refusal_outcome = {
+        "ok": False,
+        "complete": False,
+        "layer": "global",
+        "rollback_id": rollback_id,
+        "restored": [],
+        "deleted": [],
+        "metadata_restored": [],
+        "metadata_deleted": [],
+        "refused": refusals,
+        "failed": [],
+        "dry_run": False,
+    }
+    if as_json:
+        print(json.dumps(refusal_outcome, separators=(",", ":")))
+    else:
+        print("Rollback refused for %s (global)" % rollback_id)
+        print("  refused: %d" % len(refusals))
+        for item in refusals:
+            print("    - %s (%s)" % (item["path"], item["reason"]))
+    release_global_lock()
+    sys.exit(3)
+
+# ── Confirm: #926 layer journal, restore, finalize, record report ───────────
+# The #926 global writer lock was acquired before validation and stays held
+# through selection, validation, restore, manifest writes, and report record.
+layer_record = os.path.join(HOME_DIR, ".rig-backup", ".layer-in-progress")
+transaction_bases = []
+mutation_specs = []
+for item in plan + manifest_plan:
+    if item["category"] == "artifact":
+        base = item["base"]
+        dest = item["target"]
+    else:
+        base = item["base"]
+        dest = item["path"]
+    base = os.path.realpath(base)
+    rel = os.path.relpath(dest, base)
+    if rel == "." or rel.startswith(".." + os.sep) or os.path.isabs(rel) or \
+            any(part in ("", ".", "..") for part in rel.split(os.sep)):
+        release_global_lock()
+        fail("rollback destination is outside its global transaction base: %s" % dest, 69)
+    transaction_bases.append(base)
+    mutation_specs.append({
+        "item": item,
+        "base": base,
+        "rel": rel,
+        "dest": dest,
+    })
+transaction_bases = sorted(set(transaction_bases))
+if os.path.lexists(layer_record):
+    release_global_lock()
+    fail("an interrupted global upgrade layer transaction exists at %s; "
+         "run install.sh --global-only --recover first" % layer_record, 69)
+for base in transaction_bases:
+    if base not in RECOVERY_BASES:
+        release_global_lock()
+        fail("global rollback base is outside the recoverable global roots: %s" % base, 69)
+    backup_root = os.path.join(base, ".rig-backup")
+    if os.path.islink(backup_root) or (os.path.lexists(backup_root) and not os.path.isdir(backup_root)):
+        release_global_lock()
+        fail("unsafe global backup root: %s" % backup_root, 69)
+    if os.path.lexists(os.path.join(backup_root, ".in-progress")):
+        release_global_lock()
+        fail("an in-progress global upgrade transaction exists at %s; "
+             "run install.sh --global-only --recover first" % backup_root, 69)
+
+
+def atomic_json(path, value):
+    parent = os.path.dirname(path)
+    fd, temporary = tempfile.mkstemp(prefix=".decision-", dir=parent)
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(value, output, sort_keys=True, separators=(",", ":"))
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def file_state(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("non-regular rollback destination: %s" % path)
+    return {
+        "type": "file",
+        "hash": digest(path),
+        "mode": stat.S_IMODE(info.st_mode),
+    }
+
+
+def state_or_absent(path):
+    try:
+        return file_state(path)
+    except FileNotFoundError:
+        return {"type": "absent"}
+
+
+decision_path = os.path.join(layer_record, "decision.json")
+transaction_id = time.strftime("%Y%m%d_%H%M%S") + "_" + str(os.getpid())
+decision = {
+    "version": 1,
+    "state": "open",
+    "bases": [],
+    "finals": {},
+    "id": transaction_id,
+}
+journal_entries = []
+transaction_dirs = {}
+
+try:
+    backup_home = os.path.join(HOME_DIR, ".rig-backup")
+    if os.path.islink(backup_home) or (os.path.lexists(backup_home) and not os.path.isdir(backup_home)):
+        raise ValueError("unsafe global backup root: %s" % backup_home)
+    os.makedirs(backup_home, exist_ok=True)
+    os.mkdir(layer_record, 0o700)
+    atomic_json(decision_path, decision)
+    for base in transaction_bases:
+        backup_root = os.path.join(base, ".rig-backup")
+        os.makedirs(backup_root, exist_ok=True)
+        final_dir = os.path.join(backup_root, transaction_id)
+        suffix = 0
+        while os.path.lexists(final_dir):
+            suffix += 1
+            final_dir = os.path.join(backup_root, "%s_%s" % (transaction_id, suffix))
+        pending = os.path.join(backup_root, ".in-progress")
+        os.mkdir(pending, 0o700)
+        journal = os.path.join(pending, ".journal")
+        with open(journal, "x") as handle:
+            handle.write("")
+        transaction_dirs[base] = pending
+        decision["bases"].append(base)
+        decision["finals"][base] = final_dir
+        atomic_json(decision_path, decision)
+
+    # Prepare every pre-state backup and journal row before any destination
+    # mutation. A crash from here onward leaves an open layer transaction that
+    # install.sh --recover rolls back to the pre-rollback poststate.
+    for spec in mutation_specs:
+        base, rel, dest = spec["base"], spec["rel"], spec["dest"]
+        transaction = transaction_dirs[base]
+        journal = os.path.join(transaction, ".journal")
+        if os.path.islink(dest):
+            raise ValueError("rollback destination became a symlink: %s" % dest)
+        if os.path.isfile(dest):
+            backup_dest = os.path.join(transaction, rel)
+            os.makedirs(os.path.dirname(backup_dest), exist_ok=True)
+            shutil.copy2(dest, backup_dest)
+            line = "backup\t%s\n" % rel
+            operation = "backup"
+        elif not os.path.lexists(dest):
+            line = "created\t%s\n" % rel
+            operation = "created"
+        else:
+            raise ValueError("unsafe rollback destination type: %s" % dest)
+        with open(journal, "a") as handle:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        journal_entries.append({
+            "base": base, "rel": rel, "dest": dest, "operation": operation,
+        })
+except (OSError, ValueError) as exc:
+    release_global_lock()
+    fail("could not prepare global rollback transaction: %s" % exc, 70)
+
+restored, deleted, metadata_restored, metadata_deleted, failed = [], [], [], [], []
+mutation_failed = False
+for spec in mutation_specs:
+    item = spec["item"]
+    dest = spec["dest"]
+    try:
+        if item["category"] == "artifact" and item["action"] == "delete":
+            os.unlink(dest)
+            deleted.append(item["path"])
+        elif item["category"] == "artifact" and item["action"] == "restore":
+            parent = os.path.dirname(dest)
+            if parent and not os.path.isdir(parent):
+                os.makedirs(parent, exist_ok=True)
+            shutil.copyfile(item["backup"], dest)
+            mode_bits = octal_mode(item.get("mode"))
+            if mode_bits is not None:
+                os.chmod(dest, mode_bits)
+            restored.append(item["path"])
+        elif item["category"] == "manifest" and item["action"] == "delete":
+            os.unlink(dest)
+            metadata_deleted.append(dest)
+        elif item["category"] == "manifest" and item["action"] == "restore":
+            shutil.copyfile(item["source"], dest)
+            mode_bits = octal_mode(item.get("mode"))
+            if mode_bits is not None:
+                os.chmod(dest, mode_bits)
+            metadata_restored.append(dest)
+    except OSError as exc:
+        failed.append({"path": item["path"], "reason": str(exc)})
+        mutation_failed = True
+        break
+
+if not mutation_failed:
+    try:
+        states = {}
+        for entry in journal_entries:
+            state = state_or_absent(entry["dest"])
+            if entry["operation"] == "created" and state["type"] != "file":
+                raise ValueError("created rollback destination is missing at commit: %s"
+                                 % entry["dest"])
+            states.setdefault(entry["base"], {})[entry["rel"]] = state
+        decision["states"] = states
+        decision["state"] = "committed"
+        atomic_json(decision_path, decision)
+        # verify before finalizing
+        for entry in journal_entries:
+            if state_or_absent(entry["dest"]) != decision["states"][entry["base"]][entry["rel"]]:
+                raise ValueError("committed rollback poststate mismatch; preserving recovery evidence")
+        for base in decision["bases"]:
+            pending = os.path.join(base, ".rig-backup", ".in-progress")
+            finished = decision["finals"][base]
+            if os.path.lexists(pending):
+                if os.path.lexists(finished) or os.path.islink(pending):
+                    raise ValueError("unsafe rollback finalization collision: %s" % base)
+                os.replace(pending, finished)
+                directory_fd = os.open(os.path.dirname(pending), os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            elif not os.path.isdir(finished) or os.path.islink(finished):
+                raise ValueError("missing finalized rollback backup: %s" % base)
+        os.unlink(decision_path)
+        os.rmdir(layer_record)
+    except (OSError, ValueError) as exc:
+        failed.append({"path": "rollback transaction", "reason": str(exc)})
+        mutation_failed = True
+
+outcome = {
+    "ok": not failed and not refusals,
+    "complete": not failed and not refusals,
+    "layer": "global",
+    "rollback_id": rollback_id,
+    "restored": restored,
+    "deleted": deleted,
+    "metadata_restored": metadata_restored,
+    "metadata_deleted": metadata_deleted,
+    "refused": refusals,
+    "failed": failed,
+    "dry_run": False,
+    "transaction_id": transaction_id,
+}
+if mutation_failed:
+    outcome["recovery"] = "interrupted rollback is journaled; run install.sh --global-only --recover"
+
+try:
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    rollback_report = os.path.join(
+        REPORTS_DIR,
+        "rollback_%s_%s_%s.json" % (
+            rollback_id, time.strftime("%Y%m%d_%H%M%S"), os.getpid()),
+    )
+    fd, temporary = tempfile.mkstemp(prefix=".rig-global-rollback.", dir=REPORTS_DIR, text=True)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(outcome, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, rollback_report)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    outcome["rollback_report"] = rollback_report
+except OSError:
+    pass
+
+lock_status = release_global_lock()
+
+if as_json:
+    print(json.dumps(outcome, separators=(",", ":")))
+else:
+    print("Rolled back %s (global)" % rollback_id)
+    print("  restored: %d" % len(restored))
+    print("  deleted:  %d" % len(deleted))
+    print("  metadata: %d" % (len(metadata_restored) + len(metadata_deleted)))
+    if failed:
+        print("  FAILED:   %d" % len(failed))
+        for item in failed:
+            print("    - %s (%s)" % (item["path"], item["reason"]))
+if failed:
+    sys.exit(70)
+if lock_status:
+    sys.exit(70)
+sys.exit(0)
+PY
+}
+
 # ── Completed-upgrade rollback ────────────────────────────────────────────────
 # Distinct from `install.sh --recover`, which restores an *interrupted*
 # transaction from .rig-backup/.in-progress. This undoes one *completed*
@@ -7252,6 +8432,13 @@ launch_codex() {
 # the paths that report records as changed -- never the whole preflight
 # snapshot, which would also revert unrelated work done since.
 upgrade_rollback() {
+  local arg
+  for arg in "$@"; do
+    if [[ "$arg" == "--global" ]]; then
+      upgrade_rollback_global "$@"
+      return $?
+    fi
+  done
   local reports_dir; reports_dir="$(rig_dir)/upgrade-reports"
   # The project root and rig dir are computed HERE, from the running
   # installation, and are the only trusted anchors the restore logic gets.
@@ -10418,7 +11605,7 @@ EOF
     pr:review-metadata) command_help pr;;
     worktree:bootstrap) printf 'Usage: rig worktree bootstrap\n\nRestores missing stealth artifacts in a linked worktree.\n';;
     upgrade:migrations) printf 'Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]\n\nReports the versioned migration chain read-only: the applied-migrations record\nfrom each layer state file plus the decision the target installer would make\nfor every unrecorded step. The range starts at .rig/VERSION (the version\ninstalled here), falling back to the record. --layer all adds the global\nClaude and Codex layers that have a state file; --from overrides the range\nstart for FLOOR checks. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when\nthe project is not the installer source.\n\nApplying the chain belongs to the installer transaction, which owns the backup\nand manifest write a rewritten file needs, so this command never writes.\n\nExit codes: 0 reported, 3 a layer the chain refuses or a mismatch, 64 bad\narguments, 69 no installer source or no layer state, 70 the runner failed.\n';;
-    upgrade:rollback) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
+    upgrade:rollback) printf 'Usage: rig upgrade rollback (--last | --id ID) [--global] [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. Without --global it is project-only; with --global it undoes\nthe latest global-layer upgrade when all recorded global roots match and\nevery artifact and manifest pair still matches the report poststate.\nFor an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
     upgrade:reports)
       case "${3:-}" in
         list) upgrade_retention reports-list --help;;

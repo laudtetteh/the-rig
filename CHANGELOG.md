@@ -11,12 +11,29 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `rig upgrade rollback --global [--last | --id ID] [--dry-run | --confirm ID]
+  [--json]` undoes one completed global-layer upgrade from the separate report
+  under `$HOME/.rig/upgrade-reports/` (#721). Only the latest global report is
+  eligible and every recorded artifact and Claude/Codex manifest pair must
+  still match the recorded poststate; an older report or any conflicting edit
+  refuses the whole rollback with nothing touched. Any installed project may
+  invoke it when the configured global roots match the report's recorded roots
+  exactly — the originating project is audit, not authorization. Validation and
+  restore run under the #926 global writer lock, refuse while an interrupted
+  layer transaction owns the roots, and journal every write through the #926
+  layer transaction so an interrupted restore is recoverable with
+  `install.sh --global-only --recover`. Deletion is limited to artifacts proven
+  created by the selected upgrade and unchanged since (with metadata-snapshot
+  proof); retired files require matching original bytes and mode in the
+  backup; symlinked or foreign backups refuse with a specific reason. A
+  completed rollback records a `rollback_*.json` outcome beside the global
+  reports, and project rollback without `--global` stays project-only.
+
 - Global-layer upgrade reports under `$HOME/.rig/upgrade-reports/` are now
   discoverable and retained through the existing reports verb. `rig upgrade
   reports list [--global] [--json]` is a read-only report index (id,
   rollback_id, path, metadata directory, layer, status, change count, backup
-  paths) that a future `rollback --global` (#721) reads before prune moves a
-  report. `rig upgrade reports prune --global` mirrors #1063's quarantine-first
+  paths) that `rollback --global` (#721) reads before prune moves a report. `rig upgrade reports prune --global` mirrors #1063's quarantine-first
   policy for project reports: keep the newest 10 and prune only entries older
   than 14d, dry-run by default, never unlinking — a confirmed prune moves each
   report and its `.metadata` into `$HOME/.rig-backup/.quarantine/<stamp>/` with

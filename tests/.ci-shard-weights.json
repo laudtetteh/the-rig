@@ -19,6 +19,7 @@
   "tests/test_doctor_customization_drift.bats": 300.6,
   "tests/test_portability_lint.bats": 3.2,
   "tests/test_upgrade_rollback.bats": 372.5,
+  "tests/test_upgrade_rollback_global.bats": 20.0,
   "tests/test_upgrade_rollback_part3.bats": 302.5,
   "tests/test_upgrade_reports.bats": 460.4,
   "tests/test_upgrade_agent_contract.bats": 375.4,
