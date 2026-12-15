@@ -477,10 +477,14 @@ reports found" exits `69`.
 > template, deleting the preserved old path is safe and review-free, and
 > editing that old path again triggers a fresh carry.
 
-Guarded convergence needs the file's original content, not only its hash. The
-content-addressed resolver proves a base by reproducing the manifest's recorded
-SHA256 from a template revision. Rename carry-forward is a deliberate ancestry
-exception, described below.
+Guarded convergence needs the file's original content, not only its hash. A
+path whose layer ran a versioned migration first checks the `migration_baselines`
+record in the manifest metadata sidecar: when its bytes hash to the manifest
+baseline, that recorded base is used directly and the report names
+`base_source: migrated-baseline`. Otherwise the content-addressed resolver
+proves a base by reproducing the manifest's recorded SHA256 from a template
+revision. Rename carry-forward is a deliberate ancestry exception, described
+below.
 
 ### 7.1 What the resolver proves
 
