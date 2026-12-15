@@ -98,16 +98,17 @@ PY
   run env RIG_INSTALLER_SRC="$src" bash -c 'cd "$1" && bin/rig plan --json' _ "$PROJECT"
   [ "$status" -eq 0 ]
   printf '%s' "$output" > "$plan"
-  RIG_PLAN_JSON="$output" python3 - <<'PY'
+  local expected
+  expected="$(_file_hash "$src/templates/project/.claude/agents/code-reviewer.md")"
+  RIG_PLAN_JSON="$output" EXPECTED="$expected" python3 - <<'PY'
 import json, os
 plan = json.loads(os.environ['RIG_PLAN_JSON'])
 assert plan['status'] == 'success', plan
 assert plan['actions'] == [{'path': '.claude/agents/code-reviewer.md', 'action': 'update',
                             'classification': 'unmodified-since-install',
-                            'reason': 'template file updated to the incoming Rig version'}], plan
+                            'reason': 'template file updated to the incoming Rig version',
+                            'expected_sha256': os.environ['EXPECTED']}], plan
 PY
-  local expected
-  expected="$(_file_hash "$src/templates/project/.claude/agents/code-reviewer.md")"
 
   run env RIG_INSTALLER_SRC="$src" bash -c 'cd "$1" && bin/rig apply --plan "$2" --json' _ "$PROJECT" "$plan"
   [ "$status" -eq 0 ]
