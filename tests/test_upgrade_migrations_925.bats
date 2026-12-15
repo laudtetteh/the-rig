@@ -106,6 +106,104 @@ def postcondition(context):
 EOF
 }
 
+# A step whose apply() waits on a two-process barrier, then on role B waits
+# until the peer writer's id is recorded in state. That makes two runner
+# processes deterministically hold the same loaded view before either appends.
+make_barrier_step() { # DIR ID
+  local dir="$1" id="$2"
+  mkdir -p "$dir"
+  cat > "$dir/0001-$id.py" <<EOF
+import json
+import os
+import time
+
+ID = "0001-$id"
+INTRODUCED_IN = "1.1.0"
+FLOOR = "1.0.0"
+
+
+def _wait_for_peer(context):
+    directory = os.path.join(context["root"], "barrier")
+    os.makedirs(directory, exist_ok=True)
+    role = os.environ.get("RIG_TEST_ROLE", "?")
+    marker = os.path.join(directory, "arrived-" + role)
+    with open(marker, "w", encoding="utf-8") as handle:
+        handle.write(role)
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        arrived = [name for name in os.listdir(directory)
+                   if name.startswith("arrived-")]
+        if len(arrived) >= 2:
+            return
+        time.sleep(0.02)
+    raise RuntimeError("barrier timed out")
+
+
+def _wait_for_recorded(context):
+    target = os.environ.get("RIG_TEST_WAIT_ID", context["migration_id"])
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            with open(context["state_path"], encoding="utf-8") as handle:
+                recorded = json.load(handle).get("migrations") or []
+        except (OSError, ValueError):
+            recorded = []
+        if target in recorded:
+            return
+        time.sleep(0.02)
+    raise RuntimeError("peer writer did not record " + target)
+
+
+def precondition(context):
+    return {"decision": "apply", "reason": "barrier step"}
+
+
+def apply(context):
+    _wait_for_peer(context)
+    if os.environ.get("RIG_TEST_ROLE") == "B":
+        _wait_for_recorded(context)
+    return {"reason": "barrier step"}
+
+
+def postcondition(context):
+    return True
+EOF
+}
+
+run_concurrent_runners() { # STATE ROOT DIR_A DIR_B WAIT_ID
+  env RIG_MIG_RUNNER="$RUNNER" RIG_MIG_STATE="$1" RIG_MIG_ROOT="$2" \
+      RIG_MIG_DIR_A="$3" RIG_MIG_DIR_B="$4" RIG_MIG_WAIT_ID="$5" \
+    python3 - <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+runner = os.environ["RIG_MIG_RUNNER"]
+state = os.environ["RIG_MIG_STATE"]
+root = os.environ["RIG_MIG_ROOT"]
+dirs = {"A": os.environ["RIG_MIG_DIR_A"], "B": os.environ["RIG_MIG_DIR_B"]}
+procs = []
+for role in ("A", "B"):
+    command = [sys.executable, runner, "apply", "--state", state,
+               "--root", root, "--migrations-dir", dirs[role],
+               "--from", "1.0.0", "--to", "1.5.0", "--json"]
+    env = dict(os.environ, RIG_TEST_ROLE=role,
+               RIG_TEST_WAIT_ID=os.environ["RIG_MIG_WAIT_ID"])
+    procs.append(subprocess.Popen(command, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, env=env))
+for role, proc in zip(("A", "B"), procs):
+    out, err = proc.communicate(timeout=30)
+    if proc.returncode != 0:
+        sys.stderr.write("%s failed (%d): %s%s\n"
+                         % (role, proc.returncode, out, err))
+        raise SystemExit(1)
+with open(state, encoding="utf-8") as handle:
+    document = json.load(handle)
+print(json.dumps(document["migrations"], separators=(",", ":")))
+PY
+}
+
 three_steps() {
   make_step "$CHAIN" 0001 step-one 1.1.0
   make_step "$CHAIN" 0002 step-two 1.2.0
@@ -649,7 +747,146 @@ EOF
     --migrations-dir "$CHAIN" --from 1.0.0 --to 1.4.0 --json
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   assert_state_migrations "$STATE" \
-    '["0009-concurrent-step","0001-concurrent-append"]'
+    '["0001-concurrent-append","0009-concurrent-step"]'
+}
+
+@test "two concurrent appends of the same step collapse to one id" {
+  [ -f "$RUNNER" ]
+  local dir="$TEST_ROOT/same-step" root="$TEST_ROOT/same-root"
+  local state="$TEST_ROOT/same-state.json"
+  make_barrier_step "$dir" shared-step
+  mkdir -p "$root"
+  seed_state "$state" project opencode repo 1.0.0
+  local result
+  result="$(run_concurrent_runners "$state" "$root" "$dir" "$dir" \
+    "0001-shared-step")" || { echo "concurrent same-id appends failed"; return 1; }
+  [ "$result" = '["0001-shared-step"]' ] || {
+    echo "migrations: $result"; return 1; }
+}
+
+@test "two concurrent appends of different ids keep both in chain order" {
+  [ -f "$RUNNER" ]
+  local dir_a="$TEST_ROOT/step-two" dir_b="$TEST_ROOT/step-one"
+  local root="$TEST_ROOT/different-root" state="$TEST_ROOT/different-state.json"
+  # Writer A records the later filename first; writer B waits for it before
+  # recording the earlier one. The merged log must still be chain order.
+  make_barrier_step "$dir_a" step-two
+  make_barrier_step "$dir_b" step-one
+  mkdir -p "$root"
+  seed_state "$state" project opencode repo 1.0.0
+  local result
+  result="$(run_concurrent_runners "$state" "$root" "$dir_a" "$dir_b" \
+    "0001-step-two")" || { echo "concurrent different-id appends failed"; return 1; }
+  [ "$result" = '["0001-step-one","0001-step-two"]' ] || {
+    echo "migrations: $result"; return 1; }
+}
+
+@test "a mixed concurrent append merges to a unique chain-ordered log" {
+  [ -f "$RUNNER" ]
+  local state="$TEST_ROOT/mixed-state.json"
+  seed_state "$state" project opencode repo 1.0.0
+  env RIG_MIG_RUNNER="$RUNNER" RIG_MIG_STATE="$state" python3 - <<'PY'
+import importlib.util
+import json
+import os
+
+runner = os.environ["RIG_MIG_RUNNER"]
+state = os.environ["RIG_MIG_STATE"]
+spec = importlib.util.spec_from_file_location("rig_migrations", runner)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+state_module = module.load_state_module()
+with open(state, encoding="utf-8") as handle:
+    base = json.load(handle)
+
+# Concurrent writer already recorded 0003; our loaded view only knows 0001 and
+# our step is 0002. The merged log must be unique chain order 0001,0002,0003.
+current = dict(base)
+current["migrations"] = ["0001-step-one", "0003-step-three"]
+loaded = dict(base)
+loaded["migrations"] = ["0001-step-one"]
+state_module.atomic_write(state, state_module.canonical_bytes(current))
+merged = module.write_migrations(
+    state_module, state, loaded, ["0001-step-one"],
+    ["0001-step-one", "0002-step-two"], [])
+assert merged == ["0001-step-one", "0002-step-two", "0003-step-three"], merged
+with open(state, encoding="utf-8") as handle:
+    assert json.load(handle)["migrations"] == merged
+
+# A duplicate of a concurrently recorded step also collapses without reorder.
+current["migrations"] = ["0001-step-one", "0002-step-two", "0003-step-three"]
+loaded["migrations"] = ["0001-step-one", "0002-step-two"]
+state_module.atomic_write(state, state_module.canonical_bytes(current))
+merged = module.write_migrations(
+    state_module, state, loaded, ["0001-step-one", "0002-step-two"],
+    ["0001-step-one", "0002-step-two", "0003-step-three"], [])
+assert merged == ["0001-step-one", "0002-step-two", "0003-step-three"], merged
+PY
+}
+
+@test "the migration append lock covers read, merge, and write" {
+  [ -f "$RUNNER" ]
+  local state="$TEST_ROOT/locked-state.json"
+  seed_state "$state" project opencode repo 1.0.0
+  env RIG_MIG_RUNNER="$RUNNER" RIG_MIG_STATE="$state" python3 - <<'PY'
+import importlib.util
+import os
+import threading
+import time
+
+runner = os.environ["RIG_MIG_RUNNER"]
+state = os.environ["RIG_MIG_STATE"]
+spec = importlib.util.spec_from_file_location("rig_migrations", runner)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+state_module = module.load_state_module()
+with open(state, encoding="utf-8") as handle:
+    initial = __import__("json").load(handle)
+real_read = state_module.read_existing
+guard = threading.Lock()
+active = [0]
+max_active = [0]
+
+
+def slow_read(path):
+    with guard:
+        active[0] += 1
+        max_active[0] = max(max_active[0], active[0])
+    time.sleep(0.15)
+    try:
+        return real_read(path)
+    finally:
+        with guard:
+            active[0] -= 1
+
+
+state_module.read_existing = slow_read
+barrier = threading.Barrier(2)
+errors = []
+
+
+def writer(step_id):
+    try:
+        document = dict(initial)
+        barrier.wait(timeout=10)
+        module.write_migrations(
+            state_module, state, document, [], [step_id], [])
+    except Exception as exc:  # surfaced below
+        errors.append(exc)
+
+
+threads = [threading.Thread(target=writer, args=(step_id,))
+           for step_id in ("0001-step-a", "0001-step-b")]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join(timeout=20)
+assert not errors, errors
+assert max_active[0] == 1, max_active
+with open(state, encoding="utf-8") as handle:
+    recorded = __import__("json").load(handle)["migrations"]
+assert recorded == ["0001-step-a", "0001-step-b"], recorded
+PY
 }
 
 @test "the pre-split brain step is provider-neutral across claude and codex and skips the project layer" {

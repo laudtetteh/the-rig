@@ -199,19 +199,24 @@ Important codes include:
 | `invalid-state` | The record repeats an id, or cannot be re-read before an append |
 | `precondition-mismatch` | A step declares the layer's shape unsupported and stops the chain |
 | `postcondition-failed` | A step ran but did not produce its required result; nothing is recorded for it |
-| `state-changed` | The re-read record no longer matches this run's loaded view. Changes to any field other than `migrations`, or a rewrite that removes/reorders expected ids, are refused; a concurrent append is merged |
+| `state-changed` | The re-read record no longer matches this run's loaded view. Changes to any field other than `migrations`, or a rewrite that removes/reorders expected ids, are refused; a concurrent append is merged, deduplicated, and chain-ordered |
 
 The runner reuses `installer/rig-state.py`'s validator, canonical serializer,
-and atomic writer. It re-reads the record before appending and refuses
-`state-changed` when another writer changed a field other than `migrations`. A
+and atomic writer. A per-state advisory file lock (keyed by the canonical state
+path in the runtime temp directory) covers the whole read-merge-write
+transaction, so concurrent runner processes serialize even outside the
+installer's shell writer lock. It re-reads the record, refuses `state-changed`
+when another writer changed a field other than `migrations`, and merges a
 concurrent append to `migrations` (the re-read list is the expected list plus
-extra ids) is merged: the concurrent ids stay first and this step's id is
-appended after them. Concurrent layer facts are therefore not silently
-overwritten and concurrent migration appends are not lost.
+extra ids) as a unique, order-preserving log: ids already recorded keep their
+position, new ids are deduplicated and ordered by the chain's filename order,
+and two writers recording the same step collapse to one id. Concurrent layer
+facts are therefore not silently overwritten and concurrent migration appends
+are neither lost nor duplicated.
 
 `install.sh` also runs each layer's chain under its writer lock before copying
-that layer, which is the primary serialization; the re-read merge is the
-defense for a writer outside the lock or a crash/heal boundary.
+that layer, which is the primary serialization; the runner's file lock and
+re-read merge cover a writer outside that lock or a crash/heal boundary.
 
 ### The first step
 
