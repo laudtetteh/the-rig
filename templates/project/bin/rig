@@ -47,7 +47,7 @@ Commands:
   rig memory workflow-lock Acquire or release an owner-recorded memory workflow lock
   rig upgrade migrations    Show the versioned migration chain for this layer
   rig upgrade rollback      Undo one completed Rig upgrade
-  rig upgrade reports prune Plan or quarantine old upgrade reports
+  rig upgrade reports prune List, plan, or quarantine upgrade reports
   rig upgrade backups prune Plan or quarantine old .rig-backup transactions
   rig upgrade quarantine    List, restore, or purge quarantined upgrade state
   rig uninstall             Plan a clean uninstall; never writes in this version
@@ -240,7 +240,9 @@ command_help() {
     upgrade) cat <<'EOF'
 Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]
        rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]
-       rig upgrade reports prune [--keep N] [--older-than AGE] [--dry-run | --confirm] [--json]
+       rig upgrade reports list [--global] [--json]
+       rig upgrade reports prune [--global] [--keep N] [--older-than AGE]
+                                 [--dry-run | --confirm] [--json]
        rig upgrade backups prune [--keep N] [--base PATH]... [--include-global] [--json]
        rig upgrade quarantine (list | restore STAMP | purge STAMP --confirm STAMP) [--json]
 
@@ -254,6 +256,11 @@ the project is not the installer source.
 
 rollback restores only the paths that upgrade changed, and refuses anything
 edited since. For an interrupted upgrade, use install.sh --recover.
+
+reports list is read-only: it prints the report index for this project, or
+for the machine-level global reports under $HOME/.rig/upgrade-reports/ with
+--global, including each report's id, rollback_id, path and metadata so a
+rollback can read it before prune moves it.
 
 reports prune and backups prune are dry runs unless --confirm is given. They
 never delete: a confirmed prune moves state into
@@ -8215,6 +8222,7 @@ ROOT = os.path.realpath(os.environ["RIG_RETENTION_ROOT"])
 RIG_DIR = os.path.realpath(os.environ["RIG_RETENTION_RIG_DIR"])
 REPORTS_DIR = os.path.join(RIG_DIR, "upgrade-reports")
 HOME = os.path.realpath(os.path.expanduser(os.environ.get("RIG_RETENTION_HOME") or "~"))
+GLOBAL_REPORTS_DIR = os.path.join(HOME, ".rig", "upgrade-reports")
 CLAUDE_CONFIG_DIR = os.environ.get("RIG_RETENTION_CLAUDE_CONFIG_DIR") or ""
 CODEX_HOME = os.environ.get("RIG_RETENTION_CODEX_HOME") or ""
 
@@ -8233,19 +8241,37 @@ ID_PARTS = re.compile(r"(\d{8}_\d{6}_\d+)(_\d+)?")
 STAMP_FULL = re.compile(r"\d{8}_\d{6}(_\d+)?")
 
 PRUNE_ACTIONS = ("reports-prune", "backups-prune")
+REPORT_ACTIONS = ("reports-prune", "reports-list")
 
 HELP = {
-    "reports-prune": """Usage: rig upgrade reports prune [--keep N] [--older-than AGE]
+    "reports-list": """Usage: rig upgrade reports list [--global] [--json]
+
+Lists the upgrade report index read-only: id, rollback_id, path, metadata
+directory, layer, status, changes count, and backup paths. Defaults to this
+project's reports; --global reads the machine-level reports written by global
+upgrades under $HOME/.rig/upgrade-reports/.
+
+The index is the read path a rollback uses to find a report before prune moves
+it. --global pairs with `rig upgrade reports prune --global`.
+
+Exit codes: 0 listed, 64 bad arguments.""",
+    "reports-prune": """Usage: rig upgrade reports prune [--global] [--keep N] [--older-than AGE]
                                   [--dry-run | --confirm] [--json]
 
-Plans retention for this project's upgrade reports (default keep 10, older
-than 14d). A report is pruned only when the report count is above --keep AND
-its age is above --older-than. Nothing is deleted: a confirmed prune moves
-each report and its .metadata beside it into
+Plans retention for upgrade reports (default keep 10, older than 14d). A
+report is pruned only when the report count is above --keep AND its age is
+above --older-than. Nothing is deleted: a confirmed prune moves each report
+and its .metadata beside it into
 <base>/.rig-backup/.quarantine/<stamp>/, where it can be restored.
 
-The newest report is never pruned; it is the one
-`rig upgrade rollback --last` would select.
+Defaults to this project's reports. --global targets the machine-level reports
+written by global upgrades under $HOME/.rig/upgrade-reports/ and quarantines
+them under $HOME/.rig-backup/.quarantine/.
+
+The newest report is never pruned; it is the one `rig upgrade rollback --last`
+(or a future `rollback --global --last`) would select. A report named by a
+layer transaction record is also exempt until install.sh --recover resolves it.
+Use `rig upgrade reports list [--global]` to read the index before pruning.
 
 Exit codes: 0 planned or pruned, 64 bad arguments, 70 some moves failed.""",
     "backups-prune": """Usage: rig upgrade backups prune [--keep N] [--base PATH]... [--include-global]
@@ -8320,6 +8346,7 @@ keep_raw = None
 older_raw = None
 extra_bases = []
 include_global = False
+global_scope = False
 all_bases = False
 positionals = []
 
@@ -8362,6 +8389,8 @@ while index < len(args):
         extra_bases.append(arg.split("=", 1)[1])
     elif arg == "--include-global":
         include_global = True
+    elif arg == "--global":
+        global_scope = True
     elif arg == "--all-bases":
         all_bases = True
     elif arg.startswith("-") and arg != "-":
@@ -8374,6 +8403,10 @@ if dry_run and confirm:
     # The same belt-and-braces invocation that `rollback` refuses: guessing
     # which of two contradictory flags was meant is how state disappears.
     fail("--dry-run and --confirm are mutually exclusive")
+if global_scope and action not in REPORT_ACTIONS:
+    fail("--global applies to reports list and reports prune only")
+if action == "reports-list" and (dry_run or confirm):
+    fail("--dry-run and --confirm apply to prune actions only")
 
 if keep_raw is not None:
     if not re.fullmatch(r"\d+", keep_raw) or int(keep_raw) < 1:
@@ -8382,6 +8415,7 @@ if keep_raw is not None:
 else:
     keep = REPORT_KEEP_DEFAULT if action == "reports-prune" else BACKUP_KEEP_DEFAULT
 
+older_provided = older_raw is not None
 if older_raw is None:
     older_raw = OLDER_THAN_DEFAULT
 match = re.fullmatch(r"(\d+)([smhd]?)", older_raw.strip())
@@ -8389,7 +8423,7 @@ if not match:
     fail("--older-than expects a number with an optional s/m/h/d unit (for example 14d or 12h)")
 floor_seconds = int(match.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2) or "d"]
 
-if action == "reports-prune" and (extra_bases or include_global or all_bases):
+if action in REPORT_ACTIONS and (extra_bases or include_global or all_bases):
     fail("--base, --include-global and --all-bases apply to backups and quarantine, not reports")
 if all_bases and action != "quarantine-list":
     fail("--all-bases applies to quarantine list only")
@@ -8404,7 +8438,7 @@ if action in ("quarantine-restore", "quarantine-purge"):
              % (action.split("-")[1], stamp_arg))
 elif positionals:
     fail("unexpected argument %r\n%s" % (positionals[0], USAGE_HINT))
-if action not in PRUNE_ACTIONS and (keep_raw is not None or older_raw != OLDER_THAN_DEFAULT):
+if action not in PRUNE_ACTIONS and (keep_raw is not None or older_provided):
     fail("--keep and --older-than apply to reports prune and backups prune only")
 
 
@@ -8533,14 +8567,86 @@ def apply_policy(units, label):
 
 
 # ── Reports ──────────────────────────────────────────────────────────────────
-def collect_reports():
+def report_rollback_id(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    value = document.get("rollback_id")
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def list_reports(directory, scope):
+    """Build the read-only report index for one report directory.
+
+    The newest report sorts first, matching `rollback --last`. A corrupt or
+    unreadable report is still listed with readable=false so a reader can see
+    it and decide, rather than having it silently disappear from the index.
+    """
+    entries = []
+    if not os.path.isdir(directory):
+        return entries
+    for name in sorted(os.listdir(directory), reverse=True):
+        path = os.path.join(directory, name)
+        if not name.endswith(".json"):
+            continue
+        stem = name[: -len(".json")]
+        if name.startswith("rollback_") or not ID_FULL.fullmatch(stem):
+            continue
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        document = None
+        try:
+            with open(path, encoding="utf-8") as handle:
+                document = json.load(handle)
+        except (OSError, ValueError):
+            document = None
+        if not isinstance(document, dict):
+            document = None
+        metadata = os.path.join(directory, stem + ".metadata")
+        if os.path.islink(metadata) or not os.path.isdir(metadata):
+            metadata = None
+        changes = document.get("changes") if document else None
+        backup_paths = []
+        if isinstance(changes, list):
+            for change in changes:
+                if (isinstance(change, dict)
+                        and isinstance(change.get("backup_path"), str)
+                        and change["backup_path"]):
+                    backup_paths.append(change["backup_path"])
+        entries.append({
+            "id": stem,
+            "path": path,
+            "rollback_id": report_rollback_id(path),
+            "readable": document is not None,
+            "schema_version": document.get("schema_version") if document else None,
+            "layer": (document.get("layer") if document and isinstance(document.get("layer"), str)
+                      else scope),
+            "status": document.get("status") if document else None,
+            "version": document.get("version") if document else None,
+            "changes": len(changes) if isinstance(changes, list) else None,
+            "backup_paths": sorted(set(backup_paths)),
+            "metadata": metadata,
+            "age": age_of(path),
+        })
+    return entries
+
+
+def collect_reports(directory=None, base=None, records=None):
+    directory = REPORTS_DIR if directory is None else directory
+    base = project_base() if base is None else base
     units = []
     exempt = []
-    if not os.path.isdir(REPORTS_DIR):
+    if not os.path.isdir(directory):
         return units, exempt
     grouped = {}
-    for name in sorted(os.listdir(REPORTS_DIR)):
-        path = os.path.join(REPORTS_DIR, name)
+    for name in sorted(os.listdir(directory)):
+        path = os.path.join(directory, name)
         if os.path.islink(path):
             exempt.append(plan_entry(path, "unknown", "exempt", "symlinked report entry; left untouched"))
         elif name.endswith(".metadata") and ID_FULL.fullmatch(name[: -len(".metadata")]):
@@ -8556,13 +8662,15 @@ def collect_reports():
     for name in sorted(grouped, reverse=True):
         members = sorted(grouped[name], key=lambda member: 0 if member[1] == "report" else 1)
         ages = [value for value in (age_of(path) for path, _ in members) if value is not None]
+        report_path = next((path for path, category in members if category == "report"), None)
         units.append({
             "name": name,
             "members": members,
             "age": max(ages) if ages else None,
             "decision": None,
             "reason": "",
-            "base": project_base(),
+            "base": base,
+            "rollback_id": report_rollback_id(report_path) if report_path else None,
         })
     # The newest report is what `rollback --last` selects. It is also the
     # report a currently running upgrade would have just written, so it is
@@ -8570,6 +8678,30 @@ def collect_reports():
     if units:
         units[0]["decision"] = "exempt"
         units[0]["reason"] = "newest report; kept for `rig upgrade rollback --last`"
+    if records is not None:
+        protected_names = set()
+        unreadable = [record for record in records if not record["readable"]]
+        blocked = None
+        if unreadable:
+            blocked = ("layer transaction record %s could not be read, so its report "
+                       "ownership is unknown; run install.sh --recover before pruning"
+                       % unreadable[0]["path"])
+        for record in records:
+            protected_names.update(record["names"])
+        for unit in units:
+            if unit["decision"] == "exempt":
+                continue
+            token = ID_PARTS.fullmatch(unit["name"]).group(1)
+            rollback_id = unit.get("rollback_id")
+            if blocked:
+                unit["decision"] = "exempt"
+                unit["reason"] = blocked
+            elif protected_names and (
+                    unit["name"] in protected_names
+                    or token in protected_names
+                    or (rollback_id in protected_names if rollback_id else False)):
+                unit["decision"] = "exempt"
+                unit["reason"] = "named by a layer transaction record; rollback still needs it"
     return units, exempt
 
 
@@ -9169,6 +9301,8 @@ def plan_prune(label, targets):
         "quarantined": [],
         "failed": [],
     }
+    if action == "reports-prune":
+        result["scope"] = "global" if global_scope else "project"
     if not confirm:
         result["_lines"] = prune_lines(label, targets, entries, counts)
         emit(result)
@@ -9270,9 +9404,38 @@ def prune_lines(label, targets, entries, counts):
 
 
 # ── Dispatch ─────────────────────────────────────────────────────────────────
+if action == "reports-list":
+    directory = GLOBAL_REPORTS_DIR if global_scope else REPORTS_DIR
+    scope = "global" if global_scope else "project"
+    reports = list_reports(directory, scope)
+    result = {
+        "ok": True,
+        "action": action,
+        "scope": scope,
+        "layer": scope,
+        "directory": directory,
+        "reports": reports,
+    }
+    lines = ["Upgrade report index (%s): %s" % (scope, directory)]
+    for report in reports:
+        lines.append("  %s  %s  changes=%s  %s"
+                     % (report["id"], report["layer"],
+                        report["changes"] if report["changes"] is not None else "?",
+                        report["path"]))
+    if not reports:
+        lines.append("  none")
+    result["_lines"] = lines
+    emit(result)
+    sys.exit(0)
+
 if action == "reports-prune":
-    units, exempt = collect_reports()
-    plan_prune("Upgrade report", [(project_base(), units, exempt)])
+    if global_scope:
+        records = layer_records()
+        units, exempt = collect_reports(GLOBAL_REPORTS_DIR, HOME, records)
+        plan_prune("Global upgrade report", [(HOME, units, exempt)])
+    else:
+        units, exempt = collect_reports()
+        plan_prune("Upgrade report", [(project_base(), units, exempt)])
 
 if action == "backups-prune":
     targets = []
@@ -9909,7 +10072,11 @@ EOF
     worktree:bootstrap) printf 'Usage: rig worktree bootstrap\n\nRestores missing stealth artifacts in a linked worktree.\n';;
     upgrade:migrations) printf 'Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]\n\nReports the versioned migration chain read-only: the applied-migrations record\nfrom each layer state file plus the decision the target installer would make\nfor every unrecorded step. The range starts at .rig/VERSION (the version\ninstalled here), falling back to the record. --layer all adds the global\nClaude and Codex layers that have a state file; --from overrides the range\nstart for FLOOR checks. Set RIG_INSTALLER_SRC to a refreshed Rig checkout when\nthe project is not the installer source.\n\nApplying the chain belongs to the installer transaction, which owns the backup\nand manifest write a rewritten file needs, so this command never writes.\n\nExit codes: 0 reported, 3 a layer the chain refuses or a mismatch, 64 bad\narguments, 69 no installer source or no layer state, 70 the runner failed.\n';;
     upgrade:rollback) printf 'Usage: rig upgrade rollback (--last | --id ID) [--dry-run | --confirm ID] [--json]\n\nUndoes one completed upgrade using the report that run wrote.\nRestores only the paths that upgrade changed, and refuses anything\nedited since. For an interrupted upgrade, use install.sh --recover.\n\nExit codes: 0 fully undone, 3 some paths refused, 70 a restore failed.\n';;
-    upgrade:reports) upgrade_retention reports-prune --help;;
+    upgrade:reports)
+      case "${3:-}" in
+        list) upgrade_retention reports-list --help;;
+        *) upgrade_retention reports-prune --help;;
+      esac;;
     upgrade:backups) upgrade_retention backups-prune --help;;
     upgrade:quarantine)
       case "${3:-}" in
@@ -10585,12 +10752,11 @@ main() {
         migrations) upgrade_migrations "$@";;
         rollback) upgrade_rollback "$@";;
         reports)
-          if [[ "${1:-}" != prune ]]; then
-            usage_error "unexpected upgrade reports subcommand (expected: prune)" "$@"
-          else
-            shift || true
-            upgrade_retention reports-prune "$@"
-          fi;;
+          case "${1:-}" in
+            prune) shift || true; upgrade_retention reports-prune "$@";;
+            list) shift || true; upgrade_retention reports-list "$@";;
+            *) usage_error "unexpected upgrade reports subcommand (expected: list, prune)" "$@";;
+          esac;;
         backups)
           if [[ "${1:-}" != prune ]]; then
             usage_error "unexpected upgrade backups subcommand (expected: prune)" "$@"
