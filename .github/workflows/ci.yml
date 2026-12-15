@@ -47,24 +47,51 @@ env:
   # frozen at the two green 18-shard runs (47727778839, 47733074128); the live
   # table is the override directory.
   #
-  # #1077 recalibration (2026-12-13). All 205 tests/*.bats files now carry a
-  # hosted measurement in .ci-shard-weights.d/: per-test TAP medians across
-  # four completed runs — main 49067711094 (2fa62755), main 49063051321
+  # #1077 recalibration (2026-12-13). All 205 tests/*.bats files present then
+  # carried a hosted measurement in .ci-shard-weights.d/: per-test TAP medians
+  # across four completed runs — main 49067711094 (2fa62755), main 49063051321
   # (12724899), PR 49063183755 (929cfdab) and PR 49059136816 (1f8a44c2). All
   # four planned the same matrix, so one analysis tree maps every log
   # (plan-2fa62755.json). The measurement is checked against the runs
   # themselves rather than trusted: each shard's TAP sum matches that job's own
   # startedAt-completedAt duration within 3% in all four runs.
   #
-  # Measured cost is 14,798s (4h07m) of test time, 1.34x the old 11,040s
-  # table, and 15 shards no longer fits it: the average-bound plan said 824s
-  # per shard while observed shards ran 405-1443s (6.8-24.0 min), so the old
-  # table's residual was packing error, not runner variance. At 19 shards the
-  # plan is 778.6-782.3s (13.0 min) per shard. 18 plans 822.2s and 17 plans
-  # 870.5s — under the 900s cap but with less headroom — and 20 cannot plan
-  # lower than 782.3s, because tests/test_upgrade_rollback_part2 alone takes
-  # 782.3s. 19 is therefore the smallest count where the heaviest file, not
-  # the average, is the binding constraint.
+  # That snapshot measured 14,798s (4h07m) of test time, 1.34x the old 11,040s
+  # table; 15 shards no longer fitted it, because the average-bound plan said
+  # 824s per shard while observed shards ran 405-1443s (6.8-24.0 min). On that
+  # table 19 planned 778.6-782.3s (13.0 min), 18 planned 822.2s and 17 planned
+  # 870.5s, and 20 could not plan below 782.3s because
+  # tests/test_upgrade_rollback_part2 alone weighs 782.3s.
+  #
+  # The live table is now 212 files / 15,584.2s (4h19m): seven test files
+  # landed after that snapshot (#1107, #1128) with their own weights. On the
+  # live table 19 shards plan 820.2-820.3s (13.7 min), 18 plan 865.7-865.8s,
+  # 17 plan 916.7-916.8s (over the cap), 16 plan 973.9-974.1s and 15 plan
+  # 1,038.9-1,039.0s; 20 plan 779.0-782.3s. 19 stays the count: it is the
+  # smallest plan whose heaviest shard, not whose average, is under the cap and
+  # whose shards are not dominated by the 782.3s heaviest file.
+  #
+  # Single-wave repack (#1077, owner decision 2026-12-15). The gate is two
+  # waves because 19 shards + 5 macOS legs = 24 long jobs against the account's
+  # measured 20-job ceiling. A single wave with every job under 900s is not
+  # reachable on the live table:
+  #   * macOS cannot fold below five legs under 900s. The five legs total
+  #     3,193-3,972s observed across five completed runs (4 macOS TAP medians
+  #     sum to 3,429s of test time); the best four-leg balance of those medians
+  #     is 824-891s of test time before 11-64s of per-job overhead, so at least
+  #     one four-leg job exceeds 900s. Five is also GitHub's concurrent macOS
+  #     cap (#1093).
+  #   * Ubuntu shards cannot go below 18 under 900s: 17 plans 916.8s.
+  #   * 18 + 5 = 23 long jobs, still over the 20-slot ceiling, so the two-wave
+  #     floor survives. Reducing 19 to 18 is a net loss: still three spill
+  #     jobs, and every shard is 45.5s heavier.
+  #   * The only single-wave shape, 15 shards + 5 macOS = 20 long jobs, plans
+  #     1,038.9-1,039.0s (17.3 min) per shard — 139s over the 900s cap.
+  # Reaching 15 minutes needs total shard work under 13,500s (15 slots x 900s):
+  # the live table is 15,584.2s, so 2,084.2s (15.4%) must leave the matrix, or
+  # the macOS subset must leave the PR run's slot budget, or the ceiling must
+  # grow. The acceptance is amended to the measured floor in
+  # docs/ci-performance.md rather than chasing a repack that cannot fit.
   #
   # Re-measure before changing this number: `python3 tests/measure-ci-timings.py`
   # against completed runs, with `--shards` naming the plan those logs came
