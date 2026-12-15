@@ -403,17 +403,35 @@ The watcher must:
 If a second watcher would watch the same PRs, stop the old one first. Never
 leave two running.
 
+Before every report, run the pre-report liveness check in the `rig-lanes` command
+body (`## Watcher liveness before reporting`). It prints one verdict and starts
+nothing:
+
+- `reuse` — a live all-open watcher exists; start nothing, report its pid.
+- `stop-first` — the live watcher does not cover every open PR; stop it, wait,
+  then start exactly one.
+- `start reason=none|max-age|timeout|signal|crash` — no live watcher; start
+  exactly one and name the reason.
+
+`max-age` means the 8 h bound expired cleanly: the watcher wrote
+`- stop-reason: max-age` to its status file and `stop max-age reached` to its
+change log. `crash` means no stop record exists at all. The two are never
+confused, and an expiry is never reported as a check failure.
+
 ## Step 5 — Refill before you report
 
 The refill rule is the point of this workflow.
 
-1. Count active lanes: `running`, `awaiting-review`, `awaiting-ci`, `fixing`,
+1. Check the watcher first: run the liveness check from Step 4 and restart a dead
+   or expired watcher in the same turn. A report that follows a liveness verdict
+   of `start` without starting it is wrong.
+2. Count active lanes: `running`, `awaiting-review`, `awaiting-ci`, `fixing`,
    and `ready-to-merge`. A lane `blocked` on a human approval does not count.
-2. If the count is below target and the queue has a non-overlapping item,
+3. If the count is below target and the queue has a non-overlapping item,
    dispatch it now, in the same turn.
-3. Otherwise record the exact constraint: a hot file (name it), the active-CI
+4. Otherwise record the exact constraint: a hot file (name it), the active-CI
    window (name the running PRs), or a missing approval (name it).
-4. Only then write the status.
+5. Only then write the status.
 
 Do not write a status update before the refill check. A drained board with work
 in the backlog is a process defect, not a pause.
@@ -482,6 +500,7 @@ At session end, or when `--until` is met:
 | L1 | #123 | path/to/file | #456 | <sha> | pending | reviewed | wait for CI |
 
 **Refilled:** L4 ← #125 (was idle)
+**Watcher:** running (pid 4812, reused) | restarted after max-age expiry (prior pid 4800)
 **Blocked:** #126 — owner decision recorded; waiting on CI
 ```
 

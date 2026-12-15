@@ -582,6 +582,45 @@ PY
   [ "$code" -eq 0 ]
 }
 
+@test "max-age: expiry is recorded as a bound, not as a crash" {
+  write_fixture "$(pr_json 1 pass)"
+  run_poller --interval 1 --idle-interval 1 --max-age 2
+  [ "$status" -eq 0 ]
+  grep -Fq 'stop max-age reached (2s) kind=max-age' \
+    "$RIG_DIR"/memory/.rig-watch/changes-*.log
+  grep -Fq -- '- stop-reason: max-age' \
+    "$RIG_DIR"/memory/.rig-watch/status-*.md
+  # A clean bound stop removes its registry entry, leaving the artifact pair.
+  [ "$(find "$RIG_DIR/memory/.rig-watch" -name '*.json' | wc -l | tr -d ' ')" -eq 0 ]
+}
+
+@test "max-age: a killed watcher leaves no stop record, so a crash is distinguishable" {
+  write_fixture "$(pr_json 1 pass)"
+  env PATH="$FAKE_BIN:$PATH" "$POLLER" --interval 1 --max-age 60 \
+    > "$TEST_ROOT/out" 2>&1 &
+  local watcher=$!
+  local entry="$RIG_DIR/memory/.rig-watch/$watcher.json"
+  local i=0
+  # Registration and the first status write both land before the first cycle.
+  while { [ ! -f "$entry" ] || [ ! -f "$RIG_DIR/memory/.rig-watch/status-$watcher.md" ]; } \
+    && [ "$i" -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$entry" ]
+  kill -KILL "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  if grep -Fq 'kind=' "$RIG_DIR/memory/.rig-watch/changes-$watcher.log"; then
+    return 1
+  fi
+  if grep -Fq -- '- stop-reason:' \
+    "$RIG_DIR/memory/.rig-watch/status-$watcher.md"; then
+    return 1
+  fi
+  # The crash also leaves the registry entry behind for the liveness check.
+  [ -f "$entry" ]
+}
+
 @test "status: the review column shows the status label, and the start cadence reads pending" {
   write_fixture "$(pr_json 1 pass 'labels=["status: reviewed","ci:full"]')"
   run_poller --once --interval 0 --timeout 5

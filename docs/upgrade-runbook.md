@@ -168,14 +168,18 @@ and `local` mode, the project-root `.rig-backup/` is ignored through
 own backup directory. `stealth` excludes `.rig-backup/` automatically.
 
 Reports and finalized backups are retained without deleting anything by
-default. `rig upgrade reports prune` keeps 10 reports per base and
+default. `rig upgrade reports prune` keeps 10 reports per directory and
 `rig upgrade backups prune` keeps 5, each acting only when the eligible count
 exceeds the keep value and the entry is older than 14 days, as a dry run unless
-`--confirm` is given. A confirmed prune moves entries into
+`--confirm` is given. `rig upgrade reports list [--global]` is the read-only
+report index a rollback consults. `rig upgrade reports prune --global` applies
+the same policy to `$HOME/.rig/upgrade-reports/` and quarantines into
+`$HOME/.rig-backup/.quarantine/<stamp>/`. A confirmed prune moves entries into
 `<base>/.rig-backup/.quarantine/<stamp>/`; `rig upgrade quarantine list|restore`
 rounds it out, and `purge --stamp <stamp>` is the only deletion path. In-progress
-journals, layer-in-progress records, and rollback-referenced directories are
-never pruned. The preflight snapshot keeps the five most recent.
+journals, layer-in-progress records (and reports they name), and
+rollback-referenced directories are never pruned. The preflight snapshot keeps
+the five most recent.
 
 ### Global-layer report
 
@@ -184,9 +188,18 @@ A global upgrade writes its own report at
 directory beside it, after the deferred run stamp and under the global writer
 lock. It names both provider roots (Claude and Codex) with before/after manifest
 and metadata digests, `selected`, and `changed`. A first global install writes
-no report. It is **not** a rollback contract: `rig upgrade rollback` is
-project-only and refuses a global report. OpenCode has no global layer, so it
-never appears here.
+no report. `rig upgrade reports list --global [--json]` exposes the report
+index (id, rollback_id, path, metadata directory, layer, status, change count,
+and backup paths) as the read path for the planned `rig upgrade rollback
+--global` (#721). `rig upgrade reports prune --global` applies the same
+keep-10 / older-than-14d quarantine-first policy as project reports, keeps the
+newest report and any report named by a layer transaction record, and moves
+eligible reports with their metadata into
+`$HOME/.rig-backup/.quarantine/<stamp>/`; restore with `rig upgrade quarantine
+restore STAMP --base "$HOME"` (or `--include-global` for default roots). It is
+**not** a rollback contract yet: `rig upgrade rollback` is project-only and
+refuses a global report. OpenCode has no global layer, so it never appears
+here.
 
 ---
 
@@ -702,14 +715,11 @@ The runbook ships now; two adjacent safeguards are still in flight on #928:
   apply, that apply is idempotent, that no report/backup path is stageable, and
   that identical inputs produce an identical tree. One shard per class, so a
   failure names the case.
-- **Retention and pruning.** Documented, configurable retention for
-  `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, and
-  `.rig-backup/`: keep the last N plus anything a rollback id references, with
-  a dry-run and confirmation, never silently. `.rig-backup/.in-progress` and
-  `.rig-backup/.layer-in-progress` are
-  exempt — recovery depends on both — and a `doctor`
-  advisory will report oversized directories.
-
-Until that lands, nothing prunes these directories except the five-snapshot
-preflight cap. The remaining acceptance links (`docs/how-it-works.md` and the
-installed `/rig-upgrade` command) land with the rest of #928.
+- **Retention and pruning.** Quarantine-first retention covers
+  `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, global reports
+  under `$HOME/.rig/upgrade-reports/`, and `.rig-backup/`: keep the last N plus
+  anything a rollback id references, with a dry-run and confirmation, never
+  silently. `.rig-backup/.in-progress` and `.rig-backup/.layer-in-progress` are
+  exempt — recovery depends on both — and a `doctor` advisory will report
+  oversized directories. Upgrade-conflict retention and the doctor advisory
+  remain with the rest of #928.

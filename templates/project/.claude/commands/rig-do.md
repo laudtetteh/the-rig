@@ -103,7 +103,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `memory workflow-lock` | yes | Acquire returns the release token. |
 | `upgrade migrations` | yes | Read-only chain report; `--layer project\|all`, `--from VERSION`; exit 3 refused, 69 no state. |
 | `upgrade rollback` | yes | Dry run unless `--confirm ID`. |
-| `upgrade reports` | yes | Dry-run plan; `--confirm` quarantines old reports. |
+| `upgrade reports` | yes | `list [--global]` is read-only; `prune [--global]` is a dry-run plan and `--confirm` quarantines old reports. |
 | `upgrade backups` | yes | Dry-run plan; `--base`/`--include-global` select bases. |
 | `upgrade quarantine` | yes | `list`, `restore STAMP`, or `purge STAMP --confirm STAMP`. |
 | `uninstall` | yes | Read-only plan; `--layer project\|global:claude\|global:codex\|all`; exit 3 refused, 69 no planner. |

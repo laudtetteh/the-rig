@@ -52,6 +52,7 @@ task inventory
 pr review-metadata
 upgrade migrations
 upgrade rollback
+upgrade reports list
 upgrade reports prune
 upgrade backups prune
 upgrade quarantine list
