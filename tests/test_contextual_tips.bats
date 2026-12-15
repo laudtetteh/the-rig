@@ -349,7 +349,7 @@ EOF
 
 # ── #1076: mid-session delivery through prompt-submit ────────────────────────
 
-@test "#1076: prompt-submit emits one tip per session and caps the session" {
+@test "#1076/#1109: prompt-submit delivers one tip per turn and defers the rest" {
   cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
 ## [2026-07-31] — observed parser failure
 EOF
@@ -360,19 +360,44 @@ EOF
   run_prompt
   prompt_context | grep -Fq 'ERRORS.md contains a recorded failure'
   prompt_context | grep -Fq 'Rig tip relay: say exactly this to the user before other work:'
+  [ "$(prompt_context | grep -c 'Rig tip (')" -eq 1 ]
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  compgen -G "$RIG_DIR/memory/tips/.tip-session-*" >/dev/null
-
-  # Expire the throttle so only the per-session cap can suppress the next tip.
-  rm -f "$RIG_DIR"/memory/tips/.tip-attempt-*
-  run_prompt
-  [ ! -s "$OUTPUT" ]
   [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
 
-  # Remove the cap: the next highest tip surfaces, proving the cap did the work.
-  rm -f "$RIG_DIR"/memory/tips/.tip-session-* "$RIG_DIR"/memory/tips/.tip-attempt-*
+  # The next prompt is a new turn: the deferred candidate is still unspent and
+  # surfaces without waiting for a throttle window or clearing a session cap.
   run_prompt
   prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
+  [ -f "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+}
+
+@test "#1109: session start and the first prompt share one tip, deferred to the next prompt" {
+  cat > "$RIG_DIR/memory/ERRORS.md" <<'EOF'
+## [2026-07-31] — observed parser failure
+EOF
+  cat > "$RIG_DIR/memory/RIG_GAPS.md" <<'EOF'
+## [2026-07-31] — observed workflow gap
+EOF
+
+  run_start
+  [ "$(tip_count)" -eq 1 ]
+  context | grep -Fq '/rig-debug'
+  [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+
+  # The first prompt is the same visible turn as session start: it must not
+  # render a second tip or spend the deferred candidate's sentinel.
+  run_prompt
+  if prompt_context | grep -Fq 'Rig tip ('; then
+    echo "two tips delivered in one turn: $(prompt_context)"
+    return 1
+  fi
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+
+  # The next prompt can present the deferred candidate.
+  run_prompt
+  prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
+  [ -f "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
 }
 
 @test "#1076: prompt-submit throttles the evidence probe within the window" {
@@ -415,8 +440,8 @@ EOF
     echo "a failed emit spent a sentinel"
     return 1
   fi
-  if compgen -G "$RIG_DIR/memory/tips/.tip-session-*" >/dev/null; then
-    echo "a failed emit wrote the session cap"
+  if compgen -G "$RIG_DIR/memory/tips/.tip-turn-*" >/dev/null; then
+    echo "a failed emit wrote the turn cap"
     return 1
   fi
   # The attempt is still throttled, so a broken emitter is not retried per prompt.

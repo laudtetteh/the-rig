@@ -506,7 +506,9 @@ sentinel under `$RIG_DIR/memory/tips/`. Tips are delivered by the Claude Code an
 session-start hooks, and in OpenCode by the project lifecycle adapter, which
 adds at most one tip to the model context once per session per process through
 the verified `context` hook (local catalog, bounded 2 s call, no network;
-subagent sessions receive none).
+subagent sessions receive none). Claude Code and Codex deliver at most one tip
+per turn: a tip delivered at session start suppresses the first prompt's
+candidate, which stays unspent for the next prompt.
 
 List or request the catalog at any time with
 `bash "$RIG_DIR/contextual-tips.sh" --list`; `--show <id>` prints one tip and

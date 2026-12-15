@@ -964,8 +964,10 @@ Alongside the orientation set, the session-start hook may inject **at most one**
 Rig tip: a one-line suggestion for a workflow whose local evidence is present
 right now, such as an unrecorded pull-request merge or an active task card.
 Claude Code and Codex deliver tips at session start and re-check the catalog
-mid-session through `UserPromptSubmit`, capped at one tip per session and one
-probe per ten minutes. OpenCode's project lifecycle adapter delivers one at the
+mid-session through `UserPromptSubmit`, capped at one tip per turn: a tip
+delivered at session start suppresses the first prompt's candidate and leaves it
+unspent for the next prompt. A probe that emits no tip waits ten minutes before
+probing again. OpenCode's project lifecycle adapter delivers one at the
 first model request of a user session, once per session per process, skips
 `parentID` children (subagents), and does not skip user forks. The catalog lives
 at `$RIG_DIR/contextual-tips.sh`, keeps one sentinel per tip under
