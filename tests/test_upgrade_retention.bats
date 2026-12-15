@@ -42,6 +42,11 @@ print("%s_%s" % (stamp, sys.argv[2]))
 ' "$1" "$2"
 }
 
+# One report id for a given age/pid, without a timing drift between calls.
+_seed_report_id() {
+  _id "$1" "$2"
+}
+
 _touch_age() {
   python3 -c '
 import os, sys, time
@@ -787,6 +792,170 @@ print("ok")
 
 
 # ── Global-layer reports (#1108) ────────────────────────────────────────────
+
+@test "retention: relocated global roots protect the backup their HOME report references" {
+  local fake_home="$BATS_TEST_TMPDIR/home" rc="$BATS_TEST_TMPDIR/relocated"
+  local referenced newer
+  mkdir -p "$fake_home/.rig/upgrade-reports" "$rc/claude" "$rc/codex" "$rc/.rig-backup"
+  referenced="$(_id 30 9801)"
+  newer="$(_id 1 9802)"
+  _seed_backup "$referenced" 30 "$rc"
+  _seed_backup "$newer" 1 "$rc"
+  _seed_global_report "$referenced" 30 "$fake_home"
+
+  run env HOME="$fake_home" CLAUDE_CONFIG_DIR="$rc/claude" CODEX_HOME="$rc/codex" \
+    "$CASE_DIR/bin/rig" upgrade backups prune --include-global \
+    --keep 1 --older-than 0s --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+rc, referenced = sys.argv[1:3]
+base = os.path.realpath(rc)
+entry = [e for e in d["plan"]
+         if e["path"] == os.path.join(base, ".rig-backup", referenced)][0]
+assert entry["decision"] == "exempt", entry
+assert "rollback_id" in entry["reason"], entry
+newer = [e for e in d["plan"]
+         if e["path"] == os.path.join(base, ".rig-backup", sys.argv[3])][0]
+assert newer["decision"] == "keep", newer
+print("ok")
+' "$rc" "$referenced" "$newer" <<< "$output"
+  [ "$output" = "ok" ]
+
+  run env HOME="$fake_home" CLAUDE_CONFIG_DIR="$rc/claude" CODEX_HOME="$rc/codex" \
+    "$CASE_DIR/bin/rig" upgrade backups prune --include-global \
+    --keep 1 --older-than 0s --confirm --json
+  [ "$status" -eq 0 ]
+  [ -d "$rc/.rig-backup/$referenced" ]
+  [ ! -e "$rc/.rig-backup/.quarantine" ]
+}
+
+@test "retention: quarantine restore reconciles an orphan copy instead of reporting lost" {
+  local stamp="20261210_130000"
+  local stash="$CASE_DIR/.rig-backup/.quarantine/$stamp"
+  local original="$CASE_REAL/.rig/upgrade-reports/20200104_000000_4.json"
+  mkdir -p "$stash/reports"
+  printf 'authoritative original\n' > "$original"
+  printf 'orphan duplicate copy\n' > "$stash/reports/20200104_000000_4.json"
+  python3 - "$stash/manifest.json" "$original" "$CASE_REAL" <<'PY'
+import hashlib, json, os, sys
+path, original, base = sys.argv[1:4]
+digest = hashlib.sha256(open(original, "rb").read()).hexdigest()
+entries = [{
+    "path": original,
+    "stored_as": "reports/20200104_000000_4.json",
+    "category": "report",
+    "base": base,
+    "state": "pending",
+    "sha256": digest,
+}]
+document = {
+    "schema_version": 1,
+    "kind": "rig-upgrade-quarantine",
+    "stamp": "20261210_130000",
+    "base": base,
+    "created_at": "2026-12-10T13:00:00Z",
+    "entries": entries,
+}
+with open(path, "w") as handle:
+    json.dump(document, handle)
+PY
+
+  rig upgrade quarantine restore "$stamp" --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is True, d
+assert d["refused"] == [], d["refused"]
+assert d["restored"] == [], d["restored"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+  [ "$(cat "$original")" = "authoritative original" ]
+  [ ! -e "$stash/reports/20200104_000000_4.json" ]
+  [ ! -e "$stash" ]
+}
+
+@test "retention: quarantine restore verifies the manifest content hash" {
+  local oldest hash stamp
+  oldest="$(_seed_report_id 30 9901)"
+  _seed_report "$oldest" 30
+  _seed_report "$(_seed_report_id 25 9902)" 25
+  _seed_report "$(_seed_report_id 20 9903)" 20
+  hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' \
+    "$CASE_DIR/.rig/upgrade-reports/$oldest.json")"
+
+  rig upgrade reports prune --keep 1 --older-than 0s --confirm --json
+  [ "$status" -eq 0 ]
+  stamp="$(printf '%s\n' "$output" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["stamp"])')"
+  run python3 -c '
+import json, sys
+entries = json.load(open(sys.argv[1]))["entries"]
+match = [e for e in entries if e["path"].endswith(sys.argv[2] + ".json")]
+assert match and match[0].get("sha256") == sys.argv[3], match
+print("ok")
+' "$CASE_DIR/.rig-backup/.quarantine/$stamp/manifest.json" "$oldest" "$hash" <<< "$output"
+  [ "$output" = "ok" ]
+
+  printf 'tampered copy\n' > "$CASE_DIR/.rig-backup/.quarantine/$stamp/reports/$oldest.json"
+  rig upgrade quarantine restore "$stamp" --json
+  [ "$status" -eq 3 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is False, d
+assert any("hash does not match" in item["reason"] for item in d["refused"]), d["refused"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+  [ ! -e "$CASE_DIR/.rig/upgrade-reports/$oldest.json" ]
+  [ -f "$CASE_DIR/.rig-backup/.quarantine/$stamp/reports/$oldest.json" ]
+}
+
+@test "retention: a final manifest write failure exits 70 and leaves reconcileable state" {
+  local hook_dir="$BATS_TEST_TMPDIR/hook" oldest
+  oldest="$(_seed_report_id 30 9951)"
+  _seed_report "$oldest" 30
+  _seed_report "$(_seed_report_id 25 9952)" 25
+  _seed_report "$(_seed_report_id 20 9953)" 20
+  mkdir -p "$hook_dir"
+  cat > "$hook_dir/sitecustomize.py" <<'PY'
+import os
+_real_replace = os.replace
+_state = {"count": 0}
+def replace(src, dst, *args, **kwargs):
+    if os.path.basename(str(dst)) == "manifest.json":
+        _state["count"] += 1
+        if _state["count"] == 3:
+            raise OSError("simulated manifest write failure")
+    return _real_replace(src, dst, *args, **kwargs)
+os.replace = replace
+PY
+
+  run env PYTHONPATH="$hook_dir${PYTHONPATH:+:$PYTHONPATH}" \
+    "$CASE_DIR/bin/rig" upgrade reports prune --keep 1 --older-than 0s --confirm --json
+  [ "$status" -eq 70 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is False, d
+assert d["failed"], d
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+
+  # The moved report is in the stash with its pending intent, so reconcile
+  # completes the move and restore puts it back after the write failure.
+  local stamp
+  stamp="$(find "$CASE_DIR/.rig-backup/.quarantine" -mindepth 1 -maxdepth 1 -type d | head -1 | xargs basename)"
+  [ -n "$stamp" ]
+  [ -f "$CASE_DIR/.rig-backup/.quarantine/$stamp/reports/$oldest.json" ]
+  rig upgrade quarantine restore "$stamp" --json
+  [ "$status" -eq 0 ]
+  [ -f "$CASE_DIR/.rig/upgrade-reports/$oldest.json" ]
+}
 
 @test "retention: reports list --global exposes the report index as a rollback read path" {
   local fake_home="$BATS_TEST_TMPDIR/home" newest older outcome

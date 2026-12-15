@@ -8215,7 +8215,7 @@ upgrade_retention() {
   RIG_RETENTION_CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}" \
   RIG_RETENTION_CODEX_HOME="${CODEX_HOME:-}" \
     python3 - "$@" <<'PY'
-import json, os, re, shutil, sys, time
+import hashlib, json, os, re, shutil, sys, time
 
 action = os.environ["RIG_RETENTION_ACTION"]
 ROOT = os.path.realpath(os.environ["RIG_RETENTION_ROOT"])
@@ -8832,7 +8832,11 @@ def layer_records():
 def referenced_rollback_ids(bases):
     """rollback_id values of every report that could own one of these bases."""
     ids = set()
-    directories = [REPORTS_DIR]
+    # Global reports always live under $HOME/.rig/upgrade-reports, outside the
+    # relocated provider bases. Include them unconditionally: with both roots
+    # relocated, no selected base contains that directory, yet a report there
+    # still references its backup under the relocated base.
+    directories = [REPORTS_DIR, GLOBAL_REPORTS_DIR]
     for base in bases:
         directories.append(os.path.join(base, ".rig", "upgrade-reports"))
         directories.append(os.path.join(base, "upgrade-reports"))
@@ -9052,6 +9056,57 @@ def stored_location(stamp_dir, unit, member):
     return os.path.join(stamp_dir, "other", os.path.basename(path))
 
 
+def remove_stored_path(path):
+    """Delete a quarantined duplicate/probe path without following symlinks."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
+def content_hash(path):
+    """Content digest for one manifest entry, file or directory tree.
+
+    File entries use the plain SHA-256 of the bytes so a restore can verify
+    the quarantined copy against what was moved. Directory entries hash the
+    sorted relative paths and each file's digest.
+    """
+    try:
+        if os.path.islink(path):
+            target = os.readlink(path)
+            return hashlib.sha256(b"link\0" + target.encode("utf-8", "surrogateescape")).hexdigest()
+        if os.path.isdir(path):
+            digest = hashlib.sha256()
+            for directory, dirnames, filenames in os.walk(path):
+                dirnames.sort()
+                filenames.sort()
+                base = os.path.relpath(directory, path)
+                if base != ".":
+                    digest.update(b"D\0" + base.encode("utf-8", "surrogateescape") + b"\0")
+                for name in filenames:
+                    full = os.path.join(directory, name)
+                    rel = os.path.relpath(full, path)
+                    digest.update(b"F\0" + rel.encode("utf-8", "surrogateescape") + b"\0")
+                    if os.path.islink(full):
+                        target = os.readlink(full)
+                        leaf = hashlib.sha256(b"link\0" + target.encode("utf-8", "surrogateescape")).hexdigest()
+                    else:
+                        leaf_digest = hashlib.sha256()
+                        with open(full, "rb") as handle:
+                            for chunk in iter(lambda: handle.read(1048576), b""):
+                                leaf_digest.update(chunk)
+                        leaf = leaf_digest.hexdigest()
+                    digest.update(leaf.encode("ascii") + b"\0")
+            return digest.hexdigest()
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1048576), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 def quarantine_unit(stamp_dir, stamp, unit, manifest_entries, base):
     """Move one unit into quarantine, journalling the intent first.
 
@@ -9075,9 +9130,15 @@ def quarantine_unit(stamp_dir, stamp, unit, manifest_entries, base):
             "category": category,
             "base": unit["base"],
             "state": "pending",
+            "sha256": content_hash(source),
         })
     manifest_entries.extend(intents)
-    write_manifest(stamp_dir, stamp, manifest_entries, base)
+    try:
+        write_manifest(stamp_dir, stamp, manifest_entries, base)
+    except OSError as error:
+        for intent in intents:
+            manifest_entries.remove(intent)
+        return str(error)
     moved = []
     try:
         for intent, member in zip(intents, ordered):
@@ -9089,13 +9150,32 @@ def quarantine_unit(stamp_dir, stamp, unit, manifest_entries, base):
             shutil.move(source, destination)
             moved.append(intent)
     except OSError as error:
+        moved_intents = {id(intent) for intent in moved}
         for intent in reversed(moved):
             try:
                 shutil.move(os.path.join(stamp_dir, intent["stored_as"]), intent["path"])
             except OSError:
-                pass
-        for intent in intents:
+                # Leave this intent pending; reconcile reads the filesystem.
+                continue
             manifest_entries.remove(intent)
+        for intent in intents:
+            if intent not in manifest_entries or id(intent) in moved_intents:
+                continue
+            stored = os.path.join(stamp_dir, intent["stored_as"])
+            source = intent["path"]
+            stored_here = os.path.lexists(stored)
+            source_here = os.path.lexists(source)
+            if stored_here and source_here:
+                # copy2 succeeded but unlink failed: the original survives, so
+                # clear the duplicate copy; keep the intent if that also fails.
+                try:
+                    remove_stored_path(stored)
+                except OSError:
+                    continue
+                manifest_entries.remove(intent)
+            elif source_here and not stored_here:
+                manifest_entries.remove(intent)
+            # stored-only or neither: keep the pending intent for reconcile.
         try:
             write_manifest(stamp_dir, stamp, manifest_entries, base)
         except OSError:
@@ -9103,7 +9183,10 @@ def quarantine_unit(stamp_dir, stamp, unit, manifest_entries, base):
         return str(error)
     for intent in moved:
         intent["state"] = "moved"
-    write_manifest(stamp_dir, stamp, manifest_entries, base)
+    try:
+        write_manifest(stamp_dir, stamp, manifest_entries, base)
+    except OSError as error:
+        return str(error)
     return None
 
 
@@ -9124,13 +9207,26 @@ def reconcile_manifest(stamp_dir, entries):
             continue
         source = entry.get("path") or ""
         stored = os.path.join(stamp_dir, entry.get("stored_as") or "")
+        stored_here = os.path.lexists(stored)
+        source_here = os.path.lexists(source)
         if state is None:
             # A manifest written before intents existed recorded only
             # completed moves.
             entry["state"] = "moved"
-        elif os.path.lexists(stored):
+        elif stored_here and source_here:
+            # A copy+unlink move stopped before the unlink. The original is
+            # authoritative: clear the orphan duplicate and drop the intent so
+            # restore never reports a lost entry or leaves an orphan behind.
+            try:
+                remove_stored_path(stored)
+            except OSError:
+                kept.append(entry)
+                continue
+            changed = True
+            continue
+        elif stored_here:
             entry["state"] = "moved"
-        elif os.path.lexists(source):
+        elif source_here:
             # The move never happened; the original is authoritative.
             changed = True
             continue
@@ -9219,13 +9315,16 @@ def load_manifest(stamp_dir):
             continue
         if os.path.isabs(stored) or ".." in stored.replace("\\", "/").split("/"):
             continue
-        entries.append({
+        loaded = {
             "path": original,
             "stored_as": stored,
             "category": entry.get("category") or "unknown",
             "base": entry.get("base") or "",
             "state": entry.get("state"),
-        })
+        }
+        if isinstance(entry.get("sha256"), str):
+            loaded["sha256"] = entry["sha256"]
+        entries.append(loaded)
     if reconcile_manifest(stamp_dir, entries):
         try:
             write_manifest(stamp_dir, document.get("stamp") or os.path.basename(stamp_dir),
@@ -9328,7 +9427,16 @@ def plan_prune(label, targets):
         stamp_by_base[base] = stamp
         stamp_dir = os.path.join(quarantine_root(base), stamp)
         manifest = []
-        write_manifest(stamp_dir, stamp, manifest, base)
+        try:
+            write_manifest(stamp_dir, stamp, manifest, base)
+        except OSError as error:
+            failed.append({"path": base, "reason": str(error)})
+            try:
+                shutil.rmtree(stamp_dir)
+            except OSError:
+                pass
+            stamp_by_base.pop(base, None)
+            continue
         for unit in prunable:
             reason = quarantine_unit(stamp_dir, stamp, unit, manifest, base)
             if reason:
@@ -9521,6 +9629,12 @@ if action == "quarantine-restore":
             else:
                 refused.append({"path": original, "reason": "quarantined copy is missing"})
             continue
+        expected_hash = entry.get("sha256")
+        if isinstance(expected_hash, str) and expected_hash:
+            if content_hash(source) != expected_hash:
+                refused.append({"path": original,
+                                "reason": "quarantined copy hash does not match the manifest"})
+                continue
         restorable.append((original, source, entry["stored_as"]))
 
     result = {
