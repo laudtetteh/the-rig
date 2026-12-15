@@ -7425,7 +7425,7 @@ def lock_process_start(pid):
         result = subprocess.run(
             ["ps", "-p", str(pid), "-o", "lstart="],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, check=False,
+            text=True, encoding="utf-8", errors="replace", check=False,
         )
     except OSError:
         return ""
@@ -8399,9 +8399,9 @@ try:
         "rollback_%s_%s_%s.json" % (
             rollback_id, time.strftime("%Y%m%d_%H%M%S"), os.getpid()),
     )
-    fd, temporary = tempfile.mkstemp(prefix=".rig-global-rollback.", dir=REPORTS_DIR, text=True)
+    fd, temporary = tempfile.mkstemp(prefix=".rig-global-rollback.", dir=REPORTS_DIR)
     try:
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(outcome, handle, indent=2, sort_keys=True)
             handle.write("\n")
         os.chmod(temporary, 0o600)
