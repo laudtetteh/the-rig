@@ -128,6 +128,8 @@ def precondition(context):
     return _decision(
         "apply",
         "brain is customized or not a known shipped template; keeping it",
+        path=path,
+        sidecar=sidecar,
     )
 
 
@@ -175,6 +177,42 @@ def apply(context):
         os.path.isfile(sidecar) and _sha256_file(sidecar) == core_hash
     )
     if not sidecar_is_current:
+        if os.path.lexists(sidecar):
+            # Never replace a user's existing .rig-new without proof that its
+            # exact bytes are already preserved in the installer backup. The
+            # installer performs the lstat + backup_file() before apply and
+            # passes the backup location here; a standalone caller without it
+            # refuses instead of destroying the file.
+            backup_base = os.environ.get("RIG_MIGRATION_BACKUP_BASE", "")
+            backup_dir = os.environ.get("RIG_MIGRATION_BACKUP_DIR", "")
+            if (not backup_base or not backup_dir
+                    or os.path.islink(sidecar)
+                    or not os.path.isfile(sidecar)):
+                raise RuntimeError(
+                    "refusing to overwrite an existing .rig-new sidecar without a verified backup"
+                )
+            current_hash = _sha256_file(sidecar)
+            preserved = False
+            for base_candidate in {backup_base, os.path.realpath(backup_base)}:
+                for path_candidate in {sidecar, os.path.realpath(sidecar)}:
+                    rel = os.path.relpath(path_candidate, base_candidate)
+                    if (rel == os.curdir or rel == os.pardir
+                            or rel.startswith(os.pardir + os.sep)
+                            or os.path.isabs(rel)):
+                        continue
+                    candidate = os.path.join(backup_dir, rel)
+                    if (os.path.isfile(candidate)
+                            and not os.path.islink(candidate)
+                            and _sha256_file(candidate) == current_hash):
+                        preserved = True
+                        break
+                if preserved:
+                    break
+            if not preserved:
+                raise RuntimeError(
+                    "refusing to overwrite an existing .rig-new sidecar: "
+                    "its bytes are not preserved in the backup"
+                )
         mode = os.stat(path).st_mode & 0o777
         _atomic_replace(sidecar, core, mode)
     return {

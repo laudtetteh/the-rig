@@ -4206,18 +4206,21 @@ begin_global_upgrade_report() {
 # Record one changed global path in the global journal.
 #   root \x1e operation \x1e base \x1e rel \x1e pre_hash \x1e pre_mode
 #        \x1e pre_type \x1e post_hash \x1e post_mode \x1e post_type
-#        \x1e backup_path
+#        \x1e backup_path \x1e absence_proof
+# absence_proof is "lstat" only when an actual pre-write filesystem inspection
+# observed the path absent; it is the proof global rollback requires before it
+# may delete a report-created path. Never hardcode it.
 record_global_report_artifact() {
   local operation="$1" base="$2" rel="$3"
   local pre_hash="$4" pre_mode="$5" pre_type="$6"
   local post_hash="$7" post_mode="$8" post_type="$9"
-  local backup_path="${10:-}"
+  local backup_path="${10:-}" absence_proof="${11:-}"
   local root
   [[ -n "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]] || return 0
   root="$(global_report_root "${base%/}" "${base%/}/$rel")"
-  printf '%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\n' \
+  printf '%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\n' \
     "$root" "$operation" "$base" "$rel" "$pre_hash" "$pre_mode" "$pre_type" \
-    "$post_hash" "$post_mode" "$post_type" "$backup_path" \
+    "$post_hash" "$post_mode" "$post_type" "$backup_path" "$absence_proof" \
     >> "$UPGRADE_GLOBAL_REPORT_JOURNAL"
 }
 
@@ -4725,6 +4728,7 @@ with open(journal) as fh:
             continue
         (root, operation, base, rel, pre_hash, pre_mode, pre_type,
          post_hash, post_mode, post_type, backup_path) = fields[:11]
+        absence_proof = fields[11] if len(fields) > 11 else ""
         if operation not in OPERATIONS and operation != REFRESH:
             continue
         entry = {
@@ -4743,6 +4747,8 @@ with open(journal) as fh:
                 "type": post_type or "absent",
             },
         }
+        if absence_proof:
+            entry["absence_proof"] = absence_proof
         resolved = resolve_backup(backup_path, pre_hash)
         if resolved:
             entry["backup_path"] = resolved
@@ -4779,6 +4785,8 @@ for entry in changes:
         entry["operation"] = "created"
     elif first["operation"] == "deleted" and entry["operation"] == "created":
         entry["operation"] = "modified"
+    if first.get("absence_proof"):
+        entry["absence_proof"] = first["absence_proof"]
     collapsed[key] = entry
 
 collapsed = {
@@ -5115,6 +5123,7 @@ DIRECT_REPORT_REL=""
 DIRECT_REPORT_PRE_HASH=""
 DIRECT_REPORT_PRE_MODE=""
 DIRECT_REPORT_PRE_TYPE=""
+DIRECT_REPORT_PRE_ABSENT_PROOF=""
 
 begin_direct_writer_report() {
   local base="$1" dest="$2" rel="$3"
@@ -5124,6 +5133,7 @@ begin_direct_writer_report() {
   DIRECT_REPORT_PRE_HASH=""
   DIRECT_REPORT_PRE_MODE=""
   DIRECT_REPORT_PRE_TYPE=""
+  DIRECT_REPORT_PRE_ABSENT_PROOF=""
   [[ "$AGENT_DRY_RUN" == true ]] && return 0
   if upgrade_report_enabled && [[ -n "$base" && "$dest" == "$base"/* ]]; then
     snapshot_upgrade_metadata
@@ -5134,6 +5144,10 @@ begin_direct_writer_report() {
     if [[ "$DIRECT_REPORT_PRE_TYPE" == file ]]; then
       DIRECT_REPORT_PRE_HASH="$(sha256_file "$dest")"
       DIRECT_REPORT_PRE_MODE="$(manifest_artifact_mode "$dest")"
+    elif [[ "$DIRECT_REPORT_PRE_TYPE" == absent ]]; then
+      # upgrade_path_type() just inspected the path; carry that inspection
+      # as the verified-absence proof for global rollback deletion.
+      DIRECT_REPORT_PRE_ABSENT_PROOF="lstat"
     fi
   fi
 }
@@ -5141,19 +5155,23 @@ begin_direct_writer_report() {
 finish_direct_writer_report() {
   [[ -n "$DIRECT_REPORT_REL" ]] || return 0
   local post_type post_hash="" post_mode="" operation="modified" backup_path=""
+  local absence_proof=""
   post_type="$(upgrade_path_type "$DIRECT_REPORT_DEST")"
   if [[ "$post_type" == file ]]; then
     post_hash="$(sha256_file "$DIRECT_REPORT_DEST")"
     post_mode="$(manifest_artifact_mode "$DIRECT_REPORT_DEST")"
   fi
-  [[ "$DIRECT_REPORT_PRE_TYPE" == absent ]] && operation="created"
+  if [[ "$DIRECT_REPORT_PRE_TYPE" == absent ]]; then
+    operation="created"
+    absence_proof="$DIRECT_REPORT_PRE_ABSENT_PROOF"
+  fi
   if [[ "$DIRECT_REPORT_PRE_TYPE" == file && -n "$BACKUP_DIR" &&
         -f "$BACKUP_DIR/$DIRECT_REPORT_REL" ]]; then
     backup_path="$BACKUP_DIR/$DIRECT_REPORT_REL"
   fi
   record_report_artifact "$operation" "$DIRECT_REPORT_BASE" "$DIRECT_REPORT_REL" \
     "$DIRECT_REPORT_PRE_HASH" "$DIRECT_REPORT_PRE_MODE" "$DIRECT_REPORT_PRE_TYPE" \
-    "$post_hash" "$post_mode" "$post_type" "$backup_path"
+    "$post_hash" "$post_mode" "$post_type" "$backup_path" "$absence_proof"
 }
 
 record_created() {
@@ -5603,7 +5621,8 @@ copy_file() {
         snapshot_upgrade_metadata
         record_report_artifact "created" "$base" "${dest#"$base"/}" \
           "" "" "absent" \
-          "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" ""
+          "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" "" \
+          "lstat"
       fi
     fi
     local _created_expected=""
@@ -6808,7 +6827,8 @@ _copy_global_file_upgrade() {
     if upgrade_report_enabled && [[ -n "$base" && "$dest" == "$base"/* ]]; then
       record_report_artifact "created" "$base" "${dest#"$base"/}" \
         "" "" "absent" \
-        "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" ""
+        "$(sha256_file "$dest")" "$(manifest_artifact_mode "$dest")" "file" "" \
+        "lstat"
     fi
     return
   fi
@@ -6897,6 +6917,13 @@ migrate_pre_split_global_brain() {
     # manifest, so only the report can tell a later rollback it exists.
     begin_direct_writer_report "$CLAUDE_GUARD_BASE" "$sidecar" \
       "${sidecar#"$CLAUDE_GUARD_BASE"/}"
+    if [[ -e "$sidecar" || -L "$sidecar" ]]; then
+      ensure_upgrade_transaction "$CLAUDE_GUARD_BASE"
+      if ! backup_file "$sidecar" "$CLAUDE_GUARD_BASE"; then
+        warn "Refusing to overwrite ${sidecar}: its backup could not be written."
+        return 0
+      fi
+    fi
     cp "$src" "$sidecar"
     finish_direct_writer_report
   fi
@@ -8442,8 +8469,82 @@ PY
   # the read-only precondition details a provenance repair needs; gating on
   # "unrecorded steps exist" is exactly what left a stale baseline unhealed
   # after a crash (review F2).
+  # Before apply writes anything, inspect every sidecar the plan says a step
+  # may write and back up an existing one. The migration step refuses to
+  # replace an existing .rig-new whose exact bytes are not already in this
+  # backup, and the report below records the real pre-state (never a hardcoded
+  # "absent") plus the actual lstat-verified absence proof for a genuine create.
+  local sidecar_pre_file
+  sidecar_pre_file="$(rig_temp_file "migrations-sidecar-pre-${label//[^A-Za-z0-9]/_}")"
+  if ! python3 - "$plan_file" "$root" "$base" >"$sidecar_pre_file" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+plan_path, root, base = sys.argv[1:4]
+root_abs = os.path.abspath(root)
+base_abs = os.path.abspath(base)
+with open(plan_path, "r", encoding="utf-8") as handle:
+    plan = json.load(handle)
+for step in plan.get("steps") or []:
+    if step.get("status") != "apply":
+        continue
+    details = step.get("details") or {}
+    sidecar = details.get("sidecar")
+    if not isinstance(sidecar, str) or not sidecar:
+        continue
+    sidecar = os.path.abspath(sidecar)
+    layer_rel = os.path.relpath(sidecar, root_abs)
+    base_rel = os.path.relpath(sidecar, base_abs)
+    if (layer_rel == ".." or layer_rel.startswith(".." + os.sep)
+            or base_rel == ".." or base_rel.startswith(".." + os.sep)):
+        continue
+    if any(part in ("", ".", "..") for part in layer_rel.split(os.sep)):
+        continue
+    if any(part in ("", ".", "..") for part in base_rel.split(os.sep)):
+        continue
+    if os.path.islink(sidecar):
+        state = "symlink"
+    elif os.path.isdir(sidecar):
+        state = "directory"
+    elif os.path.isfile(sidecar):
+        state = "file"
+    elif os.path.lexists(sidecar):
+        state = "other"
+    else:
+        state = "absent"
+    digest = ""
+    mode = ""
+    if state == "file":
+        with open(sidecar, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        mode = oct(os.stat(sidecar, follow_symlinks=False).st_mode & 0o777)[2:]
+    print("\x1e".join((sidecar, layer_rel, base_rel, state, digest, mode)))
+PY
+  then
+    error "Versioned migrations could not inspect sidecars for the ${label} layer; no file was written."
+    return 2
+  fi
+  if [[ -s "$sidecar_pre_file" ]]; then
+    local sp_path sp_layer_rel sp_base_rel sp_state sp_hash sp_mode
+    while IFS=$'\x1e' read -r sp_path sp_layer_rel sp_base_rel sp_state sp_hash sp_mode; do
+      [[ -n "$sp_path" ]] || continue
+      if [[ "$sp_state" == "file" ]]; then
+        if ! backup_file "$sp_path" "$base"; then
+          error "Versioned migrations could not back up sidecar ${sp_layer_rel}; refusing to overwrite it."
+          return 2
+        fi
+      elif [[ "$sp_state" != "absent" ]]; then
+        error "Versioned migrations refuse to overwrite a ${sp_state} sidecar: ${sp_layer_rel}"
+        return 2
+      fi
+    done < "$sidecar_pre_file"
+  fi
+
   apply_file="$(rig_temp_file "migrations-apply-${label//[^A-Za-z0-9]/_}")"
-  if ! python3 "$SCRIPT_DIR/installer/migrations.py" apply \
+  if ! RIG_MIGRATION_BACKUP_BASE="$base" RIG_MIGRATION_BACKUP_DIR="${BACKUP_DIR:-}" \
+      python3 "$SCRIPT_DIR/installer/migrations.py" apply \
       --state "$state" --root "$root" \
       --from "$version" --to "$INSTALLER_VERSION" --json \
       >"$apply_file" 2>"$error_file"; then
@@ -8457,13 +8558,14 @@ PY
   # entry (or the change is invisible to the run's journal). A sidecar the step
   # created is reported but stays out of the manifest: it is not Rig-owned.
   local status layer_rel base_rel path pre_hash post_hash step_id post_mode rows
-  if ! rows="$(python3 - "$apply_file" "$root" "$base" <<'PY'
+  local pre_type pre_mode absence_proof
+  if ! rows="$(python3 - "$apply_file" "$root" "$base" "$sidecar_pre_file" <<'PY'
 import hashlib
 import json
 import os
 import sys
 
-apply_path, root, base = sys.argv[1:4]
+apply_path, root, base, pre_path = sys.argv[1:5]
 
 def digest(path):
     try:
@@ -8471,6 +8573,27 @@ def digest(path):
             return hashlib.sha256(handle.read()).hexdigest()
     except OSError:
         return ""
+
+pre_sidecars = {}
+with open(pre_path, "r", encoding="utf-8") as handle:
+    for raw in handle:
+        raw = raw.rstrip("\n")
+        if not raw:
+            continue
+        fields = raw.split("\x1e")
+        if len(fields) != 6:
+            continue
+        sp_path, sp_layer, sp_base, sp_state, sp_hash, sp_mode = fields
+        record = {
+            "path": sp_path,
+            "layer": sp_layer,
+            "base": sp_base,
+            "state": sp_state,
+            "hash": sp_hash,
+            "mode": sp_mode,
+        }
+        pre_sidecars[sp_path] = record
+        pre_sidecars[os.path.abspath(sp_path)] = record
 
 with open(apply_path, "r", encoding="utf-8") as handle:
     result = json.load(handle)
@@ -8506,14 +8629,23 @@ for step in result.get("steps") or []:
         side_base = os.path.relpath(sidecar, base)
         if side_layer.startswith(".." + os.sep) or side_base.startswith(".." + os.sep):
             continue
-        print("\x1e".join(("sidecar", side_layer, side_base, sidecar, "",
-                           digest(sidecar), step_id)))
+        pre = pre_sidecars.get(sidecar) or pre_sidecars.get(os.path.abspath(sidecar))
+        if pre is None:
+            pre_type, pre_hash, pre_mode, proof = "unknown", "", "", ""
+        else:
+            pre_type = pre.get("state") or "unknown"
+            pre_hash = pre.get("hash") or ""
+            pre_mode = pre.get("mode") or ""
+            proof = "lstat" if pre_type == "absent" else ""
+        print("\x1e".join(("sidecar", side_layer, side_base, sidecar,
+                           pre_hash, digest(sidecar), step_id, pre_type,
+                           pre_mode, proof)))
         continue
     pre_hash = details.get("previous_sha256") if status == "applied" else ""
     if not isinstance(pre_hash, str):
         pre_hash = ""
     print("\x1e".join((status, layer_rel, base_rel, path, pre_hash,
-                       digest(path), step_id)))
+                       digest(path), step_id, "", "", "")))
 PY
 )"; then
     error "Versioned migrations applied to the ${label} layer but their result could not be read; the manifest was not refreshed."
@@ -8522,12 +8654,21 @@ PY
   if [[ -z "$rows" ]]; then
     return 0
   fi
-  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash step_id; do
+  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash step_id pre_type pre_mode absence_proof; do
     [[ -n "$path" ]] || continue
     post_mode="$(manifest_artifact_mode "$path")"
     if [[ "$status" == "sidecar" ]]; then
-      record_report_artifact "created" "$base" "$base_rel" \
-        "" "" "absent" "$post_hash" "$post_mode" "file" ""
+      if [[ "$pre_type" == "absent" ]]; then
+        record_report_artifact "created" "$base" "$base_rel" \
+          "" "" "absent" "$post_hash" "$post_mode" "file" "" "$absence_proof"
+      elif [[ "$pre_type" == "file" ]]; then
+        backup_path="${base%/}/.rig-backup/.in-progress/${base_rel}"
+        record_report_artifact "modified" "$base" "$base_rel" \
+          "$pre_hash" "$pre_mode" "file" "$post_hash" "$post_mode" "file" "$backup_path"
+      else
+        error "Versioned migrations recorded an unsafe sidecar pre-state for ${layer_rel}: ${pre_type}"
+        return 2
+      fi
       info "Migration sidecar written: ${layer_rel}"
       continue
     fi

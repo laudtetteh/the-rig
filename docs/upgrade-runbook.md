@@ -473,13 +473,18 @@ at its post-upgrade content would make every later upgrade misclassify files.
   and backups in the selected report's own `.rig-backup/<rollback-id>` slot
   under the configured storage root. It never accepts a caller-supplied root.
 - Deletion is limited to artifacts the selected report records as created
-  with explicit `absent_before` proof and metadata-snapshot manifests showing
-  the path was absent before the upgrade, and only while they still match the
-  recorded poststate. Retired files require their original bytes and mode in
-  the backup, and the backup must still match. Any missing proof or mismatch
-  refuses the **whole** rollback with a specific reason; nothing is partially
-  restored. A rollback outcome document `rollback_*.json` is written beside
-  the global reports on completion.
+  with explicit `absent_before` proof, the install-time `absence_proof:
+  "lstat"` field set only after an actual pre-write inspection, and
+  metadata-snapshot manifests showing the path was absent before the upgrade,
+  and only while they still match the recorded poststate. Old reports that
+  hardcoded `before.type: "absent"` without that proof refuse. A migration
+  sidecar that already existed is backed up and reported as a modification
+  (rollback restores the user's bytes instead of deleting it). Retired files
+  require their original bytes and mode in the backup, and the backup must
+  still match. Any missing proof or mismatch refuses the **whole** rollback
+  with a specific reason; nothing is partially restored. A rollback outcome
+  document `rollback_*.json` is written beside the global reports on
+  completion.
 
 Two limits matter:
 

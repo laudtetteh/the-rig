@@ -7985,6 +7985,15 @@ for change in selected.get("changes", []):
         if change.get("absent_before") is not True:
             refusals.append({"path": rel, "reason": "created file lacks an explicit absent_before proof"})
             continue
+        # before.type=="absent" is a report claim, not proof: old writers
+        # hardcoded it for migration sidecars. Only an actual pre-write lstat
+        # inspection recorded by install.sh may authorize deleting the path.
+        if change.get("absence_proof") != "lstat":
+            refusals.append({
+                "path": rel,
+                "reason": "created file lacks a verified pre-write absence proof; refusing to delete it",
+            })
+            continue
         if change.get("backup_missing"):
             refusals.append({"path": rel, "reason": "its backup is missing"})
             continue

@@ -23,9 +23,14 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   layer transaction owns the roots, and journal every write through the #926
   layer transaction so an interrupted restore is recoverable with
   `install.sh --global-only --recover`. Deletion is limited to artifacts proven
-  created by the selected upgrade and unchanged since (with metadata-snapshot
-  proof); retired files require matching original bytes and mode in the
-  backup; symlinked or foreign backups refuse with a specific reason. A
+  created by the selected upgrade and unchanged since: the report must carry
+  the install-time `absence_proof: "lstat"` field (set only after an actual
+  pre-write inspection, never hardcoded) plus metadata-snapshot proof; old
+  reports without it are refused, and a pre-existing migration `.rig-new`
+  sidecar is backed up and reported as a modification so rollback restores the
+  user's bytes instead of deleting them. Retired files require matching
+  original bytes and mode in the backup; symlinked or foreign backups refuse
+  with a specific reason. A
   completed rollback records a `rollback_*.json` outcome beside the global
   reports, and project rollback without `--global` stays project-only.
 

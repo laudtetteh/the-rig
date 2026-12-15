@@ -129,7 +129,7 @@ _real_global_upgrade() {
 
 # Seed a synthetic but shape-valid global report + metadata snapshot.
 # Scenarios: retired, retired-mode-mismatch, retired-missing-backup,
-#            interrupt, created-unproven.
+#            interrupt, created-unproven, created-old-report.
 _seed_synthetic_global() {
   local home="$1" scenario="$2" rid="${3:-20261210_120000_1001}"
   python3 - "$home" "$rid" "$scenario" <<'PYEOF'
@@ -219,10 +219,10 @@ elif scenario == "interrupt":
         "after": {"hash": None, "mode": None, "type": "absent"},
         "backup_path": old_backup,
     })
-elif scenario == "created-unproven":
+elif scenario in ("created-unproven", "created-old-report"):
     target = os.path.join(claude, "skills", "newly.md")
     write(target, b"created by upgrade\n")
-    changes.append({
+    change = {
         "provider_root": "claude",
         "operation": "created",
         "storage_root": claude,
@@ -231,7 +231,10 @@ elif scenario == "created-unproven":
         "after": {"hash": hashlib.sha256(b"created by upgrade\n").hexdigest(),
                   "mode": "644", "type": "file"},
         "absent_before": True,
-    })
+    }
+    if scenario == "created-unproven":
+        change["absence_proof"] = "lstat"
+    changes.append(change)
 
 roots = {}
 for name, root in (("claude", claude), ("codex", codex)):
@@ -573,6 +576,141 @@ print("ok")
 ' <<< "$output"
   [ "$output" = "ok" ]
   [ -f "$TEST_HOME/.claude/skills/newly.md" ]
+}
+
+@test "global rollback: an old created report without a verified absence proof is refused" {
+  _seed_synthetic_global "$TEST_HOME" created-old-report 20261210_120000_1001
+  local hash_before
+  hash_before="$(_sha256 "$TEST_HOME/.claude/skills/newly.md")"
+  run_rig upgrade rollback --global --last --dry-run --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is False, d
+assert d["would_delete"] == [], d
+assert any("verified pre-write absence proof" in r["reason"] for r in d["refused"]), d["refused"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+
+  run_rig upgrade rollback --global --last --confirm 20261210_120000_1001 --json
+  [ "$status" -eq 3 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is False and d["deleted"] == [], d
+assert any("verified pre-write absence proof" in r["reason"] for r in d["refused"]), d["refused"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+  [ -f "$TEST_HOME/.claude/skills/newly.md" ]
+  [ "$(_sha256 "$TEST_HOME/.claude/skills/newly.md")" = "$hash_before" ]
+}
+
+@test "global rollback: a pre-existing user .rig-new sidecar is backed up and restored, never deleted" {
+  run_global_installer claude merge
+  [ "$status" -eq 0 ]
+  printf '\n# customized global brain\n' >> "$TEST_HOME/.claude/CLAUDE.md"
+  printf 'USER SIDECAR CONTENT\n' > "$TEST_HOME/.claude/CLAUDE.md.rig-new"
+  python3 - "$TEST_HOME/.claude/.rig-state.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["migrations"] = [m for m in data.get("migrations", [])
+                      if "0001-pre-split-global-brain" not in m]
+json.dump(data, open(path, "w"), indent=2)
+PY
+  local sidecar_hash brain_hash
+  sidecar_hash="$(_sha256 "$TEST_HOME/.claude/CLAUDE.md.rig-new")"
+  brain_hash="$(_sha256 "$TEST_HOME/.claude/CLAUDE.md")"
+
+  run_global_installer claude upgrade
+  [ "$status" -eq 0 ]
+  [ "$(_sha256 "$TEST_HOME/.claude/CLAUDE.md.rig-new")" != "$sidecar_hash" ]
+  local report id backup
+  report="$(_latest_global_report)"
+  id="$(_latest_global_id)"
+  backup="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+entry = [c for c in d["changes"] if c["path"] == ".claude/CLAUDE.md.rig-new"]
+assert entry, d["changes"]
+assert entry[0]["operation"] == "modified", entry[0]
+assert entry[0]["before"]["type"] == "file", entry[0]
+assert entry[0].get("backup_path"), entry[0]
+print(entry[0]["backup_path"])
+' "$report")"
+  [ -f "$backup" ]
+  [ "$(cat "$backup")" = "USER SIDECAR CONTENT" ]
+
+  run_rig upgrade rollback --global --last --dry-run --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is True, d
+assert ".claude/CLAUDE.md.rig-new" not in [i["path"] for i in d["would_delete"]], d["would_delete"]
+assert ".claude/CLAUDE.md.rig-new" in [i["path"] for i in d["would_restore"]], d["would_restore"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+
+  run_rig upgrade rollback --global --id "$id" --confirm "$id" --json
+  [ "$status" -eq 0 ]
+  [ "$(_sha256 "$TEST_HOME/.claude/CLAUDE.md.rig-new")" = "$sidecar_hash" ]
+  [ "$(_sha256 "$TEST_HOME/.claude/CLAUDE.md")" = "$brain_hash" ]
+  [ "$(cat "$TEST_HOME/.claude/CLAUDE.md.rig-new")" = "USER SIDECAR CONTENT" ]
+}
+
+@test "global rollback: a genuinely created .rig-new sidecar carries absence proof and is deleted" {
+  run_global_installer claude merge
+  [ "$status" -eq 0 ]
+  printf '\n# customized global brain\n' >> "$TEST_HOME/.claude/CLAUDE.md"
+  python3 - "$TEST_HOME/.claude/.rig-state.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["migrations"] = [m for m in data.get("migrations", [])
+                      if "0001-pre-split-global-brain" not in m]
+json.dump(data, open(path, "w"), indent=2)
+PY
+  [ ! -e "$TEST_HOME/.claude/CLAUDE.md.rig-new" ]
+  local brain_hash
+  brain_hash="$(_sha256 "$TEST_HOME/.claude/CLAUDE.md")"
+
+  run_global_installer claude upgrade
+  [ "$status" -eq 0 ]
+  local report id
+  report="$(_latest_global_report)"
+  id="$(_latest_global_id)"
+  run python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+entry = [c for c in d["changes"] if c["path"] == ".claude/CLAUDE.md.rig-new"]
+assert entry, d["changes"]
+assert entry[0]["operation"] == "created", entry[0]
+assert entry[0].get("absence_proof") == "lstat", entry[0]
+print("ok")
+' "$report"
+  [ "$output" = "ok" ]
+  [ -f "$TEST_HOME/.claude/CLAUDE.md.rig-new" ]
+
+  run_rig upgrade rollback --global --last --dry-run --json
+  [ "$status" -eq 0 ]
+  run python3 -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+assert d["ok"] is True, d
+assert ".claude/CLAUDE.md.rig-new" in [i["path"] for i in d["would_delete"]], d["would_delete"]
+print("ok")
+' <<< "$output"
+  [ "$output" = "ok" ]
+
+  run_rig upgrade rollback --global --id "$id" --confirm "$id" --json
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_HOME/.claude/CLAUDE.md.rig-new" ]
+  [ "$(_sha256 "$TEST_HOME/.claude/CLAUDE.md")" = "$brain_hash" ]
 }
 
 # ── Lock and interruption recovery ───────────────────────────────────────────
