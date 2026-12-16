@@ -1,10 +1,11 @@
 # Uninstall
 
-`rig uninstall` plans how to remove The Rig from a project or a machine. This
-version is a **read-only planner**: it prints exactly what would be removed,
-restored, preserved, or refused, and writes nothing. The destructive actuator
-is a later slice of [#1075](https://github.com/laudtetteh/the-rig/issues/1075);
-nothing in this document authorises a deletion.
+`rig uninstall` plans and applies a clean removal of The Rig from a project or
+a machine. By default it is a **read-only planner**: it prints exactly what
+would be removed, restored, preserved, or refused, and writes nothing. Passing
+`--confirm <plan_sha256>` executes that exact plan, quarantine-first, after
+re-running the planner and comparing the hash
+([#1075](https://github.com/laudtetteh/the-rig/issues/1075)).
 
 ```bash
 rig uninstall                                   # project layer, dry run
@@ -12,19 +13,21 @@ rig uninstall --keep-data                       # keep Rig runtime state
 rig uninstall --json                            # machine-readable plan
 rig uninstall --layer global:claude             # one explicit global layer
 rig uninstall --layer all                       # project + both global layers
+rig uninstall --confirm <plan_sha256>           # apply the exact dry-run plan
 ```
 
-`--dry-run` is accepted for symmetry and is the only mode that exists. Any
-other argument is a usage error (exit `64`), so a script written against the
-future actuator fails closed instead of silently doing nothing.
+`--dry-run` is accepted for symmetry and is the default. Any other argument is
+a usage error (exit `64`), so a script written against a different contract
+fails closed instead of silently doing nothing.
 
 ## Flags
 
 | Flag | Meaning |
 |---|---|
-| `--dry-run` | Explicit form of the default. Nothing is written either way. |
+| `--dry-run` | Explicit form of the default. Nothing is written. |
+| `--confirm <plan_sha256>` | Apply the exact plan whose hash the fresh dry run printed. The planner runs again; a hash mismatch, stale plan, or state change refuses with exit `3` and changes nothing. Requires one layer (not `--layer all`) and cannot be combined with `--dry-run`. |
 | `--keep-data` | Preserve Rig runtime state (see below). Scoped to the layer. |
-| `--json` | The planner's document under `plan`, plus the `{ok, command, layer}` envelope. |
+| `--json` | The planner's document under `plan`, plus the `{ok, command, layer}` envelope. On `--confirm`, adds `executed` and `quarantine`. |
 | `--layer project` | The project layer. This is the default. |
 | `--layer global:claude` | The Claude global layer (`$CLAUDE_CONFIG_DIR`, default `~/.claude`). |
 | `--layer global:codex` | The Codex global layer, resolved exactly as the installer does (`~/.agents` for the manifest root, `$HOME` as the path base when `CODEX_HOME` is unset). |
@@ -34,9 +37,59 @@ A project uninstall never includes a global layer. Global layers are shared
 across every Rig project on the machine, so they are only ever selected
 explicitly. `--layer all` is an explicit request, not an implicit one.
 
-Exit codes: `0` the plan is clean, `3` at least one path was refused, `64` bad
-arguments, `69` the planner or a layer's state is unavailable, `70` a plan could
-not be read.
+Exit codes: `0` the plan is clean (or the confirmed execution succeeded), `3`
+at least one path was refused or the confirmation hash/state did not match,
+`64` bad arguments, `69` the planner or a layer's state is unavailable, `70` a
+plan could not be read or the confirmed execution failed.
+
+## Confirmed actuator (quarantine-first)
+
+`rig uninstall --confirm <plan_sha256>` is the destructive step. It never
+deletes without quarantining:
+
+1. Re-run the planner from the recorded baseline, manifest, and current tree.
+   The freshly computed `plan_sha256` must equal the supplied hash exactly. A
+   refused plan is never executed.
+2. Preflight every `delete` and `restore` row against the current tree with
+   `lstat` and recorded hashes. Anything changed since the plan, any symlinked
+   ancestor, or a missing/mismatched baseline blob refuses the whole run with
+   exit `3` before any path is moved.
+3. Move every `delete` path (unchanged Rig files, empty Rig-created
+   directories, created merged configs, and removable AGENTS blocks) into a
+   quarantine stash. Nothing is unlinked. For a `restore` row, move the current
+   path into quarantine first and then write the recorded `before` bytes from
+   the baseline blob (mode preserved), restore a recorded symlink target, or
+   remove the exact recorded ignore line. Paths the planner marks `keep`,
+   including unbaselined paths and user-edited files, are left in place.
+
+The quarantine stash uses the same layout as upgrade retention:
+`<base>/.rig-backup/.quarantine/<stamp>/uninstall/<row path>`, with a
+`manifest.json` readable by `rig upgrade quarantine list`. `<base>` is the
+project root for a repo-tracked project, the external Rig directory for
+external/stealth tracking (`rig_dir`), and `$HOME` (or the relocated root's
+parent) for a global layer.
+
+`--json` reports each action that actually ran and where its bytes went:
+
+```json
+{
+  "ok": true,
+  "command": "uninstall",
+  "dry_run": false,
+  "confirm": "<plan_sha256>",
+  "executed": [
+    {"path": ".claude/commands/rig-run.md", "action": "delete",
+     "reason": "rig-owned-unchanged", "quarantined": "<stamp dir>/uninstall/.claude/commands/rig-run.md"},
+    {"path": ".claude/settings.json", "action": "restore",
+     "reason": "merged-config-restore", "restored": true,
+     "quarantined": "<stamp dir>/uninstall/.claude/settings.json"}
+  ],
+  "quarantine": {"base": "<base>", "stamp": "<stamp>", "dir": "<stamp dir>", "manifest": "<stamp dir>/manifest.json"}
+}
+```
+
+A confirmed run with no `delete`/`restore` rows is a successful no-op with an
+empty `executed` list and `quarantine: null`.
 
 ## Where the evidence comes from
 
@@ -142,10 +195,9 @@ its own explicit decision for that machine-level data; it is not implied by
 
 ## What remains open
 
-This slice ships the user-facing verb over the shipped planner. Still open on
-[#1075](https://github.com/laudtetteh/the-rig/issues/1075):
+This slice ships the destructive actuator over the shipped planner. Still open
+on [#1075](https://github.com/laudtetteh/the-rig/issues/1075):
 
-- the destructive actuator with quarantine and an explicit `--confirm <plan_sha256>`;
 - surgical JSON/TOML unmerge for an edited merged config (currently `keep`);
 - removing an emptied Rig directory, `.rigpath`, and the bottom-up delete order;
 - the `.rig/VIBE.md` touch set: a project install copies the voice contract from

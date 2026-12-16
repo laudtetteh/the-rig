@@ -50,7 +50,7 @@ Commands:
   rig upgrade reports prune List, plan, or quarantine upgrade reports
   rig upgrade backups prune Plan or quarantine old .rig-backup transactions
   rig upgrade quarantine    List, restore, or purge quarantined upgrade state
-  rig uninstall             Plan a clean uninstall; never writes in this version
+  rig uninstall             Plan a clean uninstall; quarantine-first with --confirm
   rig codex                 Launch Codex with Rig context
   rig claude                Launch Claude Code with Rig context
   rig base-remote           Print the configured base remote (default origin)
@@ -281,35 +281,42 @@ EOF
     uninstall) cat <<'EOF'
 Usage: rig uninstall [--dry-run] [--keep-data] [--json]
                      [--layer project|global:claude|global:codex|all]
+                     [--confirm <plan_sha256>]
 
 Plans a clean uninstall from the recorded pre-install baseline, the install
-manifest, and the current tree. Nothing is written: --dry-run is the only mode
-this version has, and the destructive actuator is a later slice of #1075.
+manifest, and the current tree. Default is a dry run: nothing is written and
+--dry-run is accepted for symmetry. --confirm <plan_sha256> applies the exact
+plan whose sha256 a fresh dry run printed; the planner runs again and refuses
+with exit 3 if the hash differs or anything changed since the plan.
 
 Every path is classified from evidence, never guessed:
   Remove    Rig installed it and the bytes still match what it installed.
+            Confirmed removal moves the path into a quarantine stash under
+            <base>/.rig-backup/.quarantine/<stamp>/; nothing is unlinked.
   Restore   The path existed before the install; its recorded pre-install
-            bytes are what a future actuator would put back.
+            bytes are put back from the baseline blob (the current bytes are
+            quarantined first).
   Left      User-owned prose (CLAUDE.md, memory, tasks, feature docs), a shared
             directory, anything edited since install, or a path the installer
             manages but never baselined. Left in place, never destroyed.
   Refused   The whole layer has no baseline (or an incomplete one), a symlink,
             a case collision, or a path outside both anchors. Only a refusal
-            makes the plan exit 3.
+            makes the plan exit 3, and a refused plan is never executed.
 
 --layer defaults to project. A project uninstall never touches a global layer:
 global:claude and global:codex are explicit, and `all` selects project plus
-both. --keep-data preserves the Rig runtime state the installer writes under
-the project Rig directory: upgrade-reports/, upgrade-conflicts/, backups/,
-preflight-snapshots/, .rig-backup/, memory/sessions/, memory/tips/, and
-memory/agent-artifacts.jsonl. User prose is kept regardless: it is user-owned,
-not Rig data.
+both. --confirm requires a single layer (not `all`). --keep-data preserves the
+Rig runtime state the installer writes under the project Rig directory:
+upgrade-reports/, upgrade-conflicts/, backups/, preflight-snapshots/,
+.rig-backup/, memory/sessions/, memory/tips/, and memory/agent-artifacts.jsonl.
+User prose is kept regardless: it is user-owned, not Rig data.
 
 Set RIG_INSTALLER_SRC to a Rig installer checkout when the project is not the
 installer source (installer/uninstall-plan.py is required).
 
-Exit codes: 0 plan is clean, 3 at least one path refused, 64 bad arguments,
-69 the planner or a layer's state is unavailable, 70 a plan could not be read.
+Exit codes: 0 plan clean or confirmed execution succeeded, 3 refused (a path
+or plan hash mismatch/stale state), 64 bad arguments, 69 the planner or a
+layer's state is unavailable, 70 a plan could not be read or execution failed.
 EOF
       ;;
     session) cat <<'EOF'
@@ -11184,10 +11191,16 @@ uninstall() {
   RIG_UNINSTALL_CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}" \
   RIG_UNINSTALL_CODEX_HOME="${CODEX_HOME:-}" \
     python3 - "$@" <<'PY'
+import hashlib
 import json
 import os
+import posixpath
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = os.path.realpath(os.environ["RIG_UNINSTALL_ROOT"])
 RIG_DIR = os.path.realpath(os.environ["RIG_UNINSTALL_RIG_DIR"])
@@ -11209,6 +11222,8 @@ SECTIONS = (
 args = sys.argv[1:]
 AS_JSON = "--json" in args
 KEEP_DATA = "--keep-data" in args
+DRY_FLAG = "--dry-run" in args
+CONFIRM = None
 layer_mode = "project"
 
 
@@ -11240,10 +11255,22 @@ while index < len(args):
         layer_mode = args[index + 1]
         index += 2
         continue
+    if argument == "--confirm":
+        if index + 1 >= len(args) or not args[index + 1] or args[index + 1].startswith("-"):
+            fail("usage", "--confirm requires the plan sha256 from a dry run")
+        if CONFIRM is not None:
+            fail("usage", "--confirm may be given only once")
+        CONFIRM = args[index + 1]
+        index += 2
+        continue
     fail("usage", "unexpected argument: %s" % argument)
 
 if layer_mode not in LAYER_NAMES + ("all",):
     fail("usage", "--layer must be project, global:claude, global:codex, or all")
+if CONFIRM is not None and layer_mode == "all":
+    fail("usage", "--confirm requires a single --layer (project, global:claude, or global:codex)")
+if CONFIRM is not None and DRY_FLAG:
+    fail("usage", "--dry-run and --confirm are mutually exclusive")
 
 if not os.path.isfile(PLANNER):
     fail("unavailable", "set RIG_INSTALLER_SRC to a Rig installer checkout "
@@ -11356,16 +11383,493 @@ def plan_layer(layer):
     }
 
 
-selected = LAYER_NAMES if layer_mode == "all" else (layer_mode,)
-layers = [project_layer() if name == "project" else global_layer(name.split(":", 1)[1])
-          for name in selected]
-results = [plan_layer(layer) for layer in layers]
-blocked = any(row["plan"] and row["plan"].get("status") != "ok" for row in results)
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-def render(row, lines):
+def _content_hash(path):
+    """Content digest matching rig upgrade quarantine (file, symlink, or tree)."""
+    if os.path.islink(path):
+        target = os.readlink(path)
+        return hashlib.sha256(
+            b"link\0" + target.encode("utf-8", "surrogateescape")
+        ).hexdigest()
+    if os.path.isdir(path):
+        digest = hashlib.sha256()
+        for directory, dirnames, filenames in os.walk(path):
+            dirnames.sort()
+            filenames.sort()
+            base = os.path.relpath(directory, path)
+            if base != ".":
+                digest.update(b"D\0" + base.encode("utf-8", "surrogateescape") + b"\0")
+            for name in filenames:
+                full = os.path.join(directory, name)
+                leaf_rel = os.path.relpath(full, path)
+                digest.update(b"F\0" + leaf_rel.encode("utf-8", "surrogateescape") + b"\0")
+                if os.path.islink(full):
+                    target = os.readlink(full)
+                    leaf = hashlib.sha256(
+                        b"link\0" + target.encode("utf-8", "surrogateescape")
+                    ).hexdigest()
+                else:
+                    leaf_digest = hashlib.sha256()
+                    with open(full, "rb") as handle:
+                        for chunk in iter(lambda: handle.read(1048576), b""):
+                            leaf_digest.update(chunk)
+                    leaf = leaf_digest.hexdigest()
+                digest.update(leaf.encode("ascii") + b"\0")
+        return digest.hexdigest()
+    return _sha256_file(path)
+
+
+def _safe_rel(path):
+    if not isinstance(path, str) or not path:
+        return False
+    if any(char in path for char in ("\x00", "\n", "\r", "\t", "\\")):
+        return False
+    if path.startswith(("/", "~")):
+        return False
+    if posixpath.normpath(path) != path or path in (".", ".."):
+        return False
+    return not any(part in ("", ".", "..") for part in path.split("/"))
+
+
+def _resolve_row(layer, path):
+    """Resolve one plan row the same way the planner read it, refusing links."""
+    root = os.path.realpath(layer["root"])
+    rig_dir = layer.get("rig_dir")
+    base = root
+    rel = path
+    prefix = ".rig"
+    if rig_dir and (path == prefix or path.startswith(prefix + "/")):
+        base = os.path.realpath(rig_dir)
+        rel = path[len(prefix) + 1:] if path.startswith(prefix + "/") else ""
+    if rel:
+        destination = os.path.normpath(os.path.join(base, rel))
+        if not (destination == base or destination.startswith(base + os.sep)):
+            return None
+        current = base
+        for part in rel.split("/")[:-1]:
+            current = os.path.join(current, part)
+            if os.path.islink(current):
+                return None
+    else:
+        destination = base
+    return base, rel, destination
+
+
+def _baseline_entry(baseline, layer, path):
+    if not isinstance(baseline, dict):
+        return None
+    merged = baseline.get("merged_configs")
+    if isinstance(merged, dict) and isinstance(merged.get(path), dict):
+        return merged[path]
+    block = baseline.get("agents_block")
+    if isinstance(block, dict) and block.get("path") == path:
+        return block
+    paths = baseline.get("paths")
+    if isinstance(paths, dict) and isinstance(paths.get(path), dict):
+        return paths[path]
+    rig_paths = baseline.get("rig_paths")
+    if layer.get("rig_dir") and isinstance(rig_paths, dict) and path.startswith(".rig/"):
+        crumb = path[len(".rig/"):]
+        if isinstance(rig_paths.get(crumb), dict):
+            return rig_paths[crumb]
+    return None
+
+
+def _before_blob(layer, baseline, path):
+    entry = _baseline_entry(baseline, layer, path)
+    if not isinstance(entry, dict):
+        return None, "no-baseline-record", None
+    before = entry.get("before")
+    if not isinstance(before, dict) or before.get("state") != "file":
+        return None, "no-before-bytes", None
+    digest = before.get("sha256")
+    recorded = entry.get("before_blob")
+    if not isinstance(digest, str) or not isinstance(recorded, str) or recorded != digest:
+        return None, "no-before-blob", None
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        return None, "invalid-before-blob", None
+    blob_dir = os.path.splitext(os.path.abspath(layer["baseline"]))[0] + ".blobs"
+    candidate = os.path.join(blob_dir, digest)
+    if os.path.islink(candidate) or not os.path.isfile(candidate):
+        return None, "missing-before-blob", None
+    try:
+        with open(candidate, "rb") as handle:
+            payload = handle.read()
+    except OSError:
+        return None, "unreadable-before-blob", None
+    if hashlib.sha256(payload).hexdigest() != digest:
+        return None, "before-blob-mismatch", None
+    return payload, None, candidate
+
+
+def prepare_operations(layer, plan_document):
+    """Validate every executable row against the current tree before any move."""
+    baseline = read_json(layer["baseline"])
+    if not isinstance(baseline, dict):
+        return [], [{"path": None, "reason": "missing-baseline"}]
+    ignore_lines = baseline.get("ignore_lines") or []
+    operations, refused = [], []
+    for row in plan_document.get("rows", []):
+        action = row.get("action")
+        if action not in ("delete", "restore"):
+            continue
+        path = row.get("path")
+        reason = row.get("reason")
+        if not _safe_rel(path):
+            refused.append({"path": path, "reason": "unsafe-path"})
+            continue
+        resolved = _resolve_row(layer, path)
+        if resolved is None:
+            refused.append({"path": path, "reason": "symlink-or-escape"})
+            continue
+        base, rel, source = resolved
+        try:
+            info = os.lstat(source)
+        except OSError:
+            refused.append({"path": path, "reason": "state-changed"})
+            continue
+        operation = {
+            "row": row, "action": action, "path": path, "reason": reason,
+            "base": base, "rel": rel, "source": source,
+        }
+        if action == "delete":
+            if reason == "rig-created-dir":
+                if os.path.islink(source) or not stat.S_ISDIR(info.st_mode):
+                    refused.append({"path": path, "reason": "state-changed"})
+                    continue
+                try:
+                    if os.listdir(source):
+                        refused.append({"path": path, "reason": "state-changed"})
+                        continue
+                except OSError:
+                    refused.append({"path": path, "reason": "state-changed"})
+                    continue
+                operation["kind"] = "delete-dir"
+            else:
+                if os.path.islink(source) or not stat.S_ISREG(info.st_mode):
+                    refused.append({"path": path, "reason": "state-changed"})
+                    continue
+                after = row.get("after") if isinstance(row.get("after"), dict) else {}
+                expected = after.get("sha256")
+                if not isinstance(expected, str) or not expected:
+                    refused.append({"path": path, "reason": "state-changed"})
+                    continue
+                try:
+                    current = _sha256_file(source)
+                except OSError:
+                    refused.append({"path": path, "reason": "state-changed"})
+                    continue
+                if current != expected:
+                    refused.append({"path": path, "reason": "state-changed"})
+                    continue
+                operation["kind"] = "delete-file"
+            operations.append(operation)
+            continue
+        # restore
+        if reason == "ignore-line-remove":
+            if os.path.islink(source) or not stat.S_ISREG(info.st_mode):
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            try:
+                with open(source, "rb") as handle:
+                    raw = handle.read()
+                text = raw.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                refused.append({"path": path, "reason": "unreadable-source"})
+                continue
+            records = [
+                record for record in ignore_lines
+                if isinstance(record, dict) and record.get("file") == path
+            ]
+            if not records:
+                refused.append({"path": path, "reason": "missing-ignore-record"})
+                continue
+            lines = text.splitlines(keepends=True)
+            bad = False
+            for record in records:
+                line = record.get("line")
+                pre_count = record.get("pre_count", 0)
+                if not isinstance(line, str) or not isinstance(pre_count, int):
+                    bad = True
+                    break
+                count = sum(1 for item in lines if item.rstrip("\r\n") == line)
+                if count != pre_count + 1:
+                    bad = True
+                    break
+            if bad:
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            new_lines = list(lines)
+            for record in records:
+                wanted = record["line"]
+                for index in range(len(new_lines) - 1, -1, -1):
+                    if new_lines[index].rstrip("\r\n") == wanted:
+                        new_lines.pop(index)
+                        break
+            operation["kind"] = "restore-ignore-lines"
+            operation["payload"] = "".join(new_lines).encode("utf-8")
+            operation["mode"] = stat.S_IMODE(info.st_mode)
+            operations.append(operation)
+            continue
+        before = row.get("before") if isinstance(row.get("before"), dict) else {}
+        before_state = before.get("state")
+        if before_state == "symlink":
+            if not os.path.islink(source):
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            after = row.get("after") if isinstance(row.get("after"), dict) else {}
+            try:
+                target_now = os.readlink(source)
+            except OSError:
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            if after.get("target") is not None and target_now != after.get("target"):
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            target = before.get("target")
+            if not isinstance(target, str):
+                refused.append({"path": path, "reason": "no-before-target"})
+                continue
+            operation["kind"] = "restore-symlink"
+            operation["target"] = target
+            operations.append(operation)
+            continue
+        if before_state != "file":
+            refused.append({"path": path, "reason": "unrestorable-before-state"})
+            continue
+        if os.path.islink(source) or not stat.S_ISREG(info.st_mode):
+            refused.append({"path": path, "reason": "state-changed"})
+            continue
+        after = row.get("after") if isinstance(row.get("after"), dict) else {}
+        expected = after.get("sha256")
+        if not isinstance(expected, str) or not expected:
+            refused.append({"path": path, "reason": "state-changed"})
+            continue
+        try:
+            current = _sha256_file(source)
+        except OSError:
+            refused.append({"path": path, "reason": "state-changed"})
+            continue
+        if current != expected:
+            refused.append({"path": path, "reason": "state-changed"})
+            continue
+        payload, error, blob = _before_blob(layer, baseline, path)
+        if error:
+            refused.append({"path": path, "reason": error})
+            continue
+        mode = before.get("mode")
+        try:
+            operation["mode"] = int(mode, 8) if isinstance(mode, str) else stat.S_IMODE(info.st_mode)
+        except ValueError:
+            operation["mode"] = stat.S_IMODE(info.st_mode)
+        operation["kind"] = "restore-file"
+        operation["payload"] = payload
+        operation["restored_from"] = blob
+        operations.append(operation)
+    return operations, refused
+
+
+def quarantine_base(layer):
+    """The same base rig upgrade quarantine uses for this layer."""
+    root = os.path.realpath(layer["root"])
+    if layer["layer"] == "project":
+        rig_dir = layer.get("rig_dir")
+        if rig_dir and os.path.realpath(rig_dir) != os.path.realpath(
+            os.path.join(root, ".rig")
+        ):
+            return os.path.realpath(rig_dir)
+        return root
+    if root == HOME or root.startswith(HOME.rstrip(os.sep) + os.sep):
+        return HOME
+    return os.path.dirname(root)
+
+
+def _allocate_stamp(quarantine_root):
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    attempt = 1
+    candidate = stamp
+    while True:
+        path = os.path.join(quarantine_root, candidate)
+        if not os.path.lexists(path):
+            try:
+                os.mkdir(path)
+                return candidate, path
+            except FileExistsError:
+                pass
+        attempt += 1
+        if attempt > 999:
+            raise OSError("could not allocate a quarantine stamp under %s" % quarantine_root)
+        candidate = "%s_%d" % (stamp, attempt)
+
+
+def execute_operations(layer, plan_document, operations):
+    """Quarantine-first execution. Returns execution details or raises."""
+    if not operations:
+        return {"executed": [], "quarantine": None}
+    base = quarantine_base(layer)
+    quarantine_root = os.path.join(base, ".rig-backup", ".quarantine")
+    os.makedirs(quarantine_root, exist_ok=True)
+    if os.path.islink(quarantine_root) or not os.path.isdir(quarantine_root):
+        raise OSError("quarantine root is not a directory: %s" % quarantine_root)
+    stamp, stamp_dir = _allocate_stamp(quarantine_root)
+    manifest_path = os.path.join(stamp_dir, "manifest.json")
+    entries = []
+
+    def write_manifest():
+        document = {
+            "schema_version": 1,
+            "kind": "rig-upgrade-quarantine",
+            "stamp": stamp,
+            "base": base,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "source": "rig-uninstall",
+            "layer": layer["layer"],
+            "plan_sha256": plan_document.get("plan_sha256"),
+            "entries": entries,
+        }
+        temporary = os.path.join(stamp_dir, ".manifest.tmp.%d" % os.getpid())
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(document, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, manifest_path)
+
+    def restore_written_bytes(op, destination):
+        """Best-effort rollback of one restore after its current was quarantined."""
+        source = op["source"]
+        if os.path.lexists(source):
+            aborted_dir = os.path.join(stamp_dir, "aborted")
+            os.makedirs(aborted_dir, exist_ok=True)
+            aborted = os.path.join(aborted_dir, *op["path"].split("/"))
+            os.makedirs(os.path.dirname(aborted), exist_ok=True)
+            if os.path.lexists(aborted):
+                suffix = 1
+                while os.path.lexists("%s.%d" % (aborted, suffix)):
+                    suffix += 1
+                aborted = "%s.%d" % (aborted, suffix)
+            shutil.move(source, aborted)
+        if os.path.lexists(destination):
+            os.makedirs(os.path.dirname(source), exist_ok=True)
+            shutil.move(destination, source)
+
+    completed = []
+    try:
+        for op in operations:
+            source = op["source"]
+            rel_store = op["path"]
+            stored_rel = posixpath.join("uninstall", rel_store)
+            destination = os.path.join(stamp_dir, *stored_rel.split("/"))
+            entry = {
+                "path": source,
+                "stored_as": stored_rel,
+                "category": "uninstall",
+                "base": base,
+                "state": "pending",
+                "action": op["action"],
+                "reason": op["reason"],
+                "sha256": _content_hash(source),
+            }
+            entries.append(entry)
+            write_manifest()
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            if os.path.lexists(destination):
+                raise OSError("quarantine destination already exists: %s" % destination)
+            shutil.move(source, destination)
+            if op["kind"] in ("restore-file", "restore-ignore-lines"):
+                parent = os.path.dirname(source)
+                os.makedirs(parent, exist_ok=True)
+                descriptor, temporary = tempfile.mkstemp(
+                    prefix=".rig-uninstall-restore.", dir=parent
+                )
+                try:
+                    os.fchmod(descriptor, op.get("mode", 0o644))
+                    with os.fdopen(descriptor, "wb") as handle:
+                        descriptor = None
+                        handle.write(op["payload"])
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(temporary, source)
+                    temporary = None
+                finally:
+                    if descriptor is not None:
+                        os.close(descriptor)
+                    if temporary is not None:
+                        try:
+                            os.unlink(temporary)
+                        except FileNotFoundError:
+                            pass
+            elif op["kind"] == "restore-symlink":
+                os.symlink(op["target"], source)
+            entry["state"] = "moved"
+            completed.append(op)
+            write_manifest()
+    except OSError as exc:
+        for op in reversed(completed):
+            destination = os.path.join(stamp_dir, "uninstall", *op["path"].split("/"))
+            try:
+                if op["action"] == "delete":
+                    if os.path.lexists(destination) and not os.path.lexists(op["source"]):
+                        os.makedirs(os.path.dirname(op["source"]), exist_ok=True)
+                        shutil.move(destination, op["source"])
+                else:
+                    restore_written_bytes(op, destination)
+            except OSError:
+                pass
+        try:
+            write_manifest()
+        except OSError:
+            pass
+        raise OSError("%s (quarantine: %s)" % (exc, stamp_dir))
+
+    executed = []
+    for entry in entries:
+        if entry.get("state") != "moved":
+            continue
+        source = entry["path"]
+        row_match = next((op for op in operations if op["source"] == source), None)
+        record = {
+            "path": row_match["path"] if row_match else os.path.relpath(source, layer["root"]),
+            "action": row_match["action"] if row_match else entry.get("action"),
+            "reason": row_match["reason"] if row_match else entry.get("reason"),
+            "source": source,
+            "quarantined": os.path.join(stamp_dir, *entry["stored_as"].split("/")),
+            "stored_as": entry["stored_as"],
+        }
+        if row_match and row_match["action"] == "restore":
+            record["restored"] = True
+            if row_match["kind"] == "restore-file":
+                record["restored_from"] = row_match.get("restored_from")
+            elif row_match["kind"] == "restore-symlink":
+                record["restored_target"] = row_match.get("target")
+            else:
+                record["restored_from"] = "ignore_lines"
+        executed.append(record)
+    return {
+        "executed": executed,
+        "quarantine": {
+            "base": base,
+            "stamp": stamp,
+            "dir": stamp_dir,
+            "manifest": manifest_path,
+        },
+    }
+
+
+def render(row, lines, confirmed=False):
     plan = row["plan"]
-    lines.append("Uninstall plan (%s) - dry run, nothing will be written" % row["layer"])
+    if confirmed:
+        lines.append("Uninstall plan (%s) - confirmed" % row["layer"])
+    else:
+        lines.append(
+            "Uninstall plan (%s) - dry run, nothing will be written" % row["layer"]
+        )
     lines.append("  root      %s" % row["root"])
     if row.get("rig_dir"):
         lines.append("  rig dir   %s" % row["rig_dir"])
@@ -11398,6 +11902,108 @@ def render(row, lines):
     lines.append("plan sha256 %s" % plan.get("plan_sha256"))
 
 
+selected = LAYER_NAMES if layer_mode == "all" else (layer_mode,)
+layers = [project_layer() if name == "project" else global_layer(name.split(":", 1)[1])
+          for name in selected]
+results = [plan_layer(layer) for layer in layers]
+blocked = any(row["plan"] and row["plan"].get("status") != "ok" for row in results)
+
+if CONFIRM is not None:
+    layer = layers[0]
+    result = results[0]
+    plan_document = result.get("plan")
+
+    def confirm_failure(code, message, status=3, extra=None):
+        payload = {
+            "ok": False,
+            "command": "uninstall",
+            "dry_run": False,
+            "confirm": CONFIRM,
+            "keep_data": KEEP_DATA,
+            "error": code,
+            "message": message,
+        }
+        payload.update(result)
+        if extra:
+            payload.update(extra)
+        if AS_JSON:
+            print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+        else:
+            sys.stderr.write("rig: %s\n" % message)
+        sys.exit(status)
+
+    if not result.get("installed") or not isinstance(plan_document, dict):
+        confirm_failure(
+            "nothing-to-confirm",
+            "no Rig install is recorded for the %s layer" % layer["layer"],
+        )
+    if plan_document.get("status") != "ok" or blocked:
+        confirm_failure(
+            "plan-refused",
+            "the fresh plan refuses at least one path; nothing was changed",
+            extra={"plan_sha256": plan_document.get("plan_sha256")},
+        )
+    fresh_hash = plan_document.get("plan_sha256")
+    if CONFIRM != fresh_hash:
+        confirm_failure(
+            "plan-mismatch",
+            "confirmation hash does not match the fresh plan (%s); the tree or "
+            "plan changed since the dry run" % fresh_hash,
+            extra={"expected": fresh_hash, "plan_sha256": fresh_hash},
+        )
+    operations, refused_rows = prepare_operations(layer, plan_document)
+    if refused_rows:
+        confirm_failure(
+            "state-changed",
+            "the tree changed or recorded evidence is unavailable; nothing was changed",
+            extra={"refused": refused_rows, "plan_sha256": fresh_hash},
+        )
+    try:
+        outcome = execute_operations(layer, plan_document, operations)
+    except OSError as exc:
+        confirm_failure(
+            "actuator-failed",
+            "uninstall failed while applying the plan: %s" % exc,
+            status=70,
+            extra={"plan_sha256": fresh_hash},
+        )
+    if AS_JSON:
+        payload = {
+            "ok": True,
+            "command": "uninstall",
+            "dry_run": False,
+            "confirm": CONFIRM,
+            "keep_data": KEEP_DATA,
+            "plan_sha256": fresh_hash,
+            "executed": outcome["executed"],
+            "quarantine": outcome["quarantine"],
+        }
+        payload.update(result)
+        if payload.get("rig_dir") is None:
+            payload.pop("rig_dir", None)
+        print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    else:
+        lines = []
+        render(result, lines, confirmed=True)
+        lines.append("")
+        if outcome["executed"]:
+            lines.append("Executed (%d)" % len(outcome["executed"]))
+            for item in outcome["executed"]:
+                detail = "restored" if item.get("restored") else "quarantined"
+                lines.append("  %s  %s  [%s]  %s -> %s"
+                             % (item["action"].upper(), item["path"], item["reason"],
+                                detail, item["quarantined"]))
+        else:
+            lines.append("Nothing to execute: the plan had no delete or restore rows.")
+        if outcome["quarantine"]:
+            lines.append("")
+            lines.append("Quarantine: %s" % outcome["quarantine"]["dir"])
+            lines.append("Manifest:   %s" % outcome["quarantine"]["manifest"])
+            lines.append("Restore or inspect with: rig upgrade quarantine list")
+        sys.stdout.write("\n".join(lines).rstrip() + "\n")
+    sys.exit(0)
+
+
 if AS_JSON:
     if len(results) == 1:
         payload = {"ok": not blocked, "command": "uninstall", "dry_run": True,
@@ -11414,7 +12020,7 @@ else:
     for row in results:
         render(row, lines)
         lines.append("")
-    lines.append("No changes were made: this version plans only and never writes.")
+    lines.append("No changes were made: the default is a dry run. Re-run with --confirm <plan sha256> to apply.")
     if KEEP_DATA:
         lines.append("--keep-data preserves Rig runtime state under the project Rig directory.")
     sys.stdout.write("\n".join(lines).rstrip() + "\n")

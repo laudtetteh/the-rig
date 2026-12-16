@@ -156,8 +156,12 @@ PY
     *) echo "help omits --keep-data"; return 1 ;;
   esac
   case "$output" in
-    *"never writes"*|*"Nothing is written"*) ;;
-    *) echo "help lost the no-write sentence"; return 1 ;;
+    *"--confirm"*) ;;
+    *) echo "help omits --confirm"; return 1 ;;
+  esac
+  case "$output" in
+    *"never writes"*|*"nothing is written"*|*"Nothing is written"*) ;;
+    *) echo "help lost the default no-write sentence"; return 1 ;;
   esac
 }
 
@@ -777,4 +781,358 @@ assert failure["error"] == "unavailable", failure["error"]
 assert "RIG_INSTALLER_SRC" in failure["message"], failure["message"]
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+# ── Confirmed actuator (#1075) ─────────────────────────────────────────────
+# Every actuator test works on a private copy of a fixture built above, or a
+# small synthetic baseline, so confirm never mutates the shared dry-run tree.
+
+copy_uninstall_fixture() {
+  local source_project="$1" source_rig="$2" destination="$3"
+  mkdir -p "$destination"
+  cp -R "$source_project" "$destination/project"
+  cp -R "$source_rig" "$destination/rig"
+  printf '%s\n' "$destination/rig" > "$destination/project/.rigpath"
+}
+
+confirmation_hash() {
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["plan"]["plan_sha256"])'
+}
+
+@test "confirm applies the exact external plan and quarantines every removal" {
+  fixture="$BATS_TEST_TMPDIR/confirm-external"
+  copy_uninstall_fixture "$PROJECT" "$EXTERNAL" "$fixture"
+  project="$fixture/project"
+  rig="$fixture/rig"
+  target="$project/.claude/commands/rig-run.md"
+  before_sha="$(python3 - "$target" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$project"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  [ -n "$plan_hash" ]
+
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$project" "$rig" "$target" "$before_sha" "$plan_hash" "$output" <<'PY'
+import hashlib, json, os, sys
+project, rig, target, before_sha, plan_hash = sys.argv[1:6]
+doc = json.loads(sys.argv[6])
+assert doc["ok"] is True, doc
+assert doc["command"] == "uninstall", doc
+assert doc["dry_run"] is False, doc
+assert doc["confirm"] == plan_hash, doc
+assert doc["plan_sha256"] == plan_hash, doc
+assert doc["plan"]["plan_sha256"] == plan_hash, doc
+assert doc["keep_data"] is False, doc
+
+executed = {item["path"]: item for item in doc["executed"]}
+row = executed[".claude/commands/rig-run.md"]
+assert (row["action"], row["reason"]) == ("delete", "rig-owned-unchanged"), row
+assert os.path.isfile(row["quarantined"]), row
+assert hashlib.sha256(open(row["quarantined"], "rb").read()).hexdigest() == before_sha
+assert not os.path.lexists(os.path.join(project, ".claude", "commands", "rig-run.md"))
+
+stash = doc["quarantine"]
+real_rig = os.path.realpath(rig)
+assert os.path.realpath(stash["base"]) == real_rig, stash
+expected_root = os.path.join(real_rig, ".rig-backup", ".quarantine")
+assert os.path.realpath(os.path.dirname(stash["dir"])) == expected_root, stash
+assert os.path.isfile(stash["manifest"]), stash
+manifest = json.load(open(stash["manifest"]))
+assert manifest["kind"] == "rig-upgrade-quarantine", manifest
+assert manifest["source"] == "rig-uninstall", manifest
+assert manifest["plan_sha256"] == plan_hash, manifest
+stored = {os.path.realpath(entry["path"]): entry for entry in manifest["entries"]}
+target_key = os.path.realpath(target)
+assert target_key in stored, sorted(stored)
+assert stored[target_key]["stored_as"] == "uninstall/.claude/commands/rig-run.md", stored[target_key]
+assert stored[target_key]["state"] == "moved", stored[target_key]
+
+# Every planned delete was executed by move, never by unlink: each source is
+# gone and every quarantined copy exists with recorded bytes.
+for item in doc["plan"]["rows"]:
+    if item["action"] != "delete":
+        continue
+    assert item["path"] in executed, item
+    assert os.path.lexists(executed[item["path"]]["quarantined"]), executed[item["path"]]
+# Unbaselined / user-owned paths remain.
+assert os.path.isfile(os.path.join(project, "CLAUDE.md"))
+for item in doc["plan"]["rows"]:
+    if item["action"] in ("keep", "ignore") and item["reason"] in (
+            "owner-user", "unbaselined", "unbaselined-unowned"):
+        if item["path"].startswith(".rig/"):
+            disk = os.path.join(real_rig, item["path"][5:])
+        else:
+            disk = os.path.join(project, item["path"])
+        if item["reason"] != "already-removed":
+            assert os.path.lexists(disk), (item, disk)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "confirm refuses a mutated hash or any change since the dry run without writing" {
+  fixture="$BATS_TEST_TMPDIR/confirm-mutated"
+  copy_uninstall_fixture "$PROJECT" "$EXTERNAL" "$fixture"
+  project="$fixture/project"
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$project"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  before_project="$(tree_snapshot "$project")"
+  before_rig="$(tree_snapshot "$fixture/rig")"
+
+  mutated="$plan_hash"
+  case "$mutated" in
+    *0) mutated="${mutated%0}1" ;;
+    *) mutated="${mutated%?}0" ;;
+  esac
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$mutated"
+  [ "$status" -eq 3 ]
+  run python3 - "$output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["ok"] is False, doc
+assert doc["dry_run"] is False, doc
+assert doc["error"] == "plan-mismatch", doc
+assert isinstance(doc["expected"], str) and len(doc["expected"]) == 64, doc
+assert doc["plan"]["plan_sha256"] == doc["expected"], doc
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$before_project" = "$(tree_snapshot "$project")" ]
+  [ "$before_rig" = "$(tree_snapshot "$fixture/rig")" ]
+
+  # Any tree change after the dry run changes the fresh plan hash and refuses.
+  printf '\n<!-- changed after plan -->\n' >> "$project/.claude/commands/rig-run.md"
+  changed_project="$(tree_snapshot "$project")"
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$plan_hash"
+  [ "$status" -eq 3 ]
+  run python3 - "$output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["error"] == "plan-mismatch", doc
+assert "executed" not in doc, doc
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$changed_project" = "$(tree_snapshot "$project")" ]
+  [ "$before_rig" = "$(tree_snapshot "$fixture/rig")" ]
+
+  # `--confirm` cannot authorize `--layer all`, and `--dry-run` conflicts.
+  run bash -c 'cd "$1" && bin/rig uninstall --layer all --confirm "$2" --json' _ "$project" "$plan_hash"
+  [ "$status" -eq 64 ]
+  run bash -c 'cd "$1" && bin/rig uninstall --dry-run --confirm "$2" --json' _ "$project" "$plan_hash"
+  [ "$status" -eq 64 ]
+}
+
+@test "confirm restores a pre-existing merged config and a modified Rig file from the recorded before-bytes" {
+  fixture="$BATS_TEST_TMPDIR/confirm-restore"
+  mkdir -p "$fixture/bin" "$fixture/.claude" "$fixture/.rig/memory/install-baseline.blobs"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  printf '{"permissions":{"allow":["Bash(ls:*)"]}}\n' > "$BATS_TEST_TMPDIR/settings-original.json"
+  printf '{"merged": true}\n' > "$fixture/.claude/settings.json"
+  printf 'user notes before\n' > "$BATS_TEST_TMPDIR/notes-original.txt"
+  printf 'rig text\n' > "$fixture/notes.txt"
+  python3 - "$fixture" "$BATS_TEST_TMPDIR/settings-original.json" "$BATS_TEST_TMPDIR/notes-original.txt" <<'PY'
+import hashlib, json, os, sys
+root, original_settings, original_notes = sys.argv[1:4]
+
+
+def digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def write_blob(payload):
+    blob_dir = os.path.join(root, ".rig", "memory", "install-baseline.blobs")
+    open(os.path.join(blob_dir, digest(payload)), "wb").write(payload)
+    return digest(payload)
+
+
+settings_before = open(original_settings, "rb").read()
+settings_after = open(os.path.join(root, ".claude", "settings.json"), "rb").read()
+notes_before = open(original_notes, "rb").read()
+notes_after = open(os.path.join(root, "notes.txt"), "rb").read()
+settings_blob = write_blob(settings_before)
+notes_blob = write_blob(notes_before)
+baseline = {
+    "schema_version": 1, "baseline": "complete", "complete": True,
+    "paths": {
+        "notes.txt": {
+            "before": {"state": "file", "sha256": notes_blob, "mode": "644",
+                       "size": len(notes_before)},
+            "before_blob": notes_blob,
+            "after": {"state": "file", "sha256": digest(notes_after), "mode": "644",
+                      "size": len(notes_after)},
+        },
+    },
+    "merged_configs": {
+        ".claude/settings.json": {
+            "before": {"state": "file", "sha256": settings_blob, "mode": "600",
+                       "size": len(settings_before)},
+            "before_blob": settings_blob,
+            "after": {"state": "file", "sha256": digest(settings_after), "mode": "644",
+                      "size": len(settings_after)},
+        },
+    },
+}
+manifest = {"schema_version": 1, "entries": {
+    "notes.txt": {"owner": "rig", "sha256": digest(notes_after)},
+    ".claude/settings.json": {"owner": "rig", "sha256": digest(settings_after)},
+}}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps(manifest, indent=2))
+PY
+  merged_sha="$(python3 - "$fixture/.claude/settings.json" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$fixture" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$fixture" "$BATS_TEST_TMPDIR/settings-original.json" \
+    "$BATS_TEST_TMPDIR/notes-original.txt" "$merged_sha" "$output" <<'PY'
+import hashlib, json, os, stat, sys
+project, before_settings, before_notes, merged_sha = sys.argv[1:5]
+doc = json.loads(sys.argv[5])
+assert doc["ok"] is True, doc
+executed = {item["path"]: item for item in doc["executed"]}
+settings_row = executed[".claude/settings.json"]
+assert (settings_row["action"], settings_row["reason"]) == (
+    "restore", "merged-config-restore"), settings_row
+assert settings_row.get("restored") is True, settings_row
+restored = open(os.path.join(project, ".claude", "settings.json"), "rb").read()
+assert restored == open(before_settings, "rb").read(), restored
+assert stat.S_IMODE(os.stat(os.path.join(
+    project, ".claude", "settings.json")).st_mode) == 0o600
+assert os.path.isfile(settings_row["quarantined"]), settings_row
+assert hashlib.sha256(open(settings_row["quarantined"], "rb").read()).hexdigest() == merged_sha
+
+notes_row = executed["notes.txt"]
+assert (notes_row["action"], notes_row["reason"]) == ("restore", "restore-baseline"), notes_row
+assert open(os.path.join(project, "notes.txt"), "rb").read() == open(before_notes, "rb").read()
+assert os.path.isfile(notes_row["quarantined"]), notes_row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "confirm --keep-data preserves the shipped runtime prefixes and quarantines the rest" {
+  fixture="$BATS_TEST_TMPDIR/confirm-keepdata"
+  mkdir -p "$fixture/bin" "$fixture/.rig/memory/sessions" \
+    "$fixture/.rig/memory/.rig-watch" "$fixture/.rig/memory/tips"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  printf 'session record' > "$fixture/.rig/memory/sessions/session-1.json"
+  printf '{"pid": 1}\n' > "$fixture/.rig/memory/.rig-watch/1.json"
+  printf 'tip\n' > "$fixture/.rig/memory/tips/delivered"
+  printf 'rig command\n' > "$fixture/.claude-command.md"
+  python3 - "$fixture" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+runtime = (
+    ".rig/memory/sessions/session-1.json",
+    ".rig/memory/.rig-watch/1.json",
+    ".rig/memory/tips/delivered",
+)
+removable = ".claude-command.md"
+
+
+def sha(rel):
+    return hashlib.sha256(open(os.path.join(root, rel), "rb").read()).hexdigest()
+
+
+paths, entries = {}, {}
+for rel in runtime + (removable,):
+    raw = open(os.path.join(root, rel), "rb").read()
+    paths[rel] = {
+        "before": {"state": "absent"},
+        "after": {"state": "file", "sha256": hashlib.sha256(raw).hexdigest(),
+                  "size": len(raw), "mode": "644"},
+    }
+    entries[rel] = {"owner": "rig", "sha256": hashlib.sha256(raw).hexdigest()}
+baseline = {"schema_version": 1, "baseline": "complete", "complete": True,
+            "paths": paths}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps({"schema_version": 1, "entries": entries}, indent=2))
+PY
+  run bash -c 'cd "$1" && bin/rig uninstall --keep-data --json' _ "$fixture"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run bash -c 'cd "$1" && bin/rig uninstall --keep-data --json --confirm "$2"' _ "$fixture" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$fixture" "$output" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+doc = json.loads(sys.argv[2])
+assert doc["ok"] is True, doc
+assert doc["keep_data"] is True, doc
+executed = {item["path"]: item for item in doc["executed"]}
+for rel in (".rig/memory/sessions/session-1.json",
+            ".rig/memory/.rig-watch/1.json",
+            ".rig/memory/tips/delivered"):
+    assert rel not in executed, (rel, executed.get(rel))
+    assert os.path.isfile(os.path.join(root, rel)), rel
+row = executed[".claude-command.md"]
+assert (row["action"], row["reason"]) == ("delete", "rig-owned-unchanged"), row
+assert not os.path.exists(os.path.join(root, ".claude-command.md"))
+assert os.path.isfile(row["quarantined"]), row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "confirm on the stealth fixture quarantines under the external rig tree and keeps unbaselined hooks" {
+  fixture="$BATS_TEST_TMPDIR/confirm-stealth"
+  copy_uninstall_fixture "$STEALTH_PROJECT" "$STEALTH_EXTERNAL" "$fixture"
+  project="$fixture/project"
+  rig="$fixture/rig"
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$project"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$project" "$rig" "$output" <<'PY'
+import json, os, sys
+project, rig = sys.argv[1:3]
+doc = json.loads(sys.argv[3])
+assert doc["ok"] is True, doc
+assert os.path.realpath(doc["quarantine"]["base"]) == os.path.realpath(rig)
+executed = {item["path"]: item for item in doc["executed"]}
+assert executed[".claude/commands/rig-run.md"]["action"] == "delete"
+assert not os.path.exists(os.path.join(project, ".claude", "commands", "rig-run.md"))
+for hook in ("commit-msg", "filter-commit-message-inplace.sh",
+             "post-commit", "post-merge", "pre-commit"):
+    path = ".git/hooks/" + hook
+    assert path not in executed, path
+    assert os.path.isfile(os.path.join(project, path)), path
+    row = next(r for r in doc["plan"]["rows"] if r["path"] == path)
+    assert (row["action"], row["reason"]) == ("keep", "unbaselined"), row
+vibe = os.path.join(rig, "VIBE.md")
+if os.path.isfile(vibe):
+    assert ".rig/VIBE.md" not in executed
+    assert os.path.isfile(vibe)
+assert os.path.isfile(os.path.join(rig, "processes", "SHIP_WORKFLOW.md")) is False
+assert ".rig/processes/SHIP_WORKFLOW.md" in executed
+entry = executed[".rig/processes/SHIP_WORKFLOW.md"]
+assert entry["quarantined"].startswith(os.path.join(doc["quarantine"]["dir"], "uninstall", ".rig")), entry
+assert os.path.isfile(entry["quarantined"]), entry
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 }
