@@ -104,6 +104,7 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `upgrade migrations` | yes | Read-only chain report; `--layer project\|all`, `--from VERSION`; exit 3 refused, 69 no state. |
 | `upgrade rollback` | yes | Dry run unless `--confirm ID`. |
 | `upgrade reports` | yes | `list [--global]` is read-only; `prune [--global]` is a dry-run plan and `--confirm` quarantines old reports. |
+| `upgrade conflicts` | yes | Dry-run plan; `prune` with `--confirm` quarantines old conflict-run directories. |
 | `upgrade backups` | yes | Dry-run plan; `--base`/`--include-global` select bases. |
 | `upgrade quarantine` | yes | `list`, `restore STAMP`, or `purge STAMP --confirm STAMP`. |
 | `uninstall` | yes | Dry run by default; `--confirm <plan_sha256>` quarantines removals and restores before-bytes; `--layer project\|global:claude\|global:codex\|all`; exit 3 refused or hash mismatch, 69 no planner. |

@@ -1260,6 +1260,59 @@ EOF
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="template_placeholder_content"); assert not c["ok"] and "CLAUDE.md" in c["detail"] and "lessons-learned" in c["detail"]'
 }
 
+@test "doctor: upgrade_state_size passes below the documented threshold" {
+  mkdir -p "$CASE_DIR/.rig/upgrade-reports" "$CASE_DIR/.rig/upgrade-conflicts" "$CASE_DIR/.rig-backup"
+  python3 - "$CASE_DIR" <<'PY'
+import os, sys
+base = sys.argv[1]
+for rel in (".rig/upgrade-reports/20261201_000000_1.json",
+            ".rig/upgrade-conflicts/20261201_000000_1/CLAUDE.md.json",
+            ".rig-backup/20261201_000000_1/file.md"):
+    path = os.path.join(base, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(b"x" * 1024)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"])
+item = next(x for x in d["checks"] if x["name"] == "upgrade_state_size")
+assert item["state"] == "pass" and item["ok"] is True, item
+assert "within the 10485760-byte (10 MiB) advisory threshold" in item["detail"], item
+assert "fix" not in item, item
+assert set(item) == {"name", "ok", "state", "detail"}, item
+assert "upgrade-reports=1024 bytes" in item["detail"], item
+assert "upgrade-conflicts=1024 bytes" in item["detail"], item
+assert ".rig-backup=1024 bytes" in item["detail"], item'
+}
+
+@test "doctor: upgrade_state_size is advisory above the threshold and points at each prune verb" {
+  mkdir -p "$CASE_DIR/.rig/upgrade-reports" "$CASE_DIR/.rig/upgrade-conflicts/20261201_000000_1" "$CASE_DIR/.rig-backup/20261201_000000_1"
+  python3 - "$CASE_DIR" <<'PY'
+import os, sys
+base = sys.argv[1]
+size = 10 * 1024 * 1024 + 1
+for rel in (".rig/upgrade-reports/20261201_000000_1.json",
+            ".rig/upgrade-conflicts/20261201_000000_1/CLAUDE.md.json",
+            ".rig-backup/20261201_000000_1/file.md"):
+    path = os.path.join(base, rel)
+    with open(path, "wb") as handle:
+        handle.truncate(size)
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"])
+item = next(x for x in d["checks"] if x["name"] == "upgrade_state_size")
+assert item["state"] == "advisory" and item["ok"] is True, item
+assert "over the 10485760-byte (10 MiB) advisory threshold" in item["detail"], item
+for label in ("upgrade-reports", "upgrade-conflicts", ".rig-backup"):
+    assert label in item["detail"], item
+assert item["fix"] == ("upgrade-reports: rig upgrade reports prune; "
+                       "upgrade-conflicts: rig upgrade conflicts prune; "
+                       ".rig-backup: rig upgrade backups prune"), item["fix"]
+assert set(item) <= {"name", "ok", "state", "detail", "fix"}, item'
+}
+
 @test "postflight gate JSON output stays schema-consistent across pass and fail states" {
   write_fixture_provenance_validator "$BATS_TEST_TMPDIR/installer-fixture"
   write_fixture_stealth_auditor "$BATS_TEST_TMPDIR/installer-fixture"
