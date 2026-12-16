@@ -87,7 +87,7 @@ restored bytes to the report's backup.
 What remains manual: path independence across two roots (A4 beyond the one
 scheduled pair), the full class × baseline × provider cross product, the
 `T0`/`T1`/`T2` fixture tiers, crash injection at the other kill points, and
-global rollback and shared-root locking. The design and the full boundary are in
+shared-root locking. The design and the full boundary are in
 [`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) §1.1
 and §1.2.
 

@@ -1147,8 +1147,11 @@ bin/rig upgrade quarantine purge 20261210_120000 --confirm 20261210_120000
 Global-layer reports written by global-only or combined upgrades live under
 `$HOME/.rig/upgrade-reports/` (outside every project base). `reports list
 --global` exposes their index — id, rollback_id, path, metadata directory,
-layer, status, change count, and backup paths — as the read path a future
-`rollback --global` uses before prune moves a report. `reports prune --global`
+layer, status, change count, and backup paths — as the read path
+`rig upgrade rollback --global` uses before prune moves a report. Only the
+latest global report is eligible, and it restores the global artifacts and
+manifest pair only while every recorded root and poststate still matches.
+`reports prune --global`
 applies the same keep-and-age policy as project reports and quarantines into
 `$HOME/.rig-backup/.quarantine/<stamp>/`; the newest global report and any
 report named by a layer transaction record are exempt, and a quarantined
@@ -1192,9 +1195,9 @@ These entries are never pruned:
 - any finalized directory an existing report's `rollback_id` still refers to,
   including its `_n` siblings, because that report's rollback needs it;
 - the newest report, which is the one `rig upgrade rollback --last` selects
-  (and `rollback --global --last` would select for the global report list),
-  and any report whose id a readable layer transaction record still names,
-  because recovery or rollback still needs it;
+  (and `rollback --global --last` selects for the global report list), and any
+  report whose id a readable layer transaction record still names, because
+  recovery or rollback still needs it;
 - `preflight-snapshots/`, which has its own cap in `install.sh`;
 - anything whose name is not a Rig-generated `<timestamp>_<pid>` id. An
   unexpected name is treated as unknown and left alone.

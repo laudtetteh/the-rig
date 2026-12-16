@@ -190,16 +190,19 @@ lock. It names both provider roots (Claude and Codex) with before/after manifest
 and metadata digests, `selected`, and `changed`. A first global install writes
 no report. `rig upgrade reports list --global [--json]` exposes the report
 index (id, rollback_id, path, metadata directory, layer, status, change count,
-and backup paths) as the read path for the planned `rig upgrade rollback
---global` (#721). `rig upgrade reports prune --global` applies the same
+and backup paths) that the global rollback command reads (#721). Only the
+latest global report is eligible, and rollback requires every recorded
+artifact and manifest pair to still match the report's poststate. It is a
+separate rollback contract from project reports: a project report never
+contains global paths, and a global report is never accepted without
+`--global`. `rig upgrade reports prune --global` applies the same
 keep-10 / older-than-14d quarantine-first policy as project reports, keeps the
 newest report and any report named by a layer transaction record, and moves
 eligible reports with their metadata into
 `$HOME/.rig-backup/.quarantine/<stamp>/`; restore with `rig upgrade quarantine
-restore STAMP --base "$HOME"` (or `--include-global` for default roots). It is
-**not** a rollback contract yet: `rig upgrade rollback` is project-only and
-refuses a global report. OpenCode has no global layer, so it never appears
-here.
+restore STAMP --base "$HOME"` (or `--include-global` for default roots).
+Backups referenced by a retained report stay exempt from `backups prune`.
+OpenCode has no global layer, so it never appears here.
 
 ---
 
@@ -427,11 +430,18 @@ bin/rig upgrade rollback --last --dry-run
 bin/rig upgrade rollback --id <rollback-id> --dry-run
 bin/rig upgrade rollback --id <rollback-id> --confirm <rollback-id>
 bin/rig upgrade rollback --last --dry-run --json
+
+# Global-layer rollback, from any installed project whose configured global
+# roots match the report's recorded roots exactly.
+bin/rig upgrade rollback --global --last --dry-run
+bin/rig upgrade rollback --global --id <rollback-id> --confirm <rollback-id>
+bin/rig upgrade rollback --global --last --dry-run --json
 ```
 
-Rollback restores only the paths recorded in that one report — never the whole
-preflight snapshot, which would also revert unrelated later work. It verifies
-each path still matches the recorded after-state, and refuses:
+Without `--global`, rollback restores only the paths recorded in that one
+project report — never the whole preflight snapshot, which would also revert
+unrelated later work. It verifies each path still matches the recorded
+after-state, and refuses:
 
 - any path edited since the upgrade;
 - a destination that is now a symlink, a directory, or the wrong type;
@@ -442,14 +452,45 @@ It restores the manifest pair and `$RIG_DIR/VERSION` only when every path
 succeeded. A partial restore that reverted bookkeeping while some file stayed
 at its post-upgrade content would make every later upgrade misclassify files.
 
+`--global` is a separate contract for the report `install.sh` writes under
+`$HOME/.rig/upgrade-reports/`:
+
+- Only the **latest** global report is eligible; an older report is refused
+  even when later reports touched disjoint paths. The selected report's
+  recorded artifact poststates and both manifest pairs must match the current
+  global tree exactly.
+- Any installed project may invoke `--global --confirm` when the configured
+  Claude and Codex global roots (including `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+  and the Codex instruction root) match the report's recorded roots exactly.
+  The originating project is recorded for audit, not authorization. A moved
+  or remapped root refuses before touching anything.
+- Rollback acquires the same per-root global writer lock described in §6.1
+  for the whole validate/restore transaction, refuses while an interrupted
+  layer transaction owns the roots, and writes through the #926 layer journal.
+  A failed or interrupted restore stays recoverable with
+  `install.sh --global-only --recover`.
+- Restore accepts regular, non-symlinked paths under the recorded global roots
+  and backups in the selected report's own `.rig-backup/<rollback-id>` slot
+  under the configured storage root. It never accepts a caller-supplied root.
+- Deletion is limited to artifacts the selected report records as created
+  with explicit `absent_before` proof, the install-time `absence_proof:
+  "lstat"` field set only after an actual pre-write inspection, and
+  metadata-snapshot manifests showing the path was absent before the upgrade,
+  and only while they still match the recorded poststate. Old reports that
+  hardcoded `before.type: "absent"` without that proof refuse. A migration
+  sidecar that already existed is backed up and reported as a modification
+  (rollback restores the user's bytes instead of deleting it). Retired files
+  require their original bytes and mode in the backup, and the backup must
+  still match. Any missing proof or mismatch refuses the **whole** rollback
+  with a specific reason; nothing is partially restored. A rollback outcome
+  document `rollback_*.json` is written beside the global reports on
+  completion.
+
 Two limits matter:
 
-- Rollback is **project-layer only**. Reports contain project paths only. A
-  completed global refresh has no `bin/rig upgrade rollback` candidate today;
-  restore from `$HOME/.rig-backup/<timestamp>_<pid>/` or re-run the previous
-  installer. Global rollback is tracked in #721.
 - Rollback refuses rather than forcing. `3` means the plan was evaluated and
-  some paths were declined, not that rollback crashed.
+  some paths were declined (or, for `--global`, the whole rollback was
+  refused), not that rollback crashed.
 
 ### 6.3 Exit codes
 
@@ -475,8 +516,10 @@ unless a fatal error or a failed backup occurred.
 | `70` | A restore actually failed |
 
 These codes describe `--confirm`. A `--dry-run` changes nothing and exits `0`
-even when the plan lists refused paths. Usage errors exit `64`, and "no upgrade
-reports found" exits `69`.
+even when the plan lists refused paths. Usage errors exit `64`; "no upgrade
+reports found", an older global report, a mismatched global root, and a busy
+or unsafe global writer lock exit `69`. For `--global`, any refusal refuses
+the entire rollback before moving a path.
 
 ---
 
@@ -693,10 +736,13 @@ Consequences for an upgrade:
   before #828 shipped the Codex global instruction layer; that part of the
   original text is stale. What remains true is that OpenCode has no global
   layer and that provider behavior is not uniform.
-- **Global rollback is not available.** Reports and rollback cover the project
-  layer. A completed global refresh is undone from the global backup directory
-  (`$HOME/.rig-backup/` by default, `$CODEX_HOME/.rig-backup/` for a relocated
-  Codex root) or by re-running the previous installer (#721).
+- **Global rollback is explicit and report-based.** `rig upgrade rollback
+  --global` undoes the latest completed global refresh from its report under
+  `$HOME/.rig/upgrade-reports/` when the recorded global roots still match and
+  every artifact and manifest pair matches the recorded poststate (#721). The
+  global backup directories (`$HOME/.rig-backup/` and
+  `$CLAUDE_CONFIG_DIR/.rig-backup/`, or the relocated Codex base) remain
+  available for manual recovery.
 
 No statement here claims uniform provider behavior. For what each provider
 actually delivers and what remains gated, use the
