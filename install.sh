@@ -7533,11 +7533,22 @@ project_layer_successor_ready() {
 # only when the old path's recorded baseline is byte-identical to its template
 # after rendering; every other difference is left for a human. The template's
 # raw hash settles every artifact without placeholders; only the handful that
-# carry a substituted placeholder need the historical-base resolver to render
-# them, and only its worktree (current-release) answer is accepted, never a
-# historical coincidence.
+# carry a substituted placeholder need rendering. #925: when the old path's
+# manifest baseline has a verified migrated-baseline record, render the
+# candidate with today's project values here and compare to that baseline;
+# the same hash/canonical-blob/byte-hash checks as the merge engine decide
+# whether the record is trusted. Otherwise (or on any mismatch) fall through
+# unchanged to the historical-base resolver, accepting only its worktree
+# (current-release) answer, never a historical coincidence.
 general_rename_successors() {
-  local old_rel="$1" old_hash="$2" rel template raw resolved base_file
+  local old_rel="$1" old_hash="$2" manifest_file="${3:-$MANIFEST_FILE}"
+  local rel template raw resolved base_file migrated migrated_base rendered
+  migrated_base=""
+  if [[ -n "$old_rel" && -n "$old_hash" ]]; then
+    if migrated="$(resolve_migrated_baseline "$old_rel" "$old_hash" "$manifest_file")"; then
+      migrated_base="${migrated%%$'\n'*}"
+    fi
+  fi
   while IFS= read -r rel; do
     [[ -n "$rel" && "$rel" != "$old_rel" ]] || continue
     template="$PROJECT_TEMPLATES/$rel"
@@ -7551,6 +7562,13 @@ general_rename_successors() {
     # Substitution is the only way a different raw template can land as the
     # old baseline on disk. No placeholder, no proof.
     grep -qE '\[(REPO_ROOT|BASE_BRANCH|Project Name|UPSTREAM_REPO)\]' "$template" || continue
+    if [[ -n "$migrated_base" ]]; then
+      rendered="$(rendered_project_template_hash "$template" "$TARGET" "$rel")"
+      if [[ -n "$rendered" && "$rendered" == "$old_hash" ]]; then
+        printf '%s\n' "$rel"
+        continue
+      fi
+    fi
     if resolved="$(resolve_historical_base "$rel" "$old_hash")"; then
       base_file="${resolved%%$'\n'*}"
       [[ -n "$base_file" ]] && rm -f "$base_file"
@@ -7559,6 +7577,9 @@ general_rename_successors() {
   done < <(cd "$PROJECT_TEMPLATES" && find . -type f \
              ! -path '*__pycache__*' ! -name '*.pyc' -print |
              sed 's#^\./##' | LC_ALL=C sort)
+  if [[ -n "$migrated_base" ]]; then
+    rm -f "$migrated_base"
+  fi
 }
 
 # Print "rel<TAB>recorded-baseline" for every Rig-owned manifest entry. The
