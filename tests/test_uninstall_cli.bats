@@ -1136,3 +1136,132 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 }
+
+@test "quarantine restore defaults to the bases recorded by an external uninstall stash" {
+  fixture="$BATS_TEST_TMPDIR/confirm-restore-bases"
+  copy_uninstall_fixture "$PROJECT" "$EXTERNAL" "$fixture"
+  project="$fixture/project"
+  rig="$fixture/rig"
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$project"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$plan_hash"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  stamp="$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["quarantine"]["stamp"])')"
+  manifest="$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["quarantine"]["manifest"])')"
+  [ -n "$stamp" ]
+  [ -f "$manifest" ]
+
+  # The uninstall plan moves bin/rig itself, so use a helper copy outside the
+  # planned tree to exercise the installed CLI after the confirmed run.
+  mkdir -p "$project/.restore-bin"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$project/.restore-bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$project/.restore-bin/rig-path.py"
+  chmod +x "$project/.restore-bin/rig"
+
+  run bash -c 'cd "$1" && ./.restore-bin/rig upgrade quarantine restore "$2" --dry-run --json' \
+    _ "$project" "$stamp"
+  cli_status="$status"
+  run python3 - "$manifest" "$project" "$rig" "$output" <<'PY'
+import json, os, sys
+manifest_path, project, rig = sys.argv[1:4]
+doc = json.loads(sys.argv[4])
+manifest = json.load(open(manifest_path))
+entries = manifest["entries"]
+assert doc["dry_run"] is True, doc
+expected_restore = {entry["path"] for entry in entries
+                    if not os.path.lexists(entry["path"])}
+assert expected_restore, "fixture has no quarantined paths to restore"
+assert set(doc["would_restore"]) == expected_restore, (
+    sorted(expected_restore - set(doc["would_restore"])))
+for refused in doc["refused"]:
+    # Only entries whose destination exists again (restored rows) may refuse;
+    # nothing may be refused as outside the recorded bases.
+    assert refused["reason"] == "destination exists again; left quarantined", refused
+    assert os.path.lexists(refused["path"]), refused
+assert len(doc["would_restore"]) >= 80, len(doc["would_restore"])
+assert doc["ok"] is False, doc
+bases = {os.path.realpath(value) for value in manifest["bases"]}
+assert os.path.realpath(project) in bases, bases
+assert os.path.realpath(rig) in bases, bases
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 3 ] || { echo "cli exit was $cli_status"; return 1; }
+
+  # A tampered manifest naming an arbitrary root is refused, not widened.
+  python3 - "$manifest" <<'PY'
+import json, sys
+path = sys.argv[1]
+document = json.load(open(path))
+document["bases"] = ["/"]
+open(path, "w").write(json.dumps(document, indent=2, sort_keys=True) + "\n")
+PY
+  run bash -c 'cd "$1" && ./.restore-bin/rig upgrade quarantine restore "$2" --dry-run --json' \
+    _ "$project" "$stamp"
+  [ "$status" -eq 69 ]
+}
+
+@test "symlink plans stay refused and untouched, and docs make no symlink-restore claim" {
+  fixture="$BATS_TEST_TMPDIR/confirm-symlink"
+  mkdir -p "$fixture/bin" "$fixture/.rig/memory"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  ln -s "current-target" "$fixture/linked.txt"
+  python3 - "$fixture" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+baseline = {
+    "schema_version": 1, "baseline": "complete", "complete": True,
+    "paths": {
+        "linked.txt": {
+            "before": {"state": "symlink", "target": "before-target"},
+            "after": {"state": "symlink", "target": "current-target"},
+        }
+    },
+}
+manifest = {"schema_version": 1, "entries": {
+    "linked.txt": {"owner": "rig", "sha256": "0" * 64},
+}}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps(manifest, indent=2))
+PY
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  [ "$status" -eq 3 ]
+  dry_output="$output"
+  plan_hash="$(printf '%s' "$dry_output" | confirmation_hash)"
+  [ -n "$plan_hash" ]
+  run python3 - "$dry_output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+rows = {row["path"]: row for row in doc["plan"]["rows"]}
+row = rows["linked.txt"]
+assert (row["action"], row["reason"]) == ("refuse", "symlink"), row
+assert doc["ok"] is False, doc
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$fixture" "$plan_hash"
+  [ "$status" -eq 3 ]
+  [ -L "$fixture/linked.txt" ]
+  [ "$(readlink "$fixture/linked.txt")" = "current-target" ]
+  [ ! -e "$fixture/.rig-backup" ]
+
+  run python3 - "$REPO_ROOT" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+docs = (root / "docs/uninstall.md").read_text()
+flat_docs = " ".join(docs.split())
+changelog = (root / "CHANGELOG.md").read_text()
+for forbidden in ("restore a recorded symlink target", "restore symlink targets"):
+    assert forbidden not in docs, forbidden
+assert "restore symlink targets" not in changelog
+assert "restore symlink target" not in changelog
+assert "symlink row" in flat_docs
+assert "symlink rows stay refused" in changelog
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

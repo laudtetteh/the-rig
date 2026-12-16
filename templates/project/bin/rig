@@ -9651,7 +9651,7 @@ upgrade_retention() {
   RIG_RETENTION_CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}" \
   RIG_RETENTION_CODEX_HOME="${CODEX_HOME:-}" \
     python3 - "$@" <<'PY'
-import hashlib, json, os, re, shutil, sys, time
+import hashlib, json, os, re, shutil, stat, sys, time
 
 action = os.environ["RIG_RETENTION_ACTION"]
 ROOT = os.path.realpath(os.environ["RIG_RETENTION_ROOT"])
@@ -10464,7 +10464,7 @@ def indexed_quarantine_bases():
             if isinstance(value, str) and os.path.isabs(value) and os.path.isdir(value)]
 
 
-def write_manifest(stamp_dir, stamp, entries, base=""):
+def write_manifest(stamp_dir, stamp, entries, base="", extra=None):
     document = {
         "schema_version": 1,
         "kind": "rig-upgrade-quarantine",
@@ -10475,6 +10475,11 @@ def write_manifest(stamp_dir, stamp, entries, base=""):
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "entries": entries,
     }
+    if isinstance(extra, dict):
+        for key, value in extra.items():
+            if key not in ("schema_version", "kind", "stamp", "base",
+                           "created_at", "entries"):
+                document[key] = value
     temporary = os.path.join(stamp_dir, ".manifest.tmp.%d" % os.getpid())
     with open(temporary, "w") as handle:
         json.dump(document, handle, indent=2, sort_keys=True)
@@ -10760,14 +10765,81 @@ def load_manifest(stamp_dir):
         }
         if isinstance(entry.get("sha256"), str):
             loaded["sha256"] = entry["sha256"]
+        if isinstance(entry.get("origin_base"), str):
+            loaded["origin_base"] = entry["origin_base"]
         entries.append(loaded)
     if reconcile_manifest(stamp_dir, entries):
         try:
+            extras = {
+                key: document[key]
+                for key in ("bases", "source", "layer", "plan_sha256")
+                if key in document
+            }
             write_manifest(stamp_dir, document.get("stamp") or os.path.basename(stamp_dir),
-                           entries, document.get("base") or "")
+                           entries, document.get("base") or "", extras)
         except OSError:
             pass
     return document, entries
+
+
+def restore_bases(document, entries, stash_base):
+    """Allowed restore roots: the manifest's recorded bases when present.
+
+    Legacy upgrade-retention manifests carry no `bases`, so they keep the
+    original selected-bases guard. An uninstall manifest records every origin
+    anchor plus its stash base; each must name a real non-symlinked directory
+    and match either the stash base or an entry's recorded origin_base, so a
+    manifest naming an arbitrary root cannot widen the restore roots.
+    """
+    recorded = document.get("bases")
+    if recorded is None:
+        return quarantine_bases() + [RIG_DIR]
+    if (not isinstance(recorded, list) or not recorded
+            or not all(isinstance(value, str) and os.path.isabs(value)
+                       for value in recorded)):
+        fail("refusing to restore from a manifest with invalid recorded bases", 69)
+    bases = []
+    for value in recorded:
+        if os.path.normpath(value) == os.sep:
+            fail("refusing to restore from a manifest naming the filesystem root as a base", 69)
+        try:
+            info = os.lstat(value)
+        except OSError:
+            fail("refusing to restore: recorded base is missing: %s" % value, 69)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            fail("refusing to restore: recorded base is not a regular directory: %s" % value, 69)
+        real = os.path.realpath(value)
+        if real not in bases:
+            bases.append(real)
+    real_stash = os.path.realpath(stash_base)
+    if real_stash not in bases:
+        fail("refusing to restore: manifest does not record its own stash base", 69)
+    origins = set()
+    for entry in entries:
+        origin = entry.get("origin_base")
+        if isinstance(origin, str) and os.path.isabs(origin):
+            origin = os.path.realpath(origin)
+            origins.add(origin)
+            if not under_base(origin, bases):
+                fail("refusing to restore: recorded origin is outside the manifest bases", 69)
+        original = entry.get("path")
+        if isinstance(original, str) and not under_base(original, bases):
+            fail("refusing to restore: recorded path is outside the manifest bases: %s"
+                 % original, 69)
+    if origins:
+        for candidate in bases:
+            if candidate == real_stash:
+                continue
+            if candidate not in origins:
+                fail("refusing to restore: recorded base does not match any recorded origin: %s"
+                     % candidate, 69)
+    else:
+        for candidate in bases:
+            if not any(isinstance(entry.get("path"), str)
+                       and under_base(entry["path"], [candidate]) for entry in entries):
+                fail("refusing to restore: recorded base does not match any recorded origin: %s"
+                     % candidate, 69)
+    return bases
 
 
 def under_base(path, bases):
@@ -11044,7 +11116,7 @@ if action == "quarantine-list":
 if action == "quarantine-restore":
     base, stamp_dir = find_stamp(stamp_arg)
     document, entries = load_manifest(stamp_dir)
-    allowed = quarantine_bases() + [RIG_DIR]
+    allowed = restore_bases(document, entries, base)
     restorable, refused = [], []
     for entry in entries:
         original = entry["path"]
@@ -11115,7 +11187,12 @@ if action == "quarantine-restore":
     result["restored"] = restored
     remaining = [entry for entry in entries if entry["path"] in {item["path"] for item in refused}]
     try:
-        write_manifest(stamp_dir, stamp_arg, remaining, document.get("base") or base)
+        extras = {
+            key: document[key]
+            for key in ("bases", "source", "layer", "plan_sha256")
+            if key in document
+        }
+        write_manifest(stamp_dir, stamp_arg, remaining, document.get("base") or base, extras)
         if not remaining:
             # Only empty scaffolding and the manifest remain; drop the stash.
             leftovers = []
@@ -11173,13 +11250,16 @@ PY
 # ── Uninstall (#1075) ────────────────────────────────────────────────────────
 # The user-facing surface over the read-only planner
 # (`installer/uninstall-plan.py`). The plan is the planner's own document, never
-# a parallel format: this wrapper only resolves the layer's root, manifest and
+# a parallel format: this wrapper resolves the layer's root, manifest and
 # baseline, runs one planner per selected layer, and renders the rows.
 #
-# It writes nothing. `--dry-run` is accepted for symmetry and is the only mode
-# this version has; the destructive actuator is a later slice of #1075 and is
-# not reachable from here. A path without recorded pre-install evidence is
-# reported as left in place (the planner refuses it), never deleted.
+# Default is a dry run that writes nothing. `--confirm <plan_sha256>` executes
+# the exact fresh plan quarantine-first: removals move into
+# `<base>/.rig-backup/.quarantine/<stamp>/uninstall/`, restores put recorded
+# before-bytes back after quarantining the current bytes, and any hash mismatch,
+# refused plan, or state change exits 3 before touching the tree. Symlink rows
+# remain refused by the planner and are left in place; a path without recorded
+# pre-install evidence is reported as left in place, never deleted.
 uninstall() {
   local root rigdir
   root="$(rig_root)" || return 3
@@ -11621,25 +11701,7 @@ def prepare_operations(layer, plan_document):
         before = row.get("before") if isinstance(row.get("before"), dict) else {}
         before_state = before.get("state")
         if before_state == "symlink":
-            if not os.path.islink(source):
-                refused.append({"path": path, "reason": "state-changed"})
-                continue
-            after = row.get("after") if isinstance(row.get("after"), dict) else {}
-            try:
-                target_now = os.readlink(source)
-            except OSError:
-                refused.append({"path": path, "reason": "state-changed"})
-                continue
-            if after.get("target") is not None and target_now != after.get("target"):
-                refused.append({"path": path, "reason": "state-changed"})
-                continue
-            target = before.get("target")
-            if not isinstance(target, str):
-                refused.append({"path": path, "reason": "no-before-target"})
-                continue
-            operation["kind"] = "restore-symlink"
-            operation["target"] = target
-            operations.append(operation)
+            refused.append({"path": path, "reason": "symlink"})
             continue
         if before_state != "file":
             refused.append({"path": path, "reason": "unrestorable-before-state"})
@@ -11714,6 +11776,13 @@ def execute_operations(layer, plan_document, operations):
     if not operations:
         return {"executed": [], "quarantine": None}
     base = quarantine_base(layer)
+    if layer["layer"] == "project":
+        recorded_bases = sorted(
+            {os.path.realpath(op["base"]) for op in operations}
+            | {os.path.realpath(base)}
+        )
+    else:
+        recorded_bases = [os.path.realpath(base)]
     quarantine_root = os.path.join(base, ".rig-backup", ".quarantine")
     os.makedirs(quarantine_root, exist_ok=True)
     if os.path.islink(quarantine_root) or not os.path.isdir(quarantine_root):
@@ -11728,6 +11797,7 @@ def execute_operations(layer, plan_document, operations):
             "kind": "rig-upgrade-quarantine",
             "stamp": stamp,
             "base": base,
+            "bases": recorded_bases,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "source": "rig-uninstall",
             "layer": layer["layer"],
@@ -11771,6 +11841,7 @@ def execute_operations(layer, plan_document, operations):
                 "stored_as": stored_rel,
                 "category": "uninstall",
                 "base": base,
+                "origin_base": op["base"],
                 "state": "pending",
                 "action": op["action"],
                 "reason": op["reason"],
@@ -11805,8 +11876,6 @@ def execute_operations(layer, plan_document, operations):
                             os.unlink(temporary)
                         except FileNotFoundError:
                             pass
-            elif op["kind"] == "restore-symlink":
-                os.symlink(op["target"], source)
             entry["state"] = "moved"
             completed.append(op)
             write_manifest()
@@ -11846,8 +11915,6 @@ def execute_operations(layer, plan_document, operations):
             record["restored"] = True
             if row_match["kind"] == "restore-file":
                 record["restored_from"] = row_match.get("restored_from")
-            elif row_match["kind"] == "restore-symlink":
-                record["restored_target"] = row_match.get("target")
             else:
                 record["restored_from"] = "ignore_lines"
         executed.append(record)
@@ -11999,7 +12066,9 @@ if CONFIRM is not None:
             lines.append("")
             lines.append("Quarantine: %s" % outcome["quarantine"]["dir"])
             lines.append("Manifest:   %s" % outcome["quarantine"]["manifest"])
-            lines.append("Restore or inspect with: rig upgrade quarantine list")
+            lines.append("Inspect with: rig upgrade quarantine list")
+            lines.append("Restore with: rig upgrade quarantine restore %s"
+                         % outcome["quarantine"]["stamp"])
         sys.stdout.write("\n".join(lines).rstrip() + "\n")
     sys.exit(0)
 

@@ -57,17 +57,22 @@ deletes without quarantining:
 3. Move every `delete` path (unchanged Rig files, empty Rig-created
    directories, created merged configs, and removable AGENTS blocks) into a
    quarantine stash. Nothing is unlinked. For a `restore` row, move the current
-   path into quarantine first and then write the recorded `before` bytes from
-   the baseline blob (mode preserved), restore a recorded symlink target, or
-   remove the exact recorded ignore line. Paths the planner marks `keep`,
-   including unbaselined paths and user-edited files, are left in place.
+   file into quarantine first and then write the recorded `before` bytes from
+   the baseline blob (mode preserved), or remove the exact recorded ignore
+   line. Paths the planner marks `keep`, `refuse` (including every symlink
+   row), and unbaselined or user-edited paths are left in place; a plan with
+   any refusal is never executed.
 
 The quarantine stash uses the same layout as upgrade retention:
 `<base>/.rig-backup/.quarantine/<stamp>/uninstall/<row path>`, with a
 `manifest.json` readable by `rig upgrade quarantine list`. `<base>` is the
 project root for a repo-tracked project, the external Rig directory for
 external/stealth tracking (`rig_dir`), and `$HOME` (or the relocated root's
-parent) for a global layer.
+parent) for a global layer. The manifest also records the origin `bases` the
+uninstall moved paths from (project root plus external Rig directory, or the
+global base), so `rig upgrade quarantine restore <stamp>` finds every recorded
+path by default; tampered bases that do not match the recorded origins or a
+regular non-symlinked directory are refused.
 
 `--json` reports each action that actually ran and where its bytes went:
 
@@ -115,7 +120,7 @@ Rows and their meanings:
 | Action | When |
 |---|---|
 | `delete` | Rig installed the path and its bytes still match what was installed. |
-| `restore` | The path existed before the install. The recorded pre-install bytes are what a future actuator would put back. |
+| `restore` | The path existed before the install. The recorded pre-install bytes are what `--confirm` puts back. |
 | `keep` | User-owned prose, a shared directory, an already-edited file, a path the installer manages but never baselined, or `--keep-data`. Always reported. |
 | `refuse` | The whole layer has no baseline (or an incomplete one), a symlink, a case collision, or a path outside both anchors. A refusal is the only thing that makes the plan exit `3`. |
 | `ignore` | Already absent, or not a Rig path. |
