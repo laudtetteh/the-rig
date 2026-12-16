@@ -248,6 +248,92 @@ def postcondition(context):
 EOF
 }
 
+seed_external_overwrite_step() { # SOURCE
+  local source="$1" version
+  version="$(cat "$source/VERSION")"
+  cat > "$source/installer/migrations/0002-seeded-external-overwrite.py" <<EOF
+import hashlib
+import os
+
+ID = "0002-seeded-external-overwrite"
+INTRODUCED_IN = "$version"
+FLOOR = "1.16.0"
+LAYER = "project"
+
+
+def _path(context):
+    rig_dir = context["state"]["placeholders"]["RIG_DIR"]
+    return os.path.join(rig_dir, "SEEDED_PRESERVED.md")
+
+
+def _sidecar(context):
+    return _path(context) + ".rig-new"
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def precondition(context):
+    path = _path(context)
+    sidecar = _sidecar(context)
+    if not os.path.isfile(path) or not os.path.isfile(sidecar):
+        return {"decision": "mismatch", "reason": "seeded sidecar missing"}
+    with open(sidecar, "r", encoding="utf-8") as handle:
+        content = handle.read()
+    if content == "migrated sidecar\n":
+        return {"decision": "skip", "reason": "already migrated",
+                "details": {"path": path, "sidecar": sidecar}}
+    return {"decision": "apply", "reason": "seeded sidecar overwrite",
+            "details": {"path": path, "sidecar": sidecar}}
+
+
+def apply(context):
+    sidecar = _sidecar(context)
+    backup_base = os.environ.get("RIG_MIGRATION_BACKUP_BASE", "")
+    backup_dir = os.environ.get("RIG_MIGRATION_BACKUP_DIR", "")
+    if not backup_base or not backup_dir or os.path.islink(sidecar):
+        raise RuntimeError(
+            "refusing to overwrite an existing .rig-new sidecar without a verified backup"
+        )
+    current_hash = _sha256_file(sidecar)
+    preserved = False
+    for base_candidate in {backup_base, os.path.realpath(backup_base)}:
+        for path_candidate in {sidecar, os.path.realpath(sidecar)}:
+            rel = os.path.relpath(path_candidate, base_candidate)
+            if (rel == os.curdir or rel == os.pardir
+                    or rel.startswith(os.pardir + os.sep)
+                    or os.path.isabs(rel)):
+                continue
+            candidate = os.path.join(backup_dir, rel)
+            if (os.path.isfile(candidate)
+                    and not os.path.islink(candidate)
+                    and _sha256_file(candidate) == current_hash):
+                preserved = True
+                break
+        if preserved:
+            break
+    if not preserved:
+        raise RuntimeError(
+            "backup not found at base=%r dir=%r rel=%r"
+            % (backup_base, backup_dir, os.path.relpath(sidecar, backup_base))
+        )
+    with open(sidecar, "w", encoding="utf-8") as handle:
+        handle.write("migrated sidecar\n")
+    return {"action": "preserved", "reason": "seeded sidecar overwrite",
+            "details": {"path": _path(context), "sidecar": sidecar}}
+
+
+def postcondition(context):
+    with open(_sidecar(context), "r", encoding="utf-8") as handle:
+        return handle.read() == "migrated sidecar\n"
+EOF
+}
+
 degrade_external_project() { # VERSION
   env RIG_EXTERNAL="$TEST_EXTERNAL" RIG_VERSION="$1" python3 - <<'PY'
 import json
@@ -445,6 +531,32 @@ PY
   snapshot_tree "$TEST_PROJECT" > "$TEST_ROOT/tree.after"
   cmp -s "$TEST_ROOT/tree.before" "$TEST_ROOT/tree.after" || {
     echo "the refused project run changed project files"; diff -u "$TEST_ROOT/tree.before" "$TEST_ROOT/tree.after"; return 1; }
+}
+
+@test "an external-tracking project step verifies an overwritten sidecar backup" {
+  mkdir -p "$TEST_EXTERNAL"
+  local source="$TEST_ROOT/source"
+  make_project_source "$source"
+  seed_external_overwrite_step "$source"
+  run_external_project_install "$source/install.sh" merge
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  degrade_external_project 1.32.1
+  printf 'user brain\n' > "$TEST_EXTERNAL/SEEDED_PRESERVED.md"
+  printf 'old sidecar\n' > "$TEST_EXTERNAL/SEEDED_PRESERVED.md.rig-new"
+
+  run_external_project_install "$source/install.sh" upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  printf 'migrated sidecar\n' > "$TEST_ROOT/expected-sidecar.md"
+  cmp -s "$TEST_EXTERNAL/SEEDED_PRESERVED.md.rig-new" "$TEST_ROOT/expected-sidecar.md" || {
+    echo "the external sidecar was not overwritten after backup verification"; return 1; }
+  printf 'user brain\n' > "$TEST_ROOT/expected-main.md"
+  cmp -s "$TEST_EXTERNAL/SEEDED_PRESERVED.md" "$TEST_ROOT/expected-main.md" || {
+    echo "the overwrite step changed its main file"; return 1; }
+  [ "$(state_migrations "$TEST_EXTERNAL/.rig-state.json")" = '["0002-seeded-external-overwrite"]' ] || {
+    echo "state migrations: $(state_migrations "$TEST_EXTERNAL/.rig-state.json")"; return 1; }
+  [[ "$output" == *"Migration sidecar written: .rig/SEEDED_PRESERVED.md.rig-new"* ]] || {
+    echo "$output"; return 1; }
 }
 
 @test "an external-tracking project step maps a .rig rewrite onto manifest and baseline rows" {

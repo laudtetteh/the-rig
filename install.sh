@@ -8544,6 +8544,13 @@ PY
     error "Versioned migrations could not inspect sidecars for the ${label} layer; no file was written."
     return 2
   fi
+  # The env base a step uses to verify an overwritten sidecar's backup must
+  # match the base backup_file actually used. Default to the layout's backup
+  # base (the relocated external rig tree when project .rig/ lives there, the
+  # layer base otherwise), then record the report base of the sidecar that
+  # backup_file just backed up; that is where the bytes really live.
+  local migration_backup_base="$base"
+  [[ -n "$external_root" ]] && migration_backup_base="$external_root"
   if [[ -s "$sidecar_pre_file" ]]; then
     local sp_path sp_layer_rel sp_base_rel sp_report_base sp_state sp_hash sp_mode
     while IFS=$'\x1e' read -r sp_path sp_layer_rel sp_base_rel sp_report_base sp_state sp_hash sp_mode; do
@@ -8554,6 +8561,7 @@ PY
           error "Versioned migrations could not back up sidecar ${sp_layer_rel}; refusing to overwrite it."
           return 2
         fi
+        migration_backup_base="$sp_report_base"
       elif [[ "$sp_state" != "absent" ]]; then
         error "Versioned migrations refuse to overwrite a ${sp_state} sidecar: ${sp_layer_rel}"
         return 2
@@ -8562,7 +8570,7 @@ PY
   fi
 
   apply_file="$(rig_temp_file "migrations-apply-${label//[^A-Za-z0-9]/_}")"
-  if ! RIG_MIGRATION_BACKUP_BASE="$base" RIG_MIGRATION_BACKUP_DIR="${BACKUP_DIR:-}" \
+  if ! RIG_MIGRATION_BACKUP_BASE="$migration_backup_base" RIG_MIGRATION_BACKUP_DIR="${BACKUP_DIR:-}" \
       python3 "$SCRIPT_DIR/installer/migrations.py" apply \
       --state "$state" --root "$root" \
       --from "$version" --to "$INSTALLER_VERSION" --json \
