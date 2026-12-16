@@ -16,8 +16,12 @@ layer-scoped: the only shipped step migrates the global brain and declares
 chain as a true no-op. For every path a step migrated, the installer also
 records that baseline's bytes in the manifest metadata sidecar, and the merge
 engine uses the recorded baseline first (reporting `base_source:
-migrated-baseline`). Historical-base resolution (`resolve_historical_base()`
-in `install.sh` and `installer/resolve-historical-base.py`) remains the fallback
+migrated-baseline`). Under external/stealth project tracking, a project-layer
+step that rewrites a `.rig/` file outside the project root is mapped onto its
+manifest key `.rig/<rel>` with the external Rig directory as the report and
+backup base, so those writes get the same baseline and journal treatment as
+target-root paths. Historical-base resolution (`resolve_historical_base()` in
+`install.sh` and `installer/resolve-historical-base.py`) remains the fallback
 for paths the chain does not cover yet; because no project-layer step ships
 yet, customized-file merges generally still depend on the resolver. The
 authority decision for #924 A2 remains open.
@@ -284,10 +288,15 @@ step ships yet, so a project layer whose state has no project-layer work runs
 the chain as a no-op and a converged project upgrade stays byte-identical
 aside from the flat manifest's entry order. A project-layer step must declare
 `LAYER = "project"` and return `details.path` under the project root (the
-manifest keys layer-root rels from that root); paths in an external/stealth
-`.rig/` tree are outside that root and need the mapping extended before a
-project step can rewrite them. Customized-file merges on paths no step has
-migrated still use `resolve_historical_base()`.
+manifest keys layer-root rels from that root) or, under external/stealth
+tracking, under the relocated `$RIG_DIR` recorded in the state record's
+`placeholders.RIG_DIR`. For the relocated tree, the wiring maps a path under
+the external Rig directory to its manifest key `.rig/<rel>` and its report and
+backup base to that directory; a sidecar beside it is inspected and backed up
+against the same base and stays out of the manifest. Paths outside both the
+project root and the external Rig directory are still refused/ignored rather
+than guessed at. Customized-file merges on paths no step has migrated still
+use `resolve_historical_base()`.
 
 ---
 
