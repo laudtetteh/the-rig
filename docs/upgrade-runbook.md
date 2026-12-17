@@ -167,19 +167,28 @@ and `local` mode, the project-root `.rig-backup/` is ignored through
 `/.rig-backup/` in `.git/info/exclude`; `$RIG_DIR/.gitignore` also ignores its
 own backup directory. `stealth` excludes `.rig-backup/` automatically.
 
-Reports and finalized backups are retained without deleting anything by
-default. `rig upgrade reports prune` keeps 10 reports per directory and
+Reports, conflict reports, and finalized backups are retained without deleting
+anything by default. `rig upgrade reports prune` keeps 10 reports per
+directory, `rig upgrade conflicts prune` keeps 10 conflict-run directories, and
 `rig upgrade backups prune` keeps 5, each acting only when the eligible count
 exceeds the keep value and the entry is older than 14 days, as a dry run unless
 `--confirm` is given. `rig upgrade reports list [--global]` is the read-only
 report index a rollback consults. `rig upgrade reports prune --global` applies
 the same policy to `$HOME/.rig/upgrade-reports/` and quarantines into
 `$HOME/.rig-backup/.quarantine/<stamp>/`. A confirmed prune moves entries into
-`<base>/.rig-backup/.quarantine/<stamp>/`; `rig upgrade quarantine list|restore`
-rounds it out, and `purge --stamp <stamp>` is the only deletion path. In-progress
-journals, layer-in-progress records (and reports they name), and
-rollback-referenced directories are never pruned. The preflight snapshot keeps
-the five most recent.
+`<base>/.rig-backup/.quarantine/<stamp>/` with a manifest recording each entry
+and its content hash; `rig upgrade quarantine list|restore` rounds it out, and
+`purge --stamp <stamp>` is the only deletion path. In-progress journals,
+layer-in-progress records (and reports or conflict runs they name), the newest
+report or conflict run, and rollback-referenced directories are never pruned.
+The preflight snapshot keeps the five most recent. `rig upgrade conflicts
+prune` additionally rejects `--global`, `--base`, and `--include-global`
+because conflicts live only under the project Rig directory.
+
+`bin/rig doctor --json` reports `upgrade_state_size` as an advisory when
+`upgrade-reports/`, `upgrade-conflicts/`, or `.rig-backup/` exceeds 10 MiB
+(10,485,760 bytes); it never fails the installation, and its fix hint points at
+the matching dry-run prune command.
 
 ### Global-layer report
 
@@ -751,21 +760,27 @@ the provider labels in `docs/how-it-works.md`.
 
 ---
 
-## 9. Planned with #928
+## 9. #928 safeguards
 
-The runbook ships now; two adjacent safeguards are still in flight on #928:
+The runbook, the reproducibility matrix, and quarantine-first retention are
+delivered:
 
-- **Reproducibility matrix.** CI will cover install version × target version ×
+- **Reproducibility matrix.** CI covers install version × target version ×
   tracking mode × provider set × customization class (none, non-overlapping,
   overlapping, structural, renamed), asserting that a plan is empty after
   apply, that apply is idempotent, that no report/backup path is stageable, and
   that identical inputs produce an identical tree. One shard per class, so a
-  failure names the case.
+  failure names the case. Per the owner decision recorded on 2026-12-15, the
+  matrix stays `workflow_dispatch` + nightly and does not run on every pull
+  request; it is documented in
+  [`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md).
 - **Retention and pruning.** Quarantine-first retention covers
   `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, global reports
   under `$HOME/.rig/upgrade-reports/`, and `.rig-backup/`: keep the last N plus
-  anything a rollback id references, with a dry-run and confirmation, never
-  silently. `.rig-backup/.in-progress` and `.rig-backup/.layer-in-progress` are
-  exempt — recovery depends on both — and a `doctor` advisory will report
-  oversized directories. Upgrade-conflict retention and the doctor advisory
-  remain with the rest of #928.
+  anything a rollback id or layer transaction record references, with a
+  dry-run and confirmation, never silently. `.rig-backup/.in-progress` and
+  `.rig-backup/.layer-in-progress` are exempt — recovery depends on both — and
+  the newest report or conflict run is kept. `bin/rig doctor` reports the
+  `upgrade_state_size` advisory for an oversized `upgrade-reports/`,
+  `upgrade-conflicts/`, or `.rig-backup/` (> 10 MiB each) with a fix hint naming
+  the matching prune verb.

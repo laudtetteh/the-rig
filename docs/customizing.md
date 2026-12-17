@@ -1136,6 +1136,8 @@ bin/rig upgrade reports prune --keep 20 --older-than 30d
 bin/rig upgrade reports prune --confirm           # move the planned entries
 bin/rig upgrade reports prune --global            # plan for $HOME/.rig/upgrade-reports
 bin/rig upgrade reports prune --global --confirm  # quarantine global entries
+bin/rig upgrade conflicts prune                   # plan: keep 10, older than 14d
+bin/rig upgrade conflicts prune --confirm         # quarantine old conflict-run dirs
 bin/rig upgrade backups prune                     # plan: keep 5, older than 14d
 bin/rig upgrade backups prune --include-global --confirm
 bin/rig upgrade quarantine list                   # this project's stashes
@@ -1158,14 +1160,22 @@ report named by a layer transaction record are exempt, and a quarantined
 report is restored with `quarantine restore STAMP --base "$HOME"` (or
 `--include-global` when `$HOME` is a default global base).
 
+Conflict reports live one directory per run under
+`$RIG_DIR/upgrade-conflicts/<YYYYmmdd_HHMMSS>_<pid>/`. `conflicts prune`
+applies the same keep-10 / older-than-14d dry-run policy to those run
+directories, keeps the newest run and any run named by a layer transaction
+record, leaves symlinks and unknown names alone, and moves confirmed entries
+into `<base>/.rig-backup/.quarantine/<stamp>/conflicts/`.
+
 A confirmed prune never deletes. It moves each entry into
-`<base>/.rig-backup/.quarantine/<stamp>/`, records where it came from in that
-stamp's `manifest.json`, and leaves `quarantine restore` able to put it back
-byte for byte. The move is journalled first: an interrupted prune leaves a
-`pending` entry that the next `restore` reconciles from the filesystem, so a
-copy that was moved before the record was written is still returned. `purge`
-is the only destructive step: it applies only to a quarantine stash, and it
-requires the stamp as its confirmation token.
+`<base>/.rig-backup/.quarantine/<stamp>/`, records where it came from and each
+moved entry's content hash in that stamp's `manifest.json`, and leaves
+`quarantine restore` able to verify and put it back byte for byte. The move is
+journalled first: an interrupted prune leaves a `pending` entry that the next
+`restore` reconciles from the filesystem, so a copy that was moved before the
+record was written is still returned. `purge` is the only destructive step: it
+applies only to a quarantine stash, and it requires the stamp as its
+confirmation token.
 
 A stash belongs to one base, and the prune prints the exact `restore` and
 `purge` command for each one. `quarantine restore` and `quarantine purge`
@@ -1175,8 +1185,11 @@ same time, so two bases that produced the same stamp remain distinguishable);
 matches more than one selected base, the command refuses and names both.
 
 The defaults, all changeable on the command line, are `--keep 10` reports,
-`--keep 5` backup transactions, and `--older-than 14d` (also accepts `s`, `m`
-and `h`). An entry is pruned only when the number of eligible entries is above
+`--keep 10` conflict runs, `--keep 5` backup transactions, and `--older-than
+14d` (also accepts `s`, `m` and `h`). `bin/rig doctor` reports the
+`upgrade_state_size` advisory when `upgrade-reports/`, `upgrade-conflicts/`,
+or `.rig-backup/` exceeds 10 MiB (10,485,760 bytes) each; its fix hint names
+the matching prune command. An entry is pruned only when the number of eligible entries is above
 `--keep` *and* that entry's age — measured from its modification time — is
 above the floor. `--json` turns either plan into `{path, category, age,
 decision, reason}` records.
@@ -1381,6 +1394,7 @@ runs these current postflight checks:
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists. Reports `advisory` only in the detected source repository, where Rig files are a local git-excluded dogfood install and no git-tracked artifact has drifted |
 | `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
 | `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the warn threshold for the project's selected provider. Doctor warns at 8,000 characters for Claude Code and at 4,000 (80% of the configured number) for the shipped Codex adapter, and fails above the provider's configured cap: Claude Code's 10,000-character `additionalContext` cap, or the Codex adapter's `additionalContextLimit` (5,000 shipped), an approximate token threshold compared in characters. The doctor-side Codex threshold is not a hook warning: the session-start hook warns at 8,000 characters and truncates at 10,000 regardless of provider. The detail carries the exact size, the provider, and the number and unit it was measured against, plus a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
+| `upgrade_state_size` | Measures `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, and the project base's `.rig-backup/` without following symlinks. Advisory when any directory exceeds 10 MiB (10,485,760 bytes); the detail names each measured directory and the fix hint names the matching dry-run prune command (`reports prune`, `conflicts prune`, or `backups prune`). Never fails an installation for state size | Not a project install |
 | `instruction_volume` | Reports one provider-labelled row per present instruction file: the global Claude brain (`$CLAUDE_CONFIG_DIR/CLAUDE.md`), the global Codex brain (`$CODEX_HOME/rig/global.md`, default `~/.agents/rig/global.md`), the project `CLAUDE.md` (Claude Code, Codex through the fallback, and OpenCode by default), and the project `AGENTS.override.md` when present, else `AGENTS.md` (Codex). Each row carries raw lines, live lines, and live bytes (HTML comments stripped) plus the distance to the relevant line target. The global Claude brain is advisory above 200 raw lines (Anthropic's `CLAUDE.md` memory guidance; the #798 split landed at 182, a reference point rather than a rule). The project files' distance to the repository's 255-live-line drift target, and the global Codex brain's distance to the same 200-raw reference, are reported without an advisory. Never fails an install or upgrade for size; an unreadable file, or one that is not a regular file, fails. This measures instruction volume only — it does not check what Claude Code, Codex, or OpenCode actually loaded | No global Claude or Codex brain exists and no project `CLAUDE.md`, `AGENTS.md`, or `AGENTS.override.md` exists |
 | `global_brain_rules` | Every `rig-rules/*.md` referenced by the global `CLAUDE.md` (under `CLAUDE_CONFIG_DIR`, default `~/.claude`) is present. A missing file fails; a customized or untracked file is advisory because this table tells you to edit these files. An installed brain that references no rule files while `rig-rules/` exists is reported as a stale, pre-split core | No global Claude brain is installed, or no rule files are installed and the brain references none |
 | `global_brain_rules_path` | The rules directory named by the global brain's live text resolves to the same place `CLAUDE_CONFIG_DIR` resolves to (default `~/.claude/rig-rules`), and that directory exists. A brain still pointing at the legacy `~/.claude/rig-rules` on a relocated install fails, because the provider never reads it | No global Claude brain is installed, or the brain names no absolute rules directory (a pre-split core) |

@@ -24,6 +24,11 @@ upgrades and interrupted operations:
 - agent-driven callers (`agent-plan`/`agent-upgrade`) get a JSON result with
   exit code 3 on any unresolved conflict, including a future/bogus manifest
   `base_revision`.
+- upgrade state retention is quarantine-first and dry-run by default for project
+  reports, conflict-run reports, global reports, and backups; conflict-run
+  retention keeps the newest run and layer-referenced runs, and `bin/rig doctor`
+  reports `upgrade_state_size` as an advisory above 10 MiB per directory with a
+  fix hint naming the matching prune verb;
 - every completed upgrade-family mutation writes a durable, redacted report
   (`upgrade-reports/YYYYMMDD_HHMMSS_PID.json`), and `agent-plan` writes none;
 - `rig upgrade rollback` can undo one completed upgrade from that report, and

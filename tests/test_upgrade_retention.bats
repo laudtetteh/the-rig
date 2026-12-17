@@ -127,6 +127,18 @@ _seed_backup() {
   _touch_age "$base/.rig-backup/$id" "$days"
 }
 
+# One conflict run directory as install.sh writes it:
+# $RIG_DIR/upgrade-conflicts/<YYYYmmdd_HHMMSS>_<pid>/<artifact-hash>.json.
+_seed_conflict_run() {
+  local id="$1" days="$2"
+  local dir="$CASE_DIR/.rig/upgrade-conflicts/$id"
+  mkdir -p "$dir"
+  printf '{"schema_version":1,"path":"CLAUDE.md","kind":"text-partial","conflict_count":1,"conflicts":[]}\n' \
+    > "$dir/CLAUDE.md-0123abcd.json"
+  _touch_age "$dir/CLAUDE.md-0123abcd.json" "$days"
+  _touch_age "$dir" "$days"
+}
+
 # The merged #926 record shape, written by installer/upgrade-journal.py:
 # <anchor>/.rig-backup/.layer-in-progress/ is a DIRECTORY containing
 # decision.json, whose `bases` list and `finals` map name the bases and the
@@ -1144,18 +1156,177 @@ print("ok")
   [ -d "$fake_home/.rig/upgrade-reports/$oldest.metadata" ]
 }
 
-@test "retention: the three subcommands are listed and answer --help" {
+@test "retention: conflicts prune is a dry run by default and writes nothing" {
+  local oldest index seeded_id before
+  oldest="$(_id 60 7701)"
+  _seed_conflict_run "$oldest" 60
+  for index in 2 3 4 5 6 7 8 9 10 11 12; do
+    seeded_id="$(_id $((62 - index)) $((7700 + index)))"
+    _seed_conflict_run "$seeded_id" $((62 - index))
+  done
+  before="$(find "$CASE_DIR" -mindepth 1 | sort)"
+
+  rig upgrade conflicts prune --json
+  [ "$status" -eq 0 ]
+
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d["dry_run"] is True, d
+assert d["keep"] == 10, d
+assert d["older_than"] == "14d", d
+assert d["counts"] == {"prune": 1, "keep": 10, "exempt": 1}, d["counts"]
+pruned = [e for e in d["plan"] if e["decision"] == "prune"]
+assert len(pruned) == 1, pruned
+assert pruned[0]["category"] == "conflict-run", pruned
+assert os.path.basename(pruned[0]["path"]) == sys.argv[1], pruned
+assert os.path.isdir(pruned[0]["path"]), pruned
+print("ok")
+' "$oldest" <<< "$output"
+  [ "$output" = "ok" ]
+
+  [ ! -e "$CASE_DIR/.rig-backup/.quarantine" ]
+  [ "$(find "$CASE_DIR" -mindepth 1 | sort)" = "$before" ]
+}
+
+@test "retention: conflicts prune quarantines first, records content hashes, and restore puts it back" {
+  local oldest index seeded_id newest original_hash stamp
+  oldest="$(_id 60 7801)"
+  _seed_conflict_run "$oldest" 60
+  for index in 2 3 4 5 6 7 8 9 10 11 12; do
+    seeded_id="$(_id $((62 - index)) $((7800 + index)))"
+    _seed_conflict_run "$seeded_id" $((62 - index))
+  done
+  newest="$(_id 50 7812)"
+  original_hash="$(python3 -c '
+import hashlib, os, sys
+path = sys.argv[1]
+digest = hashlib.sha256()
+for directory, dirnames, filenames in os.walk(path):
+    dirnames.sort(); filenames.sort()
+    base = os.path.relpath(directory, path)
+    if base != ".":
+        digest.update(b"D\0" + base.encode("utf-8", "surrogateescape") + b"\0")
+    for name in filenames:
+        full = os.path.join(directory, name)
+        rel = os.path.relpath(full, path)
+        digest.update(b"F\0" + rel.encode("utf-8", "surrogateescape") + b"\0")
+        leaf = hashlib.sha256(open(full, "rb").read()).hexdigest()
+        digest.update(leaf.encode("ascii") + b"\0")
+print(digest.hexdigest())
+' "$CASE_DIR/.rig/upgrade-conflicts/$oldest")"
+
+  rig upgrade conflicts prune --confirm --json
+  [ "$status" -eq 0 ]
+  stamp="$(_stamp_of "$output")"
+  [ -n "$stamp" ]
+
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d["dry_run"] is False, d
+assert d["failed"] == [], d["failed"]
+assert len(d["quarantined"]) == 1, d["quarantined"]
+assert d["quarantined"][0].endswith(sys.argv[1]), d["quarantined"]
+print("ok")
+' "$oldest" <<< "$output"
+  [ "$output" = "ok" ]
+
+  [ ! -e "$CASE_DIR/.rig/upgrade-conflicts/$oldest" ]
+  [ -d "$CASE_DIR/.rig/upgrade-conflicts/$newest" ]
+  [ -d "$CASE_DIR/.rig-backup/.quarantine/$stamp/conflicts/$oldest" ]
+
+  run python3 -c '
+import json, os, sys
+manifest = json.load(open(sys.argv[1]))
+assert manifest["kind"] == "rig-upgrade-quarantine", manifest
+entries = [e for e in manifest["entries"] if e["category"] == "conflict-run"]
+assert len(entries) == 1, entries
+entry = entries[0]
+assert entry["state"] == "moved", entry
+assert os.path.basename(entry["path"]) == sys.argv[2], entry
+assert entry["sha256"] == sys.argv[3], entry
+print("ok")
+' "$CASE_DIR/.rig-backup/.quarantine/$stamp/manifest.json" "$oldest" "$original_hash" <<< "$output"
+  [ "$output" = "ok" ]
+
+  rig upgrade quarantine restore "$stamp" --json
+  [ "$status" -eq 0 ]
+  [ -d "$CASE_DIR/.rig/upgrade-conflicts/$oldest" ]
+  [ ! -e "$CASE_DIR/.rig-backup/.quarantine/$stamp" ]
+}
+
+@test "retention: conflicts prune keeps the newest run and a layer-referenced conflict run" {
+  local newest protected older kept
+  newest="$(_id 0 7901)"
+  protected="$(_id 30 7902)"
+  older="$(_id 40 7903)"
+  kept="$(_id 50 7904)"
+  _seed_conflict_run "$newest" 0
+  _seed_conflict_run "$protected" 30
+  _seed_conflict_run "$older" 40
+  _seed_conflict_run "$kept" 50
+
+  mkdir -p "$CASE_DIR/.rig-backup/.layer-in-progress"
+  python3 - "$CASE_DIR/.rig-backup/.layer-in-progress/decision.json" "$CASE_DIR" "$protected" <<'PY'
+import json, os, sys
+path, base, protected = sys.argv[1:4]
+real = os.path.realpath(base)
+document = {
+    "version": 1,
+    "state": "committed",
+    "bases": [real],
+    "finals": {},
+    "conflict_run": protected,
+    "id": "20261210_120000_4242",
+}
+with open(path, "w") as handle:
+    json.dump(document, handle)
+PY
+
+  rig upgrade conflicts prune --keep 1 --older-than 0s --confirm --json
+  [ "$status" -eq 0 ]
+
+  run python3 -c '
+import json, os, sys
+d = json.loads(sys.stdin.read())
+newest, protected, older, kept = sys.argv[1:5]
+by_name = {os.path.basename(e["path"]): e for e in d["plan"]
+           if e["category"] == "conflict-run"}
+assert by_name[newest]["decision"] == "exempt", by_name[newest]
+assert "newest conflict run" in by_name[newest]["reason"], by_name[newest]
+assert by_name[protected]["decision"] == "exempt", by_name[protected]
+assert "layer transaction record" in by_name[protected]["reason"], by_name[protected]
+assert by_name[older]["decision"] == "keep", by_name[older]
+assert by_name[kept]["decision"] == "prune", by_name[kept]
+print("ok")
+' "$newest" "$protected" "$older" "$kept" <<< "$output"
+  [ "$output" = "ok" ]
+
+  [ -d "$CASE_DIR/.rig/upgrade-conflicts/$newest" ]
+  [ -d "$CASE_DIR/.rig/upgrade-conflicts/$protected" ]
+  [ -d "$CASE_DIR/.rig/upgrade-conflicts/$older" ]
+  [ ! -e "$CASE_DIR/.rig/upgrade-conflicts/$kept" ]
+}
+
+@test "retention: the four subcommands are listed and answer --help" {
   rig --help
   [[ "$output" == *"upgrade reports prune"* ]] || return 1
+  [[ "$output" == *"upgrade conflicts prune"* ]] || return 1
   [[ "$output" == *"upgrade backups prune"* ]] || return 1
   [[ "$output" == *"upgrade quarantine"* ]] || return 1
-
-  rig --help
-  [[ "$output" == *"upgrade reports prune"* ]] || return 1
 
   rig upgrade reports --help
   [ "$status" -eq 0 ]
   [[ "$output" == *"reports prune"* ]] || return 1
+
+  rig upgrade conflicts --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"conflicts prune"* ]] || return 1
+
+  rig upgrade conflicts prune --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Usage: rig upgrade conflicts prune"* ]] || return 1
 
   rig upgrade reports list --help
   [ "$status" -eq 0 ]

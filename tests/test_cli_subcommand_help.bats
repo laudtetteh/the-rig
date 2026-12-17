@@ -54,6 +54,7 @@ upgrade migrations
 upgrade rollback
 upgrade reports list
 upgrade reports prune
+upgrade conflicts prune
 upgrade backups prune
 upgrade quarantine list
 upgrade quarantine restore

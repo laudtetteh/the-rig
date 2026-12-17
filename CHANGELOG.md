@@ -12,6 +12,21 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Unmapped rename successor proof in `general_rename_successors()` now consumes a recorded migrated baseline before falling back to `resolve_historical_base()` (#925). When the retired old path's manifest baseline has a sidecar `migration_baselines` record whose `sha256` equals that baseline, whose `blob` path is canonical, and whose blob bytes still hash to that value, a placeholder-bearing successor template rendered with today's project values and matching that hash proves lineage without a tag scan. Any missing or untrusted record, or non-matching rendering, falls back unchanged to the resolver's worktree check. The resolver stays because `rig_artifact_unchanged`, the general rename fallback, and the merge fallback still depend on it.
+- `rig upgrade conflicts prune` extends the retention verb to per-run
+  conflict report directories under `$RIG_DIR/upgrade-conflicts/`. It mirrors
+  reports prune: default keep 10, older-than 14d, dry-run by default,
+  `--confirm` quarantines each run directory under
+  `<base>/.rig-backup/.quarantine/<stamp>/conflicts/` with a manifest content
+  hash (restorable via `rig upgrade quarantine restore STAMP`), and exits
+  0/64/70. The newest run and any run named by a layer transaction record are
+  exempt; an unreadable layer record blocks the prune, and symlinks or unknown
+  names are left untouched (#928).
+- `bin/rig doctor` adds the `upgrade_state_size` check: advisory when
+  `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, or the project
+  base `.rig-backup/` exceeds 10 MiB (10,485,760 bytes) each, naming every
+  measured directory and pointing at the matching dry-run prune verb. Plain
+  `--json` keeps the base check schema with only the standard `fix` key on the
+  advisory; below the threshold it passes (#928).
 - `rig uninstall --confirm <plan_sha256>` is the quarantine-first actuator over the #1075 uninstall planner (#1075). The default remains a read-only dry run; `--confirm` re-runs the planner and refuses with exit 3 on a hash mismatch, stale plan, or any tree/evidence change before moving anything, and requires a single layer (`--layer all` is rejected with 64). Confirmed removals move Rig-owned unchanged files, empty Rig-created directories, created merged configs, and removable AGENTS blocks into `<base>/.rig-backup/.quarantine/<stamp>/uninstall/<row path>` with a `manifest.json` readable by `rig upgrade quarantine list` — nothing is unlinked. Restore rows put the recorded `before` bytes back from the baseline blob after quarantining the current bytes, or remove the exact recorded ignore line; symlink rows stay refused by the planner and are left in place, never followed or replaced. The stash manifest records the origin `bases` the uninstall used (project root plus external rig directory, or the global base) so `rig upgrade quarantine restore <stamp>` restores recorded paths by default while refusing arbitrary or non-directory bases. Unbaselined paths, user prose, and user-edited files stay in place, and `--keep-data` preserves the shipped runtime-prefix set. JSON reports each `executed` action with its quarantine path plus the stash metadata.
 - `rig upgrade rollback --global [--last | --id ID] [--dry-run | --confirm ID]
   [--json]` undoes one completed global-layer upgrade from the separate report

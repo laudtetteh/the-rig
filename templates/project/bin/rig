@@ -48,6 +48,7 @@ Commands:
   rig upgrade migrations    Show the versioned migration chain for this layer
   rig upgrade rollback      Undo one completed Rig upgrade
   rig upgrade reports prune List, plan, or quarantine upgrade reports
+  rig upgrade conflicts prune List, plan, or quarantine upgrade-conflict runs
   rig upgrade backups prune Plan or quarantine old .rig-backup transactions
   rig upgrade quarantine    List, restore, or purge quarantined upgrade state
   rig uninstall             Plan a clean uninstall; quarantine-first with --confirm
@@ -243,6 +244,8 @@ Usage: rig upgrade migrations [--layer project|all] [--from VERSION] [--json]
        rig upgrade reports list [--global] [--json]
        rig upgrade reports prune [--global] [--keep N] [--older-than AGE]
                                  [--dry-run | --confirm] [--json]
+       rig upgrade conflicts prune [--keep N] [--older-than AGE]
+                                   [--dry-run | --confirm] [--json]
        rig upgrade backups prune [--keep N] [--base PATH]... [--include-global] [--json]
        rig upgrade quarantine (list | restore STAMP | purge STAMP --confirm STAMP) [--json]
 
@@ -266,12 +269,13 @@ for the machine-level global reports under $HOME/.rig/upgrade-reports/ with
 --global, including each report's id, rollback_id, path and metadata so a
 rollback can read it before prune moves it.
 
-reports prune and backups prune are dry runs unless --confirm is given. They
-never delete: a confirmed prune moves state into
+reports prune, conflicts prune, and backups prune are dry runs unless --confirm
+is given. They never delete: a confirmed prune moves state into
 <base>/.rig-backup/.quarantine/<stamp>/, and quarantine can list, restore, or
 explicitly purge it. Recovery evidence (.in-progress, its .journal,
 .layer-in-progress and the finalized directories it names, and any directory a
-report's rollback_id still refers to) is never pruned.
+report's rollback_id still refers to) is never pruned. The newest report or
+conflict run is always kept.
 
 Exit codes: 0 done, 3 some paths refused or a layer the chain refuses, 64 bad
 arguments, 69 no such report, stash, or layer state, 70 a restore or quarantine
@@ -3393,6 +3397,63 @@ else:
                                        f"in {project}: provider transcript may be unavailable")
             except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
                 item["detail"] += "; Rig session index unavailable for age comparison"
+
+# Upgrade state accumulates under the Rig directory and the project base. This
+# is advisory only: a large directory is not an installation failure, and the
+# fix is always a dry-run prune the operator confirms. The 10 MiB threshold is
+# documented in docs/customizing.md and docs/upgrade-runbook.md.
+UPGRADE_STATE_WARN_BYTES = 10 * 1024 * 1024
+
+def upgrade_state_size(path):
+    total = 0
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return 0
+    if stat.S_ISLNK(info.st_mode):
+        return 0
+    if stat.S_ISREG(info.st_mode):
+        return info.st_size
+    if not stat.S_ISDIR(info.st_mode):
+        return 0
+    for directory, dirnames, filenames in os.walk(path):
+        dirnames[:] = [name for name in dirnames
+                       if not os.path.islink(os.path.join(directory, name))]
+        for name in filenames:
+            try:
+                entry = os.lstat(os.path.join(directory, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(entry.st_mode) or stat.S_ISLNK(entry.st_mode):
+                total += entry.st_size
+    return total
+
+if not is_project_install:
+    check("upgrade_state_size", True, "not a project install", state=SKIPPED)
+else:
+    backup_base = root if os.path.realpath(str(rig)) == os.path.realpath(str(root / ".rig")) else rig
+    upgrade_state_dirs = (
+        ("upgrade-reports", rig / "upgrade-reports", "rig upgrade reports prune"),
+        ("upgrade-conflicts", rig / "upgrade-conflicts", "rig upgrade conflicts prune"),
+        (".rig-backup", backup_base / ".rig-backup", "rig upgrade backups prune"),
+    )
+    measured = []
+    over = []
+    for label, directory, verb in upgrade_state_dirs:
+        size = upgrade_state_size(str(directory))
+        measured.append(f"{label}={size} bytes")
+        if size > UPGRADE_STATE_WARN_BYTES:
+            over.append((label, size, verb))
+    threshold = f"{UPGRADE_STATE_WARN_BYTES}-byte (10 MiB)"
+    if over:
+        detail = ("over the " + threshold + " advisory threshold: "
+                  + ", ".join(f"{label} {size} bytes" for label, size, _ in over)
+                  + "; measured " + ", ".join(measured))
+        fix = "; ".join(f"{label}: {verb}" for label, _, verb in over)
+        check("upgrade_state_size", True, detail, fix=fix, state=ADVISORY)
+    else:
+        check("upgrade_state_size", True,
+              "within the " + threshold + " advisory threshold: " + ", ".join(measured))
 
 # The per-install manifest records exactly which optional commands were selected.
 expected = []
@@ -9663,6 +9724,7 @@ CLAUDE_CONFIG_DIR = os.environ.get("RIG_RETENTION_CLAUDE_CONFIG_DIR") or ""
 CODEX_HOME = os.environ.get("RIG_RETENTION_CODEX_HOME") or ""
 
 REPORT_KEEP_DEFAULT = 10
+CONFLICT_KEEP_DEFAULT = 10
 BACKUP_KEEP_DEFAULT = 5
 OLDER_THAN_DEFAULT = "14d"
 
@@ -9676,7 +9738,7 @@ ID_PARTS = re.compile(r"(\d{8}_\d{6}_\d+)(_\d+)?")
 # two prunes started in the same second.
 STAMP_FULL = re.compile(r"\d{8}_\d{6}(_\d+)?")
 
-PRUNE_ACTIONS = ("reports-prune", "backups-prune")
+PRUNE_ACTIONS = ("reports-prune", "conflicts-prune", "backups-prune")
 REPORT_ACTIONS = ("reports-prune", "reports-list")
 
 HELP = {
@@ -9708,6 +9770,23 @@ The newest report is never pruned; it is the one `rig upgrade rollback --last`
 (or a future `rollback --global --last`) would select. A report named by a
 layer transaction record is also exempt until install.sh --recover resolves it.
 Use `rig upgrade reports list [--global]` to read the index before pruning.
+
+Exit codes: 0 planned or pruned, 64 bad arguments, 70 some moves failed.""",
+    "conflicts-prune": """Usage: rig upgrade conflicts prune [--keep N] [--older-than AGE]
+                                  [--dry-run | --confirm] [--json]
+
+Plans retention for per-run conflict report directories under
+$RIG_DIR/upgrade-conflicts/ (default keep 10, older than 14d). A run directory
+is pruned only when the run count is above --keep AND its age is above
+--older-than. Nothing is deleted: a confirmed prune moves each run directory
+into <base>/.rig-backup/.quarantine/<stamp>/ with a manifest recording each
+entry and its content hash, restorable with
+`rig upgrade quarantine restore STAMP`.
+
+The newest conflict run is never pruned. A run named by a layer transaction
+record is exempt, and an unreadable layer transaction record blocks the prune
+until install.sh --recover runs. Symlinks and names that are not Rig-generated
+<YYYYmmdd_HHMMSS>_<pid> run ids are left untouched.
 
 Exit codes: 0 planned or pruned, 64 bad arguments, 70 some moves failed.""",
     "backups-prune": """Usage: rig upgrade backups prune [--keep N] [--base PATH]... [--include-global]
@@ -9760,7 +9839,7 @@ Exit codes: 0 purged or planned, 64 bad arguments, 69 no such stash, 64 when
 one stamp exists in more than one selected base.""",
 }
 
-USAGE_HINT = ("Usage: rig upgrade (reports prune | backups prune | quarantine "
+USAGE_HINT = ("Usage: rig upgrade (reports prune | conflicts prune | backups prune | quarantine "
               "list|restore STAMP|purge STAMP)")
 
 
@@ -9849,7 +9928,12 @@ if keep_raw is not None:
         fail("--keep expects a whole number of entries, at least 1")
     keep = int(keep_raw)
 else:
-    keep = REPORT_KEEP_DEFAULT if action == "reports-prune" else BACKUP_KEEP_DEFAULT
+    if action == "reports-prune":
+        keep = REPORT_KEEP_DEFAULT
+    elif action == "conflicts-prune":
+        keep = CONFLICT_KEEP_DEFAULT
+    else:
+        keep = BACKUP_KEEP_DEFAULT
 
 older_provided = older_raw is not None
 if older_raw is None:
@@ -9859,8 +9943,9 @@ if not match:
     fail("--older-than expects a number with an optional s/m/h/d unit (for example 14d or 12h)")
 floor_seconds = int(match.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2) or "d"]
 
-if action in REPORT_ACTIONS and (extra_bases or include_global or all_bases):
-    fail("--base, --include-global and --all-bases apply to backups and quarantine, not reports")
+if action in REPORT_ACTIONS or action == "conflicts-prune":
+    if extra_bases or include_global or all_bases:
+        fail("--base, --include-global and --all-bases apply to backups and quarantine, not reports or conflicts")
 if all_bases and action != "quarantine-list":
     fail("--all-bases applies to quarantine list only")
 if action == "quarantine-list" and positionals:
@@ -10138,6 +10223,62 @@ def collect_reports(directory=None, base=None, records=None):
                     or (rollback_id in protected_names if rollback_id else False)):
                 unit["decision"] = "exempt"
                 unit["reason"] = "named by a layer transaction record; rollback still needs it"
+    return units, exempt
+
+
+# ── Conflicts ────────────────────────────────────────────────────────────────
+def collect_conflicts(directory, base, records):
+    """One unit per Rig-generated conflict run directory.
+
+    install.sh writes upgrade-conflicts/<YYYYmmdd_HHMMSS>_<pid>/ with bounded
+    JSON reports inside. The newest run is kept as the latest evidence, and a
+    run named anywhere in a layer transaction record is recovery evidence too.
+    """
+    units = []
+    exempt = []
+    if not os.path.isdir(directory):
+        return units, exempt
+    for name in sorted(os.listdir(directory), reverse=True):
+        path = os.path.join(directory, name)
+        if os.path.islink(path):
+            exempt.append(plan_entry(path, "unknown", "exempt",
+                                     "symlinked conflict entry; left untouched"))
+        elif os.path.isdir(path) and ID_FULL.fullmatch(name):
+            units.append({
+                "name": name,
+                "members": [(path, "conflict-run")],
+                "age": age_of(path),
+                "decision": None,
+                "reason": "",
+                "base": base,
+            })
+        else:
+            exempt.append(plan_entry(path, "unknown", "exempt",
+                                     "name is not a Rig-generated conflict run id; left untouched"))
+    if units:
+        units[0]["decision"] = "exempt"
+        units[0]["reason"] = "newest conflict run; kept as the latest upgrade conflict evidence"
+    if records is not None:
+        protected_names = set()
+        unreadable = [record for record in records if not record["readable"]]
+        blocked = None
+        if unreadable:
+            blocked = ("layer transaction record %s could not be read, so its conflict "
+                       "ownership is unknown; run install.sh --recover before pruning"
+                       % unreadable[0]["path"])
+        for record in records:
+            protected_names.update(record["names"])
+        for unit in units:
+            if unit["decision"] == "exempt":
+                continue
+            token = ID_PARTS.fullmatch(unit["name"]).group(1)
+            if blocked:
+                unit["decision"] = "exempt"
+                unit["reason"] = blocked
+            elif protected_names and (unit["name"] in protected_names
+                                      or token in protected_names):
+                unit["decision"] = "exempt"
+                unit["reason"] = "named by a layer transaction record; recovery evidence"
     return units, exempt
 
 
@@ -10494,6 +10635,8 @@ def stored_location(stamp_dir, unit, member):
         return os.path.join(stamp_dir, "backups", base_slug(unit["base"]), os.path.basename(path))
     if category in ("report", "report-metadata"):
         return os.path.join(stamp_dir, "reports", os.path.basename(path))
+    if category == "conflict-run":
+        return os.path.join(stamp_dir, "conflicts", os.path.basename(path))
     return os.path.join(stamp_dir, "other", os.path.basename(path))
 
 
@@ -11052,6 +11195,11 @@ if action == "reports-prune":
     else:
         units, exempt = collect_reports()
         plan_prune("Upgrade report", [(project_base(), units, exempt)])
+
+if action == "conflicts-prune":
+    units, exempt = collect_conflicts(os.path.join(RIG_DIR, "upgrade-conflicts"),
+                                      project_base(), layer_records())
+    plan_prune("Upgrade conflict run", [(project_base(), units, exempt)])
 
 if action == "backups-prune":
     targets = []
@@ -12295,6 +12443,7 @@ EOF
         list) upgrade_retention reports-list --help;;
         *) upgrade_retention reports-prune --help;;
       esac;;
+    upgrade:conflicts) upgrade_retention conflicts-prune --help;;
     upgrade:backups) upgrade_retention backups-prune --help;;
     upgrade:quarantine)
       case "${3:-}" in
@@ -12975,6 +13124,13 @@ main() {
             list) shift || true; upgrade_retention reports-list "$@";;
             *) usage_error "unexpected upgrade reports subcommand (expected: list, prune)" "$@";;
           esac;;
+        conflicts)
+          if [[ "${1:-}" != prune ]]; then
+            usage_error "unexpected upgrade conflicts subcommand (expected: prune)" "$@"
+          else
+            shift || true
+            upgrade_retention conflicts-prune "$@"
+          fi;;
         backups)
           if [[ "${1:-}" != prune ]]; then
             usage_error "unexpected upgrade backups subcommand (expected: prune)" "$@"
