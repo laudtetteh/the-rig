@@ -217,15 +217,29 @@ preserves project `upgrade-reports/` on uninstall; machine-level reports at
 its own explicit decision for that machine-level data; it is not implied by
 `--layer global:claude` or `global:codex`.
 
-## What remains open
+## Baseline coverage for `.rig/VIBE.md` and `.rigpath`
 
-Still open on [#1075](https://github.com/laudtetteh/the-rig/issues/1075):
+The project baseline's declared touch set includes the voice contract at the
+Rig directory root (`VIBE.md`, folded to `.rig/VIBE.md` for repo/exclude
+tracking and recorded in the `rig_paths` bucket for external/stealth tracking),
+even though it is copied from `templates/global/rig/VIBE.md` after the project
+templates walk. The installer also records `.rigpath` in the install manifest
+with `owner: rig` and `source: project-tooling` alongside its baseline
+`before`/`after` descriptors (and the pre-install blob when a pointer already
+existed).
 
-- `.rigpath` has no manifest provenance, so it stays `keep` / `unrestorable`;
-- the `.rig/VIBE.md` touch set: a project install copies the voice contract from
-  `templates/global/rig/VIBE.md` after the project baseline's declared touch set
-  is derived, so the plan keeps it as `unbaselined` and cannot remove it. The fix
-  belongs in the baseline capture, not here.
+Uninstall therefore plans `.rig/VIBE.md` and `.rigpath` from recorded
+evidence: `delete` / `rig-owned-unchanged` when the baseline recorded the path
+absent before the first install and the current bytes still match the
+manifest, or `restore` / `restore-baseline` when a pre-existing `.rigpath` (or
+`VIBE.md`) still matches what the install left. A `.rigpath` edited after
+install stays `keep` / `user-modified`, an unrecorded or baseline-only path is
+never destroyed, and a pointer whose destination conflicted during install is
+not manifested and is kept as `unrestorable`.
+
+No baseline or planner gap from the S1/S2 residual list remains open: any
+future installed path must be added to the declared touch set or written to
+the manifest at install time, or it will stay `keep` / `unbaselined`.
 
 ## Verifying a plan
 
@@ -239,6 +253,11 @@ fixtures and asserts:
   `.git`), and a missing baseline refuses with an inventory;
 - the `stealth` fixture plans against its external Rig root, keeps its
   unbaselined `.git/hooks/` scripts as `keep/unbaselined`, and exits `0`;
+- the external and stealth fixtures record `.rig/VIBE.md` in the baseline and
+  `.rigpath` in the manifest (`owner: rig`), so both are planned
+  `delete`/`rig-owned-unchanged` while an edited `.rigpath` stays
+  `keep`/`user-modified`; a pre-existing `.rigpath` is restored from its
+  recorded before-bytes in the planner unit tests;
 - the pre-existing-settings fixture records the original `.claude/settings.json`
   bytes in the baseline, plans `restore`/`merged-config-restore` (never
   `delete`) while untouched, and switches to `restore`/`merged-config-unmerge`

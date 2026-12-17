@@ -127,6 +127,10 @@ PROJECT_METADATA_REL_PATHS = (
 )
 PROJECT_RIG_METADATA_PATHS = (
     "VERSION",
+    # Copied from templates/global/rig/VIBE.md after the project templates walk
+    # (#1075). Repo/exclude tracking folds this under `.rig/`; external and
+    # stealth tracking capture it at the rig root as `.rig/VIBE.md` in the plan.
+    "VIBE.md",
     ".rig-state.json",
     "install-targets.json",
     "memory/.rig-manifest",
