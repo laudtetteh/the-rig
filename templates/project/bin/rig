@@ -11737,12 +11737,51 @@ def _before_blob(layer, baseline, path):
     return payload, None, candidate
 
 
+def _after_blob(layer, baseline, path):
+    entry = _baseline_entry(baseline, layer, path)
+    if not isinstance(entry, dict):
+        return None, "no-baseline-record", None
+    after = entry.get("after")
+    if not isinstance(after, dict) or after.get("state") != "file":
+        return None, "no-after-bytes", None
+    digest = after.get("sha256")
+    recorded = entry.get("after_blob")
+    if not isinstance(digest, str) or not isinstance(recorded, str) or recorded != digest:
+        return None, "no-after-blob", None
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        return None, "invalid-after-blob", None
+    blob_dir = os.path.splitext(os.path.abspath(layer["baseline"]))[0] + ".blobs"
+    candidate = os.path.join(blob_dir, digest)
+    if os.path.islink(candidate) or not os.path.isfile(candidate):
+        return None, "missing-after-blob", None
+    try:
+        with open(candidate, "rb") as handle:
+            payload = handle.read()
+    except OSError:
+        return None, "unreadable-after-blob", None
+    if hashlib.sha256(payload).hexdigest() != digest:
+        return None, "after-blob-mismatch", None
+    return payload, None, candidate
+
+
+def _planner_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rig_uninstall_planner", PLANNER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def prepare_operations(layer, plan_document):
     """Validate every executable row against the current tree before any move."""
     baseline = read_json(layer["baseline"])
     if not isinstance(baseline, dict):
         return [], [{"path": None, "reason": "missing-baseline"}]
     ignore_lines = baseline.get("ignore_lines") or []
+    planned_deletes = {
+        row.get("path") for row in plan_document.get("rows", [])
+        if row.get("action") == "delete"
+    }
     operations, refused = [], []
     for row in plan_document.get("rows", []):
         action = row.get("action")
@@ -11773,13 +11812,22 @@ def prepare_operations(layer, plan_document):
                     refused.append({"path": path, "reason": "state-changed"})
                     continue
                 try:
-                    if os.listdir(source):
-                        refused.append({"path": path, "reason": "state-changed"})
-                        continue
+                    entries = sorted(os.listdir(source))
                 except OSError:
                     refused.append({"path": path, "reason": "state-changed"})
                     continue
-                operation["kind"] = "delete-dir"
+                if entries:
+                    missing = [
+                        name for name in entries
+                        if path + "/" + name not in planned_deletes
+                    ]
+                    if missing:
+                        refused.append({"path": path, "reason": "state-changed"})
+                        continue
+                    operation["kind"] = "delete-dir-emptied"
+                    operation["dir_entries"] = entries
+                else:
+                    operation["kind"] = "delete-dir"
             else:
                 if os.path.islink(source) or not stat.S_ISREG(info.st_mode):
                     refused.append({"path": path, "reason": "state-changed"})
@@ -11846,6 +11894,57 @@ def prepare_operations(layer, plan_document):
             operation["mode"] = stat.S_IMODE(info.st_mode)
             operations.append(operation)
             continue
+        if reason == "merged-config-unmerge":
+            if os.path.islink(source) or not stat.S_ISREG(info.st_mode):
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            expected_current = {}
+            if isinstance(row.get("current"), dict):
+                expected_current = row["current"]
+            current_digest = expected_current.get("sha256")
+            try:
+                with open(source, "rb") as handle:
+                    current_raw = handle.read()
+            except OSError:
+                refused.append({"path": path, "reason": "unreadable-source"})
+                continue
+            if (
+                not isinstance(current_digest, str)
+                or not current_digest
+                or hashlib.sha256(current_raw).hexdigest() != current_digest
+            ):
+                refused.append({"path": path, "reason": "state-changed"})
+                continue
+            before_payload, error, _ = _before_blob(layer, baseline, path)
+            if error:
+                refused.append({"path": path, "reason": error})
+                continue
+            after_payload, error, _ = _after_blob(layer, baseline, path)
+            if error:
+                refused.append({"path": path, "reason": error})
+                continue
+            try:
+                before_text = before_payload.decode("utf-8")
+                after_text = after_payload.decode("utf-8")
+                current_text = current_raw.decode("utf-8")
+            except UnicodeDecodeError:
+                refused.append({"path": path, "reason": "unreadable-source"})
+                continue
+            outcome = _planner_module().surgical_unmerge(
+                path, before_text, after_text, current_text
+            )
+            if not outcome.get("ok") or not outcome.get("changed"):
+                refused.append({
+                    "path": path,
+                    "reason": "unmerge-unsafe: %s" % outcome.get("reason", "no-change"),
+                })
+                continue
+            operation["kind"] = "restore-file"
+            operation["payload"] = outcome["text"].encode("utf-8")
+            operation["mode"] = stat.S_IMODE(info.st_mode)
+            operation["restored_from"] = "surgical-unmerge"
+            operations.append(operation)
+            continue
         before = row.get("before") if isinstance(row.get("before"), dict) else {}
         before_state = before.get("state")
         if before_state == "symlink":
@@ -11883,7 +11982,21 @@ def prepare_operations(layer, plan_document):
         operation["payload"] = payload
         operation["restored_from"] = blob
         operations.append(operation)
-    return operations, refused
+    delete_paths = {
+        op["path"] for op in operations if op["action"] == "delete"
+    }
+    kept_operations = []
+    for operation in operations:
+        if operation.get("kind") == "delete-dir-emptied":
+            missing = [
+                name for name in operation.get("dir_entries", [])
+                if operation["path"] + "/" + name not in delete_paths
+            ]
+            if missing:
+                refused.append({"path": operation["path"], "reason": "state-changed"})
+                continue
+        kept_operations.append(operation)
+    return kept_operations, refused
 
 
 def quarantine_base(layer):
@@ -11977,13 +12090,40 @@ def execute_operations(layer, plan_document, operations):
             os.makedirs(os.path.dirname(source), exist_ok=True)
             shutil.move(destination, source)
 
+    ordered_operations = sorted(
+        operations,
+        key=lambda op: (
+            1 if op.get("kind") in ("delete-dir", "delete-dir-emptied") else 0,
+            -op["path"].count("/")
+            if op.get("kind") in ("delete-dir", "delete-dir-emptied") else 0,
+            op["path"],
+        ),
+    )
     completed = []
+    removed_dirs = []
     try:
-        for op in operations:
+        for op in ordered_operations:
             source = op["source"]
             rel_store = op["path"]
             stored_rel = posixpath.join("uninstall", rel_store)
             destination = os.path.join(stamp_dir, *stored_rel.split("/"))
+            if op.get("kind") == "delete-dir-emptied":
+                if os.path.islink(source) or not os.path.isdir(source):
+                    raise OSError("directory changed before removal: %s" % source)
+                if os.listdir(source):
+                    raise OSError("directory is not empty: %s" % source)
+                mode = stat.S_IMODE(os.lstat(source).st_mode)
+                os.rmdir(source)
+                if not os.path.lexists(destination):
+                    os.makedirs(destination, mode=mode)
+                op["dir_mode"] = mode
+                completed.append(op)
+                removed_dirs.append({
+                    "op": op,
+                    "destination": destination,
+                    "stored_as": stored_rel,
+                })
+                continue
             entry = {
                 "path": source,
                 "stored_as": stored_rel,
@@ -12031,7 +12171,15 @@ def execute_operations(layer, plan_document, operations):
         for op in reversed(completed):
             destination = os.path.join(stamp_dir, "uninstall", *op["path"].split("/"))
             try:
-                if op["action"] == "delete":
+                if op.get("kind") == "delete-dir-emptied":
+                    if not os.path.lexists(op["source"]):
+                        os.makedirs(op["source"], mode=op.get("dir_mode", 0o755),
+                                    exist_ok=True)
+                        try:
+                            os.chmod(op["source"], op.get("dir_mode", 0o755))
+                        except OSError:
+                            pass
+                elif op["action"] == "delete":
                     if os.path.lexists(destination) and not os.path.lexists(op["source"]):
                         os.makedirs(os.path.dirname(op["source"]), exist_ok=True)
                         shutil.move(destination, op["source"])
@@ -12066,6 +12214,17 @@ def execute_operations(layer, plan_document, operations):
             else:
                 record["restored_from"] = "ignore_lines"
         executed.append(record)
+    for removed in removed_dirs:
+        op = removed["op"]
+        executed.append({
+            "path": op["path"],
+            "action": op["action"],
+            "reason": op["reason"],
+            "source": op["source"],
+            "quarantined": removed["destination"],
+            "stored_as": removed["stored_as"],
+            "removed": True,
+        })
     return {
         "executed": executed,
         "quarantine": {
@@ -12204,7 +12363,12 @@ if CONFIRM is not None:
         if outcome["executed"]:
             lines.append("Executed (%d)" % len(outcome["executed"]))
             for item in outcome["executed"]:
-                detail = "restored" if item.get("restored") else "quarantined"
+                if item.get("restored"):
+                    detail = "restored"
+                elif item.get("removed"):
+                    detail = "removed (empty)"
+                else:
+                    detail = "quarantined"
                 lines.append("  %s  %s  [%s]  %s -> %s"
                              % (item["action"].upper(), item["path"], item["reason"],
                                 detail, item["quarantined"]))
