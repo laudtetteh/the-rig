@@ -1,0 +1,8 @@
+# Provisional local timing for tests/test_925_rename_successor_baseline.bats
+# Date: 2026-12-16
+# Head: 48ddaa99391d645ee25788d31626024ed98b2097 (with lane changes uncommitted)
+# Command: time bats tests/test_925_rename_successor_baseline.bats
+# Result: 1..2, both ok
+# Real: 1m2.523s (62.5 s) for 2 tests and 4 installer invocations
+# Local-to-hosted ratio: 3.1x inherited from test_925_project_layer_wiring.bats
+# Hosted estimate: 62.5 / 3.1 = 20.2 s, rounded up to 21.0 s

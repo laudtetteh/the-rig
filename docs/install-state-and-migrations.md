@@ -14,9 +14,11 @@ layers and the project layer before each layer's copy loop. Steps are
 layer-scoped: the only shipped step migrates the global brain and declares
 `LAYER = "global"`, so a project layer with no project-layer step yet runs the
 chain as a true no-op. For every path a step migrated, the installer also
-records that baseline's bytes in the manifest metadata sidecar, and the merge
+records that baseline's bytes in the manifest metadata sidecar, the merge
 engine uses the recorded baseline first (reporting `base_source:
-migrated-baseline`). Under external/stealth project tracking, a project-layer
+migrated-baseline`), and unmapped rename successor proof consumes the same
+verified record when the old path's baseline has one. Under external/stealth
+project tracking, a project-layer
 step that rewrites a `.rig/` file outside the project root is mapped onto its
 manifest key `.rig/<rel>` with the external Rig directory as the report and
 backup base, so those writes get the same baseline and journal treatment as
@@ -269,6 +271,18 @@ path no migration has handled, a baseline the manifest no longer names, or a
 stale/tampered record), the merge falls back unchanged to
 `resolve_historical_base()` and its tag scan. Neither path guesses: a mismatch
 in any hash is a miss.
+
+Unmapped rename successor proof uses the same trust gate. Before
+`general_rename_successors()` asks the historical-base resolver to render a
+placeholder-bearing successor template, it checks whether the retired old
+path's manifest baseline has a verified migrated-baseline record. When the
+record passes the same hash, canonical-blob, and blob-byte-hash checks, the
+candidate template is rendered with today's project values and accepted as a
+successor only if that rendered hash equals the old baseline hash (so the
+rendered bytes are byte-identical to the verified blob). A missing or
+untrusted record, or a non-matching candidate rendering, falls through
+unchanged to the resolver's worktree check; no record is ever used to guess a
+successor.
 
 ### Migration baseline blob retention
 
