@@ -387,6 +387,41 @@ class PlannerTest(unittest.TestCase):
         self.assertNotIn("[rig]", merged["text"])
         self.assertIn("[user]\nkey = 1\nadded = 2", merged["text"])
 
+    def test_toml_unmerge_keeps_user_comment_in_removed_rig_table(self):
+        # Reviewer repro on #1143: removing the Rig-added key must not drop a
+        # user comment that lived inside the Rig-added table.
+        before = "[user]\nkey = 1\n"
+        after = "[user]\nkey = 1\n\n[rig]\nrun = true\n"
+        current = (
+            "[user]\nkey = 1\n\n[rig]\n# my important note\nrun = true\n"
+        )
+        merged = uninstall_plan.surgical_unmerge(
+            ".codex/config.toml", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        self.assertNotIn("run = true", merged["text"])
+        self.assertIn("# my important note", merged["text"])
+        self.assertIn("[user]\nkey = 1", merged["text"])
+        self.assertEqual(
+            merged["text"],
+            "[user]\nkey = 1\n\n[rig]\n# my important note\n",
+        )
+
+    def test_toml_unmerge_keeps_comment_adjacent_to_root_level_rig_key(self):
+        before = "[user]\nkey = 1\n"
+        after = 'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n[user]\nkey = 1\n'
+        current = (
+            '# my root note\nproject_doc_fallback_filenames = ["CLAUDE.md"]\n\n'
+            "[user]\nkey = 1\n"
+        )
+        merged = uninstall_plan.surgical_unmerge(
+            ".codex/config.toml", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        self.assertNotIn("project_doc_fallback_filenames", merged["text"])
+        self.assertIn("# my root note", merged["text"])
+        self.assertIn("[user]\nkey = 1", merged["text"])
+
     def test_merged_config_without_after_is_unrestorable(self):
         baseline = {
             "schema_version": 1,

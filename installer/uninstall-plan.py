@@ -841,6 +841,11 @@ def _toml_block_has_keys(raw_text, block_name, tools):
     return False
 
 
+def _toml_block_has_comments(raw_text, block_name, tools):
+    body = tools.block_body(raw_text, block_name)
+    return any(line.strip().startswith("#") for line in body.splitlines())
+
+
 def _surgical_toml(before_text, after_text, current_text):
     tools = _toml_tools()
     for label, text in (
@@ -893,7 +898,11 @@ def _surgical_toml(before_text, after_text, current_text):
                 parts.append(raw)
                 continue
             changed = True
-            if _toml_block_has_keys(patched, name, tools):
+            # Keep the block when any keys or user comments remain. Dropping a
+            # comment-only table would destroy user prose the unmerge never
+            # owned, so the Rig-added header stays as an empty table instead.
+            if (_toml_block_has_keys(patched, name, tools)
+                    or _toml_block_has_comments(patched, name, tools)):
                 parts.append(patched)
             continue
         before_raw = before_blocks[name]
