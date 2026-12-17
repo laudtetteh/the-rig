@@ -327,8 +327,9 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 
-  # A user edit on top of the merged settings switches the row to keep: the
-  # planner never falls back to deleting a modified pre-existing file.
+  # A user edit on top of the merged settings is surgically unmerged (never
+  # deleted): the planner preserves the user's added key and removes only the
+  # Rig-added keys when the recorded baseline proves the delta.
   python3 - "$SETTINGS_PROJECT/.claude/settings.json" <<'PY'
 import json, sys
 path = sys.argv[1]
@@ -336,18 +337,25 @@ data = json.load(open(path))
 data["userAdded"] = True
 open(path, "w").write(json.dumps(data, indent=2) + "\n")
 PY
+  edited_sha="$(python3 - "$SETTINGS_PROJECT/.claude/settings.json" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+)"
   run bash -c 'cd "$1" && bin/rig uninstall --dry-run --json' _ "$SETTINGS_PROJECT"
   cli_status="$status"
-  run python3 - "$SETTINGS_BEFORE" "$output" <<'PY'
+  run python3 - "$SETTINGS_BEFORE" "$edited_sha" "$output" <<'PY'
 import hashlib, json, sys
 original_sha = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()
-plan = json.loads(sys.argv[2])
+edited_sha = sys.argv[2]
+plan = json.loads(sys.argv[3])
 rows = {row["path"]: row for row in plan["plan"]["rows"]}
 row = rows[".claude/settings.json"]
-assert row["action"] == "keep", row
-assert row["reason"] == "user-edited-config", row
+assert (row["action"], row["reason"]) == (
+    "restore", "merged-config-unmerge"), row
 assert row["action"] != "delete", row
 assert row["before"]["sha256"] == original_sha, row
+assert row["current"]["sha256"] == edited_sha, row
 assert plan["ok"] is True, plan
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -1022,6 +1030,284 @@ notes_row = executed["notes.txt"]
 assert (notes_row["action"], notes_row["reason"]) == ("restore", "restore-baseline"), notes_row
 assert open(os.path.join(project, "notes.txt"), "rb").read() == open(before_notes, "rb").read()
 assert os.path.isfile(notes_row["quarantined"]), notes_row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "confirm surgically unmerges an edited JSON merged config preserving user keys and indentation" {
+  fixture="$BATS_TEST_TMPDIR/confirm-json-unmerge"
+  mkdir -p "$fixture/bin" "$fixture/.claude" "$fixture/.rig/memory/install-baseline.blobs"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  python3 - "$fixture" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+blob_dir = os.path.join(root, ".rig", "memory", "install-baseline.blobs")
+
+
+def digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def blob(payload):
+    value = digest(payload)
+    open(os.path.join(blob_dir, value), "wb").write(payload)
+    return value
+
+
+before = b'{\n    "user": true\n}\n'
+after = b'{\n  "user": true,\n  "rigHooks": {\n    "PreToolUse": []\n  }\n}\n'
+current = (
+    b'{\n    "user": true,\n    "userAdded": 1,\n'
+    b'    "rigHooks": {\n        "PreToolUse": []\n    }\n}\n'
+)
+open(os.path.join(root, ".claude", "settings.json"), "wb").write(current)
+before_blob = blob(before)
+after_blob = blob(after)
+baseline = {
+    "schema_version": 1, "baseline": "complete", "complete": True,
+    "paths": {},
+    "merged_configs": {
+        ".claude/settings.json": {
+            "before": {"state": "file", "sha256": before_blob, "mode": "644",
+                       "size": len(before)},
+            "before_blob": before_blob,
+            "after": {"state": "file", "sha256": digest(after), "mode": "644",
+                      "size": len(after)},
+            "after_blob": after_blob,
+        },
+    },
+}
+manifest = {"schema_version": 1, "entries": {}, "merged_configs": {
+    ".claude/settings.json": {"owner": "rig", "sha256": digest(after)},
+}}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps(manifest, indent=2))
+PY
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run python3 - "$output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+row = {r["path"]: r for r in doc["plan"]["rows"]}[".claude/settings.json"]
+assert (row["action"], row["reason"]) == (
+    "restore", "merged-config-unmerge"), row
+assert row["current"]["state"] == "file", row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$fixture" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$fixture" "$output" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+doc = json.loads(sys.argv[2])
+assert doc["ok"] is True, doc
+executed = {item["path"]: item for item in doc["executed"]}
+row = executed[".claude/settings.json"]
+assert (row["action"], row["reason"]) == (
+    "restore", "merged-config-unmerge"), row
+assert row.get("restored") is True, row
+path = os.path.join(root, ".claude", "settings.json")
+raw = open(path, "rb").read()
+assert json.loads(raw) == {"user": True, "userAdded": 1}, raw
+text = raw.decode()
+assert '\n    "user": true,' in text, text
+assert '\n    "userAdded": 1' in text, text
+assert "rigHooks" not in text, text
+assert os.path.isfile(row["quarantined"]), row
+assert hashlib.sha256(open(row["quarantined"], "rb").read()).hexdigest() != hashlib.sha256(raw).hexdigest()
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "confirm surgically unmerges an edited TOML merged config keeping user keys" {
+  fixture="$BATS_TEST_TMPDIR/confirm-toml-unmerge"
+  mkdir -p "$fixture/bin" "$fixture/.codex" "$fixture/.rig/memory/install-baseline.blobs"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  python3 - "$fixture" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+blob_dir = os.path.join(root, ".rig", "memory", "install-baseline.blobs")
+
+
+def digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def blob(payload):
+    value = digest(payload)
+    open(os.path.join(blob_dir, value), "wb").write(payload)
+    return value
+
+
+before = b'# user note\n[user]\nkey = 1\n'
+after = (
+    b'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n'
+    b'# user note\n[user]\nkey = 1\n'
+)
+current = (
+    b'user_added = true\n'
+    b'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n'
+    b'# user note\n[user]\nkey = 1\nother = 2\n'
+)
+open(os.path.join(root, ".codex", "config.toml"), "wb").write(current)
+before_blob = blob(before)
+after_blob = blob(after)
+baseline = {
+    "schema_version": 1, "baseline": "complete", "complete": True,
+    "paths": {},
+    "merged_configs": {
+        ".codex/config.toml": {
+            "before": {"state": "file", "sha256": before_blob, "mode": "644",
+                       "size": len(before)},
+            "before_blob": before_blob,
+            "after": {"state": "file", "sha256": digest(after), "mode": "644",
+                      "size": len(after)},
+            "after_blob": after_blob,
+        },
+    },
+}
+manifest = {"schema_version": 1, "entries": {}, "merged_configs": {
+    ".codex/config.toml": {"owner": "rig", "sha256": digest(after)},
+}}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps(manifest, indent=2))
+PY
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$fixture" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$fixture" "$output" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+doc = json.loads(sys.argv[2])
+assert doc["ok"] is True, doc
+executed = {item["path"]: item for item in doc["executed"]}
+row = executed[".codex/config.toml"]
+assert (row["action"], row["reason"]) == (
+    "restore", "merged-config-unmerge"), row
+text = open(os.path.join(root, ".codex", "config.toml")).read()
+assert "project_doc_fallback_filenames" not in text, text
+assert "user_added = true" in text, text
+assert "# user note" in text, text
+assert "[user]\nkey = 1\nother = 2" in text, text
+assert os.path.isfile(row["quarantined"]), row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
+@test "confirm removes emptied Rig-created directories bottom-up and keeps user files" {
+  fixture="$BATS_TEST_TMPDIR/confirm-dirs"
+  mkdir -p "$fixture/bin" "$fixture/rigdir/nested" "$fixture/shared" \
+    "$fixture/preserved" "$fixture/.rig/memory"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  printf 'a' > "$fixture/rigdir/a.txt"
+  printf 'b' > "$fixture/rigdir/nested/b.txt"
+  printf 'rig' > "$fixture/shared/rig.txt"
+  printf 'mine' > "$fixture/shared/user.txt"
+  printf 'rig' > "$fixture/preserved/rig.txt"
+  python3 - "$fixture" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+
+
+def sha(rel):
+    return hashlib.sha256(open(os.path.join(root, rel), "rb").read()).hexdigest()
+
+
+def entry(rel):
+    raw = open(os.path.join(root, rel), "rb").read()
+    return {
+        "before": {"state": "absent"},
+        "after": {"state": "file", "sha256": hashlib.sha256(raw).hexdigest(),
+                  "size": len(raw), "mode": "644"},
+    }
+
+
+def directory(rel):
+    return {
+        "before": {"state": "absent"},
+        "after": {"state": "dir", "mode": "755"},
+    }
+
+
+files = ("rigdir/a.txt", "rigdir/nested/b.txt", "shared/rig.txt",
+         "shared/user.txt", "preserved/rig.txt")
+paths = {
+    "rigdir": directory("rigdir"),
+    "shared": directory("shared"),
+    "preserved": {"before": {"state": "dir", "mode": "755"},
+                  "after": {"state": "dir", "mode": "755"}},
+}
+entries = {}
+for rel in files:
+    paths[rel] = entry(rel)
+    entries[rel] = {"owner": "rig", "sha256": sha(rel)}
+entries["shared/user.txt"]["owner"] = "user"
+baseline = {"schema_version": 1, "baseline": "complete", "complete": True,
+            "paths": paths}
+memory = os.path.join(root, ".rig", "memory")
+open(os.path.join(memory, "install-baseline.json"), "w").write(
+    json.dumps(baseline, indent=2))
+open(os.path.join(memory, ".rig-manifest.json"), "w").write(
+    json.dumps({"schema_version": 1, "entries": entries}, indent=2))
+PY
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$fixture"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  run python3 - "$output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+rows = {row["path"]: row for row in doc["plan"]["rows"]}
+for path in ("rigdir", "rigdir/nested"):
+    assert (rows[path]["action"], rows[path]["reason"]) == (
+        "delete", "rig-created-dir"), rows.get(path)
+assert (rows["shared"]["action"], rows["shared"]["reason"]) == (
+    "keep", "shared-directory"), rows.get("shared")
+assert (rows["preserved"]["action"], rows["preserved"]["reason"]) == (
+    "keep", "shared-directory"), rows.get("preserved")
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$fixture" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$fixture" "$output" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+doc = json.loads(sys.argv[2])
+assert doc["ok"] is True, doc
+executed = {item["path"]: item for item in doc["executed"]}
+for path in ("rigdir", "rigdir/nested"):
+    row = executed[path]
+    assert (row["action"], row["reason"]) == (
+        "delete", "rig-created-dir"), row
+    assert row.get("removed") is True, row
+    assert os.path.lexists(row["quarantined"]), row
+    assert not os.path.lexists(os.path.join(root, path)), path
+assert os.path.isfile(os.path.join(root, "shared", "user.txt"))
+assert not os.path.exists(os.path.join(root, "shared", "rig.txt"))
+assert os.path.isdir(os.path.join(root, "shared"))
+assert os.path.isdir(os.path.join(root, "preserved"))
+assert not os.path.exists(os.path.join(root, "preserved", "rig.txt"))
+assert os.path.isdir(os.path.join(root, ".git"))
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }

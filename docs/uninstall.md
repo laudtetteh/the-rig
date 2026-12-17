@@ -54,14 +54,33 @@ deletes without quarantining:
    `lstat` and recorded hashes. Anything changed since the plan, any symlinked
    ancestor, or a missing/mismatched baseline blob refuses the whole run with
    exit `3` before any path is moved.
-3. Move every `delete` path (unchanged Rig files, empty Rig-created
-   directories, created merged configs, and removable AGENTS blocks) into a
-   quarantine stash. Nothing is unlinked. For a `restore` row, move the current
-   file into quarantine first and then write the recorded `before` bytes from
-   the baseline blob (mode preserved), or remove the exact recorded ignore
-   line. Paths the planner marks `keep`, `refuse` (including every symlink
-   row), and unbaselined or user-edited paths are left in place; a plan with
-   any refusal is never executed.
+3. Move every `delete` path (unchanged Rig files, Rig-created directories,
+   created merged configs, and removable AGENTS blocks) into a quarantine
+   stash. Nothing is unlinked. For a `restore` row, move the current file into
+   quarantine first and then write the recorded `before` bytes from the
+   baseline blob (mode preserved), or remove the exact recorded ignore line.
+   For an edited merged config whose baseline proves which keys the installer
+   added, the planner produces `restore` / `merged-config-unmerge`: current
+   bytes are quarantined, then the Rig-added keys or elements (derived from
+   the recorded `before -> after` blobs) are removed structurally from JSON or
+   with a line-preserving TOML edit that does not reformat the file. Every
+   user key and every user-added sibling is preserved. If the config is not
+   safely parseable, the baseline lacks the after blob, or a Rig-added value
+   was itself edited, the row stays `keep` / `user-edited-config` and the file
+   is left untouched. Paths the planner marks `keep`, `refuse` (including every
+   symlink row), and unbaselined or user-edited paths that cannot be safely
+   unmerged are left in place; a plan with any refusal is never executed.
+4. Remove emptied Rig-created directories bottom-up after the file moves.
+   A directory is a candidate only when the baseline recorded it (or an
+   ancestor) `before: absent` / `after: dir`, and every current child is
+   already planned for deletion. Directories containing any user file, kept
+   runtime state, or unknown entry stay `keep` / `shared-directory`; the
+   project root, anchor roots, and `.git` (with everything under it) are never
+   removed. Emptied directories themselves hold no bytes, so they are removed
+   with `rmdir` only after their contents have been moved into quarantine and
+   the directory is verified empty; restoring the quarantined children
+   recreates the parents. A directory that was already empty at plan time is
+   moved into the quarantine stash as before.
 
 The quarantine stash uses the same layout as upgrade retention:
 `<base>/.rig-backup/.quarantine/<stamp>/uninstall/<row path>`, with a
@@ -120,8 +139,8 @@ Rows and their meanings:
 | Action | When |
 |---|---|
 | `delete` | Rig installed the path and its bytes still match what was installed. |
-| `restore` | The path existed before the install. The recorded pre-install bytes are what `--confirm` puts back. |
-| `keep` | User-owned prose, a shared directory, an already-edited file, a path the installer manages but never baselined, or `--keep-data`. Always reported. |
+| `restore` | The path existed before the install. The recorded pre-install bytes are what `--confirm` puts back (`restore-baseline`, `merged-config-restore`); an edited merged config with a proven key delta is surgically unmerged (`merged-config-unmerge`). |
+| `keep` | User-owned prose, a shared directory, an already-edited file that cannot be safely unmerged (`user-edited-config`), a path the installer manages but never baselined, or `--keep-data`. Always reported. |
 | `refuse` | The whole layer has no baseline (or an incomplete one), a symlink, a case collision, or a path outside both anchors. A refusal is the only thing that makes the plan exit `3`. |
 | `ignore` | Already absent, or not a Rig path. |
 
@@ -200,11 +219,9 @@ its own explicit decision for that machine-level data; it is not implied by
 
 ## What remains open
 
-This slice ships the destructive actuator over the shipped planner. Still open
-on [#1075](https://github.com/laudtetteh/the-rig/issues/1075):
+Still open on [#1075](https://github.com/laudtetteh/the-rig/issues/1075):
 
-- surgical JSON/TOML unmerge for an edited merged config (currently `keep`);
-- removing an emptied Rig directory, `.rigpath`, and the bottom-up delete order;
+- `.rigpath` has no manifest provenance, so it stays `keep` / `unrestorable`;
 - the `.rig/VIBE.md` touch set: a project install copies the voice contract from
   `templates/global/rig/VIBE.md` after the project baseline's declared touch set
   is derived, so the plan keeps it as `unbaselined` and cannot remove it. The fix
@@ -224,8 +241,12 @@ fixtures and asserts:
   unbaselined `.git/hooks/` scripts as `keep/unbaselined`, and exits `0`;
 - the pre-existing-settings fixture records the original `.claude/settings.json`
   bytes in the baseline, plans `restore`/`merged-config-restore` (never
-  `delete`) while untouched, and switches to `keep`/`user-edited-config` after
-  a user edit;
+  `delete`) while untouched, and switches to `restore`/`merged-config-unmerge`
+  after a user edit (surgical JSON/TOML unmerge keeps user keys and
+  indentation; an unsafe edit stays `keep`/`user-edited-config`);
+- emptied Rig-created directories are removed bottom-up after their quarantined
+  children move, while directories holding user files and pre-existing
+  directories are kept;
 - the customized fixture keeps a user-edited Rig-owned command as
   `keep`/`user-modified` while still planning unchanged Rig files for deletion;
 - a clean install exits `0`, `--keep-data` selects only Rig runtime state, and

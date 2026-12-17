@@ -35,40 +35,54 @@ fail-closed: an unproven path is never scheduled for destruction.
  17   merged config: current == after, before absent     delete   merged-config-created
  18   merged config: current == after, before present    restore  merged-config-restore
  19   merged config: current == before                   keep     already-at-baseline
- 20   merged config: anything else                       keep     user-edited-config
- 21   AGENTS block absent, before present                keep     already-at-baseline
- 22   AGENTS block absent, before absent                 ignore   already-removed
- 23   AGENTS markers unbalanced                          refuse   agents-block-conflict
- 24   AGENTS balance/body unverifiable                   keep     agents-block-unverified
- 25   AGENTS expected body hash not recorded             keep     unrestorable-block
- 26   AGENTS block body edited                           keep     agents-block-conflict
- 27   AGENTS whole file != recorded after                keep     agents-block-conflict
- 28   AGENTS whole file == after, before absent          delete   agents-block-remove
- 29   AGENTS whole file == after, before present         restore  agents-block-restore
- 30   before absent, current absent                      ignore   already-removed
- 31   before absent, empty Rig-created dir               delete   rig-created-dir
- 32   before absent, non-empty directory                 keep     shared-directory
- 33   before absent, file with no manifest provenance    keep     unrestorable
- 34   before absent, file == manifest hash               delete   rig-owned-unchanged
- 35   before absent, file differs                        keep     user-modified
- 36   before absent, current type conflict               keep     type-conflict
- 37   before file, current == before                     keep     already-at-baseline
- 38   before file, current == manifest/after             restore  restore-baseline
- 39   before file, current absent                        keep     already-removed
- 40   before file, current differs from both             keep     both-modified
- 41   before symlink, current == after                   restore  restore-symlink
- 42   before symlink, current differs                    keep     modified
- 43   before directory, current directory                keep     shared-directory
- 44   before directory, Rig file over it matches manifest delete  rig-owned-unchanged
- 45   before directory, anything else                    keep     modified
- 46   ignore line present exactly once past pre-count    restore  ignore-line-remove
- 47   ignore line already absent                         keep     already-at-baseline
- 48   ignore line duplicated or edited                   keep     ignore-line-edited
- 49   baseline descriptor missing (malformed record)     keep     unrestorable
+ 20   merged config: edited, surgical unmerge proven     restore  merged-config-unmerge
+ 21   merged config: anything else                       keep     user-edited-config
+ 22   AGENTS block absent, before present                keep     already-at-baseline
+ 23   AGENTS block absent, before absent                 ignore   already-removed
+ 24   AGENTS markers unbalanced                          refuse   agents-block-conflict
+ 25   AGENTS balance/body unverifiable                   keep     agents-block-unverified
+ 26   AGENTS expected body hash not recorded             keep     unrestorable-block
+ 27   AGENTS block body edited                           keep     agents-block-conflict
+ 28   AGENTS whole file != recorded after                keep     agents-block-conflict
+ 29   AGENTS whole file == after, before absent          delete   agents-block-remove
+ 30   AGENTS whole file == after, before present         restore  agents-block-restore
+ 31   before absent, current absent                      ignore   already-removed
+ 32   before absent, empty Rig-created dir               delete   rig-created-dir
+ 33   before absent, non-empty directory                 keep     shared-directory
+ 34   before absent, file with no manifest provenance    keep     unrestorable
+ 35   before absent, file == manifest hash               delete   rig-owned-unchanged
+ 36   before absent, file differs                        keep     user-modified
+ 37   before absent, current type conflict               keep     type-conflict
+ 38   before file, current == before                     keep     already-at-baseline
+ 39   before file, current == manifest/after             restore  restore-baseline
+ 40   before file, current absent                        keep     already-removed
+ 41   before file, current differs from both             keep     both-modified
+ 42   before symlink, current == after                   restore  restore-symlink
+ 43   before symlink, current differs                    keep     modified
+ 44   before directory, current directory                keep     shared-directory
+ 45   before directory, Rig file over it matches manifest delete  rig-owned-unchanged
+ 46   before directory, anything else                    keep     modified
+ 47   ignore line present exactly once past pre-count    restore  ignore-line-remove
+ 48   ignore line already absent                         keep     already-at-baseline
+ 49   ignore line duplicated or edited                   keep     ignore-line-edited
+ 50   baseline descriptor missing (malformed record)     keep     unrestorable
 
-That is 37 distinct (action, reason) outcomes across the 49 rows; every
+That is 38 distinct (action, reason) outcomes across the 50 rows; every
 outcome emitted by this module appears in the table, and the test suite
-asserts the vocabulary.
+asserts the vocabulary. After the per-path rows are classified, a directory
+that is itself recorded `before: absent` (or sits under a recorded
+`before: absent` directory) is upgraded to `delete / rig-created-dir` when
+every current child is already planned for deletion, so bottom-up cleanup
+removes only directories the baseline proves Rig-created and that are empty
+once their quarantined children have moved. Anchors, the project root, and
+`.git` are never directory candidates.
+
+Edited merged configs are unmerged surgically only when the caller supplies
+the recorded pre/post/current text (the CLI reads the baseline blobs and
+current file after hash verification): the added keys/elements are derived
+from `before -> after` and removed from the current JSON structure or by a
+line-preserving TOML edit. If that cannot be proven safe the row stays
+`keep / user-edited-config`.
 
 Rows are canonical and sorted by path. `plan_sha256` hashes
 `{"kind": "uninstall-plan", "schema_version": 1, "rows": [...]}` with sorted
@@ -93,6 +107,7 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 import stat
 import sys
 
@@ -370,6 +385,16 @@ def _tree_paths(tree):
     return document
 
 
+def _tree_dirs(tree):
+    if tree is None:
+        return {}
+    document = _require_mapping(tree, "tree")
+    dirs = document.get("dirs")
+    if dirs is None:
+        return {}
+    return _require_mapping(dirs, "tree.dirs")
+
+
 def _unsafe_path(path):
     """Return a refusal reason when a relative path is not safely confined."""
     if not isinstance(path, str) or not path:
@@ -476,7 +501,483 @@ def _row(path, action, reason, before, after):
     }
 
 
-def _merged_decision(path, merged, baseline_paths, current, manifest_merged):
+def _apply_directory_cleanup(rows, view, paths, dir_snapshots, options):
+    """Upgrade proven Rig-created directories to delete when they will empty.
+
+    A directory is proven Rig-created when the baseline recorded it
+    `before: absent` / `after: dir`, or when it sits under a directory that
+    was. It is only scheduled for deletion when every current child is
+    already planned for deletion, so a user file always keeps its directory.
+    """
+    keep_data = bool(options.get("keep_data"))
+    runtime = tuple(options.get("runtime_prefixes") or DEFAULT_RUNTIME_PREFIXES)
+    rig_prefix = _rig_prefix(options)
+    rig_root = options.get("rig_root")
+    rig_enabled = isinstance(rig_root, str) and bool(rig_root)
+    row_map = {row["path"]: row for row in rows}
+
+    def rig_dir_entry(entry):
+        if not isinstance(entry, dict):
+            return False
+        before = _before(entry)
+        after = _after(entry, None)
+        return (
+            before is not None
+            and before.get("state") == "absent"
+            and after is not None
+            and after.get("state") == "dir"
+        )
+
+    recorded = {}
+    for path, entry in view["paths"].items():
+        if rig_dir_entry(entry):
+            recorded[path] = entry
+    if rig_enabled:
+        for rel, entry in view["rig_paths"].items():
+            if not rel or not rig_dir_entry(entry):
+                continue
+            recorded[_rig_row_path(rel, rig_prefix)] = entry
+
+    def dir_descriptor(path):
+        for source in (paths, dir_snapshots):
+            descriptor = source.get(path)
+            if isinstance(descriptor, dict) and descriptor.get("state") == "dir":
+                return descriptor
+        return None
+
+    def present_children(path, descriptor):
+        if isinstance(descriptor.get("entries"), list):
+            return [name for name in descriptor["entries"] if isinstance(name, str)]
+        if descriptor.get("empty") is True:
+            return []
+        names = set()
+        for source in (paths, dir_snapshots):
+            for candidate, child_desc in source.items():
+                if not candidate.startswith(path + "/"):
+                    continue
+                if not isinstance(child_desc, dict) or child_desc.get("state") == "absent":
+                    continue
+                rest = candidate[len(path) + 1:]
+                if rest:
+                    names.add(rest.split("/", 1)[0])
+        if not names and descriptor.get("empty") is False:
+            return None  # unknown contents: never guess
+        return sorted(names)
+
+    candidates = set(recorded)
+    for row in rows:
+        if row["action"] != "delete":
+            continue
+        parts = row["path"].split("/")
+        for index in range(1, len(parts)):
+            candidates.add("/".join(parts[:index]))
+
+    deleted = {row["path"] for row in rows if row["action"] == "delete"}
+    ordered = sorted(candidates, key=lambda value: (-value.count("/"), value))
+    for path in ordered:
+        if not path or path == ".git" or path.startswith(".git/"):
+            continue
+        if path == rig_prefix and options.get("rig_dir_external"):
+            continue
+        descriptor = dir_descriptor(path)
+        if descriptor is None:
+            continue
+        proven = path in recorded
+        if not proven:
+            parts = path.split("/")
+            for index in range(1, len(parts)):
+                if "/".join(parts[:index]) in recorded:
+                    proven = True
+                    break
+        if not proven:
+            continue
+        existing = row_map.get(path)
+        if existing is not None:
+            if existing["action"] == "refuse":
+                continue
+            if existing["action"] == "keep" and existing["reason"] != "shared-directory":
+                continue
+            if existing["action"] == "ignore":
+                continue
+        if keep_data and _is_under(path, runtime):
+            continue
+        safety = _path_safety(path, descriptor, options)
+        if safety:
+            continue
+        children = present_children(path, descriptor)
+        if children is None:
+            continue  # unknown non-empty directory
+        covered = all((path + "/" + name) in deleted for name in children)
+        if covered and (children or path in recorded):
+            before = _before(recorded[path]) if path in recorded else None
+            after = _after(recorded[path], None) if path in recorded else None
+            row_map[path] = _row(path, "delete", "rig-created-dir", before, after)
+            deleted.add(path)
+            continue
+        if existing is None:
+            descended_deletes = any(
+                item.startswith(path + "/") for item in deleted
+            )
+            if path in recorded or descended_deletes:
+                row_map[path] = _row(path, "keep", "shared-directory", None, None)
+    return sorted(row_map.values(), key=lambda row: row["path"])
+
+
+# ---------------------------------------------------------------------------
+# Surgical merged-config unmerge
+# ---------------------------------------------------------------------------
+
+_TOML_TOOLS = None
+
+
+def _canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _json_remove_rig_value(current, after_value):
+    """Remove an installer-added JSON value from current.
+
+    Returns a dict with `value`, `empty`, `changed`, and `unsafe`. Only values
+    still equal to what the installer wrote are removed; user extras inside a
+    Rig-added container are kept.
+    """
+    if isinstance(current, dict) and isinstance(after_value, dict):
+        result = dict(current)
+        changed = False
+        for key, expected in after_value.items():
+            if key not in result:
+                continue
+            outcome = _json_remove_rig_value(result[key], expected)
+            if outcome["unsafe"]:
+                return {"value": current, "empty": False, "changed": False,
+                        "unsafe": outcome["unsafe"]}
+            if outcome["empty"]:
+                del result[key]
+                changed = True
+            elif outcome["changed"]:
+                result[key] = outcome["value"]
+                changed = True
+        return {"value": result, "empty": not result, "changed": changed, "unsafe": None}
+    if isinstance(current, list) and isinstance(after_value, list):
+        remaining = list(current)
+        changed = False
+        for expected in after_value:
+            for position, item in enumerate(remaining):
+                if item == expected:
+                    remaining.pop(position)
+                    changed = True
+                    break
+        return {"value": remaining, "empty": not remaining, "changed": changed,
+                "unsafe": None}
+    if current == after_value:
+        return {"value": None, "empty": True, "changed": True, "unsafe": None}
+    return {"value": current, "empty": False, "changed": False,
+            "unsafe": "merged-key-modified"}
+
+
+def _json_unmerge(current, before, after):
+    """Return (new_value, changed, unsafe_reason) keeping user edits."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        if not isinstance(current, dict):
+            return current, False, "merged-key-modified"
+        result = dict(current)
+        changed = False
+        for key, after_value in after.items():
+            if key not in before:
+                if key not in result:
+                    continue
+                outcome = _json_remove_rig_value(result[key], after_value)
+                if outcome["unsafe"]:
+                    return current, False, outcome["unsafe"]
+                if outcome["empty"]:
+                    del result[key]
+                    changed = True
+                elif outcome["changed"]:
+                    result[key] = outcome["value"]
+                    changed = True
+                continue
+            if key not in result:
+                continue  # the user already removed this key; nothing to undo
+            new_child, child_changed, unsafe = _json_unmerge(
+                result[key], before[key], after_value
+            )
+            if unsafe:
+                return current, False, unsafe
+            if child_changed:
+                result[key] = new_child
+                changed = True
+        return result, changed, None
+    if isinstance(before, list) and isinstance(after, list):
+        if not isinstance(current, list):
+            return current, False, "merged-key-modified"
+        before_counts = {}
+        for item in before:
+            key = _canonical_json(item)
+            before_counts[key] = before_counts.get(key, 0) + 1
+        after_counts = {}
+        for item in after:
+            key = _canonical_json(item)
+            after_counts[key] = after_counts.get(key, 0) + 1
+        added = {}
+        for key, count in after_counts.items():
+            extra = count - before_counts.get(key, 0)
+            if extra > 0:
+                added[key] = extra
+        if not added:
+            return current, False, None
+        result = []
+        remaining = dict(added)
+        changed = False
+        for item in current:
+            key = _canonical_json(item)
+            if remaining.get(key, 0) > 0:
+                remaining[key] -= 1
+                changed = True
+                continue
+            result.append(item)
+        return result, changed, None
+    if before != after and current == after:
+        return before, True, None
+    return current, False, None
+
+
+def _json_detect_indent(text):
+    import re as _re
+    match = _re.search(r'(?m)^([ \t]+)(?:"(?:\\.|[^"\\])*"|\{)', text)
+    if not match:
+        return None
+    spaces = match.group(1)
+    if "\t" in spaces:
+        return "\t"
+    return len(spaces)
+
+
+def _json_dump_like(value, current_text):
+    if current_text.lstrip().startswith(("{", "[")) and "\n" not in current_text.strip():
+        separators = (", ", ": ") if '": ' in current_text else (",", ":")
+        text = json.dumps(value, separators=separators, ensure_ascii=False)
+    else:
+        indent = _json_detect_indent(current_text)
+        if indent is None:
+            indent = 2
+        ensure_ascii = all(ord(char) < 128 for char in current_text)
+        text = json.dumps(
+            value, indent=indent, ensure_ascii=ensure_ascii, sort_keys=False
+        )
+    if current_text.endswith("\n") and not text.endswith("\n"):
+        text += "\n"
+    elif not current_text.endswith("\n") and text.endswith("\n"):
+        text = text[:-1]
+    return text
+
+
+def _surgical_json(before_text, after_text, current_text):
+    try:
+        before = json.loads(before_text)
+        after = json.loads(after_text)
+        current = json.loads(current_text)
+    except ValueError:
+        return {"ok": False, "changed": False, "reason": "invalid-json"}
+    if not (isinstance(before, dict) and isinstance(after, dict)
+            and isinstance(current, dict)):
+        return {"ok": False, "changed": False, "reason": "json-not-object"}
+    new_value, changed, unsafe = _json_unmerge(current, before, after)
+    if unsafe:
+        return {"ok": False, "changed": False, "reason": unsafe}
+    if not changed or new_value == current:
+        return {"ok": True, "changed": False, "text": current_text}
+    rendered = _json_dump_like(new_value, current_text)
+    try:
+        if json.loads(rendered) != new_value:
+            return {"ok": False, "changed": False, "reason": "json-render-mismatch"}
+    except ValueError:
+        return {"ok": False, "changed": False, "reason": "json-render-invalid"}
+    return {"ok": True, "changed": True, "text": rendered}
+
+
+def _toml_tools():
+    global _TOML_TOOLS
+    if _TOML_TOOLS is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "merge-toml.py")
+        spec = importlib.util.spec_from_file_location("rig_uninstall_merge_toml", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _TOML_TOOLS = module
+    return _TOML_TOOLS
+
+
+def _toml_line_patch(raw_text, block_name, remove_keys, replace_values, tools):
+    body = tools.block_body(raw_text, block_name)
+    header = raw_text[: len(raw_text) - len(body)]
+    out = []
+    changed = False
+    for line in body.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and not stripped.startswith("["):
+            bare = line.rstrip("\r\n")
+            ending = line[len(bare):]
+            match = tools._KV_RE.match(bare)
+            if match:
+                key = match.group(1)
+                if key in remove_keys:
+                    changed = True
+                    continue
+                if key in replace_values:
+                    out.append(bare[: match.start(2)] + replace_values[key] + ending)
+                    changed = True
+                    continue
+        out.append(line)
+    return header + "".join(out), changed
+
+
+def _toml_block_has_keys(raw_text, block_name, tools):
+    body = tools.block_body(raw_text, block_name)
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("["):
+            continue
+        return True
+    return False
+
+
+def _toml_block_has_comments(raw_text, block_name, tools):
+    body = tools.block_body(raw_text, block_name)
+    return any(line.strip().startswith("#") for line in body.splitlines())
+
+
+def _surgical_toml(before_text, after_text, current_text):
+    tools = _toml_tools()
+    for label, text in (
+        ("before", before_text),
+        ("after", after_text),
+        ("current", current_text),
+    ):
+        error = tools.validate_toml(text)
+        if error:
+            return {"ok": False, "changed": False,
+                    "reason": "invalid-toml-%s" % label}
+    _before_order, before_blocks = tools.parse_blocks(before_text)
+    _after_order, after_blocks = tools.parse_blocks(after_text)
+    current_order, current_blocks = tools.parse_blocks(current_text)
+    parts = []
+    changed = False
+    for name in current_order:
+        raw = current_blocks[name]
+        if name not in after_blocks:
+            parts.append(raw)
+            continue
+        after_raw = after_blocks[name]
+        if name not in before_blocks:
+            if (
+                tools.normalize_trailing_blank_lines(raw)
+                == tools.normalize_trailing_blank_lines(after_raw)
+            ):
+                changed = True
+                continue
+            if "#" in name:
+                return {"ok": False, "changed": False, "reason": "toml-modified-table"}
+            after_fields = tools.parse_simple_fields(tools.block_body(after_raw, name))
+            current_fields = tools.parse_simple_fields(tools.block_body(raw, name))
+            if after_fields is None or current_fields is None:
+                return {"ok": False, "changed": False,
+                        "reason": "toml-unmerge-unsupported"}
+            remove_keys = set()
+            for key, expected in after_fields.items():
+                if key not in current_fields:
+                    continue
+                if current_fields[key] != expected:
+                    return {"ok": False, "changed": False,
+                            "reason": "merged-key-modified"}
+                remove_keys.add(key)
+            if not remove_keys:
+                parts.append(raw)
+                continue
+            patched, block_changed = _toml_line_patch(raw, name, remove_keys, {}, tools)
+            if not block_changed:
+                parts.append(raw)
+                continue
+            changed = True
+            # Keep the block when any keys or user comments remain. Dropping a
+            # comment-only table would destroy user prose the unmerge never
+            # owned, so the Rig-added header stays as an empty table instead.
+            if (_toml_block_has_keys(patched, name, tools)
+                    or _toml_block_has_comments(patched, name, tools)):
+                parts.append(patched)
+            continue
+        before_raw = before_blocks[name]
+        before_fields = tools.parse_simple_fields(tools.block_body(before_raw, name))
+        after_fields = tools.parse_simple_fields(tools.block_body(after_raw, name))
+        current_fields = tools.parse_simple_fields(tools.block_body(raw, name))
+        if before_fields is not None and after_fields is not None and current_fields is not None:
+            remove_keys = set()
+            replace_values = {}
+            unsafe = False
+            for key, expected in after_fields.items():
+                if key not in before_fields:
+                    if key not in current_fields:
+                        continue
+                    if current_fields[key] != expected:
+                        unsafe = True
+                        break
+                    remove_keys.add(key)
+                    continue
+                if expected == before_fields[key]:
+                    continue
+                if key not in current_fields:
+                    continue
+                if current_fields[key] != expected:
+                    unsafe = True
+                    break
+                replace_values[key] = before_fields[key]
+            if unsafe:
+                return {"ok": False, "changed": False, "reason": "merged-key-modified"}
+            if remove_keys or replace_values:
+                patched, block_changed = _toml_line_patch(
+                    raw, name, remove_keys, replace_values, tools
+                )
+                if block_changed:
+                    parts.append(patched)
+                    changed = True
+                    continue
+            parts.append(raw)
+            continue
+        if (
+            tools.normalize_trailing_blank_lines(raw)
+            == tools.normalize_trailing_blank_lines(after_raw)
+            and tools.normalize_trailing_blank_lines(before_raw)
+            != tools.normalize_trailing_blank_lines(after_raw)
+        ):
+            parts.append(before_raw)
+            changed = True
+            continue
+        parts.append(raw)
+    rendered = "".join(parts)
+    if not changed or rendered == current_text:
+        return {"ok": True, "changed": False, "text": current_text}
+    error = tools.validate_toml(rendered)
+    if error:
+        return {"ok": False, "changed": False, "reason": "toml-render-invalid"}
+    return {"ok": True, "changed": True, "text": rendered}
+
+
+def surgical_unmerge(path, before_text, after_text, current_text):
+    """Remove installer-added keys from an edited merged JSON/TOML config.
+
+    Returns `{ok, changed, text}` or `{ok: False, changed: False, reason}`.
+    Never reformats a TOML file; a JSON file is re-rendered with the current
+    file's indentation only after the structural removal succeeds.
+    """
+    if not all(isinstance(text, str) for text in (before_text, after_text, current_text)):
+        return {"ok": False, "changed": False, "reason": "missing-content"}
+    if isinstance(path, str) and path.endswith(".json"):
+        return _surgical_json(before_text, after_text, current_text)
+    if isinstance(path, str) and path.endswith(".toml"):
+        return _surgical_toml(before_text, after_text, current_text)
+    return {"ok": False, "changed": False, "reason": "unsupported-config-format"}
+
+
+def _merged_decision(path, merged, baseline_paths, current, manifest_merged, contents=None):
     entry = merged.get(path) if isinstance(merged, dict) else None
     if not isinstance(entry, dict):
         entry = {}
@@ -520,6 +1021,23 @@ def _merged_decision(path, merged, baseline_paths, current, manifest_merged):
         and current.get("sha256") == before.get("sha256")
     ):
         return _row(path, "keep", "already-at-baseline", before, after)
+    if (
+        before is not None
+        and before.get("state") == "file"
+        and after.get("state") == "file"
+        and current.get("state") == "file"
+        and isinstance(current.get("sha256"), str)
+        and isinstance(contents, dict)
+        and all(isinstance(contents.get(key), str)
+                for key in ("before", "after", "current"))
+    ):
+        outcome = surgical_unmerge(
+            path, contents["before"], contents["after"], contents["current"]
+        )
+        if outcome.get("ok") and outcome.get("changed"):
+            row = _row(path, "restore", "merged-config-unmerge", before, after)
+            row["current"] = {"state": "file", "sha256": current.get("sha256")}
+            return row
     return _row(path, "keep", "user-edited-config", before, after)
 
 
@@ -691,6 +1209,13 @@ def plan(baseline, manifest, tree, options=None):
     # Copy: ignore-line side data may add synthetic absent entries, and the
     # caller's tree document must stay untouched.
     paths = dict(_tree_paths(tree))
+    dir_snapshots = dict(_tree_dirs(tree))
+    for path, descriptor in paths.items():
+        if isinstance(descriptor, dict) and descriptor.get("state") == "dir":
+            dir_snapshots.setdefault(path, descriptor)
+    merged_contents = options.get("merged_contents")
+    if not isinstance(merged_contents, dict):
+        merged_contents = {}
     managed = tuple(options.get("managed_prefixes") or DEFAULT_MANAGED_PREFIXES)
     runtime = tuple(options.get("runtime_prefixes") or DEFAULT_RUNTIME_PREFIXES)
     keep_data = bool(options.get("keep_data"))
@@ -857,6 +1382,7 @@ def plan(baseline, manifest, tree, options=None):
                     view["paths"],
                     current,
                     merged_sidecar,
+                    merged_contents.get(path),
                 )
             )
             continue
@@ -871,6 +1397,7 @@ def plan(baseline, manifest, tree, options=None):
 
         rows.append(_normal_decision(path, entry, manifest_entry, current))
 
+    rows = _apply_directory_cleanup(rows, view, paths, dir_snapshots, options)
     rows.sort(key=lambda row: row["path"])
     payload = {"kind": PLAN_KIND, "schema_version": SCHEMA_VERSION, "rows": rows}
     canonical = json.dumps(
@@ -978,10 +1505,14 @@ def _current(root, path, agents_path=None, ignore_files=(), rig_root=None, rig_p
         return result
     if stat.S_ISDIR(info.st_mode):
         try:
-            empty = not os.listdir(destination)
+            entries = sorted(os.listdir(destination))
+            empty = not entries
         except OSError:
+            entries = None
             empty = False
         result.update({"state": "dir", "mode": _mode(destination), "empty": empty})
+        if entries is not None:
+            result["entries"] = entries
         return result
     if not stat.S_ISREG(info.st_mode):
         return result
@@ -1118,6 +1649,107 @@ def main(argv=None):
                     if not _unsafe_path(path)
                 }
             }
+            dir_paths = set()
+            for path in paths:
+                if _unsafe_path(path):
+                    continue
+                parts = path.split("/")
+                for index in range(1, len(parts)):
+                    ancestor = "/".join(parts[:index])
+                    if (
+                        ancestor
+                        and ancestor != ".git"
+                        and not ancestor.startswith(".git/")
+                        and not _unsafe_path(ancestor)
+                    ):
+                        dir_paths.add(ancestor)
+            tree["dirs"] = {
+                path: _current(
+                    args.root,
+                    path,
+                    None,
+                    (),
+                    options.get("rig_root"),
+                    rig_prefix,
+                )
+                for path in sorted(dir_paths)
+                if path not in tree["paths"]
+            }
+            if options.get("rig_root") and os.path.realpath(
+                options["rig_root"]
+            ) != os.path.realpath(os.path.join(args.root, ".rig")):
+                options["rig_dir_external"] = True
+            # For surgical unmerge the planner needs the recorded pre/post
+            # bytes and the current bytes. Read them read-only, verify every
+            # hash against the baseline descriptors/tree, and pass only text.
+            merged_contents = {}
+            if args.baseline and isinstance(baseline, dict):
+                blob_dir = os.path.splitext(os.path.abspath(args.baseline))[0] + ".blobs"
+                view = _baseline_view(baseline)
+
+                def _recorded_blob(digest, reference):
+                    if not isinstance(digest, str) or not isinstance(reference, str):
+                        return None
+                    if reference != digest or len(digest) != 64:
+                        return None
+                    if any(char not in "0123456789abcdef" for char in digest):
+                        return None
+                    candidate = os.path.join(blob_dir, digest)
+                    if os.path.islink(candidate) or not os.path.isfile(candidate):
+                        return None
+                    try:
+                        with open(candidate, "rb") as handle:
+                            payload = handle.read()
+                    except OSError:
+                        return None
+                    if hashlib.sha256(payload).hexdigest() != digest:
+                        return None
+                    try:
+                        return payload.decode("utf-8")
+                    except UnicodeDecodeError:
+                        return None
+
+                for path, entry in view["merged"].items():
+                    if not isinstance(entry, dict):
+                        continue
+                    before = entry.get("before")
+                    after = entry.get("after")
+                    if not (isinstance(before, dict) and before.get("state") == "file"
+                            and isinstance(after, dict) and after.get("state") == "file"):
+                        continue
+                    before_text = _recorded_blob(
+                        before.get("sha256"), entry.get("before_blob")
+                    )
+                    after_text = _recorded_blob(
+                        after.get("sha256"), entry.get("after_blob")
+                    )
+                    if before_text is None or after_text is None:
+                        continue
+                    descriptor = tree["paths"].get(path)
+                    if not (isinstance(descriptor, dict)
+                            and descriptor.get("state") == "file"
+                            and isinstance(descriptor.get("sha256"), str)):
+                        continue
+                    destination = os.path.join(args.root, path)
+                    current_text = None
+                    try:
+                        info = os.lstat(destination)
+                        if stat.S_ISREG(info.st_mode):
+                            with open(destination, "rb") as handle:
+                                raw = handle.read()
+                            if hashlib.sha256(raw).hexdigest() == descriptor["sha256"]:
+                                current_text = raw.decode("utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        current_text = None
+                    if current_text is None:
+                        continue
+                    merged_contents[path] = {
+                        "before": before_text,
+                        "after": after_text,
+                        "current": current_text,
+                    }
+                if merged_contents:
+                    options["merged_contents"] = merged_contents
         else:
             tree = {}
         result = plan(baseline, manifest, tree, options)

@@ -255,6 +255,173 @@ class PlannerTest(unittest.TestCase):
         result = uninstall_plan.plan(baseline, {}, tree)
         self.assert_row(result, ".claude/settings.json", "keep", "user-edited-config")
 
+    def test_edited_json_merged_config_is_surgically_unmerged_preserving_indent(self):
+        before = '{\n    "user": true\n}\n'
+        after = (
+            '{\n  "user": true,\n  "rigHooks": {\n    "PreToolUse": []\n  }\n}\n'
+        )
+        current = (
+            '{\n    "user": true,\n    "userAdded": 1,\n'
+            '    "rigHooks": {\n        "PreToolUse": []\n    }\n}\n'
+        )
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "merged_configs": {
+                ".claude/settings.json": {
+                    "before": file_state(before),
+                    "after": file_state(after),
+                }
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state(current)}}
+        result = uninstall_plan.plan(
+            baseline,
+            {},
+            tree,
+            {"merged_contents": {
+                ".claude/settings.json": {
+                    "before": before, "after": after, "current": current
+                }
+            }},
+        )
+        row = self.assert_row(
+            result, ".claude/settings.json", "restore", "merged-config-unmerge"
+        )
+        self.assertEqual(row["current"]["sha256"], sha(current))
+        merged = uninstall_plan.surgical_unmerge(
+            ".claude/settings.json", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        parsed = json.loads(merged["text"])
+        self.assertEqual(parsed, {"user": True, "userAdded": 1})
+        self.assertIn('\n    "user": true,', merged["text"])
+        self.assertIn('\n    "userAdded": 1', merged["text"])
+        self.assertNotIn("rigHooks", merged["text"])
+
+    def test_edited_json_merged_config_with_modified_rig_key_stays_keep(self):
+        before = '{\n    "user": true\n}\n'
+        after = '{"user": true, "rig": {"run": false}}\n'
+        current = '{"user": true, "rig": {"run": true}}\n'
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "merged_configs": {
+                ".claude/settings.json": {
+                    "before": file_state(before),
+                    "after": file_state(after),
+                }
+            },
+        }
+        tree = {"paths": {".claude/settings.json": file_state(current)}}
+        result = uninstall_plan.plan(
+            baseline,
+            {},
+            tree,
+            {"merged_contents": {
+                ".claude/settings.json": {
+                    "before": before, "after": after, "current": current
+                }
+            }},
+        )
+        self.assert_row(result, ".claude/settings.json", "keep", "user-edited-config")
+        self.assertFalse(
+            uninstall_plan.surgical_unmerge(
+                ".claude/settings.json", before, after, current
+            )["ok"]
+        )
+
+    def test_edited_toml_merged_config_is_surgically_unmerged_preserving_user_key(self):
+        before = "# user note\n[user]\nkey = 1\n"
+        after = (
+            'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n'
+            "# user note\n[user]\nkey = 1\n"
+        )
+        current = (
+            'user_added = true\n'
+            'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n'
+            "# user note\n[user]\nkey = 1\nother = 2\n"
+        )
+        baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "merged_configs": {
+                ".codex/config.toml": {
+                    "before": file_state(before),
+                    "after": file_state(after),
+                }
+            },
+        }
+        tree = {"paths": {".codex/config.toml": file_state(current)}}
+        result = uninstall_plan.plan(
+            baseline,
+            {},
+            tree,
+            {"merged_contents": {
+                ".codex/config.toml": {
+                    "before": before, "after": after, "current": current
+                }
+            }},
+        )
+        self.assert_row(
+            result, ".codex/config.toml", "restore", "merged-config-unmerge"
+        )
+        merged = uninstall_plan.surgical_unmerge(
+            ".codex/config.toml", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        self.assertNotIn("project_doc_fallback_filenames", merged["text"])
+        self.assertIn("user_added = true", merged["text"])
+        self.assertIn("key = 1", merged["text"])
+        self.assertIn("other = 2", merged["text"])
+        self.assertIn("# user note", merged["text"])
+
+    def test_edited_toml_added_table_is_removed_keeping_user_table(self):
+        before = "[user]\nkey = 1\n"
+        after = "[user]\nkey = 1\n\n[rig]\nrun = true\n"
+        current = "[user]\nkey = 1\nadded = 2\n\n[rig]\nrun = true\n"
+        merged = uninstall_plan.surgical_unmerge(
+            ".codex/config.toml", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        self.assertNotIn("[rig]", merged["text"])
+        self.assertIn("[user]\nkey = 1\nadded = 2", merged["text"])
+
+    def test_toml_unmerge_keeps_user_comment_in_removed_rig_table(self):
+        # Reviewer repro on #1143: removing the Rig-added key must not drop a
+        # user comment that lived inside the Rig-added table.
+        before = "[user]\nkey = 1\n"
+        after = "[user]\nkey = 1\n\n[rig]\nrun = true\n"
+        current = (
+            "[user]\nkey = 1\n\n[rig]\n# my important note\nrun = true\n"
+        )
+        merged = uninstall_plan.surgical_unmerge(
+            ".codex/config.toml", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        self.assertNotIn("run = true", merged["text"])
+        self.assertIn("# my important note", merged["text"])
+        self.assertIn("[user]\nkey = 1", merged["text"])
+        self.assertEqual(
+            merged["text"],
+            "[user]\nkey = 1\n\n[rig]\n# my important note\n",
+        )
+
+    def test_toml_unmerge_keeps_comment_adjacent_to_root_level_rig_key(self):
+        before = "[user]\nkey = 1\n"
+        after = 'project_doc_fallback_filenames = ["CLAUDE.md"]\n\n[user]\nkey = 1\n'
+        current = (
+            '# my root note\nproject_doc_fallback_filenames = ["CLAUDE.md"]\n\n'
+            "[user]\nkey = 1\n"
+        )
+        merged = uninstall_plan.surgical_unmerge(
+            ".codex/config.toml", before, after, current
+        )
+        self.assertTrue(merged["ok"] and merged["changed"], merged)
+        self.assertNotIn("project_doc_fallback_filenames", merged["text"])
+        self.assertIn("# my root note", merged["text"])
+        self.assertIn("[user]\nkey = 1", merged["text"])
+
     def test_merged_config_without_after_is_unrestorable(self):
         baseline = {
             "schema_version": 1,
@@ -569,6 +736,109 @@ class PlannerTest(unittest.TestCase):
         tree = {"paths": {"bin": {"state": "dir", "empty": False}}}
         result = uninstall_plan.plan(baseline, {}, tree)
         self.assert_row(result, "bin", "keep", "shared-directory")
+
+    def test_rig_created_directory_emptied_by_deletes_is_removed_bottom_up(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                "rigdir": {
+                    "before": {"state": "absent"},
+                    "after": {"state": "dir", "mode": "755", "empty": False},
+                },
+                "rigdir/a.txt": {
+                    "before": {"state": "absent"},
+                    "after": file_state("a"),
+                },
+                "rigdir/nested/b.txt": {
+                    "before": {"state": "absent"},
+                    "after": file_state("b"),
+                },
+            },
+        }
+        manifest = {"entries": {
+            "rigdir/a.txt": {"owner": "rig", "sha256": sha("a")},
+            "rigdir/nested/b.txt": {"owner": "rig", "sha256": sha("b")},
+        }}
+        tree = {
+            "paths": {
+                "rigdir": {
+                    "state": "dir", "empty": False,
+                    "entries": ["a.txt", "nested"],
+                },
+                "rigdir/a.txt": file_state("a"),
+                "rigdir/nested/b.txt": file_state("b"),
+            },
+            "dirs": {
+                "rigdir/nested": {
+                    "state": "dir", "empty": False, "entries": ["b.txt"]
+                }
+            },
+        }
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, "rigdir/a.txt", "delete", "rig-owned-unchanged")
+        self.assert_row(result, "rigdir/nested/b.txt", "delete", "rig-owned-unchanged")
+        self.assert_row(result, "rigdir", "delete", "rig-created-dir")
+        self.assert_row(result, "rigdir/nested", "delete", "rig-created-dir")
+
+    def test_rig_created_directory_with_user_file_is_kept(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                "rigdir": {
+                    "before": {"state": "absent"},
+                    "after": {"state": "dir", "mode": "755", "empty": False},
+                },
+                "rigdir/a.txt": {
+                    "before": {"state": "absent"},
+                    "after": file_state("a"),
+                },
+            },
+        }
+        manifest = {"entries": {
+            "rigdir/a.txt": {"owner": "rig", "sha256": sha("a")},
+            "rigdir/keep.txt": {"owner": "user", "sha256": sha("mine")},
+        }}
+        tree = {
+            "paths": {
+                "rigdir": {
+                    "state": "dir", "empty": False,
+                    "entries": ["a.txt", "keep.txt"],
+                },
+                "rigdir/a.txt": file_state("a"),
+                "rigdir/keep.txt": file_state("mine"),
+            }
+        }
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, "rigdir/a.txt", "delete", "rig-owned-unchanged")
+        self.assert_row(result, "rigdir/keep.txt", "keep", "owner-user")
+        self.assert_row(result, "rigdir", "keep", "shared-directory")
+
+    def test_non_rig_directory_is_never_removed_by_directory_cleanup(self):
+        baseline = {
+            "schema_version": 1,
+            "paths": {
+                "userdir/existing.txt": {
+                    "before": {"state": "absent"},
+                    "after": file_state("x"),
+                }
+            },
+        }
+        manifest = {"entries": {
+            "userdir/existing.txt": {"owner": "rig", "sha256": sha("x")},
+        }}
+        tree = {
+            "paths": {
+                "userdir/existing.txt": file_state("x"),
+            },
+            "dirs": {
+                "userdir": {
+                    "state": "dir", "empty": False, "entries": ["existing.txt"]
+                }
+            },
+        }
+        result = uninstall_plan.plan(baseline, manifest, tree)
+        self.assert_row(result, "userdir/existing.txt", "delete", "rig-owned-unchanged")
+        self.assertNotIn("userdir", self.rows(result))
 
     def test_keep_data_preserves_runtime_state(self):
         runtime = ".rig/memory/sessions/2026-12-10.md"
@@ -987,11 +1257,12 @@ class PlannerTest(unittest.TestCase):
             ("restore", "agents-block-restore"),
             ("restore", "ignore-line-remove"),
             ("restore", "merged-config-restore"),
+            ("restore", "merged-config-unmerge"),
             ("restore", "restore-baseline"),
             ("restore", "restore-symlink"),
         }
         self.assertEqual(outcomes, expected)
-        self.assertEqual(len(outcomes), 37)
+        self.assertEqual(len(outcomes), 38)
         docstring = uninstall_plan.__doc__ or ""
         for _, reason in outcomes:
             self.assertIn(reason, docstring)
