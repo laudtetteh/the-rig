@@ -1061,6 +1061,85 @@ class PlannerTest(unittest.TestCase):
                         "rig-owned-unchanged")
         self.assertEqual(result["status"], "ok")
 
+    def test_rig_vibe_with_baseline_and_manifest_evidence_is_removed_or_restored(self):
+        # `.rig/VIBE.md` is copied from templates/global after the project
+        # templates walk; once the baseline records `rig_paths["VIBE.md"]` the
+        # manifest-owned bytes are planned from evidence instead of unbaselined.
+        absent_baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "rig_paths": {
+                "VIBE.md": {
+                    "before": {"state": "absent"},
+                    "after": file_state("voice"),
+                }
+            },
+        }
+        manifest = {
+            "entries": {
+                ".rig/VIBE.md": {"owner": "rig", "sha256": sha("voice")}
+            }
+        }
+        tree = {"paths": {".rig/VIBE.md": file_state("voice")}}
+        removed = uninstall_plan.plan(
+            absent_baseline, manifest, tree, {"rig_root": "/external"}
+        )
+        self.assert_row(removed, ".rig/VIBE.md", "delete", "rig-owned-unchanged")
+
+        existing_baseline = {
+            "schema_version": 1,
+            "paths": {},
+            "rig_paths": {
+                "VIBE.md": {
+                    "before": file_state("user voice"),
+                    "after": file_state("voice"),
+                }
+            },
+        }
+        restored = uninstall_plan.plan(
+            existing_baseline, manifest, tree, {"rig_root": "/external"}
+        )
+        row = self.assert_row(restored, ".rig/VIBE.md", "restore", "restore-baseline")
+        self.assertEqual(row["before"]["sha256"], sha("user voice"))
+
+    def test_manifest_owned_rigpath_is_removed_or_restored_from_baseline(self):
+        # The installer records a `.rigpath` manifest entry with owner rig, so
+        # the pointer is provable instead of keep/unrestorable.
+        absent_baseline = {
+            "schema_version": 1,
+            "paths": {
+                ".rigpath": {
+                    "before": {"state": "absent"},
+                    "after": file_state("/external\n"),
+                }
+            },
+        }
+        manifest = {
+            "entries": {
+                ".rigpath": {"owner": "rig", "sha256": sha("/external\n")}
+            }
+        }
+        tree = {"paths": {".rigpath": file_state("/external\n")}}
+        removed = uninstall_plan.plan(absent_baseline, manifest, tree)
+        self.assert_row(removed, ".rigpath", "delete", "rig-owned-unchanged")
+
+        existing_baseline = {
+            "schema_version": 1,
+            "paths": {
+                ".rigpath": {
+                    "before": file_state("/old-rig\n"),
+                    "after": file_state("/external\n"),
+                }
+            },
+        }
+        restored = uninstall_plan.plan(existing_baseline, manifest, tree)
+        row = self.assert_row(restored, ".rigpath", "restore", "restore-baseline")
+        self.assertEqual(row["before"]["sha256"], sha("/old-rig\n"))
+
+        # Without manifest provenance a baseline-only pointer is still kept.
+        unproven = uninstall_plan.plan(absent_baseline, {}, tree)
+        self.assert_row(unproven, ".rigpath", "keep", "unrestorable")
+
     def test_rig_paths_are_not_planned_without_a_declared_root(self):
         baseline, manifest, tree = self._external_fixture()
         result = uninstall_plan.plan(baseline, manifest, tree)
@@ -1645,6 +1724,9 @@ class BaselineCaptureTest(unittest.TestCase):
         self.assertIn(".opencode/commands/rig-debug.md", paths)
         self.assertNotIn(".claude/settings.json", paths)
         self.assertIn(".claude/settings.json", merged)
+        # The voice contract comes from templates/global, not the project
+        # templates walk, and lives at the Rig root (#1075).
+        self.assertIn("VIBE.md", rig_paths)
 
     def test_repo_tracking_folds_the_rig_tree_under_the_project_anchor(self):
         templates = ROOT / "templates" / "project"
@@ -1654,6 +1736,7 @@ class BaselineCaptureTest(unittest.TestCase):
         self.assertIn(".rig", paths)
         self.assertIn(".rig/VERSION", paths)
         self.assertIn(".rig/processes/SHIP_WORKFLOW.md", paths)
+        self.assertIn(".rig/VIBE.md", paths)
         self.assertEqual(rig_paths, [])
 
     def test_global_touch_sets_are_provider_specific(self):

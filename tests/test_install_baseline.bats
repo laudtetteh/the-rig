@@ -67,6 +67,59 @@ PY
   [ ! -e "${BASELINE}.staging" ] || { echo "upgrade started a new staging record" >&2; return 1; }
 }
 
+@test "external install records .rigpath provenance and .rig/VIBE.md baseline evidence" {
+  external="$TEST_ROOT/external-rig"
+  run env HOME="$TEST_HOME" PYTHONDONTWRITEBYTECODE=1 bash "$INSTALLER" \
+    --project-only --project-agent claude --target "$TEST_PROJECT" \
+    --project-name Test --tracking external --rig-dir "$external" \
+    --base-branch main --strategy merge </dev/null
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  baseline="$external/memory/install-baseline.json"
+  manifest="$external/memory/.rig-manifest.json"
+  [ -f "$baseline" ] && [ -f "$manifest" ]
+  run python3 - "$baseline" "$manifest" "$TEST_PROJECT" "$external" <<'PY'
+import hashlib, json, os, sys
+baseline_path, manifest_path, project, external = sys.argv[1:5]
+baseline = json.load(open(baseline_path))
+pointer_entry = baseline["paths"][".rigpath"]
+assert pointer_entry["before"] == {"state": "absent"}, pointer_entry
+assert pointer_entry["after"]["state"] == "file", pointer_entry
+vibe_entry = baseline["rig_paths"]["VIBE.md"]
+assert vibe_entry["before"] == {"state": "absent"}, vibe_entry
+assert vibe_entry["after"]["state"] == "file", vibe_entry
+pointer = open(os.path.join(project, ".rigpath"), "rb").read()
+assert hashlib.sha256(pointer).hexdigest() == pointer_entry["after"]["sha256"]
+vibe = open(os.path.join(external, "VIBE.md"), "rb").read()
+assert hashlib.sha256(vibe).hexdigest() == vibe_entry["after"]["sha256"]
+manifest = json.load(open(manifest_path))
+recorded_pointer = manifest["entries"][".rigpath"]
+assert recorded_pointer["owner"] == "rig", recorded_pointer
+assert recorded_pointer["sha256"] == hashlib.sha256(pointer).hexdigest(), recorded_pointer
+recorded_vibe = manifest["entries"][".rig/VIBE.md"]
+assert recorded_vibe["owner"] == "rig", recorded_vibe
+assert recorded_vibe["sha256"] == hashlib.sha256(vibe).hexdigest(), recorded_vibe
+PY
+  [ "$status" -eq 0 ] || return 1
+
+  run python3 "$REPO_ROOT/installer/uninstall-plan.py" \
+    --root "$TEST_PROJECT" --rig-dir "$external" \
+    --baseline "$baseline" --manifest "$manifest" --json
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  plan_json="$output"
+  run python3 - "$plan_json" <<'PY'
+import json, sys
+plan = json.loads(sys.argv[1])
+rows = {row["path"]: row for row in plan["rows"]}
+for path in (".rigpath", ".rig/VIBE.md"):
+    row = rows.get(path)
+    assert row is not None, path
+    assert (row["action"], row["reason"]) == ("delete", "rig-owned-unchanged"), row
+    assert row["before"] == {"state": "absent"}, row
+assert plan["status"] == "ok", plan["status"]
+PY
+  [ "$status" -eq 0 ] || return 1
+}
+
 @test "a merge-mode no-agent run installs nothing and starts no baseline" {
   install_project merge none
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }

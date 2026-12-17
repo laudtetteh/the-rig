@@ -243,6 +243,7 @@ is_rig_owned() {
     .rig/processes/*|\
     .rig/contextual-tips.sh|\
     .rig/VIBE.md|\
+    .rigpath|\
     .rig/.gitignore|\
     .rig/rules/protected-paths.txt|\
     .husky/*|\
@@ -804,7 +805,7 @@ manifest_artifact_source() {
     .codex/*) echo codex-native ;;
     .claude/*) echo claude-native ;;
     .rig/*) echo shared-rig ;;
-    .husky/*|.git/hooks/*|.gitleaks.toml) echo project-tooling ;;
+    .rigpath|.husky/*|.git/hooks/*|.gitleaks.toml) echo project-tooling ;;
     rig-rules/*)
       # Global-layer on-demand rules (#798); only the global manifest records
       # these un-prefixed paths.
@@ -10817,6 +10818,11 @@ PYEOF
       begin_direct_writer_report "$TARGET" "$RIGPATH_FILE" ".rigpath"
       echo "$EXTERNAL_RIG_DIR" > "$RIGPATH_FILE"
       finish_direct_writer_report
+      # #1075: record manifest provenance for the pointer so uninstall can
+      # prove the installed bytes and delete a Rig-created pointer or restore
+      # a pre-existing one from the baseline instead of keeping it unrestorable.
+      write_manifest_entry "$(sha256_file "$RIGPATH_FILE")" ".rigpath" \
+        "$MANIFEST_FILE" "$RIGPATH_FILE"
       success "Created .rigpath → $EXTERNAL_RIG_DIR"
     else
       info "Skipped .rigpath due to a conflicting destination."

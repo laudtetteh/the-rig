@@ -202,6 +202,18 @@ for relative in baseline.get("rig_paths", {}):
     assert path in rows, "no plan row for baselined external path " + path
     assert rows[path]["action"] != "refuse", (path, rows[path])
 
+# The global-sourced voice contract and the pointer both carry provenance:
+# `.rig/VIBE.md` is in the rig_paths touch set and `.rigpath` is manifest-owned.
+manifest = json.load(open(os.path.join(external, "memory", ".rig-manifest.json")))
+assert manifest["entries"][".rigpath"]["owner"] == "rig", manifest["entries"].get(".rigpath")
+assert manifest["entries"][".rig/VIBE.md"]["owner"] == "rig"
+assert "VIBE.md" in baseline["rig_paths"], sorted(baseline["rig_paths"])
+assert (rows[".rig/VIBE.md"]["action"], rows[".rig/VIBE.md"]["reason"]) == (
+    "delete", "rig-owned-unchanged"), rows.get(".rig/VIBE.md")
+assert (rows[".rigpath"]["action"], rows[".rigpath"]["reason"]) == (
+    "delete", "rig-owned-unchanged"), rows.get(".rigpath")
+assert rows[".rigpath"]["before"] == {"state": "absent"}, rows[".rigpath"]
+
 # SQL-level fail-closed guarantee: never delete on evidence the baseline lacks.
 for row in plan["plan"]["rows"]:
     if row["action"] == "delete":
@@ -211,8 +223,8 @@ for row in plan["plan"]["rows"]:
         assert row["before"] is not None, row
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  # A clean external install plans real removals and keeps what it cannot
-  # prove (e.g. `.rig/VIBE.md`); it is not a refusal, so it exits 0.
+  # A clean external install plans real removals; it is not a refusal, so it
+  # exits 0.
   [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 }
 
@@ -258,6 +270,18 @@ for relative in baseline.get("rig_paths", {}):
     path = ".rig/" + relative
     assert path in rows, "no plan row for baselined external path " + path
     assert rows[path]["action"] != "refuse", (path, rows[path])
+
+# The stealth/external install records both the voice contract at the rig root
+# and `.rigpath` manifest provenance, so uninstall plans them from evidence.
+manifest = json.load(open(os.path.join(external, "memory", ".rig-manifest.json")))
+assert manifest["entries"][".rigpath"]["owner"] == "rig", manifest["entries"].get(".rigpath")
+assert manifest["entries"][".rig/VIBE.md"]["owner"] == "rig"
+assert "VIBE.md" in baseline["rig_paths"], sorted(baseline["rig_paths"])
+assert (rows[".rig/VIBE.md"]["action"], rows[".rig/VIBE.md"]["reason"]) == (
+    "delete", "rig-owned-unchanged"), rows.get(".rig/VIBE.md")
+assert (rows[".rigpath"]["action"], rows[".rigpath"]["reason"]) == (
+    "delete", "rig-owned-unchanged"), rows.get(".rigpath")
+assert rows[".rigpath"]["before"] == {"state": "absent"}, rows[".rigpath"]
 
 # Stealth installs hooks into .git/hooks without baselining them; they must be
 # reported as keep/unbaselined, never planned for deletion.
@@ -675,10 +699,11 @@ PY
 }
 
 @test "a clean install exits 0: managed-but-unbaselined paths are kept, not refused" {
-  # A default stealth install installs the git hooks and copies .rig/VIBE.md
-  # outside the baseline's declared touch set. They can never be proven
-  # removable, so they must be kept and reported -- not refused, which would
-  # make a clean install exit 3 even though nothing blocks a future actuator.
+  # This synthetic fixture deliberately omits baseline records for the git
+  # hooks and .rig/VIBE.md (a real install baselines both now). Without
+  # evidence they can never be proven removable, so they must be kept and
+  # reported -- not refused, which would make a clean install exit 3 even
+  # though nothing blocks a future actuator.
   fixture="$BATS_TEST_TMPDIR/clean-install"
   mkdir -p "$fixture/bin" "$fixture/.rig/memory" "$fixture/.git/hooks"
   cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
@@ -867,6 +892,12 @@ for item in doc["plan"]["rows"]:
         continue
     assert item["path"] in executed, item
     assert os.path.lexists(executed[item["path"]]["quarantined"]), executed[item["path"]]
+# The fixture relocation rewrote `.rigpath` after install, so its manifest
+# record no longer matches: the pointer is kept as user-modified, never deleted.
+pointer_row = next(row for row in doc["plan"]["rows"] if row["path"] == ".rigpath")
+assert (pointer_row["action"], pointer_row["reason"]) == (
+    "keep", "user-modified"), pointer_row
+assert os.path.isfile(os.path.join(project, ".rigpath"))
 # Unbaselined / user-owned paths remain.
 assert os.path.isfile(os.path.join(project, "CLAUDE.md"))
 for item in doc["plan"]["rows"]:
@@ -1409,10 +1440,17 @@ for hook in ("commit-msg", "filter-commit-message-inplace.sh",
     assert os.path.isfile(os.path.join(project, path)), path
     row = next(r for r in doc["plan"]["rows"] if r["path"] == path)
     assert (row["action"], row["reason"]) == ("keep", "unbaselined"), row
+# `.rig/VIBE.md` is now in the baseline touch set, so the confirmed stealth
+# uninstall removes it from the external rig root into quarantine.
 vibe = os.path.join(rig, "VIBE.md")
-if os.path.isfile(vibe):
-    assert ".rig/VIBE.md" not in executed
-    assert os.path.isfile(vibe)
+assert ".rig/VIBE.md" in executed, sorted(executed)
+vibe_entry = executed[".rig/VIBE.md"]
+assert (vibe_entry["action"], vibe_entry["reason"]) == (
+    "delete", "rig-owned-unchanged"), vibe_entry
+assert not os.path.exists(vibe), vibe
+assert os.path.isfile(vibe_entry["quarantined"]), vibe_entry
+assert os.path.realpath(vibe_entry["quarantined"]).startswith(
+    os.path.join(os.path.realpath(rig), ".rig-backup", ".quarantine")), vibe_entry
 assert os.path.isfile(os.path.join(rig, "processes", "SHIP_WORKFLOW.md")) is False
 assert ".rig/processes/SHIP_WORKFLOW.md" in executed
 entry = executed[".rig/processes/SHIP_WORKFLOW.md"]
