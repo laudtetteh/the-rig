@@ -40,9 +40,11 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # that measured block plus a small drift guard; the block itself is pinned.
 # #1113 replaced the global brains' retired multiple-choice sentence with a
 # self-contained one: global 118 live lines / 14,415 B, project 258 live lines
-# / 14,020 B (one added decision-rule pointer). Both stay under the ceilings,
-# which are unchanged.
-GLOBAL_BYTE_CEILING=14450
+# / 14,020 B (one added decision-rule pointer). #1146 renamed commands across
+# both brains: global 118 live lines / 14,467 B, project 258 live lines /
+# 14,043 B. The global ceiling moves to 14,520 B by that measured rename delta;
+# both remain drift guards.
+GLOBAL_BYTE_CEILING=14520
 PROJECT_BYTE_CEILING=14050
 
 # #966: command and process bodies are agent instructions read in full, and the
@@ -475,6 +477,43 @@ REWORDED_GLOBAL = {
         "Offer 2–4 choices: the recommended option first and marked "
         "`(Recommended)`, the free-form answer last, one decision per turn.",
 }
+
+# #1146 renamed commands across both brains. The historical pre-split fixtures
+# still carry the old command names, so map those unchanged pre-split units to
+# the current raw units; this keeps the conservation proof non-vacuous.
+REWORDED.update({
+    '# Enable once to allow /rig-gaps --submit to post public GitHub issues:': '# Enable once to allow the rig-self-feedback --submit command to post public GitHub issues:',
+    "**After any PR** that changes a documented feature's logic, run `/rig-refresh-feature-doc <feature>` to keep the doc current": "**After any PR** that changes a documented feature's logic, run the `rig-doc-refresh` command to keep the doc current",
+    '**Before touching code** that overlaps with a documented feature, run `/rig-feature-context <feature>` to load the doc into context': '**Before touching code** that overlaps with a documented feature, run the `rig-doc-load` command to load the doc into context',
+    '**Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:': '**Contribute mode** — opt-in GitHub issue submission via the `rig-self-feedback --submit` command:',
+    "**To document a new feature**, run `/rig-doc-feature <feature name>` immediately after researching it — capture the knowledge while it's fresh": "**To document a new feature**, run the `rig-doc-write` command with the feature name immediately after researching it — capture the knowledge while it's fresh",
+    '**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.': 'A 1–3-file Rig upgrade may commit directly only with `direct-push`; 4+ changed files require a branch and PR regardless.',
+    'A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.': 'A task embedded in a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.',
+    'Execute one task or a simple ordered queue: `/rig-run` (task mode).': 'Execute one task or a simple ordered queue: the `rig-execute` command (task mode).',
+    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
+    'If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.': 'If set to `playwright`, the `rig-review-diff` command runs `npx playwright test` as an additional validation step and includes the result in the review report.',
+    'Included in `/rig-review` reports when set — links review findings to the environment under test.': "Included in the `rig-review-diff` command's reports when set — links review findings to the environment under test.",
+    'Read by `/rig-review` alongside `test-command`.': 'Read by the `rig-review-diff` command alongside `test-command`.',
+    'Read by `/rig-review` to validate changes before reviewing the diff.': 'Read by the `rig-review-diff` command to validate changes before reviewing the diff.',
+    'Run `/rig-wrap` now to capture session state before we start new work — or say \'skip wrap\' to proceed anyway." Wait for the user\'s response before continuing.': 'Run the `rig-session-end` command now to capture session state before we start new work — or say \'skip wrap\' to proceed anyway." Wait for the user\'s response before continuing.',
+    'Set this once and every future `/rig-review` run uses it automatically.': 'Set this once and every future `rig-review-diff` run uses it automatically.',
+    'The `/rig-doc-feature`, `/rig-feature-context`, and `/rig-refresh-feature-doc` commands resolve this path from the repository root.': 'The `rig-doc-write`, `rig-doc-load`, and `rig-doc-refresh` commands resolve this path from the repository root.',
+    'When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.': 'When set, the `rig-self-feedback --push` command appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.',
+    'When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.': 'When this sentinel file exists, the `rig-self-feedback --submit` command can create issues in `[UPSTREAM_REPO]` via the `gh` CLI.',
+})
+REWORDED_GLOBAL.update({
+    '"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.': '"8% until auto-compact"), capture state before the next tool call: update `$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy.',
+    'A timely `/rig-wrap` means the next session can resume cleanly.': 'Run it only when the session is actually ending.',
+    'Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.': 'Before ending a session, run `/rig-session-end` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.',
+    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-session-end`.',
+    'Run `/rig-wrap` now to capture session state before we start new work — or say \'skip wrap\' to proceed anyway." Wait for the user\'s response before continuing.': 'Run `/rig-session-end` now to capture session state before we start new work — or say \'skip wrap\' to proceed anyway." Wait for the user\'s response before continuing.',
+    'Run `/rig-wrap` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name': 'Run `/rig-session-end` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name',
+    'When you recognize a match, name the command and ask: "This sounds like a `/rig-recon` job — want me to run that?" Do not invoke the command or handle the request yourself until the user explicitly confirms.': 'When you recognize a match, name the command and ask: "This sounds like a `/rig-explore` job — want me to run that?" Do not invoke the command or handle the request yourself until the user explicitly confirms.',
+    '| Frustration with The Rig\'s own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-gaps` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that\'s annoying", friction with a hook or command |': '| Frustration with The Rig\'s own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-self-feedback` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that\'s annoying", friction with a hook or command |',
+    '| Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what\'s next on [task]" |': '| Resuming in-flight work | `/rig-execute` | "continue", "pick up", "resume", "where were we", "what\'s next on [task]" |',
+    '| Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |': '| Understanding how existing code works | `/rig-explore` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |',
+    '| Wrapping up the session | `/rig-wrap` | "that\'s it for today", "wrapping up", "save progress", "end of session" |': '| Wrapping up the session | `/rig-session-end` | "that\'s it for today", "wrapping up", "save progress", "end of session" |',
+})
 
 problems = []
 for tag, pairs in (("project", REWORDED), ("global", REWORDED_GLOBAL)):
