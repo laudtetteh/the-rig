@@ -24,6 +24,8 @@ if [[ "${1:-}" == "--help" || " $* " == *" --help "* ]]; then
   if [[ -n "${RIG_TEST_MULTILINE_HELP:-}" ]]; then
     echo "  --conflicts <mode>    How a rig upgrade resolves a text hunk"
     echo "                        markers — write resolvable diff3 markers in place"
+  elif [[ -n "${RIG_TEST_CONFLICTS_LINE:-}" ]]; then
+    printf '%s\n' "$RIG_TEST_CONFLICTS_LINE"
   elif [[ -n "${RIG_TEST_NO_MARKERS:-}" ]]; then
     echo "  --conflicts <mode> ours | ask"
   else
@@ -421,6 +423,22 @@ PY
   # A standalone token elsewhere in help is not near --conflicts either.
   run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
     RIG_TEST_HELP_EXTRA=$'  --rig-dir <path> store markers elsewhere' \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  # Adjacent unrelated prose after the option line is not a mode listing.
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
+    RIG_TEST_HELP_EXTRA="See memory markers" \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  # Unrelated prose on the --conflicts line is not a mode listing either.
+  run env RIG_INSTALLER_SRC="$SOURCE" \
+    RIG_TEST_CONFLICTS_LINE="  --conflicts <mode> ours | ask (see memory markers)" \
     "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
   [ "$status" -eq 3 ]
   case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac

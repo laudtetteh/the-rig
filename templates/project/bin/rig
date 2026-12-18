@@ -12847,19 +12847,38 @@ def unavailable(error, detail):
 
 
 def help_advertises_markers(help_text):
-    """True only when help lists markers as a --conflicts mode near the option."""
+    """True only when help lists markers as a --conflicts mode near the option.
+
+    Same-line matches must be an explicit assignment or a pipe/comma-separated
+    mode entry; continuation lines must be indented past the option and list
+    markers as a mode entry, so unrelated prose cannot satisfy the gate.
+    """
+    def line_lists_marker(text, continuation=False):
+        if re.search(r"(?<![\w-])--conflicts(?:\s*=\s*|\s+)markers(?![\w-])", text):
+            return True
+        if re.search(r"(?:\||,)\s*markers(?![\w-])", text):
+            return True
+        if re.search(r"(?<![\w-])markers\s*(?:\||,)", text):
+            return True
+        if continuation and re.match(r"^\s*markers(?:\s*$|\s+[—–:-])", text):
+            return True
+        return False
+
     lines = help_text.splitlines()
     for index, line in enumerate(lines):
-        if not re.search(r"(?<![\w-])--conflicts(?![\w-])", line):
+        option = re.search(r"(?<![\w-])--conflicts(?![\w-])", line)
+        if not option:
             continue
-        block = [line]
+        if line_lists_marker(line):
+            return True
         for follow in lines[index + 1:index + 17]:
             stripped = follow.strip()
             if not stripped or re.match(r"^--?[A-Za-z]", stripped):
                 break
-            block.append(follow)
-        if re.search(r"(?<![\w-])markers(?![\w-])", "\n".join(block)):
-            return True
+            if len(follow) - len(follow.lstrip()) <= option.start():
+                break
+            if line_lists_marker(follow, continuation=True):
+                return True
     return False
 
 
