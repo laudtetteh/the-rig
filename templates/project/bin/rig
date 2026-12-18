@@ -12795,7 +12795,7 @@ rig_apply() {
     RIG_APPLY_SELF="${BASH_SOURCE[0]}" RIG_APPLY_MODE="$output_mode" \
     RIG_INSTALLER_SRC="${RIG_INSTALLER_SRC:-}" \
     python3 - <<'PYRIGAPPLY'
-import hashlib, json, os, stat as statmod, subprocess, sys
+import hashlib, json, os, re, stat as statmod, subprocess, sys
 
 REFUSED, UNAVAILABLE, FAILED = 3, 69, 70
 as_json = os.environ["RIG_APPLY_MODE"] == "json"
@@ -12844,6 +12844,23 @@ def refuse(error, detail=None, **extra):
 def unavailable(error, detail):
     emit({"ok": False, "complete": False, "command": "apply",
           "error": error, "detail": detail}, UNAVAILABLE)
+
+
+def help_advertises_markers(help_text):
+    """True only when help lists markers as a --conflicts mode near the option."""
+    lines = help_text.splitlines()
+    for index, line in enumerate(lines):
+        if not re.search(r"(?<![\w-])--conflicts(?![\w-])", line):
+            continue
+        block = [line]
+        for follow in lines[index + 1:index + 17]:
+            stripped = follow.strip()
+            if not stripped or re.match(r"^--?[A-Za-z]", stripped):
+                break
+            block.append(follow)
+        if re.search(r"(?<![\w-])markers(?![\w-])", "\n".join(block)):
+            return True
+    return False
 
 
 def failed(error, detail, **extra):
@@ -13062,7 +13079,7 @@ help_run = subprocess.run(["bash", installer_script, "--help"],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, encoding="utf-8", errors="replace", env=os.environ.copy())
 help_text = (help_run.stdout or "") + "\n" + (help_run.stderr or "")
-if help_run.returncode != 0 or "--conflicts" not in help_text or "markers" not in help_text:
+if help_run.returncode != 0 or not help_advertises_markers(help_text):
     refuse("conflicts_mode_unavailable",
            "the installer does not advertise --conflicts=markers; apply refuses to run with a resolving conflict mode",
            plan_hash=preview_hash)
