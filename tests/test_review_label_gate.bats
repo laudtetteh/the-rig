@@ -429,6 +429,8 @@ PY
   }
   grep -Fq 'issues: write' "$WORKFLOW" \
     || { echo "workflow lacks label write permission"; false; }
+  grep -Fq 'pull-requests: write' "$WORKFLOW" \
+    || { echo "workflow lacks pull-request label write permission"; false; }
   grep -Fq 'name: rotate review labels' "$WORKFLOW" \
     || { echo "workflow lacks label rotation job"; false; }
   grep -Fq "github.event.action != 'labeled' && github.event.action != 'unlabeled'" "$WORKFLOW" \
