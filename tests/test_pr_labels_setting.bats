@@ -260,7 +260,7 @@ assert d["ok"] is False, d
   grep -Fq 'omit the `--label` flag entirely' "$workflow"
   grep -Fq 'warn, skip it' "$workflow"
 
-  grep -Fq 'If `PR_LABELS` is `off`, omit both `--label` lines' \
+  grep -Fq 'If `PR_LABELS` is `off`, omit every `--label` line' \
     "$REPO_ROOT/templates/project/.claude/commands/rig-ship.md"
   grep -Fq 'REVIEW_ARGS+=(--pr-labels "$PR_LABELS")' \
     "$REPO_ROOT/templates/project/.claude/commands/rig-ship.md"

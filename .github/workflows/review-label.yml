@@ -22,8 +22,6 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
-  issues:
-    types: [opened, edited, reopened]
 
 permissions:
   contents: read
@@ -117,35 +115,3 @@ jobs:
             --json number,labels,headRefOid,body,isDraft,reviews,comments \
             | python3 "$checker" --pr-number "$PR_NUMBER"
 
-  rotate-issue:
-    name: rotate issue type label
-    runs-on: ubuntu-24.04
-    if: github.event_name == 'issues'
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: Infer type label for an issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-        run: |
-          set -eu
-          repo="$GITHUB_REPOSITORY"
-          labels="$(gh api "repos/$repo/issues/$ISSUE_NUMBER/labels" --jq '.[].name')"
-          if ! printf '%s\n' "$labels" | grep -q '^type: '; then
-            case "$ISSUE_TITLE" in
-              feat:*|feat\(*\):*|feat!:*|feat!\(*\):*) inferred='type: feat' ;;
-              fix:*|fix\(*\):*|fix!:*|fix!\(*\):*) inferred='type: fix' ;;
-              chore:*|chore\(*\):*|chore!:*|chore!\(*\):*) inferred='type: chore' ;;
-              docs:*|docs\(*\):*|docs!:*|docs!\(*\):*) inferred='type: docs' ;;
-              test:*|test\(*\):*|test!:*|test!\(*\):*) inferred='type: test' ;;
-              ci:*|ci\(*\):*|ci!:*|ci!\(*\):*|build:*|build\(*\):*|build!:*|build!\(*\):*) inferred='type: devops' ;;
-              research:*|research\(*\):*|research!:*|research!\(*\):*) inferred='type: research' ;;
-              *) inferred='' ;;
-            esac
-            if [ -n "$inferred" ]; then
-              gh api --method POST "repos/$repo/issues/$ISSUE_NUMBER/labels" -f "labels[]=$inferred" >/dev/null
-            fi
-          fi

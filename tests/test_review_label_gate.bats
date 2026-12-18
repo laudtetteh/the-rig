@@ -12,6 +12,7 @@
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 SCRIPT="$REPO_ROOT/installer/check-review-label.py"
 WORKFLOW="$REPO_ROOT/.github/workflows/review-label.yml"
+ISSUE_WORKFLOW="$REPO_ROOT/.github/workflows/issue-labels.yml"
 
 HEAD_SHA="0123456789abcdef0123456789abcdef01234567"
 STALE_SHA="89abcdef0123456789abcdef0123456789abcdef"
@@ -415,8 +416,8 @@ PY
 @test "the workflow runs the base branch's checker on label and edit events" {
   grep -Fq 'types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]' "$WORKFLOW" \
     || { echo "workflow does not re-run on label/edit events"; false; }
-  grep -Fq 'issues:' "$WORKFLOW" \
-    || { echo "workflow does not label issues"; false; }
+  grep -Fq 'issues:' "$ISSUE_WORKFLOW" \
+    || { echo "issue workflow does not label issues"; false; }
   grep -Fq 'branches: [main]' "$WORKFLOW" \
     || { echo "workflow is not scoped to the main base branch"; false; }
   grep -Fq 'git show "origin/${{ github.base_ref }}:installer/check-review-label.py"' "$WORKFLOW" \
