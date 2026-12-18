@@ -113,7 +113,7 @@ if [ -z "$ANCHOR" ]; then
   ANCHOR=$("$REPO/bin/rig" session current --json 2>/dev/null | python3 -c 'import json,sys
 try: d=json.load(sys.stdin)
 except ValueError: d={}
-print(d.get("anchor") or "" if d.get("ok") is True else "")' 2>/dev/null)
+print(d.get("anchor") or "" if d.get("ok") is True else "")' 2>/dev/null) || ANCHOR=""
 fi
 python3 - "$RIG_DIR/memory/.rig-watch" "$ANCHOR" <<'PY'
 import glob, json, os, sys
@@ -192,6 +192,7 @@ if live:
     raise SystemExit(0)
 
 dead = [entry for entry in entries if not alive(entry["pid"])]
+registered = bool(dead)
 if not dead:
     logs = sorted(glob.glob(os.path.join(registry, "changes-*.log")),
                   key=os.path.getmtime, reverse=True)
@@ -205,9 +206,18 @@ if not dead:
         break
 if dead:
     prior = sorted(dead, key=lambda e: (e.get("started", ""), e["pid"]))[-1]
-    kind = stop_reason(prior.get("status_file"), prior.get("log_file")) or "crash"
-    print("rig-lanes watcher: start reason=%s prior-pid=%d"
-          % (kind, prior["pid"]))
+    kind = stop_reason(prior.get("status_file"), prior.get("log_file"))
+    if kind:
+        print("rig-lanes watcher: start reason=%s prior-pid=%d"
+              % (kind, prior["pid"]))
+    elif registered:
+        # A registered watcher that died without a stop record crashed.
+        print("rig-lanes watcher: start reason=crash prior-pid=%d"
+              % prior["pid"])
+    else:
+        # One-shot runs never register and exit without a stop record; their
+        # surviving log is not evidence of a crash.
+        print("rig-lanes watcher: start reason=none")
 else:
     print("rig-lanes watcher: start reason=none")
 PY
