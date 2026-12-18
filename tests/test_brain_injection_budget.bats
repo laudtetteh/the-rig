@@ -42,9 +42,9 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # self-contained one: global 118 live lines / 14,415 B, project 258 live lines
 # / 14,020 B (one added decision-rule pointer). #1146 renamed commands across
 # both brains: global 118 live lines / 14,467 B, project 258 live lines /
-# 14,043 B. The global ceiling moves to 14,520 B by that measured rename delta;
-# both remain drift guards.
-GLOBAL_BYTE_CEILING=14520
+# 14,043 B. The global ceiling moves by the measured 52 B rename delta to
+# 14,502 B; both remain drift guards.
+GLOBAL_BYTE_CEILING=14502
 PROJECT_BYTE_CEILING=14050
 
 # #966: command and process bodies are agent instructions read in full, and the
