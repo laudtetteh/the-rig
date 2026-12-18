@@ -28,7 +28,7 @@ layer at all (OpenCode still loads its own global config root).
 
 Before starting:
 
-- [ ] Run the `rig-wrap` command to snapshot current session state
+- [ ] Run the `rig-session-end` command to snapshot current session state
 - [ ] Check for `$RIG_DIR/memory/.post-merge-pending` — if present, run the `rig-post-merge` command first
 - [ ] Note the current version: `cat "$RIG_DIR/VERSION"`
 - [ ] Confirm no in-flight task work you don't want to checkpoint
@@ -119,7 +119,7 @@ for src in \
   ".claude/hooks/post-tool.sh" \
   ".claude/hooks/stop.sh" \
   ".claude/commands/rig-ship.md" \
-  ".claude/commands/rig-wrap.md" \
+  ".claude/commands/rig-session-end.md" \
   ".claude/commands/rig-task.md" \
   ".claude/commands/rig-post-merge.md" \
   ".claude/commands/rig-session-name.md" \
@@ -160,7 +160,7 @@ done
 
 The global layer is not one directory, and it does not exist for every
 installation. Upgrade the layers that exist for the providers this project can
-use, exactly as the `rig-upgrade` command's Phase 4 does. The gate derives the
+use, exactly as the `rig-self-upgrade` command's Phase 4 does. The gate derives the
 refresh target from the global manifests that are installed, not from the
 recorded selection alone: a layer removed by hand is not reinstalled by an
 upgrade, and a project that targets Claude or Codex refreshes whichever of
@@ -169,7 +169,7 @@ phase, because OpenCode has no Rig global layer.
 
 | Provider | Eligible when | Global artifacts | Resolved root |
 |---|---|---|---|
-| Claude | the project targets `claude` or `codex`, and the resolved layer manifest exists | `CLAUDE.md`, `rig-rules/*.md`, `skills/<stem>/SKILL.md`, `commands/rig-upgrade.md`, `.rig-global-manifest` | `$CLAUDE_CONFIG_DIR`, default `~/.claude` |
+| Claude | the project targets `claude` or `codex`, and the resolved layer manifest exists | `CLAUDE.md`, `rig-rules/*.md`, `skills/<stem>/SKILL.md`, `commands/rig-self-upgrade.md`, `.rig-global-manifest` | `$CLAUDE_CONFIG_DIR`, default `~/.claude` |
 | Codex | the project targets `claude` or `codex`, and the resolved layer manifest exists | generated `skills/<stem>/SKILL.md`, `bin/rig-notify`, `.rig-global-manifest`; on a both-provider install the Codex manifest also inventories the shared `rig-rules/*.md` files stored under the Claude root | `$CODEX_HOME`, default `~/.agents` |
 | OpenCode | never — OpenCode is project-only | none | n/a |
 
@@ -289,7 +289,7 @@ fi
 - `GLOBAL_PHASE=skip` with "no global layer": say "No global Rig layer is
   installed for this project's providers; nothing to upgrade globally." Jump
   to Step 4. Do not run 3b or 3c and do not ask. An explicit `--scope=global`
-  in the `rig-upgrade` command can still ask for a layer, but it cannot invent
+  in the `rig-self-upgrade` command can still ask for a layer, but it cannot invent
   one.
 - `GLOBAL_PHASE=run`: continue. `$GLOBAL_LAYERS` names exactly the layers that
   exist; use it in every prompt instead of a literal default root.
@@ -448,7 +448,7 @@ if [[ "$(grep -c '^base-branch:' "$REPO/CLAUDE.md" 2>/dev/null || true)" -gt 1 ]
 else
   BASE_BRANCH_ARGS=(--base-branch "$BASE_BRANCH")
 fi
-UPGRADE_LOG=$(git -C "$REPO" rev-parse --git-path rig-upgrade.log)
+UPGRADE_LOG=$(git -C "$REPO" rev-parse --git-path rig-self-upgrade.log)
 [[ "$UPGRADE_LOG" == /* ]] || UPGRADE_LOG="$REPO/$UPGRADE_LOG"
 # Record install.sh's own exit status: a plain `| tee` would report tee's
 # status and hide an installer failure (this form also works under
@@ -635,7 +635,7 @@ elif [[ -z "$(git ls-files -- .rig/)" ]] && \
      { grep -qF '.rig/' "$GIT_EXCLUDE" 2>/dev/null || grep -qF '.rig/' .gitignore 2>/dev/null; }; then
   TRACKING="local"
 fi
-UPGRADE_LOG=$(git rev-parse --git-path rig-upgrade.log)
+UPGRADE_LOG=$(git rev-parse --git-path rig-self-upgrade.log)
 [[ "$UPGRADE_LOG" == /* ]] || UPGRADE_LOG="$ROOT/$UPGRADE_LOG"
 if [[ ! -f "$UPGRADE_LOG" ]]; then
   echo "❌ No installer log at $UPGRADE_LOG — re-run Step 4 before staging."
@@ -725,7 +725,7 @@ fi
 ROOT=$(git rev-parse --show-toplevel)
 RIG_DIR="$ROOT/.rig"
 if [ -f "$ROOT/.rigpath" ]; then IFS= read -r RIG_DIR < "$ROOT/.rigpath"; RIG_DIR="${RIG_DIR%$'\r'}"; fi
-UPGRADE_LOG=$(git rev-parse --git-path rig-upgrade.log)
+UPGRADE_LOG=$(git rev-parse --git-path rig-self-upgrade.log)
 [[ "$UPGRADE_LOG" == /* ]] || UPGRADE_LOG="$ROOT/$UPGRADE_LOG"
 touch "$RIG_DIR/memory/.rig-commit-ok"
 RIG_COMMIT_POLICY=guarded git commit -m "chore(rig): upgrade to The Rig vX.Y.Z [#N]" \
@@ -804,8 +804,8 @@ Set `RIG_INSTALLER_SRC` to the repository root whose templates you intend to ins
 
 Use `--strategy agent-plan` when a calling agent or script needs a
 machine-readable, read-only preview of what an upgrade would do before
-deciding whether to run it — for example inside the `rig-upgrade` survey phase
-(see `<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 1c-bis).
+deciding whether to run it — for example inside the `rig-self-upgrade` survey phase
+(see `<repo>/templates/project/.claude/commands/rig-self-upgrade.md`, section 1c-bis).
 
 Use `--strategy agent-upgrade` when a calling agent or script wants to apply
 the same safe/convergeable actions `--strategy upgrade` already applies (file
@@ -1268,7 +1268,7 @@ classification, exactly like any other customized artifact.
 
 ### Post-upgrade verification: `bin/rig doctor` gates
 
-Post-upgrade verification runs through the installed project's `bin/rig doctor`. `install.sh` and direct `agent-upgrade` runs do not invoke it. The `rig-upgrade` command runs `bin/rig doctor --json` after project-layer upgrades and surfaces gate failures. When invoking the installer directly, run `bin/rig doctor --json` afterward to check the installed project.
+Post-upgrade verification runs through the installed project's `bin/rig doctor`. `install.sh` and direct `agent-upgrade` runs do not invoke it. The `rig-self-upgrade` command runs `bin/rig doctor --json` after project-layer upgrades and surfaces gate failures. When invoking the installer directly, run `bin/rig doctor --json` afterward to check the installed project.
 
 | Gate | Verifies | Reports "skipped" (not "failed") when |
 |---|---|---|
@@ -1313,7 +1313,7 @@ or restore from `.rig-backup/` and re-run to accept the incoming template)
 or re-run with a strategy that explicitly accepts the incoming version for
 that file (interactive `--strategy upgrade` will prompt per file). Re-running
 `agent-upgrade` unchanged against the same unresolved conflict refuses again
-by design — that is not a bug to retry around. The `rig-upgrade` command's
+by design — that is not a bug to retry around. The `rig-self-upgrade` command's
 Phase 2b-agent presents each `conflicts[]` entry (`path`/`reason`/`repair_guidance`)
 automatically when running in `agent` mode — see
-`<repo>/templates/project/.claude/commands/rig-upgrade.md`, section 2b-agent.
+`<repo>/templates/project/.claude/commands/rig-self-upgrade.md`, section 2b-agent.

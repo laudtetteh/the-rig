@@ -1,4 +1,4 @@
-# Command: /rig-memory
+# Command: /rig-memory-check
 
 Validate Rig memory files, or reposition unambiguous Rig memory markers. Every
 result is `"$REPO/bin/rig" memory ... --json` output rendered for the user; this
@@ -6,19 +6,19 @@ command discovers nothing itself.
 
 **Scope:** only `memory validate` and `memory repair-markers`. The append,
 snapshot, restore-snapshot, and workflow-lock verbs are hook- and
-command-invoked plumbing and are reachable through `/rig-do memory ...` — they
+command-invoked plumbing and are reachable through `/rig-cli memory ...` — they
 are not wrapped here because a second contract for the machinery would drift.
 
 ## Usage
 
 ```
-/rig-memory
-/rig-memory --repair
-/rig-memory -h|--help
+/rig-memory-check
+/rig-memory-check --repair
+/rig-memory-check -h|--help
 ```
 
-Anything not covered here is still reachable with `/rig-do memory ...`;
-`/rig-do` forwards every argument and flag verbatim.
+Anything not covered here is still reachable with `/rig-cli memory ...`;
+`/rig-cli` forwards every argument and flag verbatim.
 
 ## Resolve the CLI
 
@@ -31,8 +31,8 @@ yourself.
 
 | Invocation | CLI call |
 |---|---|
-| `/rig-memory` | `"$REPO/bin/rig" memory validate --json` |
-| `/rig-memory --repair` | `"$REPO/bin/rig" memory repair-markers --json` |
+| `/rig-memory-check` | `"$REPO/bin/rig" memory validate --json` |
+| `/rig-memory-check --repair` | `"$REPO/bin/rig" memory repair-markers --json` |
 
 `memory validate` is read-only. `memory repair-markers` rewrites a memory file
 only when a marker is unambiguous; an ambiguous marker is reported and left
@@ -41,13 +41,13 @@ and never writes.
 
 ## Raw arguments
 
-`/rig-memory -- <raw args>` forwards everything after `--` verbatim to the
+`/rig-memory-check -- <raw args>` forwards everything after `--` verbatim to the
 selected verb (validate by default, repair-markers on `--repair`). Do not
 interpret or filter those tokens.
 
 ## Help
 
-`/rig-memory --help` shows the CLI's own `memory --help`. Per-verb help is
+`/rig-memory-check --help` shows the CLI's own `memory --help`. Per-verb help is
 available as `"$REPO/bin/rig" memory validate --help` and
 `"$REPO/bin/rig" memory repair-markers --help`. Show the CLI's own text; do not
 reproduce a flag list.

@@ -51,7 +51,7 @@ doctor_json() {
 
   [ -f "$CLAUDE_DIR/CLAUDE.md" ]
   [ -f "$CLAUDE_DIR/rig-rules/workflow.md" ]
-  [ -f "$CLAUDE_DIR/commands/rig-upgrade.md" ]
+  [ -f "$CLAUDE_DIR/commands/rig-self-upgrade.md" ]
   [ -f "$CLAUDE_DIR/.rig-global-manifest" ]
   grep -Eq '^[0-9a-f]{64}  CLAUDE\.md$' "$CLAUDE_DIR/.rig-global-manifest"
   grep -Eq '^[0-9a-f]{64}  rig-rules/workflow\.md$' "$CLAUDE_DIR/.rig-global-manifest"

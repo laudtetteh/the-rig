@@ -209,8 +209,8 @@ for value in re.findall(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$"
     protected=$(protected_identity_match "$path" "${PROTECTED_PATHS[@]}") || \
       fail_closed "protected path could not be resolved."
     if [[ -n "$protected" ]]; then
-      if [[ -f "$REPO/.agents/skills/rig-propose/SKILL.md" ]]; then
-        fail_closed "'$path' is a The Rig governance file. Use \$rig-propose to stage a change for human review; a human must apply it."
+      if [[ -f "$REPO/.agents/skills/rig-self-improve/SKILL.md" ]]; then
+        fail_closed "'$path' is a The Rig governance file. Use \$rig-self-improve to stage a change for human review; a human must apply it."
       else
         fail_closed "'$path' is a The Rig governance file. Ask a project maintainer to review and apply the change."
       fi

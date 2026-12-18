@@ -64,7 +64,7 @@ bind_session() {
 handoff_surfaces() {
   printf '%s\n' \
     "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md" \
-    "$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md" \
+    "$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md" \
     "$REPO_ROOT/templates/global/CLAUDE.md"
 }
 
@@ -82,7 +82,7 @@ snapshot_pointer_phrase() {
   case "$1" in
     "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md")
       printf '%s' 'Do not restate the full snapshot' ;;
-    "$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md")
+    "$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md")
       printf '%s' 'instead of restating their contents' ;;
     "$REPO_ROOT/templates/global/CLAUDE.md")
       printf '%s' 'point the next agent at `CONTEXT_SNAPSHOT.md`' ;;
@@ -130,8 +130,8 @@ snapshot_pointer_phrase() {
   out="$TEST_ROOT/codex-skills"
   python3 "$REPO_ROOT/installer/generate-codex-skills.py" --output "$out" --base-branch main \
     "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md" \
-    "$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
-  for name in rig-handoff rig-wrap; do
+    "$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md"
+  for name in rig-handoff rig-session-end; do
     grep -Fq 'display-only' "$out/$name/references/command.md"
     grep -Fq '$RIG_DIR/memory/NEXT_SESSION_PROMPT.md' "$out/$name/references/command.md"
   done

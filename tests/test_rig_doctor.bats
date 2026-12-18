@@ -675,21 +675,21 @@ PY
 
 @test "Codex skill parity compares generated content with provider invocation and base-branch transforms" {
   printf 'base-branch: main\nissue-tracking: none\n' > "$CASE_DIR/CLAUDE.md"
-  printf '# /rig-task on [BASE_BRANCH]; use /rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-task.md"
+  printf '# /rig-task on [BASE_BRANCH]; use /rig-self-feedback; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-task.md"
   printf '# /rig-ship on [BASE_BRANCH]\nissue-tracking: none\n' > "$CASE_DIR/.claude/commands/rig-ship.md"
   make_generated_skill rig-task
   make_generated_skill rig-ship
-  printf '# $rig-task on main; use $rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
+  printf '# $rig-task on main; use $rig-self-feedback; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   printf '# $rig-ship on main\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-ship/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 0 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_skill_parity"); assert c["state"]=="pass"'
 
-  printf '# $rig-task on main; use $rig-gaps; keep $not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
+  printf '# $rig-task on main; use $rig-self-feedback; keep $not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="codex_skill_parity"); assert c["state"]=="fail" and "task" in c["detail"]'
-  printf '# $rig-task on main; use $rig-gaps; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
+  printf '# $rig-task on main; use $rig-self-feedback; keep /not-a-rig-command\nissue-tracking: none\n' > "$CASE_DIR/.agents/skills/rig-task/references/command.md"
 
   printf '\nPARITY-DRIFT-CANARY\n' >> "$CASE_DIR/.claude/commands/rig-ship.md"
   run "$CASE_DIR/bin/rig" doctor --json
@@ -1420,7 +1420,7 @@ assert d["ok"] is False'
     '9000 characters (90% of the 10000-character injection cap for Claude Code: SessionStart additionalContext cap)'
   DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory 'warn threshold'
   [ "$status" -eq 0 ]
-  DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory '/rig-wrap'
+  DOCTOR_JSON="$doctor_json" run doctor_snapshot_assert advisory '/rig-session-end'
   [ "$status" -eq 0 ]
 }
 

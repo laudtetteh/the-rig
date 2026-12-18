@@ -24,20 +24,20 @@ in the project `CLAUDE.md`. Set these once and every session inherits them:
 | `auto-approve-md:` | `off` | `off`, `on` | Opts into automatic PermissionRequest approval for safe Rig Markdown notes; `--auto-approve-md` sets `on` on a fresh install |
 | `secret-scanner:` | `gitleaks` | `gitleaks`, `none` | Secret scanning on commit |
 | `commit-cleanup:` | `yes` | `yes`, `no` | Strip known tool footers from commit messages |
-| `progress-keep:` | `20` | `off`, or a positive integer | Newest `PROGRESS.md` entries kept by `/rig-wrap`; older entries move to `PROGRESS_archive.md` |
-| `errors-keep:` | `30` | `off`, or a positive integer | Newest `ERRORS.md` entries kept by `/rig-wrap`; older entries move to `ERRORS_archive.md` |
+| `progress-keep:` | `20` | `off`, or a positive integer | Newest `PROGRESS.md` entries kept by `/rig-session-end`; older entries move to `PROGRESS_archive.md` |
+| `errors-keep:` | `30` | `off`, or a positive integer | Newest `ERRORS.md` entries kept by `/rig-session-end`; older entries move to `ERRORS_archive.md` |
 | `pr-labels:` | *(unset)* | `on`, `off` | `type:`/`area:` label handling in ship, post-merge, watch, wrap, and PR review |
 | `pr-host:` | `github` | `github`, `none` | Whether `/rig-ship` stops after push with a manual PR checklist instead of using the GitHub CLI |
-| `rig-gaps-push-target:` | *(unset)* | absolute file path | Enables `/rig-gaps --push` for maintainers of The Rig |
+| `rig-gaps-push-target:` | *(unset)* | absolute file path | Enables `/rig-self-feedback --push` for maintainers of The Rig |
 | `commit-types:` | `feat,fix,chore,refactor,docs,test,perf,devops,style` | any comma-separated list | Conventional Commit types the hook accepts |
 | `branch-prefixes:` | `feat/,fix/,chore/,refactor/,docs/,devops/` | any comma-separated list | Branch prefixes the hook requires; base branches are exempt |
 | `commit-subject-max-length:` | `72` | positive integer | Maximum commit subject length |
 | `worktree-writes:` | `in-place` | `in-place`, `primary` | Whether writes aimed at Claude-managed worktrees stay in place or redirect to the primary checkout |
-| `test-command:` | *(unset)* | any shell command | Validation command `/rig-review` and `/rig-verify` run |
-| `lint-command:` | *(unset)* | any shell command | Lint command `/rig-review` and `/rig-verify` run |
-| `testing:` | *(unset)* | `playwright` | Enables the Playwright validation step in `/rig-review` |
-| `staging-url:` | *(unset)* | any URL | Environment link included in `/rig-review` reports |
-| `prod-url:` | *(unset)* | any URL | Environment link included in `/rig-review` reports |
+| `test-command:` | *(unset)* | any shell command | Validation command `/rig-review-diff` and `/rig-verify` run |
+| `lint-command:` | *(unset)* | any shell command | Lint command `/rig-review-diff` and `/rig-verify` run |
+| `testing:` | *(unset)* | `playwright` | Enables the Playwright validation step in `/rig-review-diff` |
+| `staging-url:` | *(unset)* | any URL | Environment link included in `/rig-review-diff` reports |
+| `prod-url:` | *(unset)* | any URL | Environment link included in `/rig-review-diff` reports |
 
 Every row above is registered in `installer/settings-registry.tsv` with the
 code or guidance consumer that reads it and the test that proves a non-default
@@ -53,7 +53,7 @@ its base from `upstream` while pushing work to `origin`:
 git-remote: upstream
 ```
 
-With that setting, `/rig-ship`, `/rig-review`, `/rig-sweep`, `/rig-upgrade`, and
+With that setting, `/rig-ship`, `/rig-review-diff`, `/rig-loose-ends`, `/rig-self-upgrade`, and
 the post-merge and new-task workflows compare against `upstream/<base>`. A branch
 with no upstream configured pushes to `origin`; a branch that already tracks a
 remote pushes to that remote. `bin/rig base-remote` prints the resolved value,
@@ -87,7 +87,7 @@ omits `.github/` by default; a fresh target and an existing GitHub project keep
 today's behavior.
 
 **`pr-labels:`** controls `type:`/`area:` label handling in `/rig-ship`,
-`/rig-post-merge`, `/rig-watch`, `/rig-wrap` (PR freshness step), and
+`/rig-post-merge`, `/rig-watch-ci`, `/rig-session-end` (PR freshness step), and
 `bin/rig pr review-metadata`. `off` suppresses label
 proposals and every `--label` flag, including issue and PR creation; `on`
 warns and skips an expected label that does not exist instead of blocking;
@@ -95,7 +95,7 @@ leaving the key absent keeps today's stricter behavior, where a missing
 expected label is a finding. A label write still needs approval for that exact
 action.
 
-**`progress-keep:` and `errors-keep:`** control `/rig-wrap` memory retention.
+**`progress-keep:` and `errors-keep:`** control `/rig-session-end` memory retention.
 Defaults are 20 newest `PROGRESS.md` entries and 30 newest `ERRORS.md` entries;
 older entries move to `PROGRESS_archive.md` / `ERRORS_archive.md`. Values are
 positive integers or `off`. `off` stops moving entries for that file but never
@@ -109,7 +109,7 @@ Claude Code, Codex, and OpenCode.
 
 **`issue-creator: agent`** asks the agent to prepare a GitHub issue when none exists. It is not standing permission to file one: the agent shows the exact target repository, title, body, and labels, then waits for approval of that individual issue creation. The same rule applies to tracker comments, labels, edits, and other tracker writes. Existing installations may retain a user-owned `CLAUDE.md` description that says "auto-creates"; update that description when upgrading. The setting value stays `agent`, but approval is now required for each write.
 
-**`rig-gaps-push-target:`** enables `/rig-gaps --push` — a same-machine shortcut that appends unsubmitted gap entries directly to The Rig's own `RIG_GAPS.md` without copy-paste. Only useful if you maintain The Rig (or a fork) on this machine. Example:
+**`rig-gaps-push-target:`** enables `/rig-self-feedback --push` — a same-machine shortcut that appends unsubmitted gap entries directly to The Rig's own `RIG_GAPS.md` without copy-paste. Only useful if you maintain The Rig (or a fork) on this machine. Example:
 
 ```
 rig-gaps-push-target: /Users/you/.rig/projects/the-rig/memory/RIG_GAPS.md
@@ -129,7 +129,7 @@ session's own checkout and blocks a write from a different checkout; `primary`
 restores the legacy redirect to the primary checkout.
 
 **`test-command:`, `lint-command:`, `testing:`, `staging-url:`, `prod-url:`**
-shape `/rig-review`. The command reads each value through
+shape `/rig-review-diff`. The command reads each value through
 `python3 bin/rig-config get CLAUDE.md KEY`; `test-command` and `lint-command`
 run as written, `testing: playwright` adds the Playwright step, and the two URLs
 appear in the report header. Leave them unset to skip those steps.
@@ -138,9 +138,9 @@ appear in the report header. Leave them unset to skip those steps.
 provably project-owned transcript location, so the wrap workflow always skips
 pruning instead of deleting another project's transcripts.
 
-**Contribute mode — opt-in GitHub issue submission via `/rig-gaps --submit`:**
+**Contribute mode — opt-in GitHub issue submission via `/rig-self-feedback --submit`:**
 
-`/rig-gaps --submit` creates public GitHub issues in `laudtetteh/the-rig` directly via the `gh` CLI. It requires explicit opt-in:
+`/rig-self-feedback --submit` creates public GitHub issues in `laudtetteh/the-rig` directly via the `gh` CLI. It requires explicit opt-in:
 
 ```bash
 RIG_DIR="$(python3 bin/rig-path.py "$PWD")" || exit 1
@@ -237,7 +237,7 @@ Keep entries specific enough to not accidentally block legitimate paths.
 
 The `RIG_PROTECTED` block above `BLOCKED_PATHS` protects The Rig's own governance files
 (`.rig/processes/`, `.rig/rules/`, `.husky/`, `CLAUDE.md`, `.claude/hooks/`).
-Don't modify it directly — use `/rig-propose` instead.
+Don't modify it directly — use `/rig-self-improve` instead.
 
 ---
 
@@ -306,9 +306,9 @@ preferred settings.
 
 ---
 
-## Configuring protected paths for /rig-propose
+## Configuring protected paths for /rig-self-improve
 
-The governance gate in `/rig-propose` follows the protected paths loaded by
+The governance gate in `/rig-self-improve` follows the protected paths loaded by
 `pre-tool.sh` from `$RIG_DIR/rules/protected-paths.txt`, plus the hook files the
 hook always protects. The OpenCode project pre-write guard reads the same file
 as its rule set and falls back to its built-in defaults when the file is absent;
@@ -321,7 +321,7 @@ surface that enforces the boundary:
    OpenCode guard rule set, and `/rig-learn`)
 2. `pre-tool.sh` only for hook files that must stay protected even when the
    policy file is missing or customized
-3. `commands/rig-propose.md` → "When to use it" section
+3. `commands/rig-self-improve.md` → "When to use it" section
 
 ---
 
@@ -421,7 +421,7 @@ Generated artifacts also point at their own provider's paths: a canonical
 `.agents/skills/<name>/references/command.md` for Codex or
 `.opencode/commands/<name>.md` for OpenCode. Shared `.rig/processes/` and
 `.rig/rules/` text names commands without an invocation prefix (for example,
-"the `rig-run` command") so each adapter can state its own form.
+"the `rig-execute` command") so each adapter can state its own form.
 Structure follows the existing commands: what it does, usage, steps, notes.
 
 A section that must keep naming Claude's own paths — an inventory or diagnostic
@@ -492,7 +492,7 @@ project's requirements. Common additions:
 - Performance regression check for hot paths
 - Dependency license check for new packages
 
-Keep the shipped **Repository docs** item. `/rig-ship`, `/rig-review`, and the PR
+Keep the shipped **Repository docs** item. `/rig-ship`, `/rig-review-diff`, and the PR
 template require exactly one classification — `repository docs updated: <paths>`,
 `repository docs already accurate: <paths>`, or `no repository doc: <reason>` — and
 the generated Codex and OpenCode copies inherit the same rule. See
@@ -611,7 +611,7 @@ Choose a distinct `--rig-dir` for another checkout with the same project name.
 ## Scaling to a team
 
 > **Concurrent-session boundary:** Implementation sessions should use isolated
-> worktrees and distinct task/status files. `/rig-wrap` and `/rig-post-merge` coordinate
+> worktrees and distinct task/status files. `/rig-session-end` and `/rig-post-merge` coordinate
 > through `rig memory workflow-lock`; the snapshot writer serializes writes under
 > `.snapshot-write.lock` and records `.snapshot-write-in-progress` during a write.
 > Session naming also fails closed for write-capable workflows when the current
@@ -724,7 +724,7 @@ than the provider's silent preview. Below the threshold the hook stays silent.
 The guarantee covers every source the hook injects: startup and resume
 snapshots, the compact fallback, and compact checkpoints. A checkpoint keeps its
 leading metadata header and is truncated only in the body, with a short note
-naming the cap and pointing at `/rig-wrap`.
+naming the cap and pointing at `/rig-session-end`.
 
 Compaction delivery uses two channels because the provider honours different
 ones. `PreCompact` discards `systemMessage`/`continue` but uses plain stdout as
@@ -749,7 +749,7 @@ approximate token threshold measured in characters as described above; a
 character budget above 4,000 is advisory even when Codex might not trim it. It
 skips when there is no snapshot or the checkout is not a project install.
 
-To shrink a snapshot, run `/rig-wrap`: keep current decisions, open work, and
+To shrink a snapshot, run `/rig-session-end`: keep current decisions, open work, and
 active task handoffs; drop resolved history and stale session notes. The Claude
 thresholds are declared in the hook (shell) and in `bin/rig` (embedded Python);
 a test asserts the copies never drift. The Codex cap is read from the adapter's
@@ -1027,7 +1027,7 @@ The sidecar also carries a top-level `last_run_version`: the installer version
 that last completed a run over that layer (issue #871). It is deliberately not
 a per-artifact field, because `base_revision` is the template baseline a future
 three-way merge and rollback rely on — an upgrade that changed nothing must not
-claim its artifacts now derive from the new revision. `/rig-upgrade --version`
+claim its artifacts now derive from the new revision. `/rig-self-upgrade --version`
 prefers `last_run_version` for the installed layer's reported version, falling
 back to the numerically newest per-entry version (so `1.10.0` outranks `1.9.0`)
 when the sidecar predates the field. That is what lets a no-op upgrade clear the
@@ -1273,7 +1273,7 @@ conflicts.
 
 If you want semantic or intelligent convergence driven by a calling agent — a
 single machine-readable result you can act on — use the agent path
-(`/rig-upgrade --mode=agent`, `$rig-upgrade --mode=agent`, or
+(`/rig-self-upgrade --mode=agent`, `$rig-self-upgrade --mode=agent`, or
 `install.sh --strategy agent-upgrade`). Agent mode is an *output contract*, not
 a different merge strategy: it runs the same partial convergence, reports
 `converged-partial` artifacts, and exits `3` when anything still needs review.
@@ -1297,7 +1297,7 @@ Each run that has conflicts writes bounded per-artifact reports under
 `$RIG_DIR/upgrade-conflicts/<run>/`; the upgrade summary names the files and
 the report directory, and a rerun never overwrites an earlier run's reports.
 
-**`/rig-upgrade` now wires both modes explicitly.** Its survey phase (1c-bis)
+**`/rig-self-upgrade` now wires both modes explicitly.** Its survey phase (1c-bis)
 always uses `agent-plan` as a read-only preview. Phase 2 (2-mode) then chooses
 between them: `--mode=agent` (also the non-interactive default, since guarded
 convergence never silently overwrites a customization) runs `install.sh
@@ -1306,7 +1306,7 @@ guidance verbatim, and — once the upgrade succeeds — Phase 3d runs `bin/rig
 doctor --json` and surfaces any failing gate before the command finishes.
 `--mode=classic` runs plain `install.sh --strategy upgrade`, the original
 per-file interactive review flow, unchanged from before agent-driven
-convergence existed. See `templates/project/.claude/commands/rig-upgrade.md`
+convergence existed. See `templates/project/.claude/commands/rig-self-upgrade.md`
 for the full Phase 2/2a-agent/2b-agent/3d flow.
 
 Tradeoff summary:
@@ -1319,12 +1319,12 @@ Tradeoff summary:
   machine-readable JSON result and a distinct exit `3` when review is
   required; requires the caller to inspect JSON conflicts and validate the
   result.
-- `/rig-upgrade` / `$rig-upgrade`: preferred user-facing flow because it runs
+- `/rig-self-upgrade` / `$rig-self-upgrade`: preferred user-facing flow because it runs
   the preview, applies the selected mode, and follows with doctor checks.
 
 ### Project discovery roots
 
-`rig session index` and `/rig-gaps --collect` read user-level
+`rig session index` and `/rig-self-feedback --collect` read user-level
 `~/.rig/config.json`:
 
 ```json
@@ -1353,7 +1353,7 @@ runs these current postflight checks:
 | `worktree_bootstrap` | A linked worktree has every copyable stealth artifact present in the primary checkout, including `.gitleaks.toml` when present | Not a linked worktree with a primary `.rigpath` |
 | `rig_directory` | The resolved Rig directory exists and has a readable `memory/` directory | Never; missing Rig state is a failure |
 | `rigpath` | `.rigpath` is a single non-empty line resolving to a usable Rig directory, or local `.rig/` is selected | Never; malformed path state is a failure |
-| `rig_watch_registry` | `/rig-watch`'s persistent watcher registers `$RIG_DIR/memory/.rig-watch/<pid>.json`; doctor removes entries whose pid is gone and reports "removed N orphaned watcher entries (dead pid)", leaves unreadable entries in place and names them, and counts live watchers. Advisory only — a dead entry is leftover runtime state, never an install failure | No watcher registry directory exists |
+| `rig_watch_registry` | `/rig-watch-ci`'s persistent watcher registers `$RIG_DIR/memory/.rig-watch/<pid>.json`; doctor removes entries whose pid is gone and reports "removed N orphaned watcher entries (dead pid)", leaves unreadable entries in place and names them, and counts live watchers. Advisory only — a dead entry is leftover runtime state, never an install failure | No watcher registry directory exists |
 | `task_intake_policy` | Reads `task-intake:` through `bin/rig-config`; `required`, `suggest`, and `off` pass, an absent key behaves as `required`, and an unrecognized or duplicate value is a failure | No project `CLAUDE.md` or no `bin/rig-config` |
 | `auto_approve_md` | Reports the effective Markdown note permission: `off` by default, `on` only for a valid opt-in, and `off (strict sentinel)` when the legacy sentinel overrides it; invalid or duplicate values fail | No project `CLAUDE.md` or no `bin/rig-config` |
 | `stealth_exclusions` | A stealth install excludes `CLAUDE.md`, `PROJECT_BRIEF.md`, `.claude/`, `.rigpath` and any detected Codex or MCP paths from git; an external install (which tracks `CLAUDE.md` and `.claude/`) excludes `.rigpath` | Project has no `.rigpath` |

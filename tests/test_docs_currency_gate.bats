@@ -10,7 +10,7 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 SHIP="$REPO_ROOT/templates/project/.claude/commands/rig-ship.md"
-REVIEW="$REPO_ROOT/templates/project/.claude/commands/rig-review.md"
+REVIEW="$REPO_ROOT/templates/project/.claude/commands/rig-review-diff.md"
 WORKFLOW="$REPO_ROOT/templates/project/.rig/processes/SHIP_WORKFLOW.md"
 PR_TEMPLATE="$REPO_ROOT/templates/project/.github/PULL_REQUEST_TEMPLATE.md"
 
@@ -249,7 +249,7 @@ for phrase in (
     "This applies to repository docs and to shipped template prose.",
 ):
     if " ".join(phrase.split()) not in normalized:
-        raise SystemExit(f"rig-review.md omits provider rule: {phrase!r}")
+        raise SystemExit(f"rig-review-diff.md omits provider rule: {phrase!r}")
 
 PROVIDER = re.compile(r"\b(Claude Code|Claude|Codex|OpenCode)\b", re.I)
 
@@ -319,7 +319,7 @@ for phrase in (
 review = pathlib.Path(sys.argv[2]).read_text()
 normalized = " ".join(review.split())
 if "A Rig-docs-only change never requires a repository-doc update." not in normalized:
-    raise SystemExit("rig-review.md does not exempt a Rig-docs-only change")
+    raise SystemExit("rig-review-diff.md does not exempt a Rig-docs-only change")
 
 
 def requires_repository_doc(rig_docs_only, public_surface, doc_paths, reason=""):
@@ -339,7 +339,7 @@ if not requires_repository_doc(False, ["new command"], [], ""):
 PY
 }
 
-@test "rig-review carries the four checks and a report block for documentation currency" {
+@test "rig-review-diff carries the four checks and a report block for documentation currency" {
   python3 - "$REVIEW" <<'PY'
 import pathlib
 import sys
@@ -348,7 +348,7 @@ review = pathlib.Path(sys.argv[1]).read_text()
 normalized = " ".join(review.split())
 
 if "## Step 4.6 — Repository documentation check" not in review:
-    raise SystemExit("rig-review.md has no repository documentation step")
+    raise SystemExit("rig-review-diff.md has no repository documentation step")
 for check in (
     "**Changed surface named**",
     "**Claim still true**",
@@ -356,7 +356,7 @@ for check in (
     "**Uncovered public surface is a finding**",
 ):
     if check not in review:
-        raise SystemExit(f"rig-review.md omits check: {check}")
+        raise SystemExit(f"rig-review-diff.md omits check: {check}")
 
 for line in (
     "`repository docs updated: <paths>`",
@@ -364,7 +364,7 @@ for line in (
     "`no repository doc: <reason>`",
 ):
     if line not in normalized:
-        raise SystemExit(f"rig-review.md omits classification value {line}")
+        raise SystemExit(f"rig-review-diff.md omits classification value {line}")
 
 block = "- [CONFIRMED | UNREPRODUCIBLE] [finding] — [evidence] or None"
 if review.count(block) != 6:

@@ -1,4 +1,4 @@
-# Command: /rig-refresh-feature-doc
+# Command: /rig-doc-refresh
 
 Re-research an existing feature doc and update it to reflect the current state
 of the code.
@@ -12,14 +12,14 @@ they actively mislead future sessions.
 ## Usage
 
 ```
-/rig-refresh-feature-doc <feature name or doc path>
+/rig-doc-refresh <feature name or doc path>
 ```
 
 Examples:
 ```
-/rig-refresh-feature-doc upcoming grants feed
-/rig-refresh-feature-doc <repo>/docs/features/upnext-feed.md
-/rig-refresh-feature-doc user auth
+/rig-doc-refresh upcoming grants feed
+/rig-doc-refresh <repo>/docs/features/upnext-feed.md
+/rig-doc-refresh user auth
 ```
 
 If no argument is given, use the decision contract at

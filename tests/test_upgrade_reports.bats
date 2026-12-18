@@ -106,7 +106,7 @@ print(json.loads(sys.stdin.read())['report_path'])
   local rig_ext="$TEMP_DIR/rig-ext"
   run_installer_stealth "$rig_ext" --strategy merge
   [ "$status" -eq 0 ]
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   run_installer_stealth "$rig_ext" --strategy agent-upgrade
   [ "$status" -eq 0 ]

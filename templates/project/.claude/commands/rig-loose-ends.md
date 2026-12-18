@@ -1,10 +1,10 @@
-# Command: /rig-sweep
+# Command: /rig-loose-ends
 
 Answer "what am I forgetting?" after work has landed. This is a **post-work omission audit**: enumerate every artifact this session produced, verify each claim against the tree, the CLI, or a primary source, and report what is wrong, unfiled, or left dirty — ranked by blast radius.
 
-**Distinct from `/rig-gaps`:** `/rig-gaps` collects friction with The Rig's own workflow into `RIG_GAPS.md` for contributor review. It is a feedback channel, not a session audit, and it never inspects the tracker, task files, worktrees, or other projects. `/rig-sweep` does all four and does not read or write `RIG_GAPS.md`.
+**Distinct from `/rig-self-feedback`:** `/rig-self-feedback` collects friction with The Rig's own workflow into `RIG_GAPS.md` for contributor review. It is a feedback channel, not a session audit, and it never inspects the tracker, task files, worktrees, or other projects. `/rig-loose-ends` does all four and does not read or write `RIG_GAPS.md`.
 
-**Distinct from `/rig-audit`:** `/rig-audit` verifies that claimed fixes are real — it takes what was asserted and checks it. `/rig-sweep` asks what was never claimed, never filed, or left dirty. A clean `/rig-audit` can coexist with an unopened follow-up, a stale task file, and a corrupt session record; that is exactly the gap this command finds. Different question, different output.
+**Distinct from `/rig-audit-claims`:** `/rig-audit-claims` verifies that claimed fixes are real — it takes what was asserted and checks it. `/rig-loose-ends` asks what was never claimed, never filed, or left dirty. A clean `/rig-audit-claims` can coexist with an unopened follow-up, a stale task file, and a corrupt session record; that is exactly the gap this command finds. Different question, different output.
 
 ## Read-only contract
 
@@ -23,7 +23,7 @@ An empty finding section is a valid and expected result. Never add a finding to 
 ## Usage
 
 ```
-/rig-sweep
+/rig-loose-ends
 ```
 
 No flags. Scope is this working session plus the state it left behind.
@@ -798,10 +798,10 @@ Some commands may be unavailable (`gh`, a missing `bin/rig`, an unreadable versi
 
 | Command | Question it answers | Writes |
 |---|---|---|
-| `/rig-sweep` | What did we assert, file, leave dirty, and never track? | Nothing until the filing step is approved |
-| `/rig-gaps` | What friction with The Rig itself should contributors see? | `RIG_GAPS.md` entries; issues only via its own opt-in submit flow |
-| `/rig-audit` | Are the claims we made actually true? | Verified local documentation and memory corrections |
+| `/rig-loose-ends` | What did we assert, file, leave dirty, and never track? | Nothing until the filing step is approved |
+| `/rig-self-feedback` | What friction with The Rig itself should contributors see? | `RIG_GAPS.md` entries; issues only via its own opt-in submit flow |
+| `/rig-audit-claims` | Are the claims we made actually true? | Verified local documentation and memory corrections |
 | `/rig-next` | What should happen next in this session? | Nothing |
-| `/rig-wrap` | How do we close this session cleanly? | Memory, snapshot, task handoffs |
+| `/rig-session-end` | How do we close this session cleanly? | Memory, snapshot, task handoffs |
 
-Run `/rig-sweep` at the end of a working session, before `/rig-wrap`, or any time a batch of issues and PRs was produced and nobody has asked what was missed.
+Run `/rig-loose-ends` at the end of a working session, before `/rig-session-end`, or any time a batch of issues and PRs was produced and nobody has asked what was missed.

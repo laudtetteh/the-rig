@@ -201,8 +201,8 @@ if a.project_enabled and agents(a.project_agent):
     # jq is only needed by two shipped workflows. gh is needed by GitHub-tracked
     # workflows but must never block a first install, so both are declared as
     # optional/degraded rather than aborting preflight (#907 review).
-    deps.append({"id":"jq","classification":"optional","scope":"project","agents":[],"status":"ok" if available("jq") else "missing","required_for":["rig-recon","rig-review-comments"],"remediation":"Install jq for the rig-recon and rig-review-comments workflows"})
-    deps.append({"id":"gh","classification":"optional","scope":"project","agents":[],"status":"ok" if available("gh") else "missing","required_for":["github-issue-tracking","rig-ship","rig-task","rig-review-comments"],"remediation":"Install the GitHub CLI (gh) and run gh auth login; GitHub-tracked workflows need it"})
+    deps.append({"id":"jq","classification":"optional","scope":"project","agents":[],"status":"ok" if available("jq") else "missing","required_for":["rig-explore","rig-review-pr-comments"],"remediation":"Install jq for the rig-explore and rig-review-pr-comments workflows"})
+    deps.append({"id":"gh","classification":"optional","scope":"project","agents":[],"status":"ok" if available("gh") else "missing","required_for":["github-issue-tracking","rig-ship","rig-task","rig-review-pr-comments"],"remediation":"Install the GitHub CLI (gh) and run gh auth login; GitHub-tracked workflows need it"})
     gitleaks_path = resolve_gitleaks()
     deps.append({"id":"gitleaks","classification":"optional","scope":"project","agents":[],"status":"ok" if gitleaks_path else "missing","detail":gitleaks_path or "not found on PATH or in fallback locations","required_for":["secret-scanning"],"remediation":"Install gitleaks to enable commit secret scanning"})
     deps.append({"id":"sha256","classification":"optional","scope":"project","agents":[],"status":"ok" if (shutil.which("sha256sum") or shutil.which("shasum")) else "missing","required_for":["customization-detection"],"remediation":"Install sha256sum or shasum for upgrade customization detection"})

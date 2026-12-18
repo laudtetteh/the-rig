@@ -7,7 +7,7 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
-  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
+  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md"
   TEST_ROOT="$(mktemp -d)"
   REPO="$TEST_ROOT/repo"
   RIG="$TEST_ROOT/rig"
@@ -409,12 +409,12 @@ PY
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$codex" --base-branch main "$WRAP"
   [ "$status" -eq 0 ]
-  grep -Fq '### Reusable helper retention' "$codex/rig-wrap/references/command.md"
-  grep -Fq 'WRAP_ARTIFACT_RETAIN_DIGEST' "$codex/rig-wrap/references/command.md"
+  grep -Fq '### Reusable helper retention' "$codex/rig-session-end/references/command.md"
+  grep -Fq 'WRAP_ARTIFACT_RETAIN_DIGEST' "$codex/rig-session-end/references/command.md"
 
   run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
     --output "$opencode" --base-branch main "$WRAP"
   [ "$status" -eq 0 ]
-  grep -Fq '### Reusable helper retention' "$opencode/rig-wrap.md"
-  grep -Fq 'WRAP_ARTIFACT_RETAIN_DIGEST' "$opencode/rig-wrap.md"
+  grep -Fq '### Reusable helper retention' "$opencode/rig-session-end.md"
+  grep -Fq 'WRAP_ARTIFACT_RETAIN_DIGEST' "$opencode/rig-session-end.md"
 }

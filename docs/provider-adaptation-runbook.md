@@ -336,7 +336,7 @@ Two habits that prevented confusion:
   delivered.
 - **Update every enumeration.** Doctor check names appear in
   `docs/customizing.md` (gated by a docs-drift test), in
-  `templates/project/.claude/commands/rig-audit.md`, and in `bin/rig` usage
+  `templates/project/.claude/commands/rig-audit-claims.md`, and in `bin/rig` usage
   text. Adding a check without them fails CI or, worse, ships undiscoverable.
 
 ---

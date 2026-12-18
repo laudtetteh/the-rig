@@ -45,7 +45,7 @@ use `<repo>/.rig`.
 -->
 
 - If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
-  > "⚠️ The last session ended without running `/rig-wrap`. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
+  > "⚠️ The last session ended without running `/rig-session-end`. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run `/rig-session-end` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
 - If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
@@ -71,7 +71,7 @@ Do not summarise these back to me unless asked.
 - **Surface tradeoffs and risks proactively.** Don't wait to be asked.
 - **When the user corrects a mistake or changes an approach, update the relevant process, rule, or task file immediately.** Don't just acknowledge — codify it. Corrections that aren't written down repeat.
 - **When the user repeats an instruction or preference for at least the second time, proactively point it out and offer to codify it** — as a new/updated command, a reusable skill, or a bullet in the relevant CLAUDE.md/rules file, whichever fits the scope (a global habit vs. a project-specific rule). Don't wait to be asked; this is what "self-improving" means in practice. Confirm before editing a shared or global instruction file — don't silently rewrite one.
-- **When you see a compaction warning** (e.g. "8% until auto-compact"), capture state before the next tool call: update `$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy. Do not run a full `/rig-wrap` mid-task — it closes out a live session. Run it only when the session is actually ending.
+- **When you see a compaction warning** (e.g. "8% until auto-compact"), capture state before the next tool call: update `$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy. Do not run a full `/rig-session-end` mid-task — it closes out a live session. Run it only when the session is actually ending.
 - **Gate freeform change requests through `/rig-task` per the project's `task-intake:` setting.** Read it from the project `CLAUDE.md` (`required` when absent), which carries the canonical value table. This check fires **before the first Write, Edit, or Bash tool call** of any new request — not as a reminder afterward. Read the user's message, apply the scope check, then act:
   - **`required`** — apply the proceed/redirect checks below and pause as they say.
     - **Proceed directly** if the change is a one-liner or touches a single known file and can be verified in under 5 minutes. Offer to log it as a task file afterward.
@@ -114,7 +114,7 @@ Do not summarise these back to me unless asked.
 - After completing meaningful work, update `$RIG_DIR/memory/PROGRESS.md`.
 - When you hit an error or unexpected edge case, log it in `$RIG_DIR/memory/ERRORS.md`.
 - When a significant architectural, product, or process decision is made — especially one that closes off alternatives or would surprise a future reader — log it in `$RIG_DIR/memory/DECISIONS.md`.
-- Before ending a session, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`. Never delete it — always overwrite.
+- Before ending a session, run `/rig-session-end` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`. Never delete it — always overwrite.
 - Next-session handoff prompts are display-only: print them in the response and point the next agent at `CONTEXT_SNAPSHOT.md` and the active task files instead of restating them. Save one only when the user explicitly asks, and then overwrite the single fixed file `$RIG_DIR/memory/NEXT_SESSION_PROMPT.md` (`$RIG_DIR` is the path in `<repo>/.rigpath`, or `<repo>/.rig` if that file is absent). Never create a new dated handoff file. This overrides any general rule to save deliverables as files.
 - Never assume continuity from a prior session — always re-read context files.
 
@@ -127,16 +127,16 @@ When a user message implies a specific Rig workflow but doesn't name a command, 
 | If the user implies… | Route to | Trigger signals |
 |---|---|---|
 | Something is broken or misbehaving | `/rig-debug` | "why is X broken", "this isn't working", "something's wrong with", "I'm getting an error" |
-| Understanding how existing code works | `/rig-recon` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
-| Frustration with The Rig's own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-gaps` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
+| Understanding how existing code works | `/rig-explore` | "how does X work", "walk me through", "explain the flow", "show me how this is wired" |
+| Frustration with The Rig's own workflow | Capture it in `$RIG_DIR/memory/RIG_GAPS.md`; use `/rig-self-feedback` only when installed with `--contribute` | "this keeps happening", "rig is blocking me", "that's annoying", friction with a hook or command |
 | Building, fixing, or refactoring (multi-file) | `/rig-task` (per `task-intake:`) | "implement", "add", "build", "fix", "refactor", "clean up" — scope > 2–3 files |
-| Resuming in-flight work | `/rig-run` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
+| Resuming in-flight work | `/rig-execute` | "continue", "pick up", "resume", "where were we", "what's next on [task]" |
 | Post-merge housekeeping | `/rig-post-merge` | "we just merged", "PR landed", "merge is in", "let's do housekeeping" |
 | Sprint or work planning | `/rig-sprint` | "plan the sprint", "what should we tackle", "what's the priority", "let's scope the work" |
-| Wrapping up the session | `/rig-wrap` | "that's it for today", "wrapping up", "save progress", "end of session" |
+| Wrapping up the session | `/rig-session-end` | "that's it for today", "wrapping up", "save progress", "end of session" |
 
 When you recognize a match, name the command and ask:
-> "This sounds like a `/rig-recon` job — want me to run that?"
+> "This sounds like a `/rig-explore` job — want me to run that?"
 Do not invoke the command or handle the request yourself until the user
 explicitly confirms. A "yes", "go", or restatement of the intent is confirmation;
 silence or an ambiguous reply is not.

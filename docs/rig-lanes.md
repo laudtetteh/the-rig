@@ -16,12 +16,12 @@ different:
 
 - A fuzzy request is not yet broken down: use `scope-to-ship` first, if installed.
 - A batch needs conflict-aware planning: use `/rig-sprint`.
-- One issue needs one focused run: use `/rig-run` or `/rig-task`.
-- One PR needs a review obligation held open: use `/rig-watch`.
-- One diff needs a review pass at one commit: use `/rig-review`.
+- One issue needs one focused run: use `/rig-execute` or `/rig-task`.
+- One PR needs a review obligation held open: use `/rig-watch-ci`.
+- One diff needs a review pass at one commit: use `/rig-review-diff`.
 
 `/rig-lanes` composes with all of them rather than replacing them. It delegates
-the PR poller to the canonical persistent `/rig-watch` default, which watches
+the PR poller to the canonical persistent `/rig-watch-ci` default, which watches
 every open PR and re-reads the queue each cycle.
 
 ## Usage
@@ -47,7 +47,7 @@ for that session.
 | `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering | `--fixes-first` |
 | `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |
 | `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
-| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
+| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch-ci --interval` / `--idle-interval` | 120 / 300 |
 | `--max-open-prs N` | Stop *opening* PRs beyond N (review-queue guard); does not limit lanes or CI runs | 8 |
 | `--max-active-ci N` | Maximum concurrent **PR** matrix runs staged in CI (main/push runs excluded); a finished lane parks its branch until a slot frees; range 1–6 | 3 |
 | `--ci-queue-wait N` | Stop staging new PR runs when any run has waited more than N minutes | 5 |
@@ -94,7 +94,7 @@ refill check live in
    named owned files that do not overlap an active lane.
 4. **Operate** — dispatch, focused checks only, commit gate, independent review
    at the exact head, merge gate.
-5. **Watch** — one canonical `/rig-watch` default watcher over every open PR;
+5. **Watch** — one canonical `/rig-watch-ci` default watcher over every open PR;
    restart it before reporting if it stopped.
 6. **Refill** — before every report, dispatch the next non-overlapping item or
    name the exact constraint that prevents it.
@@ -120,15 +120,15 @@ stops after recording the obligation and says what could not be checked. It does
 not query an unrelated repository or invent PR state.
 
 The watcher is a **hard dependency**, not an interchangeable poller.
-`/rig-lanes` requires the all-open-PR `/rig-watch` from #1069 or later: every open
+`/rig-lanes` requires the all-open-PR `/rig-watch-ci` from #1069 or later: every open
 PR by default, a `$RIG_DIR/memory/.rig-watch/<pid>.json` registry entry that
 close-out can stop, and newest-attempt check dedupe. Before starting it, the
-workflow verifies those capabilities on an installed `/rig-watch` surface. If
-any is missing, `/rig-lanes` fails closed and tells you to run `/rig-upgrade`; it
+workflow verifies those capabilities on an installed `/rig-watch-ci` surface. If
+any is missing, `/rig-lanes` fails closed and tells you to run `/rig-self-upgrade`; it
 never falls back to one poller per PR.
 
-`--watch-interval` maps to `/rig-watch --interval`; `--idle-interval` maps to
-`/rig-watch --idle-interval`. Do not use `--board` as the lanes watcher:
+`--watch-interval` maps to `/rig-watch-ci --interval`; `--idle-interval` maps to
+`/rig-watch-ci --idle-interval`. Do not use `--board` as the lanes watcher:
 `rig-watch-board.py` classifies and merges, and the newest-attempt dedupe claim
 applies only to the all-open-PR watcher, not board mode.
 

@@ -411,7 +411,7 @@ identity_sentences = [
     "At the start of any session, silently read in this order:",
     "1. This file",
     "Do not summarise these back to me unless asked.",
-    "> \"⚠️ The last session ended without running `/rig-wrap`.",
+    "> \"⚠️ The last session ended without running `/rig-session-end`.",
     "## Hard rules (non-negotiable) — 13 total",
 ]
 for sentence in identity_sentences:

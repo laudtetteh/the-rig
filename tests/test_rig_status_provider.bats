@@ -12,7 +12,7 @@
 #   - mixed:       one line per selected provider
 #
 # The preflight lives in the command file as a sentinel-delimited bash block so
-# it can be exercised directly, like rig-wrap's orphan-session scan.
+# it can be exercised directly, like rig-session-end's orphan-session scan.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-status.md"
@@ -331,8 +331,8 @@ PY
   [ "$status" -ne 0 ]
 }
 
-@test "rig-doctor.md: provider-native hints name Claude and install no hook" {
-  local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-doctor.md"
+@test "rig-self-doctor.md: provider-native hints name Claude and install no hook" {
+  local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-self-doctor.md"
   grep -Fq '## Provider-native diagnostics (Claude Code only)' "$doctor_command"
   grep -Fq 'no interactive command equivalent' "$doctor_command"
   grep -Fq '2.1.283' "$doctor_command"
@@ -345,7 +345,7 @@ PY
 @test "provider hint block never appends its closing sentence without a version-gated hint" {
   local status_block="$BATS_TEST_TMPDIR/hint-status.sh"
   local doctor_block="$BATS_TEST_TMPDIR/hint-doctor.sh"
-  local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-doctor.md"
+  local doctor_command="$REPO_ROOT/templates/project/.claude/commands/rig-self-doctor.md"
   sed -n '/^# provider-hint:start$/,/^# provider-hint:end$/p' "$COMMAND" > "$status_block"
   sed -n '/^# provider-hint:start$/,/^# provider-hint:end$/p' "$doctor_command" > "$doctor_block"
   [ -s "$status_block" ]

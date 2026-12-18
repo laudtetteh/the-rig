@@ -1,14 +1,14 @@
-# Command: /rig-recon
+# Command: /rig-explore
 
 Research how a feature, pattern, or system was built — and how it has evolved.
 
-`/rig-recon` sweeps three sources in one pass: merged PR history, commit messages, and
+`/rig-explore` sweeps three sources in one pass: merged PR history, commit messages, and
 the live codebase. It synthesizes a timeline of decisions and the current state of
 the code. Run it before starting work on anything non-trivial so you know what
 you're walking into.
 
-> **Tip:** `/rig-recon` is a natural precursor to `/rig-doc-feature`. Use `/rig-recon` to
-> understand what exists and how it got there, then `/rig-doc-feature` to produce the
+> **Tip:** `/rig-explore` is a natural precursor to `/rig-doc-write`. Use `/rig-explore` to
+> understand what exists and how it got there, then `/rig-doc-write` to produce the
 > canonical reference doc.
 
 ---
@@ -16,17 +16,17 @@ you're walking into.
 ## Usage
 
 ```
-/rig-recon <keyword or topic>
-/rig-recon <keyword or topic> --depth shallow
-/rig-recon <keyword or topic> --depth full
+/rig-explore <keyword or topic>
+/rig-explore <keyword or topic> --depth shallow
+/rig-explore <keyword or topic> --depth full
 ```
 
 Examples:
 ```
-/rig-recon auth
-/rig-recon stripe webhooks --depth full
-/rig-recon PDF export
-/rig-recon PROGRESS.md --depth shallow
+/rig-explore auth
+/rig-explore stripe webhooks --depth full
+/rig-explore PDF export
+/rig-explore PROGRESS.md --depth shallow
 ```
 
 If no argument is given, use the decision contract at
@@ -99,7 +99,7 @@ Search merged PR titles and bodies for the keyword(s):
 
 ```bash
 command -v jq >/dev/null 2>&1 || {
-  echo "rig-recon needs jq for the merged-PR sweep; install jq and retry." >&2
+  echo "rig-explore needs jq for the merged-PR sweep; install jq and retry." >&2
   exit 1
 }
 gh pr list --state merged --limit 200 --json number,title,body,mergedAt \
@@ -181,7 +181,7 @@ inconsistent, undocumented, or potentially stale.
 
 Based on the synthesis, suggest one of:
 
-- **`/rig-doc-feature <topic>`** — if no feature doc exists yet and the feature is
+- **`/rig-doc-write <topic>`** — if no feature doc exists yet and the feature is
   complex enough to warrant one
 - **`/rig-task`** — if the research surfaced a clear piece of work
 - **Nothing** — if the research was purely informational and no action is needed
@@ -192,7 +192,7 @@ State the suggestion explicitly. Don't act on it — let the user decide.
 
 ## Notes
 
-- `/rig-recon` is read-only. It never writes to any file, creates commits, or opens issues.
+- `/rig-explore` is read-only. It never writes to any file, creates commits, or opens issues.
 - If the keyword is very broad (e.g. "auth", "user"), warn the user and ask if they
   want to narrow it before proceeding.
 - If the repo has no merged PRs yet (fresh project), skip Step 1 and note it.

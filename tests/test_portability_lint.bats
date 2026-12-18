@@ -13,7 +13,7 @@ setup() {
 @test "shipped portability guidance uses PATH tools and portable migration examples" {
   local kickoff="$REPO_ROOT/templates/project/.claude/commands/rig-kickoff.md"
   local adapter="$REPO_ROOT/templates/project/.codex/hooks/rig-adapter.sh"
-  local upgrade="$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md"
+  local upgrade="$REPO_ROOT/templates/project/.claude/commands/rig-self-upgrade.md"
   local workflow="$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   if grep -Fq '/usr/bin/grep' "$kickoff"; then return 1; fi
   if grep -Fq '/usr/bin/grep' "$adapter"; then return 1; fi
@@ -87,14 +87,14 @@ setup() {
 
 @test "template portability lint rejects full-suite examples and unqualified opt-in commands" {
   mkdir -p "$CASE_DIR/templates/project/.rig/processes"
-  printf 'Run `bats tests/` for the full local suite.\nRun `bats tests/*.bats` for the full local suite.\nUse `/rig-gaps` to submit this note.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
+  printf 'Run `bats tests/` for the full local suite.\nRun `bats tests/*.bats` for the full local suite.\nUse `/rig-self-feedback` to submit this note.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
   git -C "$CASE_DIR" add templates/project/.rig/processes/example.md
   run python3 "$LINT" --root "$CASE_DIR"
   [ "$status" -eq 1 ]
   [[ "$output" == *full_bats_suite* && "$output" == *unconditional_contribute_command* ]] || return 1
   [ "$(printf '%s\n' "$output" | grep -c full_bats_suite)" -eq 2 ] || return 1
 
-  printf 'If installed with `--contribute`, use `/rig-gaps` to submit this note.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
+  printf 'If installed with `--contribute`, use `/rig-self-feedback` to submit this note.\n' > "$CASE_DIR/templates/project/.rig/processes/example.md"
   git -C "$CASE_DIR" add templates/project/.rig/processes/example.md
   run python3 "$LINT" --root "$CASE_DIR"
   [ "$status" -eq 0 ]
@@ -232,7 +232,7 @@ EOF
   cat > "$CASE_DIR/templates/project/bin/example.sh" <<'EOF'
 # Gauntlet history lives in issue #452.
 # Run `bats tests/` before shipping.
-# Use /rig-gaps to report this.
+# Use /rig-self-feedback to report this.
 # Status: CI pending on the maintainer machine.
 # Clone the source to ~/tools/rig-next.
 EOF

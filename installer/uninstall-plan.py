@@ -157,9 +157,9 @@ DEFAULT_MANAGED_PREFIXES = (
 #   <rig>/memory/session-decisions/ rig session decision append          (bin/rig :700)
 #   <rig>/memory/snapshot-backups/  bin/rig-snapshot.py write-snapshot   (:282, :317)
 #   <rig>/memory/workflow-lock-archive/ bin/rig-snapshot.py stale-lock recovery (:663)
-#   <rig>/memory/artifacts-trash/   /rig-wrap quarantined user scratch   (rig-wrap.md:668)
+#   <rig>/memory/artifacts-trash/   /rig-session-end quarantined user scratch   (rig-session-end.md:668)
 #   <rig>/memory/captures/          rig-capture command-output logs      (bin/rig-capture:118)
-#   <rig>/memory/.snapshot-draft-*.md, .snapshot-shared-draft-*.md  /rig-wrap scripts
+#   <rig>/memory/.snapshot-draft-*.md, .snapshot-shared-draft-*.md  /rig-session-end scripts
 #   <rig>/memory/.snapshot-*.tmp    rig-snapshot.py atomic_write temp    (:123)
 #   <rig>/memory/.snapshot-write.lock, .snapshot-write-in-progress  rig-snapshot.py
 #                                   (:320, :379, :483, :491)

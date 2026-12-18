@@ -246,7 +246,7 @@ def renderings(raw, values, modes=None):
     The installer does not substitute uniformly. Which placeholders apply
     depends on the installed relative path (project_template_placeholders() in
     install.sh): [BASE_BRANCH] in CLAUDE.md and the ship/post-merge workflows,
-    [UPSTREAM_REPO] in those plus rig-gaps/rig-help/rig-upgrade, [REPO_ROOT]
+    [UPSTREAM_REPO] in those plus rig-self-feedback/rig-help/rig-self-upgrade, [REPO_ROOT]
     only in settings.json, and [Project Name] only in CLAUDE.md. Templates that
     merely document a placeholder are copied verbatim. Which set applied also
     varied across the releases this resolver scans.
@@ -254,7 +254,7 @@ def renderings(raw, values, modes=None):
     `modes` is the path's substitution set, passed by install.sh as
     `--render-modes` (space-separated: repo_root, base, name, upstream). A
     file can contain a placeholder as documentation while the installer only
-    substitutes another one — `rig-upgrade.md` is upstream-only but documents
+    substitutes another one — `rig-self-upgrade.md` is upstream-only but documents
     base and repo root. Substituting the documented ones produces a rendering
     that never landed on disk and hides the real baseline (#963). When the
     caller omits `modes`, the historical all-placeholders behaviour is kept
@@ -929,7 +929,7 @@ def content_addressed_base(args, generated):
     # #963: which placeholders could explain a baseline that no candidate
     # reproduces. Only meaningful when the manifest predates render recording.
     # A file that documents a placeholder but never substitutes it must not
-    # claim that placeholder as the cause (rig-upgrade.md documents [BASE_BRANCH]
+    # claim that placeholder as the cause (rig-self-upgrade.md documents [BASE_BRANCH]
     # and [REPO_ROOT] but only receives [UPSTREAM_REPO]).
     modes = getattr(args, "render_modes", None)
     if modes is None:

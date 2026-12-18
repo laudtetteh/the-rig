@@ -50,8 +50,8 @@ $expression
 
   assert_dependency jq "assert dep['status'] == 'missing', dep
 assert dep['classification'] == 'optional', dep
-assert 'rig-recon' in dep['required_for'], dep
-assert 'rig-review-comments' in dep['required_for'], dep"
+assert 'rig-explore' in dep['required_for'], dep
+assert 'rig-review-pr-comments' in dep['required_for'], dep"
   printf '%s' "$output" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -96,21 +96,21 @@ assert not any(e["code"] == "missing-gh" for e in d["errors"]), d["errors"]
   run preflight_json ''
   [ "$status" -eq 0 ]
 
-  assert_dependency jq "assert set(dep['required_for']) == {'rig-recon', 'rig-review-comments'}, dep"
+  assert_dependency jq "assert set(dep['required_for']) == {'rig-explore', 'rig-review-pr-comments'}, dep"
   assert_dependency gh "assert dep['classification'] == 'optional', dep
 assert 'github-issue-tracking' in dep['required_for'], dep"
 
   jq_row="$(grep -E '^\| \[jq\]' "$REPO_ROOT/README.md")"
   gh_row="$(grep -E '^\| \[GitHub CLI\]' "$REPO_ROOT/README.md")"
-  [[ "$jq_row" == *"/rig-recon"* && "$jq_row" == *"/rig-review-comments"* ]] || return 1
+  [[ "$jq_row" == *"/rig-explore"* && "$jq_row" == *"/rig-review-pr-comments"* ]] || return 1
   [[ "$jq_row" == *"optional"* ]] || return 1
   [[ "$gh_row" == *"Required for GitHub-tracked workflows"* ]] || return 1
   [[ "$gh_row" == *"degraded \`github-workflows\` feature"* ]] || return 1
-  [[ "$gh_row" == *"/rig-ship"* && "$gh_row" == *"/rig-task"* && "$gh_row" == *"/rig-review-comments"* ]] || return 1
+  [[ "$gh_row" == *"/rig-ship"* && "$gh_row" == *"/rig-task"* && "$gh_row" == *"/rig-review-pr-comments"* ]] || return 1
 }
 
 @test "the jq consumers guard the tool before the first jq call (#907)" {
-  for command in rig-recon rig-review-comments; do
+  for command in rig-explore rig-review-pr-comments; do
     file="$REPO_ROOT/templates/project/.claude/commands/$command.md"
     guard_line="$(grep -n 'command -v jq' "$file" | head -1 | cut -d: -f1)"
     first_jq_line="$(grep -n 'jq ' "$file" | grep -v 'command -v jq' | grep -v 'needs jq' | head -1 | cut -d: -f1)"

@@ -543,8 +543,8 @@ no operation and no report. Derive the path from the baseline tier's
 exists in the target template set, and assert the choice is non-empty. That
 intersection is non-empty and verified for the current pair — on a default
 `v1.27.1` install the commands shared with `HEAD` are `rig-help.md`,
-`rig-status.md`, and `rig-upgrade.md`. The template intersection is larger
-(`rig-gaps.md` and `rig-propose.md` also exist in both template sets), but those
+`rig-status.md`, and `rig-self-upgrade.md`. The template intersection is larger
+(`rig-self-feedback.md` and `rig-self-improve.md` also exist in both template sets), but those
 paths are not in the default `v1.27.1` manifest, so they are not valid forcing
 targets. Use the manifest intersection, not the template intersection.
 
@@ -766,9 +766,9 @@ tests nothing about drift.
      untracked artifact rather than treating it as a rename.
 3. The `T0` `L` subset must include at least one command path **shared with
    `HEAD`** (for the current pair, the default `v1.27.1` manifest intersection is
-   `rig-help.md`, `rig-status.md`, `rig-upgrade.md`) in addition to the renamed
-   `task.md`. The template intersection is wider (`rig-gaps.md`,
-   `rig-propose.md`), but the default install does not ship them, so they are not
+   `rig-help.md`, `rig-status.md`, `rig-self-upgrade.md`) in addition to the renamed
+   `task.md`. The template intersection is wider (`rig-self-feedback.md`,
+   `rig-self-improve.md`), but the default install does not ship them, so they are not
    valid forcing targets. Without a real shared path, A3's forcing step has
    nothing that survives both the baseline and the target, and the `L`
    `none`/`overlapping` cases exercise a file set nobody ships. The subset must

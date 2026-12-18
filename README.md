@@ -32,8 +32,8 @@ The Rig solves all of this. Not through better prompts — through enforced stru
 | Git 2.23+ | Hooks, worktrees, and the commit-history workflows |
 | Python 3.9+ | Installer, CLI helpers, and hooks for structured file and JSON handling |
 | Standard CLI tools | `grep`, `awk`, `sed`, and `sha256sum` or `shasum` |
-| [jq](https://jqlang.github.io/jq/) (optional) | `/rig-recon` and `/rig-review-comments` use it to filter GitHub JSON; the installer does not need it |
-| [GitHub CLI](https://cli.github.com/) (`gh`) | Required for GitHub-tracked workflows (`/rig-ship`, `/rig-task`, `/rig-review-comments`, and doctor's auth check); optional for every other tracker. Preflight reports a missing `gh` as a degraded `github-workflows` feature instead of aborting installation. Run `gh auth login`. |
+| [jq](https://jqlang.github.io/jq/) (optional) | `/rig-explore` and `/rig-review-pr-comments` use it to filter GitHub JSON; the installer does not need it |
+| [GitHub CLI](https://cli.github.com/) (`gh`) | Required for GitHub-tracked workflows (`/rig-ship`, `/rig-task`, `/rig-review-pr-comments`, and doctor's auth check); optional for every other tracker. Preflight reports a missing `gh` as a degraded `github-workflows` feature instead of aborting installation. Run `gh auth login`. |
 | [gitleaks](https://github.com/gitleaks/gitleaks) (optional) | Secret scanning in the pre-commit hook; install from Homebrew, `apt`, `dnf`, `pacman`, or the official release binaries |
 | npm / npx (optional) | Husky initialization for Node projects |
 
@@ -140,7 +140,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Global identity | `templates/global/CLAUDE.md`, `templates/global/rig/global.md` | Installed when the global selection includes the provider. Claude Code gets the 187-line core at `~/.claude/CLAUDE.md`; Codex gets a provider-neutral copy under the Rig artifact root (`${CODEX_HOME:-$HOME/.agents}/rig/global.md`) and one managed pointer block in its instruction file (`$CODEX_HOME/AGENTS.md`, default `~/.codex/AGENTS.md`). Identity, 13 hard rules, command routing, context loading, and working style — the always-on core, under 200 lines, with `## Stack defaults` and `## Personal context` to fill in once. Codex also gets 6 generated personal skills when its global layer is selected; its block is a pointer, not inline brain text, and `AGENTS.override.md` wins. OpenCode gets no Rig global layer |
 | On-demand global rules (4) | `templates/global/rig-rules/` | Workflow, git conventions, code quality, and skill triggers — installed under the Claude config root (`CLAUDE_CONFIG_DIR`, default `~/.claude`) and mirrored beside the Codex brain (`${CODEX_HOME:-$HOME/.agents}/rig-rules/`); read by explicit instruction only when a task needs them |
 | Skills (5) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain |
-| Global upgrade command | `templates/global/commands/rig-upgrade.md` | Global-first bootstrap for `/rig-upgrade`, with generated Codex personal skill parity |
+| Global upgrade command | `templates/global/commands/rig-self-upgrade.md` | Global-first bootstrap for `/rig-self-upgrade`, with generated Codex personal skill parity |
 | Project brain | `templates/project/CLAUDE.md` | Project-specific identity, stack, conventions, off-limits paths |
 | Processes (10) | `templates/project/.rig/processes/` | Step-by-step workflows, including work modes, new-task, ship, debug, post-merge, sprint, multi-lane board operation, connector preflight, Rig gaps triage, and upgrade |
 | Rules (8) | `templates/project/.rig/rules/` | Coding, git, security, verification, session identity, session naming, decision prompts, and protected-path contracts |
@@ -149,7 +149,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Claude/Codex adapters | `templates/project/.claude/`, `.codex/`, generated `.agents/skills/` | Shared command behavior and protected-path enforcement across both agents |
 | OpenCode project delivery | Generated `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`, plus the `.opencode/plugins/{rig-guard,rig-session,rig-lifecycle,rig-observer}.ts` adapters | Project workflows rendered from the canonical Claude commands for V2 `2.5.0`, with protected-path pre-write enforcement, native session binding (root plus runtime-reported fork/child parentage), and prompt/context, compaction, durable-end, and subagent-lineage observation; wrap obligations and a subagent control policy remain gated |
 | Skill inventory | `templates/project/.claude/commands/rig-skills.md` (generated Codex `$rig-skills` and OpenCode `rig-skills`) | Lists the Rig-provided skills installed in the project — purpose, source scope, opt-in status, and per-provider availability — read from the install manifest |
-| Feature docs | `templates/project/docs/features/` | README index + `/rig-doc-feature` and `/rig-refresh-feature-doc` commands for capturing and maintaining business-critical feature knowledge |
+| Feature docs | `templates/project/docs/features/` | README index + `/rig-doc-write` and `/rig-doc-refresh` commands for capturing and maintaining business-critical feature knowledge |
 | Git hooks | `templates/project/.husky/` | Secret scanning; commit format, tracker-reference and guarded-commit checks; tool footer cleanup; progress stubs and merge reminders |
 | GitHub templates | `templates/project/.github/` | PR template + 3 issue templates |
 | Installer | `install.sh` | Interactive setup script — handles both layers |
@@ -184,7 +184,7 @@ then the selection recorded by an earlier run, then Claude when `claude` is on
 error names the working flags. A plain `--global-only` is therefore not
 provider-neutral: on a machine with Claude installed it installs the Claude
 instruction layer (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, default
-`~/.claude/CLAUDE.md`, plus personal skills and `commands/rig-upgrade.md`).
+`~/.claude/CLAUDE.md`, plus personal skills and `commands/rig-self-upgrade.md`).
 Codex personal skills (6) are generated only for `--global-agent codex` or
 `both`, under the Codex Rig artifact root (`$CODEX_HOME/skills/` when set,
 `~/.agents/skills/` otherwise). That selection also installs a Rig-owned brain at
@@ -297,7 +297,7 @@ significantly — it adds patterns, never removes them.
 
 ### Upgrading
 
-The global `/rig-upgrade` and `$rig-upgrade` bootstrap commands refresh
+The global `/rig-self-upgrade` and `$rig-self-upgrade` bootstrap commands refresh
 `~/tools/the-rig` first, then follow the latest upgrade workflow from that
 checkout. This avoids starting an upgrade from stale project-local command text.
 
@@ -309,7 +309,7 @@ command:
 export RIG_INSTALLER_SRC=/path/to/the-rig
 ```
 
-`RIG_INSTALLER_SRC` is read by the `/rig-upgrade` and `$rig-upgrade` commands
+`RIG_INSTALLER_SRC` is read by the `/rig-self-upgrade` and `$rig-self-upgrade` commands
 and by `.rig/processes/UPGRADE_WORKFLOW.md`, not by `install.sh` itself. The
 commands use it only when `$RIG_INSTALLER_SRC/install.sh` exists. Only the
 global bootstrap falls back to `~/tools/the-rig` when it does not; the
@@ -373,8 +373,8 @@ classic installer wizard: it updates
 unmodified Rig files, preserves user-owned files, and converges customized
 Rig-owned files partially — every non-conflicting upstream change is applied,
 and a colliding hunk is resolved by `--conflicts` (default `ours`) instead of
-skipping the file whole. Claude `/rig-upgrade --mode=agent` and Codex
-`$rig-upgrade --mode=agent` run `--strategy agent-upgrade`, the same partial
+skipping the file whole. Claude `/rig-self-upgrade --mode=agent` and Codex
+`$rig-self-upgrade --mode=agent` run `--strategy agent-upgrade`, the same partial
 convergence with a single JSON result; it exits `3` with per-file conflict
 reports and repair guidance when a human decision is still needed. This can
 preserve local customizations while applying incoming Rig changes, but it is
@@ -389,8 +389,8 @@ upgrade.
 > **Agent-driven mode.** `install.sh` also accepts `--strategy agent-plan`
 > (read-only JSON preview) and `--strategy agent-upgrade` (applies, then emits
 > a JSON result and exits `3` if anything needs manual review) for scripted or
-> agent-driven callers. `/rig-upgrade --mode=agent` (the default) calls this
-> same `agent-upgrade` strategy internally — only `/rig-upgrade --mode=classic`
+> agent-driven callers. `/rig-self-upgrade --mode=agent` (the default) calls this
+> same `agent-upgrade` strategy internally — only `/rig-self-upgrade --mode=classic`
 > still uses plain `--strategy upgrade` shown above. See `docs/customizing.md`
 > and `.rig/processes/UPGRADE_WORKFLOW.md` for the full contract.
 
@@ -521,11 +521,11 @@ all tips.
 
 **At session end**, Claude Code and Codex hook adapters bind lifecycle work to the
 exact native session record. `stop.sh` maintains the checkpoint and wrap obligation
-for the exact root session. Use `/rig-wrap --checkpoint` in Claude Code, or
-`$rig-wrap --checkpoint` in Codex, to save an active-session handoff. In OpenCode
+for the exact root session. Use `/rig-session-end --checkpoint` in Claude Code, or
+`$rig-session-end --checkpoint` in Codex, to save an active-session handoff. In OpenCode
 no automatic obligation exists — the durable end is observed but never consumed —
-so run `/rig-wrap --checkpoint` explicitly from the active bound session. Run
-plain `/rig-wrap` or `$rig-wrap` before closing for a full snapshot — hooks are a
+so run `/rig-session-end --checkpoint` explicitly from the active bound session. Run
+plain `/rig-session-end` or `$rig-session-end` before closing for a full snapshot — hooks are a
 safety net, not a replacement.
 
 ---
@@ -547,8 +547,8 @@ rather than blocking the whole command.
 **Daily work**
 ```
 /rig-task              →  intake wizard: goal + autonomy/check-ins/risk/testing configuration
-/rig-run               →  execute active task; surfaces operating mode wizard if absent; chains at High autonomy
-/rig-run [slug]        →  run a single specific task
+/rig-execute               →  execute active task; surfaces operating mode wizard if absent; chains at High autonomy
+/rig-execute [slug]        →  run a single specific task
 /rig-sprint            →  current conflict-aware wave planner for already-qualified task files
 /rig-sprint [slug …]   →  sprint over a specific set of tasks only
 /rig-lanes            →  drive the board with the project's lane target (6–10 here), a PR-run staging window, one all-open-PR watcher, and refill-on-free
@@ -556,65 +556,65 @@ rather than blocking the whole command.
 
 **Ship and debug**
 ```
-/rig-review   →  review current diff for bugs, regressions, risk, missing tests, and repository-docs currency; reproduces findings, pins the reviewed commit, never runs the full local suite
-/rig-watch    →  watch every open PR by default (one persistent watcher, restart-free head tracking) or a narrowed queue; classify red checks and conflicts, and merge only explicitly ordered, green, independently reviewed heads
+/rig-review-diff   →  review current diff for bugs, regressions, risk, missing tests, and repository-docs currency; reproduces findings, pins the reviewed commit, never runs the full local suite
+/rig-watch-ci    →  watch every open PR by default (one persistent watcher, restart-free head tracking) or a narrowed queue; classify red checks and conflicts, and merge only explicitly ordered, green, independently reviewed heads
 /rig-redteam  →  adversarial audit: claims with reproducers, blind corroboration, only confirmed defects filed
-/rig-review-comments → assess PR review comments at the pinned head SHA: blockers, nits, pushbacks, each with evidence
-/rig-connector-preflight → verify connector readiness before MCP/app-dependent work
+/rig-review-pr-comments → assess PR review comments at the pinned head SHA: blockers, nits, pushbacks, each with evidence
+/rig-connector-check → verify connector readiness before MCP/app-dependent work
 /rig-ship         →  pre-commit cleanup + checklist (including the repository-docs classification) + verification evidence + diff scope + commit + PR; review metadata and verify merge when authorized
 /rig-verify       →  derive the change set from git, run declared checks, and write verification evidence (exit codes, risk tier, review budget, skipped checks, scope); refuses "verified" on bypassed hooks, failed/skipped required checks, or out-of-scope changes without an override
 /rig-debug        →  hypothesis-first diagnosis, mandatory ERRORS.md entry
 /rig-next         → read-only view of this session's open work, repo next actions, and one recommendation
-/rig-audit        → accuracy and completeness review; use --full for the full Rig surface
-/rig-sweep        → post-work omission audit: verify this session's claims, then tracker, task files, repo, worktrees, related projects, and unfiled work; read-only until an approved filing step
+/rig-audit-claims        → accuracy and completeness review; use --full for the full Rig surface
+/rig-loose-ends        → post-work omission audit: verify this session's claims, then tracker, task files, repo, worktrees, related projects, and unfiled work; read-only until an approved filing step
 /rig-learn        → sweep this session for corrections and repeated preferences; one atomic, evidence-backed change per finding to the narrowest skill, rule, or command, with an enforcement tier, contradiction/near-duplicate check, per-change approval, validation, and provenance; protected targets are draft-only patches
 /rig-handoff      → ticket unfinished work, run the full audit, and show a handoff prompt in chat
 ```
 
 **Release**
 ```
-/rig-pre-release-review  →  full stability review before cutting a release: regressions, tests, security,
+/rig-review-release  →  full stability review before cutting a release: regressions, tests, security,
                          docs accuracy, maintainability, edge cases, version bump readiness;
                          outputs a scored report with a SHIP / HOLD recommendation
 ```
 
 **Feature knowledge**
 ```
-/rig-recon [topic]               →  check internal docs first, then sweep PR history + codebase; synthesize timeline
-/rig-feature-context [name]      →  load an existing feature doc into context before starting work on that feature
-/rig-doc-feature [name]          →  check for existing doc, then research end-to-end; produce doc in docs/features/
-/rig-refresh-feature-doc [name]  →  re-verify an existing feature doc against current code; correct stale claims
+/rig-explore [topic]               →  check internal docs first, then sweep PR history + codebase; synthesize timeline
+/rig-doc-load [name]      →  load an existing feature doc into context before starting work on that feature
+/rig-doc-write [name]          →  check for existing doc, then research end-to-end; produce doc in docs/features/
+/rig-doc-refresh [name]  →  re-verify an existing feature doc against current code; correct stale claims
 ```
 
 **Orientation and docs**
 ```
-/rig-do <verb> [args...]  →  run any bin/rig verb as a skill: flags passed verbatim, --help delegated, launchers printed instead of executed
+/rig-cli <verb> [args...]  →  run any bin/rig verb as a skill: flags passed verbatim, --help delegated, launchers printed instead of executed
 /rig-sessions  →  list and search this project's Rig session records; `--all` goes machine-wide; `--archive` / `--restore` / `--doctor` / `--legacy` / `--repair` preview before writing
 /rig-status   →  project dashboard (branch, active tasks, backlog, recent progress, flags) + one-line health verdict
 /rig-doc-list     →  show docs/INDEX.md without loading full doc files
 /rig-help     →  print all Rig commands with descriptions and key flags
 /rig-skills   →  list Rig-provided skills: purpose, scope (project/global), opt-in status, and per-provider availability
-Codex `$rig-next` and `$rig-audit` → session status and accuracy audit
+Codex `$rig-next` and `$rig-audit-claims` → session status and accuracy audit
 /rig-status --health  →  full provider-neutral health check for hooks, memory, adapters, and flags
-/rig-doctor   →  installation diagnosis via bin/rig doctor; --fix --check worktree_bootstrap|codex_skill_parity previews, then --confirm
-/rig-version  →  print this project's installed Rig version
+/rig-self-doctor   →  installation diagnosis via bin/rig doctor; --fix --check worktree_bootstrap|codex_skill_parity previews, then --confirm
+/rig-self-version  →  print this project's installed Rig version
 ```
 
 **Governance and housekeeping**
 ```
 /rig-post-merge        →  verify exact merge SHA on fetched base, update memory and task file, then housekeeping
 /rig-worktree      →  restore missing stealth artifacts in a linked worktree (bin/rig worktree bootstrap)
-/rig-memory        →  validate memory files; --repair repositions unambiguous Rig memory markers
-/rig-task-inventory →  classify the task lifecycle as installed, omitted, or uncertain from the install manifest
-/rig-propose       →  submit a change to governance files for human approval before anything is touched
+/rig-memory-check        →  validate memory files; --repair repositions unambiguous Rig memory markers
+/rig-self-task-status →  classify the task lifecycle as installed, omitted, or uncertain from the install manifest
+/rig-self-improve       →  submit a change to governance files for human approval before anything is touched
 /rig-session-name      →  derive a complete name from this session's reconciled work (including continuations) and present it for confirmation
-/rig-wrap              →  write CONTEXT_SNAPSHOT, capture in-flight task state, trim memory to progress-keep/errors-keep, review session-owned artifacts and pending helpers (`--register-helper`, `--retain-helper [--digest <sha256>]`)
-/rig-gaps          →  compile workflow friction from RIG_GAPS.md + ERRORS.md; format for submission
-/rig-gaps --push   →  append unsubmitted entries to local Rig repo (requires rig-gaps-push-target: in CLAUDE.md)
-/rig-gaps --submit →  create public GitHub issues in laudtetteh/the-rig (opt-in; requires .rig-contribute-enabled + gh auth)
-/rig-upgrade                →  refresh latest Rig source and run guarded upgrade
-/rig-upgrade --version      →  print installed layers, preferred installer checkout, and latest GitHub release; warns if behind
-/rig-upgrade --scope=global →  upgrade global layer only; --scope=project for project layer only
+/rig-session-end              →  write CONTEXT_SNAPSHOT, capture in-flight task state, trim memory to progress-keep/errors-keep, review session-owned artifacts and pending helpers (`--register-helper`, `--retain-helper [--digest <sha256>]`)
+/rig-self-feedback          →  compile workflow friction from RIG_GAPS.md + ERRORS.md; format for submission
+/rig-self-feedback --push   →  append unsubmitted entries to local Rig repo (requires rig-gaps-push-target: in CLAUDE.md)
+/rig-self-feedback --submit →  create public GitHub issues in laudtetteh/the-rig (opt-in; requires .rig-contribute-enabled + gh auth)
+/rig-self-upgrade                →  refresh latest Rig source and run guarded upgrade
+/rig-self-upgrade --version      →  print installed layers, preferred installer checkout, and latest GitHub release; warns if behind
+/rig-self-upgrade --scope=global →  upgrade global layer only; --scope=project for project layer only
 ```
 
 ---

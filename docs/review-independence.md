@@ -214,7 +214,7 @@ review budget, hooks state, each check's PASS/FAIL with exit code and duration,
 the scope, and `Verified:`. The merge-gate block in `SHIP_WORKFLOW` Step 8 adds
 CI at that exact head, the review labelled pre-commit or post-commit, the
 metadata/body review, unresolved items, and what the approval covers.
-`/rig-review`'s report carries the review result and its label. Review
+`/rig-review-diff`'s report carries the review result and its label. Review
 independence makes the approval attributable and current; those artifacts make
 the review's content checkable.
 

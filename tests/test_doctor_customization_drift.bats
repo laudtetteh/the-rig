@@ -92,7 +92,7 @@ PY
 }
 
 @test "doctor: a customization the upgrade did not change stays advisory" {
-  local rel=".claude/commands/rig-audit.md" before after
+  local rel=".claude/commands/rig-audit-claims.md" before after
   _customize "$rel"
   before="$(_file_hash "$TEST_PROJECT/$rel")"
   _upgrade
@@ -108,12 +108,12 @@ c = json.load(sys.stdin)
 assert c["ok"] is True, c
 assert c["state"] == "advisory", c
 assert "customized" in c["detail"], c
-assert ".claude/commands/rig-audit.md" in c["detail"], c
+assert ".claude/commands/rig-audit-claims.md" in c["detail"], c
 '
 }
 
 @test "doctor: a file edited outside the installer is still drift" {
-  local rel=".claude/commands/rig-audit.md"
+  local rel=".claude/commands/rig-audit-claims.md"
   _upgrade
   printf '\n<!-- hand edit after the upgrade -->\n' >> "$TEST_PROJECT/$rel"
 
@@ -125,7 +125,7 @@ c = json.load(sys.stdin)
 assert c["ok"] is False, c
 assert c["state"] == "fail", c
 assert "hash mismatch" in c["detail"], c
-assert ".claude/commands/rig-audit.md" in c["detail"], c
+assert ".claude/commands/rig-audit-claims.md" in c["detail"], c
 '
 
   # The upgrade did not preserve a customization here, so no local marker may
@@ -133,7 +133,7 @@ assert ".claude/commands/rig-audit.md" in c["detail"], c
   python3 - "$TEST_PROJECT" <<'PY'
 import json, sys
 root = sys.argv[1]
-entry = json.load(open(f"{root}/.rig/memory/.rig-manifest.json"))["entries"][".claude/commands/rig-audit.md"]
+entry = json.load(open(f"{root}/.rig/memory/.rig-manifest.json"))["entries"][".claude/commands/rig-audit-claims.md"]
 assert not entry.get("local_sha256"), entry
 PY
 }

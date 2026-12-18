@@ -60,15 +60,15 @@ SH
 }
 
 prepare_existing_replacement() {
-  local destination="$TEST_PROJECT/.claude/commands/rig-watch.md"
+  local destination="$TEST_PROJECT/.claude/commands/rig-watch-ci.md"
   local manifest="$TEST_PROJECT/.rig/memory/.rig-manifest"
   git -C "$REPO_ROOT" show \
-    v1.36.0:templates/project/.claude/commands/rig-watch.md > "$destination"
+    v1.36.0:templates/project/.claude/commands/rig-watch-ci.md > "$destination"
   python3 - "$destination" "$manifest" <<'PY'
 import hashlib, json, pathlib, sys
 artifact, manifest = (pathlib.Path(value) for value in sys.argv[1:])
 digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-relative = '.claude/commands/rig-watch.md'
+relative = '.claude/commands/rig-watch-ci.md'
 rows = manifest.read_text().splitlines()
 rows = [digest + '  ' + relative if row.endswith('  ' + relative) else row
         for row in rows]
@@ -86,7 +86,7 @@ PY
 kill_at_copy_barrier() {
   local point="$1" kind="${2:-created}" installer_pid shim_pid attempts destination
   if [[ "$kind" == existing ]]; then
-    destination="$TEST_PROJECT/.claude/commands/rig-watch.md"
+    destination="$TEST_PROJECT/.claude/commands/rig-watch-ci.md"
     prepare_existing_replacement
   else
     destination="$TEST_PROJECT/.claude/commands/rig-status.md"
@@ -238,7 +238,7 @@ PY
 }
 
 @test "SIGKILL during an existing-file replacement restores its prior bytes and backup" {
-  local destination="$TEST_PROJECT/.claude/commands/rig-watch.md"
+  local destination="$TEST_PROJECT/.claude/commands/rig-watch-ci.md"
   kill_at_copy_barrier mid existing
   grep -Fxq 'interrupted copy' "$destination"
 
@@ -246,6 +246,6 @@ PY
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
   cmp -s "$destination" <(git -C "$REPO_ROOT" show \
-    v1.36.0:templates/project/.claude/commands/rig-watch.md)
+    v1.36.0:templates/project/.claude/commands/rig-watch-ci.md)
   [[ "$output" == *"rolled back across"* ]] || return 1
 }

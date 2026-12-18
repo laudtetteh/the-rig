@@ -60,7 +60,7 @@
 ## Batches *(optional — delete this section for single-commit tasks)*
 
 > Use when a task spans multiple commits. Record each sub-goal as it lands.
-> The `rig-run` command updates the Commit column automatically after each commit in the task.
+> The `rig-execute` command updates the Commit column automatically after each commit in the task.
 
 | # | Sub-goal | Commit | PR checkpoint |
 |---|---|---|---|

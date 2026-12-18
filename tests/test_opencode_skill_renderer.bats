@@ -59,17 +59,17 @@ PY
 }
 
 @test "session-dependent OpenCode skill carries the resolved-session boundary without an entry stop" {
-  printf '# Command: /rig-wrap\n\nWrite memory later.\n' > "$TEST_ROOT/rig-wrap.md"
-  run python3 "$RENDERER" --output "$TEST_ROOT/output" --base-branch main "$TEST_ROOT/rig-wrap.md"
+  printf '# Command: /rig-session-end\n\nWrite memory later.\n' > "$TEST_ROOT/rig-session-end.md"
+  run python3 "$RENDERER" --output "$TEST_ROOT/output" --base-branch main "$TEST_ROOT/rig-session-end.md"
   [ "$status" -eq 0 ]
-  python3 - "$TEST_ROOT/output/rig-wrap/SKILL.md" <<'PY'
+  python3 - "$TEST_ROOT/output/rig-session-end/SKILL.md" <<'PY'
 from pathlib import Path
 import sys
 body = Path(sys.argv[1]).read_text()
 assert "Resolve the exact session before starting" not in body
 assert "Stop before starting this workflow" not in body
 assert "OPENCODE_SESSION_ID" in body
-assert body.index("OpenCode project delivery boundary") < body.index("# Command: /rig-wrap")
+assert body.index("OpenCode project delivery boundary") < body.index("# Command: /rig-session-end")
 assert "does not install an OpenCode lifecycle, session" not in body
 PY
 }

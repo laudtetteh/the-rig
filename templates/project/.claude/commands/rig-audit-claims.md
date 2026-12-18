@@ -1,4 +1,4 @@
-# Command: /rig-audit
+# Command: /rig-audit-claims
 
 Review Rig-authored work for accuracy, completeness, and path clarity, then repair verified local findings.
 

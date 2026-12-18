@@ -2,7 +2,7 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
-  COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-gaps.md"
+  COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-self-feedback.md"
   TEST_HOME="$(mktemp -d "${BATS_TEST_TMPDIR:-/tmp}/rig-gaps-home.XXXXXX")"
   COLLECTOR="$TEST_HOME/collector.sh"
 
@@ -158,7 +158,7 @@ EOF
     wanted && /^```bash$/ { code = 1; next }
     code && /^```$/ { exit }
     code { print }
-  ' "$output_dir/rig-gaps/references/command.md" > "$generated"
+  ' "$output_dir/rig-self-feedback/references/command.md" > "$generated"
   cmp -s "$COLLECTOR" "$generated"
 }
 

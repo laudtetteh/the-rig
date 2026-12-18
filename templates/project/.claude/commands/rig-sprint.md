@@ -38,7 +38,7 @@ ownership, or shared-file exclusivity, revise the plan and get fresh approval.
 
 ## Execute
 
-After plan approval, delegate task execution through existing `/rig-run` and `/rig-ship`
+After plan approval, delegate task execution through existing `/rig-execute` and `/rig-ship`
 gates. Apply #376 validation cards before commits. Never treat sprint approval as
 commit, push, PR, merge, release, tracker-write, or destructive authorization.
 

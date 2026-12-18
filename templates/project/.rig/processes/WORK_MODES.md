@@ -46,7 +46,7 @@ backlog creation as authorization to execute every task.
 - **Inputs:** one task request or existing task card.
 - **Outputs:** one task card conforming to the shared schema, implementation and
   validation evidence, and a terminal or resumable status.
-- **Adapters:** the `rig-task` command creates/configures; the `rig-run` command
+- **Adapters:** the `rig-task` command creates/configures; the `rig-execute` command
   executes with an optional task slug.
 
 The task card is the source of truth for scope, approvals, operating mode, and
@@ -72,7 +72,7 @@ gate.
 | project | sprint | Select backlog cards, approve the sprint plan, then launch. |
 | task | sprint | Checkpoint the task first; include its card without copying state. |
 | sprint | task | Checkpoint sprint results; isolate one incomplete card explicitly. |
-| task | embedded task | The `rig-run` and `rig-sprint` commands use the same card and lifecycle. |
+| task | embedded task | The `rig-execute` and `rig-sprint` commands use the same card and lifecycle. |
 
 No transition implies execution approval. The receiving mode must reach its
 own `approve` phase.

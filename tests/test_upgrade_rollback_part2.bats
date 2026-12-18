@@ -91,7 +91,7 @@ _upgraded_project() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  _age_file .claude/commands/rig-wrap.md
+  _age_file .claude/commands/rig-session-end.md
   _age_file .claude/hooks/pre-compact.sh
   printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
@@ -141,11 +141,11 @@ _project_with_created_file() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy upgrade
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
 }
 
 
@@ -175,7 +175,7 @@ _project_with_created_file() {
 @test "rollback: does not revert manifest or VERSION when any path was refused" {
   _upgraded_project
   # Make one path refuse by editing it after the upgrade.
-  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   local version_after_upgrade manifest_after_upgrade
   version_after_upgrade="$(cat "$TEST_PROJECT/.rig/VERSION")"
@@ -239,11 +239,11 @@ print('ok')
   rig upgrade rollback --id "$id" --confirm "$id" --json
   [ "$status" -eq 0 ]
 
-  [ ! -e "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+  [ ! -e "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
-assert any(p.endswith('commands/rig-wrap.md') for p in d['deleted']), d['deleted']
+assert any(p.endswith('commands/rig-session-end.md') for p in d['deleted']), d['deleted']
 print('ok')
 " <<< "$output"
   [ "$status" -eq 0 ]
@@ -255,11 +255,11 @@ print('ok')
 
   rig upgrade rollback --last --dry-run --json
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
-assert any(x['path'].endswith('commands/rig-wrap.md') for x in d['would_delete']), d['would_delete']
+assert any(x['path'].endswith('commands/rig-session-end.md') for x in d['would_delete']), d['would_delete']
 print('ok')
 " <<< "$output"
   [ "$status" -eq 0 ]
@@ -270,13 +270,13 @@ print('ok')
   _project_with_created_file
   # The destructive direction of "edited since the upgrade": deleting here
   # would destroy work outright rather than merely reverting content.
-  echo "MY WORK AFTER THE UPGRADE" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  echo "MY WORK AFTER THE UPGRADE" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   local id; id="$(_rollback_id)"
   rig upgrade rollback --id "$id" --confirm "$id" --json
 
-  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
-  grep -q "MY WORK AFTER THE UPGRADE" "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  [ -f "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
+  grep -q "MY WORK AFTER THE UPGRADE" "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
@@ -290,20 +290,20 @@ print('ok')
 
 @test "rollback: will not delete a created path that became a directory" {
   _project_with_created_file
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
-  mkdir -p "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md"
+  mkdir -p "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   rig upgrade rollback --last --dry-run --json
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
 assert not d['would_delete'], d['would_delete']
-assert any(r['path'].endswith('commands/rig-wrap.md') for r in d['refused']), d['refused']
+assert any(r['path'].endswith('commands/rig-session-end.md') for r in d['refused']), d['refused']
 print('ok')
 " <<< "$output"
   [ "$status" -eq 0 ]
   [ "$output" = "ok" ]
-  [ -d "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+  [ -d "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
 }
 
 # ── Corrupt and hostile report documents ─────────────────────────────────────
@@ -506,7 +506,7 @@ print('ok')
 
 @test "rollback: exits 3 when paths were refused, not 0" {
   _upgraded_project
-  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   local id; id="$(_rollback_id)"
 
   # A caller must be able to tell "undone" from "declined" without parsing JSON.
@@ -549,7 +549,7 @@ print('ok')
     --project-agent claude --strategy merge
   [ "$status" -eq 0 ]
 
-  local rel=".claude/commands/rig-wrap.md"
+  local rel=".claude/commands/rig-session-end.md"
   printf '# aged fixture content\n' > "$TEST_PROJECT/$rel"
   local hash
   hash="$(_sha256 "$TEST_PROJECT/$rel")"
@@ -597,7 +597,7 @@ PYEOF
 
 @test "rollback: a dry run with refusals does not advertise metadata it will skip" {
   _upgraded_project
-  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   rig upgrade rollback --last --dry-run --json
   run python3 -c "
@@ -614,7 +614,7 @@ print('ok')
 
 @test "rollback: a text dry run with refusals does not advertise metadata it will skip" {
   _upgraded_project
-  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   rig upgrade rollback --last --dry-run
   [ "$status" -eq 0 ]
@@ -626,13 +626,13 @@ print('ok')
 @test "rollback: refuses a path edited after the upgrade" {
   _upgraded_project
   # Simulate work done after upgrading; rollback must not silently discard it.
-  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 
   rig upgrade rollback --last --dry-run --json
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
-refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-wrap.md')]
+refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-session-end.md')]
 assert refused, d['refused']
 assert 'edited since the upgrade' in refused[0]['reason'], refused
 print('ok')
@@ -643,19 +643,19 @@ print('ok')
 
 @test "rollback: leaves a post-upgrade edit untouched when it refuses it" {
   _upgraded_project
-  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-wrap.md"
-  local edited; edited="$(_sha256 "$TEST_PROJECT/.claude/commands/rig-wrap.md")"
+  echo "# edited after the upgrade" >> "$TEST_PROJECT/.claude/commands/rig-session-end.md"
+  local edited; edited="$(_sha256 "$TEST_PROJECT/.claude/commands/rig-session-end.md")"
 
   local id; id="$(_rollback_id)"
   rig upgrade rollback --id "$id" --confirm "$id"
 
-  [ "$(_sha256 "$TEST_PROJECT/.claude/commands/rig-wrap.md")" = "$edited" ]
-  grep -q "# edited after the upgrade" "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  [ "$(_sha256 "$TEST_PROJECT/.claude/commands/rig-session-end.md")" = "$edited" ]
+  grep -q "# edited after the upgrade" "$TEST_PROJECT/.claude/commands/rig-session-end.md"
 }
 
 @test "rollback: refuses a destination that became a symlink" {
   _upgraded_project
-  local victim="$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  local victim="$TEST_PROJECT/.claude/commands/rig-session-end.md"
   printf 'outside\n' > "$TEMP_DIR/outside.md"
   rm -f "$victim"
   ln -s "$TEMP_DIR/outside.md" "$victim"
@@ -664,7 +664,7 @@ print('ok')
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
-refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-wrap.md')]
+refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-session-end.md')]
 assert refused, d['refused']
 assert 'symlink' in refused[0]['reason'], refused
 print('ok')
@@ -678,7 +678,7 @@ print('ok')
 
 @test "rollback: refuses a destination that became a directory" {
   _upgraded_project
-  local victim="$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  local victim="$TEST_PROJECT/.claude/commands/rig-session-end.md"
   rm -f "$victim"
   mkdir -p "$victim"
 
@@ -686,7 +686,7 @@ print('ok')
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
-refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-wrap.md')]
+refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-session-end.md')]
 assert refused, d['refused']
 print('ok')
 " <<< "$output"

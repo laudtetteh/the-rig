@@ -15,7 +15,7 @@ when you pull a merge commit.
 conversation also contains work in another project, do not update that other
 project's Rig memory, task files, or session records here. For a combined
 handoff after a merge, run `/rig-post-merge` for the merged project first, then run
-`/rig-wrap` for the current project; each command owns only its own project state.
+`/rig-session-end` for the current project; each command owns only its own project state.
 
 If the session includes a batch of related merged PRs, process them as a
 batch ledger without weakening per-PR hygiene: verify each PR number, merge SHA,
@@ -179,7 +179,7 @@ Print a single structured report before executing POST_MERGE_WORKFLOW:
 (omit if this is the only work item)
 
 **ERRORS.md:** [N new entries: short-title-1 | no new entries]
-**Feature docs:** [⚠ overlap — run /rig-refresh-feature-doc X | no overlaps]
+**Feature docs:** [⚠ overlap — run /rig-doc-refresh X | no overlaps]
 **Task file:** [TASK_N_slug.md → moving to done/ | no active task found | task lifecycle omitted]
 
 **Session name:** [suggested: "type desc REF | type desc REF" | already set — appending: "..." | exact recovery pending | unresolved — no final session-file write performed | nothing meaningful shipped, skipped]
@@ -192,7 +192,7 @@ If `/rig-post-merge` is skipped, print instead:
 ## Post-merge report — skipped — [date]
 
 **Reason:** [no merged PR | expected SHA not on the base remote's [BASE_BRANCH] | tracked Rig housekeeping needs a clean base checkout | other concrete reason]
-**Next action:** [merge a PR first | use a clean base checkout without changing this worktree | run /rig-wrap only | other concrete action]
+**Next action:** [merge a PR first | use a clean base checkout without changing this worktree | run /rig-session-end only | other concrete action]
 ```
 
 If the collection phase finds no applicable merged PR, print the skipped report
@@ -329,7 +329,7 @@ that are covered by an existing feature doc.
 5. If any feature docs have matching entry points, say:
    > "⚠ The following feature docs may be stale after this merge:
    > - `[feature-name]` (`$DOCS_DIR/<slug>.md`) — entry points overlap with changed files
-   > Run `/rig-refresh-feature-doc <name>` to re-verify."
+   > Run `/rig-doc-refresh <name>` to re-verify."
    Do not block the rest of /rig-post-merge — this is advisory only.
 6. If no overlap: skip silently.
 
@@ -466,7 +466,7 @@ Complete only through the guarded writer:
   --post-merge-ack-sha="$POST_MERGE_ACK_SHA" "$CONFIRMED_NAME"
 ```
 
-If this is a continuation after `/rig-wrap`, name only work in this active record;
+If this is a continuation after `/rig-session-end`, name only work in this active record;
 preserve the completed parent record and its final name.
 
 ## Flag cleanup
@@ -480,7 +480,7 @@ Saying “skip for current task” leaves the reminder and its merge metadata in
 the exact-session acknowledgement confirms `/rig-post-merge` ran successfully for
 that verified merge SHA. A mismatch leaves the newer reminder intact. The
 owner-recorded workflow lock is released to unblock any
-concurrent `/rig-wrap` or `/rig-post-merge` waiting to run.
+concurrent `/rig-session-end` or `/rig-post-merge` waiting to run.
 
 ---
 

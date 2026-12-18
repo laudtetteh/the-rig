@@ -182,7 +182,7 @@ PY
   run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
   [ "$(grep -c '^pr comment 1 ' "$GH_CALLS")" -eq 1 ]
-  grep -Fq 'rig-watch: stale-reviewed-head=' "$GH_CALLS"
+  grep -Fq 'rig-watch-ci: stale-reviewed-head=' "$GH_CALLS"
 }
 
 @test "board: an ordinary long watch remains read-only" {
@@ -289,11 +289,11 @@ SH
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
-command = (root / 'templates/project/.claude/commands/rig-watch.md').read_text()
+command = (root / 'templates/project/.claude/commands/rig-watch-ci.md').read_text()
 help_text = (root / 'templates/project/.claude/commands/rig-help.md').read_text()
 readme = (root / 'README.md').read_text()
 index = (root / 'docs/INDEX.md').read_text()
-assert '/rig-watch --board' in command
+assert '/rig-watch-ci --board' in command
 assert '--merge --order' in command
 assert 'rig-watch-board.py' in command
 assert '--board' in help_text and 'independently reviewed' in readme

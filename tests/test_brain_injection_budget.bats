@@ -46,13 +46,13 @@ GLOBAL_BYTE_CEILING=14450
 PROJECT_BYTE_CEILING=14050
 
 # #966: command and process bodies are agent instructions read in full, and the
-# largest keep growing. Splitting /rig-wrap and /rig-upgrade is deferred
+# largest keep growing. Splitting /rig-session-end and /rig-self-upgrade is deferred
 # (#807 item 8), so these ceilings are a regrowth guard, not a target budget.
 # Measured on main a410ddf when this guard landed: the tallest command is
-# rig-wrap.md at 123,331 B and the tallest process is UPGRADE_WORKFLOW.md at
+# rig-session-end.md at 123,331 B and the tallest process is UPGRADE_WORKFLOW.md at
 # 66,608 B. Each ceiling adds ~5% headroom (about one ordinary edit) because
-# the measured growth is real: the 2026-12-03 audit recorded rig-wrap.md at
-# 51,190 B and rig-upgrade.md at 94,016 B. A body that crosses its ceiling must
+# the measured growth is real: the 2026-12-03 audit recorded rig-session-end.md at
+# 51,190 B and rig-self-upgrade.md at 94,016 B. A body that crosses its ceiling must
 # be split — or the ceiling raised deliberately in review — never grown past by
 # appending.
 COMMAND_BYTE_CEILING=130000
@@ -318,7 +318,7 @@ REWORDED = {
         "Claude Code's global rules live in `~/.claude/CLAUDE.md` (that layer is Claude Code only); Codex uses its supported global instructions and generated personal skills, and OpenCode has no Rig global layer.",
     "`/rig-post-merge`, `/rig-ship`, and related workflows read this field.":
         "The `rig-post-merge` and `rig-ship` commands, and related workflows, read this field.",
-    "**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.":
+    "**Upgrade commits are not covered by this setting.** When `/rig-self-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.":
         "A 1–3-file Rig upgrade may commit directly only with `direct-push`; 4+ changed files require a branch and PR regardless.",
     # #699 changes the fresh default and applies housekeeping policy to small
     # upgrades. Map each retired directive to its live replacement so the
@@ -337,52 +337,52 @@ REWORDED = {
         "| `github` | GitHub issues required. The `rig-task` command blocks until an issue number is provided (or drafts one and files it after exact approval when `issue-creator: agent`). Ref format: `[#N]`. `gh` CLI used for all PR/issue operations. |",
     "| `none` | No issue tracker. Issue requirement is skipped in `/rig-task`, `/rig-ship`, and commit messages. Use for personal projects or prototypes. |":
         "| `none` | No issue tracker. Issue requirement is skipped in the `rig-task` and `rig-ship` commands, and in commit messages. Use for personal projects or prototypes. |",
-    "**Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:":
-        "**Contribute mode** — opt-in GitHub issue submission via the `rig-gaps --submit` command:",
-    "# Enable once to allow /rig-gaps --submit to post public GitHub issues:":
-        "# Enable once to allow the rig-gaps --submit command to post public GitHub issues:",
-    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.':
-        'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running the `rig-wrap` command.',
-    "Run `/rig-wrap` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.":
-        "Run the `rig-wrap` command now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.",
+    "**Contribute mode** — opt-in GitHub issue submission via `/rig-self-feedback --submit`:":
+        "**Contribute mode** — opt-in GitHub issue submission via the `rig-self-feedback --submit` command:",
+    "# Enable once to allow /rig-self-feedback --submit to post public GitHub issues:":
+        "# Enable once to allow the rig-self-feedback --submit command to post public GitHub issues:",
+    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-session-end`.':
+        'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
+    "Run `/rig-session-end` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.":
+        "Run the `rig-session-end` command now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.",
     'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.':
         'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since the `rig-post-merge` command was last run.',
     "Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway.\" Wait for the user's response before continuing.":
         "Run the `rig-post-merge` command now — or say 'skip post-merge' to proceed anyway.\" Wait for the user's response before continuing.",
-    "**Before touching code** that overlaps with a documented feature, run `/rig-feature-context <feature>` to load the doc into context":
-        "**Before touching code** that overlaps with a documented feature, run the `rig-feature-context` command to load the doc into context",
-    "**After any PR** that changes a documented feature's logic, run `/rig-refresh-feature-doc <feature>` to keep the doc current":
-        "**After any PR** that changes a documented feature's logic, run the `rig-refresh-feature-doc` command to keep the doc current",
-    "**To document a new feature**, run `/rig-doc-feature <feature name>` immediately after researching it — capture the knowledge while it's fresh":
-        "**To document a new feature**, run the `rig-doc-feature` command with the feature name immediately after researching it — capture the knowledge while it's fresh",
+    "**Before touching code** that overlaps with a documented feature, run `/rig-doc-load <feature>` to load the doc into context":
+        "**Before touching code** that overlaps with a documented feature, run the `rig-doc-load` command to load the doc into context",
+    "**After any PR** that changes a documented feature's logic, run `/rig-doc-refresh <feature>` to keep the doc current":
+        "**After any PR** that changes a documented feature's logic, run the `rig-doc-refresh` command to keep the doc current",
+    "**To document a new feature**, run `/rig-doc-write <feature name>` immediately after researching it — capture the knowledge while it's fresh":
+        "**To document a new feature**, run the `rig-doc-write` command with the feature name immediately after researching it — capture the knowledge while it's fresh",
     "New project with no established backlog: `/rig-kickoff` (project mode).":
         "New project with no established backlog: the `rig-kickoff` command (project mode).",
     "Define or configure one unit of work: `/rig-task` (task intake).":
         "Define or configure one unit of work: the `rig-task` command (task intake).",
-    "Execute one task or a simple ordered queue: `/rig-run` (task mode).":
-        "Execute one task or a simple ordered queue: the `rig-run` command (task mode).",
+    "Execute one task or a simple ordered queue: `/rig-execute` (task mode).":
+        "Execute one task or a simple ordered queue: the `rig-execute` command (task mode).",
     "Coordinate multiple tasks with conflicts/dependencies: `/rig-sprint` (sprint mode).":
         "Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).",
-    "A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.":
-        "A task embedded in a `rig-run` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.",
+    "A task embedded in `/rig-execute` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.":
+        "A task embedded in a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.",
     "Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.":
         "Controls how the `rig-post-merge` command handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.",
-    "If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.":
-        "If set to `playwright`, the `rig-review` command runs `npx playwright test` as an additional validation step and includes the result in the review report.",
-    "Included in `/rig-review` reports when set — links review findings to the environment under test.":
-        "Included in the `rig-review` command's reports when set — links review findings to the environment under test.",
-    "Read by `/rig-review` alongside `test-command`.":
-        "Read by the `rig-review` command alongside `test-command`.",
-    "Read by `/rig-review` to validate changes before reviewing the diff.":
-        "Read by the `rig-review` command to validate changes before reviewing the diff.",
-    "Set this once and every future `/rig-review` run uses it automatically.":
-        "Set this once and every future `rig-review` run uses it automatically.",
-    "The `/rig-doc-feature`, `/rig-feature-context`, and `/rig-refresh-feature-doc` commands resolve this path from the repository root.":
-        "The `rig-doc-feature`, `rig-feature-context`, and `rig-refresh-feature-doc` commands resolve this path from the repository root.",
-    "When set, `/rig-gaps --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.":
-        "When set, the `rig-gaps --push` command appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.",
-    "When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.":
-        "When this sentinel file exists, the `rig-gaps --submit` command can create issues in `[UPSTREAM_REPO]` via the `gh` CLI.",
+    "If set to `playwright`, `/rig-review-diff` runs `npx playwright test` as an additional validation step and includes the result in the review report.":
+        "If set to `playwright`, the `rig-review-diff` command runs `npx playwright test` as an additional validation step and includes the result in the review report.",
+    "Included in `/rig-review-diff` reports when set — links review findings to the environment under test.":
+        "Included in the `rig-review-diff` command's reports when set — links review findings to the environment under test.",
+    "Read by `/rig-review-diff` alongside `test-command`.":
+        "Read by the `rig-review-diff` command alongside `test-command`.",
+    "Read by `/rig-review-diff` to validate changes before reviewing the diff.":
+        "Read by the `rig-review-diff` command to validate changes before reviewing the diff.",
+    "Set this once and every future `/rig-review-diff` run uses it automatically.":
+        "Set this once and every future `rig-review-diff` run uses it automatically.",
+    "The `/rig-doc-write`, `/rig-doc-load`, and `/rig-doc-refresh` commands resolve this path from the repository root.":
+        "The `rig-doc-write`, `rig-doc-load`, and `rig-doc-refresh` commands resolve this path from the repository root.",
+    "When set, `/rig-self-feedback --push` appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.":
+        "When set, the `rig-self-feedback --push` command appends unsubmitted gap entries directly to that file instead of requiring manual copy-paste.",
+    "When this sentinel file exists, `/rig-self-feedback --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.":
+        "When this sentinel file exists, the `rig-self-feedback --submit` command can create issues in `[UPSTREAM_REPO]` via the `gh` CLI.",
     # #824: the "How to run locally" example is a placeholder with an opt-in
     # Docker hint, so a project without Docker is not told to run a stack.
     "# Full stack":
@@ -454,17 +454,17 @@ REWORDED_GLOBAL = {
     # #967: a compaction warning mid-task now captures state instead of running a
     # full wrap, which closes out a live session. Each old sentence maps to its
     # replacement so the directive cannot disappear silently.
-    '"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.':
+    '"8% until auto-compact"), run `/rig-session-end` immediately — before the next tool call.':
         '"8% until auto-compact"), capture state before the next tool call: update '
         '`$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` '
         'entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy.',
     "Compaction destroys in-flight context.":
-        "Do not run a full `/rig-wrap` mid-task — it closes out a live session.",
-    "A timely `/rig-wrap` means the next session can resume cleanly.":
+        "Do not run a full `/rig-session-end` mid-task — it closes out a live session.",
+    "A timely `/rig-session-end` means the next session can resume cleanly.":
         "Run it only when the session is actually ending.",
     # #967: the same close-out-at-the-limit instruction in memory discipline.
-    "Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.":
-        "Before ending a session, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.",
+    "Before ending a session or when approaching a context limit, run `/rig-session-end` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.":
+        "Before ending a session, run `/rig-session-end` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.",
     # Decision prompts moved to the shared contract: the two retiring sentences
     # now live as one self-contained shape sentence. The global layer must not
     # dereference a project-only rule file.

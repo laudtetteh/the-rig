@@ -1,21 +1,21 @@
-# Command: /rig-task-inventory
+# Command: /rig-self-task-status
 
 Classify whether the task lifecycle is installed, omitted, or uncertain, from the
 install manifest. The result is `"$REPO/bin/rig" task inventory --json` output
 rendered for the user; this command reads no manifest itself.
 
 **Distinct from `/rig-task`:** `/rig-task` is the intake wizard that creates a
-new task card. `/rig-task-inventory` only reports whether the task component is
+new task card. `/rig-self-task-status` only reports whether the task component is
 installed and healthy; it creates and edits nothing.
 
-Anything else under `task` is still reachable with `/rig-do task ...`;
-`/rig-do` forwards every argument and flag verbatim.
+Anything else under `task` is still reachable with `/rig-cli task ...`;
+`/rig-cli` forwards every argument and flag verbatim.
 
 ## Usage
 
 ```
-/rig-task-inventory
-/rig-task-inventory -h|--help
+/rig-self-task-status
+/rig-self-task-status -h|--help
 ```
 
 ## Resolve the CLI
@@ -40,7 +40,7 @@ This verb is read-only. It reports one of three outcomes:
 
 ## Raw arguments
 
-`/rig-task-inventory -- <raw args>` forwards everything after `--` verbatim to
+`/rig-self-task-status -- <raw args>` forwards everything after `--` verbatim to
 `task inventory`. The escape hatch expects raw flags for the verb, not a repeat
 of flags this command already added: `-- --json` sends `--json --json`, which the
 verb rejects. The verb currently accepts only one `--json`; anything else is the
@@ -48,7 +48,7 @@ CLI's own usage error, and the tokens are not stripped.
 
 ## Help
 
-`/rig-task-inventory --help` or `-h` runs
+`/rig-self-task-status --help` or `-h` runs
 `"$REPO/bin/rig" task inventory --help` and shows the CLI's own text. Do not
 reproduce a flag list.
 

@@ -550,15 +550,15 @@ assert data["hooks"]["Notification"]
 PY
 }
 
-@test "global Claude target installs rig-upgrade bootstrap command" {
+@test "global Claude target installs rig-self-upgrade bootstrap command" {
   local fake_home="$TEMP_DIR/fake-home"
   mkdir -p "$fake_home"
   run env HOME="$fake_home" bash "$INSTALLER" \
     --global-only --global-agent claude --strategy merge
   [ "$status" -eq 0 ]
-  [ -f "$fake_home/.claude/commands/rig-upgrade.md" ]
-  grep -Fq 'Global-first bootstrap' "$fake_home/.claude/commands/rig-upgrade.md"
-  grep -q '  commands/rig-upgrade.md$' "$fake_home/.claude/.rig-global-manifest"
+  [ -f "$fake_home/.claude/commands/rig-self-upgrade.md" ]
+  grep -Fq 'Global-first bootstrap' "$fake_home/.claude/commands/rig-self-upgrade.md"
+  grep -q '  commands/rig-self-upgrade.md$' "$fake_home/.claude/.rig-global-manifest"
 }
 
 @test "rig-notify fails open for CI dumb and unknown events" {
@@ -930,12 +930,12 @@ _status_backlog_count() {
   [ "$result" = "0" ]
 }
 
-# ── Command behavior: /rig-wrap concurrent session guard ──────────────────────────
-# /rig-wrap checks for .wrap-in-progress before doing anything, then creates it.
+# ── Command behavior: /rig-session-end concurrent session guard ──────────────────────────
+# /rig-session-end checks for .wrap-in-progress before doing anything, then creates it.
 # We test the acquire/release cycle in isolation.
 
 _wrap_acquire_lock() {
-  # Mirrors the concurrent session guard in /rig-wrap and /rig-post-merge.
+  # Mirrors the concurrent session guard in /rig-session-end and /rig-post-merge.
   # Returns 0 (lock acquired + sentinel created) or 1 (active lock present).
   local wrap_lock="$1"
   if [[ -f "$wrap_lock" ]]; then
@@ -952,7 +952,7 @@ _wrap_acquire_lock() {
 }
 
 _wrap_release_lock() {
-  # Mirrors the cleanup at the end of /rig-wrap (step 11).
+  # Mirrors the cleanup at the end of /rig-session-end (step 11).
   local wrap_lock="$1"
   rm -f "$wrap_lock"
 }

@@ -90,8 +90,8 @@ age_codex_global() {
 }
 
 age_project() {
-  _age_file "$TEST_PROJECT/.claude/commands/rig-wrap.md" \
-    "$TEST_PROJECT/.rig/memory/.rig-manifest" ".claude/commands/rig-wrap.md"
+  _age_file "$TEST_PROJECT/.claude/commands/rig-session-end.md" \
+    "$TEST_PROJECT/.rig/memory/.rig-manifest" ".claude/commands/rig-session-end.md"
 }
 
 _report_count() {

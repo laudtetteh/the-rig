@@ -187,7 +187,7 @@ PY
 
   rm -rf "$bad"
   mkdir -p "$bad"
-  cp "$COMMAND_DIR/rig-upgrade.md" "$bad/"
+  cp "$COMMAND_DIR/rig-self-upgrade.md" "$bad/"
   run check_marker_blocks "$bad"
   [ "$status" -eq 0 ]
 }
@@ -331,17 +331,17 @@ PY
   [[ "$output" == *"pre-fix.md"* ]] || return 1
   [[ "$output" == *"direct.md"* ]] || return 1
 
-  # The fix itself passes: rig-sweep and rig-upgrade read the sidecar.
+  # The fix itself passes: rig-loose-ends and rig-self-upgrade read the sidecar.
   run check_global_manifest_parses "$COMMAND_DIR"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
-# ── rig-sweep global-layer version (#872) ────────────────────────────────────
+# ── rig-loose-ends global-layer version (#872) ────────────────────────────────────
 
-# Extract the global-layer bash block from rig-sweep.md into $1.
+# Extract the global-layer bash block from rig-loose-ends.md into $1.
 extract_sweep_global_block() {
-  python3 - "$COMMAND_DIR/rig-sweep.md" "$1" <<'PY'
+  python3 - "$COMMAND_DIR/rig-loose-ends.md" "$1" <<'PY'
 from pathlib import Path
 import sys
 
@@ -374,7 +374,7 @@ write_sidecar() {
 EOF
 }
 
-@test "rig-sweep global layer: a default install reports the sidecar version" {
+@test "rig-loose-ends global layer: a default install reports the sidecar version" {
   local home="$BATS_TEST_TMPDIR/home-default" block="$BATS_TEST_TMPDIR/sweep-default.sh"
   mkdir -p "$home"
   write_sidecar "$home/.claude" "1.16.0"
@@ -386,7 +386,7 @@ EOF
   [[ "$output" == *"$home/.agents/.rig-global-manifest: not installed"* ]] || return 1
 }
 
-@test "rig-sweep global layer: a relocated CLAUDE_CONFIG_DIR reports its layer and version" {
+@test "rig-loose-ends global layer: a relocated CLAUDE_CONFIG_DIR reports its layer and version" {
   local home="$BATS_TEST_TMPDIR/home-relocated" root="$BATS_TEST_TMPDIR/claude-config"
   local block="$BATS_TEST_TMPDIR/sweep-relocated.sh"
   mkdir -p "$home"
@@ -405,7 +405,7 @@ EOF
   [[ "$output" == *"$home/.claude/.rig-global-manifest: 1.18.0"* ]] || return 1
 }
 
-@test "rig-sweep global layer: a genuinely absent layer says not installed" {
+@test "rig-loose-ends global layer: a genuinely absent layer says not installed" {
   local home="$BATS_TEST_TMPDIR/home-absent" block="$BATS_TEST_TMPDIR/sweep-absent.sh"
   mkdir -p "$home"
   extract_sweep_global_block "$block"
@@ -417,7 +417,7 @@ EOF
   [[ "$output" != *": unknown"* ]] || return 1
 }
 
-@test "rig-sweep global layer: a corrupt sidecar says unknown, never not installed" {
+@test "rig-loose-ends global layer: a corrupt sidecar says unknown, never not installed" {
   local home="$BATS_TEST_TMPDIR/home-corrupt" block="$BATS_TEST_TMPDIR/sweep-corrupt.sh"
   mkdir -p "$home/.claude"
   printf '# The Rig global manifest\n' > "$home/.claude/.rig-global-manifest"
@@ -430,37 +430,37 @@ EOF
   [[ "$output" != *"$home/.claude/.rig-global-manifest: not installed"* ]] || return 1
 }
 
-@test "generated Codex and OpenCode rig-sweep carry the sidecar read" {
+@test "generated Codex and OpenCode rig-loose-ends carry the sidecar read" {
   local codex="$BATS_TEST_TMPDIR/sweep-codex" opencode="$BATS_TEST_TMPDIR/sweep-opencode"
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
-    --output "$codex" --base-branch main "$COMMAND_DIR/rig-sweep.md"
+    --output "$codex" --base-branch main "$COMMAND_DIR/rig-loose-ends.md"
   [ "$status" -eq 0 ]
   grep -Fq 'CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"' \
-    "$codex/rig-sweep/references/command.md"
+    "$codex/rig-loose-ends/references/command.md"
 
   run env PYTHONPATH="$REPO_ROOT/installer" python3 \
     "$REPO_ROOT/installer/generate-opencode-commands.py" \
-    --output "$opencode" --base-branch main "$COMMAND_DIR/rig-sweep.md"
+    --output "$opencode" --base-branch main "$COMMAND_DIR/rig-loose-ends.md"
   [ "$status" -eq 0 ]
-  grep -Fq 'CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"' "$opencode/rig-sweep.md"
+  grep -Fq 'CLAUDE_SIDECAR="$CLAUDE_MANIFEST.json"' "$opencode/rig-loose-ends.md"
 }
 
 # ── wrap / post-merge behavior spec ───────────────────────────────────────────
 
 @test "wrap.md: contains Wrap report step section" {
-  grep -q "## Wrap report step" "$COMMAND_DIR/rig-wrap.md"
+  grep -q "## Wrap report step" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap checkpoint has an explicit exact-active route that stops before finalization" {
-  run python3 - "$COMMAND_DIR/rig-wrap.md" <<'PY'
+  run python3 - "$COMMAND_DIR/rig-session-end.md" <<'PY'
 import pathlib, sys
 s = pathlib.Path(sys.argv[1]).read_text()
 route = s[s.index('## Checkpoint route'):s.index('> **RIG_DIR resolution:**')]
-for required in ('/rig-wrap --checkpoint', 'confidence: exact', 'state: active',
+for required in ('/rig-session-end --checkpoint', 'confidence: exact', 'state: active',
                  'Checkpoint report', 'before changing any file',
                  'memory workflow-lock acquire --owner-anchor',
                  'memory write-snapshot', 'memory workflow-lock release --token',
-                 '**Stop here.**', 'A later ordinary `/rig-wrap`'):
+                 '**Stop here.**', 'A later ordinary `/rig-session-end`'):
     assert required in route, required
 assert route.index('Checkpoint report') < route.index('memory workflow-lock acquire') < route.index('memory write-snapshot') < route.index('memory workflow-lock release') < route.index('**Stop here.**')
 for skipped in ('obligation clear', 'session completion', 'transcript pruning',
@@ -473,53 +473,53 @@ PY
 }
 
 @test "wrap.md: Wrap report step defines collection phase and report format" {
-  grep -q "Collection phase" "$COMMAND_DIR/rig-wrap.md"
-  grep -q "This session" "$COMMAND_DIR/rig-wrap.md"
-  grep -q "Wrap report —" "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Codex `$rig-wrap` skill' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Session: unresolved — no final session-file write performed' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq '**Final session name:**' "$COMMAND_DIR/rig-wrap.md"
+  grep -q "Collection phase" "$COMMAND_DIR/rig-session-end.md"
+  grep -q "This session" "$COMMAND_DIR/rig-session-end.md"
+  grep -q "Wrap report —" "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'Codex `$rig-session-end` skill' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'Session: unresolved — no final session-file write performed' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq '**Final session name:**' "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: combined-task wrap report is final response" {
-  grep -Fq 'multiple actions and an argument-free final wrap' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'turn must be the Wrap report' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Do not end with an implementation report after a requested final wrap' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Checkpoint report and saved-handoff result' "$COMMAND_DIR/rig-wrap.md"
+  grep -Fq 'multiple actions and an argument-free final wrap' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'turn must be the Wrap report' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'Do not end with an implementation report after a requested final wrap' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'Checkpoint report and saved-handoff result' "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "generated Codex wrap reference preserves the explicit checkpoint route" {
   local generated="$BATS_TEST_TMPDIR/generated"
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
-    --output "$generated" --base-branch main "$COMMAND_DIR/rig-wrap.md"
+    --output "$generated" --base-branch main "$COMMAND_DIR/rig-session-end.md"
   [ "$status" -eq 0 ]
-  [ -f "$generated/rig-wrap/SKILL.md" ]
-  grep -Fq '$rig-wrap --checkpoint' "$generated/rig-wrap/references/command.md"
-  grep -Fq '## Checkpoint route — preserve the exact active session' "$generated/rig-wrap/references/command.md"
-  grep -Fq 'checkpoint_verify_snapshot_identity' "$generated/rig-wrap/references/command.md"
+  [ -f "$generated/rig-session-end/SKILL.md" ]
+  grep -Fq '$rig-session-end --checkpoint' "$generated/rig-session-end/references/command.md"
+  grep -Fq '## Checkpoint route — preserve the exact active session' "$generated/rig-session-end/references/command.md"
+  grep -Fq 'checkpoint_verify_snapshot_identity' "$generated/rig-session-end/references/command.md"
 }
 
 @test "wrap.md: documents project-only scope and unresolved-session degraded mode" {
-  grep -Fq '**Scope:** wrapping [project name] only' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Cross-project work' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'run `/rig-post-merge` first' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'degraded mode' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'fabricate a' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'session UUID' "$COMMAND_DIR/rig-wrap.md"
+  grep -Fq '**Scope:** wrapping [project name] only' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'Cross-project work' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'run `/rig-post-merge` first' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'degraded mode' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'fabricate a' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'session UUID' "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: PROGRESS.md trim executes automatically — no confirmation gate" {
   # Must NOT contain the old 'Trim now?' prompt
-  if grep -q "Trim now?" "$COMMAND_DIR/rig-wrap.md"; then return 1; fi
+  if grep -q "Trim now?" "$COMMAND_DIR/rig-session-end.md"; then return 1; fi
 }
 
 @test "wrap.md: ERRORS.md logging infers from context — no 'ask' prompt" {
   # Must NOT ask the user whether anything unexpected happened
-  if grep -q "Did anything unexpected" "$COMMAND_DIR/rig-wrap.md"; then return 1; fi
+  if grep -q "Did anything unexpected" "$COMMAND_DIR/rig-session-end.md"; then return 1; fi
 }
 
 @test "wrap.md: trim steps reference Wrap report — not standalone confirmations" {
-  grep -q "note in the Wrap report" "$COMMAND_DIR/rig-wrap.md"
+  grep -q "note in the Wrap report" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "post-merge.md: contains Post-merge report step section" {
@@ -554,38 +554,38 @@ PY
   grep -Fq 'work completed before compaction' "$rule"
   grep -Fq 'snapshots, unrelated checkpoints' "$rule"
   grep -Fq 'validated `kind=continuation` parent' "$rule"
-  for file in rig-session-name rig-wrap rig-post-merge; do
+  for file in rig-session-name rig-session-end rig-post-merge; do
     grep -Fq '$RIG_DIR/rules/session-naming.md' "$COMMAND_DIR/$file.md"
     grep -Fq 'session-name suggest --json' "$COMMAND_DIR/$file.md"
     grep -Fq 'Session naming stopped:' "$COMMAND_DIR/$file.md"
   done
 }
 
-@test "rig-upgrade.md: --version separates installed layers from installer checkout" {
-  grep -Fq 'GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"' "$COMMAND_DIR/rig-upgrade.md"
+@test "rig-self-upgrade.md: --version separates installed layers from installer checkout" {
+  grep -Fq 'GLOBAL_MANIFEST="$CLAUDE_CONFIG_ROOT/.rig-global-manifest"' "$COMMAND_DIR/rig-self-upgrade.md"
   # The version metadata lives in the .rig-global-manifest.json sidecar written
   # by write_manifest_metadata(); the text manifest is a hash list with no
   # version header. Reading the sidecar is deliberate and required (#865) —
   # this test previously asserted the opposite and locked in the bug.
-  grep -Fq 'GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'with open(sidecar) as fh:' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'print("not installed")' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'GLOBAL_LAYER_VERSION' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'INSTALLER_CHECKOUT="${RIG_INSTALLER_SRC:-}"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'INSTALLER_BRANCH=$(git -C "$INSTALLER_CHECKOUT" rev-parse --abbrev-ref HEAD' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'INSTALLER_DIRTY="clean"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'INSTALLER_DIRTY="dirty"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'Global installed layer:' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'Preferred installer checkout:' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq '($INSTALLER_CHECKOUT, branch: $INSTALLER_BRANCH, state: $INSTALLER_DIRTY' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'global installed layer is at `$GLOBAL_LAYER_VERSION`' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'Installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'Update the selected checkout' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 're-run `/rig-upgrade --version`' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'GLOBAL_MANIFEST_JSON="$GLOBAL_MANIFEST.json"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'with open(sidecar) as fh:' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'print("not installed")' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'GLOBAL_LAYER_VERSION' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'INSTALLER_CHECKOUT="${RIG_INSTALLER_SRC:-}"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'INSTALLER_BRANCH=$(git -C "$INSTALLER_CHECKOUT" rev-parse --abbrev-ref HEAD' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'INSTALLER_DIRTY="clean"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'INSTALLER_DIRTY="dirty"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'Global installed layer:' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'Preferred installer checkout:' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq '($INSTALLER_CHECKOUT, branch: $INSTALLER_BRANCH, state: $INSTALLER_DIRTY' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'global installed layer is at `$GLOBAL_LAYER_VERSION`' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'Installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'Update the selected checkout' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 're-run `/rig-self-upgrade --version`' "$COMMAND_DIR/rig-self-upgrade.md"
 }
 
 @test "wrap and post-merge stop on external Rig memory permission failure" {
-  for command in rig-wrap rig-post-merge; do
+  for command in rig-session-end rig-post-merge; do
     grep -Fq 'Unable to write Rig memory lock' "$COMMAND_DIR/$command.md"
     grep -Fq 'Operation not permitted' "$COMMAND_DIR/$command.md"
     grep -Fq 'request scoped write approval for $RIG_DIR' "$COMMAND_DIR/$command.md"
@@ -597,7 +597,7 @@ PY
   grep -q 'immediately after the `## Format`' "$COMMAND_DIR/rig-task.md"
   grep -q "Never anchor the insertion to the" "$COMMAND_DIR/rig-task.md"
   grep -q "own prior PROGRESS edit from the same" "$COMMAND_DIR/rig-task.md"
-  grep -Fq '/rig-post-merge` owns the single active-to-done move' "$COMMAND_DIR/rig-run.md"
+  grep -Fq '/rig-post-merge` owns the single active-to-done move' "$COMMAND_DIR/rig-execute.md"
 }
 
 @test "rig-help baseline deny patterns match shipped settings.json" {
@@ -642,24 +642,24 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-gaps.md: quick-add mode uses structured memory helper" {
-  grep -Fq '/rig-gaps --add "short title"' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq '## Quick-add mode (`--add`)' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'memory append-gap' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq -- '--scope "$SCOPE"' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'Do not mark the entry' "$COMMAND_DIR/rig-gaps.md"
+@test "rig-self-feedback.md: quick-add mode uses structured memory helper" {
+  grep -Fq '/rig-self-feedback --add "short title"' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq '## Quick-add mode (`--add`)' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'memory append-gap' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq -- '--scope "$SCOPE"' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'Do not mark the entry' "$COMMAND_DIR/rig-self-feedback.md"
 }
 
-@test "rig-gaps.md: triage mode delegates to validated workflow" {
-  grep -Fq '/rig-gaps --triage' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq '## Triage mode (`--triage`)' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq '$RIG_DIR/processes/RIG_GAPS_TRIAGE.md' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'file-new' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'covered-open' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'covered-closed/stale' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'project-local' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'needs-more-evidence' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq 'separate explicit mutation approval' "$COMMAND_DIR/rig-gaps.md"
+@test "rig-self-feedback.md: triage mode delegates to validated workflow" {
+  grep -Fq '/rig-self-feedback --triage' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq '## Triage mode (`--triage`)' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq '$RIG_DIR/processes/RIG_GAPS_TRIAGE.md' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'file-new' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'covered-open' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'covered-closed/stale' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'project-local' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'needs-more-evidence' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq 'separate explicit mutation approval' "$COMMAND_DIR/rig-self-feedback.md"
 }
 
 @test "new-task workflow uses shipped GitHub issue field for batches" {
@@ -723,13 +723,13 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "generated Codex task ship and rig-gaps retain tracker approval gates" {
+@test "generated Codex task ship and rig-self-feedback retain tracker approval gates" {
   local generated="$BATS_TEST_TMPDIR/tracker-skills"
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$generated" --base-branch main \
-    "$COMMAND_DIR/rig-task.md" "$COMMAND_DIR/rig-ship.md" "$COMMAND_DIR/rig-gaps.md"
+    "$COMMAND_DIR/rig-task.md" "$COMMAND_DIR/rig-ship.md" "$COMMAND_DIR/rig-self-feedback.md"
   [ "$status" -eq 0 ]
-  for command in rig-task rig-ship rig-gaps; do
+  for command in rig-task rig-ship rig-self-feedback; do
     [ -f "$generated/$command/references/command.md" ]
     grep -Fq 'Exact tracker write approval' "$generated/$command/references/command.md"
   done
@@ -746,19 +746,19 @@ PY
     "$REPO_ROOT/docs/customizing.md"
 }
 
-@test "rig-gaps triage process names collect without provider invocation syntax" {
+@test "rig-self-feedback triage process names collect without provider invocation syntax" {
   local process="$REPO_ROOT/templates/project/.rig/processes/RIG_GAPS_TRIAGE.md"
-  grep -Fq 'Run the `rig-gaps --collect` adapter for the active provider first' "$process"
-  if grep -Eq '(^|[^A-Za-z0-9_./-])/(rig-gaps|[$]rig-gaps)' "$process"; then return 1; fi
+  grep -Fq 'Run the `rig-self-feedback --collect` adapter for the active provider first' "$process"
+  if grep -Eq '(^|[^A-Za-z0-9_./-])/(rig-self-feedback|[$]rig-self-feedback)' "$process"; then return 1; fi
 }
 
-@test "rig-run.md surfaces scaffold generator refusals and verifies expected files" {
-  grep -Fq "### Step 2 — Execute tasks in queue order" "$COMMAND_DIR/rig-run.md"
-  grep -Fq "Guard scaffold generators" "$COMMAND_DIR/rig-run.md"
-  grep -Fq "Capture the command exit status and read both stdout and stderr" "$COMMAND_DIR/rig-run.md"
-  grep -Fq "non-empty directory" "$COMMAND_DIR/rig-run.md"
-  grep -Fq "verify every expected file or directory exists" "$COMMAND_DIR/rig-run.md"
-  grep -Fq "Do not report the scaffold as" "$COMMAND_DIR/rig-run.md"
+@test "rig-execute.md surfaces scaffold generator refusals and verifies expected files" {
+  grep -Fq "### Step 2 — Execute tasks in queue order" "$COMMAND_DIR/rig-execute.md"
+  grep -Fq "Guard scaffold generators" "$COMMAND_DIR/rig-execute.md"
+  grep -Fq "Capture the command exit status and read both stdout and stderr" "$COMMAND_DIR/rig-execute.md"
+  grep -Fq "non-empty directory" "$COMMAND_DIR/rig-execute.md"
+  grep -Fq "verify every expected file or directory exists" "$COMMAND_DIR/rig-execute.md"
+  grep -Fq "Do not report the scaffold as" "$COMMAND_DIR/rig-execute.md"
 }
 
 @test "docs index convention is wired into feature doc commands" {
@@ -768,9 +768,9 @@ PY
   grep -Fq 'spikes/' "$COMMAND_DIR/rig-doc-list.md"
   grep -Fq 'agent-ops/' "$COMMAND_DIR/rig-doc-list.md"
   grep -Fq 'not a catch-all bucket' "$COMMAND_DIR/rig-doc-list.md"
-  grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-doc-feature.md"
-  grep -Fq 'Use this command only for product or business feature traces' "$COMMAND_DIR/rig-doc-feature.md"
-  grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-refresh-feature-doc.md"
+  grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-doc-write.md"
+  grep -Fq 'Use this command only for product or business feature traces' "$COMMAND_DIR/rig-doc-write.md"
+  grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-doc-refresh.md"
   grep -Fq 'docs/INDEX.md' "$COMMAND_DIR/rig-help.md"
   # Feature docs belong in the project repository. The one deliberate Rig-docs
   # exception is the retained-helper store (#611): reviewed helper bytes live
@@ -800,45 +800,45 @@ PY
 
 @test "rig-handoff preserves separate explicit consent gates" {
   grep -Fq 'only after the user explicitly agrees' "$COMMAND_DIR/rig-handoff.md"
-  grep -Fq 'ask separately before running `/rig-wrap`' "$COMMAND_DIR/rig-handoff.md"
+  grep -Fq 'ask separately before running `/rig-session-end`' "$COMMAND_DIR/rig-handoff.md"
   grep -Fq 'Run it only after the user explicitly agrees' "$COMMAND_DIR/rig-handoff.md"
 }
 
-@test "rig-upgrade commands: every installer pull targets the installer checkout (#663)" {
+@test "rig-self-upgrade commands: every installer pull targets the installer checkout (#663)" {
   local f
-  for f in "$COMMAND_DIR/rig-upgrade.md" \
+  for f in "$COMMAND_DIR/rig-self-upgrade.md" \
            "$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md" \
-           "$REPO_ROOT/templates/global/commands/rig-upgrade.md"; do
+           "$REPO_ROOT/templates/global/commands/rig-self-upgrade.md"; do
     run grep -nE '&& git pull|^ *git pull' "$f"
     [ "$status" -ne 0 ] || { echo "bare git pull in $f: $output"; return 1; }
   done
-  grep -Fq 'git -C "$INSTALLER_SRC" pull --ff-only origin main' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq 'git -C "$INSTALLER_SRC" pull --ff-only origin main' "$COMMAND_DIR/rig-self-upgrade.md"
   grep -Fq 'git -C "$INSTALLER_SRC" pull --ff-only origin main' "$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
 }
 
-@test "rig-upgrade commands: no force-add, sed manifest splice, mapfile, or hook clobber (#663)" {
+@test "rig-self-upgrade commands: no force-add, sed manifest splice, mapfile, or hook clobber (#663)" {
   local f
-  for f in "$COMMAND_DIR/rig-upgrade.md" \
+  for f in "$COMMAND_DIR/rig-self-upgrade.md" \
            "$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"; do
     run grep -nE 'git add -f \.|sed -i .*\$rel|mapfile -d|cp "\$tpl" "\$dest"' "$f"
     [ "$status" -ne 0 ] || { echo "forbidden pattern in $f: $output"; return 1; }
   done
 }
 
-@test "rig-upgrade commands: .rigpath is read verbatim, never whitespace-stripped (#663)" {
+@test "rig-self-upgrade commands: .rigpath is read verbatim, never whitespace-stripped (#663)" {
   local f
-  for f in "$COMMAND_DIR/rig-upgrade.md" \
+  for f in "$COMMAND_DIR/rig-self-upgrade.md" \
            "$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"; do
     run grep -nE "tr -d '\[:space:\]' < [^|]*rigpath" "$f"
     [ "$status" -ne 0 ] || { echo "whitespace-stripping .rigpath read in $f: $output"; return 1; }
   done
 }
 
-@test "rig-upgrade.md: tracking detection mirrors install.sh rules (#663)" {
-  grep -Fq '"$HOME/.rig/projects/"*' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'TRACKING="local"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'TRACKING_ARGS+=(--rig-dir "$RIG_DIR")' "$COMMAND_DIR/rig-upgrade.md"
-  run grep -F 'if [[ -d "$REPO/.husky" ]]; then TRACKING="external"' "$COMMAND_DIR/rig-upgrade.md"
+@test "rig-self-upgrade.md: tracking detection mirrors install.sh rules (#663)" {
+  grep -Fq '"$HOME/.rig/projects/"*' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'TRACKING="local"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'TRACKING_ARGS+=(--rig-dir "$RIG_DIR")' "$COMMAND_DIR/rig-self-upgrade.md"
+  run grep -F 'if [[ -d "$REPO/.husky" ]]; then TRACKING="external"' "$COMMAND_DIR/rig-self-upgrade.md"
   [ "$status" -ne 0 ]
 }
 
@@ -859,41 +859,41 @@ PY
   grep -Fq 'python3 "$INSTALLER_SRC/installer/repair-stealth.py"' "$wf"
 }
 
-@test "global rig-upgrade.md: asks before switching a non-main installer checkout (#663)" {
-  local g="$REPO_ROOT/templates/global/commands/rig-upgrade.md"
+@test "global rig-self-upgrade.md: asks before switching a non-main installer checkout (#663)" {
+  local g="$REPO_ROOT/templates/global/commands/rig-self-upgrade.md"
   grep -Fq 'INSTALLER_BRANCH=$(git -C "$INSTALLER_SRC" branch --show-current' "$g"
   grep -Fq 'Wait for the user'"'"'s response. Only if they choose to switch' "$g"
   run grep -nE '^  git -C "\$INSTALLER_SRC" checkout main$' "$g"
   [ "$status" -ne 0 ]
 }
 
-@test "rig-upgrade.md: verifies Codex mirrors after command updates" {
-  grep -Fq '.agents/skills/rig-wrap/SKILL.md' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'installer/generate-codex-skills.py' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq -- '--output "$CODEX_STAGE"' "$COMMAND_DIR/rig-upgrade.md"
-  run grep -F -- '--output "$REPO/.agents/skills"' "$COMMAND_DIR/rig-upgrade.md"
+@test "rig-self-upgrade.md: verifies Codex mirrors after command updates" {
+  grep -Fq '.agents/skills/rig-session-end/SKILL.md' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'installer/generate-codex-skills.py' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq -- '--output "$CODEX_STAGE"' "$COMMAND_DIR/rig-self-upgrade.md"
+  run grep -F -- '--output "$REPO/.agents/skills"' "$COMMAND_DIR/rig-self-upgrade.md"
   [ "$status" -ne 0 ]
-  grep -Fq -- '--base-branch "$BASE_BRANCH"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq -- '--skills-source "$INSTALLER_SRC/templates/project/.claude/skills"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq '"${CODEX_COMMAND_SOURCES[@]}"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'Do not patch generated `.agents/skills/*/references/command.md` files by hand' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'PROJECT_TARGETS_FILE="$RIG_DIR/install-targets.json"' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'CODEX_INFRA_STATUS' "$COMMAND_DIR/rig-upgrade.md"
-  grep -Fq 'bin/rig session retrofit --agent codex --from-env --source resume --json' "$COMMAND_DIR/rig-upgrade.md"
+  grep -Fq -- '--base-branch "$BASE_BRANCH"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq -- '--skills-source "$INSTALLER_SRC/templates/project/.claude/skills"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq '"${CODEX_COMMAND_SOURCES[@]}"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'Do not patch generated `.agents/skills/*/references/command.md` files by hand' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'PROJECT_TARGETS_FILE="$RIG_DIR/install-targets.json"' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'CODEX_INFRA_STATUS' "$COMMAND_DIR/rig-self-upgrade.md"
+  grep -Fq 'bin/rig session retrofit --agent codex --from-env --source resume --json' "$COMMAND_DIR/rig-self-upgrade.md"
 }
 
 # ── PR description freshness ───────────────────────────────────────────────────
 
 @test "wrap.md: contains PR description freshness step" {
-  grep -q "## PR description freshness step" "$COMMAND_DIR/rig-wrap.md"
+  grep -q "## PR description freshness step" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: PR freshness checks final diff claims, not commit-subject substrings" {
-  grep -q "Do not infer freshness from the commit-subject substring check alone" "$COMMAND_DIR/rig-wrap.md"
+  grep -q "Do not infer freshness from the commit-subject substring check alone" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: PR freshness step skips silently when no open PR" {
-  grep -q "skip silently" "$COMMAND_DIR/rig-wrap.md"
+  grep -q "skip silently" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "rig-ship.md: Step 9 compares commits against existing PR description before prompting" {
@@ -904,11 +904,11 @@ PY
   grep -qE "chore\(memory\)" "$COMMAND_DIR/rig-ship.md"
 }
 
-@test "rig-review.md: requires dependency impact analysis before findings" {
-  grep -Fq "## Step 4.5 — Dependency impact analysis" "$COMMAND_DIR/rig-review.md"
-  grep -Fq "Canonical sources and generated artifacts" "$COMMAND_DIR/rig-review.md"
-  grep -Fq "Upstream/downstream install and upgrade paths" "$COMMAND_DIR/rig-review.md"
-  grep -Fq "Dependency impact gaps" "$COMMAND_DIR/rig-review.md"
+@test "rig-review-diff.md: requires dependency impact analysis before findings" {
+  grep -Fq "## Step 4.5 — Dependency impact analysis" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq "Canonical sources and generated artifacts" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq "Upstream/downstream install and upgrade paths" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq "Dependency impact gaps" "$COMMAND_DIR/rig-review-diff.md"
 }
 
 @test "rig-ship.md: dependency impact gate is blocking and feeds PR evidence" {
@@ -976,8 +976,8 @@ PY
   grep -Fq "PR head branch" "$COMMAND_DIR/rig-ship.md"
 }
 
-@test "rig-review and rig-ship discover PR validation candidates safely" {
-  for command in rig-review rig-ship; do
+@test "rig-review-diff and rig-ship discover PR validation candidates safely" {
+  for command in rig-review-diff rig-ship; do
     grep -Fq "Local verification" "$COMMAND_DIR/$command.md"
     grep -Fq "Validation" "$COMMAND_DIR/$command.md"
     grep -Fq "Test plan" "$COMMAND_DIR/$command.md"
@@ -994,7 +994,7 @@ PY
 }
 
 @test "wrap and post-merge try ended-record retrofit before degraded mode" {
-  for command in rig-wrap rig-post-merge; do
+  for command in rig-session-end rig-post-merge; do
     grep -Fq 'session retrofit --agent codex --from-env --source resume --json' "$COMMAND_DIR/$command.md"
     grep -Fq 'session retrofit --agent claude --from-env --source resume --json' "$COMMAND_DIR/$command.md"
     grep -Fq 'active continuation' "$COMMAND_DIR/$command.md"
@@ -1002,20 +1002,20 @@ PY
   done
 }
 
-@test "rig-gaps.md: quick-add mode resolves REPO before helper invocation" {
-  grep -Fq 'REPO=$(git rev-parse --show-toplevel)' "$COMMAND_DIR/rig-gaps.md"
-  grep -Fq '"$REPO/bin/rig" memory append-gap' "$COMMAND_DIR/rig-gaps.md"
+@test "rig-self-feedback.md: quick-add mode resolves REPO before helper invocation" {
+  grep -Fq 'REPO=$(git rev-parse --show-toplevel)' "$COMMAND_DIR/rig-self-feedback.md"
+  grep -Fq '"$REPO/bin/rig" memory append-gap' "$COMMAND_DIR/rig-self-feedback.md"
 }
 
 @test "sprint and connector adapters invoke the repository-local Rig CLI" {
   local sprint_skill="$REPO_ROOT/templates/project/.codex/skills/rig-sprint/SKILL.md"
-  for adapter in "$COMMAND_DIR/rig-sprint.md" "$COMMAND_DIR/rig-connector-preflight.md" "$sprint_skill"; do
+  for adapter in "$COMMAND_DIR/rig-sprint.md" "$COMMAND_DIR/rig-connector-check.md" "$sprint_skill"; do
     grep -Fq 'REPO=$(git rev-parse --show-toplevel)' "$adapter"
     grep -Fq '"$REPO/bin/rig"' "$adapter"
   done
   grep -Fq '"$REPO/bin/rig" sprint audit|plan|status --json' "$COMMAND_DIR/rig-sprint.md"
   grep -Fq '"$REPO/bin/rig" sprint audit|plan|status --json' "$sprint_skill"
-  grep -Fq '"$REPO/bin/rig" connector preflight' "$COMMAND_DIR/rig-connector-preflight.md"
+  grep -Fq '"$REPO/bin/rig" connector preflight' "$COMMAND_DIR/rig-connector-check.md"
 }
 
 @test "project brain points feature docs to the repository in every tracking mode" {
@@ -1023,12 +1023,12 @@ PY
   grep -Fq 'including stealth and external installs' "$brain"
   grep -Fq 'project repository' "$brain"
   grep -Fq '`<repo>/docs/features/`' "$brain"
-  grep -Fq '`rig-feature-context`' "$brain"
+  grep -Fq '`rig-doc-load`' "$brain"
   if grep -Fq '/feature-doc`' "$brain"; then return 1; fi
   if grep -Fq '$RIG_DIR/docs/features/' "$brain"; then return 1; fi
   grep -Fq 'Transcript pruning is unavailable' "$brain"
   grep -Fq 'no retention setting' "$brain"
-  grep -Fq 'automatic transcript scanning and permission promotion are disabled' "$COMMAND_DIR/rig-wrap.md"
+  grep -Fq 'automatic transcript scanning and permission promotion are disabled' "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "PR template captures dependency impact evidence" {
@@ -1046,13 +1046,13 @@ PY
 }
 
 @test "wrap.md: transcript pruning reads no retention setting and skips ambiguous paths" {
-  run grep -q "transcript-retention-days" "$COMMAND_DIR/rig-wrap.md"
+  run grep -q "transcript-retention-days" "$COMMAND_DIR/rig-session-end.md"
   [ "$status" -ne 0 ]
-  run grep -Fq '$HOME/.claude/projects' "$COMMAND_DIR/rig-wrap.md"
+  run grep -Fq '$HOME/.claude/projects' "$COMMAND_DIR/rig-session-end.md"
   [ "$status" -ne 0 ]
-  grep -Fq 'Codex has no documented project-scoped transcript directory' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'Claude project directory mapping can collide' "$COMMAND_DIR/rig-wrap.md"
-  run grep -Fq 'find "$TRANSCRIPT_DIR"' "$COMMAND_DIR/rig-wrap.md"
+  grep -Fq 'Codex has no documented project-scoped transcript directory' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'Claude project directory mapping can collide' "$COMMAND_DIR/rig-session-end.md"
+  run grep -Fq 'find "$TRANSCRIPT_DIR"' "$COMMAND_DIR/rig-session-end.md"
   [ "$status" -ne 0 ]
 }
 
@@ -1130,7 +1130,7 @@ SH
   printf '{"lifecycle":{"state":"active"},"created_at":"2026-11-20","names":{"tentative":"review"}}\n' \
     > "$rig/memory/sessions/session-test.json"
   local block
-  block="$(sed -n '/^# orphan-session-scan:start$/,/^# orphan-session-scan:end$/p' "$COMMAND_DIR/rig-wrap.md")"
+  block="$(sed -n '/^# orphan-session-scan:start$/,/^# orphan-session-scan:end$/p' "$COMMAND_DIR/rig-session-end.md")"
   run env RIG_DIR="$rig" bash -c "$block"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Orphan session (active, unwrapped): review"* ]] || return 1
@@ -1157,7 +1157,7 @@ PY
 }
 
 @test "task completion has one post-merge owner across run and ship" {
-  python3 - "$COMMAND_DIR/rig-run.md" "$COMMAND_DIR/rig-ship.md" \
+  python3 - "$COMMAND_DIR/rig-execute.md" "$COMMAND_DIR/rig-ship.md" \
     "$REPO_ROOT/templates/project/.rig/processes/NEW_TASK_WORKFLOW.md" \
     "$REPO_ROOT/templates/project/.rig/processes/SHIP_WORKFLOW.md" \
     "$COMMAND_DIR/rig-post-merge.md" <<'PY'
@@ -1175,11 +1175,11 @@ PY
 
 @test "review and workflow docs use remote base, resolved directories, and project CLI" {
   local process="$REPO_ROOT/templates/project/.rig/processes"
-  grep -Fq 'git fetch "$REMOTE" "$BASE" || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'git diff --stat "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'git diff "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review.md"
-  grep -Fq 'DOCS_DIR="$REPO/docs"' "$COMMAND_DIR/rig-wrap.md"
+  grep -Fq 'git fetch "$REMOTE" "$BASE" || exit 1' "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq 'git diff --stat "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq 'git diff --name-only "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq 'git diff "$REMOTE/$BASE"...HEAD || exit 1' "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq 'DOCS_DIR="$REPO/docs"' "$COMMAND_DIR/rig-session-end.md"
   grep -Fq 'DOCS_DIR="$REPO/docs"' "$COMMAND_DIR/rig-post-merge.md"
   grep -Fq 'bin/rig session resolve --json' "$REPO_ROOT/templates/project/.rig/memory/PROGRESS.md"
   grep -Fq '`confidence: exact`' "$REPO_ROOT/templates/project/.rig/memory/PROGRESS.md"
@@ -1189,21 +1189,21 @@ PY
 }
 
 @test "wrap.md: contains Permission scan opt-in section" {
-  grep -q "## Permission scan (opt-in)" "$COMMAND_DIR/rig-wrap.md"
+  grep -q "## Permission scan (opt-in)" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: permission scan checks .fewer-prompts-enabled sentinel" {
-  grep -q ".fewer-prompts-enabled" "$COMMAND_DIR/rig-wrap.md"
+  grep -q ".fewer-prompts-enabled" "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: legacy permission sentinel reports disabled automatic promotion" {
-  grep -Fq 'Permission scan skipped: Claude transcript directory mapping can collide' "$COMMAND_DIR/rig-wrap.md"
-  grep -Fq 'automatic transcript scanning and permission promotion are disabled' "$COMMAND_DIR/rig-wrap.md"
+  grep -Fq 'Permission scan skipped: Claude transcript directory mapping can collide' "$COMMAND_DIR/rig-session-end.md"
+  grep -Fq 'automatic transcript scanning and permission promotion are disabled' "$COMMAND_DIR/rig-session-end.md"
 }
 
 @test "wrap.md: permission scan block reads no transcript or settings file" {
   local block
-  block="$(sed -n '/^# permission-scan:start$/,/^# permission-scan:end$/p' "$COMMAND_DIR/rig-wrap.md")"
+  block="$(sed -n '/^# permission-scan:start$/,/^# permission-scan:end$/p' "$COMMAND_DIR/rig-session-end.md")"
   [[ "$block" != *"jsonl"* ]] || return 1
   [[ "$block" != *"settings.json"* ]] || return 1
   [[ "$block" != *"python"* ]] || return 1
@@ -1217,7 +1217,7 @@ PY
 # contract is provider-specific: OpenCode has a native `question` tool, Claude
 # Code has `AskUserQuestion`, and Codex prints a fallback block. These checks
 # fail closed when a command drops the pointer, a decision block is malformed,
-# or /rig-sweep stops offering numbered, committable actions.
+# or /rig-loose-ends stops offering numbered, committable actions.
 
 check_decision_contract() {
   python3 - "$1" <<'PY'
@@ -1473,11 +1473,11 @@ for required in ("## Step 8 — Actions", "$RIG_DIR/rules/decision-prompts.md",
                  "No action runs before the selection",
                  "No actions selected. Nothing was written."):
     if required not in text:
-        problems.append("rig-sweep.md: missing %r" % required)
+        problems.append("rig-loose-ends.md: missing %r" % required)
 
 starts = [i for i, line in enumerate(lines) if line.strip().startswith("ACTIONS — ")]
 if not starts:
-    problems.append("rig-sweep.md: no ACTIONS block")
+    problems.append("rig-loose-ends.md: no ACTIONS block")
 else:
     index = starts[0]
     closer = index + 1
@@ -1486,17 +1486,17 @@ else:
     body = [line.strip() for line in lines[index + 1:closer] if line.strip()]
     entries = [match for match in (option.match(line) for line in body) if match]
     if len(entries) < 2:
-        problems.append("rig-sweep.md: ACTIONS has no numbered entries")
+        problems.append("rig-loose-ends.md: ACTIONS has no numbered entries")
     else:
         if "(Recommended)" not in entries[0].group(2):
-            problems.append("rig-sweep.md: the first action is not marked (Recommended)")
+            problems.append("rig-loose-ends.md: the first action is not marked (Recommended)")
         if not entries[-1].group(2).startswith("Type your own action:"):
-            problems.append("rig-sweep.md: the free-form action is not last")
+            problems.append("rig-loose-ends.md: the free-form action is not last")
         for match in entries[:-1]:
             if "Type your own action" in match.group(2):
-                problems.append("rig-sweep.md: the free-form action is not last")
+                problems.append("rig-loose-ends.md: the free-form action is not last")
         if "exact command or edit" not in text:
-            problems.append("rig-sweep.md: actions do not name the exact command or edit")
+            problems.append("rig-loose-ends.md: actions do not name the exact command or edit")
 
 if problems:
     print("\n".join(problems))
@@ -1543,7 +1543,7 @@ PY
 
   rm -rf "$bad"
   mkdir -p "$bad"
-  cp "$COMMAND_DIR/rig-sweep.md" "$bad/"
+  cp "$COMMAND_DIR/rig-loose-ends.md" "$bad/"
   run decision_blocks_check "$bad"
   [ "$status" -eq 0 ]
 }
@@ -1552,11 +1552,11 @@ PY
   run decision_refs_check "$COMMAND_DIR" "$DECISION_CONTRACT"
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 
-  # Seed against a real command: remove rig-recon's decision block and put the
+  # Seed against a real command: remove rig-explore's decision block and put the
   # reviewer's bare prose question in its place. Both guards must fail.
   local seed="$BATS_TEST_TMPDIR/ask-seed"
   mkdir -p "$seed"
-  python3 - "$COMMAND_DIR/rig-recon.md" "$seed/rig-recon.md" <<'PY'
+  python3 - "$COMMAND_DIR/rig-explore.md" "$seed/rig-explore.md" <<'PY'
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 start = text.index("If no argument is given")
@@ -1566,10 +1566,10 @@ open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
   run decision_refs_check "$seed" "$DECISION_CONTRACT"
   [ "$status" -ne 0 ]
-  case "$output" in *"rig-recon.md"*) ;; *) return 1 ;; esac
+  case "$output" in *"rig-explore.md"*) ;; *) return 1 ;; esac
   run bare_question_check "$seed"
   [ "$status" -ne 0 ]
-  case "$output" in *"rig-recon.md"*) ;; *) return 1 ;; esac
+  case "$output" in *"rig-explore.md"*) ;; *) return 1 ;; esac
 }
 
 @test "command files contain no bare question outside a decision block" {
@@ -1580,7 +1580,7 @@ PY
   # question is injected mid-file. The reference cannot hide the regression.
   local seed="$BATS_TEST_TMPDIR/bare-mid"
   mkdir -p "$seed"
-  python3 - "$COMMAND_DIR/rig-sweep.md" "$seed/rig-sweep.md" <<'PY'
+  python3 - "$COMMAND_DIR/rig-loose-ends.md" "$seed/rig-loose-ends.md" <<'PY'
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 marker = "## Step 4 — Repo state"
@@ -1589,11 +1589,11 @@ open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
   run bare_question_check "$seed"
   [ "$status" -ne 0 ]
-  case "$output" in *"rig-sweep.md"*) ;; *) return 1 ;; esac
+  case "$output" in *"rig-loose-ends.md"*) ;; *) return 1 ;; esac
 
   # The same copy without the injected question passes.
-  cp "$COMMAND_DIR/rig-sweep.md" "$seed/clean-rig-sweep.md"
-  rm -f "$seed/rig-sweep.md"
+  cp "$COMMAND_DIR/rig-loose-ends.md" "$seed/clean-rig-sweep.md"
+  rm -f "$seed/rig-loose-ends.md"
   run bare_question_check "$seed"
   [ "$status" -eq 0 ]
 }
@@ -1616,8 +1616,8 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep ends with numbered, recommended-first committable actions" {
-  run sweep_actions_check "$COMMAND_DIR/rig-sweep.md"
+@test "rig-loose-ends ends with numbered, recommended-first committable actions" {
+  run sweep_actions_check "$COMMAND_DIR/rig-loose-ends.md"
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 
   # Derive the seed from the current real command by deleting its Step 8
@@ -1626,7 +1626,7 @@ PY
   # removes exactly that section and nothing else.
   local seed="$BATS_TEST_TMPDIR/sweep-seed"
   mkdir -p "$seed"
-  python3 - "$COMMAND_DIR/rig-sweep.md" "$seed/rig-sweep.md" <<'PY'
+  python3 - "$COMMAND_DIR/rig-loose-ends.md" "$seed/rig-loose-ends.md" <<'PY'
 import sys
 
 text = open(sys.argv[1], encoding="utf-8").read()
@@ -1637,8 +1637,8 @@ if end < 0:
     raise SystemExit("Step 8 is not followed by another section")
 open(sys.argv[2], "w", encoding="utf-8").write(text[:start] + text[end + 1:])
 PY
-  if grep -q '## Step 8 — Actions' "$seed/rig-sweep.md"; then return 1; fi
-  run sweep_actions_check "$seed/rig-sweep.md"
+  if grep -q '## Step 8 — Actions' "$seed/rig-loose-ends.md"; then return 1; fi
+  run sweep_actions_check "$seed/rig-loose-ends.md"
   [ "$status" -ne 0 ]
   case "$output" in *"no ACTIONS block"*|*"Step 8"*) ;; *) return 1 ;; esac
 }

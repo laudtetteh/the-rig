@@ -229,14 +229,14 @@ PY
   cp "$REPO_ROOT/templates/project/bin/rig-connector-preflight" "$primary/bin/rig-connector-preflight"
   cp "$REPO_ROOT/templates/project/bin/rig-tab-title-watch" "$primary/bin/rig-tab-title-watch"
   chmod +x "$primary/bin/rig"
-  for name in rig rig-path.py rig-sprint rig-connector-preflight rig-tab-title-watch; do
+  for name in rig rig-path.py rig-sprint rig-connector-check rig-tab-title-watch; do
     printf 'hash  bin/%s\n' "$name" >> "$rig/memory/.rig-manifest"
   done
   printf 'sensitive\n' > "$BATS_TEST_TMPDIR/secret"
   printf 'hash  bin/../../secret\n' >> "$rig/memory/.rig-manifest"
   run bash -c 'cd "$1" && "$2" worktree bootstrap' bash "$linked" "$primary/bin/rig"
   [ "$status" -eq 0 ]
-  for name in rig rig-path.py rig-sprint rig-connector-preflight rig-tab-title-watch; do
+  for name in rig rig-path.py rig-sprint rig-connector-check rig-tab-title-watch; do
     [ -f "$linked/bin/$name" ]
   done
   [ ! -e "$BATS_TEST_TMPDIR/elsewhere/secret" ]

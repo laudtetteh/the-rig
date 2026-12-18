@@ -1,4 +1,4 @@
-# Command: /rig-upgrade
+# Command: /rig-self-upgrade
 
 Run The Rig upgrade workflow from the latest local installer source, not from a
 possibly stale project-installed command.
@@ -92,7 +92,7 @@ export RIG_INSTALLER_SRC="$INSTALLER_SRC"
 6. Read and follow the latest project upgrade command from:
 
 ```bash
-$INSTALLER_SRC/templates/project/.claude/commands/rig-upgrade.md
+$INSTALLER_SRC/templates/project/.claude/commands/rig-self-upgrade.md
 ```
 
 Use that file as the authoritative workflow for this run, including all flags

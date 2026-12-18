@@ -7,7 +7,7 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
-  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
+  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md"
   TEST_ROOT="$(mktemp -d)"
   REPO="$TEST_ROOT/repo"
   RIG="$TEST_ROOT/rig"
@@ -612,7 +612,7 @@ PY
   grep -Fq 'WRAP_ARTIFACT_LOCK_TOKEN' "$WRAP"
   grep -Fq 'git check-ignore' "$WRAP"
   grep -Fq '**Agent artifacts:**' "$WRAP"
-  grep -Fq '/rig-wrap --clean-artifacts' "$WRAP"
+  grep -Fq '/rig-session-end --clean-artifacts' "$WRAP"
 }
 
 @test "generated Codex and OpenCode copies preserve the artifact step" {
@@ -621,15 +621,15 @@ PY
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$codex" --base-branch main "$WRAP"
   [ "$status" -eq 0 ]
-  [ -f "$codex/rig-wrap/SKILL.md" ]
-  grep -Fq '## Agent artifact cleanup — session-owned only' "$codex/rig-wrap/references/command.md"
-  grep -Fq '# artifact-cleanup:start' "$codex/rig-wrap/references/command.md"
+  [ -f "$codex/rig-session-end/SKILL.md" ]
+  grep -Fq '## Agent artifact cleanup — session-owned only' "$codex/rig-session-end/references/command.md"
+  grep -Fq '# artifact-cleanup:start' "$codex/rig-session-end/references/command.md"
 
   run python3 "$REPO_ROOT/installer/generate-opencode-commands.py" \
     --output "$opencode" --base-branch main "$WRAP"
   [ "$status" -eq 0 ]
-  grep -Fq '## Agent artifact cleanup — session-owned only' "$opencode/rig-wrap.md"
-  grep -Fq '# artifact-cleanup:start' "$opencode/rig-wrap.md"
+  grep -Fq '## Agent artifact cleanup — session-owned only' "$opencode/rig-session-end.md"
+  grep -Fq '# artifact-cleanup:start' "$opencode/rig-session-end.md"
 }
 
 @test "public docs describe the artifact review surface" {

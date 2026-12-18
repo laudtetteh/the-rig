@@ -504,7 +504,7 @@ PY
   [ -f "$TEST_PROJECT/.codex/hooks.json" ]
   [ -x "$TEST_PROJECT/.codex/hooks/rig-adapter.sh" ]
   [ -f "$TEST_PROJECT/.codex/config.toml" ]
-  [ -f "$TEST_PROJECT/.agents/skills/rig-wrap/SKILL.md" ]
+  [ -f "$TEST_PROJECT/.agents/skills/rig-session-end/SKILL.md" ]
   /usr/bin/grep -q '"agents":\["claude","codex"\]' "$TEST_PROJECT/.rig/install-targets.json"
 }
 

@@ -182,22 +182,22 @@ PY
 import json, sys
 data = json.loads(sys.argv[1])
 names = {s["name"] for s in data["skills"]}
-assert "rig-doc-feature" not in names
+assert "rig-doc-write" not in names
 assert "feature-docs" in data["opt_in_not_installed"]
 assert "contribute" in data["opt_in_not_installed"]
 PY
 
   # With the flag, the command appears and is labelled opt-in.
-  printf '# Command: /rig-doc-feature\n\nWrite a feature doc.\n' > "$repo/.claude/commands/rig-doc-feature.md"
+  printf '# Command: /rig-doc-write\n\nWrite a feature doc.\n' > "$repo/.claude/commands/rig-doc-write.md"
   write_manifest "$rig/memory/.rig-manifest" \
-    ".claude/commands/rig-task.md" ".claude/commands/rig-doc-feature.md"
+    ".claude/commands/rig-task.md" ".claude/commands/rig-doc-write.md"
   run_inventory "$repo" "$rig"
   [ "$status" -eq 0 ]
   python3 - "$output" <<'PY'
 import json, sys
 data = json.loads(sys.argv[1])
 by_name = {s["name"]: s for s in data["skills"]}
-assert by_name["rig-doc-feature"]["opt_in"] == "feature-docs"
+assert by_name["rig-doc-write"]["opt_in"] == "feature-docs"
 assert "feature-docs" not in data["opt_in_not_installed"]
 PY
 }
@@ -399,14 +399,14 @@ PY
   local repo="$TEST_ROOT/repo" rig="$TEST_ROOT/rig"
   local claude="$TEST_ROOT/claude-config" codex="$TEST_ROOT/codex-home"
   mkdir -p "$repo/.claude/commands" "$rig/memory" \
-    "$claude/skills/rig-review" "$codex/skills/rig-debug"
+    "$claude/skills/rig-review-diff" "$codex/skills/rig-debug"
   printf '# Command: /rig-task\n\nStart a new unit of work.\n' > "$repo/.claude/commands/rig-task.md"
   write_manifest "$rig/memory/.rig-manifest" ".claude/commands/rig-task.md"
-  printf -- '---\nname: rig-review\ndescription: Review a change.\n---\n\nBody.\n' \
-    > "$claude/skills/rig-review/SKILL.md"
+  printf -- '---\nname: rig-review-diff\ndescription: Review a change.\n---\n\nBody.\n' \
+    > "$claude/skills/rig-review-diff/SKILL.md"
   printf -- '---\nname: rig-debug\ndescription: Debug a failure.\n---\n\nBody.\n' \
     > "$codex/skills/rig-debug/SKILL.md"
-  write_manifest "$claude/.rig-global-manifest" "skills/rig-review/SKILL.md"
+  write_manifest "$claude/.rig-global-manifest" "skills/rig-review-diff/SKILL.md"
   # A relocated Codex root records root-relative "skills/..." rows.
   write_manifest "$codex/.rig-global-manifest" "skills/rig-debug/SKILL.md"
 
@@ -416,9 +416,9 @@ PY
   python3 - "$output" <<'PY'
 import json, sys
 rows = {row["name"]: row for row in json.loads(sys.argv[1])["skills"]}
-assert rows["rig-review"]["scope"] == "global", rows["rig-review"]
-assert rows["rig-review"]["providers"] == {"claude": True, "codex": False, "opencode": False}
-assert rows["rig-review"]["purpose"] == "Review a change.", rows["rig-review"]
+assert rows["rig-review-diff"]["scope"] == "global", rows["rig-review-diff"]
+assert rows["rig-review-diff"]["providers"] == {"claude": True, "codex": False, "opencode": False}
+assert rows["rig-review-diff"]["purpose"] == "Review a change.", rows["rig-review-diff"]
 assert rows["rig-debug"]["scope"] == "global", rows["rig-debug"]
 assert rows["rig-debug"]["providers"] == {"claude": False, "codex": True, "opencode": False}
 assert rows["rig-debug"]["purpose"] == "Debug a failure.", rows["rig-debug"]

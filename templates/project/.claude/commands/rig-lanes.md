@@ -42,7 +42,7 @@ that session.
 | `--fixes-first` \| `--feature <slug>` \| `--chore` | Work-type ordering; fixes first unless another type is named | `--fixes-first` |
 | `--include #N,#M` / `--exclude #N` | Restrict or skip work | all board work |
 | `--watch always\|off\|once` | Persistent watcher, none, or a single classification pass | `always` |
-| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch --interval` / `--idle-interval` | 120 / 300 |
+| `--watch-interval N` / `--idle-interval N` | Pending / terminal cadence in seconds; mapped to `/rig-watch-ci --interval` / `--idle-interval` | 120 / 300 |
 | `--max-open-prs N` | Stop *opening* PRs beyond N (review-queue guard). Does not limit lanes or CI runs | 8 |
 | `--max-active-ci N` | Maximum concurrent **PR** matrix runs staged in CI. Main/push runs do not count. A finished lane commits locally and parks its branch until a PR slot frees. Range 1–6 | 3 |
 | `--ci-queue-wait N` | Stop staging new PR runs when any run has waited more than N minutes to start | 5 |
@@ -75,12 +75,12 @@ first and expect one rebuild.
    file batch onto one branch.
 4. **Operate** — dispatch, focused checks only, commit gate, independent review
    at the exact head, merge gate.
-5. **Watch** — delegate to the canonical persistent `/rig-watch` default (no
+5. **Watch** — delegate to the canonical persistent `/rig-watch-ci` default (no
    `--pr`), which watches every open PR, registers its watcher, and dedupes
    check runs to the newest attempt. One watcher, one status table, one change
-   log. If the installed `/rig-watch` lacks all-open-PR discovery, the
+   log. If the installed `/rig-watch-ci` lacks all-open-PR discovery, the
    `.rig-watch` registry, or newest-attempt dedupe, stop and tell the user to
-   run `/rig-upgrade` (requires #1069 or later); never fall back to per-PR pollers. Restart a stopped watcher before reporting.
+   run `/rig-self-upgrade` (requires #1069 or later); never fall back to per-PR pollers. Restart a stopped watcher before reporting.
 6. **Refill** — before every report, re-read the board and dispatch the next
    non-overlapping item. If none can start, name the exact constraint.
 7. **Close out** — stop this session's watchers, write the final board, and hand
@@ -214,7 +214,7 @@ Act on the verdict:
 - **`stop-first`** — the live watcher does not watch the full queue. Stop it with
   `SIGTERM`, wait for it to exit, then start exactly one all-open watcher. Never
   leave two running.
-- **`start reason=none`** — start exactly one watcher with the `/rig-watch` Step 3
+- **`start reason=none`** — start exactly one watcher with the `/rig-watch-ci` Step 3
   recipe; say `Watcher: started (none running)`.
 - **`start reason=max-age`** — the 8 h `--max-age` bound expired. That is a bound,
   not a failure: start one watcher, keep the prior status file as evidence, and
@@ -240,13 +240,13 @@ recording the obligation in the owning task card and say what could not be
 checked. Do not query an unrelated repository or invent PR state.
 
 The watcher is also a hard dependency. `/rig-lanes` requires the all-open-PR
-`/rig-watch` from #1069 or later, including its `$RIG_DIR/memory/.rig-watch/`
-registry and newest-attempt check dedupe. An older one-shot `/rig-watch` is not
-compatible: fail closed and tell the user to run `/rig-upgrade`. Do not use
+`/rig-watch-ci` from #1069 or later, including its `$RIG_DIR/memory/.rig-watch/`
+registry and newest-attempt check dedupe. An older one-shot `/rig-watch-ci` is not
+compatible: fail closed and tell the user to run `/rig-self-upgrade`. Do not use
 `--board` as the lanes watcher, and do not claim dedupe for `--board` mode.
 
-`--watch-interval` maps to `/rig-watch --interval`; `--idle-interval` maps to
-`/rig-watch --idle-interval`. Never pass a cadence flag the installed watcher
+`--watch-interval` maps to `/rig-watch-ci --interval`; `--idle-interval` maps to
+`/rig-watch-ci --idle-interval`. Never pass a cadence flag the installed watcher
 does not accept.
 
 ## Hard rules

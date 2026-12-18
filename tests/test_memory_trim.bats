@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-# Issue #700: /rig-wrap reads progress-keep and errors-keep from the project
+# Issue #700: /rig-session-end reads progress-keep and errors-keep from the project
 # CLAUDE.md, defaults to 20 / 30, and supports an explicit `off` that moves
 # nothing and preserves complete archives. The fixtures are the shipped memory
 # templates, so fenced examples, instructional headings, and the entry marker
@@ -8,7 +8,7 @@
 
 setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
-  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md"
+  WRAP="$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md"
   TEST_ROOT="$(mktemp -d)"
   REPO="$TEST_ROOT/repo"
   RIG="$TEST_ROOT/rig"

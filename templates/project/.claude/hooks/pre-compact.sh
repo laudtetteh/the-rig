@@ -122,7 +122,7 @@ except Exception:
   fi
 elif [[ -f "$SNAPSHOT" ]]; then
   # Backward-compat: session started before UUID system was installed.
-  # Try to read the legacy "Session name:" field written by old /rig-wrap.
+  # Try to read the legacy "Session name:" field written by old /rig-session-end.
   _legacy=$(grep "^\*\*Session name:\*\*" "$SNAPSHOT" 2>/dev/null \
     | sed 's/\*\*Session name:\*\* *//' | head -1 || true)
   [[ -n "$_legacy" ]] && TENTATIVE_NAME="$_legacy"
@@ -174,7 +174,7 @@ if command -v python3 >/dev/null 2>&1 && [[ -f "$CHECKPOINT" ]]; then
 import os, sys
 CAP = 10000
 PREFIX = 'Preserve this handoff context in the compaction summary:\n\n'
-NOTE = '\n\n[Checkpoint truncated to fit the 10000-character PreCompact summary budget. Run /rig-wrap to refresh it.]'
+NOTE = '\n\n[Checkpoint truncated to fit the 10000-character PreCompact summary budget. Run /rig-session-end to refresh it.]'
 # Bytes in and UTF-8 decoded explicitly, for the same reason as the other
 # hooks: under LC_ALL=C with PYTHONUTF8=0 a text read raised and the whole
 # checkpoint disappeared (#851).

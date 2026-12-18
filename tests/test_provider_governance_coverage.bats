@@ -71,9 +71,9 @@ DEFERRAL = re.compile(
 # list when it claims all-provider behaviour, not when it describes one
 # adapter's invocation form.
 COMMANDS = (
-    "rig-audit", "rig-doctor", "rig-help", "rig-learn", "rig-propose",
-    "rig-run", "rig-ship", "rig-skills", "rig-status", "rig-sweep",
-    "rig-task", "rig-upgrade", "rig-verify", "rig-vibe", "rig-watch", "rig-wrap",
+    "rig-audit-claims", "rig-self-doctor", "rig-help", "rig-learn", "rig-self-improve",
+    "rig-execute", "rig-ship", "rig-skills", "rig-status", "rig-loose-ends",
+    "rig-task", "rig-self-upgrade", "rig-verify", "rig-vibe", "rig-watch-ci", "rig-session-end",
 )
 
 

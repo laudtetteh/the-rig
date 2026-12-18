@@ -25,13 +25,13 @@ This table is the matrix projection of [`installer/opencode-capabilities.json`](
 | Capability | Status | Consumer |
 |---|---|---|
 | `binding` | delivered | `bin/rig session bind`; doctor `opencode_session_binding` |
-| `resolution` | delivered | `bin/rig session resolve\|current`; `/rig-wrap`, `/rig-handoff`, `/rig-session-name` |
+| `resolution` | delivered | `bin/rig session resolve\|current`; `/rig-session-end`, `/rig-handoff`, `/rig-session-name` |
 | `prompt_context_observation` | delivered | doctor `opencode_lifecycle_consumer` |
 | `compaction_observation` | delivered | doctor `opencode_lifecycle_consumer` |
 | `compaction_injection` | gated | none: observation records are never injected into model context |
 | `end_observed` | delivered | doctor `opencode_event_observer` |
 | `end_consumed` | delivered | `bin/rig session reconcile` retires the matching bound record; it does not trigger a wrap |
-| `wrap_command` | delivered | generated `.opencode/commands/rig-wrap.md` and skill |
+| `wrap_command` | delivered | generated `.opencode/commands/rig-session-end.md` and skill |
 | `wrap_obligation` | gated | none: no automatic checkpoint or wrap obligation |
 | `subagent_control` | gated | none: observe-only lineage, no wait/steer/cancel policy |
 | `global_delivery` | gated | none: installer and preflight reject OpenCode global selection |

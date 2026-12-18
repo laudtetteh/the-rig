@@ -1,6 +1,6 @@
 # Canonical session-name contract
 
-All naming entry points (`rig-session-name`, `rig-wrap`, `rig-post-merge`, aliases,
+All naming entry points (`rig-session-name`, `rig-session-end`, `rig-post-merge`, aliases,
 and generated Claude, Codex, and OpenCode surfaces) MUST use the shared
 `bin/rig session-name suggest --json` generator. Callers collect evidence and
 render the returned name; they must not implement naming tiers or format strings.

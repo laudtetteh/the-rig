@@ -49,7 +49,7 @@ The Rig is actively developed; the current release is recorded in [`VERSION`](VE
 - A Bats test suite, sharded in hosted CI
 
 ### Project layer (scaffolded into target projects)
-- **Memory system**: `PROGRESS.md` (auto-logged by post-commit hook), `ERRORS.md`, `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (written by `/rig-wrap`), `DECISIONS.md`, `RIG_GAPS.md`
+- **Memory system**: `PROGRESS.md` (auto-logged by post-commit hook), `ERRORS.md`, `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (written by `/rig-session-end`), `DECISIONS.md`, `RIG_GAPS.md`
 - **Processes**: ten process files covering task intake, work modes, sprint
   planning, multi-lane board operation, shipping, debugging, connector
   preflight, upgrades, post-merge housekeeping, and Rig gaps triage
@@ -60,10 +60,10 @@ The Rig is actively developed; the current release is recorded in [`VERSION`](VE
 
 ### Global agent layers
 - Claude: `~/.claude/CLAUDE.md`, personal skills, and
-  `~/.claude/commands/rig-upgrade.md`
+  `~/.claude/commands/rig-self-upgrade.md`
 - Codex: generated personal skills under the Rig artifact root
   (`$CODEX_HOME/skills/` when set, `~/.agents/skills/` otherwise), including the
-  global `$rig-upgrade` bootstrap skill, plus a Rig-owned `rig/global.md` brain,
+  global `$rig-self-upgrade` bootstrap skill, plus a Rig-owned `rig/global.md` brain,
   mirrored `rig-rules/`, and one managed pointer block in `$CODEX_HOME/AGENTS.md`
   (the Codex instruction root, default `~/.codex`)
 
@@ -72,9 +72,9 @@ The Rig is actively developed; the current release is recorded in [`VERSION`](VE
 ## Current upgrade architecture highlights
 
 - **Agent-driven convergence**: `agent-plan`/`agent-upgrade` strategies with a
-  JSON result contract and exit-3 refusal semantics; `/rig-upgrade` now wires
+  JSON result contract and exit-3 refusal semantics; `/rig-self-upgrade` now wires
   its Phase 2 to this orchestrator via `--mode=agent` (default) / `--mode=classic`
-- **Global-first upgrade bootstrap**: `/rig-upgrade` and `$rig-upgrade` refresh
+- **Global-first upgrade bootstrap**: `/rig-self-upgrade` and `$rig-self-upgrade` refresh
   the preferred installer checkout first, then load the latest workflow text
   before mutating project layers.
 - **Manifest provenance**: `base_revision`/`generator`/`provider` fields on every

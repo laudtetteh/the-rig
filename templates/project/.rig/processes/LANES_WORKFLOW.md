@@ -18,9 +18,9 @@ Composition:
   a board exists.
 - The `rig-sprint` command plans a batch and delegates execution; `rig-lanes`
   drives an existing board to merged.
-- The `rig-watch` command owns the PR poller, review obligation, and merge gate
+- The `rig-watch-ci` command owns the PR poller, review obligation, and merge gate
   evidence.
-- The `rig-review` command performs one review pass at one commit.
+- The `rig-review-diff` command performs one review pass at one commit.
 
 Resolve the repository and Rig state once, at the start, and use these values for
 every later step:
@@ -332,12 +332,12 @@ Decision: dispatch #<N> as <L> | cannot dispatch because <exact constraint>.
 ## Step 4 — Watch every open PR, all session
 
 **Hard dependency:** the `rig-lanes` command requires the all-open-PR
-`rig-watch` command from #1069 or later. That watcher:
+`rig-watch-ci` command from #1069 or later. That watcher:
 
 - watches every open PR by default (no `--pr` selector) and re-reads the queue
   every cycle, including PRs opened after startup;
 - registers `$RIG_DIR/memory/.rig-watch/<pid>.json` and removes it on stop, so
-  the `rig-wrap` command and close-out can stop exactly this session's watcher;
+  the `rig-session-end` command and close-out can stop exactly this session's watcher;
 - dedupes check runs to the newest attempt per check name;
 - honors `--interval`, `--idle-interval`, `--timeout`, and `--max-age`.
 
@@ -350,9 +350,9 @@ project actually has:
 ```bash
 WATCH_OK=0
 for surface in \
-  "$REPO/.claude/commands/rig-watch.md" \
-  "$REPO/.agents/skills/rig-watch/references/command.md" \
-  "$REPO/.opencode/commands/rig-watch.md"; do
+  "$REPO/.claude/commands/rig-watch-ci.md" \
+  "$REPO/.agents/skills/rig-watch-ci/references/command.md" \
+  "$REPO/.opencode/commands/rig-watch-ci.md"; do
   [ -f "$surface" ] || continue
   grep -Fq 'persistent watcher over every open PR' "$surface" || continue
   grep -Fq 'memory/.rig-watch/<pid>.json' "$surface" || continue
@@ -362,22 +362,22 @@ for surface in \
   break
 done
 if [ "$WATCH_OK" -ne 1 ]; then
-  echo "rig-lanes: installed rig-watch lacks the all-open-PR watcher registry or newest-attempt dedupe; run the rig-upgrade command (requires #1069 or later)" >&2
+  echo "rig-lanes: installed rig-watch-ci lacks the all-open-PR watcher registry or newest-attempt dedupe; run the rig-self-upgrade command (requires #1069 or later)" >&2
   exit 1
 fi
 ```
 
 If any marker is missing, **fail closed**: stop the lane loop, tell the user to
-run the `rig-upgrade` command, and do not start per-PR pollers. Never fall back to one poller per PR; that is the failure mode the all-open-PR default exists to prevent.
+run the `rig-self-upgrade` command, and do not start per-PR pollers. Never fall back to one poller per PR; that is the failure mode the all-open-PR default exists to prevent.
 
 Cadence mapping:
 
-- `--watch-interval N` maps to the `rig-watch` command's `--interval N` (pending
+- `--watch-interval N` maps to the `rig-watch-ci` command's `--interval N` (pending
   cadence, default 120 seconds).
-- `--idle-interval N` maps to the `rig-watch` command's `--idle-interval N`
+- `--idle-interval N` maps to the `rig-watch-ci` command's `--idle-interval N`
   (terminal cadence, default 300 seconds).
 
-Start exactly one watcher with the `rig-watch` command and these flags:
+Start exactly one watcher with the `rig-watch-ci` command and these flags:
 
 ```text
 --interval "$WATCH_INTERVAL" --idle-interval "$IDLE_INTERVAL" --max-age 28800

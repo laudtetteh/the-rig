@@ -387,7 +387,7 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
 @test "upgrade strategy: warns when CLAUDE.md references unset opt-in components" {
   run_installer --strategy skip
   [ "$status" -eq 0 ]
-  printf '\n@.claude/commands/rig-doc-feature.md\n@.claude/commands/rig-gaps.md\n@.claude/hooks/subagent-start.sh\n' >> "$TEST_PROJECT/CLAUDE.md"
+  printf '\n@.claude/commands/rig-doc-write.md\n@.claude/commands/rig-self-feedback.md\n@.claude/hooks/subagent-start.sh\n' >> "$TEST_PROJECT/CLAUDE.md"
 
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
@@ -399,7 +399,7 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
 @test "upgrade strategy: does not warn when referenced opt-in components are enabled" {
   run_installer --strategy skip
   [ "$status" -eq 0 ]
-  printf '\n@.claude/commands/rig-doc-feature.md\n@.claude/commands/rig-gaps.md\n@.claude/hooks/subagent-start.sh\n' >> "$TEST_PROJECT/CLAUDE.md"
+  printf '\n@.claude/commands/rig-doc-write.md\n@.claude/commands/rig-self-feedback.md\n@.claude/hooks/subagent-start.sh\n' >> "$TEST_PROJECT/CLAUDE.md"
 
   run_installer --strategy upgrade --feature-docs --contribute --subagents
   [ "$status" -eq 0 ]
@@ -436,7 +436,7 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
   printf '**Last updated:** 2026-01-01 — original snapshot\n' \
     > "$rig_dir/memory/CONTEXT_SNAPSHOT.md"
 
-  # Simulate /rig-wrap holding the lock
+  # Simulate /rig-session-end holding the lock
   touch "$snap_lock"
 
   echo '{"source": "logout"}' \

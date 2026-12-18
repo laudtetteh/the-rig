@@ -91,7 +91,7 @@ if {"rig-lifecycle", "rig-observer"} & plugins and "observation adapters" not in
     raise SystemExit("observation adapters ship but the boundary does not name them")
 # No command-name entry gate: a gate is only honest when the command body itself
 # states the requirement, so the generator must not prepend one.
-body = guard_body("rig-wrap", "# Command: /rig-wrap\n")
+body = guard_body("rig-session-end", "# Command: /rig-session-end\n")
 if "Stop before starting" in body or "unavailable in the OpenCode project delivery tier" in body:
     raise SystemExit("guard_body reintroduced a blanket entry gate")
 PYEOF

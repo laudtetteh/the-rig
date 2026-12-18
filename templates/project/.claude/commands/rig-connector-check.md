@@ -1,4 +1,4 @@
-# Command: /rig-connector-preflight
+# Command: /rig-connector-check
 
 ## Run the preflight
 

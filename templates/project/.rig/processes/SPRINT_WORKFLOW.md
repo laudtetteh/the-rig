@@ -112,7 +112,7 @@ ownership/order creates a superseding plan revision and requires approval.
 Launch only from the exact root session; subagents and side conversations
 cannot approve, launch, or close. Do not introduce another resolver.
 
-Delegate each approved item to its unchanged task card and the `rig-run` lifecycle.
+Delegate each approved item to its unchanged task card and the `rig-execute` lifecycle.
 Respect exclusive shared-file lanes and worktrees. Checkpoint task and sprint
 state on pause, blocker, deviation, or mode transition.
 

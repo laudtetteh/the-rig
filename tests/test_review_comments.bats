@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
 #
 # tests/test_review_comments.bats — output contract and safety guarantees of
-# /rig-review-comments (#723): three categories, evidence or rationale on every
+# /rig-review-pr-comments (#723): three categories, evidence or rationale on every
 # item, a named reason on every pushback, head-SHA pinning, pasted input, and
 # no tracker write outside the explicitly gated step.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-review-comments.md"
+COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-review-pr-comments.md"
 
 setup() {
   TEST_ROOT="$(mktemp -d)"
@@ -100,13 +100,13 @@ text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 tail = "X" * 6
 bad_suffix = re.compile(r"mktemp[^)]*" + tail + r'[^X")]')
 assert not bad_suffix.search(text), "mktemp template has a suffix after its X run"
-assert 'mktemp -d "${TMPDIR:-/tmp}/rig-review-comments.' + tail + '"' in text
+assert 'mktemp -d "${TMPDIR:-/tmp}/rig-review-pr-comments.' + tail + '"' in text
 PY
   [ "$status" -eq 0 ]
 }
 
 @test "review-comments: pasted comments keep given author and source and are never fetched" {
-  grep -Fq '/rig-review-comments --paste' "$COMMAND"
+  grep -Fq '/rig-review-pr-comments --paste' "$COMMAND"
   grep -Fq 'This command never connects to those systems itself' "$COMMAND"
   grep -Fq 'keep the author and source exactly as the user gave them' "$COMMAND"
   grep -Fq 'Never guess an author.' "$COMMAND"
@@ -136,20 +136,20 @@ PY
 }
 
 @test "review-comments: name is rig-prefixed and listed in rig-help, README and how-it-works" {
-  [ "$(head -1 "$COMMAND")" = "# Command: /rig-review-comments" ]
-  grep -Fq '`/rig-review-comments`' "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
-  grep -Fq '/rig-review-comments' "$REPO_ROOT/README.md"
-  grep -Fq '`/rig-review-comments`' "$REPO_ROOT/docs/how-it-works.md"
+  [ "$(head -1 "$COMMAND")" = "# Command: /rig-review-pr-comments" ]
+  grep -Fq '`/rig-review-pr-comments`' "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
+  grep -Fq '/rig-review-pr-comments' "$REPO_ROOT/README.md"
+  grep -Fq '`/rig-review-pr-comments`' "$REPO_ROOT/docs/how-it-works.md"
 }
 
 @test "review-comments: generated Codex skill mirrors the command and rewrites Rig invocations" {
   local commands="$REPO_ROOT/templates/project/.claude/commands"
   python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$TEST_ROOT/skills" --base-branch main "$commands"/*.md
-  local skill="$TEST_ROOT/skills/rig-review-comments"
-  grep -Fxq 'name: rig-review-comments' "$skill/SKILL.md"
+  local skill="$TEST_ROOT/skills/rig-review-pr-comments"
+  grep -Fxq 'name: rig-review-pr-comments' "$skill/SKILL.md"
   grep -Fq '$rig-ship' "$skill/references/command.md"
-  grep -Fq '$rig-review-comments 123' "$skill/references/command.md"
+  grep -Fq '$rig-review-pr-comments 123' "$skill/references/command.md"
   run grep -Fq '/rig-ship' "$skill/references/command.md"
   [ "$status" -ne 0 ]
 }

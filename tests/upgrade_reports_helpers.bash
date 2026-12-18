@@ -84,7 +84,7 @@ PYEOF
 _seed_project() {
   run_installer --strategy merge
   [ "$status" -eq 0 ]
-  _age_file .claude/commands/rig-wrap.md
+  _age_file .claude/commands/rig-session-end.md
   _age_file .claude/hooks/pre-compact.sh
   _age_file .rig/processes/POST_MERGE_WORKFLOW.md
   printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"

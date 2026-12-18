@@ -118,7 +118,7 @@ PY
   grep -Fq 'requires #1069 or later' "$COMMAND"
   grep -Fq 'newest-attempt dedupe' "$COMMAND"
   grep -Fq 'Main/push runs do not count' "$COMMAND"
-  grep -Fq 'maps to `/rig-watch --interval`' "$COMMAND"
+  grep -Fq 'maps to `/rig-watch-ci --interval`' "$COMMAND"
   grep -Fq 'Never delete files' "$COMMAND"
 
   local flag
@@ -200,7 +200,7 @@ PY
     }
   done
 
-  grep -Fq '`rig-watch` command from #1069 or later' "$WORKFLOW"
+  grep -Fq '`rig-watch-ci` command from #1069 or later' "$WORKFLOW"
   grep -Fq '#1069' "$WORKFLOW"
   grep -Fq 'memory/.rig-watch/<pid>.json' "$WORKFLOW"
   grep -Fq 'Superseded attempts share a check name' "$WORKFLOW"
@@ -334,7 +334,7 @@ PY
   write_entry 999999 anchor-a all-open
   printf '2026-12-15T00:00:00Z start pid=999999 queue=all-open\n' \
     > "$WATCH_REGISTRY/changes-999999.log"
-  printf '# rig-watch status\n\n- state: running\n' \
+  printf '# rig-watch-ci status\n\n- state: running\n' \
     > "$WATCH_REGISTRY/status-999999.md"
   run_liveness
   [ "$output" = "rig-lanes watcher: start reason=crash prior-pid=999999" ]
@@ -455,7 +455,7 @@ EOF
 
   local doc="$REPO_ROOT/docs/rig-lanes.md"
   [ -f "$doc" ]
-  for phrase in 'scope-to-ship' '/rig-sprint' '/rig-watch' 'LANES.md' \
+  for phrase in 'scope-to-ship' '/rig-sprint' '/rig-watch-ci' 'LANES.md' \
     'state.json' 'Claude Code' 'Codex' 'OpenCode' '`gh`' '#1069' \
     'newest-attempt' 'rig-watch-board.py'; do
     grep -Fq "$phrase" "$doc" || {

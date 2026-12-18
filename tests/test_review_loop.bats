@@ -2,9 +2,9 @@
 #
 # tests/test_review_loop.bats — review loop contracts (#825).
 #
-# Three commands ship the maintainer's review loop: /rig-watch holds the
+# Three commands ship the maintainer's review loop: /rig-watch-ci holds the
 # obligation open until CI settles, /rig-redteam audits adversarially with blind
-# corroboration, and /rig-review gains the invariants it previously left implicit.
+# corroboration, and /rig-review-diff gains the invariants it previously left implicit.
 # The tests pin the properties that make the loop safe to hand to an agent: the
 # reviewer did not write the change, findings are reproduced before action, the
 # reviewed commit is the shipping commit, the full local suite is never run, and
@@ -12,9 +12,9 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 COMMAND_DIR="$REPO_ROOT/templates/project/.claude/commands"
-WATCH="$COMMAND_DIR/rig-watch.md"
+WATCH="$COMMAND_DIR/rig-watch-ci.md"
 REDTEAM="$COMMAND_DIR/rig-redteam.md"
-REVIEW="$COMMAND_DIR/rig-review.md"
+REVIEW="$COMMAND_DIR/rig-review-diff.md"
 
 # Extract the poller block from a command file or a generated provider
 # artifact. The command owns the source; a project that wants a script copies
@@ -165,34 +165,34 @@ run_poller() {
   [ -f "$WATCH" ]
   [ -f "$REDTEAM" ]
   [ -f "$REVIEW" ]
-  [ "$(head -1 "$WATCH")" = "# Command: /rig-watch" ]
+  [ "$(head -1 "$WATCH")" = "# Command: /rig-watch-ci" ]
   [ "$(head -1 "$REDTEAM")" = "# Command: /rig-redteam" ]
-  [ "$(head -1 "$REVIEW")" = "# Command: /rig-review" ]
+  [ "$(head -1 "$REVIEW")" = "# Command: /rig-review-diff" ]
   grep -q '^## ' "$WATCH"
   grep -q '^## ' "$REDTEAM"
 }
 
 @test "review loop: README ship/debug map lists watch and redteam" {
-  grep -Fq '/rig-watch' "$REPO_ROOT/README.md"
+  grep -Fq '/rig-watch-ci' "$REPO_ROOT/README.md"
   grep -Fq '/rig-redteam' "$REPO_ROOT/README.md"
 }
 
 @test "review loop: /rig-help lists all three commands" {
-  grep -Fq '| `/rig-watch` |' "$COMMAND_DIR/rig-help.md"
+  grep -Fq '| `/rig-watch-ci` |' "$COMMAND_DIR/rig-help.md"
   grep -Fq '| `/rig-redteam` |' "$COMMAND_DIR/rig-help.md"
-  grep -Fq '| `/rig-review` |' "$COMMAND_DIR/rig-help.md"
+  grep -Fq '| `/rig-review-diff` |' "$COMMAND_DIR/rig-help.md"
 }
 
 @test "review loop: how-it-works separates watch, redteam, and review" {
   local doc="$REPO_ROOT/docs/how-it-works.md"
-  grep -Fq '| `/rig-watch` |' "$doc"
+  grep -Fq '| `/rig-watch-ci` |' "$doc"
   grep -Fq '| `/rig-redteam` |' "$doc"
-  grep -Fq 'Distinct from `/rig-review`' "$doc"
+  grep -Fq 'Distinct from `/rig-review-diff`' "$doc"
   grep -Fq 'whether claimed fixes are real' "$doc"
   grep -Fq 'never claimed or left dirty' "$doc"
 }
 
-# ── /rig-review invariants ───────────────────────────────────────────────────
+# ── /rig-review-diff invariants ───────────────────────────────────────────────────
 
 check_phrases() {
   # "$1" is the file; remaining arguments are phrases that must survive
@@ -211,7 +211,7 @@ if missing:
 PY
 }
 
-@test "rig-review: invariants precede the steps and forbid author-only review" {
+@test "rig-review-diff: invariants precede the steps and forbid author-only review" {
   run python3 - "$REVIEW" <<'PY'
 import pathlib
 import sys
@@ -225,14 +225,14 @@ PY
     "Author-only review is not two pairs of eyes"
 }
 
-@test "rig-review: findings are leads and are reproduced before action" {
+@test "rig-review-diff: findings are leads and are reproduced before action" {
   check_phrases "$REVIEW" \
     "2. **Findings are leads until reproduced.**" \
     "Never fix an unreproduced finding" \
     "An \`UNREPRODUCIBLE\` finding is reported but cannot by itself block a merge"
 }
 
-@test "rig-review: reviewed commit is the shipping commit, with a delta mode" {
+@test "rig-review-diff: reviewed commit is the shipping commit, with a delta mode" {
   check_phrases "$REVIEW" \
     "REVIEWED_SHA=\$(git rev-parse HEAD)" \
     "3. **The reviewed commit is the commit that ships.**" \
@@ -242,14 +242,14 @@ PY
     "A review at one commit never authorizes a different commit"
 }
 
-@test "rig-review: forbids the full local suite in the invariant and the report" {
+@test "rig-review-diff: forbids the full local suite in the invariant and the report" {
   check_phrases "$REVIEW" \
     "4. **Never run the project's full local suite.**" \
     "Full local suite: **not run**" \
     "CI owns the complete suite"
 }
 
-@test "rig-review: ends with an evidence block naming every approval field" {
+@test "rig-review-diff: ends with an evidence block naming every approval field" {
   check_phrases "$REVIEW" \
     "### Evidence block" \
     "Reviewed commit:" \
@@ -262,7 +262,7 @@ PY
     "the block is stale"
 }
 
-@test "rig-review: dispatches and collects the loop at an exact SHA" {
+@test "rig-review-diff: dispatches and collects the loop at an exact SHA" {
   check_phrases "$REVIEW" \
     "## Step 7 — Dispatch and collect the loop (--dispatch / --collect)" \
     "### \`--dispatch\`" \
@@ -321,9 +321,9 @@ PY
     "Show the exact issue title"
 }
 
-# ── /rig-watch protocol ──────────────────────────────────────────────────────
+# ── /rig-watch-ci protocol ──────────────────────────────────────────────────────
 
-@test "rig-watch: documents the poller contract and exit codes" {
+@test "rig-watch-ci: documents the poller contract and exit codes" {
   check_phrases "$WATCH" \
     "--pr 123 [--pr 456]" \
     "exits \`0\`" \
@@ -333,7 +333,7 @@ PY
     "never one line per poll"
 }
 
-@test "rig-watch: the default queue is every open PR, re-read each cycle" {
+@test "rig-watch-ci: the default queue is every open PR, re-read each cycle" {
   check_phrases "$WATCH" \
     "The default queue is **every open PR**" \
     "a PR opened after startup appears in the next cycle without a restart" \
@@ -344,7 +344,7 @@ PY
     "\`--max-age\`"
 }
 
-@test "rig-watch: a failed check is a state, not an exit" {
+@test "rig-watch-ci: a failed check is a state, not an exit" {
   check_phrases "$WATCH" \
     "A failed check is a" \
     "state to report, not a reason to exit" \
@@ -352,7 +352,7 @@ PY
     "The persistent form exits \`0\` on a clean stop"
 }
 
-@test "rig-watch: adaptive cadence and state artifacts are specified" {
+@test "rig-watch-ci: adaptive cadence and state artifacts are specified" {
   check_phrases "$WATCH" \
     "Pending cadence in seconds" \
     "Default 120" \
@@ -362,7 +362,7 @@ PY
     "the change log is append-only and survives the session"
 }
 
-@test "rig-watch: the watcher registers itself and stops on a signal" {
+@test "rig-watch-ci: the watcher registers itself and stops on a signal" {
   check_phrases "$WATCH" \
     "\$RIG_DIR/memory/.rig-watch/<pid>.json" \
     "traps \`TERM\`, \`INT\`, and \`HUP\`" \
@@ -372,14 +372,14 @@ PY
     "RIG_WATCH_ANCHOR"
 }
 
-@test "rig-watch: the tick is optional and the poller is the portable core" {
+@test "rig-watch-ci: the tick is optional and the poller is the portable core" {
   check_phrases "$WATCH" \
     "The harness tick is optional; the poller is the portable core." \
     "No shipped command depends on an OpenCode automation." \
     "Never make a merge decision depend on"
 }
 
-@test "rig-watch: records the obligation in the owning task file" {
+@test "rig-watch-ci: records the obligation in the owning task file" {
   check_phrases "$WATCH" \
     "## Review obligation" \
     "| PR | Reviewed commit | Independent reviews | Status | Updated |" \
@@ -388,16 +388,16 @@ PY
     "This is the durable record."
 }
 
-@test "rig-watch: a push is reported without a restart, then re-reviewed" {
+@test "rig-watch-ci: a push is reported without a restart, then re-reviewed" {
   check_phrases "$WATCH" \
     "A push does not require a restart." \
     "reports a head move as a change" \
     "persistent watcher per session" \
-    "/rig-review --delta <reviewed-sha>" \
+    "/rig-review-diff --delta <reviewed-sha>" \
     "delta-review-needed"
 }
 
-@test "rig-watch: a PR that leaves the queue is reconciled, not silently skipped" {
+@test "rig-watch-ci: a PR that leaves the queue is reconciled, not silently skipped" {
   check_phrases "$WATCH" \
     "Dropping is a reconciliation, not a silent skip." \
     "\`merged\` for a merged PR, \`abandoned\` for a closed" \
@@ -407,7 +407,7 @@ PY
     "checks on a merged PR are not a merge"
 }
 
-@test "rig-watch: merge gate requires green checks, two independent reviews, and the reviewed commit" {
+@test "rig-watch-ci: merge gate requires green checks, two independent reviews, and the reviewed commit" {
   check_phrases "$WATCH" \
     "Merge only when all six conditions hold." \
     "Two reviews exist that the author did not write, both at the exact head SHA." \
@@ -417,7 +417,7 @@ PY
     "A green check is not a review. A review is not a merge approval."
 }
 
-@test "rig-watch: never runs the full suite and never fixes an unreproduced failure" {
+@test "rig-watch-ci: never runs the full suite and never fixes an unreproduced failure" {
   check_phrases "$WATCH" \
     "Never run the project's full local suite" \
     'Never "fix" an unreproduced failure.' \
@@ -432,38 +432,38 @@ PY
 # cycle into an exit-2 failure. The two tests that assert exit 2 keep a 1 s
 # timeout on purpose: there the clock is the assertion.
 
-@test "rig-watch poller: --once settles when checks reach pass" {
+@test "rig-watch-ci poller: --once settles when checks reach pass" {
   POLLER_ARGS=(--once --pr 123 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,pass
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#123 pending - pending=1'
   echo "$output" | grep -Fq '#123 pass - pass=2'
-  echo "$output" | grep -Fq 'rig-watch summary: #123 pass (pass=2)'
+  echo "$output" | grep -Fq 'rig-watch-ci summary: #123 pass (pass=2)'
 }
 
-@test "rig-watch poller: prints one line per change, not per poll" {
+@test "rig-watch-ci poller: prints one line per change, not per poll" {
   POLLER_ARGS=(--once --pr 123 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,pending,pending,pass
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -c '^#123 ')" -eq 2 ]
 }
 
-@test "rig-watch poller: --once exits 1 on a failed check" {
+@test "rig-watch-ci poller: --once exits 1 on a failed check" {
   POLLER_ARGS=(--once --pr 456 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,fail
   [ "$status" -eq 1 ]
   echo "$output" | grep -Fq '#456 fail - pass=1 fail=1'
-  echo "$output" | grep -Fq 'rig-watch summary: #456 fail'
+  echo "$output" | grep -Fq 'rig-watch-ci summary: #456 fail'
 }
 
-@test "rig-watch poller: a cancelled check is a failure, not green" {
+@test "rig-watch-ci poller: a cancelled check is a failure, not green" {
   POLLER_ARGS=(--once --pr 7 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=cancel
   [ "$status" -eq 1 ]
   echo "$output" | grep -Fq '#7 fail - fail=1'
 }
 
-@test "rig-watch poller: --once exits 2 on timeout and reports the pending state" {
+@test "rig-watch-ci poller: --once exits 2 on timeout and reports the pending state" {
   # Deliberately short: exit 2 is the assertion.
   POLLER_ARGS=(--once --pr 789 --interval 1 --timeout 1)
   run_poller SHIM_SEQ=pending
@@ -472,14 +472,14 @@ PY
   echo "$output" | grep -Fq '#789 pending'
 }
 
-@test "rig-watch poller: an unreadable check-runs response is not green" {
+@test "rig-watch-ci poller: an unreadable check-runs response is not green" {
   POLLER_ARGS=(--once --pr 11 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=bad
   [ "$status" -eq 1 ]
   echo "$output" | grep -Fq '#11 error - unreadable check-runs JSON'
 }
 
-@test "rig-watch poller: a gh failure is reported with its stderr" {
+@test "rig-watch-ci poller: a gh failure is reported with its stderr" {
   POLLER_ARGS=(--once --pr 12 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pass SHIM_ERROR=1
   [ "$status" -eq 1 ]
@@ -487,26 +487,26 @@ PY
   echo "$output" | grep -Fq 'authentication required'
 }
 
-@test "rig-watch poller: --once watches a queue and emits one summary line" {
+@test "rig-watch-ci poller: --once watches a queue and emits one summary line" {
   POLLER_ARGS=(--once --pr 1 --pr 2 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pending,pass
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#1 pass - pass=2'
   echo "$output" | grep -Fq '#2 pass - pass=2'
-  [ "$(printf '%s\n' "$output" | grep -c '^rig-watch summary:')" -eq 1 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^rig-watch-ci summary:')" -eq 1 ]
 }
 
-@test "rig-watch poller: the default queue is every open PR with no --pr" {
+@test "rig-watch-ci poller: the default queue is every open PR with no --pr" {
   POLLER_ARGS=(--once --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pass SHIM_PRS='1 2 3'
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#1 pass'
   echo "$output" | grep -Fq '#2 pass'
   echo "$output" | grep -Fq '#3 pass'
-  [ "$(printf '%s\n' "$output" | grep -c '^rig-watch summary:')" -eq 1 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^rig-watch-ci summary:')" -eq 1 ]
 }
 
-@test "rig-watch poller: --exclude-drafts and --label filter the queue" {
+@test "rig-watch-ci poller: --exclude-drafts and --label filter the queue" {
   POLLER_ARGS=(--once --exclude-drafts --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pass SHIM_PRS='1 2' SHIM_PR2_DRAFT=1
   [ "$status" -eq 0 ]
@@ -525,14 +525,14 @@ PY
   echo "$output" | grep -Fq 'no open PR matched the requested selection'
 }
 
-@test "rig-watch poller: an empty check-runs set falls back to commit status" {
+@test "rig-watch-ci poller: an empty check-runs set falls back to commit status" {
   POLLER_ARGS=(--once --pr 7 --interval 0 --timeout 60)
   run_poller SHIM_SEQ=empty-green
   [ "$status" -eq 0 ]
   echo "$output" | grep -Fq '#7 pass - success=1'
 }
 
-@test "rig-watch poller: --json emits one object per change and a final summary" {
+@test "rig-watch-ci poller: --json emits one object per change and a final summary" {
   POLLER_ARGS=(--once --pr 1 --interval 0 --timeout 60 --json)
   run_poller SHIM_SEQ=pending,pass
   [ "$status" -eq 0 ]
@@ -540,7 +540,7 @@ PY
   echo "$output" | tail -1 | grep -Fq '{"summary":"#1 pass (pass=2)","exit":0}'
 }
 
-@test "rig-watch poller: rejects a non-numeric interval, idle interval, or timeout" {
+@test "rig-watch-ci poller: rejects a non-numeric interval, idle interval, or timeout" {
   POLLER_ARGS=(--pr 1 --interval abc --timeout 60)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
@@ -559,14 +559,14 @@ PY
   echo "$output" | grep -Fq -- '--max-age must be'
 }
 
-@test "rig-watch poller: a non-numeric PR is a usage error, not broken JSON" {
+@test "rig-watch-ci poller: a non-numeric PR is a usage error, not broken JSON" {
   POLLER_ARGS=(--pr abc --json --interval 0 --timeout 60)
   run_poller SHIM_SEQ=pass
   [ "$status" -eq 64 ]
   echo "$output" | grep -Fq 'wants a PR number'
 }
 
-@test "rig-watch poller: an unrecognised conclusion is pending, never green" {
+@test "rig-watch-ci poller: an unrecognised conclusion is pending, never green" {
   # Deliberately short: a permanently pending state must reach the exit-2 bound.
   POLLER_ARGS=(--once --pr 6 --interval 1 --timeout 1)
   run_poller SHIM_SEQ=stale
@@ -575,7 +575,7 @@ PY
   echo "$output" | grep -Fq 'timeout after 1s'
 }
 
-@test "rig-watch poller: refuses unknown or contradictory arguments" {
+@test "rig-watch-ci poller: refuses unknown or contradictory arguments" {
   # No arguments is now the persistent all-open default, so it must be a clean
   # stop at the max-age bound rather than a usage error.
   POLLER_ARGS=(--interval 0 --max-age 1)
@@ -607,7 +607,7 @@ PY
     --output "$out/opencode-skills" --base-branch main "$WATCH" "$REDTEAM" "$REVIEW"
   [ "$status" -eq 0 ]
 
-  for name in rig-watch rig-redteam rig-review; do
+  for name in rig-watch-ci rig-redteam rig-review-diff; do
     [ -f "$out/codex/$name/SKILL.md" ]
     [ -f "$out/codex/$name/references/command.md" ]
     [ -f "$out/opencode/$name.md" ]
@@ -616,26 +616,26 @@ PY
 
   # The generated body keeps the portable poller intact under OpenCode's
   # positional rewrite: "${1}" is still valid Bash.
-  grep -Fq 'PRS+=("${2}")' "$out/opencode/rig-watch.md"
-  grep -Fq 'gh pr checks' "$out/opencode/rig-watch.md"
+  grep -Fq 'PRS+=("${2}")' "$out/opencode/rig-watch-ci.md"
+  grep -Fq 'gh pr checks' "$out/opencode/rig-watch-ci.md"
   # Generated surfaces carry the persistent all-open default, not the old
   # one-shot current-branch queue.
-  grep -Fq 'persistent watcher over every open PR' "$out/codex/rig-watch/references/command.md"
-  grep -Fq 'persistent watcher over every open PR' "$out/opencode/rig-watch.md"
-  grep -Fq 'persistent watcher over every open PR' "$out/opencode-skills/rig-watch/SKILL.md"
+  grep -Fq 'persistent watcher over every open PR' "$out/codex/rig-watch-ci/references/command.md"
+  grep -Fq 'persistent watcher over every open PR' "$out/opencode/rig-watch-ci.md"
+  grep -Fq 'persistent watcher over every open PR' "$out/opencode-skills/rig-watch-ci/SKILL.md"
   grep -Fq 'CONFIRMED, FALSE, or UNREPRODUCIBLE' "$out/codex/rig-redteam/references/command.md"
-  grep -Fq 'The reviewer did not write the change' "$out/opencode-skills/rig-review/SKILL.md"
+  grep -Fq 'The reviewer did not write the change' "$out/opencode-skills/rig-review-diff/SKILL.md"
 }
 
-@test "rig-watch poller: the generated Codex artifact runs against a mocked gh" {
+@test "rig-watch-ci poller: the generated Codex artifact runs against a mocked gh" {
   # The Codex generator rewrites `/rig-<name>` tokens inside fenced examples
   # too. Running the generated poller is the only check that catches a rewrite
-  # that turns a path literal into `$rig-watch` and dies under `set -u`.
+  # that turns a path literal into `$rig-watch-ci` and dies under `set -u`.
   local out="$BATS_TEST_TMPDIR/codex-poller"
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$out" --base-branch main "$WATCH"
   [ "$status" -eq 0 ]
-  local generated="$out/rig-watch/references/command.md"
+  local generated="$out/rig-watch-ci/references/command.md"
   [ -f "$generated" ]
   extract_poller "$generated" "$TEST_ROOT/codex-poller.sh"
 

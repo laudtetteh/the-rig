@@ -17,7 +17,7 @@
 This is the operator view of an upgrade: what each mode does, where its
 evidence lives, how to read a conflict, how to undo or recover, and what the
 exit codes mean. The full agent-driven output contract remains in
-`$RIG_DIR/processes/UPGRADE_WORKFLOW.md`; the installed `/rig-upgrade` command
+`$RIG_DIR/processes/UPGRADE_WORKFLOW.md`; the installed `/rig-self-upgrade` command
 orchestrates the same installer.
 
 ---
@@ -46,7 +46,7 @@ orchestrates the same installer.
    Upgrade. Choose **3) Upgrade** or pass `--strategy upgrade` explicitly.
 
 4. Know which layer you are changing. The installer's layer flags are
-   `--project-only` and `--global-only`; `--scope` is a `/rig-upgrade` wrapper,
+   `--project-only` and `--global-only`; `--scope` is a `/rig-self-upgrade` wrapper,
    not an installer flag. Omit both layer flags for the combined flow. Passing
    `--strategy`, `--target`, `--project-only`, or `--global-only` makes
    confirmation prompts take their documented defaults, but the intent menu
@@ -76,7 +76,7 @@ A plain `--strategy upgrade` converges too. Convergence is a property of the
 upgrade path, not of agent mode: agent mode changes the *output contract*
 (JSON, exit `3`), not the merge rules.
 
-`/rig-upgrade` defaults to `--mode=agent` (`agent-upgrade`) and falls back to
+`/rig-self-upgrade` defaults to `--mode=agent` (`agent-upgrade`) and falls back to
 it in non-interactive contexts. `--mode=classic` selects the per-file
 `--strategy upgrade` flow.
 
@@ -325,7 +325,7 @@ installer, then keep your edit:
 1. Save your version of the file.
 2. Rebaseline with one of:
    - accept the incoming template at an interactive classic prompt
-     (`o` overwrite on the raw installer; `/rig-upgrade --mode=classic`
+     (`o` overwrite on the raw installer; `/rig-self-upgrade --mode=classic`
      presents `[a]ccept template`);
    - remove the file and re-run the upgrade, so the installer recreates it and
      records a fresh baseline;
@@ -715,8 +715,8 @@ use a full checkout of the version you installed from.
 
 | Provider | Project layer | Global layer | Global upgrade |
 |---|---|---|---|
-| Claude Code | Commands, hooks, skills, processes, rules, manifest | `$CLAUDE_CONFIG_DIR/CLAUDE.md`, `rig-rules/`, `skills/`, `commands/`, `bin/` (default `~/.claude`) | Refreshed when selected; `/rig-upgrade` selects it from the installed manifest |
-| Codex | Generated `.agents/skills/`, `.codex/` hook adapter, project instruction wiring | Brain at `${CODEX_HOME:-$HOME/.agents}/rig/global.md`, four mirrored `rig-rules/`, six generated personal skills, one managed pointer block in `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Refreshed when selected; `/rig-upgrade` selects it from the installed manifest |
+| Claude Code | Commands, hooks, skills, processes, rules, manifest | `$CLAUDE_CONFIG_DIR/CLAUDE.md`, `rig-rules/`, `skills/`, `commands/`, `bin/` (default `~/.claude`) | Refreshed when selected; `/rig-self-upgrade` selects it from the installed manifest |
+| Codex | Generated `.agents/skills/`, `.codex/` hook adapter, project instruction wiring | Brain at `${CODEX_HOME:-$HOME/.agents}/rig/global.md`, four mirrored `rig-rules/`, six generated personal skills, one managed pointer block in `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | Refreshed when selected; `/rig-self-upgrade` selects it from the installed manifest |
 | OpenCode | Generated `.opencode/commands/rig-*` and `.opencode/skills/rig-*`, four project adapters | **None** | Never — `--global-agent opencode` or `all` exits `2` |
 
 Consequences for an upgrade:
@@ -724,17 +724,17 @@ Consequences for an upgrade:
 - **There is no OpenCode global layer to refresh, back up, or roll back.**
   `--global-agent opencode`, `all`, and the mixed OpenCode selections are
   rejected with exit `2`; use the project layer for OpenCode.
-- **An OpenCode-only project skips the global phase in `/rig-upgrade`'s
+- **An OpenCode-only project skips the global phase in `/rig-self-upgrade`'s
   combined flow**, even when the machine has a Claude or Codex global layer
   installed for another project. Its project files still upgrade and still
-  appear in reports and rollback. `/rig-upgrade --scope=global` overrides that
+  appear in reports and rollback. `/rig-self-upgrade --scope=global` overrides that
   skip, and the command refreshes the layers whose global manifests actually
   exist.
 - **The raw installer does not infer that skip.** It runs the global layer
   whenever the run selects it (intent 1 or 3, or `--global-only`) and
   `--global-agent` is not `none`; with no selector it uses the recorded
   selection, then a provider on `PATH`, then Claude. Pass `--project-only` for
-  a project-only run. `--scope` belongs to `/rig-upgrade`; the installer's layer
+  a project-only run. `--scope` belongs to `/rig-self-upgrade`; the installer's layer
   flags are `--project-only` and `--global-only`.
 - **Codex's brain is a pointer, not inline text.** `AGENTS.override.md` wins,
   so the Rig brain can be shadowed. The installer owns exactly one marked block

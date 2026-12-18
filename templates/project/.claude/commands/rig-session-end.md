@@ -1,7 +1,7 @@
-# Command: /rig-wrap
+# Command: /rig-session-end
 
 Trigger this command before ending a session or when approaching a context limit.
-Use `/rig-wrap --checkpoint` to save a handoff while the exact session remains active.
+Use `/rig-session-end --checkpoint` to save a handoff while the exact session remains active.
 
 ## What this does
 
@@ -22,16 +22,16 @@ between sessions:
 12. When tasks are installed, surfaces the next priority from `$RIG_DIR/tasks/backlog/` and asks: "What's next?"
 13. **Cleans up housekeeping flags** — deletes `$RIG_DIR/memory/.wrap-needed` if present
 14. **Reports a safe skip** when the legacy `.fewer-prompts-enabled` sentinel is present; automatic transcript scanning and permission promotion are disabled until project ownership can be verified
-15. **Stops this session's watchers** — sends SIGTERM to `/rig-watch` watchers registered under `$RIG_DIR/memory/.rig-watch/` with this session's exact anchor, waits for them to exit, reports them, and removes their entries. A live watcher owned by another session is reported and never killed silently; an entry with a dead pid is cleaned (see Watcher shutdown below)
+15. **Stops this session's watchers** — sends SIGTERM to `/rig-watch-ci` watchers registered under `$RIG_DIR/memory/.rig-watch/` with this session's exact anchor, waits for them to exit, reports them, and removes their entries. A live watcher owned by another session is reported and never killed silently; an entry with a dead pid is cleaned (see Watcher shutdown below)
 
-`/rig-wrap` is scoped to the current project only. Do not update another project's
+`/rig-session-end` is scoped to the current project only. Do not update another project's
 Rig memory, task files, or session records during this workflow. If the
 conversation includes work in more than one repository, name those other
 projects in the report and leave their wrap/post-merge housekeeping to their own
 project sessions.
 
 If a PR was merged and the session is also ending, run `/rig-post-merge` first for
-the merged project, then run `/rig-wrap` for this project. Do not combine their
+the merged project, then run `/rig-session-end` for this project. Do not combine their
 memory writes under one inferred session identity.
 
 If the user asks for multiple actions and an argument-free final wrap in the
@@ -45,12 +45,12 @@ Checkpoint report and saved-handoff result.
 ## Usage
 
 ```
-/rig-wrap
-/rig-wrap --checkpoint
-/rig-wrap --clean-artifacts
-/rig-wrap --register-helper <path>
-/rig-wrap --retain-helper <path>
-/rig-wrap --retain-helper <path> --digest <sha256>
+/rig-session-end
+/rig-session-end --checkpoint
+/rig-session-end --clean-artifacts
+/rig-session-end --register-helper <path>
+/rig-session-end --retain-helper <path>
+/rig-session-end --retain-helper <path> --digest <sha256>
 ```
 
 `--checkpoint`, `--clean-artifacts`, `--register-helper`, and `--retain-helper` are
@@ -62,7 +62,7 @@ continue into final wrap.
 `--clean-artifacts` is the confirmation for the agent-artifact quarantine pass. It
 never removes worktrees or branches, and it changes nothing until the same run has
 printed the exact eligible paths. Without it, the artifact step reports only.
-The generated Codex `$rig-wrap --checkpoint` skill follows the same route.
+The generated Codex `$rig-session-end --checkpoint` skill follows the same route.
 
 `--register-helper <path>` records intent to keep a reusable session script. It
 writes only the registration ledger row (role `helper`) and copies nothing.
@@ -75,10 +75,10 @@ The block below implements these routes through `WRAP_ARTIFACT_ROLE`,
 
 ## Checkpoint route — preserve the exact active session
 
-Run this route only for `/rig-wrap --checkpoint`. It saves current Rig memory and a
+Run this route only for `/rig-session-end --checkpoint`. It saves current Rig memory and a
 resumable handoff without clearing obligations, finalizing a name, or completing
 the session. A real provider SessionEnd can still end the record later; a later
-native resume may then create a continuation anchor. Run an ordinary `/rig-wrap`
+native resume may then create a continuation anchor. Run an ordinary `/rig-session-end`
 later to perform all finalization gates.
 
 1. Run `git branch --show-current`, `git status --short`, and
@@ -152,7 +152,7 @@ later to perform all finalization gates.
    cleanup, agent artifact registration or cleanup, transcript pruning, the
    permission scan, or the watcher shutdown. Also skip the ordinary "What's next?"
    prompt. Leave wrap and post-merge reminders, record bytes, names, and
-   continuation lineage untouched. A later ordinary `/rig-wrap` still performs
+   continuation lineage untouched. A later ordinary `/rig-session-end` still performs
    every finalization gate.
 
 If any checkpoint step fails after lock acquisition, release only the exact
@@ -218,8 +218,8 @@ Run this:
 ## Wrap report step
 
 **Run this after the git state check and any uncommitted-changes gate, before writing anything.**
-This report-first requirement applies equally to Claude `/rig-wrap` and the generated
-Codex `$rig-wrap` skill. If you are adapting the workflow manually in Codex, print
+This report-first requirement applies equally to Claude `/rig-session-end` and the generated
+Codex `$rig-session-end` skill. If you are adapting the workflow manually in Codex, print
 the report before any memory writes; if session identity is unresolved, include
 `Session: unresolved — no final session-file write performed` in the report and
 do not silently perform a partial wrap.
@@ -269,7 +269,7 @@ Print a single structured report before executing anything:
 **Session-end markers:** [pruned N stale markers | none to prune]
 **ERRORS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
 **DECISIONS.md:** [N new entries: short-title-1, short-title-2 | no new entries]
-**Feature docs:** [⚠ overlap detected — run /rig-refresh-feature-doc X | no overlaps]
+**Feature docs:** [⚠ overlap detected — run /rig-doc-refresh X | no overlaps]
 **Agent artifacts:** [N candidate ([K] scratch ready to quarantine, [L] worktree/branch needing a separate command) | nothing registered | session identity unresolved — nothing moved]
 **Helpers:** [N registered, K retained, M pending review | nothing registered]
 **Watchers:** [N stopped (pids …) | N live owned by another session, not stopped | N stale entries removed | none registered | session identity unresolved — nothing stopped]
@@ -330,7 +330,7 @@ clean pass only after the user confirms the exact paths.
 
 ## Watcher shutdown — this session's watchers only
 
-`/rig-watch` starts one persistent watcher per session and registers it at
+`/rig-watch-ci` starts one persistent watcher per session and registers it at
 `$RIG_DIR/memory/.rig-watch/<pid>.json` with its `pid`, `anchor`, and artifact
 paths. Wrap stops only the watchers whose recorded anchor equals this session's
 exact anchor. Another session's live watcher is reported with its pid and
@@ -534,7 +534,7 @@ Default mode is report. Every row prints as `candidate`, `retained`, or
 `already-moved` with its path, provenance timestamp, and reason, and the summary
 states that nothing was moved. After the Wrap report, ask once for the listed
 scratch candidates, then rerun the block with `WRAP_ARTIFACT_MODE=clean` (or
-`/rig-wrap --clean-artifacts`) to quarantine them under
+`/rig-session-end --clean-artifacts`) to quarantine them under
 `$RIG_DIR/memory/artifacts-trash/<UTC timestamp>/`. Each move prints the exact
 `mv` command that restores it.
 
@@ -562,7 +562,7 @@ the candidates eligible for the same session's later clean pass.
 - Task cards under `$RIG_DIR/tasks/` — task lifecycle owns them; wrap reports
   active tasks but never archives a card as an "artifact".
 - Background shells and processes started by the agent harness — except a
-  `/rig-watch` watcher registered with this exact session's anchor (see Watcher
+  `/rig-watch-ci` watcher registered with this exact session's anchor (see Watcher
   shutdown), wrap cannot prove it owns them, and stopping one can destroy
   running work.
 - Provider transcripts, caches, and rollout data — no project-scoped ownership
@@ -620,9 +620,9 @@ if the project wants to share it.
 The exact commands are:
 
 ```
-/rig-wrap --register-helper "$RIG_DIR/tmp/example-helper.sh"
-/rig-wrap --retain-helper "$RIG_DIR/tmp/example-helper.sh"
-/rig-wrap --retain-helper "$RIG_DIR/tmp/example-helper.sh" --digest <sha256>
+/rig-session-end --register-helper "$RIG_DIR/tmp/example-helper.sh"
+/rig-session-end --retain-helper "$RIG_DIR/tmp/example-helper.sh"
+/rig-session-end --retain-helper "$RIG_DIR/tmp/example-helper.sh" --digest <sha256>
 ```
 
 Run the clean pass after the workflow lock below is held and pass its token, so the
@@ -964,7 +964,7 @@ def print_retain_preview(row, path, destination, digest, size):
     say("- bytes: %d" % size)
     say("- review: open the source, inspect it, and redact anything sensitive. "
         "If you redact it, re-register it first. Then rerun with "
-        "WRAP_ARTIFACT_RETAIN_DIGEST=%s (or /rig-wrap --retain-helper <source> "
+        "WRAP_ARTIFACT_RETAIN_DIGEST=%s (or /rig-session-end --retain-helper <source> "
         "--digest %s)." % (digest, digest))
     say("Nothing copied; registration alone is not consent to retain contents.")
 
@@ -1784,7 +1784,7 @@ def main():
                 else:
                     counters["helper-pending"] += 1
                     say("- helper pending review %s -- %s (registered %s); run "
-                        "/rig-wrap --retain-helper \"%s\" and confirm the inspected digest"
+                        "/rig-session-end --retain-helper \"%s\" and confirm the inspected digest"
                         % (path, detail, row.get("created") or "unknown", path))
                 continue
             if bucket == "candidate" and mode == "clean" and row.get("kind") in ("scratch-file", "scratch-dir"):
@@ -2222,8 +2222,8 @@ session touched files covered by documented features.
 5. For each feature doc, check if any changed file path overlaps with the paths in its `## Entry points` section.
 6. If overlap found, note:
    > "Feature docs that may need a refresh after this session's changes:
-   > - `[feature name]` — run `/rig-refresh-feature-doc <name>`"
-   Advisory only — do not block the rest of /rig-wrap.
+   > - `[feature name]` — run `/rig-doc-refresh <name>`"
+   Advisory only — do not block the rest of /rig-session-end.
 7. If no overlap or no docs: skip silently.
 
 ---
@@ -2259,8 +2259,8 @@ command owns the sweep, per-change approval, validation, and provenance; this
 step stays limited to logging friction and gaps.
 
 > **Why this matters:** The Rig improves by collecting friction signals from real use.
-> Logging gaps during `/rig-wrap` ensures they don't get lost. If contributor commands
-> were installed with `--contribute`, use `/rig-gaps` to compile and submit them; otherwise
+> Logging gaps during `/rig-session-end` ensures they don't get lost. If contributor commands
+> were installed with `--contribute`, use `/rig-self-feedback` to compile and submit them; otherwise
 > share them with a Rig maintainer.
 
 ---

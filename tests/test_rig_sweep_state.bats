@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# tests/test_rig_sweep_state.bats — /rig-sweep asserts SESSION_STATE.md
+# tests/test_rig_sweep_state.bats — /rig-loose-ends asserts SESSION_STATE.md
 #
 # Run with: bats tests/test_rig_sweep_state.bats
 #
@@ -13,7 +13,7 @@
 # the passing case and the failure cases differ by exactly one fact.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-sweep.md"
+COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-loose-ends.md"
 
 SHA_12="1111111111111111111111111111111111111111"
 SHA_15="2222222222222222222222222222222222222222"
@@ -31,7 +31,7 @@ try:
     first = lines.index(start)
     last = lines.index(end, first + 1)
 except ValueError:
-    raise SystemExit("session-state-check markers not found in rig-sweep.md")
+    raise SystemExit("session-state-check markers not found in rig-loose-ends.md")
 Path(sys.argv[2]).write_text("\n".join(lines[first:last + 1]) + "\n", encoding="utf-8")
 PY
 }
@@ -427,11 +427,11 @@ PY
     --output "$BATS_TEST_TMPDIR/codex" --base-branch main "$COMMAND"
   [ "$status" -eq 0 ]
   grep -Fq '# session-state-check:start' \
-    "$BATS_TEST_TMPDIR/codex/rig-sweep/references/command.md"
+    "$BATS_TEST_TMPDIR/codex/rig-loose-ends/references/command.md"
 
   run env PYTHONPATH="$REPO_ROOT/installer" python3 \
     "$REPO_ROOT/installer/generate-opencode-commands.py" \
     --output "$BATS_TEST_TMPDIR/opencode" --base-branch main "$COMMAND"
   [ "$status" -eq 0 ]
-  grep -Fq '# session-state-check:start' "$BATS_TEST_TMPDIR/opencode/rig-sweep.md"
+  grep -Fq '# session-state-check:start' "$BATS_TEST_TMPDIR/opencode/rig-loose-ends.md"
 }

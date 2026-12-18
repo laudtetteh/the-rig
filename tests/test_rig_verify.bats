@@ -625,12 +625,12 @@ SH
   grep -Fq "Step 4.5 code review is **mandatory**" "$COMMAND_DIR/rig-ship.md"
 }
 
-@test "rig-review: human review precedes the AI pass and the AI pass is a delta" {
-  grep -Fq "6. **Human review comes first; the AI pass is a delta.**" "$COMMAND_DIR/rig-review.md"
-  grep -Fq "### Review order (\`HUMAN_REVIEW\`)" "$COMMAND_DIR/rig-review.md"
-  grep -Fq "the AI pass is \`advisory\`" "$COMMAND_DIR/rig-review.md"
-  grep -Fq -- "- Human review:" "$COMMAND_DIR/rig-review.md"
-  grep -Fq "AI pass is a <delta | advisory> against human review" "$COMMAND_DIR/rig-review.md"
+@test "rig-review-diff: human review precedes the AI pass and the AI pass is a delta" {
+  grep -Fq "6. **Human review comes first; the AI pass is a delta.**" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq "### Review order (\`HUMAN_REVIEW\`)" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq "the AI pass is \`advisory\`" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq -- "- Human review:" "$COMMAND_DIR/rig-review-diff.md"
+  grep -Fq "AI pass is a <delta | advisory> against human review" "$COMMAND_DIR/rig-review-diff.md"
 }
 
 @test "verification rules and PR template carry the evidence contract" {

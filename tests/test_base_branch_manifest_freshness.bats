@@ -11,7 +11,7 @@
 # on a later upgrade run, but on the very run that wrote it. Confirmed live
 # under --strategy agent-upgrade: 4 of 5 updated files (every one actually
 # containing [BASE_BRANCH]) kept their pre-substitution hash in both
-# manifest files despite fresh on-disk content. rig-upgrade.md was the fifth
+# manifest files despite fresh on-disk content. rig-self-upgrade.md was the fifth
 # candidate but is never base-substituted -- its [BASE_BRANCH] mentions are
 # documentation -- so #887 renders only its [UPSTREAM_REPO] site. This bug
 # isn't agent-upgrade-specific -- it reproduces on a plain first-time
@@ -222,8 +222,8 @@ PYEOF
   [ "$status" -eq 0 ]
 
   local rel actual manifest
-  for rel in .claude/commands/rig-gaps.md .claude/commands/rig-help.md \
-             .claude/commands/rig-upgrade.md; do
+  for rel in .claude/commands/rig-self-feedback.md .claude/commands/rig-help.md \
+             .claude/commands/rig-self-upgrade.md; do
     [ -f "$TEST_PROJECT/$rel" ]
     # The slug is rendered; the placeholder is gone.
     run grep -q '\[UPSTREAM_REPO\]' "$TEST_PROJECT/$rel"
@@ -236,17 +236,17 @@ PYEOF
     [ -n "$manifest" ]
     [ "$actual" = "$manifest" ]
   done
-  # rig-upgrade documents [BASE_BRANCH]; base substitution must not touch it.
-  run grep -q '\[BASE_BRANCH\]' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  # rig-self-upgrade documents [BASE_BRANCH]; base substitution must not touch it.
+  run grep -q '\[BASE_BRANCH\]' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
   [ "$status" -eq 0 ]
-  run grep -q '== "trunk"' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  run grep -q '== "trunk"' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
   [ "$status" -ne 0 ]
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --base-branch trunk --tracking repo --strategy upgrade --contribute
   [ "$status" -eq 0 ]
   [[ "$output" == *"Updated: 0"* ]] || return 1
-  [[ "$output" != *"Updated: .claude/commands/rig-upgrade.md"* ]] || return 1
-  [[ "$output" != *"User-modified file: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" != *"Updated: .claude/commands/rig-self-upgrade.md"* ]] || return 1
+  [[ "$output" != *"User-modified file: .claude/commands/rig-self-upgrade.md"* ]] || return 1
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
 }

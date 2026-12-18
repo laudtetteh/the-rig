@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# tests/test_upgrade_providers.bats — /rig-upgrade must be gated on the layers
+# tests/test_upgrade_providers.bats — /rig-self-upgrade must be gated on the layers
 # the install actually has (issue #830).
 #
 # The command is markdown, so each test extracts the shipped ``bash blocks that
@@ -16,7 +16,7 @@
 # Run with: bats tests/test_upgrade_providers.bats
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-RIG_UPGRADE="$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md"
+RIG_UPGRADE="$REPO_ROOT/templates/project/.claude/commands/rig-self-upgrade.md"
 
 setup() {
   TEST_TMP="$(mktemp -d)"
@@ -101,7 +101,7 @@ _seed_global_targets() {
 
 # A stand-in installer that records exactly how it was invoked. The real
 # install.sh is exercised by the installer suites; here the assertion is that
-# /rig-upgrade reaches it (or does not) with the right layer flags.
+# /rig-self-upgrade reaches it (or does not) with the right layer flags.
 _fake_installer() {
   mkdir -p "$TEST_TMP/fake"
   cat > "$TEST_TMP/fake/install.sh" <<'SH'
@@ -115,7 +115,7 @@ SH
 @test "codex-only: settings and command inventories report not selected" {
   _seed_targets '["codex"]'
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
     'settings.json: not selected' \
     'commands: not selected')
   run /bin/bash "$script"
@@ -134,7 +134,7 @@ SH
   printf '{"hooks": {"Stop": [{"hooks": []}]}}\n' > "$PROJECT/.claude/settings.json"
   printf 'ship\n' > "$PROJECT/.claude/commands/rig-ship.md"
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
     'settings.json: not selected' \
     'commands: not selected')
   run /bin/bash "$script"
@@ -148,7 +148,7 @@ SH
 @test "missing target metadata: 3b and 3c tolerate an absent .claude/" {
   rm -f "$RIG_DIR/install-targets.json"
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
     'settings.json: not selected' \
     'commands: not selected')
   run /bin/bash "$script"
@@ -164,8 +164,8 @@ SH
   _seed_targets '["claude"]'
   _fake_installer
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade 4a: refresh the global layer')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade 4a: refresh the global layer')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Global refresh: no global layer installed (skipping)"* ]] || false
@@ -177,8 +177,8 @@ SH
   _seed_global_manifest claude
   _fake_installer
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade 4a: refresh the global layer')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade 4a: refresh the global layer')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"FAKE_INSTALL:--global-only --global-agent claude --strategy agent-upgrade"* ]] || false
@@ -192,8 +192,8 @@ SH
   _seed_global_targets '["claude","codex"]'
   _fake_installer
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade 4a: refresh the global layer')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade 4a: refresh the global layer')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"FAKE_INSTALL:--global-only --global-agent claude --strategy agent-upgrade"* ]] || false
@@ -206,8 +206,8 @@ SH
   _seed_global_manifest codex
   _fake_installer
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade 4a: refresh the global layer')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade 4a: refresh the global layer')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Global layers:  Codex"* ]] || false
@@ -222,8 +222,8 @@ SH
   _seed_global_targets '["claude","codex"]'
   _fake_installer
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade 4a: refresh the global layer')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade 4a: refresh the global layer')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Global layers:  Claude"*"Codex"* ]] || false
@@ -233,8 +233,8 @@ SH
 @test "opencode-only: the global phase is skipped" {
   _seed_targets '["opencode"]'
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade Phase 4 gate: which global layers exist')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade Phase 4 gate: which global layers exist')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Project layers: OpenCode (targets: opencode)"* ]] || false
@@ -249,8 +249,8 @@ SH
   _seed_global_manifest codex
   _seed_global_targets '["claude","codex"]'
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade Phase 4 gate: which global layers exist')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade Phase 4 gate: which global layers exist')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"GLOBAL_PHASE=skip: project agents (opencode) have no global layer"* ]] || false
@@ -264,8 +264,8 @@ SH
   _seed_global_targets '["claude","codex"]'
   EXTRA_PREAMBLE='SKIP_PROJECT=true'
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade Phase 4 gate: which global layers exist')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade Phase 4 gate: which global layers exist')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"GLOBAL_PHASE=run layers=Claude"*"Codex"* ]] || false
@@ -275,8 +275,8 @@ SH
   _seed_targets '["codex"]'
   _seed_global_manifest codex
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
-    'rig-upgrade Phase 4 gate: which global layers exist')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
+    'rig-self-upgrade Phase 4 gate: which global layers exist')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"GLOBAL_PHASE=run layers=Codex"* ]] || false
@@ -286,7 +286,7 @@ SH
   _seed_targets '["codex"]'
   _seed_global_manifest codex
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
     'Global CLAUDE.md: not installed')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
@@ -300,7 +300,7 @@ SH
   printf 'installed\n' > "$HOME/.claude/CLAUDE.md"
   printf 'template\n' > "$TEST_TMP/fake/templates/global/CLAUDE.md"
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers' \
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers' \
     'Global CLAUDE.md: not installed')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
@@ -312,7 +312,7 @@ SH
 @test "missing target metadata: Claude is assumed, never Codex" {
   rm -f "$RIG_DIR/install-targets.json"
   local script
-  script=$(_chain_script 'rig-upgrade 0f: resolve provider layers')
+  script=$(_chain_script 'rig-self-upgrade 0f: resolve provider layers')
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"assuming Claude (pre-metadata install)"* ]] || false

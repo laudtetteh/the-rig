@@ -889,7 +889,7 @@ class PlannerTest(unittest.TestCase):
             self.assert_row(removed, path, "delete", "rig-owned-unchanged")
 
     def test_keep_data_preserves_the_watcher_registry(self):
-        # /rig-watch registers its persistent poller at
+        # /rig-watch-ci registers its persistent poller at
         # $RIG_DIR/memory/.rig-watch/<pid>.json (templates/project/bin/rig
         # :4772). Without the prefix, --keep-data still plans a baselined
         # registry entry for deletion.
@@ -1010,7 +1010,7 @@ class PlannerTest(unittest.TestCase):
         baseline = {
             "schema_version": 1,
             "paths": {
-                ".claude/commands/rig-run.md": {
+                ".claude/commands/rig-execute.md": {
                     "before": {"state": "absent"},
                     "after": file_state("command"),
                 },
@@ -1030,7 +1030,7 @@ class PlannerTest(unittest.TestCase):
         }
         manifest = {
             "entries": {
-                ".claude/commands/rig-run.md": {"owner": "rig", "sha256": sha("command")},
+                ".claude/commands/rig-execute.md": {"owner": "rig", "sha256": sha("command")},
                 ".rig/processes/SHIP_WORKFLOW.md": {
                     "owner": "rig",
                     "sha256": sha("process"),
@@ -1041,7 +1041,7 @@ class PlannerTest(unittest.TestCase):
         }
         tree = {
             "paths": {
-                ".claude/commands/rig-run.md": file_state("command"),
+                ".claude/commands/rig-execute.md": file_state("command"),
                 ".rig/processes/SHIP_WORKFLOW.md": file_state("process"),
                 ".rig/memory/PROGRESS.md": file_state("progress"),
                 ".rig/VERSION": file_state("1.0.0"),
@@ -1057,7 +1057,7 @@ class PlannerTest(unittest.TestCase):
         self.assert_row(result, ".rig/VERSION", "delete", "rig-owned-unchanged")
         # User prose survives even though the row lives in the rig tree.
         self.assert_row(result, ".rig/memory/PROGRESS.md", "keep", "owner-user")
-        self.assert_row(result, ".claude/commands/rig-run.md", "delete",
+        self.assert_row(result, ".claude/commands/rig-execute.md", "delete",
                         "rig-owned-unchanged")
         self.assertEqual(result["status"], "ok")
 

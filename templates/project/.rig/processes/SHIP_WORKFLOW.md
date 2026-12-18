@@ -720,7 +720,7 @@ touched multiple systems (e.g. both install.sh and command files).
       A changed public surface with no repository doc and no reason is a finding.
 - [ ] **CHANGELOG.md updated** — entries present for all PRs in the batch
 - [ ] **Comments consistent** — inline code comments match what the code actually does (stale comments are technical debt)
-- [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run the `rig-wrap` command to lock in the batch's state before starting the next group
+- [ ] **CONTEXT_SNAPSHOT and PROGRESS current** — run the `rig-session-end` command to lock in the batch's state before starting the next group
 
 **Log the result:** a brief line in `$RIG_DIR/memory/PROGRESS.md` is sufficient —
 e.g. "Post-batch audit passed — batch: GitHub PRs #117, #122, #124, #126"

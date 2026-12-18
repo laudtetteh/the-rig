@@ -1,21 +1,21 @@
-# Command: /rig-version
+# Command: /rig-self-version
 
 Print the installed Rig version for this project. The result is
 `"$REPO/bin/rig" version --json` output rendered for the user; this command reads
 no `VERSION` file itself.
 
-**Distinct from `/rig-upgrade --version`:** that reports both installed layers,
-the preferred installer checkout, and the latest release. `/rig-version` reports
+**Distinct from `/rig-self-upgrade --version`:** that reports both installed layers,
+the preferred installer checkout, and the latest release. `/rig-self-version` reports
 only this project's installed layer — the one `bin/rig` runs from.
 
-Anything else is still reachable with `/rig-do version ...`; `/rig-do` forwards
+Anything else is still reachable with `/rig-cli version ...`; `/rig-cli` forwards
 every argument and flag verbatim.
 
 ## Usage
 
 ```
-/rig-version
-/rig-version -h|--help
+/rig-self-version
+/rig-self-version -h|--help
 ```
 
 ## Resolve the CLI
@@ -36,12 +36,12 @@ installs, so do not substitute a path.
 
 ## Raw arguments
 
-`/rig-version -- <raw args>` forwards everything after `--` verbatim to
+`/rig-self-version -- <raw args>` forwards everything after `--` verbatim to
 `version`. Do not interpret or filter those tokens.
 
 ## Help
 
-`version` has no per-verb help text. `/rig-version --help` or `-h` runs
+`version` has no per-verb help text. `/rig-self-version --help` or `-h` runs
 `"$REPO/bin/rig" --help`, the CLI's own top-level help, which lists the verb.
 Do not reproduce a flag list, and do not run `rig version --help` expecting help
 — the CLI prints the version for that form.
@@ -55,5 +55,5 @@ checkout, a git tag, or `$RIG_DIR/../VERSION`.
 ## Do not
 
 - Do not claim a version the CLI did not print.
-- Do not compare layers here; that is `/rig-upgrade --version`.
+- Do not compare layers here; that is `/rig-self-upgrade --version`.
 - Do not read `VERSION` files directly to "verify" the CLI.

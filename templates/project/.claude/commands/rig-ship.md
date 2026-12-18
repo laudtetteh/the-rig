@@ -528,7 +528,7 @@ grep -Ec "Auto-logged by (post-tool|post-commit) hook" "$RIG_DIR/memory/PROGRESS
 ```
 
 If the count is > 0: stop and say:
-> "PROGRESS.md has unexpanded auto-stubs. Run `/rig-wrap` to expand them before shipping."
+> "PROGRESS.md has unexpanded auto-stubs. Run `/rig-session-end` to expand them before shipping."
 Do not continue until the user resolves this.
 
 **Check 2 — Feature doc overlap (advisory, only if feature docs are installed)**
@@ -552,7 +552,7 @@ git fetch "$REMOTE" "$BASE" || exit 1
 Cross-reference against `$DOCS_DIR/features/README.md` — if any changed file's path
 contains a slug listed in the feature doc index, report:
 > "Advisory: changed files overlap with documented feature(s): [list]. Run
-> `/rig-refresh-feature-doc <feature>` after merging to keep docs current."
+> `/rig-doc-refresh <feature>` after merging to keep docs current."
 
 This is advisory only — it does not block the ship flow.
 
@@ -1174,7 +1174,7 @@ After the last PR in a batch of 2+ related changes opens (or merges), run this c
       A changed public surface with no repository doc and no reason is a finding.
 - [ ] `CHANGELOG.md` has entries for all PRs in the batch
 - [ ] Inline comments are consistent with what the code actually does
-- [ ] Run `/rig-wrap` to write `CONTEXT_SNAPSHOT.md` before starting the next group
+- [ ] Run `/rig-session-end` to write `CONTEXT_SNAPSHOT.md` before starting the next group
 
 This is not needed after every single commit — it's a batch-level checkpoint.
 See `SHIP_WORKFLOW.md` Post-batch audit for full details.

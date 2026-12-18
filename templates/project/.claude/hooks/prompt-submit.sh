@@ -11,7 +11,7 @@
 #
 # Session handoff suggestion: when a session has been active longer than the
 # documented threshold, suggest /rig-handoff once. This is a consent
-# gate only; the hook never runs /rig-wrap, /rig-post-merge, or any checklist step.
+# gate only; the hook never runs /rig-session-end, /rig-post-merge, or any checklist step.
 #
 # Branch drift: when the exact session named by the payload's session_id was
 # bound on a different branch than the checkout's current HEAD, warn once per
@@ -115,7 +115,7 @@ rig_post_merge_warning() {
 # Print the missed-wrap reminder in the active provider's syntax.
 rig_wrap_warning() {
   local invocation
-  invocation=$(rig_workflow_invocation rig-wrap)
+  invocation=$(rig_workflow_invocation rig-session-end)
   printf '⚠️ The last session ended without running %s. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run %s now to capture session state before starting new work — or say '"'"'skip wrap'"'"' to proceed anyway.' \
     "$invocation" "$invocation"
 }

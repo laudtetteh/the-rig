@@ -212,13 +212,13 @@ $EDITOR "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 The Claude global layer installs `CLAUDE_CONFIG_DIR/CLAUDE.md` (default
 `~/.claude/CLAUDE.md`), the on-demand rules under `CLAUDE_CONFIG_DIR/rig-rules/`,
 `CLAUDE_CONFIG_DIR/skills/`, and the global bootstrap command at
-`CLAUDE_CONFIG_DIR/commands/rig-upgrade.md` when the selection includes Claude
+`CLAUDE_CONFIG_DIR/commands/rig-self-upgrade.md` when the selection includes Claude
 (selected when `claude` is on `PATH` with no explicit selector and no earlier
 recorded selection). That instruction file and its
 `rig-rules/` remain Claude Code's own. When the selection includes Codex (`--global-agent
 codex` or `both`), 6 personal skills are generated under `$CODEX_HOME/skills/` when
 `CODEX_HOME` is set, and under `~/.agents/skills/` otherwise, including the matching
-`$rig-upgrade` bootstrap skill. The same selection installs a Rig-owned brain at
+`$rig-self-upgrade` bootstrap skill. The same selection installs a Rig-owned brain at
 `$CODEX_HOME/rig/global.md` (`~/.agents/rig/global.md` when `CODEX_HOME` is unset),
 mirrors the four
 on-demand rules beside it, and merges one managed pointer block into

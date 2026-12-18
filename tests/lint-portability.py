@@ -120,19 +120,19 @@ TEMPLATE_DEV_REFERENCE = re.compile(
     r"\btwo Rig repos(?: on this machine)?\b)", re.I)
 FULL_BATS_SUITE = re.compile(r"\bbats tests/(?:[ \t`\"']|$|\*)")
 OPTIONAL_CONTRIBUTOR_INSTRUCTION = re.compile(
-    r"\b(?:run|use|see)\s+[`\"']?(?:/|\$)rig-(?:gaps|propose)\b", re.I)
+    r"\b(?:run|use|see)\s+[`\"']?(?:/|\$)rig-(?:self-feedback|self-improve)\b", re.I)
 OPTIONAL_CONTRIBUTOR_CONDITION = re.compile(
     r"--contribute|opt[- ]in|if installed|when installed|when available", re.I)
 OPTIONAL_CONTRIBUTOR_ENTRYPOINTS = {
-    "templates/project/.claude/commands/rig-gaps.md",
-    "templates/project/.claude/commands/rig-propose.md",
+    "templates/project/.claude/commands/rig-self-feedback.md",
+    "templates/project/.claude/commands/rig-self-improve.md",
 }
 # Sites whose `/rig-<name>` hint is already conditional in code rather than in
 # prose. The pre-tool hook emits the hint only inside a guard that the command
 # file exists, so no reader sees it on an install that lacks the command.
 OPTIONAL_CONTRIBUTOR_CODE_GUARDED = {
     "templates/project/.claude/hooks/pre-tool.sh":
-        "the hint is emitted only inside a `-f .../rig-propose.md` guard",
+        "the hint is emitted only inside a `-f .../rig-self-improve.md` guard",
 }
 # A shipped template may only name a global skill the installer actually writes.
 # The installer turns every templates/global/skills/<name>.md into

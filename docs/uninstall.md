@@ -102,8 +102,8 @@ regular non-symlinked directory are refused.
   "dry_run": false,
   "confirm": "<plan_sha256>",
   "executed": [
-    {"path": ".claude/commands/rig-run.md", "action": "delete",
-     "reason": "rig-owned-unchanged", "quarantined": "<stamp dir>/uninstall/.claude/commands/rig-run.md"},
+    {"path": ".claude/commands/rig-execute.md", "action": "delete",
+     "reason": "rig-owned-unchanged", "quarantined": "<stamp dir>/uninstall/.claude/commands/rig-execute.md"},
     {"path": ".claude/settings.json", "action": "restore",
      "reason": "merged-config-restore", "restored": true,
      "quarantined": "<stamp dir>/uninstall/.claude/settings.json"}
@@ -171,9 +171,9 @@ inside the external tree for external/stealth tracking):
 - `.rig/memory/session-decisions/` — per-session decision ledger (`rig session decision`)
 - `.rig/memory/snapshot-backups/` — snapshot backups written by `rig memory write-snapshot`
 - `.rig/memory/workflow-lock-archive/` — stale workflow-lock archives from `rig memory workflow-lock`
-- `.rig/memory/artifacts-trash/` — quarantined user content (scratch moved there by `/rig-wrap` artifact cleanup after user confirmation); kept under `--keep-data` as quarantined content, not prose
+- `.rig/memory/artifacts-trash/` — quarantined user content (scratch moved there by `/rig-session-end` artifact cleanup after user confirmation); kept under `--keep-data` as quarantined content, not prose
 - `.rig/memory/captures/` — durable command-output capture logs (`bin/rig-capture`)
-- `.rig/memory/.snapshot-draft-*.md`, `.rig/memory/.snapshot-shared-draft-*.md` — snapshot drafts written by `/rig-wrap` and `/rig-post-merge`
+- `.rig/memory/.snapshot-draft-*.md`, `.rig/memory/.snapshot-shared-draft-*.md` — snapshot drafts written by `/rig-session-end` and `/rig-post-merge`
 - `.rig/memory/.snapshot-*.tmp` — atomic snapshot-write temp files (`bin/rig-snapshot.py`)
 - `.rig/memory/.snapshot-write.lock`, `.rig/memory/.snapshot-write-in-progress` — snapshot write lock and sentinel (`bin/rig-snapshot.py`)
 - `.rig/memory/.memory-workflow-gate.lock`, `.rig/memory/.memory-workflow-in-progress` — memory workflow lock and sentinel (`bin/rig-snapshot.py`)

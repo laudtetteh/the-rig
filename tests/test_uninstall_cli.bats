@@ -100,11 +100,11 @@ setup_file() {
   [ -f "$SETTINGS_EXTERNAL/memory/install-baseline.json" ]
   [ -f "$SETTINGS_PROJECT/.claude/settings.json" ]
   [ -f "$CUSTOM_EXTERNAL/memory/install-baseline.json" ]
-  [ -f "$CUSTOM_PROJECT/.claude/commands/rig-run.md" ]
+  [ -f "$CUSTOM_PROJECT/.claude/commands/rig-execute.md" ]
 
   # Seed the customized-file fixture: edit one Rig-owned command after install.
   printf '\n<!-- user customization -->\n' \
-    >> "$CUSTOM_PROJECT/.claude/commands/rig-run.md"
+    >> "$CUSTOM_PROJECT/.claude/commands/rig-execute.md"
 }
 
 setup() {
@@ -191,7 +191,7 @@ assert rows[".rig/processes/SHIP_WORKFLOW.md"]["reason"] == "rig-owned-unchanged
 assert rows[".rig/memory/PROGRESS.md"]["action"] == "keep", rows.get(
     ".rig/memory/PROGRESS.md")
 assert rows[".rig/memory/PROGRESS.md"]["reason"] == "owner-user"
-assert rows[".claude/commands/rig-run.md"]["action"] == "delete"
+assert rows[".claude/commands/rig-execute.md"]["action"] == "delete"
 
 # Every path the external baseline recorded must be evidenced, not refused: a
 # planner that resolved `.rig/` rows under the project root would call all of
@@ -262,7 +262,7 @@ assert rows[".rig/processes/SHIP_WORKFLOW.md"]["reason"] == "rig-owned-unchanged
 assert rows[".rig/memory/PROGRESS.md"]["action"] == "keep", (
     rows.get(".rig/memory/PROGRESS.md"))
 assert rows[".rig/memory/PROGRESS.md"]["reason"] == "owner-user"
-assert rows[".claude/commands/rig-run.md"]["action"] == "delete"
+assert rows[".claude/commands/rig-execute.md"]["action"] == "delete"
 
 # Every baselined external path must be evidenced, never misresolved under the
 # project root as an unbaselined refusal.
@@ -387,7 +387,7 @@ PY
 }
 
 @test "customized files: a user-edited Rig file is kept as user-modified, never deleted" {
-  custom_file="$CUSTOM_PROJECT/.claude/commands/rig-run.md"
+  custom_file="$CUSTOM_PROJECT/.claude/commands/rig-execute.md"
   before_sha="$(python3 - "$custom_file" <<'PY'
 import hashlib, sys
 print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
@@ -403,7 +403,7 @@ assert plan["ok"] is True, plan
 assert plan["plan"]["status"] == "ok", plan["plan"]["status"]
 rows = {row["path"]: row for row in plan["plan"]["rows"]}
 
-path = ".claude/commands/rig-run.md"
+path = ".claude/commands/rig-execute.md"
 row = rows[path]
 assert row["action"] == "keep", row
 assert row["reason"] == "user-modified", row
@@ -417,7 +417,7 @@ assert not [r for r in plan["plan"]["rows"]
 
 # The plan still removes an unchanged Rig-owned file, so keeping the edited
 # one is a per-path decision rather than a blanket refusal.
-unchanged = rows[".claude/commands/rig-audit.md"]
+unchanged = rows[".claude/commands/rig-audit-claims.md"]
 assert (unchanged["action"], unchanged["reason"]) == (
     "delete", "rig-owned-unchanged"), unchanged
 
@@ -837,7 +837,7 @@ confirmation_hash() {
   copy_uninstall_fixture "$PROJECT" "$EXTERNAL" "$fixture"
   project="$fixture/project"
   rig="$fixture/rig"
-  target="$project/.claude/commands/rig-run.md"
+  target="$project/.claude/commands/rig-execute.md"
   before_sha="$(python3 - "$target" <<'PY'
 import hashlib, sys
 print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
@@ -863,11 +863,11 @@ assert doc["plan"]["plan_sha256"] == plan_hash, doc
 assert doc["keep_data"] is False, doc
 
 executed = {item["path"]: item for item in doc["executed"]}
-row = executed[".claude/commands/rig-run.md"]
+row = executed[".claude/commands/rig-execute.md"]
 assert (row["action"], row["reason"]) == ("delete", "rig-owned-unchanged"), row
 assert os.path.isfile(row["quarantined"]), row
 assert hashlib.sha256(open(row["quarantined"], "rb").read()).hexdigest() == before_sha
-assert not os.path.lexists(os.path.join(project, ".claude", "commands", "rig-run.md"))
+assert not os.path.lexists(os.path.join(project, ".claude", "commands", "rig-execute.md"))
 
 stash = doc["quarantine"]
 real_rig = os.path.realpath(rig)
@@ -882,7 +882,7 @@ assert manifest["plan_sha256"] == plan_hash, manifest
 stored = {os.path.realpath(entry["path"]): entry for entry in manifest["entries"]}
 target_key = os.path.realpath(target)
 assert target_key in stored, sorted(stored)
-assert stored[target_key]["stored_as"] == "uninstall/.claude/commands/rig-run.md", stored[target_key]
+assert stored[target_key]["stored_as"] == "uninstall/.claude/commands/rig-execute.md", stored[target_key]
 assert stored[target_key]["state"] == "moved", stored[target_key]
 
 # Every planned delete was executed by move, never by unlink: each source is
@@ -945,7 +945,7 @@ PY
   [ "$before_rig" = "$(tree_snapshot "$fixture/rig")" ]
 
   # Any tree change after the dry run changes the fresh plan hash and refuses.
-  printf '\n<!-- changed after plan -->\n' >> "$project/.claude/commands/rig-run.md"
+  printf '\n<!-- changed after plan -->\n' >> "$project/.claude/commands/rig-execute.md"
   changed_project="$(tree_snapshot "$project")"
   run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$plan_hash"
   [ "$status" -eq 3 ]
@@ -1431,8 +1431,8 @@ doc = json.loads(sys.argv[3])
 assert doc["ok"] is True, doc
 assert os.path.realpath(doc["quarantine"]["base"]) == os.path.realpath(rig)
 executed = {item["path"]: item for item in doc["executed"]}
-assert executed[".claude/commands/rig-run.md"]["action"] == "delete"
-assert not os.path.exists(os.path.join(project, ".claude", "commands", "rig-run.md"))
+assert executed[".claude/commands/rig-execute.md"]["action"] == "delete"
+assert not os.path.exists(os.path.join(project, ".claude", "commands", "rig-execute.md"))
 for hook in ("commit-msg", "filter-commit-message-inplace.sh",
              "post-commit", "post-merge", "pre-commit"):
     path = ".git/hooks/" + hook

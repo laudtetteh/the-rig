@@ -101,7 +101,7 @@ _upgraded_project() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  _age_file .claude/commands/rig-wrap.md
+  _age_file .claude/commands/rig-session-end.md
   _age_file .claude/hooks/pre-compact.sh
   printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
@@ -151,11 +151,11 @@ _project_with_created_file() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy upgrade
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
 }
 
 _aged_entry() {
@@ -287,7 +287,7 @@ PYEOF
     --project-agent claude --strategy merge
   [ "$status" -eq 0 ]
 
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking stealth --rig-dir "$rig_ext" \
     --project-agent claude --strategy agent-upgrade
@@ -360,7 +360,7 @@ print('ok')
   _upgraded_project
   local report victim payload
   report="$(_latest_report)"
-  victim="$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  victim="$TEST_PROJECT/.claude/commands/rig-session-end.md"
   payload="$TEST_PROJECT/payload.txt"
   printf 'ATTACKER PAYLOAD\n' > "$payload"
 
@@ -372,7 +372,7 @@ with open(report) as fh:
 d["changes"] = [{
     "operation": "modified",
     "storage_root": root,
-    "path": ".claude/commands/rig-wrap.md",
+    "path": ".claude/commands/rig-session-end.md",
     "before": {"hash": hashlib.sha256(open(payload, "rb").read()).hexdigest(),
                "mode": "644", "type": "file"},
     "after": {"hash": hashlib.sha256(open(victim, "rb").read()).hexdigest(),
@@ -487,9 +487,9 @@ print('ok')
 
 @test "rollback: refuses an operation it does not understand instead of restoring blind" {
   _upgraded_project
-  # rig-wrap.md, not rig-task.md: task.md converges to identical bytes here, so it is
+  # rig-session-end.md, not rig-task.md: task.md converges to identical bytes here, so it is
   # correctly dropped from the report as a no-op and would not be in the plan.
-  local victim="$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  local victim="$TEST_PROJECT/.claude/commands/rig-session-end.md"
   printf 'MY IMPORTANT WORK WRITTEN AFTER THE UPGRADE\n' > "$victim"
 
   # An unhandled operation must not skip the "unchanged since the upgrade"
@@ -501,7 +501,7 @@ report = sys.argv[1]
 with open(report) as fh:
     d = json.load(fh)
 for change in d["changes"]:
-    if change["path"].endswith("commands/rig-wrap.md"):
+    if change["path"].endswith("commands/rig-session-end.md"):
         change["operation"] = "mode-only"
 with open(report, "w") as fh:
     json.dump(d, fh)
@@ -514,12 +514,12 @@ PYEOF
   run python3 -c "
 import json, sys
 d = json.loads(sys.stdin.read())
-refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-wrap.md')]
+refused = [r for r in d['refused'] if r['path'].endswith('commands/rig-session-end.md')]
 assert refused, d['refused']
 assert 'unsupported operation' in refused[0]['reason'], refused
 # Other aged files in this fixture legitimately restore; what matters is that
 # the path with the unrecognised operation was not touched.
-assert not any(p.endswith('commands/rig-wrap.md') for p in d['restored']), d['restored']
+assert not any(p.endswith('commands/rig-session-end.md') for p in d['restored']), d['restored']
 print('ok')
 " <<< "$output"
   [ "$status" -eq 0 ]

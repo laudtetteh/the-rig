@@ -1,17 +1,17 @@
-# Command: /rig-run
+# Command: /rig-execute
 
 > **Work-mode adapter:** Follow `$RIG_DIR/processes/WORK_MODES.md` as the canonical
-> lifecycle and state contract. `/rig-run` selects and executes task mode; it does
+> lifecycle and state contract. `/rig-execute` selects and executes task mode; it does
 > not create a parallel task state or bypass launch and mutation approvals.
 
 Trigger this command to start executing the task backlog.
 
-`/rig-run` surveys what's ready to work, proposes an execution order, and drives tasks
+`/rig-execute` surveys what's ready to work, proposes an execution order, and drives tasks
 to completion. It reads the `## Operating mode` from each task file and behaves
 accordingly — chaining tasks autonomously or pausing between them depending on the
 configured autonomy level.
 
-**Use `/rig-run` when:** the backlog has tasks ready to execute and you want The Rig to
+**Use `/rig-execute` when:** the backlog has tasks ready to execute and you want The Rig to
 start working through them.
 
 **Use `/rig-task` when:** you need to create and configure a new task first.
@@ -23,8 +23,8 @@ start working through them.
 ## Usage
 
 ```
-/rig-run              # work through the full queue in priority order
-/rig-run [task-slug]  # run a specific task only (e.g. /rig-run feat-user-auth)
+/rig-execute              # work through the full queue in priority order
+/rig-execute [task-slug]  # run a specific task only (e.g. /rig-execute feat-user-auth)
 ```
 
 > **RIG_DIR resolution (stealth mode):** Before reading the task backlog or writing
@@ -85,7 +85,7 @@ Wait for confirmation before executing anything.
 `$RIG_DIR/memory/RIG_GAPS.md` for entries that do not contain `[submitted`. If any
 exist, surface a brief note alongside the queue:
 
-> "📋 **[N] unsubmitted Rig gap(s)** in `$RIG_DIR/memory/RIG_GAPS.md`. Run `/rig-gaps` when contributor commands were installed with `--contribute`;
+> "📋 **[N] unsubmitted Rig gap(s)** in `$RIG_DIR/memory/RIG_GAPS.md`. Run `/rig-self-feedback` when contributor commands were installed with `--contribute`;
 > otherwise share them with a Rig maintainer."
 
 Do not block execution on this — it's a soft reminder only.
@@ -128,7 +128,7 @@ For each task in the confirmed queue:
    `## Operating mode` block (same format as the task template). Confirm:
    > "Operating mode saved. Starting now."
 
-   The written block persists — future `/rig-run` calls on this task will not re-prompt.
+   The written block persists — future `/rig-execute` calls on this task will not re-prompt.
 
 2. **Announce the task.** State:
    > "Starting: `[task-slug]` — [goal sentence] (Autonomy: [level], Check-ins: [level])"
@@ -234,7 +234,7 @@ If the queue is exhausted, always surface to the user regardless of autonomy lev
 ## Running a specific task
 
 ```
-/rig-run feat-user-auth
+/rig-execute feat-user-auth
 ```
 
 1. Find `$RIG_DIR/tasks/backlog/feat-user-auth.md` or `$RIG_DIR/tasks/active/feat-user-auth.md`.
@@ -249,7 +249,7 @@ If the queue is exhausted, always surface to the user regardless of autonomy lev
 Regardless of autonomy level, all of the following always apply:
 
 - Claude Code and Codex pre-tool hooks run when their adapters are installed. OpenCode project delivery has no provider-side protected-path hook; follow governance rules directly and do not rely on a hook to stop a write.
-- Changes to The Rig's own processes, rules, hooks, or CLAUDE.md require `/rig-propose` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
+- Changes to The Rig's own processes, rules, hooks, or CLAUDE.md require `/rig-self-improve` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
 - The pre-ship checklist (`/rig-ship`) must pass before any PR is opened.
 - Secrets and credentials are never written to files.
 - Irreversible actions always require explicit confirmation — even at High autonomy.
@@ -265,7 +265,7 @@ process.
 - If a task has no `## Operating mode` block, surface the wizard inline (see Step 2
   item 1). Never silently default — the wizard fires once, writes the answer to the
   task file, and execution follows immediately.
-- If `$RIG_DIR/tasks/active/` already has a task in it when `/rig-run` is called, offer to resume
+- If `$RIG_DIR/tasks/active/` already has a task in it when `/rig-execute` is called, offer to resume
   it rather than starting a new one from the backlog.
-- `/rig-run` does not modify the queue mid-execution. If new tasks are added to the backlog
-  while `/rig-run` is active, they'll appear in the next run.
+- `/rig-execute` does not modify the queue mid-execution. If new tasks are added to the backlog
+  while `/rig-execute` is active, they'll appear in the next run.

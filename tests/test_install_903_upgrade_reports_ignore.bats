@@ -53,7 +53,7 @@ assert_no_report_staged() {
 write_old_ignore_baseline() {
   local old_ignore old_hash
   old_ignore="$(printf '%s\n' \
-    '# Agent scratch space. /rig-wrap registers artifacts under tmp/ and quarantines' \
+    '# Agent scratch space. /rig-session-end registers artifacts under tmp/ and quarantines' \
     '# only registered, unchanged scratch into memory/artifacts-trash/. Scratch' \
     '# content is session runtime state — never committed, and never staged by a wrap.' \
     '/tmp/')"

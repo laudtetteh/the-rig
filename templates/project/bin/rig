@@ -2478,7 +2478,7 @@ elif not snapshot.exists() and not snapshot.is_symlink():
 elif not regular_content_file(snapshot):
     check("context_snapshot_size", False,
           "refused: CONTEXT_SNAPSHOT.md is not a regular file",
-          fix=f"replace {snapshot} with a regular file or run /rig-wrap to rewrite it")
+          fix=f"replace {snapshot} with a regular file or run /rig-session-end to rewrite it")
 else:
     # Characters (Unicode code points), not bytes: the cap Claude Code applies
     # is character-based, and the hook counts the same way through Python.
@@ -2487,7 +2487,7 @@ else:
         check("context_snapshot_size", False,
               f"could not read {snapshot}: {snapshot_error}. "
               "The session-start hook cannot inject it either",
-              fix=f"restore read access to {snapshot} (for example chmod u+r) or run /rig-wrap to rewrite it")
+              fix=f"restore read access to {snapshot} (for example chmod u+r) or run /rig-session-end to rewrite it")
     else:
         snapshot_size = len(snapshot_text)
         caps = snapshot_cap_for_providers(target_agents)
@@ -2513,7 +2513,7 @@ else:
             if other_caps:
                 snapshot_detail += "; " + "; ".join(other_caps)
             snapshot_detail += ")"
-            snapshot_fix = (f"Run /rig-wrap and trim {snapshot} below {warn} characters "
+            snapshot_fix = (f"Run /rig-session-end and trim {snapshot} below {warn} characters "
                             "(keep current decisions and open work, drop resolved history)")
             if snapshot_size > cap:
                 over_note = ("above the cap Claude Code injects a 2,000-character preview instead "
@@ -3486,7 +3486,7 @@ else:
         "claude_commands", bool(missing) and mirror_present, command_detail,
         "the local command mirror intentionally diverges from the installed manifest")
     check("claude_commands", not missing, command_detail,
-          fix="/rig-upgrade --scope=project --mode=agent (restores Rig-owned command files)",
+          fix="/rig-self-upgrade --scope=project --mode=agent (restores Rig-owned command files)",
           state=state)
 
 skills = root / ".agents" / "skills"
@@ -3548,8 +3548,8 @@ elif skills_available:
     # Its template directory includes optional commands even when not selected
     # for this install. Copied Claude skills are never command invocations.
     # Unknown /name tokens are never an allowed difference.
-    optional_commands = {"rig-doc-feature", "rig-doc-list", "rig-feature-context",
-                         "rig-refresh-feature-doc", "rig-gaps", "rig-propose"}
+    optional_commands = {"rig-doc-write", "rig-doc-list", "rig-doc-load",
+                         "rig-doc-refresh", "rig-self-feedback", "rig-self-improve"}
     # Without a manifest, present non-copied skill names are the only local
     # evidence for command names omitted from a Codex-only Claude destination.
     candidate_commands = skill_names - copied_names if inventory_unverified else set()
@@ -3708,7 +3708,7 @@ elif skills_available:
             if not generated_baseline:
                 refusals.append({"path": f".agents/skills/{name}",
                                  "reason": "no install manifest records the generated skill inventory; "
-                                           "use /rig-upgrade --scope=project --mode=agent"})
+                                           "use /rig-self-upgrade --scope=project --mode=agent"})
                 continue
             if name not in generated_baseline:
                 refusals.append({"path": f".agents/skills/{name}",
@@ -3716,7 +3716,7 @@ elif skills_available:
                 continue
             if not command.is_file() or command.is_symlink():
                 refusals.append({"path": f".agents/skills/{name}",
-                                 "reason": "Claude command source is missing; restore it with /rig-upgrade first"})
+                                 "reason": "Claude command source is missing; restore it with /rig-self-upgrade first"})
                 continue
             try:
                 handle = open_regular_content(command)
@@ -4769,9 +4769,9 @@ elif codex_runtime_id:
             required_codex.append(".agents/skills missing")
         target_detail = ("Codex project runtime support present" if not required_codex else
                          "missing: " + ", ".join(required_codex) +
-                         "; converge with /rig-upgrade --scope=project --mode=agent or install.sh --project-only --project-agent both --strategy merge")
+                         "; converge with /rig-self-upgrade --scope=project --mode=agent or install.sh --project-only --project-agent both --strategy merge")
         check("codex_project_target_runtime", not required_codex, target_detail,
-              fix="/rig-upgrade --scope=project --mode=agent")
+              fix="/rig-self-upgrade --scope=project --mode=agent")
 
         session_root = rig / "memory" / "sessions"
         records = []
@@ -4882,18 +4882,36 @@ else:
 # provider commands and skills. A leftover Claude command may shadow a provider
 # built-in (for reserved names) or remain a stale Rig entry; Codex leftovers are
 # stale duplicates and remain advisory.
-retired_rig_names = {"status": "/rig-status", "code-review": "/rig-review", "debug": "/rig-debug",
-                     "run": "/rig-run", "ship": "/rig-ship",
-                     "task": "/rig-task", "wrap": "/rig-wrap", "sprint": "/rig-sprint",
-                     "kickoff": "/rig-kickoff", "recon": "/rig-recon",
+retired_rig_names = {"status": "/rig-status", "code-review": "/rig-review-diff", "debug": "/rig-debug",
+                     "run": "/rig-execute", "ship": "/rig-ship",
+                     "task": "/rig-task", "wrap": "/rig-session-end", "sprint": "/rig-sprint",
+                     "kickoff": "/rig-kickoff", "recon": "/rig-explore",
                      "post-merge": "/rig-post-merge", "session-name": "/rig-session-name",
-                     "doc-feature": "/rig-doc-feature", "doc-list": "/rig-doc-list",
-                     "feature-context": "/rig-feature-context",
-                     "pre-release-review": "/rig-pre-release-review",
-                     "refresh-feature-doc": "/rig-refresh-feature-doc",
-                     "connector-preflight": "/rig-connector-preflight",
+                     "doc-feature": "/rig-doc-write", "doc-list": "/rig-doc-list",
+                     "feature-context": "/rig-doc-load",
+                     "pre-release-review": "/rig-review-release",
+                     "refresh-feature-doc": "/rig-doc-refresh",
+                     "connector-preflight": "/rig-connector-check",
                      "explain": "/rig-explain-basics", "refactor": "/rig-refactor-basics",
-                     "write-tests": "/rig-write-tests-basics"}
+                     "write-tests": "/rig-write-tests-basics",
+                     # Purpose-name renames in #1146.
+                     "rig-upgrade": "/rig-self-upgrade", "rig-doctor": "/rig-self-doctor",
+                     "rig-version": "/rig-self-version", "rig-gaps": "/rig-self-feedback",
+                     "rig-watch": "/rig-watch-ci", "rig-recon": "/rig-explore",
+                     "rig-wrap": "/rig-session-end", "rig-do": "/rig-cli",
+                     "rig-doc-feature": "/rig-doc-write",
+                     "rig-feature-context": "/rig-doc-load",
+                     "rig-refresh-feature-doc": "/rig-doc-refresh",
+                     "rig-pre-release-review": "/rig-review-release",
+                     "rig-review-comments": "/rig-review-pr-comments",
+                     "rig-review": "/rig-review-diff",
+                     "rig-connector-preflight": "/rig-connector-check",
+                     "rig-task-inventory": "/rig-self-task-status",
+                     "rig-memory": "/rig-memory-check",
+                     "rig-run": "/rig-execute",
+                     "rig-audit": "/rig-audit-claims",
+                     "rig-sweep": "/rig-loose-ends",
+                     "rig-propose": "/rig-self-improve"}
 home = pathlib.Path(os.path.expanduser("~"))
 # Provider configuration roots (#706). Resolve exactly as install.sh does so a
 # relocated install is measured where the provider actually reads. OpenCode
@@ -5098,7 +5116,7 @@ if _placeholder_hits:
 else:
     check("template_placeholder_content", True, "no unfilled core-content placeholders detected")
 
-# Watcher registry: /rig-watch's persistent poller registers itself at
+# Watcher registry: /rig-watch-ci's persistent poller registers itself at
 # $RIG_DIR/memory/.rig-watch/<pid>.json and removes the entry on a clean exit.
 # A dead pid means the watcher died without cleanup. That entry is inert state,
 # not project content, so doctor removes it here (the same thing wrap does) and
@@ -5147,7 +5165,7 @@ if watch_registry.is_dir() and not watch_registry.is_symlink():
             ", ".join(unreadable_watchers[:3])))
     if details:
         check("rig_watch_registry", True, "; ".join(details),
-              fix="run /rig-wrap, or remove the dead entries under " + str(watch_registry),
+              fix="run /rig-session-end, or remove the dead entries under " + str(watch_registry),
               state=ADVISORY)
     else:
         check("rig_watch_registry", True,
@@ -5459,7 +5477,7 @@ if manifest_metadata.is_file():
                         "value": f"{drift_evidence_paths[0] - 5} further drift paths omitted",
                     })
             check("manifest_mode_hash", not drift, mode_hash_detail,
-                  fix="/rig-upgrade --scope=project --mode=agent (review hand-edits to the listed files first)",
+                  fix="/rig-self-upgrade --scope=project --mode=agent (review hand-edits to the listed files first)",
                   state=state, evidence=manifest_evidence)
         elif manifest_entries:
             # The manifest has entries but none are Rig-owned. For any
@@ -5510,7 +5528,7 @@ if manifest_metadata.is_file():
                 stale_evidence.append({
                     "source": "disk", "claim": "further stale entries", "value": len(stale) - 5})
         check("stale_manifest_entries", not stale, stale_detail,
-              fix="/rig-upgrade --scope=project --mode=agent (reports and repairs stale manifest entries)",
+              fix="/rig-self-upgrade --scope=project --mode=agent (reports and repairs stale manifest entries)",
               evidence=stale_evidence)
 else:
     check("manifest_mode_hash", True, "skipped: no manifest metadata file present", state=SKIPPED)
@@ -8896,6 +8914,10 @@ LEGACY_DELETED_RIG_PATHS = {
     ".agents/skills/refresh-feature-doc/references/command.md",
     ".agents/skills/connector-preflight/SKILL.md",
     ".agents/skills/connector-preflight/references/command.md",
+    # Purpose-name renames in #1146; RENAMED_RIG_ARTIFACTS retires them.
+    *(f".claude/commands/{name}.md" for name in ("rig-upgrade", "rig-doctor", "rig-version", "rig-gaps", "rig-watch", "rig-recon", "rig-wrap", "rig-do", "rig-doc-feature", "rig-feature-context", "rig-refresh-feature-doc", "rig-pre-release-review", "rig-review-comments", "rig-review", "rig-connector-preflight", "rig-task-inventory", "rig-memory", "rig-run", "rig-audit", "rig-sweep", "rig-propose")),
+    *(f".agents/skills/{name}/{leaf}" for name in ("rig-upgrade", "rig-doctor", "rig-version", "rig-gaps", "rig-watch", "rig-recon", "rig-wrap", "rig-do", "rig-doc-feature", "rig-feature-context", "rig-refresh-feature-doc", "rig-pre-release-review", "rig-review-comments", "rig-review", "rig-connector-preflight", "rig-task-inventory", "rig-memory", "rig-run", "rig-audit", "rig-sweep", "rig-propose")
+      for leaf in ("SKILL.md", "references/command.md")),
 }
 
 
@@ -13257,7 +13279,7 @@ main() {
     apply) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help apply; else rig_apply "$@"; fi;;
     uninstall) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help uninstall; else uninstall "$@"; fi;;
     doctor) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help doctor; else doctor "$@"; fi;;
-    connector) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help connector; else exec "$(dirname "${BASH_SOURCE[0]}")/rig-connector-preflight" "$@"; fi;;
+    connector) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help connector; else exec "$(dirname "${BASH_SOURCE[0]}")/rig-connector-check" "$@"; fi;;
     worktree) shift
       if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help worktree
       elif help_requested "${@:2}" && subcommand_help worktree "$1"; then :

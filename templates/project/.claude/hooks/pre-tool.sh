@@ -2797,7 +2797,7 @@ else:
   eval "$RIG_BASH_POLICY"
   : "${VISIBLE_COMMIT:=0}"
   if [[ -n "${PROTECTED_REFUSAL:-}" ]]; then
-    fail_closed "Refusing Bash command that names protected path '$PROTECTED_REFUSAL'. Only a provably read-only command may name it; use the Read tool to read the file, or /rig-propose (or a human) to change it."
+    fail_closed "Refusing Bash command that names protected path '$PROTECTED_REFUSAL'. Only a provably read-only command may name it; use the Read tool to read the file, or /rig-self-improve (or a human) to change it."
   fi
   if [[ -n "${AGENT_OUTPUT_SECRET:-}" ]]; then
     if [[ "$AGENT_OUTPUT_SECRET" == "unreadable-body-file" ]]; then
@@ -3171,10 +3171,10 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
 
   # ── THE RIG'S OWN GOVERNANCE FILES (self-protection) ─────────────────────
   # The agent must not rewrite the rules it is supposed to follow.
-  # These paths are protected unconditionally — even after a /rig-propose approval.
+  # These paths are protected unconditionally — even after a /rig-self-improve approval.
   #
   # APPROVED CHANGE FLOW:
-  #   1. If contributor commands are installed, use rig-propose to prepare a
+  #   1. If contributor commands are installed, use rig-self-improve to prepare a
   #      proposal and show the exact before/after diff; otherwise ask a
   #      maintainer to review the requested change.
   #   2. Review and approve the proposal in chat.
@@ -3266,8 +3266,8 @@ sys.stdout.buffer.write((match.group(1) + (match.group(2) or "/")).encode("utf-8
     echo "Blocked: '$PATH_ARG' is a The Rig governance file." >&2
     echo "The agent must not modify its own rules directly." >&2
     propose_invocation=""
-    if [[ "${RIG_AGENT:-claude}" == "claude" && -f "$REPO/.claude/commands/rig-propose.md" ]]; then
-      propose_invocation='Use /rig-propose'
+    if [[ "${RIG_AGENT:-claude}" == "claude" && -f "$REPO/.claude/commands/rig-self-improve.md" ]]; then
+      propose_invocation='Use /rig-self-improve'
     fi
     if [[ -n "$propose_invocation" ]]; then
       echo "$propose_invocation to stage a change for human review; a human must apply it." >&2

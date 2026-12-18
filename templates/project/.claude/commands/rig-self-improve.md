@@ -1,4 +1,4 @@
-# Command: /rig-propose
+# Command: /rig-self-improve
 
 Use this command when you believe a change to The Rig's governance files would
 improve the system. Governance files — `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, `.husky/`,
@@ -61,7 +61,7 @@ guard refusal is the delivery format, not an error to work around.
 ## Usage
 
 ```
-/rig-propose
+/rig-self-improve
 ```
 
 The agent will ask:
@@ -81,7 +81,7 @@ use `$RIG_DIR/...` for Rig-managed state and `<repo>/...` for repository files.
 Resolve `$RIG_DIR` from `<repo>/.rigpath`, falling back to `<repo>/.rig`. Use
 `<repo>/.rig/...` only in explicit descriptions of the in-repository layout.
 
-Use `/rig-propose` when you've noticed:
+Use `/rig-self-improve` when you've noticed:
 - A step in a workflow that consistently gets skipped or causes confusion
 - A rule that's either too strict or not strict enough for this project
 - A hook behaviour that needs adjustment
@@ -91,7 +91,7 @@ Use `/rig-propose` when you've noticed:
 
 ## When NOT to use it
 
-Do not use `/rig-propose` for:
+Do not use `/rig-self-improve` for:
 - Application code changes — edit those directly
 - Completed work, failures, session state, or Rig feedback — use `PROGRESS.md`,
   `ERRORS.md`, `CONTEXT_SNAPSHOT.md`, or `RIG_GAPS.md` as appropriate

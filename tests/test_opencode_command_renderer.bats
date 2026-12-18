@@ -64,11 +64,11 @@ for name, body in files.items():
     assert "OpenCode project delivery boundary (V2.4.2/V2.4.5/V2.4.6/V2.5.0)" in body, name
     for awk_body in re.findall(r"\bawk\s+'([^']*)'", body):
         assert not re.search(r"\$\{[0-9]+\}", awk_body), (name, awk_body)
-for name in ("rig-wrap", "rig-post-merge", "rig-session-name", "rig-handoff", "rig-connector-preflight"):
+for name in ("rig-session-end", "rig-post-merge", "rig-session-name", "rig-handoff", "rig-connector-check"):
     assert "Resolve the exact session before starting" not in files[name], name
     assert "Stop before starting this workflow" not in files[name], name
     assert "OPENCODE_SESSION_ID" in files[name], name
-wrap_flat = re.sub(r"\s+", " ", files["rig-wrap"])
+wrap_flat = re.sub(r"\s+", " ", files["rig-session-end"])
 assert "does not install an OpenCode lifecycle, session" not in wrap_flat
 assert "session-binding adapter" in wrap_flat
 assert "automatic wrap obligations" in wrap_flat

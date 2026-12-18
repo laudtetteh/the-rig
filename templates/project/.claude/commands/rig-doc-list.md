@@ -44,5 +44,5 @@ without loading large files unnecessarily.
   category listed in `<repo>/docs/INDEX.md`
 - `<repo>/docs/features/` is not a catch-all bucket; feature traces only belong there
 - **Do not display `$DOCS_DIR/features/README.md` here.** Feature docs are a separate
-  system managed by `/rig-doc-feature` and `/rig-feature-context` — `/rig-doc-list` shows the
+  system managed by `/rig-doc-write` and `/rig-doc-load` — `/rig-doc-list` shows the
   general docs index only.

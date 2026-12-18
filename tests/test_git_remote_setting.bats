@@ -175,9 +175,9 @@ SH
 @test "shipped workflows route base reads through bin/rig base-remote" {
   local files=(
     "$REPO_ROOT/templates/project/.claude/commands/rig-ship.md"
-    "$REPO_ROOT/templates/project/.claude/commands/rig-review.md"
-    "$REPO_ROOT/templates/project/.claude/commands/rig-sweep.md"
-    "$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md"
+    "$REPO_ROOT/templates/project/.claude/commands/rig-review-diff.md"
+    "$REPO_ROOT/templates/project/.claude/commands/rig-loose-ends.md"
+    "$REPO_ROOT/templates/project/.claude/commands/rig-self-upgrade.md"
     "$REPO_ROOT/templates/project/.rig/processes/SHIP_WORKFLOW.md"
     "$REPO_ROOT/templates/project/.rig/processes/NEW_TASK_WORKFLOW.md"
     "$REPO_ROOT/templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"

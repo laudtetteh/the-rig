@@ -1,4 +1,4 @@
-# Command: /rig-gaps
+# Command: /rig-self-feedback
 
 > **For Rig contributors and developers.** This command is for users who contribute to or develop The Rig. If you're working on your own project and have no interest in improving The Rig itself, you can ignore this command and `RIG_GAPS.md`.
 
@@ -18,19 +18,19 @@ The Rig itself — for review and optional submission.
 ## Usage
 
 ```
-/rig-gaps
-/rig-gaps --collect
-/rig-gaps --triage
-/rig-gaps --add "short title"
+/rig-self-feedback
+/rig-self-feedback --collect
+/rig-self-feedback --triage
+/rig-self-feedback --add "short title"
 ```
 
-Use `/rig-gaps --collect` from any project to review unsubmitted gaps in canonical
+Use `/rig-self-feedback --collect` from any project to review unsubmitted gaps in canonical
 external Rig storage and direct project checkouts under configured project roots
 (legacy `~/code` fallback), including their
 `.rigpath` targets. Collector mode is read-only: it does not modify source logs,
 mark entries submitted, or create GitHub issues.
 
-Use `/rig-gaps --triage` from a Rig development checkout to turn the collected
+Use `/rig-self-feedback --triage` from a Rig development checkout to turn the collected
 machine-wide candidates into a validated, deduped, prioritized report. Triage
 mode is also read-only by default: it does not create issues or mutate source
 project `RIG_GAPS.md` files without separate explicit approval.
@@ -66,7 +66,7 @@ and never silently guess that it is a Rig-core issue.
 
 ## Quick-add mode (`--add`)
 
-If the user says **"add"**, **"--add"**, or provides `/rig-gaps --add "title"`,
+If the user says **"add"**, **"--add"**, or provides `/rig-self-feedback --add "title"`,
 run this flow instead of collection, push, submit, or report mode.
 
 1. Resolve `$REPO` and `$RIG_DIR` using the standard stealth-mode pattern:
@@ -289,7 +289,7 @@ submit mode.
 
 1. Read `$RIG_DIR/processes/RIG_GAPS_TRIAGE.md` completely and follow it as the
    canonical workflow.
-2. Run `/rig-gaps --collect` first, or reuse a same-day collector report provided
+2. Run `/rig-self-feedback --collect` first, or reuse a same-day collector report provided
    by the user. Do not inspect broad project history or unrelated source files.
 3. Validate each candidate only against the current Rig source surfaces named by
    the entry or collector report.
@@ -311,7 +311,7 @@ Read `$RIG_DIR/memory/RIG_GAPS.md`. Collect all entries that do **not** have `[s
 
 If there are no unsubmitted entries, say:
 > "No unsubmitted gaps in `$RIG_DIR/memory/RIG_GAPS.md`.
-> Run tasks for a while and then come back — gaps are logged automatically during `/rig-wrap`."
+> Run tasks for a while and then come back — gaps are logged automatically during `/rig-session-end`."
 
 ---
 
@@ -348,7 +348,7 @@ Print the following:
 ## How to review
 
 Review logged gaps and decide which to act on. If you're contributing to The Rig,
-bring these to a Rig dev session or use `/rig-gaps --submit` to open GitHub issues directly.
+bring these to a Rig dev session or use `/rig-self-feedback --submit` to open GitHub issues directly.
 ```
 
 ---
@@ -450,7 +450,7 @@ If the file does not exist:
 > "GitHub submission is opt-in. To enable it, run:
 > `touch $RIG_DIR/memory/.rig-contribute-enabled`
 >
-> This allows `/rig-gaps --submit` to create public GitHub issues in
+> This allows `/rig-self-feedback --submit` to create public GitHub issues in
 > `[UPSTREAM_REPO]` on your behalf. Gap entries become publicly visible.
 > Only enable this if you're comfortable sharing workflow observations publicly."
 
@@ -505,7 +505,7 @@ For each unsubmitted entry, in order:
    [full entry body]
 
    ---
-   *Submitted via `/rig-gaps --submit` from The Rig.*
+   *Submitted via `/rig-self-feedback --submit` from The Rig.*
    ```
 
 2. **Ask the user:**

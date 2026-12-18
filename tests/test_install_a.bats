@@ -738,13 +738,13 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
   if grep -rq '\[UPSTREAM_REPO\]' "$TEST_PROJECT"; then return 1; fi
   for rel in \
     .claude/commands/rig-help.md \
-    .claude/commands/rig-upgrade.md \
+    .claude/commands/rig-self-upgrade.md \
     CLAUDE.md; do
     grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/$rel" || return 1
   done
-  # rig-upgrade documents [BASE_BRANCH] as a placeholder; only the slug is
+  # rig-self-upgrade documents [BASE_BRANCH] as a placeholder; only the slug is
   # rendered there, so the doctor parity refusal keeps its contract.
-  grep -Fq '[BASE_BRANCH]' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  grep -Fq '[BASE_BRANCH]' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
 }
 
 @test "upstream placeholder: generated Codex and OpenCode mirrors render the slug" {
@@ -765,9 +765,9 @@ SH
   if grep -rq '\[UPSTREAM_REPO\]' "$TEST_PROJECT"; then return 1; fi
   for rel in \
     .agents/skills/rig-help/references/command.md \
-    .opencode/skills/rig-upgrade/SKILL.md \
+    .opencode/skills/rig-self-upgrade/SKILL.md \
     .opencode/commands/rig-help.md \
-    .opencode/commands/rig-upgrade.md; do
+    .opencode/commands/rig-self-upgrade.md; do
     [ -f "$TEST_PROJECT/$rel" ] || return 1
     grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/$rel" || return 1
   done
@@ -828,7 +828,7 @@ SH
   # Every render site follows the one file, including generated mirrors.
   for rel in \
     .claude/commands/rig-help.md \
-    .claude/commands/rig-upgrade.md \
+    .claude/commands/rig-self-upgrade.md \
     CLAUDE.md \
     .agents/skills/rig-help/references/command.md \
     .opencode/commands/rig-help.md; do
@@ -846,7 +846,7 @@ SH
   # Execute the shipped survey logic, not a copy: this is the regression that
   # caught a broken sed delimiter and Claude-only paths in the generated
   # mirrors.
-  local doc="$TEST_PROJECT/.claude/commands/rig-upgrade.md" slug pattern
+  local doc="$TEST_PROJECT/.claude/commands/rig-self-upgrade.md" slug pattern
   slug="$(grep -v '^[[:space:]]*#' "$REPO_ROOT/installer/upstream-repo.txt" 2>/dev/null |
     grep -v '^[[:space:]]*$' | head -1)"
   [ -n "$slug" ]
@@ -859,10 +859,10 @@ SH
 
   local rel out
   for rel in .claude/commands/rig-help.md \
-             .claude/commands/rig-upgrade.md \
+             .claude/commands/rig-self-upgrade.md \
              .claude/commands/rig-ship.md \
-             .claude/commands/rig-gaps.md \
-             .claude/commands/rig-review.md; do
+             .claude/commands/rig-self-feedback.md \
+             .claude/commands/rig-review-diff.md; do
     [ -f "$TEST_PROJECT/$rel" ] || return 1
     out="$(_diff_tpl "$rel" "$REPO_ROOT/templates/project/$rel" "$TEST_PROJECT/$rel")"
     if [[ "$out" != up-to-date:* ]]; then
@@ -881,19 +881,19 @@ SH
     --project-name "TestProject" --tracking repo --strategy merge </dev/null
   [ "$status" -eq 0 ]
   # The pre-conversion install carries the literal slug.
-  grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
 
-  printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
+  printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
 
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
-  grep -Fq '# local customization' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
-  if grep -Fq '[UPSTREAM_REPO]' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"; then
+  grep -Fq '# local customization' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
+  if grep -Fq '[UPSTREAM_REPO]' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"; then
     return 1
   fi
   # The customization rides a three-way convergence, not a false-positive
   # "user-modified" overwrite prompt.
-  [[ "$output" != *"User-modified file: .claude/commands/rig-upgrade.md"* ]] || return 1
-  [[ "$output" == *"Converged: .claude/commands/rig-upgrade.md"* ]] || return 1
+  [[ "$output" != *"User-modified file: .claude/commands/rig-self-upgrade.md"* ]] || return 1
+  [[ "$output" == *"Converged: .claude/commands/rig-self-upgrade.md"* ]] || return 1
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
 }
