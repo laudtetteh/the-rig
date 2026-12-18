@@ -32,5 +32,14 @@
      A "Verified: NO" block is a blocker, not a summary. Re-run /rig-verify if
      the head moved after the block was produced. -->
 
+## Review status
+<!-- Every non-draft PR carries one status label and the classification labels.
+     Start at `status: needs review`; rotate to `status: reviewed` only after an
+     independent review records the exact head below. Any push returns it to
+     `status: needs review`. -->
+- Status label: `status: needs review`
+- Reviewed commit: pending
+- Review verdict: pending (`CLEAN` or findings; independent reviewer only)
+
 ## Notes
 <!-- Trade-offs, follow-ups, known gaps. Delete if empty. -->

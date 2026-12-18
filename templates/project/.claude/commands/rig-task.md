@@ -58,7 +58,9 @@ Ask the user the following. Collect all answers before moving to Part 2.
        Do not proceed to Part 2 until a real issue number is provided.
      - **`issue-creator: agent`**: Draft the GitHub issue using the task description from question 1. Resolve the target repository, then show the complete proposed title, body, and labels. **Exact tracker write approval:** ask the user to approve creation of this one issue immediately before the command. The setting and any approval to start or plan the task are not approval to file it. If the user changes the draft, show the revised action and ask again; if they decline, wait for an existing issue number or a later exact approval. After approval, run:
        ```bash
-       gh issue create --repo "[owner/repo]" --title "[approved task title]" --body "[approved body]"
+       gh issue create --repo "[owner/repo]" --title "[approved task title]" --body "[approved body]" --label "type: [type]" --label "area: [area]"
+
+       Where the tracker supports labels, include the applicable `type:` and `area:` labels in the exact proposal too; never omit them by default.
        ```
        Note the number, tell the user: "Created issue #[N]. Proceeding." If the user already provided a number, use that instead — skip creation.
 

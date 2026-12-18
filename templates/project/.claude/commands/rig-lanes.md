@@ -74,7 +74,11 @@ first and expect one rebuild.
    named files it owns that do not overlap an active lane. Tickets sharing a hot
    file batch onto one branch.
 4. **Operate** — dispatch, focused checks only, commit gate, independent review
-   at the exact head, merge gate.
+   at the exact head, merge gate. Every PR opens with `status: needs review`
+   plus the applicable `type:`/`area:` labels; only an independent reviewer at
+   the exact head records `Reviewed commit: <head>` and rotates the label to
+   `status: reviewed`. The merge gate requires `review label gate` green (or the
+   host's equivalent) and refuses missing, `needs review`, or stale-label PRs.
 5. **Watch** — delegate to the canonical persistent `/rig-watch` default (no
    `--pr`), which watches every open PR, registers its watcher, and dedupes
    check runs to the newest attempt. One watcher, one status table, one change

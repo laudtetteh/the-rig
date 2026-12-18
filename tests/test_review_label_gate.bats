@@ -27,9 +27,9 @@ import sys
 
 path, with_label, draft, body, state, review_sha, head = sys.argv[1:8]
 comments = [{"body": text} for text in sys.argv[8:]]
-labels = [{"name": "status: needs review"}]
+labels = [{"name": "status: needs review"}, {"name": "type: fix"}, {"name": "area: hooks"}]
 if with_label == "yes":
-    labels.append({"name": "status: reviewed"})
+    labels[0] = {"name": "status: reviewed"}
 reviews = []
 if state:
     review = {"state": state}
@@ -112,21 +112,83 @@ PY
   esac
 }
 
-@test "a PR without the reviewed label passes even with no evidence" {
+@test "a PR without the reviewed label fails instead of passing open" {
   fixture "$BATS_TEST_TMPDIR/pr.json" no no "" "" ""
 
   run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
-  [ "$status" -eq 0 ] || {
-    echo "expected pass without the label, got $status: $output"
+  [ "$status" -eq 1 ] || {
+    echo "expected failure without the reviewed label, got $status: $output"
     return 1
   }
-  case "$output" in
-    *"does not carry"*) ;;
-    *)
-      echo "pass message did not say the label is absent: $output"
-      return 1
-      ;;
-  esac
+  [[ "$output" == *"status: reviewed"* ]] || return 1
+}
+
+@test "a PR with no status label fails closed" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" no no "" "" ""
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["labels"] = [label for label in document["labels"] if not label["name"].startswith("status:")]
+path.write_text(json.dumps(document))
+PY
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "expected failure with no status label, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"missing status label"* ]] || return 1
+}
+
+@test "a PR with both status labels fails" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no "Reviewed commit: $HEAD_SHA" APPROVED "$HEAD_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["labels"].append({"name": "status: needs review"})
+path.write_text(json.dumps(document))
+PY
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "expected failure with both status labels, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"both"* ]] || return 1
+}
+
+@test "missing type or area labels fail" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no "Reviewed commit: $HEAD_SHA" APPROVED "$HEAD_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["labels"] = [label for label in document["labels"] if not label["name"].startswith("type:")]
+path.write_text(json.dumps(document))
+PY
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "expected missing type label to fail, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"missing required 'type:' label"* ]] || return 1
+
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no "Reviewed commit: $HEAD_SHA" APPROVED "$HEAD_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["labels"] = [label for label in document["labels"] if not label["name"].startswith("area:")]
+path.write_text(json.dumps(document))
+PY
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "expected missing area label to fail, got $status: $output"
+    return 1
+  }
+  [[ "$output" == *"missing required 'area:' label"* ]] || return 1
 }
 
 @test "a draft is ignored even when it carries the reviewed label" {
@@ -315,6 +377,8 @@ PY
 @test "the workflow runs the base branch's checker on label and edit events" {
   grep -Fq 'types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]' "$WORKFLOW" \
     || { echo "workflow does not re-run on label/edit events"; false; }
+  grep -Fq 'issues:' "$WORKFLOW" \
+    || { echo "workflow does not label issues"; false; }
   grep -Fq 'branches: [main]' "$WORKFLOW" \
     || { echo "workflow is not scoped to the main base branch"; false; }
   grep -Fq 'git show "origin/${{ github.base_ref }}:installer/check-review-label.py"' "$WORKFLOW" \
@@ -325,4 +389,16 @@ PY
     echo "workflow still executes the PR checkout's checker"
     return 1
   }
+  grep -Fq 'issues: write' "$WORKFLOW" \
+    || { echo "workflow lacks label write permission"; false; }
+  grep -Fq 'name: rotate review labels' "$WORKFLOW" \
+    || { echo "workflow lacks label rotation job"; false; }
+  grep -Fq "github.event.action != 'labeled' && github.event.action != 'unlabeled'" "$WORKFLOW" \
+    || { echo "rotation job can re-enter itself"; false; }
+  grep -Fq 'status%3A%20reviewed' "$WORKFLOW" \
+    || { echo "workflow does not remove a stale reviewed label"; false; }
+  grep -Fq 'status: needs review' "$WORKFLOW" \
+    || { echo "workflow does not restore needs review"; false; }
+  grep -Fq "inferred='type: test'" "$WORKFLOW" \
+    || { echo "workflow does not infer type labels"; false; }
 }

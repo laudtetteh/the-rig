@@ -392,7 +392,12 @@ The `Reviewed commit:` line is the record the review-label gate reads. Put it
 (or `Reviewed-SHA: <sha>`) in the PR body or a PR comment when you apply
 `status: reviewed`; the gate accepts either spelling, tolerates backticks or
 bold around the keyword, and matches a 7-40 character SHA prefix against the
-head.
+head. Only an independent reviewer may move a PR from `status: needs review` to
+`status: reviewed`: after a clean review at the exact head, post
+`Reviewed commit: <head>` and `Review verdict: CLEAN — ...` in the PR body or a
+comment, then rotate the label. Author self-review and finding-bearing reviews
+leave the PR at `status: needs review`; a push or material delta returns it to
+`status: needs review` and requires a delta review before the label moves again.
 
 ### Evidence block
 

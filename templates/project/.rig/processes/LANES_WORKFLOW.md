@@ -235,7 +235,9 @@ Deliver:
    file class your assembled diff touches.
 5. Commit after the pre-ship checklist (no debug code, no secrets, error paths
    handled). Do NOT push, open a PR, or write GitHub until the parent approves
-   the commit gate.
+   the commit gate. When a PR is opened it must start with
+   `status: needs review` plus the applicable `type:` and `area:` labels; never
+   open with `status: reviewed` and never omit the status label.
 
 Report: branch, SHA, diff stat, checks, review-relevant risks, and anything you
 could not reproduce.
@@ -309,7 +311,8 @@ A prior approval does not cover a new commit, a new head, or another lane.
 - **Reviewed commit == head:** <sha>
 - **CI:** <pass count>/<total>, none pending, none failed
 - **Review:** <reviewer(s)>, <finding status>
-- **Metadata:** `status: reviewed`, `Closes #<N>` where intended, not draft
+- **Metadata:** `status: reviewed` only (not `status: needs review`), matching `Reviewed commit: <head>` record, applicable `type:`/`area:` labels, `Closes #<N>` where intended, not draft
+- **Review gate:** `review label gate` green at this exact head (or host equivalent)
 - **Mergeable:** <state>
 - **Merge method:** <merge|squash|rebase>
 
