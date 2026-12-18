@@ -63,7 +63,7 @@ parity_state() {
   cmp -s "$PRISTINE/.agents/skills/rig-session-end/references/command.md" "$PROJECT/.agents/skills/rig-session-end/references/command.md"
   cmp -s "$PRISTINE/.agents/skills/rig-ship/SKILL.md" "$PROJECT/.agents/skills/rig-ship/SKILL.md"
   local backup
-  backup="$(find "$PROJECT/.rig/backups/doctor-fix" -name command.md -path '*wrap*')"
+  backup="$(find "$PROJECT/.rig/backups/doctor-fix" -name command.md -path '*session-end*')"
   [ "$(shasum < "$backup")" = "$edited" ]
   python3 - "$PROJECT/.rig/backups/doctor-fix" <<'PY'
 import json, pathlib, sys
@@ -118,7 +118,7 @@ PY
   ln -s "$BATS_TEST_TMPDIR/outside.md" "$PROJECT/.agents/skills/rig-session-end/references/command.md"
   fix --confirm
   [ "$status" -eq 3 ]
-  [[ "$output" == *"wrap/references/command.md (symlinked target or parent; repair manually)"* ]] || return 1
+  [[ "$output" == *"rig-session-end/references/command.md (symlinked target or parent; repair manually)"* ]] || return 1
   [ "$(cat "$BATS_TEST_TMPDIR/outside.md")" = outside ]
 }
 

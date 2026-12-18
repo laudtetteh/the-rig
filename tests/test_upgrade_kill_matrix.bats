@@ -63,7 +63,7 @@ prepare_existing_replacement() {
   local destination="$TEST_PROJECT/.claude/commands/rig-watch-ci.md"
   local manifest="$TEST_PROJECT/.rig/memory/.rig-manifest"
   git -C "$REPO_ROOT" show \
-    v1.36.0:templates/project/.claude/commands/rig-watch-ci.md > "$destination"
+    v1.36.0:templates/project/.claude/commands/rig-watch.md > "$destination"
   python3 - "$destination" "$manifest" <<'PY'
 import hashlib, json, pathlib, sys
 artifact, manifest = (pathlib.Path(value) for value in sys.argv[1:])
@@ -246,6 +246,6 @@ PY
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.rig-backup/.in-progress" ]
   cmp -s "$destination" <(git -C "$REPO_ROOT" show \
-    v1.36.0:templates/project/.claude/commands/rig-watch-ci.md)
+    v1.36.0:templates/project/.claude/commands/rig-watch.md)
   [[ "$output" == *"rolled back across"* ]] || return 1
 }

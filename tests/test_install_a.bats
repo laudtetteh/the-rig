@@ -880,10 +880,10 @@ SH
   run bash "$previous/install.sh" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge </dev/null
   [ "$status" -eq 0 ]
-  # The pre-conversion install carries the literal slug.
-  grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
+  # The pre-conversion install carries the literal slug under the old name.
+  grep -Fq 'laudtetteh/the-rig' "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
 
-  printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"
+  printf '\n# local customization\n' >> "$TEST_PROJECT/.claude/commands/rig-upgrade.md"
 
   run_installer --strategy upgrade
   [ "$status" -eq 0 ]
@@ -891,9 +891,9 @@ SH
   if grep -Fq '[UPSTREAM_REPO]' "$TEST_PROJECT/.claude/commands/rig-self-upgrade.md"; then
     return 1
   fi
-  # The customization rides a three-way convergence, not a false-positive
+  # The customization is carried to the renamed command, not a false-positive
   # "user-modified" overwrite prompt.
   [[ "$output" != *"User-modified file: .claude/commands/rig-self-upgrade.md"* ]] || return 1
-  [[ "$output" == *"Converged: .claude/commands/rig-self-upgrade.md"* ]] || return 1
+  [[ "$output" == *"Carried customization from .claude/commands/rig-upgrade.md into .claude/commands/rig-self-upgrade.md"* ]] || return 1
   [[ "$output" == *"Skipped customized: 0"* ]] || return 1
 }

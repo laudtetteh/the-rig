@@ -96,7 +96,7 @@ run_install() {
   printf '\nPARITY-DRIFT-CANARY\n' >> "$TEST_PROJECT/.agents/skills/rig-doc-write/references/command.md"
   run bash -c 'cd "$1" && bash bin/rig doctor --json' _ "$TEST_PROJECT"
   [ "$status" -eq 1 ]
-  JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "doc-feature" in c["codex_skill_parity"]["detail"]'
+  JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "rig-doc-write" in c["codex_skill_parity"]["detail"]'
 }
 
 @test "known Rig invocations and command paths are rewritten without touching other paths" {

@@ -13279,7 +13279,7 @@ main() {
     apply) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help apply; else rig_apply "$@"; fi;;
     uninstall) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help uninstall; else uninstall "$@"; fi;;
     doctor) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help doctor; else doctor "$@"; fi;;
-    connector) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help connector; else exec "$(dirname "${BASH_SOURCE[0]}")/rig-connector-check" "$@"; fi;;
+    connector) shift; if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help connector; else exec "$(dirname "${BASH_SOURCE[0]}")/rig-connector-preflight" "$@"; fi;;
     worktree) shift
       if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then command_help worktree
       elif help_requested "${@:2}" && subcommand_help worktree "$1"; then :

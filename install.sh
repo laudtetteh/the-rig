@@ -10306,7 +10306,7 @@ PYEOF
   if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
     for _retired_ref_file in CLAUDE.md AGENTS.md; do
       [[ -f "$TARGET/$_retired_ref_file" && ! -L "$TARGET/$_retired_ref_file" ]] || continue
-      if grep -Eq '(^|[^A-Za-z0-9_./$-])/(status|code-review|debug|run|ship|task|wrap|sprint|kickoff|recon|post-merge|session-name|doc-feature|doc-list|feature-context|pre-release-review|refresh-feature-doc|connector-preflight|explain|refactor|write-tests|rig-upgrade|rig-doctor|rig-version|rig-gaps|rig-watch|rig-recon|rig-wrap|rig-do|rig-doc-feature|rig-feature-context|rig-refresh-feature-doc|rig-pre-release-review|rig-review-comments|rig-review|rig-task-inventory|rig-memory|rig-audit|rig-sweep|rig-redteam|rig-skills|rig-propose|rig-feedback|rig-audit-adversarial|rig-audit-omissions|rig-self-skills)([^A-Za-z0-9_/-]|$)|(^|[^A-Za-z0-9_./$-])\$(code-review|ship|task|wrap|sprint|kickoff|recon|post-merge|session-name|doc-feature|doc-list|feature-context|pre-release-review|refresh-feature-doc|connector-preflight|explain|refactor|write-tests|rig-upgrade|rig-doctor|rig-version|rig-gaps|rig-watch|rig-recon|rig-wrap|rig-do|rig-doc-feature|rig-feature-context|rig-refresh-feature-doc|rig-pre-release-review|rig-review-comments|rig-review|rig-task-inventory|rig-memory|rig-audit|rig-sweep|rig-redteam|rig-skills|rig-propose|rig-feedback|rig-audit-adversarial|rig-audit-omissions|rig-self-skills)([^A-Za-z0-9_/-]|$)' \
+      if grep -Eq '(^|[^A-Za-z0-9_./$-])/(status|code-review|debug|run|ship|task|wrap|sprint|kickoff|recon|post-merge|session-name|doc-feature|doc-list|feature-context|pre-release-review|refresh-feature-doc|connector-preflight|explain|refactor|write-tests|rig-upgrade|rig-doctor|rig-version|rig-gaps|rig-watch|rig-recon|rig-wrap|rig-do|rig-doc-feature|rig-feature-context|rig-refresh-feature-doc|rig-pre-release-review|rig-review-comments|rig-review|rig-connector-preflight|rig-task-inventory|rig-memory|rig-run|rig-audit|rig-sweep|rig-propose)([^A-Za-z0-9_/-]|$)|(^|[^A-Za-z0-9_./$-])\$(code-review|ship|task|wrap|sprint|kickoff|recon|post-merge|session-name|doc-feature|doc-list|feature-context|pre-release-review|refresh-feature-doc|connector-preflight|explain|refactor|write-tests|rig-upgrade|rig-doctor|rig-version|rig-gaps|rig-watch|rig-recon|rig-wrap|rig-do|rig-doc-feature|rig-feature-context|rig-refresh-feature-doc|rig-pre-release-review|rig-review-comments|rig-review|rig-connector-preflight|rig-task-inventory|rig-memory|rig-run|rig-audit|rig-sweep|rig-propose)([^A-Za-z0-9_/-]|$)' \
         "$TARGET/$_retired_ref_file"; then
         warn "$_retired_ref_file mentions renamed Rig commands or skills. Update those references by hand using the rig- names shown in /rig-help or the Codex skill list; Upgrade preserves user-owned instructions. Mentions of Claude Code built-ins can stay."
       fi
@@ -10640,7 +10640,7 @@ PYEOF
   # moved-project detection (_PREVIOUS_PROJECT_ROOT) is inherently an
   # upgrade-only concept in the first place.
   if [[ "$COLLISION_STRATEGY" == upgrade && -n "${_PREVIOUS_PROJECT_ROOT:-}" &&
-        "$_PREVIOUS_PROJECT_ROOT" != "$TARGET_ABS" && -f "$TARGET/.claude/settings.json" ]]; then
+        "$_PREVIOUS_PROJECT_ROOT" != "$TARGET_ABS" ]]; then
     if upgrade_prepare_mutation "$TARGET" "$TARGET/.claude/settings.json" ".claude/settings.json"; then
       rewrite_project_root_references "$TARGET/.claude/settings.json" \
         "$_PREVIOUS_PROJECT_ROOT" "$TARGET_ABS" || {

@@ -85,7 +85,7 @@ Three locations work together. The installer repo produces the other two:
 │    ├─ write-tests.md     │  │  .agents/skills/ ← Codex skills   │
 │    └─ explain.md         │  │  .codex/         ← Codex adapter  │
 │  ~/.claude/commands/     │  │  .opencode/      ← OpenCode       │
-│    └─ rig-self-upgrade.md     │  │                    delivery        │
+│    └─ rig-self-upgrade.md│  │                    delivery        │
 │  ~/.agents/skills/       │  │                                   │
 │    └─ generated Codex    │  │                                   │
 │       personal skills    │  │                                   │

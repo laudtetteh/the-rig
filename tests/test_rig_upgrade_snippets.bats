@@ -426,7 +426,7 @@ for name in sys.argv[1:]:
     ):
         assert phrase in body, (name, phrase)
     assert 'Accepted values are `claude`, `codex`, `both`' not in body, name
-    assert 'rig-doc-load|refresh-feature-doc)' not in body, name
+    assert 'rig-feature-context|refresh-feature-doc)' not in body, name
 PY
   [ "$status" -eq 0 ]
 }
@@ -565,7 +565,7 @@ BASE_BRANCH=main")
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   [[ "$output" == *"missing: .agents/skills/rig-session-end/SKILL.md"* ]] || false
-  [[ "$output" != *"doc-feature"* ]] || false
+  [[ "$output" != *"rig-doc-write"* ]] || false
   [[ "$output" != *"rig-doc-refresh"* ]] || false
   [[ "$output" != *"rig-self-feedback"* ]] || false
   [ ! -e "$PROJECT/.agents/skills/wrap" ]
@@ -575,7 +575,7 @@ BASE_BRANCH=main")
   [ "$status" -eq 0 ]
   [[ "$output" == *"missing: .agents/skills/rig-self-feedback/SKILL.md"* ]] || false
   [[ "$output" == *"missing: .agents/skills/rig-self-improve/SKILL.md"* ]] || false
-  [[ "$output" != *"doc-feature"* ]] || false
+  [[ "$output" != *"rig-doc-write"* ]] || false
   [[ "$output" != *"rig-doc-refresh"* ]] || false
 
   touch "$PROJECT/.claude/commands/rig-doc-write.md"

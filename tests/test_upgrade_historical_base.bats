@@ -217,7 +217,7 @@ Added upstream line.
   # v1.35.0 removes the old name entirely, so the installed release cannot
   # provide it. The nearest earlier release that could is the base.
   rm -f "$SOURCE_REPO/templates/project/.claude/commands/wrap.md"
-  _write_template ".claude/commands/rig-session-end.md" "# rig-session-end v1.35.0
+  _write_template ".claude/commands/rig-wrap.md" "# rig-wrap v1.35.0
 Body.
 "
   _release "v1.35.0"

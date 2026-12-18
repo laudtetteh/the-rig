@@ -98,7 +98,7 @@ EOF
   [ "$(tip_count)" -eq 1 ]
   context | grep -Fq '/rig-debug'
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
   [ ! -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
 }
 
@@ -144,7 +144,7 @@ EOF
 
   if context | grep -Eq '/rig-debug|/rig-self-feedback'; then return 1; fi
   [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 }
 
 @test "new context: logged error names evidence and concrete debug action" {
@@ -362,13 +362,13 @@ EOF
   prompt_context | grep -Fq 'Rig tip relay: say exactly this to the user before other work:'
   [ "$(prompt_context | grep -c 'Rig tip (')" -eq 1 ]
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 
   # The next prompt is a new turn: the deferred candidate is still unspent and
   # surfaces without waiting for a throttle window or clearing a session cap.
   run_prompt
   prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
-  [ -f "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ -f "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 }
 
 @test "#1109: session start and the first prompt share one tip, deferred to the next prompt" {
@@ -383,7 +383,7 @@ EOF
   [ "$(tip_count)" -eq 1 ]
   context | grep -Fq '/rig-debug'
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 
   # The first prompt is the same visible turn as session start: it must not
   # render a second tip or spend the deferred candidate's sentinel.
@@ -392,12 +392,12 @@ EOF
     echo "two tips delivered in one turn: $(prompt_context)"
     return 1
   fi
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 
   # The next prompt can present the deferred candidate.
   run_prompt
   prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
-  [ -f "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ -f "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 }
 
 @test "#1076: prompt-submit throttles the evidence probe within the window" {
