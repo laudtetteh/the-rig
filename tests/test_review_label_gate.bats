@@ -274,6 +274,25 @@ PY
   }
 }
 
+@test "a later COMMENTED review does not clear a blocking CHANGES_REQUESTED state" {
+  fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
+    "Reviewed commit: $HEAD_SHA" CHANGES_REQUESTED "$HEAD_SHA"
+  python3 - "$BATS_TEST_TMPDIR/pr.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["reviews"][0]["submittedAt"] = "2026-12-08T17:00:00Z"
+document["reviews"].append({"state": "COMMENTED", "commit": {"oid": document["headRefOid"]}, "submittedAt": "2026-12-08T18:00:00Z"})
+path.write_text(json.dumps(document))
+PY
+
+  run python3 "$SCRIPT" --pr-number 42 --input "$BATS_TEST_TMPDIR/pr.json"
+  [ "$status" -eq 1 ] || {
+    echo "COMMENTED should not clear a request for changes: $output"
+    return 1
+  }
+}
+
 @test "a 7-character SHA prefix matches the head" {
   fixture "$BATS_TEST_TMPDIR/pr.json" yes no \
     "Reviewed commit: ${HEAD_SHA:0:7}" COMMENTED "$HEAD_SHA"

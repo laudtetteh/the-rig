@@ -148,7 +148,7 @@ def recorded_shas(document):
 
 
 def review_states_at_head(document, head):
-    """Latest state of each review submitted at `head` (newest wins)."""
+    """Latest substantive review state at `head` (newest wins)."""
     reviews = []
     for index, review in enumerate(document.get("reviews") or []):
         if not isinstance(review, dict):
@@ -157,14 +157,14 @@ def review_states_at_head(document, head):
         if not sha or not sha_matches(sha, head):
             continue
         state = str(review.get("state") or "").upper()
-        if not state:
+        if not state or state == "COMMENTED":
             continue
         when = review.get("submittedAt") or review.get("createdAt") or ""
         reviews.append(((str(when), index), state))
     if not reviews:
         return []
-    # Preserve a blocking dismissal/request when no later review supersedes it;
-    # a later review at the same head (for example APPROVED) wins.
+    # Only a later substantive review (for example APPROVED) supersedes a
+    # blocking dismissal/request; a COMMENTED review never clears a veto.
     return [sorted(reviews)[-1][1]]
 
 
