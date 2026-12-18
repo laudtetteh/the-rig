@@ -43,13 +43,19 @@ upgrades and interrupted operations:
 
 ## Required hosted checks
 
-Branch protection requires exactly two contexts:
+Branch protection requires exactly three contexts:
 
 1. **`ci gate`** — the single aggregate. It needs every matrix, static,
    security, and macOS job in `ci.yml` and fails if any result is not `success`,
    so a shard re-plan cannot change a required check name out from under the
    ruleset. This is the migration path away from pinning weight-bearing names.
 2. **`GitGuardian Security Checks`** — the exact reported context name.
+3. **`review label gate`** — the fail-closed review/classification label gate.
+   It requires `status: reviewed` (never missing or `status: needs review`), a
+   matching `Reviewed commit:` record at the head, and the applicable `type:`
+   and `area:` labels. The review-label workflow's `rotate review labels` job
+   returns pushed/reopened PRs to `status: needs review` and infers missing
+   `type:` labels from the conventional title prefix.
 
 The jobs behind the gate are: `classify changed files`; `plan bats shards`;
 `bats test suite` (sharded); `bats test suite (shard coverage check)`;
@@ -127,10 +133,11 @@ not run for `merge_group` (no pull-request payload).
 Branch protection is repository settings, not code. The owner action is:
 
 1. **Settings → Rules → Rulesets → `main`** (ruleset `29257390`): require a pull
-   request, require **`ci gate`** and **`GitGuardian Security Checks`**, and
-   require branches to be up to date.
-2. Do **not** select individual shard jobs or `review label gate`.
-3. Confirm on a real PR that `ci gate` reports and a green PR is mergeable.
+   request, require **`ci gate`**, **`GitGuardian Security Checks`**, and
+   **`review label gate`**, and require branches to be up to date.
+2. Do **not** select individual shard jobs.
+3. Confirm on a real PR that `ci gate`, `review label gate`, and GitGuardian
+   report and a green, reviewed PR is mergeable.
 
 ## Aggregate CI gate (#1077)
 

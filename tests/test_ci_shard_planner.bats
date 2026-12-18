@@ -158,7 +158,7 @@ import re
 import sys
 
 text = pathlib.Path(sys.argv[1]).read_text()
-on_block = text.split("\non:", 1)[1].split("\nconcurrency:", 1)[0]
+on_block = text.split("\non:", 1)[1].split("\njobs:", 1)[0]
 triggers = re.findall(r"(?m)^  ([a-z_]+):$", on_block)
 assert triggers == ["pull_request"], triggers
 assert "merge_group" in text, "the file does not record the merge_group decision"
