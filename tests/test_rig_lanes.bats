@@ -340,6 +340,30 @@ PY
   [ "$output" = "rig-lanes watcher: start reason=crash prior-pid=999999" ]
 }
 
+@test "lanes liveness: one-shot log-only artifacts are not mislabelled as a crash" {
+  extract_liveness_block
+  printf '2026-12-15T00:00:00Z start pid=999998 queue=all-open interval=120 idle=300 timeout=3600 max_age=28800 status=%s/status-999998.md\n' \
+    "$WATCH_REGISTRY" > "$WATCH_REGISTRY/changes-999998.log"
+  printf '# rig-watch status\n\n- state: running\n' \
+    > "$WATCH_REGISTRY/status-999998.md"
+  run_liveness
+  [ "$status" -eq 0 ]
+  [ "$output" = "rig-lanes watcher: start reason=none" ]
+}
+
+@test "lanes liveness: unresolved session anchor exits 3 without aborting the verdict" {
+  extract_liveness_block
+  cat > "$REPO/bin/rig" <<'EOF'
+#!/usr/bin/env bash
+exit 3
+EOF
+  chmod +x "$REPO/bin/rig"
+  run env -u RIG_WATCH_ANCHOR REPO="$REPO" RIG_DIR="$RIG_DIR" \
+    bash -eu -o pipefail "$TEST_ROOT/liveness.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = "rig-lanes watcher: start reason=none" ]
+}
+
 @test "lanes liveness: an unreadable registry entry is tolerated, not fatal" {
   extract_liveness_block
   printf 'not json\n' > "$WATCH_REGISTRY/broken.json"
