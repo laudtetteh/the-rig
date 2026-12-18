@@ -51,8 +51,6 @@ import json
 import re
 import sys
 
-DEFAULT_LABEL = "status: reviewed"
-
 # "Reviewed commit:" and "Reviewed-SHA:" on their own line, with optional list
 # bullet and markdown decoration around the keyword. The SHA may carry further
 # prose after it (rig-review.md appends the subject), so no end anchor.
@@ -150,15 +148,24 @@ def recorded_shas(document):
 
 
 def review_states_at_head(document, head):
-    """States of every review recorded at `head`."""
-    states = []
-    for review in document.get("reviews") or []:
+    """Latest state of each review submitted at `head` (newest wins)."""
+    reviews = []
+    for index, review in enumerate(document.get("reviews") or []):
+        if not isinstance(review, dict):
+            continue
         sha = review_sha(review)
-        if sha and sha_matches(sha, head):
-            state = str(review.get("state") or "").upper()
-            if state:
-                states.append(state)
-    return states
+        if not sha or not sha_matches(sha, head):
+            continue
+        state = str(review.get("state") or "").upper()
+        if not state:
+            continue
+        when = review.get("submittedAt") or review.get("createdAt") or ""
+        reviews.append(((str(when), index), state))
+    if not reviews:
+        return []
+    # Preserve a blocking dismissal/request when no later review supersedes it;
+    # a later review at the same head (for example APPROVED) wins.
+    return [sorted(reviews)[-1][1]]
 
 
 def load_document(path):
@@ -179,11 +186,6 @@ def main():
         "--pr-number",
         type=int,
         help="PR number for messages; defaults to the document's number field",
-    )
-    parser.add_argument(
-        "--label",
-        default=DEFAULT_LABEL,
-        help=f"label to enforce (default: {DEFAULT_LABEL!r})",
     )
     args = parser.parse_args()
 

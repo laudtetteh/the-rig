@@ -133,18 +133,18 @@ PR_LABELS=$(python3 bin/rig-config get CLAUDE.md pr-labels --choices on,off) || 
 **If `PR_HOST` is `none`:** skip this step entirely. Do not run `gh label list`,
 propose a label, or plan a label write; continue to Step 3.5.
 
-Status labels are lifecycle metadata, not optional project labels: every
-non-draft PR starts with `status: needs review`, must never be created with
-`status: reviewed`, and gains `status: reviewed` only after an independent
-review records the exact head (`Reviewed commit: <sha>`). The `pr-labels`
-setting controls only `type:`/`area:` labels. Never create a PR with neither
-status label.
+When the project uses PR labels, every non-draft PR starts with
+`status: needs review` (never `status: reviewed` at creation), gains
+`status: reviewed` only after an independent review records the exact head
+(`Reviewed commit: <sha>`), and carries the applicable `type:`/`area:` labels.
+The `pr-labels` setting is the project's switch: `off` means no labels are
+proposed, assigned, or required by this command.
 
 `PR_LABELS` is empty when the setting is absent. Apply the state:
 
-- **`off`:** skip the `type:`/`area:` lookup only. Do not list, propose, or
-  create `type:`/`area:` labels, and omit those `--label` flags from Step 9's
-  PR create command; always still include `--label "status: needs review"`.
+- **`off`:** skip this step entirely. Do not list, propose, or create labels,
+  including status labels, and omit every `--label` flag from Step 9's PR
+  create command. The project owns any review gate it runs outside Rig.
   Proceed to Step 3.5.
 - **`on`:** verify labels as below, but a required label that does not exist is a
   warning, not a blocker. Say which label is missing, skip it, and continue. Do
@@ -1006,11 +1006,11 @@ this PR immediately before the create command. The earlier Step 3 label
 discussion is not this approval. If approval is declined, keep the branch
 ready and resolve the required labels before opening the PR:
 
-Always include `--label "status: needs review"` in the create command and never
-include `status: reviewed`. If `PR_LABELS` is `off`, omit the `type:` and `area:`
-`--label` lines below; if it is `on`, list only the labels that already exist
-and were confirmed in Step 3; when absent, include the confirmed `type:` and
-`area:` labels.
+If `PR_LABELS` is `off`, omit every `--label` line from the command below: no
+label is proposed, assigned, or written, including status labels. If it is
+`on`, list only the labels that already exist and were confirmed in Step 3;
+when absent, include the confirmed labels. When labels are in use, include
+`--label "status: needs review"` and never include `status: reviewed`.
 
 ```bash
 cat > /tmp/ship-pr-body.md << 'EOF'
@@ -1126,15 +1126,17 @@ Merge gate — PR #<N> @ <head SHA>
   the merge command in the same turn.
 
 Merge only after the user explicitly approves this specific merge. Before
-running any merge command, confirm all of these against the exact PR head:
+running any merge command, confirm the review record at the exact PR head; when
+the project uses the review-label gate (`pr-labels` is not `off` and the host
+runs it), also confirm the PR carries `status: reviewed` and not
+`status: needs review`, that the newest `Reviewed commit:`/`Reviewed-SHA:`
+record matches `headRefOid`, that required classification labels exist, and
+that `review label gate` (or the host's equivalent) is green.
 
-- the PR carries `status: reviewed` and does **not** carry `status: needs review`;
-- the newest `Reviewed commit:`/`Reviewed-SHA:` record matches `headRefOid`;
-- required classification labels exist where the host enforces them;
-- the `review label gate` check (or the host's equivalent review gate) is green.
-
-If any check fails, stop: an absent label, `status: needs review`, or a stale
-head record is not merge-ready. Merge only the reviewed head, using the
+If any applicable check fails, stop: an absent label, `status: needs review`,
+or a stale head record is not merge-ready. For a project with `pr-labels: off`
+or no label gate, still require an independent review record at the exact head
+and follow its configured merge process. Merge only the reviewed head, using the
 `Merge only the reviewed head:` command the reviewer printed
 (`gh pr merge [N] --match-head-commit SHA`, plus the merge method the project
 uses). If the head moved after the review, run Step 9.5 again.

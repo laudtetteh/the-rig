@@ -27,15 +27,20 @@ on:
 
 permissions:
   contents: read
-  issues: write
   pull-requests: read
 
 jobs:
   rotate:
     name: rotate review labels
     runs-on: ubuntu-24.04
-    # Rotate only on open/push/reopen/ready/edit; label events emitted by this
-    # job must not re-enter it and remove a reviewed label.
+    # Rotate on open/push/reopen/ready; edits only infer a missing type label.
+    # Label events emitted by this job must not re-enter it and remove a
+    # reviewed label. This job runs before `check` so the checker sees the
+    # post-rotation labels on the same event.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
     if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
     steps:
       - name: Rotate status label and infer type label
@@ -74,7 +79,8 @@ jobs:
   check:
     name: review label gate
     runs-on: ubuntu-24.04
-    if: github.event_name == 'pull_request'
+    needs: rotate
+    if: always() && github.event_name == 'pull_request' && (needs.rotate.result == 'success' || needs.rotate.result == 'skipped')
     concurrency:
       group: review-label-check-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -115,6 +121,9 @@ jobs:
     name: rotate issue type label
     runs-on: ubuntu-24.04
     if: github.event_name == 'issues'
+    permissions:
+      contents: read
+      issues: write
     steps:
       - name: Infer type label for an issue
         env:

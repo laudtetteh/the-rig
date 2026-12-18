@@ -102,10 +102,12 @@ duplicate after a session restart. `--dry-run` makes no comment or merge call.
 The loop stops when the board is empty or a supplied bound is met.
 
 The newest `Reviewed commit:` or `Reviewed-SHA:` line in the PR body, comments,
-or review bodies must match `headRefOid`; the PR must carry `status: reviewed`
-and must not carry `status: needs review` or both status labels. Missing labels
-fail closed. The review-label workflow automatically returns a pushed or
-reopened PR to `status: needs review` so the label cannot stay stale.
+or review bodies must match `headRefOid`. When the project uses the
+review-label gate / labels, the PR must carry `status: reviewed`, must not
+carry `status: needs review` or both status labels, and missing labels fail
+closed; the review-label workflow returns a pushed or reopened PR to
+`status: needs review` so the label cannot stay stale. Projects with
+`pr-labels: off` do not require these labels.
 The label alone is never evidence. GitHub review commit IDs corroborate and
 can veto a dismissed or changes-requested review; they are not mandatory in
 this repository. Before unattended merge, the watcher also requires a

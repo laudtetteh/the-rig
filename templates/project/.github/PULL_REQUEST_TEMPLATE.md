@@ -33,10 +33,10 @@
      the head moved after the block was produced. -->
 
 ## Review status
-<!-- Every non-draft PR carries one status label and the classification labels.
+<!-- Required only when the project uses the review-label gate / PR labels.
      Start at `status: needs review`; rotate to `status: reviewed` only after an
      independent review records the exact head below. Any push returns it to
-     `status: needs review`. -->
+     `status: needs review`. Remove this section when labels are not used. -->
 - Status label: `status: needs review`
 - Reviewed commit: pending
 - Review verdict: pending (`CLEAN` or findings; independent reviewer only)
