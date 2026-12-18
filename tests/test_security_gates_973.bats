@@ -316,6 +316,31 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "snapshot hook classifier allows repeated sentinel-consuming commit fences" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  run python3 - "$REPO_ROOT/tests/fixtures/security/bash_guard_snapshot.py" <<'PY'
+import importlib.util, os, sys, tempfile
+spec = importlib.util.spec_from_file_location("snapshot", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as temporary:
+    base = os.path.join(temporary, "base")
+    os.makedirs(base)
+    project = module.build_project(module.HOOK, base)
+    # The fixture has no commit-msg hook, so the visible-command fallback claims
+    # and removes `.rig-commit-ok` on every inspection. Repeating this fence
+    # under the worker pool fails if workers share the sentinel: concurrent
+    # claims race into "Commit blocked" denials (#1147).
+    commit = 'RIG_COMMIT_POLICY=guarded git commit -m "chore: snapshot fixture"'
+    for run in range(3):
+        verdicts = module.hook_verdicts(project, [commit] * 24)
+        assert len(verdicts) == 24, verdicts
+        assert all(entry == {"verdict": "allow", "gate": ""}
+                   for entry in verdicts), (run, verdicts)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "the offset notice cannot mask a verdict flip" {
   command -v node >/dev/null || skip "node is required for the OpenCode surface"
   local flipped="$BATS_TEST_TMPDIR/shifted-flipped-snapshot.json"
