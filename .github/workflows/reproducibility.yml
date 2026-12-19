@@ -606,11 +606,28 @@ jobs:
                 MARKER_PATH="$TARGET/.codex/config.toml"
                 [ -f "$MARKER_PATH" ] \
                   || fail "the codex baseline install wrote no .codex/config.toml"
-                # Prepend, so the user key is top-level even if the file ends
-                # inside a table; appending could silently make it a table key.
-                { printf 'model = "gpt-5"\n'; cat "$MARKER_PATH"; } > "$MARKER_PATH.user" \
-                  && mv "$MARKER_PATH.user" "$MARKER_PATH" \
-                  || fail "could not seed the user key into .codex/config.toml"
+                # The baseline already writes the managed fallback key and
+                # merge-codex-config is unchanged across the release pair, so
+                # leaving that assignment in place would make the upgrade a
+                # no-op at this path. Strip the managed key before prepending
+                # the user key so the upgrade must merge it back in (#1119).
+                if ! python3 - "$MARKER_PATH" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          text = path.read_text(encoding="utf-8")
+          stripped = re.sub(
+              r"(?m)^[ \t]*project_doc_fallback_filenames[ \t]*=[^\n]*\n?",
+              "",
+              text,
+          )
+          path.write_text('model = "gpt-5"\n' + stripped, encoding="utf-8")
+          PY
+                then
+                  fail "could not seed the structural .codex/config.toml fixture"
+                fi
                 ;;
               crash|rollback)
                 # No customization: these cells assert the recovery journal and
@@ -715,6 +732,18 @@ jobs:
               structural)
                 grep -qF 'model = "gpt-5"' "$MARKER_PATH" \
                   || fail "the seeded .codex/config.toml user key is missing before the upgrade"
+                if ! python3 - "$MARKER_PATH" <<'PY'
+          import sys
+          import tomllib
+
+          with open(sys.argv[1], "rb") as handle:
+              document = tomllib.load(handle)
+          if document.get("project_doc_fallback_filenames"):
+              raise SystemExit("the seeded .codex/config.toml still carries the managed key before the upgrade")
+          PY
+                then
+                  fail "the structural fixture still carries the managed key before the upgrade; the merge would not be exercised"
+                fi
                 ;;
               pristine|crash|rollback)
                 ;;
@@ -982,7 +1011,8 @@ jobs:
                 ;;
               structural)
                 # Both keys must be present after the merge: the user's own
-                # key and the managed fallback. The file must still parse.
+                # key and the managed fallback, with CLAUDE.md in the list.
+                # The file must still parse.
                 if ! python3 - "$MARKER_PATH" <<'PY'
           import sys
           import tomllib
@@ -992,7 +1022,8 @@ jobs:
               document = tomllib.load(handle)
           if document.get("model") != "gpt-5":
               raise SystemExit("the user's model key was overwritten")
-          if not document.get("project_doc_fallback_filenames"):
+          fallbacks = document.get("project_doc_fallback_filenames")
+          if not isinstance(fallbacks, list) or "CLAUDE.md" not in fallbacks:
               raise SystemExit("the managed project_doc_fallback_filenames key was not applied")
           PY
                 then
@@ -1102,9 +1133,17 @@ jobs:
               || fail "second upgrade still requires review ($review2); the tree has not converged"
             if [ "$CLASS" = "rollback" ]; then
               # This apply is the replay after the rollback, so it must change
-              # bytes again. The third apply is the no-op assertion for this
-              # class; requiring 0 here would contradict the restore.
-              :
+              # bytes again: nonzero Updated and the rolled-back path back at
+              # its upgraded bytes. The third apply is the no-op assertion for
+              # this class; requiring 0 here would contradict the restore.
+              case "${updated2:-0}" in
+                ''|*[!0-9]*)
+                  fail "rollback replay reported a non-numeric Updated count: ${updated2:-}" ;;
+                0)
+                  fail "rollback replay updated no files; the restored path was not re-applied" ;;
+              esac
+              [ "$(sha256_file "$rollback_target")" = "$rollback_after_sha" ] \
+                || fail "rollback replay did not re-apply $rollback_rel to its upgraded bytes"
             else
               [ "${updated2:-0}" = "0" ] \
                 || fail "second upgrade updated $updated2 files; the tree is not stable"

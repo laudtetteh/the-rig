@@ -72,6 +72,24 @@ PY
   grep -Fq 'Use the agent upgrade path when you want semantic convergence' "$REPO_ROOT/README.md"
 }
 
+@test "plan-apply docs match the installer emitting expected_sha256 on writing rows" {
+  python3 - "$REPO_ROOT" <<'PY'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+install = (root / "install.sh").read_text()
+doc = (root / "docs/plan-apply.md").read_text()
+test = (root / "tests/test_upgrade_plan_expected_sha256.bats").read_text()
+if "finalize_expected_hashes" not in install or "expected_sha256" not in test:
+    raise SystemExit("installer no longer emits tested expected_sha256 rows; revisit docs/plan-apply.md")
+if "carries no `expected_sha256`" in doc:
+    raise SystemExit("docs/plan-apply.md still claims the installer emits no expected_sha256")
+if "emits `expected_sha256` for every writing row" not in doc:
+    raise SystemExit("docs/plan-apply.md does not state that writing rows carry expected_sha256")
+PY
+}
+
 @test "UPGRADE_WORKFLOW global gate matches rig-self-upgrade Phase 4 and names resolved paths" {
   # UPGRADE_WORKFLOW.md is shipped template prose and the fallback authority
   # when the rig-self-upgrade command is unavailable. It must apply the same gate as

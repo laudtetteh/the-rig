@@ -296,12 +296,24 @@ else:
             ("--confirm", "the rollback cell never confirms a restore"),
             ("Rolled back", "the rollback cell never asserts a completed restore"),
             ("rollback_backup_sha", "the rollback cell never compares restored bytes"),
+            ("rollback replay updated no files", "the rollback cell never asserts the replay re-applied files"),
+            ("rollback replay did not re-apply", "the rollback cell never verifies the restored path after replay"),
             ('model = "gpt-5"', "the structural cell never seeds a user key"),
             ("project_doc_fallback_filenames", "the structural cell never asserts the managed key"),
+            ("Strip the managed key before prepending", "the structural cell never strips the baseline managed key to exercise the merge"),
+            ("still carries the managed key before the upgrade", "the structural cell never proves the managed key is absent before the upgrade"),
+            ('"CLAUDE.md" not in fallbacks', "the structural cell never asserts the managed key value"),
             ("rig-task.md", "the renamed cell never asserts the successor path"),
             ("interrupted copy", "the crash cell never asserts partial bytes were written"),
         ):
             need(needle in repro_job, message)
+        need(
+            not re.search(
+                r'if \[ "\$CLASS" = "rollback" \]; then\n(?:\s*#.*\n)*\s*:\n',
+                repro_job,
+            ),
+            "the rollback replay branch is a bare colon and never asserts re-application",
+        )
 
 if problems:
     print("\n".join(problems))
@@ -548,6 +560,28 @@ PP
     echo "$RELEASE_DOC does not name the workflow or its manual boundary"
     return 1
   }
+}
+
+@test "the docs state the scheduled class counts without overclaiming the class axis" {
+  run python3 - "$DOC" "$PLAN" <<'PY'
+import json
+import pathlib
+import sys
+
+doc = pathlib.Path(sys.argv[1]).read_text()
+document = json.load(open(sys.argv[2]))
+classes = document["axes"]["class"]
+if len(classes) != 11:
+    raise SystemExit(f"expected 11 class axis values, found {len(classes)}")
+if "every non-markers class at every tracking mode" in doc:
+    raise SystemExit("docs claim every non-markers class runs at every tracking mode")
+for value in ("pristine", "customized", "conflict"):
+    if f"`{value}`" not in doc:
+        raise SystemExit(f"docs omit the original fixture class {value}")
+if f"{len(document['cases'])} are scheduled" not in doc:
+    raise SystemExit("docs no longer state the scheduled cell count")
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "seeded: a doc without the workflow name is rejected" {
@@ -843,6 +877,76 @@ PY
   [ "$status" -ne 0 ]
   case "$output" in
     *"markers"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a structural cell that keeps the baseline managed key is rejected" {
+  python3 - "$WORKFLOW" "$BATS_TEST_TMPDIR/no-structural-strip.yml" <<'PP'
+import pathlib
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+mutations = (
+    ("Strip the managed key before prepending", "Prepend the user key"),
+    ("still carries the managed key before the upgrade", "kept the managed key"),
+    ('"CLAUDE.md" not in fallbacks', "not document.get('project_doc_fallback_filenames')"),
+)
+for old, new in mutations:
+    if old not in text:
+        raise SystemExit(f"seeded mutation target not found: {old}")
+    text = text.replace(old, new)
+pathlib.Path(sys.argv[2]).write_text(text)
+PP
+  run check_structure "$BATS_TEST_TMPDIR/no-structural-strip.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"managed key"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a structural cell that never asserts the managed key value is rejected" {
+  sed 's/"CLAUDE.md" not in fallbacks/not fallbacks/' "$WORKFLOW" \
+    > "$BATS_TEST_TMPDIR/no-structural-value.yml"
+  run check_structure "$BATS_TEST_TMPDIR/no-structural-value.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"managed key value"*) ;;
+    *) echo "wrong rejection reason: $output"; return 1 ;;
+  esac
+}
+
+@test "seeded: a rollback cell with a bare replay colon is rejected" {
+  python3 - "$WORKFLOW" "$BATS_TEST_TMPDIR/bare-rollback-replay.yml" <<'PP'
+import pathlib
+import re
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text()
+pattern = re.compile(
+    r'(?m)^(?P<indent>[ ]*)if \[ "\$CLASS" = "rollback" \]; then\n'
+    r'(?P<body>.*?)\n(?P=indent)else\n'
+    r'(?P=indent)  \[ "\$\{updated2:-0\}" = "0" \]',
+    re.S,
+)
+match = pattern.search(text)
+if not match:
+    raise SystemExit("rollback replay branch not found")
+indent = match.group("indent")
+replacement = (
+    f'{indent}if [ "$CLASS" = "rollback" ]; then\n'
+    f'{indent}  :\n'
+    f'{indent}else\n'
+    f'{indent}  [ "${{updated2:-0}}" = "0" ]'
+)
+text = text[:match.start()] + replacement + text[match.end():]
+pathlib.Path(sys.argv[2]).write_text(text)
+PP
+  run check_structure "$BATS_TEST_TMPDIR/bare-rollback-replay.yml" "$PLAN"
+  [ "$status" -ne 0 ]
+  case "$output" in
+    *"bare colon"* | *"rollback"*) ;;
     *) echo "wrong rejection reason: $output"; return 1 ;;
   esac
 }

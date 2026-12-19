@@ -10,8 +10,10 @@ two verbs that consume that work deterministically: `rig apply --plan` and
 The envelope keeps `schema_version`, `mode`, `status`, `installer_version`,
 `source_fingerprint`, `preview_hash`, `preview_only`, `actions`, and `holds`,
 and carries `rows`: every per-path row (`path`, `action`, `classification`,
-`reason`, plus optional `expected_sha256`, `expected_mode`, and
-`expected_absent` when the installer emits them) sorted in canonical order.
+`reason`, plus `expected_sha256` on every writing row — current `install.sh`
+emits it for `update`, `merge`, and `rewrite`; older installers may omit it —
+and optional `expected_mode` and `expected_absent` when the installer emits
+them) sorted in canonical order.
 `preview_hash` is the SHA-256 of the canonical JSON of `status`,
 `installer_version`, `source_fingerprint`, and `rows`, so a saved file can be
 verified against its own contents.
@@ -77,12 +79,16 @@ namespace: `0` applied and verified, `3` refused/stale/partial/unverifiable/
 diverged, `64` bad arguments, `69` plan unreadable or no installer source,
 `70` apply failed.
 
-Known gaps that require `install.sh` changes (`install.sh` is owned by #1115;
-this command waits on them rather than claiming the guarantee):
-- The agent-plan JSON emitted from `UPGRADE_ARTIFACT_RECORDS` /
-  `record_upgrade_result` carries no `expected_sha256`. Until it does, apply
-  refuses `merge` rows as `plan_unverifiable`, and `update` rows fall back to
-  the post-run manifest baseline rather than a plan-bound content hash.
+`install.sh` emits `expected_sha256` for every writing row (`update`, `merge`,
+and `rewrite`), bound to the final bytes after placeholder substitution and
+settings rendering. Apply refuses a `merge` row without it as
+`plan_unverifiable`, verifies a present `expected_sha256` against the on-disk
+bytes for `update`, `merge`, and `rewrite` rows, and falls back to the post-run
+manifest baseline for an `update` row only when an older installer omitted the
+field.
+
+Known gap that requires an `install.sh` change (`install.sh` is owned by #1115;
+this command waits on it rather than claiming the guarantee):
 - `install.sh` does not accept a sealed tree fingerprint or a plan file, so a
   write landing between apply's seal re-check and the installer's own read is
   outside apply's control. A `--conflicts=refuse` mode (abort instead of

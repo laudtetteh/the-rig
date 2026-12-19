@@ -153,11 +153,14 @@ cells added for the remaining #928 coverage. §1.2 defines them; the first four
 keep their original fixtures unchanged.
 
 The product is 440 cells; 34 are scheduled and the other 406 are excluded with a
-written reason. The scheduled set is: every non-markers class at every tracking
-mode at the previous baseline with `claude` (12), every provider at
-`repo`/`pristine` (4), the `all` provider with both customization classes (2),
-current-baseline `pristine` at every tracking mode (4), every provider at
-current `repo` (4), one markers cell (1), and the seven cells in §1.2 (7).
+written reason. The class axis has 11 values: the four original customization
+classes and the seven cells in §1.2. The scheduled set is: the three original
+non-markers fixture classes (`pristine`, `customized`, `conflict`) at every
+tracking mode at the previous baseline with `claude` (12 = 3 × 4), every
+provider at `repo`/`pristine` (4, beyond `claude` above), the `all` provider
+with both customization classes (2), current-baseline `pristine` at every
+tracking mode (4), every provider at current `repo` (4, beyond `claude`
+above), one markers cell (1), and the seven cells in §1.2 (7).
 `tests/repro-matrix-cases.json` is
 the single source; it cannot drift into
 a green no-op because `tests/repro-matrix-plan.py` fails when a combination is
@@ -180,11 +183,11 @@ the single-root 20-minute budget.
 |---|---|---|---|
 | `non-overlapping` | pinned `v1.36.0` | `repo` / `claude` | The user inserts a line in a process file the release changes, at a location it does not touch. The upstream hunk must apply beside the insert, nothing may be flagged for review, and the second and third applies must change no byte. |
 | `overlapping` | pinned `v1.36.0` | `repo` / `claude` | A two-block overlap is seeded from the release pair, then upgraded in the default `ours` mode. Every non-conflicting upstream hunk must apply, the user's side of the overlap must be kept, no diff3 marker may be written, and exactly one bounded report with `mode: ours` must name the path. |
-| `structural` | `previous` | `repo` / `codex` | The user adds `model = "gpt-5"` to `.codex/config.toml`, where the release writes the managed `project_doc_fallback_filenames` key. Both keys must survive, the file must still parse as TOML, nothing may be flagged, and a re-run must change no byte. |
+| `structural` | `previous` | `repo` / `codex` | The baseline already writes the managed `project_doc_fallback_filenames` key and `merge-codex-config.py` is unchanged across the pair, so the cell strips that managed assignment, prepends the user's `model = "gpt-5"`, and requires the upgrade to merge the managed key back in beside it. Both keys must survive, the fallback list must contain `CLAUDE.md`, the file must still parse as TOML, nothing may be flagged, and a re-run must change no byte. |
 | `renamed` | pinned `v1.27.1` | `repo` / `claude` | A user edit on `.claude/commands/task.md`, the path the release renames. The edit must land on `rig-task.md`, the preserved old path must keep it, and the apply must be review-free. |
 | `crash` | `previous` | `repo` / `claude` | A `cp` shim on `PATH` blocks on a selected destination; the harness SIGKILLs the installer mid-write. `install.sh --recover` must remove the half-written created file and clear both `.in-progress` and `.layer-in-progress`; the replay must restore the incoming bytes, record the hash in the manifest, and stop moving. |
 | `global` | `previous` | `repo` / `both` | A `--global-only` upgrade of both real roots under a throwaway `HOME`. It must write exactly one report under `$HOME/.rig/upgrade-reports` naming `layer: global`, both provider roots, real changes and finalized backups; the second run must report `Updated: 0`, add no report, leave no recovery journal, and write nothing into its invocation directory. |
-| `rollback` | `previous` | `repo` / `claude` | The first upgrade must leave a restorable report. `rig upgrade rollback --confirm` must exit 0, print its completion line, and put one modified path back to exactly the bytes in the pre-upgrade backup the report names; the replay must converge and the final apply must change no byte. |
+| `rollback` | `previous` | `repo` / `claude` | The first upgrade must leave a restorable report. `rig upgrade rollback --confirm` must exit 0, print its completion line, and put one modified path back to exactly the bytes in the pre-upgrade backup the report names; the replay must re-apply that path (a positive `Updated` count and the upgraded bytes restored), converge, and the final apply must change no byte. |
 
 The taxonomy is four cells, not one, because #928's own acceptance says a
 failure must name the class: folding them into a single composite cell would

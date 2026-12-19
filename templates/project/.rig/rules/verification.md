@@ -46,21 +46,29 @@ repository root. These are the cross-cutting guards a lane's focused test run
 can miss; run them in addition to the task's focused tests, never the full
 local suite.
 
-| If the diff touches | Run before committing |
-|---|---|
-| any `./tests/*.bats` | `bats ./tests/test_bats_assertion_safety.bats` |
-| a new `./tests/*.bats` (add its weight record under `./tests/.ci-shard-weights.d/`) | `SHARD_COUNT=$(awk '/^  SHARD_COUNT:/ {print $2; exit}' ./.github/workflows/ci.yml); python3 ./tests/plan-ci-shards.py --shards "$SHARD_COUNT" --check` |
-| any edit in `./templates/global/` | `bats ./tests/test_brain_injection_budget.bats ./tests/test_template_parity.bats` |
-| any edit in `./templates/project/.claude/commands/` or `./templates/project/.rig/processes/` | `bats ./tests/test_command_lint.bats ./tests/test_command_cli_contract.bats ./tests/test_docs_drift.bats` and, when a shell fence changed, `python3 ./tests/fixtures/security/bash_guard_snapshot.py --check` |
-| a new template file or any `./templates/project/.rig/rules/` or `./templates/project/.rig/processes/` file | `bats ./tests/test_template_parity.bats` |
-| any `./docs/` change | `bats ./tests/test_docs_drift.bats` |
-| a new verb in `./templates/project/bin/rig` | `bats ./tests/test_rig_do_command.bats ./tests/test_cli_subcommand_help.bats` |
-| a shell script: `./install.sh`, `./templates/project/.claude/hooks/`, or `./templates/project/.husky/` | `bash -n` each changed script (for example `bash -n ./install.sh`) |
+The table is written for The Rig repository and ships as a starting map. Run a
+row only when every guard path it names exists in this checkout: every command
+is wrapped in an existence check, so a downstream project with its own Bats
+suite and no `./tests/test_bats_assertion_safety.bats` skips the Rig guard
+instead of running a missing file. A project without a Rig guard uses its own
+equivalent check for that file class, or skips the row when none exists.
 
-The planner command reads `SHARD_COUNT` from `./.github/workflows/ci.yml`
-(currently 19). A test asserting a new feature is absent must not seed its
-fixture from `origin/main`; use a pre-change local commit or a fixture you
-control.
+| If the diff touches | Run before committing (only when the guard exists) |
+|---|---|
+| any `./tests/*.bats` | `if [ -f ./tests/test_bats_assertion_safety.bats ]; then bats ./tests/test_bats_assertion_safety.bats; fi` |
+| a new `./tests/*.bats` (The Rig adds its weight record under `./tests/.ci-shard-weights.d/`) | `if [ -f ./tests/plan-ci-shards.py ] && [ -f ./.github/workflows/ci.yml ]; then SHARD_COUNT=$(awk '/^  SHARD_COUNT:/ {print $2; exit}' ./.github/workflows/ci.yml); python3 ./tests/plan-ci-shards.py --shards "$SHARD_COUNT" --check; fi` |
+| any edit in `./templates/global/` | `if [ -f ./tests/test_brain_injection_budget.bats ] && [ -f ./tests/test_template_parity.bats ]; then bats ./tests/test_brain_injection_budget.bats ./tests/test_template_parity.bats; fi` |
+| any edit in `./templates/project/.claude/commands/` or `./templates/project/.rig/processes/` | `if [ -f ./tests/test_command_lint.bats ] && [ -f ./tests/test_command_cli_contract.bats ] && [ -f ./tests/test_docs_drift.bats ]; then bats ./tests/test_command_lint.bats ./tests/test_command_cli_contract.bats ./tests/test_docs_drift.bats; fi` and, when a shell fence changed, `if [ -f ./tests/fixtures/security/bash_guard_snapshot.py ]; then python3 ./tests/fixtures/security/bash_guard_snapshot.py --check; fi` |
+| a new template file or any `./templates/project/.rig/rules/` or `./templates/project/.rig/processes/` file | `if [ -f ./tests/test_template_parity.bats ]; then bats ./tests/test_template_parity.bats; fi` |
+| any `./docs/` change | `if [ -f ./tests/test_docs_drift.bats ]; then bats ./tests/test_docs_drift.bats; fi` |
+| a new verb in `./templates/project/bin/rig` | `if [ -f ./tests/test_rig_do_command.bats ] && [ -f ./tests/test_cli_subcommand_help.bats ]; then bats ./tests/test_rig_do_command.bats ./tests/test_cli_subcommand_help.bats; fi` |
+| a shell script: `./install.sh`, `./templates/project/.claude/hooks/`, or `./templates/project/.husky/` | syntax-check each changed script that exists in this checkout (in The Rig repository, for example `if [ -f ./install.sh ]; then bash -n ./install.sh; fi`) |
+
+In The Rig repository, the planner command reads `SHARD_COUNT` from
+`./.github/workflows/ci.yml` (currently 19); a project with no such workflow or
+planner skips that row and follows its own CI weight rules. A test asserting a
+new feature is absent must not seed its fixture from `origin/main`; use a
+pre-change local commit or a fixture you control.
 
 ---
 

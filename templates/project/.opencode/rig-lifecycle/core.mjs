@@ -319,7 +319,7 @@ export const TIP_CATALOG_NAME = "contextual-tips.sh";
 // `💡 Rig tip (<category>): …` with exactly one label.
 export const TIP_MARKER = "💡 ";
 export const TIP_RELAY_INSTRUCTION =
-  "Rig tip relay: in your next assistant message, before other work, present the following line to the user exactly as written, including the leading marker:";
+  "Rig tip relay: say exactly this to the user before other work:";
 // A session-identity lookup is bounded; an unbounded await would block the
 // first model request on an unresponsive runtime.
 export const TIP_SESSION_LOOKUP_MS = 1000;
@@ -389,7 +389,7 @@ export function tipInjectionPart(text) {
  * one invented by the instruction.
  */
 export function tipRelayText(tip) {
-  return TIP_RELAY_INSTRUCTION + "\n" + TIP_MARKER + tip;
+  return TIP_RELAY_INSTRUCTION + " " + TIP_MARKER + tip;
 }
 
 /**
