@@ -191,26 +191,65 @@ if live:
           % (live[0]["pid"], live[0]["queue"] or "unknown"))
     raise SystemExit(0)
 
-dead = [entry for entry in entries if not alive(entry["pid"])]
-registered = bool(dead)
-if not dead:
-    logs = sorted(glob.glob(os.path.join(registry, "changes-*.log")),
-                  key=os.path.getmtime, reverse=True)
-    for path in logs:
-        pid_text = os.path.basename(path)[len("changes-"):-len(".log")]
-        if not pid_text.isdigit() or alive(int(pid_text)):
-            continue
-        dead = [{"pid": int(pid_text),
-                 "status_file": os.path.join(registry, "status-%s.md" % pid_text),
-                 "log_file": path}]
-        break
-if dead:
-    prior = sorted(dead, key=lambda e: (e.get("started", ""), e["pid"]))[-1]
+def newest_activity(candidate):
+    # Last artifact write beats the registry's start timestamp; a stale dead
+    # entry must not outrank a newer watcher whose registry entry was removed.
+    stamps = []
+    for key in ("log_file", "status_file"):
+        path = candidate.get(key)
+        if path and os.path.isfile(path):
+            try:
+                stamps.append(os.path.getmtime(path))
+            except OSError:
+                pass
+    when = max(stamps) if stamps else 0.0
+    return (when, candidate.get("started", ""), candidate["pid"])
+
+
+dead_entries = []
+for entry in entries:
+    if alive(entry["pid"]):
+        continue
+    entry = dict(entry)
+    entry["registered"] = True
+    if not entry["status_file"]:
+        entry["status_file"] = os.path.join(
+            registry, "status-%d.md" % entry["pid"])
+    if not entry["log_file"]:
+        entry["log_file"] = os.path.join(
+            registry, "changes-%d.log" % entry["pid"])
+    dead_entries.append(entry)
+
+dead_pids = set(entry["pid"] for entry in dead_entries)
+artifacts = []
+for path in glob.glob(os.path.join(registry, "changes-*.log")):
+    pid_text = os.path.basename(path)[len("changes-"):-len(".log")]
+    if not pid_text.isdigit():
+        continue
+    pid = int(pid_text)
+    if pid in dead_pids or alive(pid):
+        continue
+    artifacts.append({
+        "pid": pid,
+        "started": "",
+        "status_file": os.path.join(registry, "status-%s.md" % pid_text),
+        "log_file": path,
+        "registered": False,
+    })
+
+candidates = dead_entries + artifacts
+if candidates:
+    prior = max(candidates, key=newest_activity)
     kind = stop_reason(prior.get("status_file"), prior.get("log_file"))
+    if not kind and not prior["registered"] and dead_entries:
+        # A one-shot log is not a crash, and must not mask an older dead
+        # registry entry either.
+        prior = max(dead_entries, key=newest_activity)
+        kind = stop_reason(prior.get("status_file"), prior.get("log_file"))
     if kind:
         print("rig-lanes watcher: start reason=%s prior-pid=%d"
               % (kind, prior["pid"]))
-    elif registered:
+    elif prior["registered"]:
         # A registered watcher that died without a stop record crashed.
         print("rig-lanes watcher: start reason=crash prior-pid=%d"
               % prior["pid"])

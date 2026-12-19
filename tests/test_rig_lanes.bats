@@ -351,6 +351,61 @@ PY
   [ "$output" = "rig-lanes watcher: start reason=none" ]
 }
 
+@test "lanes liveness: a newer removed-entry max-age log is not masked by a stale dead registry entry" {
+  extract_liveness_block
+  write_entry 999997 anchor-a all-open
+  printf '2026-12-15T00:00:00Z start pid=999997 queue=all-open\n' \
+    > "$WATCH_REGISTRY/changes-999997.log"
+  printf '# rig-watch-ci status\n\n- state: running\n' \
+    > "$WATCH_REGISTRY/status-999997.md"
+  touch -t 202612150000 "$WATCH_REGISTRY/999997.json" \
+    "$WATCH_REGISTRY/changes-999997.log" "$WATCH_REGISTRY/status-999997.md"
+  printf -- '- stop-reason: max-age\n' > "$WATCH_REGISTRY/status-999999.md"
+  printf '2026-12-16T08:00:00Z stop max-age reached (28800s) kind=max-age cycles=9\n' \
+    > "$WATCH_REGISTRY/changes-999999.log"
+  touch -t 202612160800 "$WATCH_REGISTRY/status-999999.md" \
+    "$WATCH_REGISTRY/changes-999999.log"
+  run_liveness
+  [ "$output" = "rig-lanes watcher: start reason=max-age prior-pid=999999" ]
+}
+
+@test "lanes liveness: a newer dead registry crash is not masked by an older removed-entry expiry" {
+  extract_liveness_block
+  printf -- '- stop-reason: max-age\n' > "$WATCH_REGISTRY/status-999999.md"
+  printf '2026-12-15T08:00:00Z stop max-age reached (28800s) kind=max-age cycles=9\n' \
+    > "$WATCH_REGISTRY/changes-999999.log"
+  touch -t 202612150800 "$WATCH_REGISTRY/status-999999.md" \
+    "$WATCH_REGISTRY/changes-999999.log"
+  write_entry 999997 anchor-a all-open
+  printf '2026-12-16T00:00:00Z start pid=999997 queue=all-open\n' \
+    > "$WATCH_REGISTRY/changes-999997.log"
+  printf '# rig-watch-ci status\n\n- state: running\n' \
+    > "$WATCH_REGISTRY/status-999997.md"
+  touch -t 202612160000 "$WATCH_REGISTRY/999997.json" \
+    "$WATCH_REGISTRY/changes-999997.log" "$WATCH_REGISTRY/status-999997.md"
+  run_liveness
+  [ "$output" = "rig-lanes watcher: start reason=crash prior-pid=999997" ]
+}
+
+@test "lanes liveness: a newer one-shot log does not mask a dead registered crash" {
+  extract_liveness_block
+  write_entry 999997 anchor-a all-open
+  printf '2026-12-15T00:00:00Z start pid=999997 queue=all-open\n' \
+    > "$WATCH_REGISTRY/changes-999997.log"
+  printf '# rig-watch-ci status\n\n- state: running\n' \
+    > "$WATCH_REGISTRY/status-999997.md"
+  touch -t 202612150000 "$WATCH_REGISTRY/999997.json" \
+    "$WATCH_REGISTRY/changes-999997.log" "$WATCH_REGISTRY/status-999997.md"
+  printf '2026-12-16T00:00:00Z start pid=999998 queue=all-open interval=120 idle=300 timeout=3600 max_age=28800 status=%s/status-999998.md\n' \
+    "$WATCH_REGISTRY" > "$WATCH_REGISTRY/changes-999998.log"
+  printf '# rig-watch status\n\n- state: running\n' \
+    > "$WATCH_REGISTRY/status-999998.md"
+  touch -t 202612160000 "$WATCH_REGISTRY/status-999998.md" \
+    "$WATCH_REGISTRY/changes-999998.log"
+  run_liveness
+  [ "$output" = "rig-lanes watcher: start reason=crash prior-pid=999997" ]
+}
+
 @test "lanes liveness: unresolved session anchor exits 3 without aborting the verdict" {
   extract_liveness_block
   cat > "$REPO/bin/rig" <<'EOF'
