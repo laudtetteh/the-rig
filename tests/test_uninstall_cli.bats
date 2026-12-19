@@ -979,8 +979,8 @@ assert os.path.isfile(row["quarantined"]), row
 assert hashlib.sha256(open(row["quarantined"], "rb").read()).hexdigest() == pointer_before
 assert not os.path.lexists(os.path.join(project, ".rigpath"))
 # The rest of the untouched external plan still applies alongside the pointer.
-assert executed[".claude/commands/rig-run.md"]["action"] == "delete"
-assert not os.path.lexists(os.path.join(project, ".claude", "commands", "rig-run.md"))
+assert executed[".claude/commands/rig-execute.md"]["action"] == "delete"
+assert not os.path.lexists(os.path.join(project, ".claude", "commands", "rig-execute.md"))
 assert os.path.realpath(row["quarantined"]).startswith(
     os.path.join(os.path.realpath(rig), ".rig-backup", ".quarantine"))
 PY
