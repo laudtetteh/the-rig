@@ -914,6 +914,80 @@ PY
   [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
 }
 
+@test "confirm deletes an untouched rig pointer that still matches its manifest record" {
+  # copy_uninstall_fixture rewrites `.rigpath` after install, so the relocated
+  # fixtures only prove `keep/user-modified` for the pointer. This fixture is
+  # installed in place with no relocation, leaving `.rigpath` untouched so the
+  # confirmed uninstall must actually delete and quarantine it.
+  fixture="$BATS_TEST_TMPDIR/confirm-untouched-pointer"
+  project="$fixture/project"
+  rig="$fixture/rig"
+  home="$fixture/home"
+  mkdir -p "$project" "$home"
+  git -C "$project" init -q
+  git -C "$project" config user.email "test@example.com"
+  git -C "$project" config user.name "Test"
+  HOME="$home" bash "$INSTALLER" --project-only \
+    --target "$project" \
+    --project-name UntouchedPointerFixture \
+    --tracking external \
+    --rig-dir "$rig" \
+    --project-agent claude \
+    --base-branch main \
+    --strategy merge \
+    --auto-approve-md > "$fixture/install.log" 2>&1 || { cat "$fixture/install.log"; return 1; }
+  [ -f "$project/.rigpath" ]
+  pointer_before="$(python3 - "$project/.rigpath" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+)"
+  run bash -c 'cd "$1" && bin/rig uninstall --json' _ "$project"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+  [ -n "$plan_hash" ]
+
+  run python3 - "$project" "$rig" "$output" <<'PY'
+import json, os, sys
+project, rig = sys.argv[1:3]
+doc = json.loads(sys.argv[3])
+assert doc["ok"] is True, doc
+assert doc["dry_run"] is True, doc
+rows = {row["path"]: row for row in doc["plan"]["rows"]}
+pointer = rows[".rigpath"]
+assert (pointer["action"], pointer["reason"]) == (
+    "delete", "rig-owned-unchanged"), pointer
+assert pointer["before"] == {"state": "absent"}, pointer
+packet = json.load(open(os.path.join(rig, "memory", ".rig-manifest.json")))
+assert packet["entries"][".rigpath"]["owner"] == "rig", packet["entries"].get(".rigpath")
+assert os.path.isfile(os.path.join(project, ".rigpath"))
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  run bash -c 'cd "$1" && bin/rig uninstall --json --confirm "$2"' _ "$project" "$plan_hash"
+  cli_status="$status"
+  run python3 - "$project" "$rig" "$pointer_before" "$output" <<'PY'
+import hashlib, json, os, sys
+project, rig, pointer_before = sys.argv[1:4]
+doc = json.loads(sys.argv[4])
+assert doc["ok"] is True, doc
+assert doc["dry_run"] is False, doc
+executed = {item["path"]: item for item in doc["executed"]}
+row = executed[".rigpath"]
+assert (row["action"], row["reason"]) == ("delete", "rig-owned-unchanged"), row
+assert os.path.isfile(row["quarantined"]), row
+assert hashlib.sha256(open(row["quarantined"], "rb").read()).hexdigest() == pointer_before
+assert not os.path.lexists(os.path.join(project, ".rigpath"))
+# The rest of the untouched external plan still applies alongside the pointer.
+assert executed[".claude/commands/rig-run.md"]["action"] == "delete"
+assert not os.path.lexists(os.path.join(project, ".claude", "commands", "rig-run.md"))
+assert os.path.realpath(row["quarantined"]).startswith(
+    os.path.join(os.path.realpath(rig), ".rig-backup", ".quarantine"))
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$cli_status" -eq 0 ] || { echo "cli exit was $cli_status"; return 1; }
+}
+
 @test "confirm refuses a mutated hash or any change since the dry run without writing" {
   fixture="$BATS_TEST_TMPDIR/confirm-mutated"
   copy_uninstall_fixture "$PROJECT" "$EXTERNAL" "$fixture"
