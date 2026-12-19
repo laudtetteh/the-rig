@@ -331,6 +331,25 @@ class PlannerTest(unittest.TestCase):
             )["ok"]
         )
 
+    def test_surgical_json_does_not_treat_boolean_and_number_as_equal(self):
+        # #1143: Python `==` considers True == 1, so an edited Rig-added value
+        # must not be dropped as though it still matched the installer's 1.
+        outcome = uninstall_plan.surgical_unmerge(
+            ".claude/settings.json", "{}", '{"hooks": 1}', '{"hooks": true}'
+        )
+        self.assertFalse(outcome["ok"] and outcome["changed"], outcome)
+        self.assertEqual(outcome.get("reason"), "merged-key-modified")
+
+        listed = uninstall_plan.surgical_unmerge(
+            ".claude/settings.json", "{}", '{"values": ["rig", 1]}',
+            '{"values": ["rig", true]}'
+        )
+        self.assertTrue(listed["ok"], listed)
+        if listed.get("changed"):
+            self.assertIn("true", listed["text"])
+        else:
+            self.assertEqual(listed["text"], '{"values": ["rig", true]}')
+
     def test_edited_toml_merged_config_is_surgically_unmerged_preserving_user_key(self):
         before = "# user note\n[user]\nkey = 1\n"
         after = (
@@ -1524,6 +1543,62 @@ class PlannerTest(unittest.TestCase):
             plan = json.loads(result.stdout)
             self.assertEqual(plan["rows"][0]["action"], "refuse")
             self.assertEqual(plan["rows"][0]["reason"], "symlink")
+
+    def test_cli_resolves_agents_block_against_its_recorded_root(self):
+        # #1114: the Codex global layer roots the manifest at $HOME while the
+        # pointer AGENTS.md lives under ~/.codex.
+        with tempfile.TemporaryDirectory() as directory:
+            base = pathlib.Path(directory)
+            home = base / "home"
+            codex = home / ".codex"
+            codex.mkdir(parents=True)
+            text = (
+                "user instructions\n"
+                "<!-- rig:global-brain:start -->\n"
+                "managed body\n"
+                "<!-- rig:global-brain:end -->\n"
+            )
+            (codex / "AGENTS.md").write_text(text, encoding="utf-8")
+            baseline = {
+                "schema_version": 1,
+                "anchor": {
+                    "root": str(home),
+                    "agents_root": str(codex),
+                },
+                "paths": {},
+                "agents_block": {
+                    "path": "AGENTS.md",
+                    "root": str(codex),
+                    "before": {"state": "absent"},
+                    "after": file_state(text),
+                    "body_sha256": sha("managed body"),
+                },
+            }
+            manifest = {"entries": {}}
+            (base / "baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+            (base / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(PLANNER),
+                    "--baseline",
+                    str(base / "baseline.json"),
+                    "--manifest",
+                    str(base / "manifest.json"),
+                    "--root",
+                    str(home),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = {row["path"]: row for row in json.loads(result.stdout)["rows"]}
+            self.assertEqual(
+                (rows["AGENTS.md"]["action"], rows["AGENTS.md"]["reason"]),
+                ("delete", "agents-block-remove"),
+                rows["AGENTS.md"],
+            )
 
     def test_cli_root_mode_sets_anchor_roots(self):
         with tempfile.TemporaryDirectory() as directory:
