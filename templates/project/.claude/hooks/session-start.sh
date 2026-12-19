@@ -828,12 +828,23 @@ print(json.dumps({
 
     PROJECT_NAME=$(basename "$REPO")
     VIBE_STATE=$(rig_vibe_state 2>/dev/null || true)
-    CLEAR_CTX="Project: ${PROJECT_NAME}. Session cleared — run $(rig_workflow_invocation rig-status) for current state."
+    CLEAR_VIBE_TOKEN=""
+    CLEAR_VOICE=""
     if [[ "$VIBE_STATE" == *$'\t'* ]]; then
+      CLEAR_VIBE_TOKEN="${VIBE_STATE%%$'\t'*}"
       CLEAR_VOICE="${VIBE_STATE#*$'\t'}"
-      [[ -n "$CLEAR_VOICE" ]] && CLEAR_CTX="${CLEAR_VOICE}"$'\n\n'"${CLEAR_CTX}"
     fi
-    emit_context "$CLEAR_CTX"
+    CLEAR_CTX="Project: ${PROJECT_NAME}. Session cleared — run $(rig_workflow_invocation rig-status) for current state."
+    [[ -n "$CLEAR_VOICE" ]] && CLEAR_CTX="${CLEAR_VOICE}"$'\n\n'"${CLEAR_CTX}"
+    if emit_context "$CLEAR_CTX"; then
+      # /clear rebuilds the context with the active voice line; record the
+      # revision so the next prompt does not repeat it.
+      if [[ -n "$CLEAR_VIBE_TOKEN" ]]; then
+        VIBE_KEY=$(printf '%s' "${SESSION_UUID:-$SESSION_PID}" | tr -c 'A-Za-z0-9._-' '_')
+        printf '%s\n' "$CLEAR_VIBE_TOKEN" \
+          > "$SESSION_DIR/.vibe-epoch-$VIBE_KEY" 2>/dev/null || true
+      fi
+    fi
     ;;
 
   *)

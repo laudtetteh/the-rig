@@ -840,6 +840,21 @@ prompt_voice_line_count() {
   [ "$(prompt_voice_line_count)" -eq 0 ]
 }
 
+@test "#1110: clear records the active voice revision so the next prompt does not repeat it" {
+  install_vibe_cli
+  write_vibe_epoch wren normal 2
+  printf '%s\n' '1:mika:normal' > "$RIG_DIR/memory/sessions/.vibe-epoch-$$"
+
+  run_hook_exec "session-start.sh" '{"source":"clear"}'
+  [ "$(voice_line_count)" -eq 1 ]
+  tip_context | grep -Fq 'Rig voice: wren (normal).'
+  [ "$(cat "$RIG_DIR/memory/sessions/.vibe-epoch-$$")" = '2:wren:normal' ]
+
+  run_prompt_submit
+  [ "$VIBE_PROMPT_STATUS" -eq 0 ]
+  [ "$(prompt_voice_line_count)" -eq 0 ]
+}
+
 @test "vibe: the last-emitted revision is per session, not machine-wide" {
   install_vibe_cli
   write_vibe_epoch bea normal 1
