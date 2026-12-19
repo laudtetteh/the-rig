@@ -2786,8 +2786,14 @@ def opencode_plugin_pairing():
     if not safe_content_directory(plugins_dir):
         return 0, 0, [], None
     try:
-        candidates = sorted(path for path in plugins_dir.glob("rig-*.ts")
-                            if path.is_file() or path.is_symlink())
+        candidates = []
+        for path in plugins_dir.glob("rig-*.ts"):
+            try:
+                path.lstat()
+            except OSError:
+                continue
+            candidates.append(path)
+        candidates.sort()
     except OSError:
         candidates = []
     problems = []
@@ -2884,14 +2890,14 @@ elif "opencode" not in target_agents:
     check("opencode_plugin_import_parity", True, "OpenCode is not selected", state=SKIPPED)
 else:
     checked_plugins, checked_imports, pairing_problems, pairing_evidence = opencode_plugin_pairing()
-    if not checked_plugins:
-        check("opencode_plugin_import_parity", True,
-              "OpenCode plugin files are absent; the adapter checks report that", state=SKIPPED)
-    elif pairing_problems:
+    if pairing_problems:
         check("opencode_plugin_import_parity", False,
               "plugin/core export mismatch: " + "; ".join(pairing_problems),
               fix="preview a project-only Rig installer upgrade to install a matching plugin/core pair",
               evidence=pairing_evidence)
+    elif not checked_plugins:
+        check("opencode_plugin_import_parity", True,
+              "OpenCode plugin files are absent; the adapter checks report that", state=SKIPPED)
     else:
         check("opencode_plugin_import_parity", True,
               f"static import/export parity: {checked_imports} named imports across "
@@ -10683,12 +10689,24 @@ def content_hash(path):
             return hashlib.sha256(b"link\0" + target.encode("utf-8", "surrogateescape")).hexdigest()
         if os.path.isdir(path):
             digest = hashlib.sha256()
-            for directory, dirnames, filenames in os.walk(path):
+            for directory, dirnames, filenames in os.walk(path, followlinks=False):
                 dirnames.sort()
                 filenames.sort()
                 base = os.path.relpath(directory, path)
                 if base != ".":
                     digest.update(b"D\0" + base.encode("utf-8", "surrogateescape") + b"\0")
+                for name in dirnames:
+                    full = os.path.join(directory, name)
+                    if os.path.islink(full):
+                        rel = os.path.relpath(full, path)
+                        target = os.readlink(full)
+                        leaf = hashlib.sha256(
+                            b"link\0" + target.encode("utf-8", "surrogateescape")
+                        ).hexdigest()
+                        digest.update(
+                            b"L\0" + rel.encode("utf-8", "surrogateescape")
+                            + b"\0" + leaf.encode("ascii") + b"\0"
+                        )
                 for name in filenames:
                     full = os.path.join(directory, name)
                     rel = os.path.relpath(full, path)
@@ -11650,12 +11668,24 @@ def _content_hash(path):
         ).hexdigest()
     if os.path.isdir(path):
         digest = hashlib.sha256()
-        for directory, dirnames, filenames in os.walk(path):
+        for directory, dirnames, filenames in os.walk(path, followlinks=False):
             dirnames.sort()
             filenames.sort()
             base = os.path.relpath(directory, path)
             if base != ".":
                 digest.update(b"D\0" + base.encode("utf-8", "surrogateescape") + b"\0")
+            for name in dirnames:
+                full = os.path.join(directory, name)
+                if os.path.islink(full):
+                    leaf_rel = os.path.relpath(full, path)
+                    target = os.readlink(full)
+                    leaf = hashlib.sha256(
+                        b"link\0" + target.encode("utf-8", "surrogateescape")
+                    ).hexdigest()
+                    digest.update(
+                        b"L\0" + leaf_rel.encode("utf-8", "surrogateescape")
+                        + b"\0" + leaf.encode("ascii") + b"\0"
+                    )
             for name in filenames:
                 full = os.path.join(directory, name)
                 leaf_rel = os.path.relpath(full, path)
@@ -11688,7 +11718,7 @@ def _safe_rel(path):
     return not any(part in ("", ".", "..") for part in path.split("/"))
 
 
-def _resolve_row(layer, path):
+def _resolve_row(layer, path, agents_path=None, agents_root=None):
     """Resolve one plan row the same way the planner read it, refusing links."""
     root = os.path.realpath(layer["root"])
     rig_dir = layer.get("rig_dir")
@@ -11698,6 +11728,10 @@ def _resolve_row(layer, path):
     if rig_dir and (path == prefix or path.startswith(prefix + "/")):
         base = os.path.realpath(rig_dir)
         rel = path[len(prefix) + 1:] if path.startswith(prefix + "/") else ""
+    elif (agents_path and path == agents_path
+          and isinstance(agents_root, str) and agents_root):
+        base = os.path.realpath(agents_root)
+        rel = os.path.basename(path)
     if rel:
         destination = os.path.normpath(os.path.join(base, rel))
         if not (destination == base or destination.startswith(base + os.sep)):
@@ -11800,6 +11834,23 @@ def prepare_operations(layer, plan_document):
     if not isinstance(baseline, dict):
         return [], [{"path": None, "reason": "missing-baseline"}]
     ignore_lines = baseline.get("ignore_lines") or []
+    block = baseline.get("agents_block")
+    agents_path = (
+        block.get("path") if isinstance(block, dict)
+        and isinstance(block.get("path"), str) else None
+    )
+    agents_root = None
+    if agents_path:
+        recorded_agents_root = block.get("root")
+        if not (isinstance(recorded_agents_root, str)
+                and os.path.isabs(recorded_agents_root)):
+            anchor_doc = baseline.get("anchor")
+            recorded_agents_root = (
+                anchor_doc.get("agents_root") if isinstance(anchor_doc, dict) else None
+            )
+        if (isinstance(recorded_agents_root, str)
+                and os.path.isabs(recorded_agents_root)):
+            agents_root = os.path.realpath(recorded_agents_root)
     planned_deletes = {
         row.get("path") for row in plan_document.get("rows", [])
         if row.get("action") == "delete"
@@ -11814,7 +11865,7 @@ def prepare_operations(layer, plan_document):
         if not _safe_rel(path):
             refused.append({"path": path, "reason": "unsafe-path"})
             continue
-        resolved = _resolve_row(layer, path)
+        resolved = _resolve_row(layer, path, agents_path, agents_root)
         if resolved is None:
             refused.append({"path": path, "reason": "symlink-or-escape"})
             continue
@@ -12400,9 +12451,10 @@ if CONFIRM is not None:
             lines.append("")
             lines.append("Quarantine: %s" % outcome["quarantine"]["dir"])
             lines.append("Manifest:   %s" % outcome["quarantine"]["manifest"])
-            lines.append("Inspect with: rig upgrade quarantine list")
-            lines.append("Restore with: rig upgrade quarantine restore %s"
-                         % outcome["quarantine"]["stamp"])
+            scope_flag = " --include-global" if layer["layer"].startswith("global:") else ""
+            lines.append("Inspect with: rig upgrade quarantine list%s" % scope_flag)
+            lines.append("Restore with: rig upgrade quarantine restore %s%s"
+                         % (outcome["quarantine"]["stamp"], scope_flag))
         sys.stdout.write("\n".join(lines).rstrip() + "\n")
     sys.exit(0)
 
