@@ -23,16 +23,22 @@ bails out and lets the copy loop classify the destination as a conflict. The
 chain must not halt on a shape it cannot write through.
 
 Wiring: this step writes atomically in place and opens no backup/journal
-entry, because `install.sh` still owns the upgrade transaction. `install.sh`
-does the manifest half after the step runs: it writes `write_manifest_entry` with
-the post-step hash under the layer-root rel, so the next upgrade does not treat
-the migrated brain as customized, and a re-run repairs a baseline left stale by
-a crash between the atomic replace and that write. There is deliberately no
-content backup: recovery re-derives the content from this idempotent step, and
-the file is never partially written.
+entry itself, because `install.sh` still owns the upgrade transaction. For a
+rewrite, the step's precondition names the existing brain path so `install.sh`
+can call `backup_file()` before apply and record that backup in the upgrade
+report; global rollback needs those pre-migration bytes. For an overwritten
+`.rig-new` sidecar the installer passes every backup base/dir pair it used,
+so verification works even when sidecars span more than one storage root.
+`install.sh` does the manifest half after the step runs: it writes
+`write_manifest_entry` with the post-step hash under the layer-root rel, so the
+next upgrade does not treat the migrated brain as customized, and a re-run
+repairs a baseline left stale by a crash between the atomic replace and that
+write. There is no content backup inside the step itself: the atomic replace
+never leaves a partial file, and the installer owns the rollback copy.
 """
 
 import hashlib
+import json
 import os
 import tempfile
 
@@ -116,7 +122,8 @@ def precondition(context):
         return _decision("skip", "already the split core", path=path)
     if installed in PRE_SPLIT_HASHES:
         return _decision(
-            "apply", "installed brain is a known unmodified pre-split template"
+            "apply", "installed brain is a known unmodified pre-split template",
+            path=path,
         )
     if os.path.isfile(sidecar) and _sha256_file(sidecar) == template:
         return _decision(
@@ -155,6 +162,31 @@ def _atomic_replace(path, payload, mode):
                 pass
 
 
+def _backup_pairs():
+    raw = os.environ.get("RIG_MIGRATION_BACKUP_PAIRS", "")
+    pairs = []
+    if raw:
+        try:
+            decoded = json.loads(raw)
+        except ValueError:
+            decoded = None
+        if isinstance(decoded, list):
+            for item in decoded:
+                if not isinstance(item, dict):
+                    continue
+                base = item.get("base")
+                directory = item.get("dir")
+                if (isinstance(base, str) and base
+                        and isinstance(directory, str) and directory):
+                    pairs.append((base, directory))
+    if not pairs:
+        base = os.environ.get("RIG_MIGRATION_BACKUP_BASE", "")
+        directory = os.environ.get("RIG_MIGRATION_BACKUP_DIR", "")
+        if base and directory:
+            pairs.append((base, directory))
+    return pairs
+
+
 def apply(context):
     root = context["root"]
     path = os.path.join(root, BRAIN)
@@ -183,9 +215,8 @@ def apply(context):
             # installer performs the lstat + backup_file() before apply and
             # passes the backup location here; a standalone caller without it
             # refuses instead of destroying the file.
-            backup_base = os.environ.get("RIG_MIGRATION_BACKUP_BASE", "")
-            backup_dir = os.environ.get("RIG_MIGRATION_BACKUP_DIR", "")
-            if (not backup_base or not backup_dir
+            backup_pairs = _backup_pairs()
+            if (not backup_pairs
                     or os.path.islink(sidecar)
                     or not os.path.isfile(sidecar)):
                 raise RuntimeError(
@@ -193,18 +224,21 @@ def apply(context):
                 )
             current_hash = _sha256_file(sidecar)
             preserved = False
-            for base_candidate in {backup_base, os.path.realpath(backup_base)}:
-                for path_candidate in {sidecar, os.path.realpath(sidecar)}:
-                    rel = os.path.relpath(path_candidate, base_candidate)
-                    if (rel == os.curdir or rel == os.pardir
-                            or rel.startswith(os.pardir + os.sep)
-                            or os.path.isabs(rel)):
-                        continue
-                    candidate = os.path.join(backup_dir, rel)
-                    if (os.path.isfile(candidate)
-                            and not os.path.islink(candidate)
-                            and _sha256_file(candidate) == current_hash):
-                        preserved = True
+            for backup_base, backup_dir in backup_pairs:
+                for base_candidate in {backup_base, os.path.realpath(backup_base)}:
+                    for path_candidate in {sidecar, os.path.realpath(sidecar)}:
+                        rel = os.path.relpath(path_candidate, base_candidate)
+                        if (rel == os.curdir or rel == os.pardir
+                                or rel.startswith(os.pardir + os.sep)
+                                or os.path.isabs(rel)):
+                            continue
+                        candidate = os.path.join(backup_dir, rel)
+                        if (os.path.isfile(candidate)
+                                and not os.path.islink(candidate)
+                                and _sha256_file(candidate) == current_hash):
+                            preserved = True
+                            break
+                    if preserved:
                         break
                 if preserved:
                     break

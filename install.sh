@@ -8562,11 +8562,13 @@ PY
   # the read-only precondition details a provenance repair needs; gating on
   # "unrecorded steps exist" is exactly what left a stale baseline unhealed
   # after a crash (review F2).
-  # Before apply writes anything, inspect every sidecar the plan says a step
-  # may write and back up an existing one. The migration step refuses to
-  # replace an existing .rig-new whose exact bytes are not already in this
-  # backup, and the report below records the real pre-state (never a hardcoded
-  # "absent") plus the actual lstat-verified absence proof for a genuine create.
+  # Before apply writes anything, inspect every path the plan says a step
+  # may rewrite or create as a sidecar and back up an existing one. The
+  # migration step refuses to replace an existing .rig-new whose exact bytes
+  # are not already in this backup, and a rewritten brain needs a backup for
+  # `rig upgrade rollback` to restore it. The report below records the real
+  # pre-state (never a hardcoded "absent") plus the actual lstat-verified
+  # absence proof for a genuine create.
   local sidecar_pre_file
   sidecar_pre_file="$(rig_temp_file "migrations-sidecar-pre-${label//[^A-Za-z0-9]/_}")"
   if ! python3 - "$plan_file" "$root" "$base" "$external_root" >"$sidecar_pre_file" <<'PY'
@@ -8594,72 +8596,119 @@ def map_path(path):
 
 with open(plan_path, "r", encoding="utf-8") as handle:
     plan = json.load(handle)
+seen = set()
 for step in plan.get("steps") or []:
     if step.get("status") != "apply":
         continue
     details = step.get("details") or {}
+    candidates = []
     sidecar = details.get("sidecar")
-    if not isinstance(sidecar, str) or not sidecar:
-        continue
-    sidecar = os.path.abspath(sidecar)
-    mapped = map_path(sidecar)
-    if mapped is None:
-        continue
-    layer_rel, base_rel, report_base = mapped
-    if any(part in ("", ".", "..") for part in layer_rel.split(os.sep)):
-        continue
-    if any(part in ("", ".", "..") for part in base_rel.split(os.sep)):
-        continue
-    if os.path.islink(sidecar):
-        state = "symlink"
-    elif os.path.isdir(sidecar):
-        state = "directory"
-    elif os.path.isfile(sidecar):
-        state = "file"
-    elif os.path.lexists(sidecar):
-        state = "other"
-    else:
-        state = "absent"
-    digest = ""
-    mode = ""
-    if state == "file":
-        with open(sidecar, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest()
-        mode = oct(os.stat(sidecar, follow_symlinks=False).st_mode & 0o777)[2:]
-    print("\x1e".join((sidecar, layer_rel, base_rel, report_base,
-                       state, digest, mode)))
+    if isinstance(sidecar, str) and sidecar:
+        candidates.append(("sidecar", os.path.abspath(sidecar)))
+    path = details.get("path")
+    # A step that returns `sidecar` is preserving the existing path; only a
+    # rewrite plan without a sidecar replaces the target itself.
+    if (isinstance(path, str) and path
+            and not (isinstance(sidecar, str) and sidecar)):
+        candidates.append(("path", os.path.abspath(path)))
+    for kind, target in candidates:
+        if (kind, target) in seen:
+            continue
+        seen.add((kind, target))
+        mapped = map_path(target)
+        if mapped is None:
+            continue
+        layer_rel, base_rel, report_base = mapped
+        if any(part in ("", ".", "..") for part in layer_rel.split(os.sep)):
+            continue
+        if any(part in ("", ".", "..") for part in base_rel.split(os.sep)):
+            continue
+        if os.path.islink(target):
+            state = "symlink"
+        elif os.path.isdir(target):
+            state = "directory"
+        elif os.path.isfile(target):
+            state = "file"
+        elif os.path.lexists(target):
+            state = "other"
+        else:
+            state = "absent"
+        digest = ""
+        mode = ""
+        if state == "file":
+            with open(target, "rb") as handle:
+                digest = hashlib.sha256(handle.read()).hexdigest()
+            mode = oct(os.stat(target, follow_symlinks=False).st_mode & 0o777)[2:]
+        print("\x1e".join((kind, target, layer_rel, base_rel, report_base,
+                           state, digest, mode)))
 PY
   then
-    error "Versioned migrations could not inspect sidecars for the ${label} layer; no file was written."
+    error "Versioned migrations could not inspect paths for the ${label} layer; no file was written."
     return 2
   fi
   # The env base a step uses to verify an overwritten sidecar's backup must
   # match the base backup_file actually used. Default to the layout's backup
   # base (the relocated external rig tree when project .rig/ lives there, the
-  # layer base otherwise), then record the report base of the sidecar that
-  # backup_file just backed up; that is where the bytes really live.
+  # layer base otherwise), then record every backed-up sidecar's base/dir pair;
+  # a single layer can have sidecars under both its root and its external rig
+  # tree, and each pair lives under its own transaction directory.
   local migration_backup_base="$base"
   [[ -n "$external_root" ]] && migration_backup_base="$external_root"
+  local migration_pre_file migration_backup_pairs=""
+  migration_pre_file="$(rig_temp_file "migrations-pre-${label//[^A-Za-z0-9]/_}")"
+  : > "$migration_pre_file"
   if [[ -s "$sidecar_pre_file" ]]; then
-    local sp_path sp_layer_rel sp_base_rel sp_report_base sp_state sp_hash sp_mode
-    while IFS=$'\x1e' read -r sp_path sp_layer_rel sp_base_rel sp_report_base sp_state sp_hash sp_mode; do
+    local sp_kind sp_path sp_layer_rel sp_base_rel sp_report_base sp_state sp_hash sp_mode sp_backup_path
+    while IFS=$'\x1e' read -r sp_kind sp_path sp_layer_rel sp_base_rel sp_report_base sp_state sp_hash sp_mode; do
       [[ -n "$sp_path" ]] || continue
       [[ -n "$sp_report_base" ]] || sp_report_base="$base"
+      sp_backup_path=""
       if [[ "$sp_state" == "file" ]]; then
         if ! backup_file "$sp_path" "$sp_report_base"; then
-          error "Versioned migrations could not back up sidecar ${sp_layer_rel}; refusing to overwrite it."
+          error "Versioned migrations could not back up ${sp_kind} ${sp_layer_rel}; refusing to overwrite it."
           return 2
         fi
+        sp_backup_path="${BACKUP_DIR:-}/${sp_base_rel}"
         migration_backup_base="$sp_report_base"
-      elif [[ "$sp_state" != "absent" ]]; then
+        if [[ "$sp_kind" == "sidecar" ]]; then
+          migration_backup_pairs="${migration_backup_pairs}${sp_report_base}"$'\x1e'"${BACKUP_DIR:-}"$'\n'
+        fi
+      elif [[ "$sp_state" != "absent" && "$sp_kind" == "sidecar" ]]; then
         error "Versioned migrations refuse to overwrite a ${sp_state} sidecar: ${sp_layer_rel}"
         return 2
       fi
+      printf '%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\x1e%s\n' \
+        "$sp_kind" "$sp_path" "$sp_layer_rel" "$sp_base_rel" "$sp_report_base" \
+        "$sp_state" "$sp_hash" "$sp_mode" "$sp_backup_path" >> "$migration_pre_file"
     done < "$sidecar_pre_file"
+  fi
+  local migration_backup_pairs_json=""
+  if [[ -n "$migration_backup_pairs" ]]; then
+    if ! migration_backup_pairs_json="$(MIG_PAIRS="$migration_backup_pairs" python3 - <<'PY'
+import json
+import os
+
+pairs = []
+seen = set()
+for line in os.environ.get("MIG_PAIRS", "").split("\n"):
+    if "\x1e" not in line:
+        continue
+    base, directory = line.split("\x1e", 1)
+    key = (base, directory)
+    if base and directory and key not in seen:
+        seen.add(key)
+        pairs.append({"base": base, "dir": directory})
+print(json.dumps(pairs, separators=(",", ":")))
+PY
+)"; then
+      error "Versioned migrations could not encode sidecar backup bases for the ${label} layer."
+      return 2
+    fi
   fi
 
   apply_file="$(rig_temp_file "migrations-apply-${label//[^A-Za-z0-9]/_}")"
   if ! RIG_MIGRATION_BACKUP_BASE="$migration_backup_base" RIG_MIGRATION_BACKUP_DIR="${BACKUP_DIR:-}" \
+      RIG_MIGRATION_BACKUP_PAIRS="$migration_backup_pairs_json" \
       python3 "$SCRIPT_DIR/installer/migrations.py" apply \
       --state "$state" --root "$root" \
       --from "$version" --to "$INSTALLER_VERSION" --json \
@@ -8674,8 +8723,8 @@ PY
   # entry (or the change is invisible to the run's journal). A sidecar the step
   # created is reported but stays out of the manifest: it is not Rig-owned.
   local status layer_rel base_rel path pre_hash post_hash step_id post_mode rows
-  local pre_type pre_mode absence_proof report_base
-  if ! rows="$(python3 - "$apply_file" "$root" "$base" "$sidecar_pre_file" \
+  local pre_type pre_mode absence_proof report_base backup_path
+  if ! rows="$(python3 - "$apply_file" "$root" "$base" "$migration_pre_file" \
       "$external_root" <<'PY'
 import hashlib
 import json
@@ -8709,17 +8758,19 @@ def map_path(path):
 def valid_rel(rel):
     return not any(part in ("", ".", "..") for part in rel.split(os.sep))
 
-pre_sidecars = {}
+pre_records = {}
 with open(pre_path, "r", encoding="utf-8") as handle:
     for raw in handle:
         raw = raw.rstrip("\n")
         if not raw:
             continue
         fields = raw.split("\x1e")
-        if len(fields) != 7:
+        if len(fields) != 9:
             continue
-        sp_path, sp_layer, sp_base, sp_report_base, sp_state, sp_hash, sp_mode = fields
+        (sp_kind, sp_path, sp_layer, sp_base, sp_report_base, sp_state,
+         sp_hash, sp_mode, sp_backup) = fields
         record = {
+            "kind": sp_kind,
             "path": sp_path,
             "layer": sp_layer,
             "base": sp_base,
@@ -8727,9 +8778,9 @@ with open(pre_path, "r", encoding="utf-8") as handle:
             "state": sp_state,
             "hash": sp_hash,
             "mode": sp_mode,
+            "backup": sp_backup,
         }
-        pre_sidecars[sp_path] = record
-        pre_sidecars[os.path.abspath(sp_path)] = record
+        pre_records[os.path.abspath(sp_path)] = record
 
 with open(apply_path, "r", encoding="utf-8") as handle:
     result = json.load(handle)
@@ -8764,17 +8815,18 @@ for step in result.get("steps") or []:
         side_layer, side_base, side_report_base = side_map
         if not valid_rel(side_layer) or not valid_rel(side_base):
             continue
-        pre = pre_sidecars.get(sidecar) or pre_sidecars.get(os.path.abspath(sidecar))
+        pre = pre_records.get(os.path.abspath(sidecar))
         if pre is None:
-            pre_type, pre_hash, pre_mode, proof = "unknown", "", "", ""
+            pre_type, pre_hash, pre_mode, proof, pre_backup = "unknown", "", "", "", ""
         else:
             pre_type = pre.get("state") or "unknown"
             pre_hash = pre.get("hash") or ""
             pre_mode = pre.get("mode") or ""
+            pre_backup = pre.get("backup") or ""
             proof = "lstat" if pre_type == "absent" else ""
         print("\x1e".join(("sidecar", side_layer, side_base, sidecar,
                            pre_hash, digest(sidecar), step_id, pre_type,
-                           pre_mode, proof, side_report_base)))
+                           pre_mode, proof, side_report_base, pre_backup)))
         continue
     mapped = map_path(path)
     if mapped is None:
@@ -8785,8 +8837,17 @@ for step in result.get("steps") or []:
     pre_hash = details.get("previous_sha256") if status == "applied" else ""
     if not isinstance(pre_hash, str):
         pre_hash = ""
+    pre = pre_records.get(os.path.abspath(path)) if status == "applied" else None
+    pre_mode = ""
+    pre_backup = ""
+    if pre is not None:
+        if pre.get("hash"):
+            pre_hash = pre.get("hash")
+        pre_mode = pre.get("mode") or ""
+        pre_backup = pre.get("backup") or ""
     print("\x1e".join((status, layer_rel, base_rel, path, pre_hash,
-                       digest(path), step_id, "", "", "", step_report_base)))
+                       digest(path), step_id, "", pre_mode, "",
+                       step_report_base, pre_backup)))
 PY
 )"; then
     error "Versioned migrations applied to the ${label} layer but their result could not be read; the manifest was not refreshed."
@@ -8795,7 +8856,7 @@ PY
   if [[ -z "$rows" ]]; then
     return 0
   fi
-  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash step_id pre_type pre_mode absence_proof report_base; do
+  while IFS=$'\x1e' read -r status layer_rel base_rel path pre_hash post_hash step_id pre_type pre_mode absence_proof report_base backup_path; do
     [[ -n "$path" ]] || continue
     [[ -n "$report_base" ]] || report_base="$base"
     post_mode="$(manifest_artifact_mode "$path")"
@@ -8804,7 +8865,7 @@ PY
         record_report_artifact "created" "$report_base" "$base_rel" \
           "" "" "absent" "$post_hash" "$post_mode" "file" "" "$absence_proof"
       elif [[ "$pre_type" == "file" ]]; then
-        backup_path="${report_base%/}/.rig-backup/.in-progress/${base_rel}"
+        [[ -n "$backup_path" ]] || backup_path="${report_base%/}/.rig-backup/.in-progress/${base_rel}"
         record_report_artifact "modified" "$report_base" "$base_rel" \
           "$pre_hash" "$pre_mode" "file" "$post_hash" "$post_mode" "file" "$backup_path"
       else
@@ -8816,7 +8877,7 @@ PY
     fi
     if [[ "$status" == "applied" ]]; then
       record_report_artifact "modified" "$report_base" "$base_rel" \
-        "$pre_hash" "$post_mode" "file" "$post_hash" "$post_mode" "file" ""
+        "$pre_hash" "${pre_mode:-$post_mode}" "file" "$post_hash" "$post_mode" "file" "$backup_path"
       if ! write_manifest_entry "$post_hash" "$layer_rel" "$manifest_file" "$path"; then
         error "Versioned migrations rewrote ${layer_rel} but its manifest entry could not be written."
         return 2

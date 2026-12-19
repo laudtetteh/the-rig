@@ -191,6 +191,54 @@ print('ok')
   [ "$(_global_field "d['changes'][0]['before']['hash'] != d['changes'][0]['after']['hash']")" = "True" ]
 }
 
+@test "global report: a migrated pre-split brain is backed up and global rollback accepts it" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  python3 - "$TEST_HOME/.claude/.rig-state.json" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["installer_version"] = "1.32.1"
+json.dump(data, open(path, "w"), sort_keys=True, separators=(",", ":"))
+PYEOF
+  cp "$REPO_ROOT/tests/fixtures/global-brain-v1.32.1.md" "$TEST_HOME/.claude/CLAUDE.md"
+
+  run_global claude upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  run python3 -c "
+import json, os, sys
+doc = json.load(open(sys.argv[1]))
+entry = [c for c in doc['changes'] if c['path'] == '.claude/CLAUDE.md']
+assert len(entry) == 1, doc['changes']
+entry = entry[0]
+assert entry['operation'] == 'modified', entry
+assert entry['before']['type'] == 'file', entry
+assert not entry.get('backup_missing'), entry
+assert entry.get('backup_path') and os.path.isfile(entry['backup_path']), entry
+print('ok')
+" "$(_report_file)"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+
+  mkdir -p "$TEST_PROJECT/bin"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$TEST_PROJECT/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$TEST_PROJECT/bin/rig-path.py"
+  chmod +x "$TEST_PROJECT/bin/rig"
+  run bash -c 'cd "$1" && env HOME="$2" "$PWD/bin/rig" upgrade rollback --global --last --dry-run --json' \
+    _ "$TEST_PROJECT" "$TEST_HOME"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run python3 -c '
+import json, sys
+doc = json.loads(sys.stdin.read())
+assert doc["ok"] is True, doc
+assert ".claude/CLAUDE.md" in [item["path"] for item in doc["would_restore"]], doc
+print("ok")
+' <<< "$output"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+}
+
 @test "global report: the metadata directory is 0700 and the report is 0600" {
   run_global claude merge
   [ "$status" -eq 0 ]
