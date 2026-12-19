@@ -1663,3 +1663,237 @@ assert "symlink rows stay refused" in changelog
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "#1114: global:codex resolves the AGENTS.md block under ~/.codex when CODEX_HOME is unset" {
+  global_home="$BATS_TEST_TMPDIR/codex-global-home"
+  mkdir -p "$global_home/.codex" "$global_home/.agents" \
+    "$global_home/.rig/install-baselines"
+  python3 - "$global_home" <<'PY'
+import hashlib, json, os, sys
+home = sys.argv[1]
+text = (
+    "user instructions\n"
+    "<!-- rig:global-brain:start -->\n"
+    "managed body\n"
+    "<!-- rig:global-brain:end -->\n"
+)
+path = os.path.join(home, ".codex", "AGENTS.md")
+raw = text.encode("utf-8")
+open(path, "wb").write(raw)
+body = b"managed body"
+baseline = {
+    "schema_version": 1,
+    "baseline": "complete",
+    "complete": True,
+    "layer": "global",
+    "host": "codex",
+    "anchor": {
+        "root": os.path.realpath(home),
+        "rig_dir": None,
+        "agents_root": os.path.realpath(os.path.join(home, ".codex")),
+        "target": None,
+    },
+    "paths": {},
+    "merged_configs": {},
+    "agents_block": {
+        "path": "AGENTS.md",
+        "root": os.path.realpath(os.path.join(home, ".codex")),
+        "before": {"state": "absent"},
+        "after": {
+            "state": "file",
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "size": len(raw),
+            "mode": "644",
+        },
+        "body_sha256": hashlib.sha256(body).hexdigest(),
+    },
+}
+manifest = {"schema_version": 1, "entries": {}}
+open(os.path.join(home, ".rig", "install-baselines", "global-codex.json"),
+     "w").write(json.dumps(baseline, indent=2))
+open(os.path.join(home, ".agents", ".rig-global-manifest.json"),
+     "w").write(json.dumps(manifest, indent=2))
+PY
+
+  run bash -c 'cd "$1" && env -u CODEX_HOME HOME="$2" bin/rig uninstall --layer global:codex --json' \
+    _ "$PROJECT" "$global_home"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  dry_output="$output"
+  plan_hash="$(printf '%s' "$dry_output" | confirmation_hash)"
+  run python3 - "$dry_output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+rows = {row["path"]: row for row in doc["plan"]["rows"]}
+row = rows.get("AGENTS.md")
+assert row is not None, doc["plan"]["rows"]
+assert (row["action"], row["reason"]) == (
+    "delete", "agents-block-remove"), row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  run bash -c 'cd "$1" && env -u CODEX_HOME HOME="$2" bin/rig uninstall --layer global:codex --json --confirm "$3"' \
+    _ "$PROJECT" "$global_home" "$plan_hash"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run python3 - "$global_home" "$output" <<'PY'
+import json, os, sys
+home = os.path.realpath(sys.argv[1])
+doc = json.loads(sys.argv[2])
+assert doc["ok"] is True, doc
+assert not os.path.exists(os.path.join(home, ".codex", "AGENTS.md"))
+executed = {item["path"]: item for item in doc["executed"]}
+row = executed["AGENTS.md"]
+assert (row["action"], row["reason"]) == (
+    "delete", "agents-block-remove"), row
+quarantine = os.path.join(home, ".rig-backup", ".quarantine")
+assert row["quarantined"].startswith(quarantine), row
+assert os.path.isfile(row["quarantined"]), row
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "#1139: global-layer confirm prints quarantine commands with --include-global" {
+  global_home="$BATS_TEST_TMPDIR/global-claude-home"
+  mkdir -p "$global_home/.claude" "$global_home/.rig/install-baselines"
+  python3 - "$global_home" <<'PY'
+import hashlib, json, os, sys
+home = sys.argv[1]
+path = os.path.join(home, ".claude", "VIBE.md")
+raw = b"rig owned global file"
+open(path, "wb").write(raw)
+digest = hashlib.sha256(raw).hexdigest()
+baseline = {
+    "schema_version": 1,
+    "baseline": "complete",
+    "complete": True,
+    "layer": "global",
+    "host": "claude",
+    "anchor": {
+        "root": os.path.realpath(os.path.join(home, ".claude")),
+        "rig_dir": None,
+        "agents_root": None,
+        "target": None,
+    },
+    "paths": {
+        "VIBE.md": {
+            "before": {"state": "absent"},
+            "after": {
+                "state": "file",
+                "sha256": digest,
+                "size": len(raw),
+                "mode": "644",
+            },
+        }
+    },
+}
+manifest = {"schema_version": 1, "entries": {
+    "VIBE.md": {"owner": "rig", "sha256": digest},
+}}
+open(os.path.join(home, ".rig", "install-baselines", "global-claude.json"),
+     "w").write(json.dumps(baseline, indent=2))
+open(os.path.join(home, ".claude", ".rig-global-manifest.json"),
+     "w").write(json.dumps(manifest, indent=2))
+PY
+
+  run bash -c 'cd "$1" && env -u CLAUDE_CONFIG_DIR HOME="$2" bin/rig uninstall --layer global:claude --json' \
+    _ "$PROJECT" "$global_home"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  plan_hash="$(printf '%s' "$output" | confirmation_hash)"
+
+  run bash -c 'cd "$1" && env -u CLAUDE_CONFIG_DIR HOME="$2" bin/rig uninstall --layer global:claude --confirm "$3"' \
+    _ "$PROJECT" "$global_home" "$plan_hash"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"Inspect with: rig upgrade quarantine list --include-global"* ]] || {
+    echo "$output"; return 1; }
+  stamp="$(printf '%s\n' "$output" | sed -n 's/^Restore with: rig upgrade quarantine restore \([0-9][0-9_]*\) --include-global$/\1/p')"
+  [ -n "$stamp" ] || { echo "$output"; return 1; }
+
+  # The printed flag actually reaches the global stash; the default project
+  # search still fails closed with 69.
+  run bash -c 'cd "$1" && env -u CLAUDE_CONFIG_DIR HOME="$2" bin/rig upgrade quarantine list --include-global --json' \
+    _ "$PROJECT" "$global_home"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run python3 - "$stamp" "$output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[2])
+assert any(stash["stamp"] == sys.argv[1] for stash in doc["stashes"]), doc["stashes"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c 'cd "$1" && env -u CLAUDE_CONFIG_DIR HOME="$2" bin/rig upgrade quarantine restore "$3" --include-global --dry-run --json' \
+    _ "$PROJECT" "$global_home" "$stamp"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c 'cd "$1" && env -u CLAUDE_CONFIG_DIR HOME="$2" bin/rig upgrade quarantine restore "$3" --dry-run' \
+    _ "$PROJECT" "$global_home" "$stamp"
+  [ "$status" -eq 69 ] || { echo "$output"; return 1; }
+
+  run python3 - "$REPO_ROOT" <<'PY'
+import pathlib, sys
+docs = (pathlib.Path(sys.argv[1]) / "docs/uninstall.md").read_text()
+flat = " ".join(docs.split())
+assert "rig upgrade quarantine list --include-global" in flat, flat
+assert "rig upgrade quarantine restore <stamp> --include-global" in flat, flat
+assert "exit `69`" in docs, docs
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "#1132: directory content hash covers symlinked subdirectories" {
+  fixture="$BATS_TEST_TMPDIR/hash-symlink-fixture"
+  mkdir -p "$fixture/bin" "$fixture/.rig" "$fixture/.rig-backup" \
+    "$fixture/targets/a" "$fixture/targets/b"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$fixture/bin/rig"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$fixture/bin/rig-path.py"
+  chmod +x "$fixture/bin/rig"
+  git -C "$fixture" init -q
+  printf 'a\n' > "$fixture/targets/a/file"
+  printf 'b\n' > "$fixture/targets/b/file"
+  python3 - "$fixture" <<'PY'
+import os, sys, time
+fixture = sys.argv[1]
+base = os.path.join(fixture, ".rig-backup")
+for days, pid in ((2, 4101), (1, 4102)):
+    ident = time.strftime("%Y%m%d_%H%M%S",
+                          time.localtime(time.time() - days * 86400)) + "_%d" % pid
+    path = os.path.join(base, ident)
+    os.makedirs(os.path.join(path, "real"))
+    open(os.path.join(path, "real", "file.md"), "w").write("payload %d\n" % pid)
+    if days == 2:
+        os.symlink(os.path.join(fixture, "targets", "a"),
+                   os.path.join(path, "linkdir"))
+    stamp = time.time() - days * 86400
+    os.utime(path, (stamp, stamp))
+PY
+
+  run bash -c 'cd "$1" && bin/rig upgrade backups prune --keep 1 --older-than 0s --confirm --json' \
+    _ "$fixture"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  stamp="$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stamp"])')"
+  [ -n "$stamp" ] || { echo "$output"; return 1; }
+
+  # Retarget the symlinked subdirectory inside the quarantined copy.
+  run python3 - "$fixture" "$stamp" <<'PY'
+import json, os, sys
+fixture, stamp = sys.argv[1:3]
+stamp_dir = os.path.join(fixture, ".rig-backup", ".quarantine", stamp)
+doc = json.load(open(os.path.join(stamp_dir, "manifest.json")))
+assert len(doc["entries"]) == 1, doc
+entry = doc["entries"][0]
+assert entry["category"] == "backup", entry
+stored = os.path.join(stamp_dir, entry["stored_as"])
+link = os.path.join(stored, "linkdir")
+assert os.path.islink(link), (stored, os.listdir(stored))
+os.unlink(link)
+os.symlink(os.path.join(fixture, "targets", "b"), link)
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  run bash -c 'cd "$1" && bin/rig upgrade quarantine restore "$2" --dry-run --json' \
+    _ "$fixture" "$stamp"
+  [ "$status" -eq 3 ] || { echo "$output"; return 1; }
+  run python3 - "$output" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["ok"] is False, doc
+assert any("hash does not match" in item["reason"] for item in doc["refused"]), doc["refused"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

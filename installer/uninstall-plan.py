@@ -634,6 +634,11 @@ def _canonical_json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def _json_same(left, right):
+    """Type-strict JSON equality: Python `==` treats True == 1 and False == 0."""
+    return _canonical_json(left) == _canonical_json(right)
+
+
 def _json_remove_rig_value(current, after_value):
     """Remove an installer-added JSON value from current.
 
@@ -663,13 +668,13 @@ def _json_remove_rig_value(current, after_value):
         changed = False
         for expected in after_value:
             for position, item in enumerate(remaining):
-                if item == expected:
+                if _json_same(item, expected):
                     remaining.pop(position)
                     changed = True
                     break
         return {"value": remaining, "empty": not remaining, "changed": changed,
                 "unsafe": None}
-    if current == after_value:
+    if _json_same(current, after_value):
         return {"value": None, "empty": True, "changed": True, "unsafe": None}
     return {"value": current, "empty": False, "changed": False,
             "unsafe": "merged-key-modified"}
@@ -736,7 +741,7 @@ def _json_unmerge(current, before, after):
                 continue
             result.append(item)
         return result, changed, None
-    if before != after and current == after:
+    if not _json_same(before, after) and _json_same(current, after):
         return before, True, None
     return current, False, None
 
@@ -784,11 +789,11 @@ def _surgical_json(before_text, after_text, current_text):
     new_value, changed, unsafe = _json_unmerge(current, before, after)
     if unsafe:
         return {"ok": False, "changed": False, "reason": unsafe}
-    if not changed or new_value == current:
+    if not changed or _json_same(new_value, current):
         return {"ok": True, "changed": False, "text": current_text}
     rendered = _json_dump_like(new_value, current_text)
     try:
-        if json.loads(rendered) != new_value:
+        if not _json_same(json.loads(rendered), new_value):
             return {"ok": False, "changed": False, "reason": "json-render-mismatch"}
     except ValueError:
         return {"ok": False, "changed": False, "reason": "json-render-invalid"}
@@ -1468,7 +1473,8 @@ def _has_symlink_ancestor(root, path):
     return False
 
 
-def _current(root, path, agents_path=None, ignore_files=(), rig_root=None, rig_prefix=".rig"):
+def _current(root, path, agents_path=None, ignore_files=(), rig_root=None,
+             rig_prefix=".rig", agents_root=None):
     if _unsafe_path(path):
         return {"state": "other"}
     base = root
@@ -1478,6 +1484,12 @@ def _current(root, path, agents_path=None, ignore_files=(), rig_root=None, rig_p
         if crumb is not None:
             base = rig_root
             relative = crumb
+    if (agents_path and path == agents_path
+            and isinstance(agents_root, str) and agents_root):
+        # AGENTS.md can live outside --root (the Codex global layer roots the
+        # manifest at $HOME while the pointer lives under ~/.codex).
+        base = agents_root
+        relative = os.path.basename(path)
     destination = os.path.join(base, relative) if relative else base
     realpath = os.path.join(
         os.path.realpath(os.path.dirname(destination)), os.path.basename(destination)
@@ -1611,23 +1623,34 @@ def main(argv=None):
             if rig_root:
                 options["rig_root"] = os.path.realpath(rig_root)
                 options["rig_prefix"] = rig_prefix
+            entries = _manifest_entries(manifest)
+            view = _baseline_view(baseline)
+            agents_path = None
+            agents_root = None
+            block = view["agents_block"] or options.get("agents_block")
+            if isinstance(block, dict) and isinstance(block.get("path"), str):
+                agents_path = block["path"]
+                recorded_root = block.get("root")
+                if not isinstance(recorded_root, str) or not recorded_root:
+                    anchor_doc = baseline.get("anchor") if isinstance(baseline, dict) else None
+                    if isinstance(anchor_doc, dict):
+                        recorded_root = anchor_doc.get("agents_root")
+                if isinstance(recorded_root, str) and os.path.isabs(recorded_root):
+                    agents_root = os.path.realpath(recorded_root)
             anchors = [os.path.realpath(args.root)]
             if rig_dir:
                 anchors.append(os.path.realpath(rig_dir))
             if rig_root:
                 anchors.append(os.path.realpath(rig_root))
+            if agents_root:
+                anchors.append(agents_root)
             options["anchor_roots"] = sorted(set(anchors))
-            entries = _manifest_entries(manifest)
-            view = _baseline_view(baseline)
             paths = set(entries) | set(view["paths"]) | set(view["merged"])
             if options.get("rig_root"):
                 paths |= {
                     _rig_row_path(rel, rig_prefix) for rel in view["rig_paths"]
                 }
-            agents_path = None
-            block = view["agents_block"] or options.get("agents_block")
-            if isinstance(block, dict) and isinstance(block.get("path"), str):
-                agents_path = block["path"]
+            if agents_path is not None:
                 paths.add(agents_path)
             ignore_files = {
                 record.get("file")
@@ -1644,6 +1667,7 @@ def main(argv=None):
                         ignore_files,
                         options.get("rig_root"),
                         rig_prefix,
+                        agents_root,
                     )
                     for path in sorted(paths)
                     if not _unsafe_path(path)

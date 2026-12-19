@@ -2411,3 +2411,28 @@ p=c["opencode_plugin_import_parity"]
 assert p["state"] == "fail", p
 assert "rig-observer.ts" in p["detail"] and "no recognized import" in p["detail"], p'
 }
+
+@test "#1136: plugin parity fails when every rig-*.ts candidate is a symlink or non-regular" {
+  mkdir -p "$CASE_DIR/.opencode/plugins" "$BATS_TEST_TMPDIR/outside-plugins"
+  printf 'export const x = 1\n' > "$BATS_TEST_TMPDIR/outside-plugins/rig-guard.ts"
+  ln -s "$BATS_TEST_TMPDIR/outside-plugins/rig-guard.ts" \
+    "$CASE_DIR/.opencode/plugins/rig-guard.ts"
+  printf '{"schema_version":1,"agents":["opencode"]}\n' \
+    > "$CASE_DIR/.rig/install-targets.json"
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-guard.ts" in p["detail"] and "not a regular file" in p["detail"], p'
+
+  rm "$CASE_DIR/.opencode/plugins/rig-guard.ts"
+  mkdir "$CASE_DIR/.opencode/plugins/rig-guard.ts"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+p=c["opencode_plugin_import_parity"]
+assert p["state"] == "fail", p
+assert "rig-guard.ts" in p["detail"] and "not a regular file" in p["detail"], p'
+}
