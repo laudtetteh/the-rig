@@ -95,7 +95,7 @@ _upgraded_project() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  _age_file .claude/commands/rig-wrap.md
+  _age_file .claude/commands/rig-session-end.md
   _age_file .claude/hooks/pre-compact.sh
   printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
@@ -145,11 +145,11 @@ _project_with_created_file() {
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy upgrade
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-session-end.md" ]
 }
 
 
@@ -265,7 +265,7 @@ print('ok')
   # Age a file so the measured run has real work. Without it the only change
   # is a convergence to identical bytes, which is correctly dropped as a no-op
   # — leaving no report, so --last would reach back to an earlier one.
-  _age_file .claude/commands/rig-wrap.md
+  _age_file .claude/commands/rig-session-end.md
   printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
   # Force a version difference so the rollback has something to undo.
   echo "0.0.1-test" > "$TEST_PROJECT/.rig/VERSION"
@@ -285,7 +285,7 @@ print('ok')
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name "TestProject" --tracking repo --strategy merge
   [ "$status" -eq 0 ]
-  _age_file .claude/commands/rig-wrap.md
+  _age_file .claude/commands/rig-session-end.md
   printf '\n# local note\n' >> "$TEST_PROJECT/.claude/commands/rig-task.md"
   local manifest="$TEST_PROJECT/.rig/memory/.rig-manifest"
   local flat_before json_before

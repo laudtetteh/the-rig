@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 #
 # tests/test_rig_upgrade_snippets.bats — executes the shell snippets that
-# /rig-upgrade and UPGRADE_WORKFLOW.md tell an agent to run (issue #663).
+# /rig-self-upgrade and UPGRADE_WORKFLOW.md tell an agent to run (issue #663).
 #
 # Each test extracts one fenced ```bash block from the shipped markdown (by a
 # marker string unique to that block) and runs it with /bin/bash against a
@@ -11,7 +11,7 @@
 # Run with: bats tests/test_rig_upgrade_snippets.bats
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-RIG_UPGRADE="$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md"
+RIG_UPGRADE="$REPO_ROOT/templates/project/.claude/commands/rig-self-upgrade.md"
 UPGRADE_WORKFLOW="$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
 
 setup() {
@@ -98,7 +98,7 @@ EOF
 EOF
 }
 
-@test "rig-upgrade 2b-classic: manifest update rewrites only the exact path entry" {
+@test "rig-self-upgrade 2b-classic: manifest update rewrites only the exact path entry" {
   _write_manifest_fixture "$PROJECT/.rig"
   mkdir -p "$PROJECT/.claude/commands"
   printf 'accepted template\n' > "$PROJECT/.claude/commands/rig-ship.md"
@@ -126,7 +126,7 @@ assert data["entries"][".claude/hooks/pre-tool.sh"]["sha256"] == "2" * 64
 PY
 }
 
-@test "rig-upgrade 2b-classic: manifest helper refuses an absent entry and a missing manifest" {
+@test "rig-self-upgrade 2b-classic: manifest helper refuses an absent entry and a missing manifest" {
   _write_manifest_fixture "$PROJECT/.rig"
   mkdir -p "$PROJECT/.claude/commands"
   printf 'new\n' > "$PROJECT/.claude/commands/unlisted.md"
@@ -152,7 +152,7 @@ RIG_WRITTEN_PATHS=()")
   [[ "$output" == *"accepted=0"* ]] || false
 }
 
-@test "rig-upgrade 3a: VERSION repair updates the external manifest entry" {
+@test "rig-self-upgrade 3a: VERSION repair updates the external manifest entry" {
   local rig_dir="$HOME/.rig/projects/demo"
   _write_manifest_fixture "$rig_dir"
   local script
@@ -179,7 +179,7 @@ INSTALLER_SRC='$REPO_ROOT'")
   /bin/bash "$script"
 }
 
-@test "rig-upgrade 1c: .rigpath under ~/.rig/projects is stealth even with .husky/" {
+@test "rig-self-upgrade 1c: .rigpath under ~/.rig/projects is stealth even with .husky/" {
   mkdir -p "$HOME/.rig/projects/demo" "$PROJECT/.husky"
   echo "$HOME/.rig/projects/demo" > "$PROJECT/.rigpath"
   run _detect_tracking
@@ -187,7 +187,7 @@ INSTALLER_SRC='$REPO_ROOT'")
   [ "$output" = "TRACKING=stealth HOOKS=.git/hooks ARGS=--tracking stealth --rig-dir $HOME/.rig/projects/demo" ]
 }
 
-@test "rig-upgrade 1c: .rigpath elsewhere is external even without .husky/" {
+@test "rig-self-upgrade 1c: .rigpath elsewhere is external even without .husky/" {
   mkdir -p "$TEST_TMP/shared-rig"
   echo "$TEST_TMP/shared-rig" > "$PROJECT/.rigpath"
   run _detect_tracking
@@ -195,7 +195,7 @@ INSTALLER_SRC='$REPO_ROOT'")
   [ "$output" = "TRACKING=external HOOKS=.husky ARGS=--tracking external --rig-dir $TEST_TMP/shared-rig" ]
 }
 
-@test "rig-upgrade 1c: a .rigpath containing spaces is read verbatim" {
+@test "rig-self-upgrade 1c: a .rigpath containing spaces is read verbatim" {
   local rig_dir="$HOME/.rig/projects/live st"
   mkdir -p "$rig_dir"
   printf '%s\r\n' "$rig_dir" > "$PROJECT/.rigpath"
@@ -210,7 +210,7 @@ RIG_INSTALLER_SRC='$REPO_ROOT'")
   [[ "$output" == *"RIG_DIR=$rig_dir"* ]] || false
 }
 
-@test "rig-upgrade 1c: local mode is detected inside a linked worktree" {
+@test "rig-self-upgrade 1c: local mode is detected inside a linked worktree" {
   echo base > "$PROJECT/README.md"
   git -C "$PROJECT" add README.md
   git -C "$PROJECT" commit -qm init
@@ -226,7 +226,7 @@ RIG_INSTALLER_SRC='$REPO_ROOT'")
   [ "$output" = "TRACKING=local HOOKS=.husky ARGS=--tracking local" ]
 }
 
-@test "rig-upgrade 1c: tracked .rig/ is repo and excluded .rig/ is local" {
+@test "rig-self-upgrade 1c: tracked .rig/ is repo and excluded .rig/ is local" {
   mkdir -p "$PROJECT/.rig"
   echo "1.0.0" > "$PROJECT/.rig/VERSION"
   git -C "$PROJECT" add .rig/VERSION
@@ -248,7 +248,7 @@ INSTALLER_SRC='$REPO_ROOT'")
   /bin/bash "$script"
 }
 
-@test "rig-upgrade 1c: base branch comes from CLAUDE.md before origin/HEAD" {
+@test "rig-self-upgrade 1c: base branch comes from CLAUDE.md before origin/HEAD" {
   git -C "$PROJECT" commit -q --allow-empty -m initial
   git -C "$PROJECT" update-ref refs/remotes/origin/trunk HEAD
   git -C "$PROJECT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
@@ -324,7 +324,7 @@ RIG_WRITTEN_PATHS=(.claude/commands/rig-ship.md .rig/processes/SHIP_WORKFLOW.md 
   /bin/bash "$script"
 }
 
-@test "rig-upgrade 5a: local mode stages only installer-written project files" {
+@test "rig-self-upgrade 5a: local mode stages only installer-written project files" {
   _stage_fixture
   printf '.rig/\n' >> "$PROJECT/.git/info/exclude"
   git -C "$PROJECT" rm -rq --cached .rig
@@ -336,7 +336,7 @@ RIG_WRITTEN_PATHS=(.claude/commands/rig-ship.md .rig/processes/SHIP_WORKFLOW.md 
   [ "$staged" = "$(printf '.claude/commands/rig-ship.md\n.github/PULL_REQUEST_TEMPLATE.md\nbin/rig')" ]
 }
 
-@test "rig-upgrade 5a: repo mode adds .rig/ writes and bookkeeping, never user edits" {
+@test "rig-self-upgrade 5a: repo mode adds .rig/ writes and bookkeeping, never user edits" {
   _stage_fixture
   run _run_stage repo
   [ "$status" -eq 0 ]
@@ -356,29 +356,29 @@ RIG_WRITTEN_PATHS=(.claude/commands/rig-ship.md .rig/processes/SHIP_WORKFLOW.md 
   [[ "$staged" != *notes.txt* ]] || false
 }
 
-@test "rig-upgrade 5a: external mode stages reported OpenCode files and audits only Rig-named leftovers" {
-  mkdir -p "$PROJECT/.opencode/commands" "$PROJECT/.opencode/skills/rig-upgrade" \
+@test "rig-self-upgrade 5a: external mode stages reported OpenCode files and audits only Rig-named leftovers" {
+  mkdir -p "$PROJECT/.opencode/commands" "$PROJECT/.opencode/skills/rig-self-upgrade" \
     "$PROJECT/.opencode/skills/user"
-  printf 'old\n' > "$PROJECT/.opencode/commands/rig-upgrade.md"
-  printf 'old\n' > "$PROJECT/.opencode/skills/rig-upgrade/SKILL.md"
+  printf 'old\n' > "$PROJECT/.opencode/commands/rig-self-upgrade.md"
+  printf 'old\n' > "$PROJECT/.opencode/skills/rig-self-upgrade/SKILL.md"
   printf 'user\n' > "$PROJECT/.opencode/commands/custom.md"
   printf 'user\n' > "$PROJECT/.opencode/skills/user/SKILL.md"
   git -C "$PROJECT" add -A
   git -C "$PROJECT" commit -qm init
-  printf 'new\n' > "$PROJECT/.opencode/commands/rig-upgrade.md"
-  printf 'new\n' > "$PROJECT/.opencode/skills/rig-upgrade/SKILL.md"
+  printf 'new\n' > "$PROJECT/.opencode/commands/rig-self-upgrade.md"
+  printf 'new\n' > "$PROJECT/.opencode/skills/rig-self-upgrade/SKILL.md"
   printf 'user edit\n' > "$PROJECT/.opencode/commands/custom.md"
   printf 'user edit\n' > "$PROJECT/.opencode/skills/user/SKILL.md"
 
   local script staged
   script=$(_snippet_script "$RIG_UPGRADE" '_rig_stage_candidate() {' "REPO='$PROJECT'
 TRACKING=external
-RIG_WRITTEN_PATHS=(.opencode/commands/rig-upgrade.md)")
+RIG_WRITTEN_PATHS=(.opencode/commands/rig-self-upgrade.md)")
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
   staged=$(git -C "$PROJECT" diff --cached --name-only)
-  [ "$staged" = ".opencode/commands/rig-upgrade.md" ]
-  [[ "$output" == *"Not staged"*".opencode/skills/rig-upgrade/SKILL.md"* ]] || return 1
+  [ "$staged" = ".opencode/commands/rig-self-upgrade.md" ]
+  [[ "$output" == *"Not staged"*".opencode/skills/rig-self-upgrade/SKILL.md"* ]] || return 1
   [[ "$output" != *".opencode/commands/custom.md"* ]] || return 1
   [[ "$output" != *".opencode/skills/user/SKILL.md"* ]] || return 1
 }
@@ -396,8 +396,8 @@ RIG_WRITTEN_PATHS=(.opencode/commands/rig-upgrade.md)")
     --output "$opencode_skill" --base-branch main "$command"
   [ "$status" -eq 0 ]
 
-  run python3 - "$command" "$codex/rig-upgrade/references/command.md" \
-    "$opencode_command/rig-upgrade.md" "$opencode_skill/rig-upgrade/SKILL.md" <<'PY'
+  run python3 - "$command" "$codex/rig-self-upgrade/references/command.md" \
+    "$opencode_command/rig-self-upgrade.md" "$opencode_skill/rig-self-upgrade/SKILL.md" <<'PY'
 from pathlib import Path
 import sys
 
@@ -422,7 +422,7 @@ for name in sys.argv[1:]:
         'Rig-owned `.opencode/commands/rig-*.md` and `.opencode/skills/rig-*/SKILL.md`',
         "':(glob).opencode/commands/rig-*.md'",
         "':(glob).opencode/skills/rig-*/SKILL.md'",
-        'rig-doc-feature|rig-doc-list|rig-feature-context|rig-refresh-feature-doc)',
+        'rig-doc-write|rig-doc-list|rig-doc-load|rig-doc-refresh)',
     ):
         assert phrase in body, (name, phrase)
     assert 'Accepted values are `claude`, `codex`, `both`' not in body, name
@@ -449,7 +449,7 @@ PY
 @test "UPGRADE_WORKFLOW step 7: stages exactly the files the installer log reports" {
   _stage_fixture
   local log
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   # Real install.sh styles: colourised, with and without a colon after the verb.
   printf '\033[0;32m✓\033[0m Updated: .claude/commands/rig-ship.md\n' > "$log"
   printf '\033[0;32m✓\033[0m Created .github/PULL_REQUEST_TEMPLATE.md\n' >> "$log"
@@ -479,7 +479,7 @@ PY
   [[ "$output" == *"No installer log"* ]] || false
   [ -z "$(git -C "$PROJECT" diff --cached --name-only)" ]
 
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   printf '\033[0;32m✓\033[0m Updated: .claude/commands/rig-ship.md\n' > "$log"
   touch -t 202001010000 "$log"
   echo 9.9.9 > "$PROJECT/.rig/VERSION"
@@ -489,7 +489,7 @@ PY
   [ -z "$(git -C "$PROJECT" diff --cached --name-only)" ]
 }
 
-@test "rig-upgrade 2a-classic: a real classic upgrade log stages created files" {
+@test "rig-self-upgrade 2a-classic: a real classic upgrade log stages created files" {
   local fixture="$REPO_ROOT/tests/fixtures/rig_upgrade_classic_v1.28.1.txt"
   # Recreate the project state behind the captured v1.28.1 -> current log:
   # every "Updated: <path>" file exists before the upgrade and is modified by
@@ -542,7 +542,7 @@ PY
   [[ "$output" == *".claude/commands/my-own.md"* ]] || false
 }
 
-@test "rig-upgrade 2c: stealth hook check reports without overwriting a customized hook" {
+@test "rig-self-upgrade 2c: stealth hook check reports without overwriting a customized hook" {
   mkdir -p "$PROJECT/.git/hooks"
   printf '#!/bin/sh\n# customized\n' > "$PROJECT/.git/hooks/pre-commit"
   local before script
@@ -556,7 +556,7 @@ TEMPLATES='$REPO_ROOT/templates/project'")
   [ "$(cat "$PROJECT/.git/hooks/pre-commit")" = "$before" ]
 }
 
-@test "rig-upgrade 5: Codex mirror check honours opt-ins and runs on /bin/bash" {
+@test "rig-self-upgrade 5: Codex mirror check honours opt-ins and runs on /bin/bash" {
   mkdir -p "$PROJECT/.claude/commands" "$PROJECT/.agents/skills"
   local script
   script=$(_snippet_script "$RIG_UPGRADE" 'CODEX_STAGE=$(mktemp -d)' "REPO='$PROJECT'
@@ -564,27 +564,27 @@ INSTALLER_SRC='$REPO_ROOT'
 BASE_BRANCH=main")
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"missing: .agents/skills/rig-wrap/SKILL.md"* ]] || false
-  [[ "$output" != *"doc-feature"* ]] || false
-  [[ "$output" != *"rig-refresh-feature-doc"* ]] || false
-  [[ "$output" != *"rig-gaps"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-session-end/SKILL.md"* ]] || false
+  [[ "$output" != *"rig-doc-write"* ]] || false
+  [[ "$output" != *"rig-doc-refresh"* ]] || false
+  [[ "$output" != *"rig-self-feedback"* ]] || false
   [ ! -e "$PROJECT/.agents/skills/wrap" ]
 
-  touch "$PROJECT/.claude/commands/rig-gaps.md"
+  touch "$PROJECT/.claude/commands/rig-self-feedback.md"
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"missing: .agents/skills/rig-gaps/SKILL.md"* ]] || false
-  [[ "$output" == *"missing: .agents/skills/rig-propose/SKILL.md"* ]] || false
-  [[ "$output" != *"doc-feature"* ]] || false
-  [[ "$output" != *"rig-refresh-feature-doc"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-self-feedback/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-self-improve/SKILL.md"* ]] || false
+  [[ "$output" != *"rig-doc-write"* ]] || false
+  [[ "$output" != *"rig-doc-refresh"* ]] || false
 
-  touch "$PROJECT/.claude/commands/rig-doc-feature.md"
+  touch "$PROJECT/.claude/commands/rig-doc-write.md"
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"missing: .agents/skills/rig-doc-feature/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-doc-write/SKILL.md"* ]] || false
   [[ "$output" == *"missing: .agents/skills/rig-doc-list/SKILL.md"* ]] || false
-  [[ "$output" == *"missing: .agents/skills/rig-feature-context/SKILL.md"* ]] || false
-  [[ "$output" == *"missing: .agents/skills/rig-refresh-feature-doc/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-doc-load/SKILL.md"* ]] || false
+  [[ "$output" == *"missing: .agents/skills/rig-doc-refresh/SKILL.md"* ]] || false
 }
 
 @test "UPGRADE_WORKFLOW step 2: survey reports CHANGED and resolves stealth paths" {
@@ -629,7 +629,7 @@ cd '$PROJECT'")
   [[ "$output" == *"ARG[--tracking]"*"ARG[stealth]"*"ARG[--rig-dir]"*"ARG[$rig_dir]"* ]] || false
   [[ "$output" == *"ARG[--base-branch]"*"ARG[main]"* ]] || false
   [[ "$output" == *"install.sh exited 3"* ]] || false
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   [ -f "$log" ]
   [ -f "$log.failed" ]
 }
@@ -662,7 +662,7 @@ cd '$PROJECT'")
   local script
   script=$(_snippet_script "$UPGRADE_WORKFLOW" 'INSTALL_STATUS=$(cat "$INSTALL_STATUS_FILE")' "export RIG_INSTALLER_SRC='$fake'
 cd '$PROJECT'")
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   touch "$log.failed"
   run /bin/bash "$script"
   [ "$status" -eq 0 ]
@@ -677,7 +677,7 @@ cd '$PROJECT'")
 @test "UPGRADE_WORKFLOW step 7: refuses when the last installer run failed" {
   _stage_fixture
   local log script
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   printf '\033[0;32m✓\033[0m Updated: .claude/commands/rig-ship.md\n' > "$log"
   touch "$log.failed"
   script=$(_snippet_script "$UPGRADE_WORKFLOW" 'done < <(sed "s/${ESC}' "cd '$PROJECT'")
@@ -690,7 +690,7 @@ cd '$PROJECT'")
 @test "UPGRADE_WORKFLOW step 7: stops when only bookkeeping files would be staged" {
   _stage_fixture
   local log script
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   # A second run that only re-reports up-to-date files names nothing written.
   printf '\033[0;34m→\033[0m Up to date: .claude/commands/rig-ship.md\n' > "$log"
   script=$(_snippet_script "$UPGRADE_WORKFLOW" 'done < <(sed "s/${ESC}' "cd '$PROJECT'")
@@ -700,7 +700,7 @@ cd '$PROJECT'")
   [ -z "$(git -C "$PROJECT" diff --cached --name-only)" ]
 }
 
-@test "rig-upgrade 5a: stops when only bookkeeping files would be staged" {
+@test "rig-self-upgrade 5a: stops when only bookkeeping files would be staged" {
   _stage_fixture
   local script
   script=$(_snippet_script "$RIG_UPGRADE" '_rig_stage_candidate() {' "REPO='$PROJECT'
@@ -724,7 +724,7 @@ RIG_WRITTEN_PATHS=()")
   echo 'user edit' > "$PROJECT/processes/SHIP_WORKFLOW.md"
   echo new > "$PROJECT/.claude/commands/rig-ship.md"
   local log
-  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-upgrade.log"
+  log="$(git -C "$PROJECT" rev-parse --absolute-git-dir)/rig-self-upgrade.log"
   printf '\033[0;32m✓\033[0m Created processes/SHIP_WORKFLOW.md\n' > "$log"
   printf '\033[0;32m✓\033[0m Updated: .claude/commands/rig-ship.md\n' >> "$log"
 
@@ -753,7 +753,7 @@ RIG_WRITTEN_PATHS=()")
 
 # ── Provider roots (#852) ─────────────────────────────────────────────────────
 
-@test "rig-upgrade Phase 4: a relocated Claude root reports the layer it installs" {
+@test "rig-self-upgrade Phase 4: a relocated Claude root reports the layer it installs" {
   local claude_root="$TEST_TMP/claude-config"
   mkdir -p "$claude_root"
   : > "$claude_root/.rig-global-manifest"
@@ -769,7 +769,7 @@ PROJECT_AGENTS='claude'")
   [[ "$output" != *"no global Rig layer installed"* ]] || false
 }
 
-@test "rig-upgrade Phase 4: the default layout reports the historical paths" {
+@test "rig-self-upgrade Phase 4: the default layout reports the historical paths" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   local script
@@ -783,7 +783,7 @@ PROJECT_AGENTS='claude'")
   [[ "$output" == *"GLOBAL_PHASE=run layers=Claude ($HOME/.claude/CLAUDE.md + $HOME/.claude/skills)"* ]] || false
 }
 
-@test "rig-upgrade Phase 4: a legacy-only manifest is reported, not called none" {
+@test "rig-self-upgrade Phase 4: a legacy-only manifest is reported, not called none" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   local claude_root="$TEST_TMP/claude-config"
@@ -801,7 +801,7 @@ PROJECT_AGENTS='claude'")
   [[ "$output" != *"no global Rig layer installed"* ]] || false
 }
 
-@test "rig-upgrade Phase 4: a relocated Codex root reports its own skills path" {
+@test "rig-self-upgrade Phase 4: a relocated Codex root reports its own skills path" {
   local codex_root="$TEST_TMP/codex-home"
   mkdir -p "$codex_root"
   : > "$codex_root/.rig-global-manifest"
@@ -861,7 +861,7 @@ _report_lines() {
   printf '%s\n' "$1" | sed -n '/^REPORT_BEGIN$/,/^REPORT_END$/p' | sed '1d;$d'
 }
 
-@test "rig-upgrade --version: a default global install reports its layer and version" {
+@test "rig-self-upgrade --version: a default global install reports its layer and version" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   cat > "$HOME/.claude/.rig-global-manifest.json" <<'EOF'
@@ -879,7 +879,7 @@ CODEX_HOME=''")
   [[ "$output" == *"LEGACY=false"* ]] || false
 }
 
-@test "rig-upgrade --version: a relocated install reports the resolved layer" {
+@test "rig-self-upgrade --version: a relocated install reports the resolved layer" {
   local claude_root="$TEST_TMP/claude-config"
   mkdir -p "$claude_root"
   : > "$claude_root/.rig-global-manifest"
@@ -898,7 +898,7 @@ CODEX_HOME=''")
   [[ "$output" == *"LEGACY=false"* ]] || false
 }
 
-@test "rig-upgrade --version: a genuinely absent layer says not installed" {
+@test "rig-self-upgrade --version: a genuinely absent layer says not installed" {
   local script
   script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
 CODEX_HOME=''")
@@ -907,7 +907,7 @@ CODEX_HOME=''")
   [[ "$output" == *"LAYER_VERSION=not installed"* ]] || false
 }
 
-@test "rig-upgrade --version: a corrupt sidecar says unknown, not not-installed" {
+@test "rig-self-upgrade --version: a corrupt sidecar says unknown, not not-installed" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   printf 'this is not json\n' > "$HOME/.claude/.rig-global-manifest.json"
@@ -922,7 +922,7 @@ CODEX_HOME=''")
   fi
 }
 
-@test "rig-upgrade --version: a layer with no version sidecar says unknown" {
+@test "rig-self-upgrade --version: a layer with no version sidecar says unknown" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   local script
@@ -969,7 +969,7 @@ _run_converged_global_upgrade() {
   [[ "$output" == *"Updated: 0"* ]] || false
 }
 
-@test "rig-upgrade --version: a no-op upgrade reports the installer version it ran at (#871)" {
+@test "rig-self-upgrade --version: a no-op upgrade reports the installer version it ran at (#871)" {
   local installer_version
   installer_version="$(cat "$REPO_ROOT/VERSION")"
   _seed_global_version "0.0.1"
@@ -994,7 +994,7 @@ CODEX_HOME=''")
   [[ "$output" == *"LAYER_VERSION=$installer_version"* ]] || false
 }
 
-@test "rig-upgrade --version: 1.10.0 outranks 1.9.0 in the per-entry fallback (#871)" {
+@test "rig-self-upgrade --version: 1.10.0 outranks 1.9.0 in the per-entry fallback (#871)" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   cat > "$HOME/.claude/.rig-global-manifest.json" <<'EOF'
@@ -1011,7 +1011,7 @@ CODEX_HOME=''")
   [[ "$output" == *"LAYER_VERSION=1.10.0"* ]] || false
 }
 
-@test "rig-upgrade --version: the sync check clears after a no-op global upgrade (#871)" {
+@test "rig-self-upgrade --version: the sync check clears after a no-op global upgrade (#871)" {
   # The project layer always rewrites .rig/VERSION; install it at the same
   # installer version the global layer will be upgraded with.
   run env HOME="$HOME" bash "$REPO_ROOT/install.sh" --project-only \
@@ -1034,7 +1034,7 @@ CODEX_HOME=''")
   [[ "$output" == *"LAYER_VERSION=$project_version"* ]] || false
 }
 
-@test "rig-upgrade --version: a refused agent-upgrade does not advance the run stamp (#871)" {
+@test "rig-self-upgrade --version: a refused agent-upgrade does not advance the run stamp (#871)" {
   _seed_global_version "0.0.1"
   # A known previous stamp makes an accidental re-stamp visible: the running
   # installer version would replace this sentinel.
@@ -1065,7 +1065,7 @@ assert data["last_run_version"] == "0.0.9", data["last_run_version"]
 PY
 }
 
-@test "rig-upgrade --version: an unknown run stamp falls back to the per-entry version (#871)" {
+@test "rig-self-upgrade --version: an unknown run stamp falls back to the per-entry version (#871)" {
   mkdir -p "$HOME/.claude"
   : > "$HOME/.claude/.rig-global-manifest"
   cat > "$HOME/.claude/.rig-global-manifest.json" <<'EOF'
@@ -1085,7 +1085,7 @@ CODEX_HOME=''")
 
 # ── #904: --version reports each installed provider separately ────────────────
 
-@test "rig-upgrade --version: Claude-only keeps the historical single line (#904)" {
+@test "rig-self-upgrade --version: Claude-only keeps the historical single line (#904)" {
   _seed_global_layer "$HOME/.claude" "1.16.0"
   local script report
   script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
@@ -1102,7 +1102,7 @@ CODEX_HOME=''")
   [[ "$report" != *"(codex)"* ]] || false
 }
 
-@test "rig-upgrade --version: Codex-only reports the Codex layer, not not-installed (#904)" {
+@test "rig-self-upgrade --version: Codex-only reports the Codex layer, not not-installed (#904)" {
   _seed_global_layer "$HOME/.agents" "1.33.0"
   local script report
   script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
@@ -1119,7 +1119,7 @@ CODEX_HOME=''")
   [[ "$report" != *"not installed"* ]] || false
 }
 
-@test "rig-upgrade --version: both providers report one line each (#904)" {
+@test "rig-self-upgrade --version: both providers report one line each (#904)" {
   _seed_global_layer "$HOME/.claude" "1.16.0"
   _seed_global_layer "$HOME/.agents" "1.33.0"
   local script report first second
@@ -1139,7 +1139,7 @@ CODEX_HOME=''")
   [[ "$second" == "Global installed layer (codex):  1.33.0   (manifest: "* ]] || false
 }
 
-@test "rig-upgrade --version: neither provider installed says not installed (#904)" {
+@test "rig-self-upgrade --version: neither provider installed says not installed (#904)" {
   local script report
   script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
 CODEX_HOME=''")
@@ -1151,7 +1151,7 @@ CODEX_HOME=''")
   [ "$report" = "Global installed layer:         not installed (manifest: unknown)" ]
 }
 
-@test "rig-upgrade --version: a corrupt Codex sidecar says unknown for Codex only (#904)" {
+@test "rig-self-upgrade --version: a corrupt Codex sidecar says unknown for Codex only (#904)" {
   _seed_global_layer "$HOME/.claude" "1.16.0"
   mkdir -p "$HOME/.agents"
   : > "$HOME/.agents/.rig-global-manifest"
@@ -1172,7 +1172,7 @@ CODEX_HOME=''")
   [[ "$second" == "Global installed layer (codex):  unknown   (manifest: "* ]] || false
 }
 
-@test "rig-upgrade --version: a relocated Codex root reports its own layer (#904)" {
+@test "rig-self-upgrade --version: a relocated Codex root reports its own layer (#904)" {
   local codex_root="$TEST_TMP/codex-home" script report
   _seed_global_layer "$codex_root" "1.34.0"
   script=$(_version_snippet "CLAUDE_CONFIG_DIR=''
@@ -1186,7 +1186,7 @@ CODEX_HOME='$codex_root'")
   [[ "$report" == "Global installed layer (codex):  1.34.0   (manifest: "* ]] || false
 }
 
-@test "rig-upgrade --version: a legacy-only Codex manifest is reported, not denied (#904)" {
+@test "rig-self-upgrade --version: a legacy-only Codex manifest is reported, not denied (#904)" {
   _seed_global_layer "$HOME/.agents" "1.32.0"
   local codex_root="$TEST_TMP/codex-home" script report
   mkdir -p "$codex_root"

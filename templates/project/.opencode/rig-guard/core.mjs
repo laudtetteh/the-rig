@@ -1998,7 +1998,7 @@ function protectedAccess(command, { root, rigDir, rules, cwd }) {
  * hook uses, without booting OpenCode.
  */
 export function decideBash(command, { root, rigDir, rules, cwd }) {
-  const hint = " Use the read tool to inspect the file; a change requires a human or /rig-propose.";
+  const hint = " Use the read tool to inspect the file; a change requires a human or /rig-self-improve.";
   const reason = protectedAccess(command, { root, rigDir, rules, cwd });
   return reason ? { deny: true, reason: reason + hint } : { deny: false, reason: null };
 }

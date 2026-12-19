@@ -1,4 +1,4 @@
-# Command: /rig-upgrade
+# Command: /rig-self-upgrade
 
 Upgrades The Rig in this project to the latest version available in the installer source.
 
@@ -13,11 +13,11 @@ repository's `$INSTALLER_SRC/docs/upgrade-reproducibility-matrix.md` defines
 the validation cases; it is a CI specification, not a per-project procedure.
 
 > **Global-first bootstrap:** when a global Rig command is available, prefer it.
-> A project-installed `/rig-upgrade` can be older than the incoming release it is
+> A project-installed `/rig-self-upgrade` can be older than the incoming release it is
 > about to install. Before running project-layer upgrade steps, refresh the
 > configured installer checkout (set `RIG_INSTALLER_SRC` when it is outside the
 > current repository), then read and follow the command at
-> `$INSTALLER_SRC/templates/project/.claude/commands/rig-upgrade.md`. Treat this
+> `$INSTALLER_SRC/templates/project/.claude/commands/rig-self-upgrade.md`. Treat this
 > project file as a shim once the refreshed installer-source command is loaded.
 
 > **RIG_DIR resolution (stealth/external mode):** Resolve `$RIG_DIR/` before every
@@ -41,13 +41,13 @@ the validation cases; it is a CI specification, not a per-project procedure.
 ## Flags
 
 ```
-/rig-upgrade                  # default: upgrade project layer, then offer applicable global layer
-/rig-upgrade --version        # print versions only — no upgrade triggered
-/rig-upgrade --scope=project  # upgrade project layer only (skip Phase 4 global)
-/rig-upgrade --scope=global   # upgrade global layer only (skip Phases 1–3 project)
-/rig-upgrade --scope=both     # select both layers; confirm global changes in Phase 4
-/rig-upgrade --mode=agent     # skip the Phase 2 mode prompt: force guarded convergence (install.sh --strategy agent-upgrade)
-/rig-upgrade --mode=classic   # skip the Phase 2 mode prompt: force the conservative installer (install.sh --strategy upgrade)
+/rig-self-upgrade                  # default: upgrade project layer, then offer applicable global layer
+/rig-self-upgrade --version        # print versions only — no upgrade triggered
+/rig-self-upgrade --scope=project  # upgrade project layer only (skip Phase 4 global)
+/rig-self-upgrade --scope=global   # upgrade global layer only (skip Phases 1–3 project)
+/rig-self-upgrade --scope=both     # select both layers; confirm global changes in Phase 4
+/rig-self-upgrade --mode=agent     # skip the Phase 2 mode prompt: force guarded convergence (install.sh --strategy agent-upgrade)
+/rig-self-upgrade --mode=classic   # skip the Phase 2 mode prompt: force the conservative installer (install.sh --strategy upgrade)
 ```
 
 Before invoking the installer, resolve and confirm agent targets independently
@@ -356,29 +356,29 @@ After printing the version and target lines, apply these checks in order:
    true, Codex when `$CODEX_GLOBAL_INSTALLED` is true), if `$PROJECT_VERSION` is
    not `not in project` and that provider's layer version differs, warn for that
    provider only. A provider with no layer is never compared.
-   > "⚠️ Project is at `$PROJECT_VERSION` but global installed layer is at `$GLOBAL_LAYER_VERSION`. Run `/rig-upgrade` to sync."
+   > "⚠️ Project is at `$PROJECT_VERSION` but global installed layer is at `$GLOBAL_LAYER_VERSION`. Run `/rig-self-upgrade` to sync."
    >
-   > "⚠️ Project is at `$PROJECT_VERSION` but the Codex global installed layer is at `$CODEX_GLOBAL_LAYER_VERSION`. Run `/rig-upgrade` to sync."
+   > "⚠️ Project is at `$PROJECT_VERSION` but the Codex global installed layer is at `$CODEX_GLOBAL_LAYER_VERSION`. Run `/rig-self-upgrade` to sync."
 
 2. If an installer checkout is configured and its version differs from `$GITHUB_VERSION`
    (compare after stripping a leading `v`):
    > "⚠️ Installer checkout is at `$INSTALLER_VERSION` but latest release is `$GITHUB_VERSION`.
-   > Update the selected checkout, then re-run `/rig-upgrade --version`."
+   > Update the selected checkout, then re-run `/rig-self-upgrade --version`."
 
 3. If `$PROJECT_VERSION` is not `not in project`, and a GitHub version was
    retrieved and it differs from `$PROJECT_VERSION` (compare after stripping a
    leading `v` from `$GITHUB_VERSION`):
-   > "⚠️ A newer release is available: `$GITHUB_VERSION`. Set `RIG_INSTALLER_SRC` to the checkout you intend to use, then run `/rig-upgrade`."
+   > "⚠️ A newer release is available: `$GITHUB_VERSION`. Set `RIG_INSTALLER_SRC` to the checkout you intend to use, then run `/rig-self-upgrade`."
 
 4. If `CODEX_THREAD_ID` is set, `$PROJECT_AGENTS` is not `not in project`, and
    `$PROJECT_AGENTS` does not include `codex`:
    > "⚠️ This is a Codex session, but the project target metadata is `$PROJECT_AGENTS`.
-   > Run `/rig-upgrade --scope=project --mode=agent` or install with `--project-agent both` to retrofit Codex project support."
+   > Run `/rig-self-upgrade --scope=project --mode=agent` or install with `--project-agent both` to retrofit Codex project support."
 
 5. If `CODEX_THREAD_ID` is set, `$PROJECT_AGENTS` is not `not in project`, and
    `$CODEX_INFRA_STATUS` is not `complete`:
    > "⚠️ Codex project support is incomplete: `$CODEX_INFRA_STATUS`.
-   > Run `/rig-upgrade --scope=project --mode=agent`, then verify with `bin/rig doctor --json`."
+   > Run `/rig-self-upgrade --scope=project --mode=agent`, then verify with `bin/rig doctor --json`."
 
 6. If `CODEX_THREAD_ID` is set, `$REPO` is not empty, and `bin/rig session
    resolve --json` reports `reason: not_found`:
@@ -447,7 +447,7 @@ Check for housekeeping flags before touching anything:
 [[ -f "$RIG_DIR/memory/.post-merge-pending" ]] && echo "POST-MERGE NEEDED"
 ```
 
-- If `.wrap-needed` exists: say "⚠️ A previous session ended without `/rig-wrap`. Run `/rig-wrap`
+- If `.wrap-needed` exists: say "⚠️ A previous session ended without `/rig-session-end`. Run `/rig-session-end`
   first to avoid losing state — or say 'skip wrap' to proceed anyway." Wait for the user.
 - If `.post-merge-pending` exists: say "⚠️ A merge landed since last `/rig-post-merge`. Run
   `/rig-post-merge` first — or say 'skip post-merge' to proceed anyway." Wait for the user.
@@ -602,7 +602,7 @@ merely exists: a deselected provider's files are preserved on purpose, so a
 leftover `.claude/` proves nothing about the current target selection.
 
 ```bash
-# rig-upgrade 0f: resolve provider layers from install-targets.json
+# rig-self-upgrade 0f: resolve provider layers from install-targets.json
 PROJECT_TARGETS_FILE="$RIG_DIR/install-targets.json"
 PROJECT_AGENTS=""
 if [[ -f "$PROJECT_TARGETS_FILE" ]]; then
@@ -852,7 +852,7 @@ fi
 
 If this printed `❌ … more than once`, stop here: show the user the listed
 lines and ask them to keep exactly one `base-branch:` line in `CLAUDE.md`
-before re-running `/rig-upgrade`. Never pick one of the values yourself.
+before re-running `/rig-self-upgrade`. Never pick one of the values yourself.
 
 ### 1c-bis — Structured plan via `install.sh --strategy agent-plan`
 
@@ -917,7 +917,7 @@ resolved per `--conflicts` instead of skipping the file whole. See
 For each key Rig-owned file, compare the installed version to the template.
 Render the same placeholders install.sh writes for that path: `[BASE_BRANCH]`,
 `[REPO_ROOT]`, and the upstream-repository placeholder. Three command files
-(`rig-gaps`, `rig-help`, `rig-upgrade`) receive only the repository slug —
+(`rig-self-feedback`, `rig-help`, `rig-self-upgrade`) receive only the repository slug —
 their `[BASE_BRANCH]` text is documentation, not a template slot — so leave the
 branch placeholder unrendered for them.
 
@@ -925,7 +925,7 @@ branch placeholder unrendered for them.
 # The converted command files install with only the slug rendered (#887).
 _tpl_renders_base() {
   case "${1##*/}" in
-    rig-gaps.md|rig-help.md|rig-review.md|rig-upgrade.md) return 1 ;;
+    rig-self-feedback.md|rig-help.md|rig-review-diff.md|rig-self-upgrade.md) return 1 ;;
   esac
   return 0
 }
@@ -1276,7 +1276,7 @@ unresolved and requires the manual step named in `repair_guidance`.
 Then say:
 > "These files were left exactly as they were — nothing above was silently
 > overwritten or silently accepted. Resolve them using the repair guidance
-> above on your own schedule, then re-run `/rig-upgrade` to re-check. The
+> above on your own schedule, then re-run `/rig-self-upgrade` to re-check. The
 > rest of this upgrade already applied; continuing to verification."
 
 Continue to 2c regardless of whether conflicts were found — a refused result
@@ -1724,7 +1724,7 @@ Append the gate name from each `FAIL` line to `DOCTOR_FAILURES`.
 > phase; they are repeated because `--scope=global` skips Phase 0):
 
 ```bash
-# rig-upgrade Phase 4 gate: which global layers exist, and can this project use them?
+# rig-self-upgrade Phase 4 gate: which global layers exist, and can this project use them?
 GLOBAL_UPDATED=()
 GLOBAL_SKIPPED=()
 # Resolve the provider roots exactly as install.sh does (#706): the manifest
@@ -1846,7 +1846,7 @@ mixed install still passes `both`. The installer preserves the user-owned global
 remaining instruction-file diff.
 
 ```bash
-# rig-upgrade 4a: refresh the global layer through install.sh
+# rig-self-upgrade 4a: refresh the global layer through install.sh
 if [[ "${HAVE_GLOBAL:-false}" != true ]]; then
   echo "Global refresh: no global layer installed (skipping)"
 else
@@ -2010,8 +2010,8 @@ complete:
 
 ```bash
 test -d "$REPO/.agents/skills"
-test -f "$REPO/.agents/skills/rig-wrap/SKILL.md"
-test -f "$REPO/.agents/skills/rig-wrap/references/command.md"
+test -f "$REPO/.agents/skills/rig-session-end/SKILL.md"
+test -f "$REPO/.agents/skills/rig-session-end/references/command.md"
 test -f "$REPO/.agents/skills/rig-post-merge/SKILL.md"
 test -f "$REPO/.agents/skills/rig-post-merge/references/command.md"
 ```
@@ -2038,16 +2038,16 @@ _rig_optin_installed() {
 }
 FEATURE_DOCS=false
 CONTRIBUTE=false
-_rig_optin_installed rig-doc-feature rig-doc-list rig-feature-context rig-refresh-feature-doc && FEATURE_DOCS=true
-_rig_optin_installed rig-gaps rig-propose && CONTRIBUTE=true
+_rig_optin_installed rig-doc-write rig-doc-list rig-doc-load rig-doc-refresh && FEATURE_DOCS=true
+_rig_optin_installed rig-self-feedback rig-self-improve && CONTRIBUTE=true
 
 CODEX_COMMAND_SOURCES=()
 for src in "$INSTALLER_SRC/templates/project/.claude/commands/"*.md; do
   [[ -f "$src" ]] || continue
   case "$(basename "$src" .md)" in
-    rig-doc-feature|rig-doc-list|rig-feature-context|rig-refresh-feature-doc)
+    rig-doc-write|rig-doc-list|rig-doc-load|rig-doc-refresh)
       [[ "$FEATURE_DOCS" == true ]] || continue ;;
-    rig-gaps|rig-propose)
+    rig-self-feedback|rig-self-improve)
       [[ "$CONTRIBUTE" == true ]] || continue ;;
   esac
   CODEX_COMMAND_SOURCES+=("$src")
@@ -2283,9 +2283,9 @@ Then say:
 | A Rig-owned file wasn't updated (no prompt either) | Copy from template manually: `cp $TEMPLATES/$rel $REPO/$rel` — or, for a Rig-state logical `$rel` under stealth/external tracking, strip its logical prefix with `rig_prefix=.rig; cp "$TEMPLATES/$rel" "$RIG_DIR/${rel#"$rig_prefix"/}"` |
 | Global CLAUDE.md was overwritten with placeholders | Restore from `.rig-backup/` + re-apply surgical edits |
 | `git add` in hook fails with `index.lock` | Use `git update-index --add <file>` inside hooks instead of `git add` |
-| `agent-upgrade` exits `3` (`status: "refused"`) | Not a failure — every safe action was still applied. Resolve each `conflicts[]` entry using its own `repair_guidance`, then re-run `/rig-upgrade` |
+| `agent-upgrade` exits `3` (`status: "refused"`) | Not a failure — every safe action was still applied. Resolve each `conflicts[]` entry using its own `repair_guidance`, then re-run `/rig-self-upgrade` |
 | `bin/rig doctor` reports a gate failure after upgrade | Review the failing gate's `detail` string (Phase 3d); it names the exact mismatch (e.g. hash drift, stale manifest entry) |
-| `bin/rig doctor` not found | The project predates the `doctor` command — Phase 3d skips cleanly; re-run `/rig-upgrade` after this upgrade completes to install it |
+| `bin/rig doctor` not found | The project predates the `doctor` command — Phase 3d skips cleanly; re-run `/rig-self-upgrade` after this upgrade completes to install it |
 | The upgrade landed but you want it undone | `bin/rig upgrade rollback --last --dry-run`, review the plan, then re-run with `--confirm <rollback-id>`. Restores only what this upgrade changed |
 | Rollback refuses a file as "edited since the upgrade" | Working as intended — something changed it after the upgrade and rollback will not discard that. Resolve or revert the file yourself, then re-run |
 | Rollback says "no upgrade reports found" | The project predates durable reports, or nothing was mutated. Use `.rig-backup/` manually |

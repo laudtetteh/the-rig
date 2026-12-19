@@ -185,10 +185,10 @@ OLD_COMMANDS="status code-review debug run ship"
   local project global overlap
   project="$(ls "$REPO_ROOT/templates/project/.claude/commands" | sed 's/\.md$//' | sort)"
   global="$( (ls "$REPO_ROOT/templates/global/skills"; ls "$REPO_ROOT/templates/global/commands") | sed 's/\.md$//' | sort)"
-  # rig-upgrade is the one deliberate overlap: the global command is a
+  # rig-self-upgrade is the one deliberate overlap: the global command is a
   # bootstrap that runs the latest installer's workflow instead of a possibly
   # stale project copy, so it is meant to take precedence.
-  overlap="$(comm -12 <(printf '%s\n' "$project") <(printf '%s\n' "$global") | grep -vx 'rig-upgrade' || true)"
+  overlap="$(comm -12 <(printf '%s\n' "$project") <(printf '%s\n' "$global") | grep -vx 'rig-self-upgrade' || true)"
   [ -z "$overlap" ] || { printf 'Names in both layers:\n%s\n' "$overlap"; return 1; }
 }
 
@@ -238,7 +238,7 @@ OLD_COMMANDS="status code-review debug run ship"
     [ -z "$(manifest_hash "$manifest" ".claude/commands/$name.md")" ] || { echo "stale manifest $name"; return 1; }
     [[ "$output" == *"Retired renamed Rig artifact: .claude/commands/$name.md"* ]] || return 1
   done
-  for name in rig-status rig-review rig-debug rig-run rig-ship; do
+  for name in rig-status rig-review-diff rig-debug rig-execute rig-ship; do
     [ -f "$TEST_PROJECT/.claude/commands/$name.md" ] || return 1
     [ -f "$TEST_PROJECT/.agents/skills/$name/SKILL.md" ] || return 1
   done
@@ -261,6 +261,55 @@ assert refused == [], refused
   [ "$status" -eq 0 ]
   [[ "$output" != *"path is not a Rig-managed rollback target"* ]] || return 1
   [ ! -e "$TEST_PROJECT/bin/rig-capture" ]
+}
+
+@test "upgrade: v1.40.0 prefixed commands and Codex skills retire to #1146 names and roll back" {
+  local pairs="rig-upgrade:rig-self-upgrade rig-doctor:rig-self-doctor rig-version:rig-self-version rig-gaps:rig-self-feedback rig-watch:rig-watch-ci rig-recon:rig-explore rig-wrap:rig-session-end rig-do:rig-cli rig-doc-feature:rig-doc-write rig-feature-context:rig-doc-load rig-refresh-feature-doc:rig-doc-refresh rig-pre-release-review:rig-review-release rig-review-comments:rig-review-pr-comments rig-review:rig-review-diff rig-connector-preflight:rig-connector-check rig-task-inventory:rig-self-task-status rig-memory:rig-memory-check rig-run:rig-execute rig-audit:rig-audit-claims rig-sweep:rig-loose-ends rig-propose:rig-self-improve"
+  install_release v1.40.0 --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy merge --project-agent both --feature-docs --contribute
+  [ "$status" -eq 0 ]
+  local pair old new
+  for pair in $pairs; do
+    old="${pair%%:*}"
+    [ -f "$TEST_PROJECT/.claude/commands/$old.md" ] || { echo "fixture lacks $old.md"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/$old/SKILL.md" ] || { echo "fixture lacks Codex $old"; return 1; }
+  done
+
+  install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
+    --tracking repo --strategy upgrade --project-agent both --feature-docs --contribute
+  [ "$status" -eq 0 ]
+  local manifest="$TEST_PROJECT/.rig/memory/.rig-manifest"
+  for pair in $pairs; do
+    old="${pair%%:*}"
+    new="${pair#*:}"
+    [ ! -e "$TEST_PROJECT/.claude/commands/$old.md" ] || { echo "$old.md not retired"; return 1; }
+    [ ! -e "$TEST_PROJECT/.agents/skills/$old" ] || { echo "Codex $old not retired"; return 1; }
+    [ -z "$(manifest_hash "$manifest" ".claude/commands/$old.md")" ] || { echo "stale manifest $old"; return 1; }
+    [ -f "$TEST_PROJECT/.claude/commands/$new.md" ] || { echo "$new.md not installed"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/$new/SKILL.md" ] || { echo "Codex $new not installed"; return 1; }
+    [[ "$output" == *"Retired renamed Rig artifact: .claude/commands/$old.md"* ]] || return 1
+  done
+
+  local dry rollback_id
+  dry="$("$TEST_PROJECT/bin/rig" upgrade rollback --last --dry-run --json 2>/dev/null)"
+  rollback_id="$(printf '%s' "$dry" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rollback_id"])')"
+  [ -n "$rollback_id" ]
+  printf '%s' "$dry" | python3 -c '
+import json, sys
+refused = json.load(sys.stdin)["refused"]
+assert refused == [], refused
+'
+  run "$TEST_PROJECT/bin/rig" upgrade rollback --last --confirm "$rollback_id"
+  [ "$status" -eq 0 ]
+  for pair in $pairs; do
+    old="${pair%%:*}"
+    new="${pair#*:}"
+    [ -f "$TEST_PROJECT/.claude/commands/$old.md" ] || { echo "$old.md not restored"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/$old/SKILL.md" ] || { echo "Codex $old not restored"; return 1; }
+    [ ! -e "$TEST_PROJECT/.claude/commands/$new.md" ] || { echo "$new.md left after rollback"; return 1; }
+    [ ! -e "$TEST_PROJECT/.agents/skills/$new/SKILL.md" ] || { echo "Codex $new SKILL not removed after rollback"; return 1; }
+    [ ! -e "$TEST_PROJECT/.agents/skills/$new/references/command.md" ] || { echo "Codex $new reference not removed after rollback"; return 1; }
+  done
 }
 
 @test "upgrade: rollback restores retired commands" {
@@ -293,7 +342,7 @@ assert refused == [], refused
     --tracking stealth --rig-dir "$rig_dir" --strategy upgrade --project-agent claude
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/.claude/commands/run.md" ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-run.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-execute.md" ]
   [ -z "$(manifest_hash "$rig_dir/memory/.rig-manifest" .claude/commands/run.md)" ]
 }
 
@@ -327,15 +376,15 @@ assert ".claude/commands/ship.md (use /rig-ship)" in check["detail"], check
   install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy merge --project-agent claude
   [ "$status" -eq 0 ]
-  printf '# my own rig-run\n' > "$TEST_PROJECT/.claude/commands/rig-run.md"
+  printf '# my own rig-execute\n' > "$TEST_PROJECT/.claude/commands/rig-execute.md"
   install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy upgrade --project-agent claude
   [ "$status" -eq 0 ]
   local backup
-  backup="$(find "$TEST_PROJECT/.rig-backup" -name rig-run.md -type f | head -1)"
+  backup="$(find "$TEST_PROJECT/.rig-backup" -name rig-execute.md -type f | head -1)"
   [ -n "$backup" ]
-  grep -Fxq '# my own rig-run' "$backup"
-  grep -Fq '# Command: /rig-run' "$TEST_PROJECT/.claude/commands/rig-run.md"
+  grep -Fxq '# my own rig-execute' "$backup"
+  grep -Fq '# Command: /rig-execute' "$TEST_PROJECT/.claude/commands/rig-execute.md"
   [ ! -e "$TEST_PROJECT/.claude/commands/run.md" ]
 }
 
@@ -345,11 +394,11 @@ assert ".claude/commands/ship.md (use /rig-ship)" in check["detail"], check
   install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy merge --project-agent claude
   [ "$status" -eq 0 ]
-  mkdir "$TEST_PROJECT/.claude/commands/rig-run.md"
+  mkdir "$TEST_PROJECT/.claude/commands/rig-execute.md"
   install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy upgrade --project-agent claude
   [ -f "$TEST_PROJECT/.claude/commands/run.md" ]
-  [ -d "$TEST_PROJECT/.claude/commands/rig-run.md" ]
+  [ -d "$TEST_PROJECT/.claude/commands/rig-execute.md" ]
   [[ "$output" == *"Preserved renamed Rig artifact because its replacement is not installed by Rig: .claude/commands/run.md"* ]] || return 1
   # The reason must not claim a type/symlink conflict: the new path is a
   # directory, but the old path's gate failed because Rig's replacement is
@@ -458,9 +507,9 @@ PY
   install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy merge --project-agent claude
   [ "$status" -eq 0 ]
-  # A known, clean user-owned file first: no retired names, plus shell
-  # variables that must not trip the check.
-  printf '# Fixture\n\nUse /rig-ship. Exit code is in $status; $run is a variable.\n' > "$TEST_PROJECT/CLAUDE.md"
+  # A known, clean user-owned file first: no retired names (kept commands are
+  # valid), plus shell variables that must not trip the check.
+  printf '# Fixture\n\nUse /rig-ship, /rig-redteam, /rig-skills, and /rig-learn. Exit code is in $status; $run is a variable.\n' > "$TEST_PROJECT/CLAUDE.md"
   install_current --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy upgrade --project-agent claude
   [ "$status" -eq 0 ]
@@ -471,6 +520,37 @@ PY
   [ "$status" -eq 0 ]
   [[ "$output" == *"CLAUDE.md mentions renamed Rig commands"* ]] || return 1
   grep -Fq 'Always run /ship before a PR.' "$TEST_PROJECT/CLAUDE.md"
+}
+
+@test "upgrade: retired-reference warning matches old prefixed names and not kept ones" {
+  local pattern
+  pattern="$(python3 - "$REPO_ROOT/install.sh" <<'PY'
+import re
+import sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+found = []
+for index, line in enumerate(lines[:-1]):
+    if "if grep -Eq '" in line and "_retired_ref_file" in lines[index + 1]:
+        match = re.search(r"grep -Eq '([^']+)'", line)
+        if match:
+            found.append(match.group(1))
+if len(found) != 1:
+    raise SystemExit(f"expected one retired-reference pattern, found {len(found)}")
+print(found[0])
+PY
+)"
+  [ -n "$pattern" ]
+  local sample
+  for sample in '/ship' '/rig-run' '/rig-connector-preflight' '$rig-connector-preflight' '$rig-wrap' '/rig-sweep'; do
+    printf '%s\n' "$sample" | grep -Eq "$pattern" || { echo "missed $sample"; return 1; }
+  done
+  for sample in '/rig-redteam' '/rig-skills' '/rig-learn' '/rig-ship' '/rig-review-diff' '/rig-watch-ci' 'Exit code is in $status; $run is a variable.'; do
+    if printf '%s\n' "$sample" | grep -Eq "$pattern"; then
+      echo "false positive: $sample"
+      return 1
+    fi
+  done
 }
 
 @test "upgrade: a Codex skill with one customized half is preserved whole" {
@@ -524,8 +604,8 @@ PY
   [ ! -e "$TEST_PROJECT/.claude/commands/ship.md" ]
 }
 
-@test "upgrade: unprefixed project commands and Codex skills migrate to rig names" {
-  local names="task wrap sprint kickoff recon post-merge session-name doc-feature doc-list feature-context pre-release-review refresh-feature-doc connector-preflight" name
+@test "upgrade: unprefixed project commands and Codex skills migrate to their current names" {
+  local names="task wrap sprint kickoff recon post-merge session-name doc-feature doc-list feature-context pre-release-review refresh-feature-doc connector-preflight" name new
   install_release "$PRIOR_RELEASE" --project-only --target "$TEST_PROJECT" --project-name Fixture \
     --tracking repo --strategy merge --project-agent both --feature-docs
   [ "$status" -eq 0 ]
@@ -539,10 +619,25 @@ PY
     --tracking repo --strategy upgrade --project-agent both
   [ "$status" -eq 0 ]
   for name in $names; do
+    case "$name" in
+      task) new=rig-task ;;
+      wrap) new=rig-session-end ;;
+      sprint) new=rig-sprint ;;
+      kickoff) new=rig-kickoff ;;
+      recon) new=rig-explore ;;
+      post-merge) new=rig-post-merge ;;
+      session-name) new=rig-session-name ;;
+      doc-feature) new=rig-doc-write ;;
+      doc-list) new=rig-doc-list ;;
+      feature-context) new=rig-doc-load ;;
+      pre-release-review) new=rig-review-release ;;
+      refresh-feature-doc) new=rig-doc-refresh ;;
+      connector-preflight) new=rig-connector-check ;;
+    esac
     [ ! -e "$TEST_PROJECT/.claude/commands/$name.md" ] || { echo "old command remains: $name"; return 1; }
     [ ! -e "$TEST_PROJECT/.agents/skills/$name" ] || { echo "old skill remains: $name"; return 1; }
-    [ -f "$TEST_PROJECT/.claude/commands/rig-$name.md" ] || { echo "new command missing: rig-$name"; return 1; }
-    [ -f "$TEST_PROJECT/.agents/skills/rig-$name/SKILL.md" ] || { echo "new skill missing: rig-$name"; return 1; }
+    [ -f "$TEST_PROJECT/.claude/commands/$new.md" ] || { echo "new command missing: $new"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/$new/SKILL.md" ] || { echo "new skill missing: $new"; return 1; }
   done
   [ ! -e "$TEST_PROJECT/.codex/skills/sprint" ]
   [ -f "$TEST_PROJECT/.codex/skills/rig-sprint/SKILL.md" ]
@@ -562,8 +657,14 @@ PY
     --tracking repo --strategy upgrade --project-agent codex
   [ "$status" -eq 0 ]
   for name in doc-feature doc-list feature-context refresh-feature-doc; do
+    case "$name" in
+      doc-feature) new=rig-doc-write ;;
+      doc-list) new=rig-doc-list ;;
+      feature-context) new=rig-doc-load ;;
+      refresh-feature-doc) new=rig-doc-refresh ;;
+    esac
     [ ! -e "$TEST_PROJECT/.agents/skills/$name" ] || { echo "old Codex skill remains: $name"; return 1; }
-    [ -f "$TEST_PROJECT/.agents/skills/rig-$name/SKILL.md" ] || { echo "new Codex skill missing: rig-$name"; return 1; }
+    [ -f "$TEST_PROJECT/.agents/skills/$new/SKILL.md" ] || { echo "new Codex skill missing: $new"; return 1; }
   done
 }
 
@@ -654,7 +755,7 @@ PY
 }
 
 @test "onboarding examples use the renamed commands for both providers" {
-  grep -Fq 'CONTEXT_SNAPSHOT.md` (written by `/rig-wrap`)' "$REPO_ROOT/PROJECT_BRIEF.md"
+  grep -Fq 'CONTEXT_SNAPSHOT.md` (written by `/rig-session-end`)' "$REPO_ROOT/PROJECT_BRIEF.md"
   grep -Fq 'first Claude `/rig-task` → `/rig-ship` or Codex `$rig-task` → `$rig-ship`' "$REPO_ROOT/PROJECT_BRIEF.md"
   grep -Fq 'Set by the `rig-task` intake wizard.' "$REPO_ROOT/templates/project/.rig/tasks/backlog/TASK_example.md"
   grep -Fq 'Set during `rig-task` intake.' "$REPO_ROOT/templates/project/.rig/tasks/backlog/TASK_example.md"
@@ -662,6 +763,6 @@ PY
   grep -Fq 'Open a Codex session in your project and run \$rig-kickoff or \$rig-task' "$REPO_ROOT/install.sh"
   run "$REPO_ROOT/install.sh" --help
   [ "$status" -eq 0 ]
-  case "$output" in *'Includes: /rig-doc-feature, /rig-doc-list, /rig-feature-context,'*) ;; *) return 1 ;; esac
-  case "$output" in *'/rig-refresh-feature-doc, docs/INDEX.md, and docs/features/README.md.'*) ;; *) return 1 ;; esac
+  case "$output" in *'Includes: /rig-doc-write, /rig-doc-list, /rig-doc-load,'*) ;; *) return 1 ;; esac
+  case "$output" in *'/rig-doc-refresh, docs/INDEX.md, and docs/features/README.md.'*) ;; *) return 1 ;; esac
 }

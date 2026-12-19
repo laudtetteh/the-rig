@@ -1,4 +1,4 @@
-# Command: /rig-doctor
+# Command: /rig-self-doctor
 
 Run the provider-neutral installation diagnosis, and preview or apply one
 allowlisted repair. Every result is `"$REPO/bin/rig" doctor ... --json` output
@@ -6,19 +6,19 @@ rendered for the user; this command discovers nothing itself.
 
 **Distinct from `/rig-status --health`:** `/rig-status --health` is the project
 dashboard's health mode and also reports branch, tasks, and flags.
-`/rig-doctor` runs `bin/rig doctor` directly and is the only route that can
+`/rig-self-doctor` runs `bin/rig doctor` directly and is the only route that can
 preview and apply `doctor fix`.
 
 ## Usage
 
 ```
-/rig-doctor
-/rig-doctor --fix --check worktree_bootstrap|codex_skill_parity
-/rig-doctor -h|--help
+/rig-self-doctor
+/rig-self-doctor --fix --check worktree_bootstrap|codex_skill_parity
+/rig-self-doctor -h|--help
 ```
 
-Anything not covered here is still reachable with `/rig-do doctor ...` or
-`/rig-do doctor fix ...`; `/rig-do` forwards every argument and flag verbatim.
+Anything not covered here is still reachable with `/rig-cli doctor ...` or
+`/rig-cli doctor fix ...`; `/rig-cli` forwards every argument and flag verbatim.
 
 ## Resolve the CLI
 
@@ -30,9 +30,9 @@ missing, report that the install is stale and stop; do not reimplement a check.
 
 | Invocation | CLI call |
 |---|---|
-| `/rig-doctor` | `"$REPO/bin/rig" doctor --json` |
-| `/rig-doctor --fix --check worktree_bootstrap` | `"$REPO/bin/rig" doctor fix --check worktree_bootstrap --json` (preview) |
-| `/rig-doctor --fix --check codex_skill_parity` | `"$REPO/bin/rig" doctor fix --check codex_skill_parity --json` (preview) |
+| `/rig-self-doctor` | `"$REPO/bin/rig" doctor --json` |
+| `/rig-self-doctor --fix --check worktree_bootstrap` | `"$REPO/bin/rig" doctor fix --check worktree_bootstrap --json` (preview) |
+| `/rig-self-doctor --fix --check codex_skill_parity` | `"$REPO/bin/rig" doctor fix --check codex_skill_parity --json` (preview) |
 
 `doctor` is read-only. `doctor fix` has two allowlisted checks only:
 `worktree_bootstrap` and `codex_skill_parity`, and `--check` is required — this
@@ -55,13 +55,13 @@ changes — then wait for the user to approve that exact repair before appending
 
 ## Raw arguments
 
-`/rig-doctor -- <raw args>` forwards everything after `--` verbatim to `doctor`.
+`/rig-self-doctor -- <raw args>` forwards everything after `--` verbatim to `doctor`.
 On a fix route the remainder is appended verbatim to `doctor fix` after the
 selected `--check`. Do not interpret or filter those tokens.
 
 ## Help
 
-`/rig-doctor --help` or `-h` runs `"$REPO/bin/rig" doctor --help` and shows the
+`/rig-self-doctor --help` or `-h` runs `"$REPO/bin/rig" doctor --help` and shows the
 CLI's own text. Do not reproduce a flag list.
 
 ## Render

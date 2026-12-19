@@ -130,7 +130,7 @@ PY
 @test "Codex artifacts name Codex skill paths, never Claude command paths" {
   run install_provider codex
   [ "$status" -eq 0 ]
-  [ -f "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md" ]
+  [ -f "$TEST_ROOT/codex/.agents/skills/rig-self-upgrade/references/command.md" ]
   run scan_provider_artifacts "$TEST_ROOT/codex" .agents/skills
   if [ "$status" -ne 0 ]; then
     printf '%s\n' "$output"
@@ -140,7 +140,7 @@ PY
   # delete instruction names the whole skill directory, because the wrapper
   # and the reference are one installed skill.
   /usr/bin/grep -Fq '.agents/skills/${f%.md}/references/command.md' \
-    "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
+    "$TEST_ROOT/codex/.agents/skills/rig-self-upgrade/references/command.md"
   /usr/bin/grep -Fq 'delete `.agents/skills/rig-kickoff/`' \
     "$TEST_ROOT/codex/.agents/skills/rig-kickoff/references/command.md"
   if /usr/bin/grep -Fq 'delete `.agents/skills/rig-kickoff/references/command.md`' \
@@ -150,20 +150,20 @@ PY
   # A Claude-target-gated diagnostic keeps naming the real directory, so the
   # operator can act on it.
   /usr/bin/grep -Fq 'commands: no .claude/commands/ directory' \
-    "$TEST_ROOT/codex/.agents/skills/rig-upgrade/references/command.md"
+    "$TEST_ROOT/codex/.agents/skills/rig-self-upgrade/references/command.md"
 }
 
 @test "OpenCode artifacts name OpenCode command paths, never Claude command paths" {
   run install_provider opencode
   [ "$status" -eq 0 ]
-  [ -f "$TEST_ROOT/opencode/.opencode/commands/rig-upgrade.md" ]
+  [ -f "$TEST_ROOT/opencode/.opencode/commands/rig-self-upgrade.md" ]
   run scan_provider_artifacts "$TEST_ROOT/opencode" .opencode/commands .opencode/skills
   if [ "$status" -ne 0 ]; then
     printf '%s\n' "$output"
     return 1
   fi
   /usr/bin/grep -Fq '.opencode/commands/${f%.md}.md' \
-    "$TEST_ROOT/opencode/.opencode/commands/rig-upgrade.md"
+    "$TEST_ROOT/opencode/.opencode/commands/rig-self-upgrade.md"
   /usr/bin/grep -Fq '.opencode/commands/rig-kickoff.md' \
     "$TEST_ROOT/opencode/.opencode/commands/rig-kickoff.md"
 }
@@ -623,8 +623,8 @@ for provider in ("codex", "opencode"):
     shared.extend(sorted((target / ".opencode/skills").rglob("SKILL.md")))
 
 # The scan must actually cover each delivered surface.
-for required in (templates / ".claude/commands/rig-upgrade.md",
-                 scratch / "opencode/.opencode/commands/rig-upgrade.md"):
+for required in (templates / ".claude/commands/rig-self-upgrade.md",
+                 scratch / "opencode/.opencode/commands/rig-self-upgrade.md"):
     if required not in shared:
         raise SystemExit(f"guard scan omits {required}")
 if not any(path.name == "SKILL.md" for path in shared

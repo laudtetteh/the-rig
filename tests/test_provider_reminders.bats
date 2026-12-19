@@ -47,32 +47,32 @@ prompt_context() {
   CONTEXT=$(OUTPUT="$output" python3 -c 'import json,os; print(json.loads(os.environ["OUTPUT"])["additionalContext"])')
 }
 
-@test "Claude reminders name /rig-post-merge and /rig-wrap" {
+@test "Claude reminders name /rig-post-merge and /rig-session-end" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   touch "$RIG_DIR/memory/.wrap-needed"
   prompt_context
   [[ "$CONTEXT" == *"since /rig-post-merge was last run"* ]] || return 1
   [[ "$CONTEXT" == *"Run /rig-post-merge now"* ]] || return 1
-  [[ "$CONTEXT" == *"without running /rig-wrap."* ]] || return 1
+  [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
   [[ "$CONTEXT" != *'$rig-post-merge'* ]] || return 1
 }
 
-@test "Codex reminders name \$rig-post-merge and \$rig-wrap and never a slash command" {
+@test "Codex reminders name \$rig-post-merge and \$rig-session-end and never a slash command" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   touch "$RIG_DIR/memory/.wrap-needed"
   prompt_context codex
   [[ "$CONTEXT" == *'since $rig-post-merge was last run'* ]] || return 1
   [[ "$CONTEXT" == *'Run $rig-post-merge now'* ]] || return 1
-  [[ "$CONTEXT" == *'Run $rig-wrap now'* ]] || return 1
-  [[ "$CONTEXT" != *"/rig-post-merge"* && "$CONTEXT" != *"/rig-wrap"* ]] || return 1
+  [[ "$CONTEXT" == *'Run $rig-session-end now'* ]] || return 1
+  [[ "$CONTEXT" != *"/rig-post-merge"* && "$CONTEXT" != *"/rig-session-end"* ]] || return 1
 }
 
-@test "OpenCode reminders name /rig-post-merge and /rig-wrap in both hooks (#897)" {
+@test "OpenCode reminders name /rig-post-merge and /rig-session-end in both hooks (#897)" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   touch "$RIG_DIR/memory/.wrap-needed"
   prompt_context opencode
   [[ "$CONTEXT" == *"Run /rig-post-merge now"* ]] || return 1
-  [[ "$CONTEXT" == *"without running /rig-wrap."* ]] || return 1
+  [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
   [[ "$CONTEXT" != *'$rig-post-merge'* && "$CONTEXT" != *"the rig-post-merge workflow"* ]] || return 1
 
   # The session-start copy of the shared helper must agree with prompt-submit.
@@ -178,12 +178,12 @@ prompt_context() {
   [[ "$output" == *'$rig-handoff'* && "$output" != *"/rig-handoff"* ]] || return 1
 
   patch=$'*** Begin Patch\n*** Add File: CLAUDE.md\n+unsafe\n*** End Patch'
-  mkdir -p "$CASE_DIR/.agents/skills/rig-propose"
-  touch "$CASE_DIR/.agents/skills/rig-propose/SKILL.md"
+  mkdir -p "$CASE_DIR/.agents/skills/rig-self-improve"
+  touch "$CASE_DIR/.agents/skills/rig-self-improve/SKILL.md"
   payload=$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"apply_patch","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$CASE_DIR" "$patch")
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' _ "$CASE_DIR" "$payload"
   [ "$status" -eq 2 ]
-  [[ "$output" == *'$rig-propose'* && "$output" != *"/rig-propose"* ]] || return 1
+  [[ "$output" == *'$rig-self-improve'* && "$output" != *"/rig-self-improve"* ]] || return 1
 }
 
 @test "post-merge hook names both providers and never claims --no-verify silences it" {

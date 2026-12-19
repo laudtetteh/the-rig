@@ -8,7 +8,7 @@
 >
 > **Trim convention:** `progress-keep` in the project `CLAUDE.md` sets how many
 > newest entries stay here (default 20; `off` disables moving entries). When
-> `rig-wrap` moves older entries, it prepends them to
+> `rig-session-end` moves older entries, it prepends them to
 > `memory/PROGRESS_archive.md` (gitignored — disk only, never committed) and
 > reports the archive path. Archives are complete and prepend-only; `off` never
 > deletes or prunes them. This keeps session startup cost low while preserving
@@ -16,7 +16,7 @@
 >
 > **Session-end markers:** `<!-- session-end YYYY-MM-DD HH:MM -->` comments are
 > automatically appended by the `stop.sh` hook when the agent finishes a response.
-> These are invisible in rendered Markdown and are used by the `rig-wrap` and `rig-post-merge` commands
+> These are invisible in rendered Markdown and are used by the `rig-session-end` and `rig-post-merge` commands
 > to determine which PROGRESS entries belong to the current session when suggesting
 > a session name. Do not remove them manually.
 

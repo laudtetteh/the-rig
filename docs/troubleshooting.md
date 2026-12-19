@@ -275,27 +275,27 @@ instead of stopping at CONTEXT_SNAPSHOT.md.
 **Causes and fixes:**
 
 ### CONTEXT_SNAPSHOT.md is missing
-If `/rig-wrap` has never been run in this project, there's no snapshot and the agent
-falls back to PROGRESS.md. Fix: run `/rig-wrap` at the end of the current session.
+If `/rig-session-end` has never been run in this project, there's no snapshot and the agent
+falls back to PROGRESS.md. Fix: run `/rig-session-end` at the end of the current session.
 
 ### CONTEXT_SNAPSHOT.md is stale (more than one session old)
 The `**Last updated:**` field in the snapshot is older than the current session. The
-agent loads PROGRESS.md as a fallback. Fix: run `/rig-wrap` to refresh the snapshot.
+agent loads PROGRESS.md as a fallback. Fix: run `/rig-session-end` to refresh the snapshot.
 
 ### PROGRESS.md has too many entries
-`/rig-wrap` caps PROGRESS.md at 20 entries and archives older ones to
+`/rig-session-end` caps PROGRESS.md at 20 entries and archives older ones to
 `$RIG_DIR/memory/PROGRESS_archive.md`, where `$RIG_DIR` is `.rig/` for repo or
 local tracking and the `.rigpath` target for stealth or external tracking. If the
 cap hasn't been hit yet (under 20 entries) but startup is still slow, the issue
 is likely a missing or stale snapshot — see "CONTEXT_SNAPSHOT.md is missing" and
 "CONTEXT_SNAPSHOT.md is stale" in this section.
 
-To manually trim if `/rig-wrap` hasn't been run recently:
+To manually trim if `/rig-session-end` hasn't been run recently:
 ```bash
 RIG_DIR="$(python3 bin/rig-path.py "$PWD")" || exit 1
 # Count entries
 grep -c "^## " "$RIG_DIR/memory/PROGRESS.md"
-# Then run /rig-wrap; it archives entries beyond 20 automatically
+# Then run /rig-session-end; it archives entries beyond 20 automatically
 ```
 
 ### The brain is larger than the 200-line target
@@ -327,9 +327,9 @@ yourself only while debugging memory loading, and remove it afterward.
 
 ---
 
-## 5. /rig-wrap suggests the wrong session name
+## 5. /rig-session-end suggests the wrong session name
 
-**Symptom:** `/rig-wrap` suggests a name containing work from another session or
+**Symptom:** `/rig-session-end` suggests a name containing work from another session or
 omitting work from the current one.
 
 **Cause:** The current conversation or exact session record was resolved
@@ -338,7 +338,7 @@ incorrectly, or evidence from another session entered the suggestion.
 **How naming works:** Every naming entry point calls the shared session-name
 generator with evidence reconciled for the exact current session, including
 completed work carried across validated continuations and compactions. The
-generator applies one naming contract to `/rig-session-name`, `/rig-wrap`,
+generator applies one naming contract to `/rig-session-name`, `/rig-session-end`,
 `/rig-post-merge`, aliases, and provider surfaces. Progress entries, snapshots,
 markers, branch history, and other session records are not independent evidence;
 only session-tagged records reached through the validated continuation chain may
@@ -352,7 +352,7 @@ help recover work already established by the current conversation.
 - Compare the proposed name with work completed across this exact session, including
   earlier segments carried through compaction. Discard unrelated PROGRESS entries,
   checkpoints, and project history as naming evidence.
-- If exact recovery is unavailable, `/rig-wrap` may refresh shared project memory
+- If exact recovery is unavailable, `/rig-session-end` may refresh shared project memory
   and `CONTEXT_SNAPSHOT.md` but skips final session-record mutation. Ambiguous,
   duplicate, malformed, or unsafe records stop the write workflow entirely.
   Pruning markers or changing a snapshot date will not repair session identity.
@@ -395,7 +395,7 @@ folder and the first session loads all of PROGRESS.md.
 **Why this happens:** `CONTEXT_SNAPSHOT.md` is gitignored — it's machine-local
 session state. It never travels with the repo. This is intentional.
 
-**Fix:** Run `/rig-wrap` at the end of the first session on the new machine. It writes
+**Fix:** Run `/rig-session-end` at the end of the first session on the new machine. It writes
 a fresh snapshot reflecting the current project state. Subsequent sessions then
 orient from the snapshot instead of loading all of PROGRESS.md.
 
@@ -674,4 +674,4 @@ they're in `.claude/hooks/` and `.codex/hooks/` and are plain bash.
 
 If something looks like a Rig bug or a missing feature, log it in
 `$RIG_DIR/memory/RIG_GAPS.md` (`.rig/` for repo or local tracking, the `.rigpath`
-target for stealth or external tracking) and submit it via `/rig-gaps`.
+target for stealth or external tracking) and submit it via `/rig-self-feedback`.

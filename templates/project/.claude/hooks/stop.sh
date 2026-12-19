@@ -12,7 +12,7 @@
 #   SessionEnd (fires once when the session truly terminates)
 #     Source values:
 #       logout / prompt_input_exit — user closed the session
-#           Write .wrap-needed if /rig-wrap hasn't run and the session had meaningful
+#           Write .wrap-needed if /rig-session-end hasn't run and the session had meaningful
 #           commits. Create a minimal checkpoint only if no snapshot exists.
 #           Mark session file ended-no-wrap.
 #           Clean /tmp UUID sentinel and compact checkpoint.
@@ -104,7 +104,7 @@ case "$SOURCE" in
         RIG_SESSION_FILE="$SESSION_FILE" "$REPO/bin/rig" session obligation mark --kind wrap --json >/dev/null 2>&1 || return
       else
         # Legacy sessions have no exact native binding. Preserve the unscoped
-        # reminder for explicit migration/adoption by a later /rig-wrap.
+        # reminder for explicit migration/adoption by a later /rig-session-end.
         write_unscoped_wrap_needed legacy
       fi
       echo "[$(date +%H:%M:%S)] SESSION_END: .wrap-needed written (${reason})" \
@@ -169,8 +169,8 @@ PY
       draft=$(mktemp "${TMPDIR:-/tmp}/rig-snapshot-stop.XXXXXX") || return
       # Codex runs this hook through its adapter with RIG_AGENT=codex.
       case "${RIG_AGENT:-claude}" in
-        codex) wrap_invocation='$rig-wrap' ;;
-        claude|opencode) wrap_invocation='/rig-wrap' ;;
+        codex) wrap_invocation='$rig-session-end' ;;
+        claude|opencode) wrap_invocation='/rig-session-end' ;;
         *) wrap_invocation='the wrap workflow' ;;
       esac
       {

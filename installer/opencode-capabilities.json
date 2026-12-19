@@ -39,8 +39,8 @@
       "id": "resolution",
       "status": "delivered",
       "evidence": "templates/project/bin/rig-session-resolve.py:1",
-      "consumer": "bin/rig session resolve|current; /rig-wrap, /rig-handoff, /rig-session-name",
-      "reason": "The resolver maps OPENCODE_SESSION_ID to the bound native ID and returns an exact active record; /rig-wrap, /rig-handoff, and /rig-session-name run when session current --json returns that record. The command artifacts themselves are the wrap_command row. No identity is inferred from a PID, title, branch, or transcript.",
+      "consumer": "bin/rig session resolve|current; /rig-session-end, /rig-handoff, /rig-session-name",
+      "reason": "The resolver maps OPENCODE_SESSION_ID to the bound native ID and returns an exact active record; /rig-session-end, /rig-handoff, and /rig-session-name run when session current --json returns that record. The command artifacts themselves are the wrap_command row. No identity is inferred from a PID, title, branch, or transcript.",
       "claim_terms": [
         "session resolution",
         "exact resolution",
@@ -141,19 +141,19 @@
     {
       "id": "wrap_command",
       "status": "delivered",
-      "evidence": "templates/project/.claude/commands/rig-wrap.md:1",
-      "consumer": "generated .opencode/commands/rig-wrap.md and .opencode/skills/rig-wrap/SKILL.md",
-      "reason": "The canonical /rig-wrap command renders into the OpenCode command and skill with no entry gate. It runs when session current --json returns an exact active record.",
+      "evidence": "templates/project/.claude/commands/rig-session-end.md:1",
+      "consumer": "generated .opencode/commands/rig-session-end.md and .opencode/skills/rig-session-end/SKILL.md",
+      "reason": "The canonical /rig-session-end command renders into the OpenCode command and skill with no entry gate. It runs when session current --json returns an exact active record.",
       "claim_terms": [
-        "/rig-wrap",
+        "/rig-session-end",
         "wrap command"
       ],
-      "boundary_delivery": "The `/rig-wrap` command renders into the OpenCode command and skill set.",
-      "boundary_denial": "the /rig-wrap command is unavailable",
+      "boundary_delivery": "The `/rig-session-end` command renders into the OpenCode command and skill set.",
+      "boundary_denial": "the /rig-session-end command is unavailable",
       "denial_phrases": [
         "wrap is unavailable",
         "wrap command is unavailable",
-        "/rig-wrap` is unavailable"
+        "/rig-session-end` is unavailable"
       ]
     },
     {

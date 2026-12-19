@@ -72,14 +72,14 @@ PY
   grep -Fq 'Use the agent upgrade path when you want semantic convergence' "$REPO_ROOT/README.md"
 }
 
-@test "UPGRADE_WORKFLOW global gate matches rig-upgrade Phase 4 and names resolved paths" {
+@test "UPGRADE_WORKFLOW global gate matches rig-self-upgrade Phase 4 and names resolved paths" {
   # UPGRADE_WORKFLOW.md is shipped template prose and the fallback authority
-  # when the rig-upgrade command is unavailable. It must apply the same gate as
+  # when the rig-self-upgrade command is unavailable. It must apply the same gate as
   # Phase 4 (#908, #830): the refresh target comes from the global manifests
   # that exist, not from the recorded selection alone. Both gate blocks are
   # executed against the same seeded tree so they cannot diverge again.
   python3 - "$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md" \
-    "$REPO_ROOT/templates/project/.claude/commands/rig-upgrade.md" <<'PY'
+    "$REPO_ROOT/templates/project/.claude/commands/rig-self-upgrade.md" <<'PY'
 import json
 import os
 import pathlib
@@ -173,8 +173,8 @@ workflow_gate = block_with(
 )
 phase4_gate = block_with(
     command_blocks,
-    "rig-upgrade Phase 4 gate: which global layers exist",
-    "rig-upgrade Phase 4 gate",
+    "rig-self-upgrade Phase 4 gate: which global layers exist",
+    "rig-self-upgrade Phase 4 gate",
 )
 
 
@@ -532,7 +532,7 @@ PY
 }
 
 @test "README documents RIG_INSTALLER_SRC used by the upgrade commands" {
-  grep -q 'RIG_INSTALLER_SRC' "$REPO_ROOT/templates/global/commands/rig-upgrade.md"
+  grep -q 'RIG_INSTALLER_SRC' "$REPO_ROOT/templates/global/commands/rig-self-upgrade.md"
   grep -q 'export RIG_INSTALLER_SRC=/path/to/the-rig' "$REPO_ROOT/README.md"
   grep -q 'not by `install.sh` itself' "$REPO_ROOT/README.md"
   run grep -n 'RIG_INSTALLER_SRC' "$REPO_ROOT/install.sh"
@@ -749,7 +749,7 @@ for number, line in enumerate(doc.splitlines(), 1):
 for number, line in enumerate(doc.splitlines(), 1):
     if "install.sh" in line and "--scope" in line:
         raise SystemExit(
-            f"line {number}: --scope is a /rig-upgrade flag, not an install.sh flag"
+            f"line {number}: --scope is a /rig-self-upgrade flag, not an install.sh flag"
         )
 
 if not re.search(r"`--strategy interactive`\s+still prompts per file", doc):

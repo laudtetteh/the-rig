@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- Component naming pass (#1146): 21 project commands renamed to intuitive, family-consistent names, including `/rig-cli`, `/rig-self-doctor`, `/rig-memory-check`, `/rig-self-task-status`, and `/rig-self-version`, with generated Codex/OpenCode mirrors, help tables, Rig Tips, docs, tests, snapshots, installer prose, settings, capability evidence, and rename/retirement/rollback mappings updated. `RENAMED_RIG_ARTIFACTS` retires unchanged old command paths to their final successors, while customized old files are preserved for review. See `docs/naming-conventions.md` for the complete mapping and families. `rig-learn`, `rig-redteam`, and `rig-skills` are kept; CLI verbs, helper script filenames, global skills, and user-facing environment variables are unchanged.
+
 ## [1.40.0] — 2026-12-17
 
 ### Added

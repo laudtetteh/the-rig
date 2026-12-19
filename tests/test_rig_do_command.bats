@@ -2,18 +2,18 @@
 #
 # tests/test_rig_do_command.bats — the CLI-as-skills contract (#805).
 #
-# `/rig-do` is the universal passthrough that keeps 100% of `bin/rig` reachable
+# `/rig-cli` is the universal passthrough that keeps 100% of `bin/rig` reachable
 # from a skill, and the curated commands are thin adapters for high-frequency
 # verbs. The invariants worth guarding are not cosmetic:
 #
-#   1. Every verb `usage()` advertises has a row in `/rig-do`'s JSON-support
+#   1. Every verb `usage()` advertises has a row in `/rig-cli`'s JSON-support
 #      matrix. The table is what makes `--json` injection safe; a verb with no
 #      row could be broken by an injected flag, so coverage is asserted as an
 #      exact set, not as "the passthrough reaches it". The passthrough handles
 #      verbs this file has not learned about by forwarding them without
 #      `--json`, but that fallback is only safe because the table is complete.
 #   2. Every curated command resolves the repository-local CLI, accepts
-#      `-- <raw args>`, and points at `/rig-do` for anything it does not cover.
+#      `-- <raw args>`, and points at `/rig-cli` for anything it does not cover.
 #   3. `--help` delegates to the CLI, and launchers are printed, never executed.
 #
 # The coverage assertion is proved non-vacuous in the last test by feeding the
@@ -22,19 +22,19 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 COMMAND_DIR="$REPO_ROOT/templates/project/.claude/commands"
-RIG_DO="$COMMAND_DIR/rig-do.md"
+RIG_DO="$COMMAND_DIR/rig-cli.md"
 
-CURATED="rig-doctor rig-worktree rig-memory rig-task-inventory rig-version"
+CURATED="rig-self-doctor rig-worktree rig-memory-check rig-self-task-status rig-self-version"
 
-@test "rig-do: command file exists with the adapter heading and a coverage table" {
+@test "rig-cli: command file exists with the adapter heading and a coverage table" {
   [ -f "$RIG_DO" ]
-  [ "$(head -1 "$RIG_DO")" = "# Command: /rig-do" ]
+  [ "$(head -1 "$RIG_DO")" = "# Command: /rig-cli" ]
   grep -q '^## ' "$RIG_DO"
   grep -Fq '## Output mode' "$RIG_DO"
   grep -Fq '## Launchers' "$RIG_DO"
 }
 
-@test "rig-do: every usage() verb has exactly one JSON-support row" {
+@test "rig-cli: every usage() verb has exactly one JSON-support row" {
   run python3 - "$REPO_ROOT" "$RIG_DO" <<'PY'
 import pathlib
 import re
@@ -59,7 +59,7 @@ if not verbs:
 
 rows = re.findall(r"^\| `([a-z][a-z0-9 -]*)` \| (yes|no|n/a) \|", command, re.M)
 if not rows:
-    raise SystemExit("no JSON-support table rows in rig-do.md")
+    raise SystemExit("no JSON-support table rows in rig-cli.md")
 listed = [verb for verb, _ in rows]
 values = {verb: value for verb, value in rows}
 
@@ -96,12 +96,12 @@ if problems:
 # The table alone is not the passthrough contract: the command must also say
 # that unknown arguments are forwarded untouched, so no flag is filtered.
 if "Every argument and flag is passed through verbatim" not in command:
-    raise SystemExit("rig-do.md lost the verbatim passthrough sentence")
+    raise SystemExit("rig-cli.md lost the verbatim passthrough sentence")
 PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
 
-@test "rig-do: -- forwarding, narrow --json injection, and --help delegation are documented" {
+@test "rig-cli: -- forwarding, narrow --json injection, and --help delegation are documented" {
   run python3 - "$RIG_DO" <<'PY'
 import pathlib
 import re
@@ -123,13 +123,13 @@ required = [
 ]
 missing = [phrase for phrase in required if phrase not in text]
 if missing:
-    raise SystemExit("rig-do.md no longer states:\n" + "\n".join(missing))
+    raise SystemExit("rig-cli.md no longer states:\n" + "\n".join(missing))
 PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
 
-@test "rig-do: injected --json lands before a forwarded literal -- and the form parses" {
-  # D1 regression: the documented `/rig-do session-name set -- -- -name` must
+@test "rig-cli: injected --json lands before a forwarded literal -- and the form parses" {
+  # D1 regression: the documented `/rig-cli session-name set -- -- -name` must
   # become `session-name set --json -- -name`. Appending --json after the
   # arguments makes the CLI treat it as a second positional and exit 64.
   local project="$BATS_TEST_TMPDIR/cli"
@@ -150,7 +150,7 @@ PY
   [ "$status" -eq 64 ] || { echo "appended --json unexpectedly parsed"; return 1; }
 }
 
-@test "rig-do: launchers are printed and explicitly never executed" {
+@test "rig-cli: launchers are printed and explicitly never executed" {
   grep -Fq 'never execute them' "$RIG_DO"
   grep -Fq 'A skill cannot start the' "$RIG_DO"
   grep -Fq 'session it is running inside' "$RIG_DO"
@@ -173,7 +173,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-do: uses the repository-local CLI, never a bare rig" {
+@test "rig-cli: uses the repository-local CLI, never a bare rig" {
   grep -Fq 'REPO="$(git rev-parse --show-toplevel)"' "$RIG_DO"
   grep -Fq '"$REPO/bin/rig"' "$RIG_DO"
   run python3 - "$RIG_DO" <<'PY'
@@ -183,12 +183,12 @@ import sys
 
 text = re.sub(r"\s+", " ", pathlib.Path(sys.argv[1]).read_text())
 if 'Call `"$REPO/bin/rig"`, never a global `rig`' not in text:
-    raise SystemExit("rig-do.md lost its repository-local CLI rule")
+    raise SystemExit("rig-cli.md lost its repository-local CLI rule")
 PY
   [ "$status" -eq 0 ]
 }
 
-@test "curated commands: each resolves the CLI, forwards --, and points at /rig-do" {
+@test "curated commands: each resolves the CLI, forwards --, and points at /rig-cli" {
   local name file
   for name in $CURATED; do
     file="$COMMAND_DIR/$name.md"
@@ -198,7 +198,7 @@ PY
     grep -Fq '"$REPO/bin/rig"' "$file" || { echo "$name.md does not call the repository CLI"; return 1; }
     grep -Fq -- '-- <raw args>' "$file" || { echo "$name.md does not document -- forwarding"; return 1; }
     grep -Fq 'forwards everything after `--` verbatim' "$file" || { echo "$name.md does not forward raw args verbatim"; return 1; }
-    grep -Fq '/rig-do' "$file" || { echo "$name.md does not offer /rig-do for the rest"; return 1; }
+    grep -Fq '/rig-cli' "$file" || { echo "$name.md does not offer /rig-cli for the rest"; return 1; }
     grep -Fq -- '--help' "$file" || { echo "$name.md does not document --help delegation"; return 1; }
     grep -Fq 'never a global `rig`' "$file" || { echo "$name.md does not forbid a global rig"; return 1; }
   done
@@ -242,11 +242,11 @@ import sys
 
 commands = pathlib.Path(sys.argv[1])
 expected = {
-    "rig-doctor": {"doctor", "doctor fix"},
+    "rig-self-doctor": {"doctor", "doctor fix"},
     "rig-worktree": {"worktree bootstrap"},
-    "rig-memory": {"memory validate", "memory repair-markers"},
-    "rig-task-inventory": {"task inventory"},
-    "rig-version": {"version"},
+    "rig-memory-check": {"memory validate", "memory repair-markers"},
+    "rig-self-task-status": {"task inventory"},
+    "rig-self-version": {"version"},
 }
 invocation = re.compile(r'"\$REPO/bin/rig" ([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)?)(?=\s|$)')
 for name, verbs in expected.items():
@@ -267,12 +267,12 @@ PY
   if [ "$status" -ne 0 ]; then printf '%s\n' "$output"; return 1; fi
 }
 
-@test "curated commands: /rig-doctor and /rig-task-inventory state their distinctions" {
-  grep -Fq 'Distinct from `/rig-status --health`' "$COMMAND_DIR/rig-doctor.md"
-  grep -Fq 'dashboard' "$COMMAND_DIR/rig-doctor.md"
-  grep -Fq 'Distinct from `/rig-task`' "$COMMAND_DIR/rig-task-inventory.md"
-  grep -Fq 'intake' "$COMMAND_DIR/rig-task-inventory.md"
-  grep -Fq 'Distinct from `/rig-upgrade --version`' "$COMMAND_DIR/rig-version.md"
+@test "curated commands: /rig-self-doctor and /rig-self-task-status state their distinctions" {
+  grep -Fq 'Distinct from `/rig-status --health`' "$COMMAND_DIR/rig-self-doctor.md"
+  grep -Fq 'dashboard' "$COMMAND_DIR/rig-self-doctor.md"
+  grep -Fq 'Distinct from `/rig-task`' "$COMMAND_DIR/rig-self-task-status.md"
+  grep -Fq 'intake' "$COMMAND_DIR/rig-self-task-status.md"
+  grep -Fq 'Distinct from `/rig-self-upgrade --version`' "$COMMAND_DIR/rig-self-version.md"
 }
 
 @test "rig-help: lists the new commands and keeps the directly-run CLI section honest" {
@@ -284,24 +284,24 @@ import sys
 commands = pathlib.Path(sys.argv[1])
 help_text = (commands / "rig-help.md").read_text()
 
-new_names = ["rig-do", "rig-doctor", "rig-worktree", "rig-memory",
-             "rig-task-inventory", "rig-version"]
+new_names = ["rig-cli", "rig-self-doctor", "rig-worktree", "rig-memory-check",
+             "rig-self-task-status", "rig-self-version"]
 listed = set(re.findall(r"^\| `/([a-z-]+)(?: <[^`]+>)?` \|", help_text, re.M))
 missing = [name for name in new_names if name not in listed]
 if missing:
     raise SystemExit("rig-help omits: " + ", ".join(missing))
 
 flat = " ".join(help_text.split())
-if not re.search(r"Every runnable verb below.{0,140}?reachable through `/rig-do", flat):
-    raise SystemExit("rig-help does not advertise /rig-do over the CLI table")
+if not re.search(r"Every runnable verb below.{0,140}?reachable through `/rig-cli", flat):
+    raise SystemExit("rig-help does not advertise /rig-cli over the CLI table")
 if "launchers are the exception" not in flat:
     raise SystemExit("rig-help no longer states the launcher exception")
-for name in ("rig-doctor", "rig-worktree", "rig-memory", "rig-task-inventory", "rig-version"):
+for name in ("rig-self-doctor", "rig-worktree", "rig-memory-check", "rig-self-task-status", "rig-self-version"):
     if f"`/{name}`" not in help_text:
         raise SystemExit(f"rig-help CLI notes never point at /{name}")
 
 row = next(line for line in help_text.splitlines() if line.startswith("| `rig sprint` |"))
-for term in ("/rig-do sprint", "/rig-sprint", "durable sprint state"):
+for term in ("/rig-cli sprint", "/rig-sprint", "durable sprint state"):
     if term not in row:
         raise SystemExit(f"rig sprint row lost {term}: {row}")
 PY
@@ -313,12 +313,12 @@ PY
   local readme="$REPO_ROOT/README.md"
   local changelog="$REPO_ROOT/CHANGELOG.md"
   local name
-  for name in rig-do rig-doctor rig-worktree rig-memory rig-task-inventory rig-version; do
+  for name in rig-cli rig-self-doctor rig-worktree rig-memory-check rig-self-task-status rig-self-version; do
     grep -Fq "| \`/$name" "$docs" || { echo "how-it-works omits /$name"; return 1; }
     grep -Fq "/$name" "$readme" || { echo "README omits /$name"; return 1; }
     grep -Fq "/$name" "$changelog" || { echo "CHANGELOG omits /$name"; return 1; }
   done
-  grep -Fq '/rig-do <verb> [args...]' "$readme"
+  grep -Fq '/rig-cli <verb> [args...]' "$readme"
   grep -Fq '#805' "$changelog"
 }
 
@@ -392,6 +392,6 @@ PY
     run awk -v n="$name" 'NF == 2 && $1 !~ /^#/ && $2 == n { print }' "$reserved"
     [ -z "$output" ] || { echo "$name is reserved by a provider"; return 1; }
     [ "$name" != sessions ] || { echo "sessions is taken by /rig-sessions"; return 1; }
-    [ "$name" != sweep ] || { echo "sweep is taken by /rig-sweep"; return 1; }
+    [ "$name" != sweep ] || { echo "sweep is taken by /rig-loose-ends"; return 1; }
   done
 }

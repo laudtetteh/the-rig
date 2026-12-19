@@ -113,7 +113,7 @@ def protected_forms(root):
 def looks_executable(body):
     # An untagged fence runs when its first meaningful line is a command, not a
     # usage line, a report heading, or a table. The review named the bare block
-    # in rig-wrap.md as one that executes; this is the general form.
+    # in rig-session-end.md as one that executes; this is the general form.
     lines = [line for line in body.splitlines()
              if line.strip() and not line.strip().startswith("#")]
     if not lines:

@@ -17,11 +17,11 @@ That is deliberately not the same as review *independence*. This repository
 records reviews as PR comments, not GitHub review submissions, and a
 single-account repository cannot approve its own PR. Requiring `APPROVED` would
 therefore fail every compliant PR. Independence remains the maintainer's rule
-(see `rig-watch.md`'s merge gate); this script proves the label, required
+(see `rig-watch-ci.md`'s merge gate); this script proves the label, required
 classification labels, and the recorded review head agree.
 
 A record is a line naming either accepted spelling -- `Reviewed commit: <sha>`
-(shipped in `rig-review.md` and `rig-watch.md`) or `Reviewed-SHA: <sha>` -- in
+(shipped in `rig-review-diff.md` and `rig-watch-ci.md`) or `Reviewed-SHA: <sha>` -- in
 the PR body, a PR comment, or a review body. Backticks, bold and a leading list
 bullet around the keyword are tolerated. The newest record must name the head;
 comments use `createdAt` and review bodies use `submittedAt` to order records,
@@ -53,7 +53,7 @@ import sys
 
 # "Reviewed commit:" and "Reviewed-SHA:" on their own line, with optional list
 # bullet and markdown decoration around the keyword. The SHA may carry further
-# prose after it (rig-review.md appends the subject), so no end anchor.
+# prose after it (rig-review-diff.md appends the subject), so no end anchor.
 RECORD_RE = re.compile(
     r"(?im)^[ \t]*(?:[-*+][ \t]+)?[*_`]*"
     r"Reviewed(?:[ -](?:SHA|commit))[*_`]*:"

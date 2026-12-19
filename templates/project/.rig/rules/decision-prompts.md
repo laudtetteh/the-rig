@@ -85,7 +85,7 @@ question tool; the tool renders a real choice UI and is always preferred.
 ## Action lists
 
 A command that produces several possible follow-up actions (for example
-`rig-sweep` and `rig-learn`) ends with a multi-select action list, not a
+`rig-loose-ends` and `rig-learn`) ends with a multi-select action list, not a
 single decision. A tracker action in the list must carry exact tracker write
 approval before it runs, and selecting `all` never supplies that approval. The
 example below is illustrative and does not authorize a write:

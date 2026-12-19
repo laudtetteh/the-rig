@@ -62,8 +62,8 @@ claude_global_root = provider_root("CLAUDE_CONFIG_DIR", ".claude")
 codex_global_root = provider_root("CODEX_HOME", ".agents")
 
 OPT_IN_COMPONENTS = {
-    "feature-docs": {"rig-doc-feature", "rig-doc-list", "rig-feature-context", "rig-refresh-feature-doc"},
-    "contribute": {"rig-gaps", "rig-propose"},
+    "feature-docs": {"rig-doc-write", "rig-doc-list", "rig-doc-load", "rig-doc-refresh"},
+    "contribute": {"rig-self-feedback", "rig-self-improve"},
 }
 FLAG = {"feature-docs": "--feature-docs", "contribute": "--contribute"}
 

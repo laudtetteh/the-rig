@@ -542,11 +542,11 @@ no operation and no report. Derive the path from the baseline tier's
 `.rig-manifest`: pick the first owned `.claude/commands/*.md` entry that also
 exists in the target template set, and assert the choice is non-empty. That
 intersection is non-empty and verified for the current pair — on a default
-`v1.27.1` install the commands shared with `HEAD` are `rig-help.md`,
-`rig-status.md`, and `rig-upgrade.md`. The template intersection is larger
-(`rig-gaps.md` and `rig-propose.md` also exist in both template sets), but those
-paths are not in the default `v1.27.1` manifest, so they are not valid forcing
-targets. Use the manifest intersection, not the template intersection.
+`v1.27.1` install the commands shared with `HEAD` are `rig-help.md` and
+`rig-status.md`. The old `rig-upgrade.md`, `rig-gaps.md`, and `rig-propose.md`
+paths were renamed on `HEAD` to `rig-self-upgrade.md`, `rig-self-feedback.md`,
+and `rig-self-improve.md`, so they are not shared paths. Use the manifest
+intersection, not the template intersection.
 
 **Evidence discovery.** Do not hardcode the backup roots either; they differ by
 tracking mode and by layer, and the observed set is not the whole set. The
@@ -766,14 +766,13 @@ tests nothing about drift.
      untracked artifact rather than treating it as a rename.
 3. The `T0` `L` subset must include at least one command path **shared with
    `HEAD`** (for the current pair, the default `v1.27.1` manifest intersection is
-   `rig-help.md`, `rig-status.md`, `rig-upgrade.md`) in addition to the renamed
-   `task.md`. The template intersection is wider (`rig-gaps.md`,
-   `rig-propose.md`), but the default install does not ship them, so they are not
-   valid forcing targets. Without a real shared path, A3's forcing step has
-   nothing that survives both the baseline and the target, and the `L`
-   `none`/`overlapping` cases exercise a file set nobody ships. The subset must
-   also carry the pre-split global brain artifact that `#925`'s first migration
-   moves.
+   `rig-help.md` and `rig-status.md`) in addition to the renamed
+   `task.md`. The old `rig-upgrade.md`, `rig-gaps.md`, and `rig-propose.md`
+   paths were renamed on `HEAD`, so they are no longer shared paths. Without a
+   real shared path, A3's forcing step has nothing that survives both the
+   baseline and the target, and the `L` `none`/`overlapping` cases exercise a
+   file set nobody ships. The subset must also carry the pre-split global brain
+   artifact that `#925`'s first migration moves.
 4. A tag that differs only in `VERSION` is a builder bug; the fixture
    self-check in §4.3 fails it.
 5. The baseline install runs `--strategy merge` against the baseline tag — a

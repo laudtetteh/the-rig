@@ -1,23 +1,23 @@
 #!/usr/bin/env bats
 #
-# tests/test_rig_sweep_command.bats — contract for `/rig-sweep` (#806).
+# tests/test_rig_sweep_command.bats — contract for `/rig-loose-ends` (#806).
 #
 # The command is a post-work omission audit. These tests pin the properties
 # that make it safe to hand to another agent: a read-only contract, the exact
 # verification commands it claims to run, a filing step that cannot fire
 # without per-issue approval, and a header that cannot be confused with
-# `/rig-gaps` or `/rig-audit`.
+# `/rig-self-feedback` or `/rig-audit-claims`.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-sweep.md"
+COMMAND="$REPO_ROOT/templates/project/.claude/commands/rig-loose-ends.md"
 
-@test "rig-sweep: canonical command file exists with the adapter heading" {
+@test "rig-loose-ends: canonical command file exists with the adapter heading" {
   [ -f "$COMMAND" ]
-  [ "$(head -1 "$COMMAND")" = "# Command: /rig-sweep" ]
+  [ "$(head -1 "$COMMAND")" = "# Command: /rig-loose-ends" ]
   grep -q '^## ' "$COMMAND"
 }
 
-@test "rig-sweep: read-only contract is explicit and precedes the filing step" {
+@test "rig-loose-ends: read-only contract is explicit and precedes the filing step" {
   grep -Fq '## Read-only contract' "$COMMAND"
   grep -Fq 'Steps 1–7 are **read-only**' "$COMMAND"
   grep -Fq 'Do not create, edit, comment on, label, close, or reopen any GitHub issue or PR.' "$COMMAND"
@@ -37,7 +37,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: names the verification commands it claims to run" {
+@test "rig-loose-ends: names the verification commands it claims to run" {
   for expected in \
     'git status --porcelain=v1' \
     'git worktree list --porcelain' \
@@ -55,7 +55,7 @@ PY
   grep -Fq '## Commands this audit runs' "$COMMAND"
 }
 
-@test "rig-sweep: command ledger lists every verification command it relies on" {
+@test "rig-loose-ends: command ledger lists every verification command it relies on" {
   run python3 - "$COMMAND" <<'PY'
 import pathlib
 import sys
@@ -90,7 +90,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: contains no unguarded write anywhere in its fenced commands" {
+@test "rig-loose-ends: contains no unguarded write anywhere in its fenced commands" {
   run python3 - "$COMMAND" <<'PY'
 import pathlib
 import re
@@ -132,7 +132,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: read-only ban list is pinned, not incidental prose" {
+@test "rig-loose-ends: read-only ban list is pinned, not incidental prose" {
   grep -Fq 'Do not create, edit, comment on, label, close, or reopen any GitHub issue or PR.' "$COMMAND"
   grep -Fq 'Do not edit repository files, task files, or Rig memory.' "$COMMAND"
   grep -Fq 'Do not create, switch, or delete branches; do not commit, push, tag, or open a PR.' "$COMMAND"
@@ -142,7 +142,7 @@ PY
   grep -Fq 'never run `doctor fix`' "$COMMAND"
 }
 
-@test "rig-sweep: filing requires per-issue exact approval and forbids silent creation" {
+@test "rig-loose-ends: filing requires per-issue exact approval and forbids silent creation" {
   grep -Fq 'Exact tracker write approval' "$COMMAND"
   grep -Fq 'One issue at a time.' "$COMMAND"
   grep -Fq 'If the proposal changes after approval, show it again and get a new approval.' "$COMMAND"
@@ -151,7 +151,7 @@ PY
   grep -Fq 'gh issue list --state all --search' "$COMMAND"
 }
 
-@test "rig-sweep: refuses to invent findings and treats unknowns separately" {
+@test "rig-loose-ends: refuses to invent findings and treats unknowns separately" {
   grep -Fq 'Never add a finding to make the report look thorough' "$COMMAND"
   grep -Fq 'An empty finding section is a valid and expected result.' "$COMMAND"
   grep -Fq '## What could not be determined' "$COMMAND"
@@ -160,7 +160,7 @@ PY
   grep -Fq 'This is its own section, never folded into the findings' "$COMMAND"
 }
 
-@test "rig-sweep: ranks by blast radius, not by category" {
+@test "rig-loose-ends: ranks by blast radius, not by category" {
   run python3 - "$COMMAND" <<'PY'
 import pathlib
 import sys
@@ -178,12 +178,12 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: is visibly distinct from rig-gaps and rig-audit" {
-  grep -Fq 'Distinct from `/rig-gaps`' "$COMMAND"
-  grep -Fq 'Distinct from `/rig-audit`' "$COMMAND"
+@test "rig-loose-ends: is visibly distinct from rig-self-feedback and rig-audit-claims" {
+  grep -Fq 'Distinct from `/rig-self-feedback`' "$COMMAND"
+  grep -Fq 'Distinct from `/rig-audit-claims`' "$COMMAND"
   grep -Fq "does not read or write \`RIG_GAPS.md\`" "$COMMAND"
   grep -Fq 'what was never claimed, never filed, or left dirty' "$COMMAND"
-  grep -Fq '| `/rig-sweep` | What did we assert, file, leave dirty, and never track? |' "$COMMAND"
+  grep -Fq '| `/rig-loose-ends` | What did we assert, file, leave dirty, and never track? |' "$COMMAND"
   run python3 - "$COMMAND" <<'PY'
 import pathlib
 import sys
@@ -191,13 +191,13 @@ import sys
 text = pathlib.Path(sys.argv[1]).read_text()
 header = text.split("## Read-only contract", 1)[0]
 assert "post-work omission audit" in header
-assert "friction" in header, "rig-gaps distinction must name workflow friction"
-assert "claimed fixes" in header, "rig-audit distinction must name claimed fixes"
+assert "friction" in header, "rig-self-feedback distinction must name workflow friction"
+assert "claimed fixes" in header, "rig-audit-claims distinction must name claimed fixes"
 PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: discovers related projects from Rig indexes, never a hardcoded list" {
+@test "rig-loose-ends: discovers related projects from Rig indexes, never a hardcoded list" {
   grep -Fq 'Do not hardcode a machine' "$COMMAND"
   grep -Fq 'coverage.projects_roots' "$COMMAND"
   grep -Fq 'coverage.scopes[]' "$COMMAND"
@@ -209,7 +209,7 @@ PY
   [ "$status" -ne 0 ]
 }
 
-@test "rig-sweep: session window uses real record fields, not the resolve payload" {
+@test "rig-loose-ends: session window uses real record fields, not the resolve payload" {
   grep -Fq 'Record `confidence`, `state`, and `session_file`.' "$COMMAND"
   grep -Fq '`created_at` for the start, then `updated_at` (preferred) or `lifecycle.last_event_at` for the latest activity' "$COMMAND"
   grep -Fq 'the index also prefers `updated_at` over `last_event_at`' "$COMMAND"
@@ -219,7 +219,7 @@ PY
   [ "$status" -ne 0 ]
 }
 
-@test "rig-sweep: tracker steps respect issue-tracking and never assume GitHub" {
+@test "rig-loose-ends: tracker steps respect issue-tracking and never assume GitHub" {
   grep -Fq 'TRACKER=$(sed -n' "$COMMAND"
   grep -Fq 'TRACKER=${TRACKER:-github}' "$COMMAND"
   grep -Fq '## Tracker coverage' "$COMMAND"
@@ -230,7 +230,7 @@ PY
   grep -Fq 'Never treat the field name as proof the tracker is GitHub.' "$COMMAND"
 }
 
-@test "rig-sweep: documented commented config lines parse like the Rig's own reader" {
+@test "rig-loose-ends: documented commented config lines parse like the Rig's own reader" {
   local project="$BATS_TEST_TMPDIR/config-project"
   mkdir -p "$project"
   cat > "$project/CLAUDE.md" <<'MD'
@@ -261,7 +261,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "rig-sweep: non-zero session-index status is a completed query" {
+@test "rig-loose-ends: non-zero session-index status is a completed query" {
   grep -Fq 'A non-zero exit with a complete payload is a completed query, not a failed one.' "$COMMAND"
   grep -Fq 'exits `0` when `errors` is empty and `2` when it is not' "$COMMAND"
   grep -Fq 'do not skip this step because the exit status was 2' "$COMMAND"
@@ -270,13 +270,13 @@ PY
   grep -Fq 'session index --json --project current' "$COMMAND"
 }
 
-@test "rig-sweep: unsweepable rows and worktree duplicates are handled explicitly" {
+@test "rig-loose-ends: unsweepable rows and worktree duplicates are handled explicitly" {
   grep -Fq 'Skip `project: null` rows' "$COMMAND"
   grep -Fq 'record without a checkout' "$COMMAND"
   grep -Fq 'Dedupe by `project_identity`' "$COMMAND"
 }
 
-@test "rig-sweep: report vocabulary is mapped and version/label helpers are safe" {
+@test "rig-loose-ends: report vocabulary is mapped and version/label helpers are safe" {
   grep -Fq 'The two vocabularies map directly' "$COMMAND"
   grep -Fq '`verified-by-inspection` means you read the exact file' "$COMMAND"
   grep -Fq 'print("cannot determine")' "$COMMAND"
@@ -287,7 +287,7 @@ PY
   grep -Fq 'not installed (no global manifest at the resolved provider root)' "$COMMAND"
 }
 
-@test "rig-sweep: the global-layer check reads the resolved provider roots" {
+@test "rig-loose-ends: the global-layer check reads the resolved provider roots" {
   local block="$BATS_TEST_TMPDIR/global-layer.sh"
   python3 - "$COMMAND" "$block" <<'PY'
 import pathlib, sys
@@ -327,7 +327,7 @@ PY
   [[ "$output" == *"$home/.claude/.rig-global-manifest: unknown (text or unreadable manifest"* ]] || false
 }
 
-@test "rig-sweep: the global-layer version compares numerically and prefers the run stamp (#871)" {
+@test "rig-loose-ends: the global-layer version compares numerically and prefers the run stamp (#871)" {
   local block="$BATS_TEST_TMPDIR/global-layer-version.sh"
   python3 - "$COMMAND" "$block" <<'PY'
 import pathlib, sys
@@ -380,36 +380,36 @@ PY
   [[ "$output" == *"$root/.rig-global-manifest: 1.11.0"* ]] || false
 }
 
-@test "rig-sweep: Codex and OpenCode generators accept the canonical file" {
+@test "rig-loose-ends: Codex and OpenCode generators accept the canonical file" {
   local codex="$BATS_TEST_TMPDIR/codex" opencode="$BATS_TEST_TMPDIR/opencode"
   run python3 "$REPO_ROOT/installer/generate-codex-skills.py" \
     --output "$codex" --base-branch main "$COMMAND"
   [ "$status" -eq 0 ]
-  grep -Fq '## Read-only contract' "$codex/rig-sweep/references/command.md"
+  grep -Fq '## Read-only contract' "$codex/rig-loose-ends/references/command.md"
 
   run env PYTHONPATH="$REPO_ROOT/installer" python3 \
     "$REPO_ROOT/installer/generate-opencode-commands.py" \
     --output "$opencode" --base-branch main "$COMMAND"
   [ "$status" -eq 0 ]
-  grep -Fq '## Read-only contract' "$opencode/rig-sweep.md"
+  grep -Fq '## Read-only contract' "$opencode/rig-loose-ends.md"
 }
 
-@test "rig-help and how-it-works list rig-sweep next to rig-gaps" {
+@test "rig-help and how-it-works list rig-loose-ends next to rig-self-feedback" {
   run python3 - "$REPO_ROOT/templates/project/.claude/commands/rig-help.md" \
     "$REPO_ROOT/docs/how-it-works.md" <<'PY'
 import pathlib
 import sys
 
 help_text, docs = (pathlib.Path(p).read_text() for p in sys.argv[1:3])
-assert "| `/rig-sweep` |" in help_text
-help_line = next(line for line in help_text.splitlines() if line.startswith("| `/rig-sweep` |"))
+assert "| `/rig-loose-ends` |" in help_text
+help_line = next(line for line in help_text.splitlines() if line.startswith("| `/rig-loose-ends` |"))
 assert "Post-work omission audit" in help_line
-assert "`/rig-gaps`" in help_line and "`/rig-audit`" in help_line
+assert "`/rig-self-feedback`" in help_line and "`/rig-audit-claims`" in help_line
 
-docs_line = next(line for line in docs.splitlines() if line.startswith("| `/rig-sweep`"))
+docs_line = next(line for line in docs.splitlines() if line.startswith("| `/rig-loose-ends`"))
 assert "Post-work omission audit" in docs_line
-assert "`/rig-gaps`" in docs_line and "`/rig-audit`" in docs_line
+assert "`/rig-self-feedback`" in docs_line and "`/rig-audit-claims`" in docs_line
 PY
   [ "$status" -eq 0 ]
-  grep -n '/rig-gaps' "$REPO_ROOT/docs/how-it-works.md" >/dev/null
+  grep -n '/rig-self-feedback' "$REPO_ROOT/docs/how-it-works.md" >/dev/null
 }

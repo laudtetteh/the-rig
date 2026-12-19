@@ -370,7 +370,7 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
+  [ ! -f "$tmpdir/.claude/commands/rig-doc-write.md" ]
   [ ! -f "$tmpdir/docs/INDEX.md" ]
   rm -rf "$tmpdir"
 }
@@ -381,7 +381,7 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo --feature-docs 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-doc-write.md" ]
   [ -f "$tmpdir/docs/INDEX.md" ]
   grep -Fq '[`features/README.md`](features/README.md)' "$tmpdir/docs/INDEX.md"
   rm -rf "$tmpdir"
@@ -394,11 +394,11 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   # Fresh install with feature-docs
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo --feature-docs 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/rig-doc-feature.md" ] || skip "initial install failed"
+  [ -f "$tmpdir/.claude/commands/rig-doc-write.md" ] || skip "initial install failed"
   # Upgrade without --feature-docs — should preserve
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy upgrade \
     --tracking repo 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-doc-write.md" ]
   rm -rf "$tmpdir"
 }
 
@@ -408,10 +408,10 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/rig-doc-feature.md" ] || skip "initial install unexpectedly included feature-docs"
+  [ ! -f "$tmpdir/.claude/commands/rig-doc-write.md" ] || skip "initial install unexpectedly included feature-docs"
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy upgrade \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/rig-doc-feature.md" ]
+  [ ! -f "$tmpdir/.claude/commands/rig-doc-write.md" ]
   rm -rf "$tmpdir"
 }
 
@@ -481,52 +481,52 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   rm -rf "$tmpdir"
 }
 
-@test "contribute: rig-gaps.md excluded from default install" {
+@test "contribute: rig-self-feedback.md excluded from default install" {
   local tmpdir
   tmpdir=$(mktemp -d)
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/rig-gaps.md" ]
+  [ ! -f "$tmpdir/.claude/commands/rig-self-feedback.md" ]
   rm -rf "$tmpdir"
 }
 
-@test "contribute: rig-gaps.md and rig-propose.md included with --contribute flag" {
+@test "contribute: rig-self-feedback.md and rig-self-improve.md included with --contribute flag" {
   local tmpdir
   tmpdir=$(mktemp -d)
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo --project-agent both --contribute 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/rig-gaps.md" ]
-  [ -f "$tmpdir/.claude/commands/rig-propose.md" ]
-  [ -f "$tmpdir/.agents/skills/rig-gaps/SKILL.md" ]
-  [ -f "$tmpdir/.agents/skills/rig-propose/SKILL.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-self-feedback.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-self-improve.md" ]
+  [ -f "$tmpdir/.agents/skills/rig-self-feedback/SKILL.md" ]
+  [ -f "$tmpdir/.agents/skills/rig-self-improve/SKILL.md" ]
   rm -rf "$tmpdir"
 }
 
-@test "contribute: upgrade preserves existing rig-gaps.md without flag" {
+@test "contribute: upgrade preserves existing rig-self-feedback.md without flag" {
   local tmpdir
   tmpdir=$(mktemp -d)
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo --contribute 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/rig-gaps.md" ] || skip "initial install failed"
+  [ -f "$tmpdir/.claude/commands/rig-self-feedback.md" ] || skip "initial install failed"
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy upgrade \
     --tracking repo 2>/dev/null
-  [ -f "$tmpdir/.claude/commands/rig-gaps.md" ]
+  [ -f "$tmpdir/.claude/commands/rig-self-feedback.md" ]
   rm -rf "$tmpdir"
 }
 
-@test "contribute: upgrade on project without contribute does not add rig-gaps" {
+@test "contribute: upgrade on project without contribute does not add rig-self-feedback" {
   local tmpdir
   tmpdir=$(mktemp -d)
   git -C "$tmpdir" init -q
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy merge \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/rig-gaps.md" ] || skip "initial install unexpectedly included contribute commands"
+  [ ! -f "$tmpdir/.claude/commands/rig-self-feedback.md" ] || skip "initial install unexpectedly included contribute commands"
   bash "$REPO_ROOT/install.sh" --project-only --target "$tmpdir" --strategy upgrade \
     --tracking repo 2>/dev/null
-  [ ! -f "$tmpdir/.claude/commands/rig-gaps.md" ]
+  [ ! -f "$tmpdir/.claude/commands/rig-self-feedback.md" ]
   rm -rf "$tmpdir"
 }
 
@@ -638,12 +638,12 @@ assert 'old-session' not in ctx, 'Got stale checkpoint instead of latest: ' + ct
   if grep -Fq '**Session name:**' "$rig_dir/memory/CONTEXT_SNAPSHOT.md"; then return 1; fi
 }
 
-# ── Command behavior: /rig-upgrade VERSION check ──────────────────────────────
-# Phase 3a of /rig-upgrade compares $RIG_DIR/VERSION to $INSTALLER_SRC/VERSION.
+# ── Command behavior: /rig-self-upgrade VERSION check ──────────────────────────────
+# Phase 3a of /rig-self-upgrade compares $RIG_DIR/VERSION to $INSTALLER_SRC/VERSION.
 # Returns 0 if they match, 1 if they differ (fix required).
 
 _upgrade_version_check() {
-  # Mirrors Phase 3a logic in /rig-upgrade.
+  # Mirrors Phase 3a logic in /rig-self-upgrade.
   # Returns 0 (versions match) or 1 (mismatch detected).
   local rig_dir="$1"
   local installer_src="$2"
@@ -658,7 +658,7 @@ _upgrade_version_check() {
   return 1
 }
 
-@test "rig-upgrade version check: passes when installed version matches installer" {
+@test "rig-self-upgrade version check: passes when installed version matches installer" {
   local rig_dir="$TEMP_DIR/rig"
   local installer_src="$TEMP_DIR/installer"
   mkdir -p "$rig_dir" "$installer_src"
@@ -669,7 +669,7 @@ _upgrade_version_check() {
   [ "$status" -eq 0 ]
 }
 
-@test "rig-upgrade version check: detects mismatch when versions differ" {
+@test "rig-self-upgrade version check: detects mismatch when versions differ" {
   local rig_dir="$TEMP_DIR/rig"
   local installer_src="$TEMP_DIR/installer"
   mkdir -p "$rig_dir" "$installer_src"
@@ -680,7 +680,7 @@ _upgrade_version_check() {
   [ "$status" -ne 0 ]
 }
 
-@test "rig-upgrade version check: detects mismatch when installed VERSION file missing" {
+@test "rig-self-upgrade version check: detects mismatch when installed VERSION file missing" {
   local rig_dir="$TEMP_DIR/rig"
   local installer_src="$TEMP_DIR/installer"
   mkdir -p "$rig_dir" "$installer_src"

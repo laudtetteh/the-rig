@@ -133,8 +133,8 @@ assert session < repository < recommendation
 PY
 }
 
-@test "rig-audit defines session and full scopes with reproduced evidence" {
-  local command="$REPO_ROOT/templates/project/.claude/commands/rig-audit.md"
+@test "rig-audit-claims defines session and full scopes with reproduced evidence" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-audit-claims.md"
   grep -Fq 'Session scope (default)' "$command"
   grep -Fq 'Full scope (`--full`)' "$command"
   grep -Fq 'open GitHub issues and PRs' "$command"
@@ -144,8 +144,8 @@ PY
   grep -Fq 'Never change a GitHub issue, PR, label, release, or merge without the existing approval gate' "$command"
 }
 
-@test "rig-audit full scope includes OpenCode project delivery across Claude Codex OpenCode" {
-  local command="$REPO_ROOT/templates/project/.claude/commands/rig-audit.md"
+@test "rig-audit-claims full scope includes OpenCode project delivery across Claude Codex OpenCode" {
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-audit-claims.md"
   local gen_codex="$BATS_TEST_TMPDIR/gen-codex"
   local gen_oc_cmd="$BATS_TEST_TMPDIR/gen-oc-commands"
   local gen_oc_skill="$BATS_TEST_TMPDIR/gen-oc-skills"
@@ -174,9 +174,9 @@ PY
   local rendered
   for rendered in \
     "$command" \
-    "$gen_codex/rig-audit/references/command.md" \
-    "$gen_oc_cmd/rig-audit.md" \
-    "$gen_oc_skill/rig-audit/SKILL.md"; do
+    "$gen_codex/rig-audit-claims/references/command.md" \
+    "$gen_oc_cmd/rig-audit-claims.md" \
+    "$gen_oc_skill/rig-audit-claims/SKILL.md"; do
     [ -f "$rendered" ]
     grep -Fq 'OpenCode project delivery' "$rendered"
     grep -Fq 'opencode_capabilities' "$rendered"
@@ -189,8 +189,8 @@ PY
 @test "rig-handoff keeps prompts in chat and requires separate write approval" {
   local command="$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
   grep -Fq 'does not authorize tracker writes, post-merge housekeeping, or session finalization' "$command"
-  grep -Fq 'Run `/rig-audit --full`' "$command"
-  grep -Fq 'ask separately before running `/rig-wrap`' "$command"
+  grep -Fq 'Run `/rig-audit-claims --full`' "$command"
+  grep -Fq 'ask separately before running `/rig-session-end`' "$command"
   grep -Fq 'create a new issue' "$command"
   grep -Fq 'show the exact tracker, title, body, labels, and repository and wait for approval' "$command"
   grep -Fq 'or write a prompt file by default.' "$command"
@@ -206,20 +206,20 @@ PY
     --output "$generated_dir" --base-branch main \
     --skills-source "$REPO_ROOT/templates/project/.claude/skills" \
     "$REPO_ROOT/templates/project/.claude/commands/rig-next.md" \
-    "$REPO_ROOT/templates/project/.claude/commands/rig-audit.md" \
+    "$REPO_ROOT/templates/project/.claude/commands/rig-audit-claims.md" \
     "$REPO_ROOT/templates/project/.claude/commands/rig-handoff.md"
   [ "$status" -eq 0 ]
-  for name in rig-next rig-audit rig-handoff; do
+  for name in rig-next rig-audit-claims rig-handoff; do
     [ -f "$generated_dir/$name/SKILL.md" ]
     [ -f "$generated_dir/$name/references/command.md" ]
   done
-  grep -Fq '$rig-audit --full' "$generated_dir/rig-handoff/references/command.md"
+  grep -Fq '$rig-audit-claims --full' "$generated_dir/rig-handoff/references/command.md"
   grep -Fq '$rig-next' "$generated_dir/rig-handoff/references/command.md"
 }
 
 @test "help and public docs list the replacement skills" {
   grep -Fq '`/rig-next`' "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
-  grep -Fq '`/rig-audit`' "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
+  grep -Fq '`/rig-audit-claims`' "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
   grep -Fq '`/rig-handoff`' "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
   grep -Fq 'Codex `$rig-next`' "$REPO_ROOT/README.md"
   grep -Fq '/rig-handoff' "$REPO_ROOT/README.md"

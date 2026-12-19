@@ -15,7 +15,7 @@ setup() {
   cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$REPO/bin/rig-path.py"
   cp "$BATS_TEST_DIRNAME/../templates/project/.rig/contextual-tips.sh" \
     "$RIG_DIR/contextual-tips.sh"
-  for command in rig-debug rig-gaps rig-review rig-sprint rig-task rig-session-name; do
+  for command in rig-debug rig-self-feedback rig-review-diff rig-sprint rig-task rig-session-name; do
     : > "$REPO/.claude/commands/$command.md"
   done
   cat > "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md" <<'EOF'
@@ -98,7 +98,7 @@ EOF
   [ "$(tip_count)" -eq 1 ]
   context | grep -Fq '/rig-debug'
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
   [ ! -e "$RIG_DIR/memory/tips/.tip-sprint-shown" ]
 }
 
@@ -115,7 +115,7 @@ EOF
   run_start
 
   [ "$(tip_count)" -eq 1 ]
-  context | grep -Fq '/rig-gaps'
+  context | grep -Fq '/rig-self-feedback'
 }
 
 @test "opt-out suppresses all applicable tips without spending sentinels" {
@@ -138,13 +138,13 @@ EOF
 ## [2026-07-31] — observed workflow gap
 EOF
   rm "$REPO/.claude/commands/rig-debug.md"
-  printf 'Previously ran /rig-gaps for this project.\n' > "$RIG_DIR/memory/PROGRESS.md"
+  printf 'Previously ran /rig-self-feedback for this project.\n' > "$RIG_DIR/memory/PROGRESS.md"
 
   run_start
 
-  if context | grep -Eq '/rig-debug|/rig-gaps'; then return 1; fi
+  if context | grep -Eq '/rig-debug|/rig-self-feedback'; then return 1; fi
   [ ! -e "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 }
 
 @test "new context: logged error names evidence and concrete debug action" {
@@ -170,7 +170,7 @@ EOF
 EOF
   run_start
   context | grep -Fq 'RIG_GAPS.md contains workflow friction'
-  context | grep -Fq 'Run /rig-gaps'
+  context | grep -Fq 'Run /rig-self-feedback'
 }
 
 @test "new context: reviewable feature branch suggests code review" {
@@ -185,7 +185,7 @@ EOF
   run_start
 
   context | grep -Fq 'committed changes and no edited tracked files'
-  context | grep -Fq 'Run /rig-review'
+  context | grep -Fq 'Run /rig-review-diff'
 }
 
 @test "#722: empty commits alone are not a reviewable branch" {
@@ -195,7 +195,7 @@ EOF
 
   run_start
 
-  if context | grep -Fq 'Run /rig-review'; then return 1; fi
+  if context | grep -Fq 'Run /rig-review-diff'; then return 1; fi
   [ ! -e "$RIG_DIR/memory/tips/.tip-code-review-shown" ]
 }
 
@@ -208,7 +208,7 @@ EOF
 
   run_start
 
-  if context | grep -Fq 'Run /rig-review'; then return 1; fi
+  if context | grep -Fq 'Run /rig-review-diff'; then return 1; fi
   [ ! -e "$RIG_DIR/memory/tips/.tip-code-review-shown" ]
 }
 
@@ -222,20 +222,20 @@ EOF
   # On the configured base itself: no code-review tip.
   run_start
   run context
-  [[ "$output" != *'Run /rig-review'* ]] || return 1
+  [[ "$output" != *'Run /rig-review-diff'* ]] || return 1
 
   # Branched from develop with no commit of its own: zero files differ from
   # develop even though the branch is one file away from main.
   git -C "$REPO" checkout -q -b feature/on-develop
   run_start
   run context
-  [[ "$output" != *'Run /rig-review'* ]] || return 1
+  [[ "$output" != *'Run /rig-review-diff'* ]] || return 1
 
   printf 'feature\n' > "$REPO/feature.txt"
   git -C "$REPO" add feature.txt
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m f1 -q
   run_start
-  context | grep -Fq 'Run /rig-review'
+  context | grep -Fq 'Run /rig-review-diff'
 }
 
 @test "new context: reviewable-branch tip falls back to origin/<base> and accepts a quoted base" {
@@ -248,13 +248,13 @@ EOF
   git -C "$REPO" checkout -q -b feature/from-clone
   run_start
   run context
-  [[ "$output" != *'Run /rig-review'* ]] || return 1
+  [[ "$output" != *'Run /rig-review-diff'* ]] || return 1
 
   printf 'feature\n' > "$REPO/feature.txt"
   git -C "$REPO" add feature.txt
   git -C "$REPO" -c user.name=Test -c user.email=test@example.com commit -m f1 -q
   run_start
-  context | grep -Fq 'Run /rig-review'
+  context | grep -Fq 'Run /rig-review-diff'
 }
 
 @test "project category: docs without an index emits a project-specific tip" {
@@ -362,13 +362,13 @@ EOF
   prompt_context | grep -Fq 'Rig tip relay: say exactly this to the user before other work:'
   [ "$(prompt_context | grep -c 'Rig tip (')" -eq 1 ]
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 
   # The next prompt is a new turn: the deferred candidate is still unspent and
   # surfaces without waiting for a throttle window or clearing a session cap.
   run_prompt
   prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
-  [ -f "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ -f "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 }
 
 @test "#1109: session start and the first prompt share one tip, deferred to the next prompt" {
@@ -383,7 +383,7 @@ EOF
   [ "$(tip_count)" -eq 1 ]
   context | grep -Fq '/rig-debug'
   [ -f "$RIG_DIR/memory/tips/.tip-debug-errors-shown" ]
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 
   # The first prompt is the same visible turn as session start: it must not
   # render a second tip or spend the deferred candidate's sentinel.
@@ -392,12 +392,12 @@ EOF
     echo "two tips delivered in one turn: $(prompt_context)"
     return 1
   fi
-  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ ! -e "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 
   # The next prompt can present the deferred candidate.
   run_prompt
   prompt_context | grep -Fq 'RIG_GAPS.md contains workflow friction'
-  [ -f "$RIG_DIR/memory/tips/.tip-rig-gaps-shown" ]
+  [ -f "$RIG_DIR/memory/tips/.tip-rig-self-feedback-shown" ]
 }
 
 @test "#1076: prompt-submit throttles the evidence probe within the window" {
@@ -926,7 +926,7 @@ PY
 
   run_start
   context | grep -Fq 'a task file is active'
-  context | grep -Fq 'Run /rig-run'
+  context | grep -Fq 'Run /rig-execute'
   context | grep -Fq '/rig-ship'
 }
 
@@ -977,7 +977,7 @@ PY
   run_start
   context | grep -Fq 'PROGRESS.md has entries newer than your context snapshot'
   context | grep -Fq 'Run /rig-status'
-  context | grep -Fq '/rig-wrap'
+  context | grep -Fq '/rig-session-end'
 
   printf '## [2026-07-30] — older than the snapshot\n' > "$RIG_DIR/memory/PROGRESS.md"
   rm -f "$RIG_DIR/memory/tips/.tip-wrap-status-shown"
@@ -991,12 +991,12 @@ PY
 
   run_start
   context | grep -Fq '.claude/settings.json is not valid JSON'
-  context | grep -Fq 'Run /rig-doctor'
+  context | grep -Fq 'Run /rig-self-doctor'
 
   printf '{"hooks": {}}\n' > "$REPO/.claude/settings.json"
   rm -f "$RIG_DIR/memory/tips/.tip-doctor-settings-shown"
   run_start
-  if context | grep -Fq 'Run /rig-doctor'; then return 1; fi
+  if context | grep -Fq 'Run /rig-self-doctor'; then return 1; fi
 }
 
 @test "#722: indexed feature docs suggest the feature-doc workflow" {
@@ -1007,7 +1007,7 @@ PY
 
   run_start
   context | grep -Fq 'indexed feature docs exist'
-  context | grep -Fq 'Run /rig-feature-context'
+  context | grep -Fq 'Run /rig-doc-load'
   context | grep -Fq '/rig-doc-list'
 
   rm "$REPO/docs/INDEX.md"
@@ -1055,13 +1055,13 @@ PY
 
   run_start
   context | grep -Fq 'moved to tasks/done after the last PROGRESS.md write'
-  context | grep -Fq 'Run /rig-sweep'
+  context | grep -Fq 'Run /rig-loose-ends'
 
   touch -t 202001010000 "$RIG_DIR/tasks/done/TASK_1.md"
   : > "$RIG_DIR/memory/PROGRESS.md"
   rm -f "$RIG_DIR/memory/tips/.tip-sweep-done-task-shown"
   run_start
-  if context | grep -Fq 'Run /rig-sweep'; then return 1; fi
+  if context | grep -Fq 'Run /rig-loose-ends'; then return 1; fi
 }
 
 @test "#722: a direct bin/rig call suggests the provider passthrough" {
@@ -1070,12 +1070,12 @@ PY
 
   run_start
   context | grep -Fq 'this project calls the Rig CLI directly'
-  context | grep -Fq 'Run /rig-do'
+  context | grep -Fq 'Run /rig-cli'
 
   printf 'Ran python3 bin/rig-path.py earlier.\n' > "$RIG_DIR/memory/PROGRESS.md"
   rm -f "$RIG_DIR/memory/tips/.tip-do-passthrough-shown"
   run_start
-  if context | grep -Fq 'Run /rig-do'; then return 1; fi
+  if context | grep -Fq 'Run /rig-cli'; then return 1; fi
 }
 
 @test "#722: a linked worktree suggests the worktree restore" {
@@ -1115,7 +1115,7 @@ PY
   only_tip customized-rules
   run_start
   context | grep -Fq 'differs from its manifest hash'
-  context | grep -Fq '/rig-upgrade'
+  context | grep -Fq '/rig-self-upgrade'
   context | grep -Fq 'docs/customizing.md'
 }
 
@@ -1167,7 +1167,7 @@ PY
 
   run_start
   context | grep -Fq 'missing its Last updated marker'
-  context | grep -Fq 'Run /rig-memory'
+  context | grep -Fq 'Run /rig-memory-check'
 }
 
 @test "#722: a missing VERSION file suggests version then doctor" {
@@ -1176,7 +1176,7 @@ PY
 
   run_start
   context | grep -Fq 'installed Rig VERSION file is missing'
-  context | grep -Fq 'Run /rig-version'
+  context | grep -Fq 'Run /rig-self-version'
 
   printf '1.2.3\n' > "$RIG_DIR/VERSION"
   rm -f "$RIG_DIR/memory/tips/.tip-version-unknown-shown"
@@ -1198,7 +1198,7 @@ EOF
 
   run_start
   context | grep -Fq 'open review obligation'
-  context | grep -Fq '/rig-watch'
+  context | grep -Fq '/rig-watch-ci'
 
   python3 - "$RIG_DIR/tasks/active/TASK_722.md" <<'PY'
 import pathlib, sys
@@ -1207,7 +1207,7 @@ path.write_text(path.read_text().replace('pending-checks', 'merged'))
 PY
   rm -f "$RIG_DIR/memory/tips/.tip-watch-obligation-shown"
   run_start
-  if context | grep -Fq '/rig-watch'; then return 1; fi
+  if context | grep -Fq '/rig-watch-ci'; then return 1; fi
 }
 
 @test "#722: repeated dated failures suggest learn" {
@@ -1232,12 +1232,12 @@ PY
 
   run_start
   context | grep -Fq 'recovery journal or conflict report'
-  context | grep -Fq 'Run /rig-upgrade'
+  context | grep -Fq 'Run /rig-self-upgrade'
 
   rm -rf "$REPO/.rig-backup"
   rm -f "$RIG_DIR/memory/tips/.tip-upgrade-interrupted-shown"
   run_start
-  if context | grep -Fq 'Run /rig-upgrade'; then return 1; fi
+  if context | grep -Fq 'Run /rig-self-upgrade'; then return 1; fi
 }
 
 @test "#722: an external RIG_DIR upgrade journal is upgrade evidence" {
@@ -1248,7 +1248,7 @@ PY
 
   run_start
   context | grep -Fq 'recovery journal or conflict report'
-  context | grep -Fq 'Run /rig-upgrade'
+  context | grep -Fq 'Run /rig-self-upgrade'
 }
 
 @test "#722: many simultaneous signals still emit at most one tip" {

@@ -216,7 +216,7 @@ def guard_body(name: str, body: str) -> str:
     """Keep canonical workflow text while making its runtime limits explicit.
 
     No provider-specific entry gate: every session check lives in the canonical
-    body (for example `/rig-wrap --checkpoint` requires an exact active record),
+    body (for example `/rig-session-end --checkpoint` requires an exact active record),
     and OpenCode now resolves that record from the bound native ID. Gating by
     command name here drifted from the adapters once and blocked work that did
     not need the gated capability (#932).

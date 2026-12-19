@@ -254,11 +254,11 @@ session.
 
 Regardless of autonomy level:
 - Claude Code and Codex pre-tool hooks still run when their adapters are installed. OpenCode project delivery has no provider-side protected-path hook; follow the governance rules below and do not rely on a hook to stop a write.
-- Changes to The Rig's own `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, hooks, or CLAUDE.md require `/rig-propose` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
+- Changes to The Rig's own `$RIG_DIR/processes/`, `$RIG_DIR/rules/`, hooks, or CLAUDE.md require `/rig-self-improve` when contributor commands were installed with `--contribute`; otherwise ask a maintainer to apply them.
 - Secrets and credentials are never written to files.
 - The pre-ship checklist (`/rig-ship`) still runs before any PR is opened.
 - At task completion, any Rig workflow friction or gaps observed must be logged to
-  `$RIG_DIR/memory/RIG_GAPS.md`. If contributor commands were installed with `--contribute`, use `/rig-gaps` to compile and submit them; otherwise share the log with a maintainer.
+  `$RIG_DIR/memory/RIG_GAPS.md`. If contributor commands were installed with `--contribute`, use `/rig-self-feedback` to compile and submit them; otherwise share the log with a maintainer.
 
 ---
 

@@ -118,7 +118,7 @@ evidence_gaps_logged() {
   [[ -f "$RIG_DIR/memory/RIG_GAPS.md" ]] &&
     grep -Eq '^## \[[0-9]{4}-[0-9]{2}-[0-9]{2}\] — ' "$RIG_DIR/memory/RIG_GAPS.md" 2>/dev/null
 }
-suppress_rig_gaps() { ! tip_command_available rig-gaps || tip_command_already_used rig-gaps; }
+suppress_rig_gaps() { ! tip_command_available rig-self-feedback || tip_command_already_used rig-self-feedback; }
 
 # Prints the single base-branch: value CLAUDE.md configures (one pair of
 # surrounding quotes removed), or nothing when it is absent, still the
@@ -186,7 +186,7 @@ evidence_reviewable_branch() {
   changed=$(git -C "$REPO" diff --name-only "$base...HEAD" 2>/dev/null | wc -l | tr -d ' ')
   [[ "$changed" =~ ^[0-9]+$ ]] && [[ "$changed" -ge 1 ]]
 }
-suppress_code_review() { ! tip_command_available rig-review || tip_command_already_used rig-review; }
+suppress_code_review() { ! tip_command_available rig-review-diff || tip_command_already_used rig-review-diff; }
 
 evidence_sprint() {
   [[ -f "$RIG_DIR/memory/PROGRESS.md" ]] || return 1
@@ -242,8 +242,8 @@ evidence_task_active() {
   return 1
 }
 suppress_task_active() {
-  ! tip_command_available rig-run || ! tip_command_available rig-ship ||
-    tip_command_already_used rig-run || tip_command_already_used rig-ship
+  ! tip_command_available rig-execute || ! tip_command_available rig-ship ||
+    tip_command_already_used rig-execute || tip_command_already_used rig-ship
 }
 
 # A pull-request merge among the ten newest commits whose PR number is absent
@@ -273,19 +273,19 @@ evidence_wrap_due() {
     sed -e 's/^## \[//' -e 's/\]$//' | sort | tail -1)
   [[ -n "$newest" && "$newest" > "$snap" ]]
 }
-suppress_wrap_status() { ! tip_command_available rig-wrap || tip_command_already_used rig-wrap; }
+suppress_wrap_status() { ! tip_command_available rig-session-end || tip_command_already_used rig-session-end; }
 
 # settings.json exists but is not valid JSON. A hand-edited settings file is
-# the most common install break, and /rig-doctor names the exact problem.
+# the most common install break, and /rig-self-doctor names the exact problem.
 evidence_settings_broken() {
   local settings="$REPO/.claude/settings.json"
   [[ -f "$settings" ]] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
   ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$settings" 2>/dev/null
 }
-suppress_doctor() { ! tip_command_available rig-doctor || tip_command_already_used rig-doctor; }
+suppress_doctor() { ! tip_command_available rig-self-doctor || tip_command_already_used rig-self-doctor; }
 
-# Feature docs are installed and indexed, so /rig-feature-context has real
+# Feature docs are installed and indexed, so /rig-doc-load has real
 # material to load. Requires the index so the docs-index tip owns the gap case.
 evidence_feature_docs() {
   local file
@@ -296,7 +296,7 @@ evidence_feature_docs() {
   return 1
 }
 suppress_feature_docs() {
-  ! tip_command_available rig-feature-context || tip_command_already_used rig-feature-context
+  ! tip_command_available rig-doc-load || tip_command_already_used rig-doc-load
 }
 
 # Two or more durable session records: the point where listing, searching, or
@@ -320,22 +320,22 @@ evidence_hand_maintained_skills() {
 suppress_skills() { ! tip_command_available rig-skills || tip_command_already_used rig-skills; }
 
 # A task moved to tasks/done after the last PROGRESS.md write: work closed
-# without the memory update that /rig-sweep audits for.
+# without the memory update that /rig-loose-ends audits for.
 evidence_sweep_done_task() {
   local progress="$RIG_DIR/memory/PROGRESS.md" found
   [[ -f "$progress" ]] || return 1
   found=$(find "$RIG_DIR/tasks/done" -maxdepth 1 -type f -name '*.md' -newer "$progress" 2>/dev/null)
   [[ -n "$found" ]]
 }
-suppress_sweep() { ! tip_command_available rig-sweep || tip_command_already_used rig-sweep; }
+suppress_sweep() { ! tip_command_available rig-loose-ends || tip_command_already_used rig-loose-ends; }
 
-# The project CLI was invoked by hand. /rig-do reaches the same verbs through
+# The project CLI was invoked by hand. /rig-cli reaches the same verbs through
 # any provider, so the manual habit is the evidence the shortcut is useful.
 evidence_cli_used_directly() {
   local files=("$RIG_DIR/memory/PROGRESS.md" "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md")
   grep -Eq '(^|[^A-Za-z0-9_-])bin/rig[[:space:]]+[a-z]' "${files[@]}" 2>/dev/null
 }
-suppress_do() { ! tip_command_available rig-do || tip_command_already_used rig-do; }
+suppress_do() { ! tip_command_available rig-cli || tip_command_already_used rig-cli; }
 
 # A linked worktree resolves its git dir and common dir to different paths. A
 # submodule shares one git dir, so it is not worktree evidence.
@@ -365,7 +365,7 @@ evidence_customized_rules() {
   done
   return 1
 }
-suppress_customization() { ! tip_command_available rig-upgrade || tip_command_already_used rig-upgrade; }
+suppress_customization() { ! tip_command_available rig-self-upgrade || tip_command_already_used rig-self-upgrade; }
 
 # At least 400 added or removed lines against the base: a change big enough
 # that an adversarial pass is worth offering. Binary hunks are skipped, not
@@ -389,15 +389,15 @@ evidence_snapshot_marker_missing() {
   [[ -f "$snapshot" ]] || return 1
   ! grep -Fq '**Last updated:**' "$snapshot" 2>/dev/null
 }
-suppress_memory() { ! tip_command_available rig-memory || tip_command_already_used rig-memory; }
+suppress_memory() { ! tip_command_available rig-memory-check || tip_command_already_used rig-memory-check; }
 
-# A Rig install whose version cannot be read. /rig-version reports what is
-# recorded; /rig-doctor diagnoses the incomplete install behind it.
+# A Rig install whose version cannot be read. /rig-self-version reports what is
+# recorded; /rig-self-doctor diagnoses the incomplete install behind it.
 evidence_version_unknown() {
   [[ -f "$RIG_DIR/memory/.rig-manifest" ]] || return 1
   ! [[ -s "$RIG_DIR/VERSION" ]]
 }
-suppress_version() { ! tip_command_available rig-version || tip_command_already_used rig-version; }
+suppress_version() { ! tip_command_available rig-self-version || tip_command_already_used rig-self-version; }
 
 # An active task card carries an open entry in its Review obligation table.
 # Settled rows (merged, abandoned, ready-to-merge) do not count.
@@ -405,7 +405,7 @@ evidence_watch_pending() {
   grep -Eq '\|[[:space:]]*(pending-checks|checks-failed|green-unreviewed|delta-review-needed)[[:space:]]*\|' \
     "$RIG_DIR"/tasks/active/*.md 2>/dev/null
 }
-suppress_watch() { ! tip_command_available rig-watch || tip_command_already_used rig-watch; }
+suppress_watch() { ! tip_command_available rig-watch-ci || tip_command_already_used rig-watch-ci; }
 
 # Prefer the remote-tracking base over a possibly stale local base, so a local
 # checkout that has not fast-forwarded cannot make already-merged remote work
@@ -501,33 +501,33 @@ evidence_upgrade_interrupted() {
   found=$(find "$RIG_DIR/upgrade-conflicts" -mindepth 2 -maxdepth 2 -type f 2>/dev/null)
   [[ -n "$found" ]]
 }
-suppress_upgrade() { ! tip_command_available rig-upgrade || tip_command_already_used rig-upgrade; }
+suppress_upgrade() { ! tip_command_available rig-self-upgrade || tip_command_already_used rig-self-upgrade; }
 
 tip_catalog() {
   cat <<'CATALOG'
-110|doctor-settings|evidence_settings_broken|suppress_doctor|Rig tip (workflow): .claude/settings.json is not valid JSON, so hooks cannot be trusted. Run {rig-doctor} to diagnose the install, then fix the file before starting work.
+110|doctor-settings|evidence_settings_broken|suppress_doctor|Rig tip (workflow): .claude/settings.json is not valid JSON, so hooks cannot be trusted. Run {rig-self-doctor} to diagnose the install, then fix the file before starting work.
 105|debug-errors|evidence_errors_logged|suppress_debug|Rig tip (workflow): ERRORS.md contains a recorded failure. Run {rig-debug} to investigate the observed error with a saved hypothesis trail.
 100|kickoff-pending|evidence_kickoff_pending|suppress_kickoff|Rig tip (workflow): PROJECT_BRIEF.md is present and no work is recorded yet. Run {rig-kickoff} once to scaffold this project from the brief.
-95|rig-gaps|evidence_gaps_logged|suppress_rig_gaps|Rig tip (workflow): RIG_GAPS.md contains workflow friction. Run {rig-gaps} to review and format the observed gaps for action.
-90|task-run-ship|evidence_task_active|suppress_task_active|Rig tip (workflow): a task file is active. Run {rig-run} to drive it, then {rig-ship} to commit and close it through the sequential gate.
+95|rig-self-feedback|evidence_gaps_logged|suppress_rig_gaps|Rig tip (workflow): RIG_GAPS.md contains workflow friction. Run {rig-self-feedback} to review and format the observed gaps for action.
+90|task-run-ship|evidence_task_active|suppress_task_active|Rig tip (workflow): a task file is active. Run {rig-execute} to drive it, then {rig-ship} to commit and close it through the sequential gate.
 85|post-merge-recent|evidence_post_merge_recent|suppress_post_merge|Rig tip (workflow): the newest pull-request merge is not recorded in PROGRESS.md. Run {rig-post-merge} to verify the merge and do housekeeping.
-80|wrap-status|evidence_wrap_due|suppress_wrap_status|Rig tip (workflow): PROGRESS.md has entries newer than your context snapshot. Run {rig-status} for current state, {rig-next} for the next action, then {rig-wrap} to save a fresh snapshot; {rig-handoff} prepares a chat-only handoff.
-78|upgrade-interrupted|evidence_upgrade_interrupted|suppress_upgrade|Rig tip (workflow): a Rig upgrade left a recovery journal or conflict report. Run {rig-upgrade} to converge, or `install.sh --recover` to roll the interrupted transaction back.
-76|code-review|evidence_reviewable_branch|suppress_code_review|Rig tip (workflow): this feature branch has committed changes and no edited tracked files. Run {rig-review} for a focused review before shipping.
-74|feature-docs|evidence_feature_docs|suppress_feature_docs|Rig tip (project): indexed feature docs exist. Run {rig-feature-context} before changing that code, {rig-doc-list} to see them, {rig-doc-feature} to add one, or {rig-refresh-feature-doc} after a change.
+80|wrap-status|evidence_wrap_due|suppress_wrap_status|Rig tip (workflow): PROGRESS.md has entries newer than your context snapshot. Run {rig-status} for current state, {rig-next} for the next action, then {rig-session-end} to save a fresh snapshot; {rig-handoff} prepares a chat-only handoff.
+78|upgrade-interrupted|evidence_upgrade_interrupted|suppress_upgrade|Rig tip (workflow): a Rig upgrade left a recovery journal or conflict report. Run {rig-self-upgrade} to converge, or `install.sh --recover` to roll the interrupted transaction back.
+76|code-review|evidence_reviewable_branch|suppress_code_review|Rig tip (workflow): this feature branch has committed changes and no edited tracked files. Run {rig-review-diff} for a focused review before shipping.
+74|feature-docs|evidence_feature_docs|suppress_feature_docs|Rig tip (project): indexed feature docs exist. Run {rig-doc-load} before changing that code, {rig-doc-list} to see them, {rig-doc-write} to add one, or {rig-doc-refresh} after a change.
 72|redteam-scale|evidence_large_branch|suppress_redteam|Rig tip (workflow): this branch changes at least 400 lines against its base. Run {rig-redteam} for an adversarial, reproduction-first audit.
 70|sprint|evidence_sprint|suppress_sprint|Rig tip (workflow): PROGRESS.md references at least three distinct issues. Run {rig-sprint} to plan and batch that multi-issue work.
 68|worktree-linked|evidence_worktree_linked|suppress_worktree|Rig tip (capability): this is a linked Git worktree. Run {rig-worktree} to restore Rig artifacts the worktree is missing.
-66|customized-rules|evidence_customized_rules|suppress_customization|Rig tip (capability): an installed Rig rule file differs from its manifest hash. Your edit is preserved and reported by {rig-upgrade}; see docs/customizing.md.
+66|customized-rules|evidence_customized_rules|suppress_customization|Rig tip (capability): an installed Rig rule file differs from its manifest hash. Your edit is preserved and reported by {rig-self-upgrade}; see docs/customizing.md.
 60|task-tracking|evidence_task_tracking|suppress_task_tracking|Rig tip (workflow): multiple sessions exist with no active task. Run {rig-task} to give multi-file work a recovery anchor.
-58|sweep-done-task|evidence_sweep_done_task|suppress_sweep|Rig tip (workflow): a task was moved to tasks/done after the last PROGRESS.md write. Run {rig-sweep} to audit that nothing was left unrecorded.
+58|sweep-done-task|evidence_sweep_done_task|suppress_sweep|Rig tip (workflow): a task was moved to tasks/done after the last PROGRESS.md write. Run {rig-loose-ends} to audit that nothing was left unrecorded.
 57|lanes-board|evidence_lanes_board|suppress_lanes|Rig tip (workflow): this repository has at least two branches with unpushed commits and no current lanes board. Run {rig-lanes} --lanes 5 to fill a durable multi-lane board and drive the work to merged.
 56|learn-repeated|evidence_learn_due|suppress_learn|Rig tip (workflow): ERRORS.md holds two or more dated failures. Run {rig-learn} to codify the correction as one narrow rule or skill.
-54|memory-markers|evidence_snapshot_marker_missing|suppress_memory|Rig tip (project): CONTEXT_SNAPSHOT.md is missing its Last updated marker. Run {rig-memory} to validate memory files and repair unambiguous markers.
-52|watch-obligation|evidence_watch_pending|suppress_watch|Rig tip (workflow): an active task has an open review obligation. Resume it with {rig-watch} so the pending checks are not lost.
+54|memory-markers|evidence_snapshot_marker_missing|suppress_memory|Rig tip (project): CONTEXT_SNAPSHOT.md is missing its Last updated marker. Run {rig-memory-check} to validate memory files and repair unambiguous markers.
+52|watch-obligation|evidence_watch_pending|suppress_watch|Rig tip (workflow): an active task has an open review obligation. Resume it with {rig-watch-ci} so the pending checks are not lost.
 50|session-name|evidence_session_name|suppress_session_name|Rig tip (workflow): this repository has committed work. Run {rig-session-name} to anchor this session with a name that survives compaction.
-48|do-passthrough|evidence_cli_used_directly|suppress_do|Rig tip (capability): this project calls the Rig CLI directly. Run {rig-do} to reach any CLI verb through the active provider, with arguments forwarded verbatim.
-46|version-unknown|evidence_version_unknown|suppress_version|Rig tip (project): the installed Rig VERSION file is missing. Run {rig-version} to see what is recorded and {rig-doctor} to diagnose the install.
+48|do-passthrough|evidence_cli_used_directly|suppress_do|Rig tip (capability): this project calls the Rig CLI directly. Run {rig-cli} to reach any CLI verb through the active provider, with arguments forwarded verbatim.
+46|version-unknown|evidence_version_unknown|suppress_version|Rig tip (project): the installed Rig VERSION file is missing. Run {rig-self-version} to see what is recorded and {rig-self-doctor} to diagnose the install.
 45|project-docs-index|evidence_project_docs_without_index|suppress_project_docs_without_index|Rig tip (project): docs/ exists without docs/INDEX.md. Add a short docs/INDEX.md so project documentation has one discoverable entry point.
 44|session-records|evidence_session_records|suppress_sessions|Rig tip (capability): this project has multiple Rig session records. Run {rig-sessions} to list, search, or archive them.
 42|skills-inventory|evidence_hand_maintained_skills|suppress_skills|Rig tip (capability): a hand-maintained Codex skill is installed. Run {rig-skills} for the skill inventory with scope and per-provider availability.

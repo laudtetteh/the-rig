@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable board queue for /rig-watch. Only --merge can change a PR."""
+"""Portable board queue for /rig-watch-ci. Only --merge can change a PR."""
 
 import argparse
 import datetime as dt
@@ -19,7 +19,7 @@ RECORD = re.compile(
 )
 BLOCKING_REVIEWS = {"DISMISSED", "CHANGES_REQUESTED"}
 CLEAN_VERDICT = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?Review verdict:[ \t]*CLEAN[ \t]*$")
-STALE_COMMENT = "rig-watch: stale-reviewed-head"
+STALE_COMMENT = "rig-watch-ci: stale-reviewed-head"
 RUN_ID = re.compile(r"/actions/runs/(\d+)")
 TEST_LINE = re.compile(r"(?m)^\s*not ok\s+(\d+)\s+(.+)$")
 CAUSE_LINE = re.compile(r"(?m)^\s*(?:#|\s*--)\s*(.+(?:Error|error|failed|FAIL|not found).*)$")
@@ -335,7 +335,7 @@ def main():
     if args.merge and not args.once and (not args.required_check or args.min_checks < 1):
         parser.error("--merge requires --required-check GLOB and --min-checks N")
     if tracker() != "github":
-        print("rig-watch: board mode requires issue-tracking: github", file=sys.stderr)
+        print("rig-watch-ci: board mode requires issue-tracking: github", file=sys.stderr)
         return 64
     start, tick = time.monotonic(), 0
     previous = {}
@@ -346,7 +346,7 @@ def main():
             prs = board()
             rows = [classify(pr, args.hold_label, args.required_check, args.min_checks) for pr in prs]
         except WatchError as error:
-            print(f"rig-watch: {error}", file=sys.stderr)
+            print(f"rig-watch-ci: {error}", file=sys.stderr)
             return 1
         current = {row["number"]: row for row in rows}
         for row in rows:
@@ -366,7 +366,7 @@ def main():
         previous = current
         if not prs:
             print(json.dumps({"summary": "board empty", "exit": 0}) if args.json else
-                  "rig-watch summary: board empty", flush=True)
+                  "rig-watch-ci summary: board empty", flush=True)
             return 0
         if args.merge and not args.once and not args.dry_run:
             try:
@@ -374,7 +374,7 @@ def main():
                     if row["state"] == "label-stale":
                         comment_stale(pr, row, commented)
             except WatchError as error:
-                print(f"rig-watch: {error}", file=sys.stderr)
+                print(f"rig-watch-ci: {error}", file=sys.stderr)
                 return 1
         if args.merge and not args.once:
             for number in order:
@@ -386,14 +386,14 @@ def main():
                         print(merge_one(*selected, args.hold_label, args.required_check,
                                         args.min_checks, args.dry_run), flush=True)
                     except WatchError as error:
-                        print(f"rig-watch: {error}", file=sys.stderr)
+                        print(f"rig-watch-ci: {error}", file=sys.stderr)
                         return 1
                     break  # one merge per tick
         if args.once or (args.max_ticks is not None and tick >= args.max_ticks) or (
                 args.expires is not None and time.monotonic() - start >= args.expires):
             summary = f"{len(prs)} open {'PR' if len(prs) == 1 else 'PRs'}; stopped after {tick} tick(s)"
             print(json.dumps({"summary": summary, "exit": 0})
-                  if args.json else f"rig-watch summary: {summary}",
+                  if args.json else f"rig-watch-ci summary: {summary}",
                   flush=True)
             return 0
         time.sleep(args.interval)

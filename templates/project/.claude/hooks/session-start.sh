@@ -117,7 +117,7 @@ rig_post_merge_warning() {
 # Print the missed-wrap reminder in the active provider's syntax.
 rig_wrap_warning() {
   local invocation
-  invocation=$(rig_workflow_invocation rig-wrap)
+  invocation=$(rig_workflow_invocation rig-session-end)
   printf '⚠️ The last session ended without running %s. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run %s now to capture session state before starting new work — or say '"'"'skip wrap'"'"' to proceed anyway.' \
     "$invocation" "$invocation"
 }
@@ -300,7 +300,7 @@ snapshot_size_warning() {
   local text="$1" size invocation
   size=$(snapshot_char_count "$text")
   [[ "$size" -ge "$RIG_CONTEXT_SNAPSHOT_WARN_CHARS" ]] || return 0
-  invocation=$(rig_workflow_invocation rig-wrap)
+  invocation=$(rig_workflow_invocation rig-session-end)
   printf '⚠️ CONTEXT SNAPSHOT NEAR CAP: %s chars (injection cap %s). Above the cap Claude Code replaces this context with a 2,000-character preview and never tells the model to read the file, so an over-budget snapshot is truncated here — read %s for the full text. Run %s and trim it under %s chars.' \
     "$size" "$RIG_CONTEXT_SNAPSHOT_CAP_CHARS" "$SNAPSHOT" "$invocation" "$RIG_CONTEXT_SNAPSHOT_WARN_CHARS"
 }
@@ -383,7 +383,7 @@ else:
 
 # Same cap guarantee for compact checkpoints: keep the metadata header, cut the
 # body, and spend the leftover on a short truncation note.
-CHECKPOINT_TRUNCATION_NOTE="Checkpoint truncated to fit Claude Code's 10000-character injection cap. Run /rig-wrap to refresh it."
+CHECKPOINT_TRUNCATION_NOTE="Checkpoint truncated to fit Claude Code's 10000-character injection cap. Run /rig-session-end to refresh it."
 fit_checkpoint() {
   local context="$1" warnings="$2" note="$3" voice="${4:-}" full excess keep kept
   # Same sentinel rule as build_context: count the checkpoint's trailing

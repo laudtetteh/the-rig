@@ -69,14 +69,14 @@ teardown() {
   [ "$status" -ne 0 ]
 }
 
-@test "rig-learn does not depend on rig-propose and confirms protected writes itself" {
+@test "rig-learn does not depend on rig-self-improve and confirms protected writes itself" {
   grep -Fq 'only installs with `--contribute`' "$COMMAND"
   grep -Fq 'does not depend on it' "$COMMAND"
   grep -Fq 'Protected governance target' "$COMMAND"
   grep -Fq 'never attempt the write' "$COMMAND"
   grep -Fq 'The blocked write is the delivery format' "$COMMAND"
   # No branch of the command may instruct the agent to run the proposal gate.
-  run grep -nE 'Run .*/rig-propose|bash .*rig-propose' "$COMMAND"
+  run grep -nE 'Run .*/rig-self-improve|bash .*rig-self-improve' "$COMMAND"
   [ "$status" -ne 0 ]
 }
 
@@ -1149,8 +1149,8 @@ SH
   [ ! -e "$TEST_ROOT/backups" ]
 }
 
-@test "rig-propose names the OpenCode pre-write guard and treats refusal as delivery" {
-  local propose="$REPO_ROOT/templates/project/.claude/commands/rig-propose.md"
+@test "rig-self-improve names the OpenCode pre-write guard and treats refusal as delivery" {
+  local propose="$REPO_ROOT/templates/project/.claude/commands/rig-self-improve.md"
   grep -Fq '.opencode/plugins/rig-guard.ts' "$propose"
   grep -Fq 'pre-write guard' "$propose"
   grep -Fq 'RIG_PROTECTED_PATH_DENIED' "$propose"

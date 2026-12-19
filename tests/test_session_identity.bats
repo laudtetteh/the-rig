@@ -37,7 +37,7 @@ setup() {
   # tips whose commands are unavailable. Mirror those installed fixtures.
   cp "$(pwd)/templates/project/.rig/contextual-tips.sh" "$RIG_DIR/contextual-tips.sh"
   mkdir -p "$REPO/.claude/commands"
-  for command in rig-debug rig-gaps rig-review rig-sprint rig-task rig-session-name; do
+  for command in rig-debug rig-self-feedback rig-review-diff rig-sprint rig-task rig-session-name; do
     cp "$(pwd)/templates/project/.claude/commands/$command.md" "$REPO/.claude/commands/$command.md"
   done
 
@@ -438,7 +438,7 @@ with open('$TEST_SESSION_FILE', 'w') as f:
   fi
 }
 
-@test "session-end: Codex minimal checkpoint names \$rig-wrap, never /rig-wrap" {
+@test "session-end: Codex minimal checkpoint names \$rig-session-end, never /rig-session-end" {
   cp "$(pwd)/templates/project/bin/rig-snapshot.py" "$REPO/bin/rig-snapshot.py"
   rm "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   echo "## stub <!-- Auto-logged by post-tool hook -->" > "$RIG_DIR/memory/PROGRESS.md"
@@ -446,19 +446,19 @@ with open('$TEST_SESSION_FILE', 'w') as f:
 
   run_hook_exec "stop.sh" '{"source":"logout"}'
 
-  grep -Fq 'Run `$rig-wrap` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
-  run grep -F '/rig-wrap' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  grep -Fq 'Run `$rig-session-end` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  run grep -F '/rig-session-end' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   [ "$status" -ne 0 ]
 }
 
-@test "session-end: Claude minimal checkpoint still names /rig-wrap" {
+@test "session-end: Claude minimal checkpoint still names /rig-session-end" {
   cp "$(pwd)/templates/project/bin/rig-snapshot.py" "$REPO/bin/rig-snapshot.py"
   rm "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
   echo "## stub <!-- Auto-logged by post-tool hook -->" > "$RIG_DIR/memory/PROGRESS.md"
 
   run_hook_exec "stop.sh" '{"source":"logout"}'
 
-  grep -Fq 'Run `/rig-wrap` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
+  grep -Fq 'Run `/rig-session-end` to capture full context.' "$RIG_DIR/memory/CONTEXT_SNAPSHOT.md"
 }
 
 @test "session-end: clear does not set .wrap-needed" {

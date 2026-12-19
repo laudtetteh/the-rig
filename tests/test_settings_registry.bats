@@ -10,9 +10,9 @@
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 CHECK="$REPO_ROOT/tests/settings-registry-check.py"
-REVIEW="$REPO_ROOT/templates/project/.claude/commands/rig-review.md"
+REVIEW="$REPO_ROOT/templates/project/.claude/commands/rig-review-diff.md"
 KICKOFF="$REPO_ROOT/templates/project/.claude/commands/rig-kickoff.md"
-GAPS="$REPO_ROOT/templates/project/.claude/commands/rig-gaps.md"
+GAPS="$REPO_ROOT/templates/project/.claude/commands/rig-self-feedback.md"
 
 setup() {
   CASE="$BATS_TEST_TMPDIR/case"
@@ -30,13 +30,13 @@ check() {
   [ "$status" -eq 0 ]
 }
 
-# review_block — print the documented rig-review settings block, markers stripped.
+# review_block — print the documented rig-review-diff settings block, markers stripped.
 review_block() {
   sed -n '/^# rig-review-settings:start$/,/^# rig-review-settings:end$/p' "$REVIEW" \
     | sed '/^# rig-review-settings:/d'
 }
 
-# run_review_settings — execute the documented rig-review read block in CASE and
+# run_review_settings — execute the documented rig-review-diff read block in CASE and
 # print the five values pipe-separated.
 run_review_settings() {
   local block
@@ -169,7 +169,7 @@ generated_skill() {
   run_review_settings
   [ "$status" -eq 2 ]
 
-  skill="$(generated_skill rig-review)"
+  skill="$(generated_skill rig-review-diff)"
   grep -Fq 'rig-review-settings:start' "$skill"
   grep -Fq 'bash -c "$TEST_COMMAND" 2>&1' "$skill"
 }
@@ -185,7 +185,7 @@ generated_skill() {
   [ "$status" -eq 0 ]
   [ "$output" = "||||" ]
 
-  skill="$(generated_skill rig-review)"
+  skill="$(generated_skill rig-review-diff)"
   grep -Fq 'bash -c "$LINT_COMMAND" 2>&1' "$skill"
 }
 
@@ -205,7 +205,7 @@ generated_skill() {
   [ "$status" -eq 0 ]
   [ "$output" = "||||" ]
 
-  skill="$(generated_skill rig-review)"
+  skill="$(generated_skill rig-review-diff)"
   grep -Fq 'If `$TESTING` is `playwright`' "$skill"
 }
 
@@ -221,7 +221,7 @@ generated_skill() {
   [ "$output" = "||||" ]
   grep -Fq '${STAGING_URL:-' "$REVIEW"
 
-  skill="$(generated_skill rig-review)"
+  skill="$(generated_skill rig-review-diff)"
   grep -Fq '${STAGING_URL:-' "$skill"
 }
 
@@ -237,7 +237,7 @@ generated_skill() {
   [ "$output" = "||||" ]
   grep -Fq '${PROD_URL:-' "$REVIEW"
 
-  skill="$(generated_skill rig-review)"
+  skill="$(generated_skill rig-review-diff)"
   grep -Fq '${PROD_URL:-' "$skill"
 }
 
@@ -256,6 +256,6 @@ generated_skill() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 
-  skill="$(generated_skill rig-gaps)"
+  skill="$(generated_skill rig-self-feedback)"
   grep -Fq 'rig-gaps-push-target-read-start' "$skill"
 }

@@ -5,8 +5,8 @@ and writes numbered claims with reproducers; a second agent that never saw the
 first agent's reasoning reproduces each claim from the reproducer alone. Only
 what survives that pass is filed.
 
-Distinct from `/rig-audit` (are the claims in this session true?), `/rig-sweep`
-(what was never claimed, filed, or cleaned up?), and `/rig-review` (a structured
+Distinct from `/rig-audit-claims` (are the claims in this session true?), `/rig-loose-ends`
+(what was never claimed, filed, or cleaned up?), and `/rig-review-diff` (a structured
 diff review). `/rig-redteam` does not survey the diff for balance. It assumes
 the change is wrong and tries to prove it.
 
@@ -58,7 +58,7 @@ not name the SHA is not usable in phase 2.
 ## Phase 1 — Adversary
 
 Brief the adversary explicitly: **assume the change is wrong and find the cases
-where it breaks.** Do not ask for a balanced review. Balance is what `/rig-review`
+where it breaks.** Do not ask for a balanced review. Balance is what `/rig-review-diff`
 already does.
 
 The adversary produces numbered claims only. Each claim has exactly these fields:

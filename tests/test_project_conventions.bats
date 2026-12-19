@@ -43,7 +43,7 @@ run_installer() {
   grep -Fq "materially change a convention" "$TEMPLATE"
   grep -Fq "without explicit user" "$REPO_ROOT/templates/project/CLAUDE.md"
   grep -Fq "approval, and do not infer" "$REPO_ROOT/templates/project/CLAUDE.md"
-  grep -Fq "one-off request" "$REPO_ROOT/templates/project/.claude/commands/rig-propose.md"
+  grep -Fq "one-off request" "$REPO_ROOT/templates/project/.claude/commands/rig-self-improve.md"
 }
 
 @test "project conventions define adversarial content boundaries" {
@@ -58,7 +58,7 @@ run_installer() {
   done
 
   grep -Fq "Consequential rationale, alternatives" \
-    "$REPO_ROOT/templates/project/.claude/commands/rig-propose.md"
+    "$REPO_ROOT/templates/project/.claude/commands/rig-self-improve.md"
   grep -Fq "DECISIONS.md" "$TEMPLATE"
 }
 

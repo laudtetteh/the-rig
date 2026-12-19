@@ -1,4 +1,4 @@
-# Command: /rig-review-comments
+# Command: /rig-review-pr-comments
 
 Assess reviewer comments on their merits. Verify every claim against the code at the PR's exact head commit, then sort each comment into **Blockers**, **Nits** or **Pushbacks**, each backed by cited evidence or stated rationale.
 
@@ -16,11 +16,11 @@ The assessment itself is read-only. Posting replies, resolving threads, editing 
 ## Usage
 
 ```
-/rig-review-comments                 # the open PR for the current branch
-/rig-review-comments 123             # a PR number in this repository
-/rig-review-comments <PR URL>        # a PR URL
-/rig-review-comments --paste         # assess pasted comments only (no PR fetch)
-/rig-review-comments 123 --paste     # fetch PR 123 and also assess pasted comments
+/rig-review-pr-comments                 # the open PR for the current branch
+/rig-review-pr-comments 123             # a PR number in this repository
+/rig-review-pr-comments <PR URL>        # a PR URL
+/rig-review-pr-comments --paste         # assess pasted comments only (no PR fetch)
+/rig-review-pr-comments 123 --paste     # fetch PR 123 and also assess pasted comments
 ```
 
 Pasted comments can come from anywhere (Slack, Teams, email, a review document). This command never connects to those systems itself; the user pastes the text.
@@ -49,7 +49,7 @@ Otherwise resolve the PR. `PR_REF` is the number or URL the user passed, or empt
 ```bash
 PR_REF="<number, URL, or empty>"
 command -v jq >/dev/null 2>&1 || {
-  echo "rig-review-comments needs jq to read PR metadata; install jq or rerun with --paste." >&2
+  echo "rig-review-pr-comments needs jq to read PR metadata; install jq or rerun with --paste." >&2
   exit 1
 }
 if [[ -n "$PR_REF" ]]; then
@@ -74,7 +74,7 @@ print("/".join(parts[:2]))
 PY
 ) || exit 1
 if [[ "$PR_REPO_NWO" != "$REPO_NWO" ]]; then
-  echo "PR $PR_URL belongs to $PR_REPO_NWO; /rig-review-comments only supports PRs in the current repository ($REPO_NWO)." >&2
+  echo "PR $PR_URL belongs to $PR_REPO_NWO; /rig-review-pr-comments only supports PRs in the current repository ($REPO_NWO)." >&2
   exit 1
 fi
 echo "PR #$PR_NUMBER ($PR_URL) head $HEAD_SHA base $BASE_REF"
@@ -179,7 +179,7 @@ For every entry, gather evidence before deciding anything. Use the narrowest che
    Otherwise use a temporary detached worktree, and remove it when done:
 
    ```bash
-   REVIEW_TREE=$(mktemp -d "${TMPDIR:-/tmp}/rig-review-comments.XXXXXX") || exit 1
+   REVIEW_TREE=$(mktemp -d "${TMPDIR:-/tmp}/rig-review-pr-comments.XXXXXX") || exit 1
    git worktree add --detach "$REVIEW_TREE" "$HEAD_SHA" || exit 1
    (cd "$REVIEW_TREE" && <narrowest test or command>)
    git worktree remove --force "$REVIEW_TREE"
@@ -278,4 +278,4 @@ The assessment is finished after Step 6. Anything that changes a tracker, the PR
 
 - **Edit the PR title or body** — show the exact new text first; apply only after approval.
 
-**Code fixes** for Blockers or accepted Nits go through the normal workflow: open or continue the task with `/rig-task` or `/rig-run`, and commit, push and merge through `/rig-ship` and its gates. This command never edits code itself.
+**Code fixes** for Blockers or accepted Nits go through the normal workflow: open or continue the task with `/rig-task` or `/rig-execute`, and commit, push and merge through `/rig-ship` and its gates. This command never edits code itself.

@@ -18,7 +18,7 @@ Run the close-out sequence only with the user's existing permission for each wri
 
 ## Step 1 — Decide whether this is a stopping point
 
-Use the current conversation and `/rig-next` to list unfinished work, open approvals, unresolved decision-ledger entries, live `/rig-watch` watchers, and the next action. Say whether the session is at a logical stopping point. If it is not, identify what must finish first and stop before finalizing the session.
+Use the current conversation and `/rig-next` to list unfinished work, open approvals, unresolved decision-ledger entries, live `/rig-watch-ci` watchers, and the next action. Say whether the session is at a logical stopping point. If it is not, identify what must finish first and stop before finalizing the session.
 
 ## Step 2 — Resolve every unfinished item
 
@@ -26,11 +26,11 @@ For each unfinished item, identify the owning active task or create a proposed t
 
 ## Step 3 — Run the full accuracy audit
 
-Run `/rig-audit --full`. Reproduce technical claims and present its stale/valid/uncertain table. Apply verified local fixes under the normal test and review gates. Keep tracker writes, release actions, and changes outside the audited scope behind their existing approval requirements.
+Run `/rig-audit-claims --full`. Reproduce technical claims and present its stale/valid/uncertain table. Apply verified local fixes under the normal test and review gates. Keep tracker writes, release actions, and changes outside the audited scope behind their existing approval requirements.
 
 ## Step 4 — Ask before housekeeping or finalization
 
-If `.post-merge-pending` exists, explain what merge remains to process and ask whether to run `/rig-post-merge`. Run it only after the user explicitly agrees. After post-merge is complete, ask separately before running `/rig-wrap`; `/rig-wrap` may update project memory and complete the exact session. If the user does not agree, leave the flag or session state untouched and report the next action.
+If `.post-merge-pending` exists, explain what merge remains to process and ask whether to run `/rig-post-merge`. Run it only after the user explicitly agrees. After post-merge is complete, ask separately before running `/rig-session-end`; `/rig-session-end` may update project memory and complete the exact session. If the user does not agree, leave the flag or session state untouched and report the next action.
 
 ## Step 5 — Show one handoff prompt in chat
 
@@ -112,7 +112,7 @@ fi
 Name each live watcher, its owner, and its artifact paths in the handoff prompt so
 the next session can read the current state or stop it deliberately. Report a
 watcher owned by another session as that session's; never stop it from a handoff.
-A stale entry (dead pid) is reported as stale and left for `/rig-wrap` or
+A stale entry (dead pid) is reported as stale and left for `/rig-session-end` or
 `rig doctor` to clean. The handoff never signals a process and never removes a
 registry entry.
 

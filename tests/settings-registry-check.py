@@ -282,7 +282,7 @@ def check_retired(root, rows):
     if RETIRED in live_scaffold:
         problems.append(
             f"{SCAFFOLD}: {RETIRED} is still documented as a working setting")
-    wrap = root / "templates/project/.claude/commands/rig-wrap.md"
+    wrap = root / "templates/project/.claude/commands/rig-session-end.md"
     if RETIRED in wrap.read_text(encoding="utf-8"):
         problems.append(
             f"{wrap.relative_to(root)}: {RETIRED} is still read by the wrap flow")

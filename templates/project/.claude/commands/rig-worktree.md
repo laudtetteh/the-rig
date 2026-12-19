@@ -9,7 +9,7 @@ argument after `bootstrap`. Do not append `--json`, and do not wrap it in a
 `--json` retry.
 
 Anything outside `worktree bootstrap` is still reachable with
-`/rig-do worktree ...`; `/rig-do` forwards every argument and flag verbatim.
+`/rig-cli worktree ...`; `/rig-cli` forwards every argument and flag verbatim.
 
 ## Usage
 

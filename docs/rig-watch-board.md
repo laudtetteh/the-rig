@@ -1,14 +1,14 @@
 # Rig watch board queue
 
-`/rig-watch --board` classifies every open GitHub pull request in one pass.
+`/rig-watch-ci --board` classifies every open GitHub pull request in one pass.
 `--once` prints the current board and work orders without merging. A long run
 polls until the board is empty or a caller-supplied `--max-ticks` or `--expires`
-bound is reached. The named-PR `/rig-watch --pr N` poller remains available.
+bound is reached. The named-PR `/rig-watch-ci --pr N` poller remains available.
 
 To allow ordered merges, declare the queue explicitly:
 
 ```bash
-/rig-watch --board --merge --order 123,456 \
+/rig-watch-ci --board --merge --order 123,456 \
   --required-check '[CI_JOB_GLOB]' --min-checks [EXPECTED_CHECK_COUNT] --max-ticks 30
 ```
 
@@ -42,7 +42,7 @@ The helper re-reads the selected PR and checks, runs the local PR metadata
 review, and calls `gh pr merge --match-head-commit`. It never resolves conflicts
 or changes branches. `--dry-run` runs the gates without a merge call.
 
-The command file at `templates/project/.claude/commands/rig-watch.md` is the
+The command file at `templates/project/.claude/commands/rig-watch-ci.md` is the
 canonical workflow. `templates/project/bin/rig-watch-board.py` is its portable
 board helper; no provider scheduler is required. Keep the review obligation
 in the owning task card so a stopped session can resume it.

@@ -296,17 +296,17 @@ body = flat(contract.compose_boundary(gated(base, "binding")))
 assert "a project-scoped session-binding adapter" not in body
 assert rows["binding"]["boundary_denial"] in body
 assert "It resolves an exact session from `OPENCODE_SESSION_ID`" in body
-assert "The `/rig-wrap` command renders into the OpenCode command and skill set." in body
+assert "The `/rig-session-end` command renders into the OpenCode command and skill set." in body
 
 # wrap_command degrades independently of the session rows. The command claim
-# belongs to this row alone: `/rig-wrap` may appear only in the denial, never in
+# belongs to this row alone: `/rig-session-end` may appear only in the denial, never in
 # a sentence that says it runs.
 body = flat(contract.compose_boundary(gated(base, "wrap_command")))
 assert rows["wrap_command"]["boundary_denial"] in body
-assert "The `/rig-wrap` command renders" not in body
-assert "so `/rig-wrap`" not in body
+assert "The `/rig-session-end` command renders" not in body
+assert "so `/rig-session-end`" not in body
 for sentence in re.split(r"(?<=[.;:])\s+", body):
-    if "/rig-wrap" in sentence:
+    if "/rig-session-end" in sentence:
         assert "unavailable" in sentence, sentence
 
 # Each observation row degrades in place without dropping the others.
@@ -329,7 +329,7 @@ PY
 @test "deleting an observation adapter or the wrap command degrades the boundary in place" {
   stage_fixture
   rm -f "$FIXTURE/templates/project/.opencode/plugins/rig-lifecycle.ts"
-  rm -f "$FIXTURE/templates/project/.claude/commands/rig-wrap.md"
+  rm -f "$FIXTURE/templates/project/.claude/commands/rig-session-end.md"
   python3 - "$FIXTURE" <<'PY'
 import sys
 
@@ -341,7 +341,7 @@ rows = contract.CAPABILITIES
 for capability in ("prompt_context_observation", "compaction_observation", "wrap_command"):
     assert rows[capability]["boundary_denial"] in body, capability
 assert "prompt admission and context snapshots" not in body
-assert "The `/rig-wrap` command renders" not in body
+assert "The `/rig-session-end` command renders" not in body
 # The still-present event observer keeps its delivered sentence.
 assert rows["end_observed"]["boundary_delivery"] in body
 PY

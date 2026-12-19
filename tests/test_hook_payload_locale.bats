@@ -386,7 +386,7 @@ SNAPSHOT
     printf '%s' "$output" > "$BATS_TEST_TMPDIR/output.json"
     json_string_at "$BATS_TEST_TMPDIR/output.json" additionalContext \
       > "$BATS_TEST_TMPDIR/$mode.txt" || return 1
-    grep -Fq '⚠️ The last session ended without running /rig-wrap' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
+    grep -Fq '⚠️ The last session ended without running /rig-session-end' "$BATS_TEST_TMPDIR/$mode.txt" || return 1
     if grep -Fq '\ud' "$BATS_TEST_TMPDIR/output.json"; then
       echo "surrogate escape in $mode output" >&2
       return 1

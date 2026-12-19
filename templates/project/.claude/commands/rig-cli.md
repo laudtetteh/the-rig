@@ -1,30 +1,30 @@
-# Command: /rig-do
+# Command: /rig-cli
 
 Run any `bin/rig` verb through the project-local CLI. This is the universal
 passthrough: every verb the CLI's `usage()` advertises is reachable here, including
 hook-only verbs and verbs that have no curated command.
 
-**Distinct from the curated adapters:** `/rig-doctor`, `/rig-worktree`,
-`/rig-memory`, `/rig-task-inventory`, `/rig-version`, and `/rig-sessions` render
-one verb family and can guide a preview/confirm flow. `/rig-do` renders nothing
+**Distinct from the curated adapters:** `/rig-self-doctor`, `/rig-worktree`,
+`/rig-memory-check`, `/rig-self-task-status`, `/rig-self-version`, and `/rig-sessions` render
+one verb family and can guide a preview/confirm flow. `/rig-cli` renders nothing
 of its own and interprets no flag: it forwards the invocation and reports the
 result.
 
 ## Usage
 
 ```
-/rig-do <verb> [args...]
-/rig-do <verb> -- <raw args>
-/rig-do --help
+/rig-cli <verb> [args...]
+/rig-cli <verb> -- <raw args>
+/rig-cli --help
 ```
 
 Examples:
 
 ```
-/rig-do session list
-/rig-do session index --project current --search 805
-/rig-do memory validate
-/rig-do --help
+/rig-cli session list
+/rig-cli session index --project current --search 805
+/rig-cli memory validate
+/rig-cli --help
 ```
 
 ## Resolve the CLI
@@ -46,7 +46,7 @@ separator and is not sent to the CLI; every token after it is forwarded
 unchanged. Because each curated command accepts the same separator, this form
 works identically there. When the underlying verb itself needs a literal `--`
 (for example `session-name set -- -name`), pass the separator twice:
-`/rig-do session-name set -- -- -name`. The injected `--json` lands before the
+`/rig-cli session-name set -- -- -name`. The injected `--json` lands before the
 literal CLI `--`, so that example runs
 `bin/rig session-name set --json -- -name` and parses.
 
@@ -118,8 +118,8 @@ unknown options, so an injected `--json` turns a working call into a usage error
 `--help` or `-h` delegates to the CLI instead of re-documenting flags:
 
 ```
-"$REPO/bin/rig" --help            # /rig-do --help
-"$REPO/bin/rig" <verb> --help     # /rig-do <verb> --help
+"$REPO/bin/rig" --help            # /rig-cli --help
+"$REPO/bin/rig" <verb> --help     # /rig-cli <verb> --help
 ```
 
 Run the delegated command and show its output. Do not summarise a flag list of
@@ -127,11 +127,11 @@ your own, and never append `--json` to a help request. For an unknown verb, run
 `"$REPO/bin/rig" <verb> --help` and report the CLI's own error or help. Do not
 guess a nearby verb.
 
-`version` has no per-verb help text, so `/rig-do version --help` shows
+`version` has no per-verb help text, so `/rig-cli version --help` shows
 `"$REPO/bin/rig" --help`; that is the CLI's own help for the verb.
 
 **Known CLI listing gap:** `session bind` is dispatched by the CLI but absent
-from `usage()`, so it has no matrix row and `/rig-do` reports the matrix as
+from `usage()`, so it has no matrix row and `/rig-cli` reports the matrix as
 stale for it. Treat it like any unlisted verb — forward it without injecting
 `--json` — and pass `--json` explicitly when the output is wanted. Do not edit
 the CLI from this command to close the gap.

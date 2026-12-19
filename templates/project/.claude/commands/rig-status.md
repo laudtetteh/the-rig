@@ -116,7 +116,7 @@ If the file is absent: skip this section.
 [[ -f "$RIG_DIR/memory/.post-merge-pending" ]] && echo "post-merge-pending"
 ```
 
-If `.wrap-needed` exists: `⚠️ /rig-wrap needed — last session didn't wrap`
+If `.wrap-needed` exists: `⚠️ /rig-session-end needed — last session didn't wrap`
 If `.post-merge-pending` exists: `⚠️ /rig-post-merge pending — a merge landed since last run`
 
 If no flags: omit this section.
@@ -270,7 +270,7 @@ OPENCODE_WIRING = [".opencode/plugins/rig-guard.ts",
 ORDER = ["claude", "codex", "opencode"]
 REINSTALL = {"claude": "install.sh --project-only --project-agent claude --strategy merge",
              "codex": "install.sh --project-only --project-agent codex --strategy merge"}
-UPGRADE = "/rig-upgrade --scope=project --mode=agent"
+UPGRADE = "/rig-self-upgrade --scope=project --mode=agent"
 
 output = []
 failing = 0

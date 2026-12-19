@@ -18,10 +18,11 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | File | What it covers |
 |---|---|
 | [`how-it-works.md`](how-it-works.md) | End-to-end architecture: components, data flow, install mechanics, upgrade strategy |
-| [`rig-lanes.md`](rig-lanes.md) | Multi-lane board operation: `/rig-lanes` flags, board files, refill rule, composition with scope-to-ship, `/rig-sprint`, and `/rig-watch`, provider scope, and the `gh` requirement (#1068) |
+| [`rig-lanes.md`](rig-lanes.md) | Multi-lane board operation: `/rig-lanes` flags, board files, refill rule, composition with scope-to-ship, `/rig-sprint`, and `/rig-watch-ci`, provider scope, and the `gh` requirement (#1068) |
 | [`rig-watch-board.md`](rig-watch-board.md) | Board queue classification, review gate, work orders, and ordered merges |
 | [`brain-injection-budget.md`](brain-injection-budget.md) | Always-on brain budget: before/after injected sizes, the core/on-demand split, and the checks that enforce it (#798/#799) |
 | [`glossary.md`](glossary.md) | Short definitions of Rig storage, identity, manifest, checkpoint, obligation, provider adapter, and documentation-class terms |
+| [`naming-conventions.md`](naming-conventions.md) | Component naming rules, families, current mapping, review/verify/audit ladder, and migration/retirement policy (#1146) |
 | [`customizing.md`](customizing.md) | Configuring and extending The Rig: hooks, commands, rules, settings, tracking modes |
 | [`install-state-and-migrations.md`](install-state-and-migrations.md) | Per-layer `.rig-state.json` schema v1, its relationship to `install-targets.json` and the manifest sidecar, and the ordered migration runner (#924/#925) |
 | [`upgrade-runbook.md`](upgrade-runbook.md) | Operator runbook for upgrades: strategies and defaults, report/backup locations, conflict reports and `ours`/`markers`, recovery, rollback, exit codes, baseline-refusal causes (including the #963 baseline-render causes), and provider limits (#928) |

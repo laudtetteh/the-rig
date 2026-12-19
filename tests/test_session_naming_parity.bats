@@ -149,12 +149,12 @@ PY
   [ "$status" -eq 0 ]
 
   for surface in "$claude" "$codex" \
-    "$TEST_PROJECT/.claude/commands/rig-wrap.md" \
-    "$TEST_PROJECT/.agents/skills/rig-wrap/references/command.md" \
+    "$TEST_PROJECT/.claude/commands/rig-session-end.md" \
+    "$TEST_PROJECT/.agents/skills/rig-session-end/references/command.md" \
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md" \
     "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md" \
     "$TEST_PROJECT/.opencode/commands/rig-session-name.md" \
-    "$TEST_PROJECT/.opencode/commands/rig-wrap.md" \
+    "$TEST_PROJECT/.opencode/commands/rig-session-end.md" \
     "$TEST_PROJECT/.opencode/commands/rig-post-merge.md"; do
     grep -Fq '$RIG_DIR/rules/session-naming.md' "$surface"
     grep -Fq 'session-name suggest --json' "$surface"
@@ -163,8 +163,8 @@ PY
   [ -f "$TEST_PROJECT/bin/rig-session-name.py" ]
   grep -Fq 'All naming entry points' "$contract"
 
-  grep -Fq 'Codex `$rig-wrap` skill' "$TEST_PROJECT/.agents/skills/rig-wrap/references/command.md"
-  grep -Fq 'Session: unresolved — no final session-file write performed' "$TEST_PROJECT/.agents/skills/rig-wrap/references/command.md"
+  grep -Fq 'Codex `$rig-session-end` skill' "$TEST_PROJECT/.agents/skills/rig-session-end/references/command.md"
+  grep -Fq 'Session: unresolved — no final session-file write performed' "$TEST_PROJECT/.agents/skills/rig-session-end/references/command.md"
   grep -Fq 'Codex `$rig-post-merge` skill' "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"
   grep -Fq 'Post-merge report — skipped' "$TEST_PROJECT/.agents/skills/rig-post-merge/references/command.md"
   for surface in "$TEST_PROJECT/.claude/commands/rig-post-merge.md" \
@@ -216,7 +216,7 @@ EOF
   for surface in \
     "$TEST_PROJECT/.claude/commands/rig-session-name.md" \
     "$TEST_PROJECT/.agents/skills/rig-session-name/references/command.md" \
-    "$TEST_PROJECT/.claude/commands/rig-wrap.md" \
+    "$TEST_PROJECT/.claude/commands/rig-session-end.md" \
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md"; do
     grep -Fq 'session-name suggest --json' "$surface"
     grep -Fq 'Session naming stopped:' "$surface"
@@ -224,14 +224,14 @@ EOF
     if grep -Fq 'legacy CONTEXT_SNAPSHOT' "$surface"; then return 1; fi
   done
   grep -Fq 'For an unresolved launch, use only' \
-    "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+    "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   grep -Fq 'evidence is incomplete or ambiguous' \
-    "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+    "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   grep -Fq 'evidence is ambiguous or incomplete' \
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md"
   for surface in \
     "$TEST_PROJECT/.claude/commands/rig-session-name.md" \
-    "$TEST_PROJECT/.claude/commands/rig-wrap.md" \
+    "$TEST_PROJECT/.claude/commands/rig-session-end.md" \
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md"; do
     grep -Fiq 'conversation-only' "$surface"
     grep -Fiq 'do not' "$surface"
@@ -239,7 +239,7 @@ EOF
   grep -Fq '[[ -n "$NAMING_ANCHOR" && "$SESSION_UUID" == "$NAMING_ANCHOR" ]] || exit 1' \
     "$TEST_PROJECT/.claude/commands/rig-session-name.md"
   grep -Fq 'if [[ -z "$SESSION_UUID" ]]' \
-    "$TEST_PROJECT/.claude/commands/rig-wrap.md"
+    "$TEST_PROJECT/.claude/commands/rig-session-end.md"
   grep -Fq 'if [[ -z "${POST_MERGE_SESSION_ANCHOR:-}" || "$NAMING_ANCHOR" != "$POST_MERGE_SESSION_ANCHOR" ]]' \
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md"
 }

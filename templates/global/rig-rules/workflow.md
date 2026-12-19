@@ -56,5 +56,5 @@ Read the context profile above silently. No summary unless asked.
 
 ### Ending a session
 
-1. Run `/rig-wrap` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name
+1. Run `/rig-session-end` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name
 2. Ask: "What's next?"

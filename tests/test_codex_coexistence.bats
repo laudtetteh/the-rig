@@ -43,28 +43,28 @@ run_install() {
   [ "$status" -eq 0 ]
   [ ! -d "$TEST_PROJECT/.claude/commands" ]
 
-  expected="$(find "$REPO_ROOT/templates/project/.claude/commands" -maxdepth 1 -name '*.md' ! -name 'rig-doc-feature.md' ! -name 'rig-doc-list.md' ! -name 'rig-feature-context.md' ! -name 'rig-refresh-feature-doc.md' ! -name 'rig-gaps.md' ! -name 'rig-propose.md' | wc -l | tr -d ' ')"
+  expected="$(find "$REPO_ROOT/templates/project/.claude/commands" -maxdepth 1 -name '*.md' ! -name 'rig-doc-write.md' ! -name 'rig-doc-list.md' ! -name 'rig-doc-load.md' ! -name 'rig-doc-refresh.md' ! -name 'rig-self-feedback.md' ! -name 'rig-self-improve.md' | wc -l | tr -d ' ')"
   actual="$(find "$TEST_PROJECT/.agents/skills" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ')"
   [ "$actual" -eq "$expected" ]
   [ -f "$TEST_PROJECT/.agents/skills/rig-status/references/command.md" ]
   grep -Fq 'name: rig-status' "$TEST_PROJECT/.agents/skills/rig-status/SKILL.md"
-  [ -f "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md" ]
-  grep -Fq 'CONNECTOR_PREFLIGHT.md' "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md"
-  grep -Fq 'exact #409 root session' "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md"
-  if grep -Fq 'SQLite' "$TEST_PROJECT/.agents/skills/rig-connector-preflight/references/command.md"; then return 1; fi
+  [ -f "$TEST_PROJECT/.agents/skills/rig-connector-check/references/command.md" ]
+  grep -Fq 'CONNECTOR_PREFLIGHT.md' "$TEST_PROJECT/.agents/skills/rig-connector-check/references/command.md"
+  grep -Fq 'exact #409 root session' "$TEST_PROJECT/.agents/skills/rig-connector-check/references/command.md"
+  if grep -Fq 'SQLite' "$TEST_PROJECT/.agents/skills/rig-connector-check/references/command.md"; then return 1; fi
 }
 
 @test "optional command selection is reflected in Codex skills" {
   run_install codex merge --feature-docs --contribute
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.agents/skills/rig-doc-feature/SKILL.md" ]
-  [ -f "$TEST_PROJECT/.agents/skills/rig-propose/SKILL.md" ]
+  [ -f "$TEST_PROJECT/.agents/skills/rig-doc-write/SKILL.md" ]
+  [ -f "$TEST_PROJECT/.agents/skills/rig-self-improve/SKILL.md" ]
 }
 
 @test "Codex-only feature-doc install passes doctor parity and detects an altered optional reference" {
   run_install codex merge --feature-docs
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.claude/commands/rig-doc-feature.md" ]
+  [ -f "$TEST_PROJECT/.claude/commands/rig-doc-write.md" ]
   [ ! -f "$TEST_PROJECT/.claude/commands/rig-ship.md" ]
 
   run bash -c 'cd "$1" && bash bin/rig doctor --json' _ "$TEST_PROJECT"
@@ -93,10 +93,10 @@ run_install() {
   [ "$status" -eq 1 ]
   JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="advisory" and "inventory" in c["codex_skill_parity"]["detail"]'
 
-  printf '\nPARITY-DRIFT-CANARY\n' >> "$TEST_PROJECT/.agents/skills/rig-doc-feature/references/command.md"
+  printf '\nPARITY-DRIFT-CANARY\n' >> "$TEST_PROJECT/.agents/skills/rig-doc-write/references/command.md"
   run bash -c 'cd "$1" && bash bin/rig doctor --json' _ "$TEST_PROJECT"
   [ "$status" -eq 1 ]
-  JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "doc-feature" in c["codex_skill_parity"]["detail"]'
+  JSON_OUTPUT="$output" python3 -c 'import json,os; c={x["name"]:x for x in json.loads(os.environ["JSON_OUTPUT"])["checks"]}; assert c["codex_skill_parity"]["state"]=="fail" and "rig-doc-write" in c["codex_skill_parity"]["detail"]'
 }
 
 @test "known Rig invocations and command paths are rewritten without touching other paths" {
@@ -182,10 +182,10 @@ run_install() {
   grep -Fq 'name: rig-review-basics' "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md"
   grep -Fq '~/.agents/skills/rig-review-basics/SKILL.md' "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md"
   if grep -Fq '~/.claude/skills/rig-review-basics.md' "$TEST_HOME/.agents/skills/rig-review-basics/SKILL.md"; then return 1; fi
-  [ -f "$TEST_HOME/.agents/skills/rig-upgrade/SKILL.md" ]
-  [ -f "$TEST_HOME/.agents/skills/rig-upgrade/references/command.md" ]
-  grep -Fq 'name: rig-upgrade' "$TEST_HOME/.agents/skills/rig-upgrade/SKILL.md"
-  grep -Fq 'Global-first bootstrap' "$TEST_HOME/.agents/skills/rig-upgrade/references/command.md"
+  [ -f "$TEST_HOME/.agents/skills/rig-self-upgrade/SKILL.md" ]
+  [ -f "$TEST_HOME/.agents/skills/rig-self-upgrade/references/command.md" ]
+  grep -Fq 'name: rig-self-upgrade' "$TEST_HOME/.agents/skills/rig-self-upgrade/SKILL.md"
+  grep -Fq 'Global-first bootstrap' "$TEST_HOME/.agents/skills/rig-self-upgrade/references/command.md"
   [ ! -e "$TEST_HOME/.claude" ]
 }
 
@@ -243,11 +243,11 @@ PY
   [[ "$output" == *"governance file"* ]] || return 1
   [[ "$output" == *"Ask a project maintainer to review and apply"* ]] || return 1
 
-  mkdir -p "$TEST_PROJECT/.agents/skills/rig-propose"
-  touch "$TEST_PROJECT/.agents/skills/rig-propose/SKILL.md"
+  mkdir -p "$TEST_PROJECT/.agents/skills/rig-self-improve"
+  touch "$TEST_PROJECT/.agents/skills/rig-self-improve/SKILL.md"
   run_adapter "$payload"
   [ "$status" -eq 2 ]
-  [[ "$output" == *'$rig-propose'* && "$output" != *"/rig-propose"* ]] || return 1
+  [[ "$output" == *'$rig-self-improve'* && "$output" != *"/rig-self-improve"* ]] || return 1
 
   patch='*** Begin Patch
 *** Update File: src/../CLAUDE.md

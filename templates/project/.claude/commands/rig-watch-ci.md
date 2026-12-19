@@ -1,32 +1,32 @@
-# Command: /rig-watch
+# Command: /rig-watch-ci
 
 Hold a review obligation open until CI settles, then close it correctly: watch the
 PR's checks, read failures instead of re-running everything, re-review any head
 that moved after review, and merge only when the reviewed commit is the shipping
 commit and two independent reviews exist.
 
-With no flags, `/rig-watch` is a **persistent watcher over every open PR** in this
+With no flags, `/rig-watch-ci` is a **persistent watcher over every open PR** in this
 repository: one background process, one `gh pr list` per cycle, one REST
 check-runs read per PR, and stdout that only reports a change. A failed check is a
 state to report, not a reason to exit. The watcher stops when the session stops it,
 or when `--timeout` / `--max-age` is reached; use `--once` for the old
 settle-and-exit contract.
 
-`/rig-watch` is the **loop**. `/rig-review` is one pass over a diff,
-`/rig-redteam` is an adversarial pass, `/rig-audit` asks whether claims are true,
-and `/rig-sweep` asks what was forgotten. Use `/rig-watch` when a decision is
+`/rig-watch-ci` is the **loop**. `/rig-review-diff` is one pass over a diff,
+`/rig-redteam` is an adversarial pass, `/rig-audit-claims` asks whether claims are true,
+and `/rig-loose-ends` asks what was forgotten. Use `/rig-watch-ci` when a decision is
 waiting on a remote, asynchronous result.
 
 ## Usage
 
 ```
-/rig-watch
-/rig-watch --pr 123 [--pr 456]
-/rig-watch --current
-/rig-watch --exclude-drafts --label ci:full
-/rig-watch --interval 60 --idle-interval 300 --timeout 0 --max-age 28800
-/rig-watch --once [--json]
-/rig-watch --board [--once] [--merge --order 123,456
+/rig-watch-ci
+/rig-watch-ci --pr 123 [--pr 456]
+/rig-watch-ci --current
+/rig-watch-ci --exclude-drafts --label ci:full
+/rig-watch-ci --interval 60 --idle-interval 300 --timeout 0 --max-age 28800
+/rig-watch-ci --once [--json]
+/rig-watch-ci --board [--once] [--merge --order 123,456
            --required-check '[CI_JOB_GLOB]' --min-checks [EXPECTED_CHECK_COUNT]]
            [--hold-label hold]
            [--max-ticks 30 | --expires 1h] [--dry-run] [--interval 60] [--json]
@@ -138,10 +138,10 @@ Two layers, only one of which is guaranteed:
   source is in **Poller source** below. It has no model, no harness API, and no
   dependency on any agent runtime. It also owns its lifecycle: it registers
   itself, traps `TERM`/`INT`, writes a final snapshot, and removes its registry
-  entry on a clean exit. A project can save it as a local `rig-watch` script in
+  entry on a clean exit. A project can save it as a local `rig-watch-ci` script in
   `bin` if it wants one.
 - **Optional — the harness.** A harness only has to start the watcher in the
-  background and let it run. Nothing in `/rig-watch`, `/rig-review`, or
+  background and let it run. Nothing in `/rig-watch-ci`, `/rig-review-diff`, or
   `/rig-redteam` requires a scheduler. If the current harness cannot run
   anything in the background, run the watcher in a foreground terminal; the
   status files are the same.
@@ -292,12 +292,12 @@ under `$RIG_DIR/memory/.rig-watch/` and records both paths in its registry entry
 
 `RIG_WATCH_ANCHOR` is the exact session anchor from `bin/rig session current
 --json`. Leave it empty when identity is unresolved: the watcher then registers
-with an empty owner, and `/rig-wrap` reports it instead of stopping it. Never
+with an empty owner, and `/rig-session-end` reports it instead of stopping it. Never
 invent an anchor.
 
 The watcher registers `$RIG_DIR/memory/.rig-watch/<pid>.json` with its `pid`,
 `pgid`, `started` timestamp, session anchor, queue, and artifact paths. Keep the
-registry entry path and the artifact paths in the response so `/rig-wrap` and
+registry entry path and the artifact paths in the response so `/rig-session-end` and
 `/rig-handoff` can find them. Record the exact command you ran. If the watcher
 cannot start, say why and stop — a watch that is not running is not an obligation
 being held.
@@ -349,7 +349,7 @@ gh pr view <N> --json state,headRefOid --jq '{state: .state, head: .headRefOid}'
   - **Equal, two independent reviews present** → status `ready-to-merge`; go to
     Step 6.
   - **Equal, fewer than two independent reviews** → status `green-unreviewed`;
-    dispatch `/rig-review` or `/rig-redteam` now (Step 5). Green is not
+    dispatch `/rig-review-diff` or `/rig-redteam` now (Step 5). Green is not
     reviewed.
   - **Different** → status `delta-review-needed`; the green run belongs to a
     commit nobody reviewed. Go to Step 5 before doing anything else.
@@ -421,7 +421,7 @@ A review only covers the SHA it read. When the head moved after review, re-revie
 the delta rather than repeating the whole diff:
 
 ```
-/rig-review --delta <reviewed-sha>
+/rig-review-diff --delta <reviewed-sha>
 ```
 
 Rules for that pass:
@@ -476,7 +476,7 @@ inference:
 When any condition fails, report which one and what would satisfy it. Do not
 merge "green enough" and do not ask for merge approval before the other five
 conditions are checked; the ask is the last step, with the evidence block from
-`/rig-review` above it.
+`/rig-review-diff` above it.
 
 After a merge: set the row to `merged`, record the merge SHA, and hand off to
 `/rig-post-merge`. Do not delete the branch, the task file, or the obligation
@@ -485,7 +485,7 @@ row without explicit permission.
 ## Step 7 — Report format
 
 ```
-## /rig-watch report
+## /rig-watch-ci report
 
 **Queue:** #123 (head abc1234), #456 (head def5678)  **Watched:** 6m 12s
 **Watcher:** pid 4812 · status `$RIG_DIR/memory/.rig-watch/status-4812.md`
@@ -532,7 +532,7 @@ session state beyond the anchor it is handed.
 
 ```bash
 #!/usr/bin/env bash
-# Portable review watcher for the rig-watch command.
+# Portable review watcher for the rig-watch-ci command.
 # Default: persistent, every open PR re-read each cycle, change-only stdout.
 # --once settles and exits 0 all green / 1 failed or unreadable / 2 timeout.
 # The persistent form exits 0 on a clean stop (signal, --timeout, or --max-age).
@@ -557,7 +557,7 @@ GH_TIMEOUT=30
 PAGE_LIMIT=5
 
 usage_error() {
-  printf 'rig-watch: %s\n' "$1" >&2
+  printf 'rig-watch-ci: %s\n' "$1" >&2
   exit 64
 }
 
@@ -606,7 +606,7 @@ if [ "$ONCE" -eq 1 ] && [ "$TIMEOUT_EXPLICIT" -eq 0 ]; then
 fi
 
 command -v gh >/dev/null 2>&1 || {
-  printf 'rig-watch: gh is required and was not found on PATH\n' >&2
+  printf 'rig-watch-ci: gh is required and was not found on PATH\n' >&2
   exit 1
 }
 
@@ -614,15 +614,15 @@ HEAD_BRANCH=""
 if [ "$CURRENT" -eq 1 ]; then
   HEAD_BRANCH="$(git branch --show-current 2>/dev/null || true)"
   [ -n "$HEAD_BRANCH" ] || {
-    printf 'rig-watch: --current needs a checked-out branch\n' >&2
+    printf 'rig-watch-ci: --current needs a checked-out branch\n' >&2
     exit 64
   }
 fi
 
 # Keep the executable name out of a slash-delimited path literal: the Codex
 # generator rewrites `/rig-<name>` tokens inside fenced examples too, which
-# turns this assignment into `...$rig-watch.$$` and breaks under `set -u`.
-WATCH_NAME=rig-watch
+# turns this assignment into `...$rig-watch-ci.$$` and breaks under `set -u`.
+WATCH_NAME=rig-watch-ci
 STATE_DIR="${TMPDIR:-/tmp}/${WATCH_NAME}.$$"
 mkdir -p "$STATE_DIR" || exit 69
 trap 'rm -rf "$STATE_DIR"' EXIT
@@ -695,7 +695,7 @@ emit_summary() {
   if [ "$JSON" -eq 1 ]; then
     printf '{"summary":%s,"exit":%s}\n' "$(json_string "$1")" "$2"
   else
-    printf 'rig-watch summary: %s\n' "$1"
+    printf 'rig-watch-ci summary: %s\n' "$1"
   fi
 }
 
@@ -727,7 +727,7 @@ emit_event() {
   elif [ -n "$1" ]; then
     printf '#%s %s - %s\n' "$1" "$2" "$3"
   else
-    printf 'rig-watch %s: %s\n' "$2" "$3"
+    printf 'rig-watch-ci %s: %s\n' "$2" "$3"
   fi
 }
 
@@ -999,7 +999,7 @@ if os.path.isfile(rows_path):
             if len(parts) == 6:
                 rows.append(parts)
 lines = [
-    "# rig-watch status",
+    "# rig-watch-ci status",
     "",
     "- state: %s" % note,
 ]

@@ -118,51 +118,51 @@ trigger, network-dependent, or covered by a broader tip.
 
 | Command | Disposition |
 |---|---|
-| `/rig-audit` | No tip: verification follows a claim; no local signal separates audited from unaudited work. Listed in `/rig-help`. |
+| `/rig-audit-claims` | No tip: verification follows a claim; no local signal separates audited from unaudited work. Listed in `/rig-help`. |
 | `/rig-capture` | No tip: the trigger is a command about to produce large output, which no local file records before it runs. |
-| `/rig-connector-preflight` | No tip: needs a declared connector and a network probe. |
+| `/rig-connector-check` | No tip: needs a declared connector and a network probe. |
 | `/rig-debug` | `debug-errors` — a dated entry exists in `ERRORS.md`. |
-| `/rig-do` | `do-passthrough` — memory shows a direct `bin/rig` invocation. |
-| `/rig-doc-feature` | `feature-docs` — indexed feature docs exist. |
+| `/rig-cli` | `do-passthrough` — memory shows a direct `bin/rig` invocation. |
+| `/rig-doc-write` | `feature-docs` — indexed feature docs exist. |
 | `/rig-doc-list` | `feature-docs` — indexed feature docs exist. |
-| `/rig-doctor` | `doctor-settings` — `.claude/settings.json` is not valid JSON. |
-| `/rig-feature-context` | `feature-docs` — indexed feature docs exist. |
-| `/rig-gaps` | `rig-gaps` — a dated entry exists in `RIG_GAPS.md`. |
+| `/rig-self-doctor` | `doctor-settings` — `.claude/settings.json` is not valid JSON. |
+| `/rig-doc-load` | `feature-docs` — indexed feature docs exist. |
+| `/rig-self-feedback` | `rig-self-feedback` — a dated entry exists in `RIG_GAPS.md`. |
 | `/rig-handoff` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 | `/rig-help` | No tip: this is the discovery surface itself. |
 | `/rig-kickoff` | `kickoff-pending` — a brief exists and no work is recorded. |
 | `/rig-lanes` | `lanes-board` — two or more branches have unpushed commits and no current lanes board. |
 | `/rig-learn` | `learn-repeated` — two or more dated entries in `ERRORS.md`. |
-| `/rig-memory` | `memory-markers` — the snapshot lost its Last updated marker. |
+| `/rig-memory-check` | `memory-markers` — the snapshot lost its Last updated marker. |
 | `/rig-next` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 | `/rig-post-merge` | `post-merge-recent` — a recent PR merge is absent from `PROGRESS.md`. |
-| `/rig-pre-release-review` | No tip: release-cycle projects only; the release checklist owns that moment. |
-| `/rig-propose` | No tip: opt-in `--contribute`; `/rig-gaps` covers observed friction. |
-| `/rig-recon` | No tip: user-initiated research, with no local event that marks a researchable gap without guessing. |
+| `/rig-review-release` | No tip: release-cycle projects only; the release checklist owns that moment. |
+| `/rig-self-improve` | No tip: opt-in `--contribute`; `/rig-self-feedback` covers observed friction. |
+| `/rig-explore` | No tip: user-initiated research, with no local event that marks a researchable gap without guessing. |
 | `/rig-redteam` | `redteam-scale` — the branch changes at least 400 lines against its base. |
-| `/rig-refresh-feature-doc` | `feature-docs` — indexed feature docs exist. |
-| `/rig-review` | `code-review` — a non-base branch has committed changes and a clean tree. |
-| `/rig-review-comments` | No tip: needs a PR with review comments (network). `/rig-watch` covers the polling moment. |
-| `/rig-run` | `task-run-ship` — a task file is active. |
+| `/rig-doc-refresh` | `feature-docs` — indexed feature docs exist. |
+| `/rig-review-diff` | `code-review` — a non-base branch has committed changes and a clean tree. |
+| `/rig-review-pr-comments` | No tip: needs a PR with review comments (network). `/rig-watch-ci` covers the polling moment. |
+| `/rig-execute` | `task-run-ship` — a task file is active. |
 | `/rig-session-name` | `session-name` — the repository has committed work. |
 | `/rig-sessions` | `session-records` — two or more durable session records exist. |
 | `/rig-ship` | `task-run-ship` — a task file is active. |
 | `/rig-skills` | `skills-inventory` — a hand-maintained Codex skill is installed. |
 | `/rig-sprint` | `sprint` — `PROGRESS.md` references three or more distinct issues. |
 | `/rig-status` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
-| `/rig-sweep` | `sweep-done-task` — a task moved to `tasks/done` after the last `PROGRESS.md` write. |
+| `/rig-loose-ends` | `sweep-done-task` — a task moved to `tasks/done` after the last `PROGRESS.md` write. |
 | `/rig-task` | `task-tracking` — multiple sessions exist with no active task. |
-| `/rig-task-inventory` | No tip: install/upgrade diagnostics; `/rig-doctor` covers the moment. |
-| `/rig-upgrade` | `upgrade-interrupted` — an upgrade left a recovery journal or conflict report. |
+| `/rig-self-task-status` | No tip: install/upgrade diagnostics; `/rig-self-doctor` covers the moment. |
+| `/rig-self-upgrade` | `upgrade-interrupted` — an upgrade left a recovery journal or conflict report. |
 | `/rig-verify` | No tip: there is no local signal that separates unverified from verified work, and `/rig-ship` already surfaces the ship moment through `task-run-ship`. |
-| `/rig-version` | `version-unknown` — the installed `VERSION` file is missing. |
+| `/rig-self-version` | `version-unknown` — the installed `VERSION` file is missing. |
 | `/rig-vibe` | No tip: switching the voice is a deliberate user action; no local evidence reveals a moment when the switch is needed. |
-| `/rig-watch` | `watch-obligation` — an active task has an open review obligation. |
+| `/rig-watch-ci` | `watch-obligation` — an active task has an open review obligation. |
 | `/rig-worktree` | `worktree-linked` — the repository root is a linked worktree. |
-| `/rig-wrap` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
+| `/rig-session-end` | `wrap-status` — `PROGRESS.md` is newer than the snapshot. |
 
 When a wave has more than two open PRs and you are about to poll a third PR by
-hand, run `/rig-watch --board --once` for one classification pass. This is a
+hand, run `/rig-watch-ci --board --once` for one classification pass. This is a
 manual usage tip; the session-start catalog does not infer the open GitHub board
 from local files.
 
@@ -181,7 +181,7 @@ The customization tip fires only when the installer's own signal says a file was
 customized: a shipped `$RIG_DIR/rules/` file no longer matches the SHA256 in
 `$RIG_DIR/memory/.rig-manifest`. It points at
 [`customizing.md`](customizing.md) and states what the installer actually does
-with a customized Rig-owned file: `/rig-upgrade` reports the difference and
+with a customized Rig-owned file: `/rig-self-upgrade` reports the difference and
 merges it, and a rollback restores only paths the upgrade changed. The tip does
 not claim that every project should customize, and it stays silent when no
 portable SHA256 tool is available rather than guessing.

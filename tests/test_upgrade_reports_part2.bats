@@ -97,12 +97,12 @@ print('ok')
   # through copy_file()'s no-collision branch, which never reaches
   # _upgrade_write(). Without a record there, the rollback contract is
   # near-empty for exactly the upgrades that change the most.
-  rm -f "$TEST_PROJECT/.claude/commands/rig-wrap.md" "$TEST_PROJECT/.claude/hooks/stop.sh"
+  rm -f "$TEST_PROJECT/.claude/commands/rig-session-end.md" "$TEST_PROJECT/.claude/hooks/stop.sh"
 
   run_installer --strategy agent-upgrade
   [ "$status" -eq 0 ]
 
-  [ "$(_report_field "sorted(c['path'] for c in d['changes'] if c['operation'] == 'created')")" = "['.claude/commands/rig-wrap.md', '.claude/hooks/stop.sh']" ]
+  [ "$(_report_field "sorted(c['path'] for c in d['changes'] if c['operation'] == 'created')")" = "['.claude/commands/rig-session-end.md', '.claude/hooks/stop.sh']" ]
   [ "$(_report_field "all(c['before']['type'] == 'absent' for c in d['changes'] if c['operation'] == 'created')")" = "True" ]
   [ "$(_report_field "all(c.get('absent_before') for c in d['changes'] if c['operation'] == 'created')")" = "True" ]
 }

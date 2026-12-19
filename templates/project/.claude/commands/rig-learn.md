@@ -6,17 +6,17 @@ the user chose repeatedly; classify each finding as one-off or durable; and
 propose exactly one atomic change per durable finding to the narrowest target
 that can hold it. Nothing is written before the user approves that exact change.
 
-**Distinct from `/rig-gaps`:** `/rig-gaps` collects friction with The Rig's own
+**Distinct from `/rig-self-feedback`:** `/rig-self-feedback` collects friction with The Rig's own
 workflow and formats it for a maintainer. `/rig-learn` changes how this project
 or this agent works, in this repository's skill, convention, rule, or command
 files.
 
-**Distinct from `/rig-propose`:** `/rig-propose` is a governance proposal gate
+**Distinct from `/rig-self-improve`:** `/rig-self-improve` is a governance proposal gate
 that only installs with `--contribute`. `/rig-learn` is a default command and
 does not depend on it. Protected governance targets still require the explicit
 per-write confirmation described below.
 
-**Distinct from `/rig-wrap`:** `/rig-wrap` closes a session and writes memory
+**Distinct from `/rig-session-end`:** `/rig-session-end` closes a session and writes memory
 (`PROGRESS.md`, `ERRORS.md`, `CONTEXT_SNAPSHOT.md`). `/rig-learn` promotes a
 lesson into the instruction surface that governs future work.
 
@@ -89,7 +89,7 @@ search.
 When the lesson is already in `$RIG_DIR/memory/ERRORS.md` or
 `$RIG_DIR/memory/RIG_GAPS.md`, the user may name that entry. Read only the
 named entry, quote its text, and treat it as one candidate. Do not sweep either
-file for extra material; that is `/rig-gaps` and `/rig-wrap` territory.
+file for extra material; that is `/rig-self-feedback` and `/rig-session-end` territory.
 
 ## Target ladder
 
@@ -1674,7 +1674,7 @@ rejected finding later in the same run.
 ## What this command does not do
 
 - It does not scan transcripts, provider stores, session records, or logs.
-- It does not install, upgrade, or edit `/rig-propose`.
+- It does not install, upgrade, or edit `/rig-self-improve`.
 - It does not bundle findings, rewrite a file wholesale, promote a rule from a
   single observation, or append beside a rule it contradicts.
 - It does not copy private data into a target.
@@ -1688,10 +1688,10 @@ rejected finding later in the same run.
 | Command | Question | Writes |
 |---|---|---|
 | `/rig-learn` | What did this session teach that should govern future work? | One approved, validated change per finding, plus a provenance record |
-| `/rig-wrap` | How do we close this session cleanly? | Memory, snapshot, task handoffs |
-| `/rig-gaps` | What friction with The Rig should contributors see? | `RIG_GAPS.md`; issues only through its own opt-in flow |
-| `/rig-propose` | How do we propose a governance change? | A proposal document; the human applies it |
+| `/rig-session-end` | How do we close this session cleanly? | Memory, snapshot, task handoffs |
+| `/rig-self-feedback` | What friction with The Rig should contributors see? | `RIG_GAPS.md`; issues only through its own opt-in flow |
+| `/rig-self-improve` | How do we propose a governance change? | A proposal document; the human applies it |
 
-`/rig-wrap` offers this flow in its self-improvement step; that pointer is not a
+`/rig-session-end` offers this flow in its self-improvement step; that pointer is not a
 second implementation. Run `/rig-learn` on its own when a correction or repeated
 preference is worth codifying.

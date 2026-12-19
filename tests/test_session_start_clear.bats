@@ -90,7 +90,7 @@ run_compact_without_utf8_mode() {
   write_snapshot_chars 8001
   run_startup claude
   context | grep -Fq 'CONTEXT SNAPSHOT NEAR CAP: 8001 chars (injection cap 10000)'
-  context | grep -Fq '/rig-wrap'
+  context | grep -Fq '/rig-session-end'
   context | grep -Fq 'CONTEXT_SNAPSHOT.md'
 }
 

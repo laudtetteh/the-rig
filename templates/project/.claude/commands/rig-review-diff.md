@@ -1,21 +1,21 @@
-# Command: /rig-review
+# Command: /rig-review-diff
 
 Diff-focused review of the current branch: runs local validation first, then analyses the diff by category and produces a structured pass/fail report with an evidence block that can be pasted above a merge approval.
 
 ## Usage
 
 ```
-/rig-review
-/rig-review --fix                 # apply suggested fixes after review
-/rig-review --delta <sha>         # review <sha>..HEAD only (a moved head)
-/rig-review --dispatch            # hand the review to independent reviewers
-/rig-review --collect <file>      # ingest dispatched results and build the evidence block
+/rig-review-diff
+/rig-review-diff --fix                 # apply suggested fixes after review
+/rig-review-diff --delta <sha>         # review <sha>..HEAD only (a moved head)
+/rig-review-diff --dispatch            # hand the review to independent reviewers
+/rig-review-diff --collect <file>      # ingest dispatched results and build the evidence block
 ```
 
-Lighter than `/rig-pre-release-review` — scoped to the branch diff, not the full codebase.
-Use `/rig-pre-release-review` before cutting a release; use `/rig-review` during development.
+Lighter than `/rig-review-release` — scoped to the branch diff, not the full codebase.
+Use `/rig-review-release` before cutting a release; use `/rig-review-diff` during development.
 
-Use `/rig-watch` when the decision is waiting on CI; use `/rig-redteam` for an
+Use `/rig-watch-ci` when the decision is waiting on CI; use `/rig-redteam` for an
 adversarial pass. This command reviews a diff once, at one commit.
 
 ---
@@ -330,7 +330,7 @@ project; a changed public surface with no repository doc and no reason.
 Output in this format:
 
 ```
-## /rig-review report
+## /rig-review-diff report
 
 **Branch:** <current>  **Base:** <BASE>  **Reviewed commit:** <REVIEWED_SHA>
 **Diff:** <files changed> files, +<insertions>/-<deletions>
@@ -438,7 +438,7 @@ Do not review the diff in this mode. Produce a dispatch plan and stop:
    generated provider artifacts, docs and commands, tests).
 2. Assign each part to an independent reviewer that did not write it. Use
    `/rig-redteam` for the part with the highest blast radius; a second
-   `/rig-review` pass is acceptable for the rest.
+   `/rig-review-diff` pass is acceptable for the rest.
 3. Hand each reviewer the exact brief below, with `REVIEWED_SHA` already
    resolved. Do not paraphrase the constraints.
 
@@ -451,7 +451,7 @@ Review <part> at commit <REVIEWED_SHA> against <BASE>.
   surface and rely on CI for the complete suite.
 - Report the commit you reviewed. If the head moves, your review does not
   transfer.
-- End with the evidence block from /rig-review.
+- End with the evidence block from /rig-review-diff.
 ```
 
 4. Record which reviewer got which part, and tell the user the loop is open. A
@@ -490,7 +490,7 @@ If `--fix` was passed: for each `CONFIRMED` blocking finding in the report, prop
 - Logic error findings are always blocking
 - An `UNREPRODUCIBLE` finding is reported but cannot by itself block a merge; say why it could not be reproduced
 - Test coverage and style findings: surface them but mark the Verdict as HOLD only if the project's coding standards treat them as required
-- `/rig-review` does not commit or push — it reviews and optionally fixes; use `/rig-ship` to commit
+- `/rig-review-diff` does not commit or push — it reviews and optionally fixes; use `/rig-ship` to commit
 - A review at one commit never authorizes a different commit; use `--delta` and regenerate the evidence block
 
 

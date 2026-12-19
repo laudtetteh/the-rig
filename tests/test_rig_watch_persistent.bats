@@ -2,7 +2,7 @@
 #
 # tests/test_rig_watch_persistent.bats — persistent all-open-PR watcher (#1053).
 #
-# /rig-watch is a persistent watcher by default: one process, every open PR
+# /rig-watch-ci is a persistent watcher by default: one process, every open PR
 # re-read each cycle, change-only stdout, a current-state table plus an
 # append-only change log, and a registry entry under $RIG_DIR/memory/.rig-watch.
 # A failed check is reported, never an exit. --once keeps the scripted contract.
@@ -12,7 +12,7 @@
 # file fails against the old command.
 
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
-WATCH="$REPO_ROOT/templates/project/.claude/commands/rig-watch.md"
+WATCH="$REPO_ROOT/templates/project/.claude/commands/rig-watch-ci.md"
 
 extract_poller() {
   python3 - "$1" "$2" <<'PY'
@@ -417,9 +417,9 @@ PY
     --output "$out/opencode" --base-branch main "$WATCH"
   [ "$status" -eq 0 ]
   grep -Fq 'persistent watcher over every open PR' \
-    "$out/codex/rig-watch/references/command.md"
-  grep -Fq 'persistent watcher over every open PR' "$out/opencode/rig-watch.md"
-  grep -Fq 'RIG_DIR/memory/.rig-watch' "$out/opencode/rig-watch.md"
+    "$out/codex/rig-watch-ci/references/command.md"
+  grep -Fq 'persistent watcher over every open PR' "$out/opencode/rig-watch-ci.md"
+  grep -Fq 'RIG_DIR/memory/.rig-watch' "$out/opencode/rig-watch-ci.md"
 }
 
 @test "doctor: cleans dead watcher entries and reports them as an advisory" {
@@ -645,7 +645,7 @@ PY
 
 @test "wrap: stops this session's watcher, keeps another session's, removes stale entries" {
   local block="$TEST_ROOT/wrap-block.sh"
-  extract_bash_block "$REPO_ROOT/templates/project/.claude/commands/rig-wrap.md" \
+  extract_bash_block "$REPO_ROOT/templates/project/.claude/commands/rig-session-end.md" \
     'WRAP_ANCHOR="<exact anchor' "$block"
   python3 - "$block" "$RIG_DIR/memory/.rig-watch" "wrap-anchor" <<'PY'
 import pathlib

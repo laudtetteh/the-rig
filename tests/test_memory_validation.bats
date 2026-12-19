@@ -154,7 +154,7 @@ EOF
     --scope rig-core \
     --category workflow \
     --severity medium \
-    --workflow "/rig-gaps" \
+    --workflow "/rig-self-feedback" \
     --observation "Observed from a focused test." \
     --suggested-fix "Keep the helper structured." \
     --json
