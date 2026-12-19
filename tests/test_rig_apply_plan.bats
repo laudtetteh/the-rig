@@ -21,12 +21,18 @@ PY
 #!/usr/bin/env bash
 if [[ "${1:-}" == "--help" || " $* " == *" --help "* ]]; then
   echo "Usage: ./install.sh --conflicts <mode>"
-  if [[ -n "${RIG_TEST_NO_MARKERS:-}" ]]; then
+  if [[ -n "${RIG_TEST_MULTILINE_HELP:-}" ]]; then
+    echo "  --conflicts <mode>    How a rig upgrade resolves a text hunk"
+    echo "                        markers — write resolvable diff3 markers in place"
+  elif [[ -n "${RIG_TEST_CONFLICTS_LINE:-}" ]]; then
+    printf '%s\n' "$RIG_TEST_CONFLICTS_LINE"
+  elif [[ -n "${RIG_TEST_NO_MARKERS:-}" ]]; then
     echo "  --conflicts <mode> ours | ask"
   else
     echo "  --conflicts <mode> ours | markers | ask"
     echo "  markers - write resolvable diff3 markers in place"
   fi
+  [[ -z "${RIG_TEST_HELP_EXTRA:-}" ]] || printf '%s\n' "$RIG_TEST_HELP_EXTRA"
   exit 0
 fi
 case " $* " in
@@ -400,6 +406,50 @@ PY
   [ "$status" -eq 3 ]
   case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
   [ ! -e "$RIG_TEST_APPLY_LOG" ]
+}
+
+@test "rig apply requires markers to be an advertised --conflicts mode near the option" {
+  local plan; plan="$(make_plan)"
+  rm -f "$RIG_TEST_APPLY_LOG"
+
+  # An unrelated repair-markers mention must not satisfy the gate.
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
+    RIG_TEST_HELP_EXTRA="See memory repair-markers" \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  # A standalone token elsewhere in help is not near --conflicts either.
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
+    RIG_TEST_HELP_EXTRA=$'  --rig-dir <path> store markers elsewhere' \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  # Adjacent unrelated prose after the option line is not a mode listing.
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_NO_MARKERS=1 \
+    RIG_TEST_HELP_EXTRA="See memory markers" \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  # Unrelated prose on the --conflicts line is not a mode listing either.
+  run env RIG_INSTALLER_SRC="$SOURCE" \
+    RIG_TEST_CONFLICTS_LINE="  --conflicts <mode> ours | ask (see memory markers)" \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 3 ]
+  case "$output" in *'"error":"conflicts_mode_unavailable"'*) ;; *) return 1 ;; esac
+  [ ! -e "$RIG_TEST_APPLY_LOG" ]
+
+  # Multi-line help advertising markers under --conflicts still passes.
+  rm -f "$RIG_TEST_APPLY_LOG"
+  run env RIG_INSTALLER_SRC="$SOURCE" RIG_TEST_MULTILINE_HELP=1 \
+    "$CASE_ROOT/bin/rig" apply --plan "$plan" --json
+  [ "$status" -eq 0 ]
+  grep -Fq -- "--conflicts=markers" "$RIG_TEST_APPLY_LOG"
 }
 
 @test "rig apply refuses unreadable malformed and unknown plans with upgrade exit codes" {
