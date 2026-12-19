@@ -93,6 +93,13 @@ global base), so `rig upgrade quarantine restore <stamp>` finds every recorded
 path by default; tampered bases that do not match the recorded origins or a
 regular non-symlinked directory are refused.
 
+A global layer's stash lives under `$HOME/.rig-backup/.quarantine/<stamp>` (or
+the relocated root's guard base), which is not the project base. The confirmed
+output therefore prints `rig upgrade quarantine list --include-global` and
+`rig upgrade quarantine restore <stamp> --include-global` (equivalently
+`--base <base>`) for a global layer; the default project-only commands would
+not find the stash and exit `69`.
+
 `--json` reports each action that actually ran and where its bytes went:
 
 ```json
