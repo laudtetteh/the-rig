@@ -92,7 +92,7 @@ PY
 }
 
 @test "doctor: a customization the upgrade did not change stays advisory" {
-  local rel=".claude/commands/rig-audit-claims.md" before after
+  local rel=".claude/commands/rig-next.md" before after
   _customize "$rel"
   before="$(_file_hash "$TEST_PROJECT/$rel")"
   _upgrade
@@ -108,7 +108,7 @@ c = json.load(sys.stdin)
 assert c["ok"] is True, c
 assert c["state"] == "advisory", c
 assert "customized" in c["detail"], c
-assert ".claude/commands/rig-audit-claims.md" in c["detail"], c
+assert ".claude/commands/rig-next.md" in c["detail"], c
 '
 }
 
