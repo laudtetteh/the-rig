@@ -239,13 +239,35 @@ if (!part || part.type !== "text" || typeof part.text !== "string")
 const rendered = "💡 " + tip
 if (!part.text.endsWith(rendered)) fail("rendered line is not marker + unchanged body")
 const instruction = part.text.slice(0, part.text.length - rendered.length)
-if (!instruction.includes("Rig tip relay:")) fail("relay instruction missing")
-if (!instruction.includes("present the following line to the user"))
-  fail("relay target missing")
+if (instruction.trim() !== "Rig tip relay: say exactly this to the user before other work:")
+  fail("relay instruction is not the shared Claude/Codex sentence: " + JSON.stringify(instruction))
 if ((part.text.match(/💡/g) || []).length !== 1) fail("marker is not unique")
 if ((part.text.match(/Rig tip \(/g) || []).length !== 1) fail("label is not unique")
 if (instruction.includes("💡")) fail("instruction carries a second marker")
 if (instruction.includes("Rig tip (")) fail("instruction carries a second label")
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "#1116: OpenCode relay sentence matches the Claude and Codex relay sentence" {
+  command -v node >/dev/null || skip "node is required for the OpenCode relay consistency test"
+  run node --input-type=module - "$CORE" "$REPO_ROOT" <<'JS'
+import { readFileSync } from "node:fs";
+const core = await import("file://" + process.argv[2]);
+const root = process.argv[3];
+const sentence = "Rig tip relay: say exactly this to the user before other work:";
+for (const hook of ["session-start.sh", "prompt-submit.sh"]) {
+  const text = readFileSync(
+    root + "/templates/project/.claude/hooks/" + hook, "utf8");
+  if (!text.includes(sentence))
+    throw new Error("Claude/Codex relay sentence missing from " + hook);
+}
+if (core.TIP_RELAY_INSTRUCTION !== sentence)
+  throw new Error("OpenCode relay sentence drifted: " + core.TIP_RELAY_INSTRUCTION);
+const tip = "Rig tip (workflow): test";
+const expected = sentence + " 💡 " + tip;
+if (core.tipRelayText(tip) !== expected)
+  throw new Error("OpenCode relay payload drifted: " + core.tipRelayText(tip));
 JS
   [ "$status" -eq 0 ]
 }
