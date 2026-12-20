@@ -664,7 +664,7 @@ rule) and doctor reports the stale layer as advisory. `AGENTS.override.md`,
 `config.toml`, `prompts/`, global hooks, and trust state are never written;
 `AGENTS.override.md` is reported as an advisory shadow because it wins.
 
-**Source of truth.** The brain is a provider-neutral copy of the 187-line Claude
+**Source of truth.** The brain is a provider-neutral copy of the 188-line Claude
 brain (`templates/global/CLAUDE.md`), not a single-sourced artifact yet.
 `tests/test_828_codex_global_brain.bats` requires every section to stay
 word-for-word after normalizing the Codex `$rig-` sigil to Claude's `/rig-`,

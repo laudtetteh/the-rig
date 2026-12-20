@@ -7,11 +7,30 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [1.41.0] — 2026-12-19
+
+### Added
+
+- Review and label lifecycle gates (#1011, #1152): the maintainer repository's `Review label` workflow rotates pushed, reopened, or ready PRs back to `status: needs review`, infers a missing conventional `type:` label, and runs `installer/check-review-label.py` as the fail-closed `review label gate` — non-draft PRs must carry exactly `status: reviewed` (never missing, `needs review`, or both), a newest `Reviewed commit:` / `Reviewed-SHA:` record matching the head, and one `type:` plus one `area:` label. Issue type labels are inferred from conventional issue titles where labels are used. Shipped commands, templates, and docs respect `pr-labels: off`, non-GitHub issue trackers, and `issue-tracking: none`; downstream projects are not forced onto maintainer-only label rules.
 
 ### Changed
 
 - Component naming pass (#1146): 21 project commands renamed to intuitive, family-consistent names, including `/rig-cli`, `/rig-self-doctor`, `/rig-memory-check`, `/rig-self-task-status`, and `/rig-self-version`, with generated Codex/OpenCode mirrors, help tables, Rig Tips, docs, tests, snapshots, installer prose, settings, capability evidence, and rename/retirement/rollback mappings updated. `RENAMED_RIG_ARTIFACTS` retires unchanged old command paths to their final successors, while customized old files are preserved for review. See `docs/naming-conventions.md` for the complete mapping and families. `rig-learn`, `rig-redteam`, and `rig-skills` are kept; CLI verbs, helper script filenames, global skills, and user-facing environment variables are unchanged.
+- The shipped verification rule's local pre-commit check set is now portable to downstream projects: every repository-specific test, planner, and guard command is existence-guarded so a project with its own `tests/foo.bats` is never instructed to run an absent Rig-repo path (#1129).
+- The reproducibility matrix documentation's non-marker class count now matches the 11-value class axis, and `docs/plan-apply.md`'s Known gaps reflect that `install.sh` emits `expected_sha256` and `rig apply` verifies update/merge rows against it (#1119, #1124).
+
+### Fixed
+
+- `/rig-lanes` watcher liveness now ignores log-only one-shot artifacts when reporting crashes, guards the unresolved-session `ANCHOR` pipeline under `set -euo pipefail`, and ranks dead registry entries and removed-entry artifacts by newest artifact recency so a stale dead entry cannot mask a newer max-age expiry (#1148, #1135).
+- The `rig apply --plan` help gate now requires `markers` to be advertised as a bounded `--conflicts` mode rather than matching unrelated `markers` prose or the old `repair-markers` hint (#1149).
+- The session-start clear branch records `.vibe-epoch-<key>` after a successful voice re-injection so the next prompt does not repeat the same voice line (#1110), and the OpenCode tip relay instruction now matches the Claude/Codex relay sentence and the Rig Tips documentation (#1116).
+- Uninstall and config handling: global Codex uninstall resolves its recorded `AGENTS.md` block against the provider root when `CODEX_HOME` is unset instead of `$HOME` (#1114); post-confirm uninstall guidance and `docs/uninstall.md` include the `--include-global`/`--base` flags global quarantine restores need (#1139); surgical JSON/TOML unmerge distinguishes JSON booleans from numbers so a user-edited value is preserved (#1143); directory content hashes include symlinked subdirectories so retargeting one changes the hash (#1132).
+- `bin/rig doctor` now fails `opencode_plugin_import_parity` instead of reporting skipped when every `rig-*.ts` plugin candidate is a symlink or nonregular file (#1136).
+- Global upgrade migration now records real backup paths and modes through `backup_file`, so a migrated `.claude/CLAUDE.md` is restorable by `rig upgrade rollback --global` instead of failing with `backup_missing` (#1138); migration pre-inspection passes every sidecar `(base, dir)` pair via `RIG_MIGRATION_BACKUP_PAIRS` so earlier-base verification no longer refuses overwrite (#1140).
+- Global Claude upgrades from v1.40.0 retire `commands/rig-upgrade.md` only after `commands/rig-self-upgrade.md` is installed, so the #1146 rename completes in one upgrade instead of preserving the old command for review (#1146).
+- The review-label gate now fails closed when label rotation fails instead of skipping the required check, label inference accepts conventional `type(scope)!:` breaking-change titles, and board mode honors `pr-labels: off` and recognizes pre-upgrade stale-review comment markers (#1011, #1152).
+- README and docs state the 188-line global brain count, and `rig-help` describes the shipped `rig uninstall --confirm` actuator (#1075).
+- The nightly reproducibility matrix structural cell now strips the baseline managed key before upgrading and asserts the post-upgrade managed-key merge; the rollback replay cell requires a positive `Updated` count and restored bytes matching the report's `after.hash` (#1119).
 
 ## [1.40.0] — 2026-12-17
 
