@@ -99,6 +99,7 @@ elif mode == 'conflict': d['prs']['1']['mergeable'] = 'CONFLICTING'
 elif mode == 'unauth': d['unauth'] = True
 elif mode == 'empty': d['prs'] = {}
 elif mode == 'needs-review': d['prs']['1']['labels'] = [{'name':'status: needs review'}]
+elif mode == 'no-status-labels': d['prs']['1']['labels'] = []
 elif mode == 'move-head': d['move_head'] = True
 json.dump(d, open(p,'w'))
 PY
@@ -183,6 +184,46 @@ PY
   [ "$status" -eq 0 ]
   [ "$(grep -c '^pr comment 1 ' "$GH_CALLS")" -eq 1 ]
   grep -Fq 'rig-watch-ci: stale-reviewed-head=' "$GH_CALLS"
+}
+
+@test "board: a pre-upgrade stale comment marker prevents a duplicate comment" {
+  change_fixture stale
+  python3 - "$GH_FIXTURE" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+head = '1' * 40
+data['prs']['1']['comments'].append({
+    'body': f'<!-- rig-watch: stale-reviewed-head={head} -->\npre-upgrade marker',
+    'author': {'login': 'watcher'},
+    'createdAt': '2026-12-09T01:00:00Z'})
+json.dump(data, open(path, 'w'))
+PY
+  run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'#1 label-stale'* ]] || return 1
+  if grep -q '^pr comment ' "$GH_CALLS"; then return 1; fi
+}
+
+@test "board: pr-labels off does not require status labels" {
+  change_fixture no-status-labels
+  printf 'issue-tracking: github\npr-labels: off\n' > "$CASE_DIR/CLAUDE.md"
+  run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'#1 green-reviewed'* ]] || return 1
+  [[ "$output" == *'#1: merged head'* ]] || return 1
+  grep -Fq 'pr merge 1 --merge --match-head-commit' "$GH_CALLS"
+}
+
+@test "board: pr-labels off never sends stale-label comments" {
+  change_fixture stale
+  printf 'issue-tracking: github\npr-labels: off\n' > "$CASE_DIR/CLAUDE.md"
+  run bash -c 'cd "$1" && python3 bin/rig-watch-board.py --board --merge --order 1 --required-check tests --min-checks 1 --max-ticks 1' _ "$CASE_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'auto-merge blocked'* ]] || return 1
+  [[ "$output" != *'label-stale'* ]] || return 1
+  if grep -q '^pr comment ' "$GH_CALLS"; then return 1; fi
+  if grep -q '^pr merge ' "$GH_CALLS"; then return 1; fi
 }
 
 @test "board: an ordinary long watch remains read-only" {

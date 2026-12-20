@@ -413,6 +413,64 @@ PY
   }
 }
 
+@test "the review gate fails closed instead of skipping when rotation fails" {
+  python3 - "$WORKFLOW" <<'PY' || return 1
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text()
+check = text.split("\n  check:\n", 1)[1]
+head, _, body = check.partition("    steps:\n")
+if "always()" not in head or "needs.rotate" in head:
+    raise SystemExit("check job condition must run regardless of rotate result")
+if "needs.rotate.result != 'success' && needs.rotate.result != 'skipped'" not in body:
+    raise SystemExit("check job lacks a fail-closed step for a failed rotation")
+if "exit 1" not in body:
+    raise SystemExit("fail-closed rotation step must exit non-zero")
+PY
+}
+
+@test "label workflows infer scoped breaking-change titles (type(scope)!:)" {
+  local workflow variable block script title expected actual
+  for workflow in "$WORKFLOW" "$ISSUE_WORKFLOW"; do
+    if [ "$workflow" = "$WORKFLOW" ]; then variable='PR_TITLE'; else variable='ISSUE_TITLE'; fi
+    block="$(python3 - "$workflow" "$variable" <<'PY'
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text()
+start = text.index('case "$' + sys.argv[2] + '" in')
+end = text.index('esac', start) + len('esac')
+print(text[start:end])
+PY
+)" || return 1
+    script="$BATS_TEST_TMPDIR/label-case.sh"
+    {
+      printf '%s\n' 'set -eu' 'title="$1"' 'PR_TITLE="$title"' 'ISSUE_TITLE="$title"'
+      printf '%s\n' "$block"
+      printf '%s\n' 'printf "%s" "${inferred:-}"'
+    } > "$script"
+    for pair in \
+      'feat(scope)!: breaking|type: feat' \
+      'fix(scope)!: breaking|type: fix' \
+      'chore(scope)!: breaking|type: chore' \
+      'docs(scope)!: breaking|type: docs' \
+      'test(scope)!: breaking|type: test' \
+      'ci(scope)!: breaking|type: devops' \
+      'build(scope)!: breaking|type: devops'; do
+      title="${pair%%|*}"
+      expected="${pair#*|}"
+      actual="$(bash "$script" "$title")"
+      [ "$actual" = "$expected" ] || {
+        echo "$workflow: $title inferred '$actual', expected '$expected'"
+        return 1
+      }
+    done
+    if [ "$workflow" = "$ISSUE_WORKFLOW" ]; then
+      actual="$(bash "$script" 'research(scope)!: breaking')"
+      [ "$actual" = "type: research" ] || return 1
+    fi
+  done
+}
+
 @test "the workflow runs the base branch's checker on label and edit events" {
   grep -Fq 'types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]' "$WORKFLOW" \
     || { echo "workflow does not re-run on label/edit events"; false; }

@@ -19,7 +19,9 @@ RECORD = re.compile(
 )
 BLOCKING_REVIEWS = {"DISMISSED", "CHANGES_REQUESTED"}
 CLEAN_VERDICT = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?Review verdict:[ \t]*CLEAN[ \t]*$")
-STALE_COMMENT = "rig-watch-ci: stale-reviewed-head"
+STALE_COMMENTS = ("rig-watch-ci: stale-reviewed-head",
+                  "rig-watch: stale-reviewed-head")
+STALE_COMMENT = STALE_COMMENTS[0]
 RUN_ID = re.compile(r"/actions/runs/(\d+)")
 TEST_LINE = re.compile(r"(?m)^\s*not ok\s+(\d+)\s+(.+)$")
 CAUSE_LINE = re.compile(r"(?m)^\s*(?:#|\s*--)\s*(.+(?:Error|error|failed|FAIL|not found).*)$")
@@ -174,7 +176,7 @@ def conflict_paths(pr):
     return sorted(set(paths))
 
 
-def classify(pr, hold_label, required=(), minimum=0):
+def classify(pr, hold_label, required=(), minimum=0, status_labels=True):
     """Classify one PR without mutating it."""
     number = pr["number"]
     check, checks = check_state(number)
@@ -200,10 +202,10 @@ def classify(pr, hold_label, required=(), minimum=0):
         state = "pending"
     elif pr.get("mergeable") != "MERGEABLE":
         state = "mergeability-pending"
-    elif "status: reviewed" in labels and not current:
+    elif status_labels and "status: reviewed" in labels and not current:
         state = "label-stale"
         orders.append({"kind": "review-label", "cause": "review the current head and update the reviewed-commit record"})
-    elif "status: reviewed" not in labels or "status: needs review" in labels:
+    elif status_labels and ("status: reviewed" not in labels or "status: needs review" in labels):
         state = "needs-review"
     else:
         state = "green-reviewed"
@@ -238,8 +240,10 @@ def comment_stale(pr, row, commented):
     """Comment once per stale head, including across resumed watch runs."""
     number, head = pr["number"], row["head"]
     marker = f"<!-- {STALE_COMMENT}={head} -->"
+    markers = [f"<!-- {prefix}={head} -->" for prefix in STALE_COMMENTS]
     if (number, head) in commented or any(
-        isinstance(item, dict) and marker in str(item.get("body") or "")
+        isinstance(item, dict) and any(
+            candidate in str(item.get("body") or "") for candidate in markers)
         for item in pr.get("comments") or []
     ):
         return
@@ -258,6 +262,15 @@ def board():
         raise WatchError("open PR board hit the 1000-item limit; pagination required")
     fields = "number,title,author,body,comments,reviews,labels,isDraft,headRefOid,baseRefOid,mergeable,mergeStateStatus"
     return [gh_json("pr", "view", str(item["number"]), "--json", fields) for item in listed]
+
+
+def pr_labels_enabled():
+    """Read the project's pr-labels switch; absent keeps label gating on."""
+    brain = Path("CLAUDE.md")
+    if not brain.exists():
+        return True
+    match = re.search(r"(?m)^pr-labels:\s*(on|off)\b", brain.read_text())
+    return not (match and match.group(1) == "off")
 
 
 def metadata_inputs(scratch, document, paths):
@@ -293,12 +306,12 @@ def merge_metadata(number):
                              f"{(result.stdout or result.stderr).strip()[:240]}")
 
 
-def merge_one(pr, row, hold_label, required, minimum, dry_run):
+def merge_one(pr, row, hold_label, required, minimum, dry_run, status_labels=True):
     """Recheck the selected PR's exact head and checks immediately before merge."""
     number, head = pr["number"], row["head"]
     fields = "number,author,body,comments,reviews,labels,isDraft,headRefOid,mergeable,mergeStateStatus"
     fresh = gh_json("pr", "view", str(number), "--json", fields)
-    fresh_row = classify(fresh, hold_label, required, minimum)
+    fresh_row = classify(fresh, hold_label, required, minimum, status_labels)
     if fresh.get("headRefOid") != head or fresh_row["state"] != "green-reviewed" or fresh_row["merge_gate"]:
         return f"#{number}: merge refused; head, checks, review, or reviewer evidence changed"
     merge_metadata(number)
@@ -344,7 +357,9 @@ def main():
         tick += 1
         try:
             prs = board()
-            rows = [classify(pr, args.hold_label, args.required_check, args.min_checks) for pr in prs]
+            status_labels = pr_labels_enabled()
+            rows = [classify(pr, args.hold_label, args.required_check, args.min_checks,
+                             status_labels) for pr in prs]
         except WatchError as error:
             print(f"rig-watch-ci: {error}", file=sys.stderr)
             return 1
@@ -384,7 +399,7 @@ def main():
                 if selected:
                     try:
                         print(merge_one(*selected, args.hold_label, args.required_check,
-                                        args.min_checks, args.dry_run), flush=True)
+                                        args.min_checks, args.dry_run, status_labels), flush=True)
                     except WatchError as error:
                         print(f"rig-watch-ci: {error}", file=sys.stderr)
                         return 1
