@@ -9176,7 +9176,6 @@ PYEOF
     fi
   done
   rm -rf "$_CLAUDE_SKILL_STAGE"
-  retire_rig_artifacts claude-global || exit 1
 
   # ── Global commands ───────────────────────────────────────────────────────
   if compgen -G "$GLOBAL_TEMPLATES/commands/*.md" >/dev/null; then
@@ -9190,6 +9189,8 @@ PYEOF
       fi
     done
   fi
+  # Retirement needs both the rendered skills and the global commands on disk.
+  retire_rig_artifacts claude-global || exit 1
 
   # ── Voice CLI and contract (#1074) ────────────────────────────────────────
   # The canonical CLI is copied byte-equal into every installed root; the

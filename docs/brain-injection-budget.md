@@ -31,7 +31,7 @@ raw count grows because explanation now lives in comments; only live bytes are
 injected.
 
 This table is frozen at the split; it is not a live measurement of the current
-templates. The shipped global template is now 187 raw lines. The byte ceilings
+templates. The shipped global template is now 188 raw lines. The byte ceilings
 under [What is enforced now](#what-is-enforced-now) are what track the current
 files, and `bin/rig doctor` `instruction_volume` reports the live count for an
 installed copy.

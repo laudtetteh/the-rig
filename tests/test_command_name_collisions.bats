@@ -742,6 +742,18 @@ PY
   done
 }
 
+@test "upgrade: v1.40.0 global Claude command retires rig-upgrade to rig-self-upgrade" {
+  install_release v1.40.0 --global-only --global-agent claude --strategy merge
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.claude/commands/rig-upgrade.md" ]
+  install_current --global-only --global-agent claude --strategy upgrade
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.claude/commands/rig-upgrade.md" ]
+  [ -f "$HOME/.claude/commands/rig-self-upgrade.md" ]
+  [[ "$output" != *"replacement is not installed"* ]] || return 1
+  [[ "$output" != *"RIG_UPGRADE_REVIEW_REQUIRED=1"* ]] || return 1
+}
+
 @test "upgrade: a customized global skill is preserved" {
   install_release "$PRIOR_RELEASE" --global-only --global-agent claude --strategy merge
   [ "$status" -eq 0 ]

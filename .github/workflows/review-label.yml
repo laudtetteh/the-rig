@@ -61,12 +61,12 @@ jobs:
           esac
           if ! printf '%s\n' "$labels" | grep -q '^type: '; then
             case "$PR_TITLE" in
-              feat:*|feat\(*\):*|feat!:*|feat!\(*\):*) inferred='type: feat' ;;
-              fix:*|fix\(*\):*|fix!:*|fix!\(*\):*) inferred='type: fix' ;;
-              chore:*|chore\(*\):*|chore!:*|chore!\(*\):*) inferred='type: chore' ;;
-              docs:*|docs\(*\):*|docs!:*|docs!\(*\):*) inferred='type: docs' ;;
-              test:*|test\(*\):*|test!:*|test!\(*\):*) inferred='type: test' ;;
-              ci:*|ci\(*\):*|ci!:*|ci!\(*\):*|build:*|build\(*\):*|build!:*|build!\(*\):*) inferred='type: devops' ;;
+              feat:*|feat\(*\):*|feat!:*|feat!\(*\):*|feat\(*\)!:*) inferred='type: feat' ;;
+              fix:*|fix\(*\):*|fix!:*|fix!\(*\):*|fix\(*\)!:*) inferred='type: fix' ;;
+              chore:*|chore\(*\):*|chore!:*|chore!\(*\):*|chore\(*\)!:*) inferred='type: chore' ;;
+              docs:*|docs\(*\):*|docs!:*|docs!\(*\):*|docs\(*\)!:*) inferred='type: docs' ;;
+              test:*|test\(*\):*|test!:*|test!\(*\):*|test\(*\)!:*) inferred='type: test' ;;
+              ci:*|ci\(*\):*|ci!:*|ci!\(*\):*|ci\(*\)!:*|build:*|build\(*\):*|build!:*|build!\(*\):*|build\(*\)!:*) inferred='type: devops' ;;
               *) inferred='' ;;
             esac
             if [ -n "$inferred" ]; then
@@ -78,11 +78,19 @@ jobs:
     name: review label gate
     runs-on: ubuntu-24.04
     needs: rotate
-    if: always() && github.event_name == 'pull_request' && (needs.rotate.result == 'success' || needs.rotate.result == 'skipped')
+    # Run even when rotation failed: a skipped required check counts as success,
+    # so the gate must execute and fail closed on a rotation failure instead.
+    if: always() && github.event_name == 'pull_request'
     concurrency:
       group: review-label-check-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
+      - name: Fail closed when label rotation did not complete
+        if: needs.rotate.result != 'success' && needs.rotate.result != 'skipped'
+        run: |
+          echo "review label gate: label rotation failed (needs.rotate.result=${{ needs.rotate.result }}); refusing to pass by skip" >&2
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -114,4 +122,3 @@ jobs:
           gh pr view "$PR_NUMBER" \
             --json number,labels,headRefOid,body,isDraft,reviews,comments \
             | python3 "$checker" --pr-number "$PR_NUMBER"
-
