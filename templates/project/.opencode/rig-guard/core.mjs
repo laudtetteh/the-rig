@@ -12,7 +12,8 @@
 // runtime inside the tested minor line but outside TESTED_VERSIONS as
 // "untested", which is distinct from an absent adapter (#985).
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -76,6 +77,7 @@ export const DEFAULT_RULES = [
   "[REPO]/AGENTS.md",
   "[REPO]/GEMINI.md",
   "[REPO]/.github/workflows/",
+  "[REPO]/bin/rig",
   "[REPO]/.codex/hooks.json",
   "[REPO]/.codex/hooks/",
   "[REPO]/.codex/config.toml",
@@ -425,6 +427,8 @@ const FIND_WRITE_ACTIONS = [
 const RIG_READ_HELPERS = new Set(["_diff_tpl"]);
 const RIG_SESSION_READ = new Set(["list", "current", "resolve", "index",
                                   "doctor", "legacy"]);
+const DOCTOR_FIX_CHECKS = new Set(["worktree_bootstrap", "codex_skill_parity"]);
+const SHELL_INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 const PY_WRITE_CALL = /\bwrite_text\s*\(|\bwrite_bytes\s*\(|\bunlink\s*\(|\brmtree\s*\(|\brename\s*\(|\breplace\s*\(|\bremove\s*\(|\brmdir\s*\(|\bmkdir\s*\(|\bmakedirs\s*\(|\bchmod\s*\(|\bchown\s*\(|\bsystem\s*\(|\bpopen\s*\(|\bos\.exec|\bexec\s*\(|\beval\s*\(/;
 const PY_OPEN_WRITE = /\bopen\s*\([^()\n]{0,300}?,\s*["'][^"']*[wax+][^"']*["']/;
@@ -657,7 +661,7 @@ function readBalanced(text, start) {
   throw new Error("unbalanced substitution");
 }
 
-function stripSubstitutions(text) {
+function stripSubstitutions(text, unquotedHeredoc = false) {
   const inner = [];
   let out = "";
   let index = 0;
@@ -665,8 +669,8 @@ function stripSubstitutions(text) {
   while (index < text.length) {
     const char = text[index];
     if (char === "\\") { out += text.slice(index, index + 2); index += 2; continue; }
-    if (char === '"') { inDouble = !inDouble; out += char; index += 1; continue; }
-    if (char === "'" && !inDouble) {
+    if (!unquotedHeredoc && char === '"') { inDouble = !inDouble; out += char; index += 1; continue; }
+    if (!unquotedHeredoc && char === "'" && !inDouble) {
       const end = text.indexOf("'", index + 1);
       if (end < 0) throw new Error("unterminated quote");
       out += text.slice(index, end + 1);
@@ -925,10 +929,29 @@ function protectedForms(root, rigDir, rules) {
   return forms;
 }
 
+function protectedFormInText(form, text) {
+  if (!form) return false;
+  const normalized = normalizeWordJS(form);
+  if (normalized.endsWith("/")) return text.includes(normalized);
+  const boundary = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
+  let start = 0;
+  while (start <= text.length) {
+    const index = text.indexOf(normalized, start);
+    if (index < 0) return false;
+    const before = index > 0 ? text[index - 1] : "";
+    const after = index + normalized.length < text.length ? text[index + normalized.length] : "";
+    if ((!before || !boundary.includes(before)) && (!after || !boundary.includes(after))) {
+      return true;
+    }
+    start = index + 1;
+  }
+  return false;
+}
+
 function protectedReference(command, forms) {
   const stripped = quotedStripped(command);
   for (const entry of forms) {
-    if (entry.form && stripped.includes(entry.form.toLowerCase())) return entry;
+    if (entry.form && protectedFormInText(entry.form, stripped)) return entry;
   }
   return null;
 }
@@ -971,7 +994,7 @@ function wordIsProtected(value, ctx, forms) {
   const normalized = quotedStripped(value);
   for (const entry of forms) {
     const form = normalizeWordJS(entry.form);
-    if (form && normalized.includes(form)) return entry;
+    if (protectedFormInText(form, normalized)) return entry;
   }
   const base = path.basename(normalized.replace(/\/+$/, "")).toLowerCase();
   if ([...UNIQUE_PROTECTED_BASENAMES].some((name) => name.toLowerCase() === base)) {
@@ -1276,6 +1299,64 @@ function checkGit(values, ctx) {
   }
 }
 
+function doctorFixAllowlisted(name, args, ctx) {
+  const values = wordsOf(args);
+  if (values.length < 2 || values[0] !== "doctor" || values[1] !== "fix") return false;
+  let checkName = null;
+  let confirmSeen = false;
+  let jsonSeen = false;
+  let index = 2;
+  while (index < values.length) {
+    const value = values[index];
+    if (value === "--check") {
+      if (checkName !== null || index + 1 >= values.length) return false;
+      checkName = values[index + 1];
+      if (!DOCTOR_FIX_CHECKS.has(checkName)) return false;
+      index += 2;
+      continue;
+    }
+    if (value === "--confirm") {
+      if (confirmSeen) return false;
+      confirmSeen = true;
+    } else if (value === "--json") {
+      if (jsonSeen) return false;
+      jsonSeen = true;
+    } else {
+      return false;
+    }
+    index += 1;
+  }
+  if (checkName === null) return false;
+  let lexical = String(name);
+  if (lexical === "~") lexical = homedir();
+  else if (lexical.startsWith("~/")) lexical = path.join(homedir(), lexical.slice(2));
+  if (!path.isAbsolute(lexical)) lexical = path.join(ctx.cwd || ctx.root, lexical);
+  lexical = path.normalize(lexical);
+  const trusted = path.join(ctx.root, "bin", "rig");
+  const manifest = path.join(ctx.rigDir, "memory", ".rig-manifest");
+  try {
+    const info = lstatSync(lexical);
+    if (!info.isFile()) return false;
+    if (canonicalPath(lexical) !== canonicalPath(trusted)) return false;
+    const trustedInfo = lstatSync(trusted);
+    if (!trustedInfo.isFile()) return false;
+    const content = readFileSync(trusted);
+    const manifestText = readFileSync(manifest, "utf8");
+    let expected = null;
+    for (const line of manifestText.split(/\r?\n/)) {
+      const match = /^([0-9a-fA-F]{64})\s+bin\/rig$/.exec(line);
+      if (match) {
+        expected = match[1].toLowerCase();
+        break;
+      }
+    }
+    if (expected === null) return false;
+    return createHash("sha256").update(content).digest("hex") === expected;
+  } catch {
+    return false;
+  }
+}
+
 function checkRigCli(values) {
   if (!values.length) throw new Error("bin/rig without a subcommand");
   if (["--version", "--help", "-h", "version", "help"].includes(values[0])) return;
@@ -1309,20 +1390,20 @@ function scriptLanguage(consumer) {
 function codeWritesProtected(code, language, forms) {
   const strippedCode = quotedStripped(code);
   const references = forms.filter((entry) => entry.form
-    && strippedCode.includes(normalizeWordJS(entry.form)));
+    && protectedFormInText(entry.form, strippedCode));
   if (!references.length) return "";
   const lines = code.split("\n");
   const tainted = new Set();
   for (const line of lines) {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(line);
-    if (match && references.some((entry) => quotedStripped(match[2]).includes(normalizeWordJS(entry.form)))) {
+    if (match && references.some((entry) => protectedFormInText(entry.form, quotedStripped(match[2])))) {
       tainted.add(match[1]);
     }
   }
   for (let index = 0; index < lines.length; index += 1) {
     const window = lines.slice(Math.max(0, index - 2), index + 3).join("\n");
     const normalized = quotedStripped(window);
-    const referenced = references.some((entry) => normalized.includes(normalizeWordJS(entry.form)));
+    const referenced = references.some((entry) => protectedFormInText(entry.form, normalized));
     const usedTainted = [...tainted].some((name) => new RegExp("\\b" + name + "\\b").test(window));
     if (!(referenced || usedTainted)) continue;
     if (language === "python") {
@@ -1354,7 +1435,7 @@ function analyzeHeredoc(doc, depth, env, ctx) {
   if (language === "python" || language === "javascript") return analyzeCode(doc.body, language, depth + 1, ctx);
   if (!doc.quoted) {
     try {
-      const stripped = stripSubstitutions(doc.body);
+      const stripped = stripSubstitutions(doc.body, true);
       for (const inner of stripped.inner) {
         const reason = analyzeScript(inner, depth + 1, env, ctx);
         if (reason) return reason;
@@ -1362,6 +1443,38 @@ function analyzeHeredoc(doc, depth, env, ctx) {
     } catch { return ""; }
   }
   return "";
+}
+
+function unresolvedInstallerWord(word) {
+  const cleaned = String(word).replace(/^['"]|['"]$/g, "");
+  return ["INSTALLER_SRC", "RIG_INSTALLER_SRC"].some((name) =>
+    cleaned === "$" + name + "/install.sh" || cleaned === "${" + name + "}/install.sh");
+}
+
+function trustedInstallerScript(word, env, ctx) {
+  const expanded = expandWord(word, env, ctx);
+  if (expanded.unknown || expanded.value.includes("$") || expanded.value.includes("`")) return false;
+  let value = expanded.value;
+  if (value === "~") value = homedir();
+  else if (value.startsWith("~/")) value = path.join(homedir(), value.slice(2));
+  if (!path.isAbsolute(value)) {
+    if (ctx.cwd == null) return false;
+    value = path.join(ctx.cwd, value);
+  }
+  const lexical = path.normalize(value);
+  try {
+    const info = lstatSync(lexical);
+    if (!info.isFile()) return false;
+    const real = realpathSync(lexical);
+    const root = path.dirname(real);
+    if (path.basename(real) !== "install.sh") return false;
+    if (!statSync(path.join(root, "templates", "project")).isDirectory()) return false;
+    if (!lstatSync(path.join(root, "VERSION")).isFile()) return false;
+    const header = readFileSync(real, "utf8").slice(0, 4096);
+    return header.includes("The Rig installer");
+  } catch {
+    return false;
+  }
 }
 
 function checkInterpreter(name, args, ctx, env, depth) {
@@ -1380,7 +1493,7 @@ function checkInterpreter(name, args, ctx, env, depth) {
     if (name === "node" && ["-e", "--eval", "-p", "--print"].includes(value)) {
       return analyzeCode(values[index + 1] || "", "javascript", depth + 1, ctx);
     }
-    if (["bash", "sh", "zsh", "dash", "ksh"].includes(name) && value === "-c") {
+    if (SHELL_INTERPRETERS.has(name) && value === "-c") {
       return analyzeScript(values[index + 1] || "", depth + 1, env, ctx);
     }
     if (value === "-") return "";
@@ -1389,6 +1502,14 @@ function checkInterpreter(name, args, ctx, env, depth) {
   if (index >= values.length) return "interpreter without a script";
   const script = values[index];
   if (script === "-") return "";
+  if (SHELL_INTERPRETERS.has(name)) {
+    const expanded = expandWord(script, env, ctx);
+    if (expanded.unknown) {
+      if (unresolvedInstallerWord(script)) return "";
+    } else if (trustedInstallerScript(script, env, ctx)) {
+      return "";
+    }
+  }
   const resolved = resolveWord(script, ctx);
   if (resolved === null) return "unresolved script path";
   const content = readScript(resolved);
@@ -1460,7 +1581,18 @@ function inferSubstitution(inner, env, ctx) {
 }
 
 function expandWord(word, env, ctx) {
-  if (word.includes("RIGSUB")) return { value: UNKNOWN_SENTINEL, unknown: true };
+  if (word.includes("RIGSUB")) {
+    const match = /^RIGSUB(\d+)$/.exec(word);
+    if (match) {
+      const number = Number(match[1]);
+      const substitutions = ctx.substitutions || [];
+      if (Number.isInteger(number) && number < substitutions.length) {
+        const inferred = inferSubstitution(substitutions[number], env, ctx);
+        if (inferred !== null) return { value: inferred, unknown: false };
+      }
+    }
+    return { value: UNKNOWN_SENTINEL, unknown: true };
+  }
   let unknown = false;
   let value = word;
   let result = "";
@@ -1685,7 +1817,10 @@ function checkSimple(stmt, ctx, env, depth) {
   if (base === "rig" || name === "bin/rig" || name === "./bin/rig" || name.endsWith("/bin/rig")) {
     const values = wordsOf(args);
     if (values[0] === "doctor" && values[1] === "fix") {
-      throw new Error("bin/rig doctor fix writes protected files");
+      if (!doctorFixAllowlisted(name, args, ctx)) {
+        throw new Error("bin/rig doctor fix writes protected files");
+      }
+      return;
     }
     if (scope) checkRigCli(values);
     return;
@@ -1979,6 +2114,10 @@ function protectedAccess(command, { root, rigDir, rules, cwd }) {
   const forms = protectedForms(root, rigDir, rules);
   const ctx = { root, rigDir, rules, forms, cwd, substitutions: [], tainted: new Set() };
   const seed = { REPO: root, RIG_DIR: rigDir, PWD: cwd, HOME: homedir(), TMPDIR: "/tmp" };
+  const env = globalThis.process?.env || {};
+  for (const envName of ["INSTALLER_SRC", "RIG_INSTALLER_SRC"]) {
+    if (env[envName]) seed[envName] = env[envName];
+  }
   let reason = "";
   try {
     reason = analyzeScript(command, 0, seed, ctx);

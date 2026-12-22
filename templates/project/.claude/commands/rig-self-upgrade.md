@@ -2226,12 +2226,19 @@ fi
    report it — do not create a commit approval for an empty or failed stage.
    Show the staged list to the user and wait for approval.
 
-3. **Commit** — only after staging succeeded and the user approved. The
-   one-use approval is created immediately before the commit, never earlier:
+3. **Commit** — only after staging succeeded and the user approved. Create the
+   one-use approval sentinel in a separate shell call immediately before the
+   commit; run the commit below in its own Bash call:
 
 ```bash
 cd "$REPO"
-touch "$RIG_DIR/memory/.rig-commit-ok"
+COMMIT_OK=$(git -C "$REPO" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
+touch "$COMMIT_OK"
+```
+
+```bash
+cd "$REPO"
 RIG_COMMIT_POLICY=guarded git commit -m "chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]"
 ```
 

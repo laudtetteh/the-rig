@@ -121,7 +121,7 @@ assert_not_allowed() {
 
 @test "permission scope: non-Markdown files under memory are not auto-approved" {
   local name
-  for name in check.bats helper.sh session.json .rig-manifest .rig-commit-ok; do
+  for name in check.bats helper.sh session.json .rig-manifest .wrap-needed; do
     perm_request Write file_path "$RIG_DIR/memory/$name"
     assert_not_allowed
   done

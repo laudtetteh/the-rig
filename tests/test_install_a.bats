@@ -87,7 +87,12 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/memory/.rig-commit-ok"
+  local sentinel
+  if sentinel="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$sentinel" in /*) ;; *) sentinel="$rig_dir/$sentinel" ;; esac
+  else
+    sentinel="$rig_dir/.git/rig-commit-ok"
+  fi
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command
@@ -159,9 +164,13 @@ matrix_upgrade_case() {
 # header so both split halves can call it.
 _ship_create_commit_sentinel() {
   # Mirrors Step 7 sentinel creation in /rig-ship.
-  # Creates .rig-commit-ok in $rig_dir/memory/.
-  local rig_dir="$1"
-  touch "$rig_dir/memory/.rig-commit-ok"
+  local rig_dir="$1" value
+  if value="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$value" in /*) ;; *) value="$rig_dir/$value" ;; esac
+  else
+    value="$rig_dir/.git/rig-commit-ok"
+  fi
+  touch "$value"
 }
 
 # Issue #771: defined mid-file originally; lifted into the shared

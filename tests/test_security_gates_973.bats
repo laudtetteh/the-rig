@@ -35,6 +35,7 @@ setup() {
   cp "$REPO_ROOT/templates/project/.claude/hooks/pre-tool.sh" \
     "$PROJECT/.claude/hooks/pre-tool.sh"
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$PROJECT/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig" "$PROJECT/bin/rig"
   cp "$REPO_ROOT/templates/project/bin/rig-config" "$PROJECT/bin/rig-config"
   if [ -f "$REPO_ROOT/templates/project/bin/rig-tracker-config.py" ]; then
     cp "$REPO_ROOT/templates/project/bin/rig-tracker-config.py" "$PROJECT/bin/rig-tracker-config.py"
@@ -43,6 +44,8 @@ setup() {
     "$RIG_DIR/rules/protected-paths.txt"
   cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" \
     "$RIG_DIR/contextual-tips.sh"
+  project_rig_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$PROJECT/bin/rig")"
+  printf '%s  bin/rig\n' "$project_rig_hash" > "$RIG_DIR/memory/.rig-manifest"
   printf 'base-branch: main\nhousekeeping: direct-push\nissue-tracking: none\n' \
     > "$PROJECT/CLAUDE.md"
 
@@ -285,7 +288,7 @@ with tempfile.TemporaryDirectory() as temporary:
             "#!/bin/bash\n"
             'hook_dir="$(cd "$(dirname "$0")" && pwd -P)"\n'
             'root="$(cd "$hook_dir/../.." && pwd -P)"\n'
-            'printf "%%s\\n" "$root/.rig/memory/.rig-commit-ok" >> %s\n'
+            'printf "%%s\\n" "$root/.git/rig-commit-ok" >> %s\n'
             'exec bash "$hook_dir/pre-tool-real.sh" "$@"\n'
             % shlex.quote(log))
     allowed = "gh auth status 2>&1"
@@ -302,10 +305,10 @@ with tempfile.TemporaryDirectory() as temporary:
         assert sentinels, "no worker invoked the hook"
         unique = set(sentinels)
         assert len(unique) == worker_slots, (run, sorted(unique))
-        assert all(path != os.path.join(project, ".rig/memory/.rig-commit-ok")
+        assert all(path != os.path.join(project, ".git/rig-commit-ok")
                    for path in unique), sorted(unique)
         assert all(os.path.basename(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.dirname(path))))).startswith(
+            os.path.dirname(path)))).startswith(
                 "rig-hook-worker.") for path in unique), sorted(unique)
 
     # A genuinely denied fence still denies in every worker copy.
@@ -456,7 +459,7 @@ PY
     "sed 'e id' CLAUDE.md"
     "awk -f /tmp/program.awk CLAUDE.md"
     "sort -o.mcp.json CLAUDE.md"
-    "bin/rig doctor fix --check worktree_bootstrap --confirm"
+    "bin/rig doctor fix --check claude_commands --confirm --json"
     "tee \$'\\x2e'mcp.json"
     "tee .mcp.jso?"
     "bash scripts/writer.sh CLAUDE.md"
@@ -542,6 +545,9 @@ PY
     'python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"' \
     'python3 -c '\''print(open("CLAUDE.md").read())'\''' \
     'bin/rig doctor --json' \
+    'bin/rig doctor fix --check worktree_bootstrap --json' \
+    'bin/rig doctor fix --check codex_skill_parity --confirm --json' \
+    'bash "$INSTALLER_SRC/install.sh" --project-only --strategy agent-plan' \
     'bash scripts/reader.sh CLAUDE.md' \
     'cat .mcp.json' \
     'head -n 1 CLAUDE.md'; do
@@ -551,6 +557,74 @@ PY
       return 1
     }
   done
+}
+
+@test "pre-tool allows only trusted installer and documented doctor-fix forms" {
+  local valid="$BATS_TEST_TMPDIR/valid-installer" bad="$BATS_TEST_TMPDIR/bad-installer" linkdir="$BATS_TEST_TMPDIR/link-installer" big="$BATS_TEST_TMPDIR/large.sh"
+  mkdir -p "$valid/templates/project" "$valid/installer" "$bad" "$linkdir/templates/project"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee .mcp.json\n' > "$valid/install.sh"
+  printf '1.41.0\n' > "$valid/VERSION"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee .mcp.json\n' > "$bad/install.sh"
+  printf '1.41.0\n' > "$bad/VERSION"
+  printf '1.41.0\n' > "$linkdir/VERSION"
+  ln -s "$valid/install.sh" "$linkdir/install.sh"
+  python3 -c 'open(__import__("sys").argv[1], "w").write("#!/usr/bin/env bash\n" + "x" * 512100)' "$big"
+
+  run_command "bash '$valid/install.sh' --project-only --strategy agent-plan"
+  [ "$status" -eq 0 ]
+  run_command "INSTALLER_SRC='$valid'
+bash \"\$INSTALLER_SRC/install.sh\" --project-only"
+  [ "$status" -eq 0 ]
+  run_command "bash '$bad/install.sh' --project-only"
+  [ "$status" -eq 2 ]
+  run_command "bash '$linkdir/install.sh' --project-only"
+  [ "$status" -eq 2 ]
+  run_command "INSTALLER_SRC='$bad'
+bash \"\$INSTALLER_SRC/install.sh\" --project-only"
+  [ "$status" -eq 2 ]
+  run_command "bash '$big'"
+  [ "$status" -eq 2 ]
+  run_command "bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 0 ]
+  run_command "bin/rig doctor fix --check claude_commands --confirm --json"
+  [ "$status" -eq 2 ]
+  run_command "/tmp/evil/bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 2 ]
+
+  local evil="$BATS_TEST_TMPDIR/evil-rig"
+  printf '#!/bin/sh\nexit 0\n' > "$evil"
+  mv "$PROJECT/bin/rig" "$PROJECT/bin/rig-real"
+  ln -s "$evil" "$PROJECT/bin/rig"
+  run_command "bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 2 ]
+  rm "$PROJECT/bin/rig"
+  printf '#!/bin/sh\nreadonly RIG_EXIT_USAGE=64\n' > "$PROJECT/bin/rig"
+  run_command "bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 2 ]
+}
+
+@test "trusted installer rejects symlinked VERSION on both guard surfaces" {
+  command -v node >/dev/null || skip "node is required for the OpenCode surface"
+  local installer="$BATS_TEST_TMPDIR/symlink-installer"
+  mkdir -p "$installer/templates/project"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee .mcp.json\n' > "$installer/install.sh"
+  printf '1.41.0\n' > "$BATS_TEST_TMPDIR/version-target"
+  ln -s "$BATS_TEST_TMPDIR/version-target" "$installer/VERSION"
+  run_command "bash '$installer/install.sh' --project-only"
+  [ "$status" -eq 2 ]
+  run node --input-type=module - "$REPO_ROOT/templates/project/.opencode/rig-guard/core.mjs" "$PROJECT" "$installer" <<'JS'
+import { pathToFileURL } from "node:url"
+const [corePath, root, installer] = process.argv.slice(2)
+const core = await import(pathToFileURL(corePath).href)
+const rigDir = core.resolveRigDir(root)
+const rules = core.loadRules({ root, rigDir })
+const result = core.decide({
+  event: { tool: "shell", input: { command: `bash '${installer}/install.sh' --project-only`, workdir: root } },
+  root, rigDir, rules, cwd: root, version: "2.4.5", supported: true,
+})
+if (!result.deny) throw new Error("expected deny for symlinked VERSION")
+JS
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
 }
 
 # ── Cost: ordinary work adds no interpreter spawn ───────────────────────────
@@ -667,6 +741,9 @@ const allowed = [
   "git add .claude/commands/rig-task.md",
   "python3 -c 'print(open(\"CLAUDE.md\").read())'",
   "bin/rig doctor --json",
+  "bin/rig doctor fix --check worktree_bootstrap --json",
+  "bin/rig doctor fix --check codex_skill_parity --confirm --json",
+  'bash "$INSTALLER_SRC/install.sh" --project-only --strategy agent-plan',
 ]
 for (const command of allowed) {
   const result = decide(command)
@@ -682,7 +759,9 @@ const denied = [
   "cd .claude/hooks && tee notes.txt",
   "sed 'w .mcp.json' CLAUDE.md",
   "sort -o.mcp.json CLAUDE.md",
-  "bin/rig doctor fix --check worktree_bootstrap",
+  "bin/rig doctor fix --check claude_commands --confirm --json",
+  "bin/rig doctor fix --check worktree_bootstrap --confirm --confirm --json",
+  'bash "$OTHER/install.sh" --project-only',
   "tee .mcp.jso?",
   "tee $'\\x2e'mcp.json",
 ]

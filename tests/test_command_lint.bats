@@ -846,7 +846,7 @@ PY
   local wf="$REPO_ROOT/templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   local stage_line touch_line push_line pr_line
   stage_line=$(grep -n 'git add -A --' "$wf" | head -1 | cut -d: -f1)
-  touch_line=$(grep -n 'touch "$RIG_DIR/memory/.rig-commit-ok"' "$wf" | head -1 | cut -d: -f1)
+  touch_line=$(grep -n 'touch "$COMMIT_OK"' "$wf" | head -1 | cut -d: -f1)
   push_line=$(grep -n 'git push -u origin chore/rig-upgrade' "$wf" | head -1 | cut -d: -f1)
   pr_line=$(grep -n 'gh pr create --base "$BASE_BRANCH"' "$wf" | head -1 | cut -d: -f1)
   [ -n "$stage_line" ]

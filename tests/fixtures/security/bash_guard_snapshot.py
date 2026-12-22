@@ -25,6 +25,7 @@ Usage:
 import argparse
 import collections
 import concurrent.futures
+import hashlib
 import glob
 import json
 import os
@@ -53,7 +54,7 @@ UNTAGGED_SIGNAL = re.compile(
     r"bin/rig\b|\"\$REPO|'\$REPO)")
 CRITICAL = (
     ".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json",
-    ".mcp.json", "AGENTS.md", "GEMINI.md", ".github/workflows/",
+    ".mcp.json", "AGENTS.md", "GEMINI.md", ".github/workflows/", "bin/rig",
     ".codex/hooks.json", ".codex/hooks/", ".codex/config.toml",
     ".cursor/hooks/", ".cursor/hooks.json", ".cursor/mcp.json",
     ".cursor/permissions.json", "opencode.json", "opencode.jsonc",
@@ -205,8 +206,8 @@ def build_project(hook_path, base, with_policy=True, old_policy=False):
     subprocess.run(["git", "-C", project, "commit", "-q", "--allow-empty",
                     "-m", "initial"], check=True)
     shutil.copyfile(hook_path, os.path.join(project, ".claude/hooks/pre-tool.sh"))
-    for rel in ("bin/rig-path.py", "bin/rig-config", "bin/rig-tracker-config.py",
-                "bin/rig-watch-board.py"):
+    for rel in ("bin/rig", "bin/rig-path.py", "bin/rig-config",
+                "bin/rig-tracker-config.py", "bin/rig-watch-board.py"):
         source = os.path.join(templates, rel)
         if os.path.exists(source):
             shutil.copyfile(source, os.path.join(project, rel))
@@ -221,11 +222,16 @@ def build_project(hook_path, base, with_policy=True, old_policy=False):
             handle.write("[REPO]/.husky/\n[REPO]/CLAUDE.md\n")
     shutil.copyfile(os.path.join(templates, ".rig/contextual-tips.sh"),
                     os.path.join(project, ".rig/contextual-tips.sh"))
+    with open(os.path.join(project, "bin/rig"), "rb") as handle:
+        rig_hash = hashlib.sha256(handle.read()).hexdigest()
+    with open(os.path.join(project, ".rig/memory/.rig-manifest"), "w",
+              encoding="utf-8") as handle:
+        handle.write(rig_hash + "  bin/rig\n")
     # The commit gate is an independent control with its own tests. The
     # protected-path snapshot isolates the read rule, so the fixture carries
     # the approval sentinel the gate looks for.
-    os.makedirs(os.path.join(project, ".rig/memory"), exist_ok=True)
-    with open(os.path.join(project, ".rig/memory/.rig-commit-ok"), "w",
+    os.makedirs(os.path.join(project, ".git"), exist_ok=True)
+    with open(os.path.join(project, ".git/rig-commit-ok"), "w",
               encoding="utf-8") as handle:
         handle.write("snapshot fixture\n")
     with open(os.path.join(project, "CLAUDE.md"), "w", encoding="utf-8") as handle:
@@ -257,7 +263,7 @@ def gate_from_stderr(stderr):
 def _worker_projects(project, count):
     """Clone the fixture project once per hook worker (#1122).
 
-    The commit gate consumes or rewrites `.rig-commit-ok` inside the project
+    The commit gate consumes or rewrites the per-worktree `rig-commit-ok` inside the project
     it inspects, so parallel hook processes sharing one project raced on that
     sentinel. Each worker gets its own temporary project (and therefore its own
     sentinel, rules, and Git directory) under the fixture's temp area; the
@@ -296,8 +302,8 @@ def hook_verdicts(project, commands):
             # rule. The sentinel lives in this worker's own project copy, so no
             # other worker can consume or overwrite it.
             try:
-                os.makedirs(os.path.join(worker, ".rig", "memory"), exist_ok=True)
-                with open(os.path.join(worker, ".rig/memory/.rig-commit-ok"), "w",
+                os.makedirs(os.path.join(worker, ".git"), exist_ok=True)
+                with open(os.path.join(worker, ".git/rig-commit-ok"), "w",
                           encoding="utf-8") as handle:
                     handle.write("snapshot fixture\n")
             except OSError:

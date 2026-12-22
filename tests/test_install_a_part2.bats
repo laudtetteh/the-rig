@@ -82,7 +82,12 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/memory/.rig-commit-ok"
+  local sentinel
+  if sentinel="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$sentinel" in /*) ;; *) sentinel="$rig_dir/$sentinel" ;; esac
+  else
+    sentinel="$rig_dir/.git/rig-commit-ok"
+  fi
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command
@@ -154,9 +159,13 @@ matrix_upgrade_case() {
 # header so both split halves can call it.
 _ship_create_commit_sentinel() {
   # Mirrors Step 7 sentinel creation in /rig-ship.
-  # Creates .rig-commit-ok in $rig_dir/memory/.
-  local rig_dir="$1"
-  touch "$rig_dir/memory/.rig-commit-ok"
+  local rig_dir="$1" value
+  if value="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$value" in /*) ;; *) value="$rig_dir/$value" ;; esac
+  else
+    value="$rig_dir/.git/rig-commit-ok"
+  fi
+  touch "$value"
 }
 
 # Issue #771: defined mid-file originally; lifted into the shared
@@ -477,24 +486,39 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
 # Here we test the sentinel creation path used by /rig-ship.
 
 
-@test "ship sentinel: .rig-commit-ok created at correct path" {
+@test "ship sentinel: rig-commit-ok created at correct worktree git path" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
+  mkdir -p "$rig_dir/.git"
 
   _ship_create_commit_sentinel "$rig_dir"
-  [[ -f "$rig_dir/memory/.rig-commit-ok" ]] || return 1
+  [[ -f "$rig_dir/.git/rig-commit-ok" ]] || return 1
 }
 
-@test "ship sentinel: .rig-commit-ok absent before /rig-ship creates it" {
+@test "ship sentinel: rig-commit-ok absent before /rig-ship creates it" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
+  mkdir -p "$rig_dir/.git"
 
-  [[ ! -f "$rig_dir/memory/.rig-commit-ok" ]] || return 1
+  [[ ! -f "$rig_dir/.git/rig-commit-ok" ]] || return 1
+}
+
+@test "ship sentinel: linked worktree resolves its own Git path" {
+  local primary="$TEMP_DIR/primary" linked="$TEMP_DIR/linked"
+  mkdir -p "$primary"
+  git -C "$primary" init -q
+  git -C "$primary" config user.email test@example.com
+  git -C "$primary" config user.name Test
+  git -C "$primary" -c core.hooksPath=/dev/null commit --allow-empty -qm init
+  git -C "$primary" worktree add -qb linked-test "$linked"
+  _ship_create_commit_sentinel "$primary"
+  _ship_create_commit_sentinel "$linked"
+  [ -f "$primary/.git/rig-commit-ok" ]
+  [ -f "$(git -C "$linked" rev-parse --git-path rig-commit-ok)" ]
+  [ "$(git -C "$linked" rev-parse --absolute-git-dir)" != "$primary/.git" ]
 }
 
 @test "ship sentinel: pre-tool sentinel check passes once sentinel is created by /rig-ship" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
+  mkdir -p "$rig_dir/.git"
 
   # Sentinel absent → commit gate blocks
   run _sentinel_check "Bash" "$rig_dir" "git commit -m 'test'"

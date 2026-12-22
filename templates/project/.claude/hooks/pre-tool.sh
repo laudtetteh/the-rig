@@ -44,6 +44,7 @@ RIG_CRITICAL_RELATIVE=(
   "AGENTS.md"
   "GEMINI.md"
   ".github/workflows/"
+  "bin/rig"
   ".codex/hooks.json"
   ".codex/hooks/"
   ".codex/config.toml"
@@ -433,6 +434,16 @@ commit_ok_age_seconds() {
   printf '%s\n' "$((now - mtime))"
 }
 
+commit_approval_path() {
+  local repo="$1" approval
+  approval=$(git -C "$repo" rev-parse --git-path rig-commit-ok 2>/dev/null) || return 1
+  case "$approval" in
+    /*) ;;
+    *) approval="$repo/$approval" ;;
+  esac
+  printf '%s\n' "$approval"
+}
+
 record_commit_fallback_pending() {
   local target_repo="$1" fallback_id pending previous_head
   fallback_id=$(printf '%s' "$INPUT" | python3 -c '
@@ -467,40 +478,476 @@ if [[ "$TOOL" == "Bash" ]]; then
   # and heredoc bodies may contain quoting that shlex cannot interpret, while
   # the old hook allowed them when no Git commit was visible.
   VISIBLE_COMMIT=$(printf '%s' "$BASH_CMD" | python3 -c '
-import re, sys
+import os, re, sys
 command = sys.stdin.buffer.read().decode("utf-8")
-heredoc = re.compile(r"<<(-?)(?!<)\s*(?:\x27([A-Za-z_][A-Za-z_0-9]*)\x27|\"([A-Za-z_][A-Za-z_0-9]*)\"|([A-Za-z_][A-Za-z_0-9]*))")
-visible = []
-pending = []
-for line in command.splitlines(keepends=True):
-    if pending:
-        delimiter, keep_body, strip_tabs = pending[0]
-        content = line.rstrip("\r\n")
-        if (content.lstrip("\t") if strip_tabs else content) == delimiter:
-            pending.pop(0)
-        elif keep_body:
-            visible.append(line)
-        continue
-    visible.append(line)
-    # A filename such as example.sh does not execute its heredoc body. A
-    # shell command or eval can, including when it appears after a pipe.
-    shell_heredoc = bool(re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|eval)(?=\s|[;<|&()]|$)", line))
-    for match in heredoc.finditer(line):
-        # An unquoted heredoc expands command substitutions even when the
-        # receiving command is cat. Inspect its body conservatively.
-        pending.append((next(group for group in match.groups()[1:] if group), shell_heredoc or bool(match.group(4)), bool(match.group(1))))
-command = "".join(visible)
-# Shell backslash escaping can spell the Git binary as g\it.
-command = re.sub(r"\\([A-Za-z])", r"\1", command)
-pattern = r"\bgit(?:\s+(?:-C(?:\s+(?:\"[^\"]*\"|\x27[^\x27]*\x27|\S+)|\S+)|-c\s+\S+|--[A-Za-z0-9-]+))*\s+commit\b"
-matches = list(re.finditer(pattern, command))
-if not matches:
+SQ = chr(39)
+DQ = chr(34)
+
+def heredoc_spans(line):
+    spans = []
+    index = 0
+    quote = None
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\" and quote == DQ and index + 1 < len(line):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in (SQ, DQ):
+            quote = char
+            index += 1
+            continue
+        if char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+            break
+        if line.startswith("$((", index):
+            end = line.find("))", index + 3)
+            index = (end + 2) if end >= 0 else (index + 3)
+            continue
+        if line.startswith("$[", index):
+            end = line.find("]", index + 2)
+            index = (end + 1) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("((", index):
+            end = line.find("))", index + 2)
+            index = (end + 2) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()\x60") and (
+                index + 3 == len(line) or line[index + 3] in " \t"):
+            index += 3
+            while index < len(line):
+                if line.startswith("&&", index) or line.startswith("||", index) or line[index] == ";":
+                    break
+                index += 1
+            continue
+        if line.startswith("<<<", index):
+            index += 3
+            continue
+        if line.startswith("<<", index):
+            cursor = index + 2
+            strip_tabs = False
+            if cursor < len(line) and line[cursor] == "-":
+                strip_tabs = True
+                cursor += 1
+            while cursor < len(line) and line[cursor] in " \t":
+                cursor += 1
+            quoted = False
+            if cursor < len(line) and line[cursor] in (SQ, DQ):
+                mark = line[cursor]
+                end = line.find(mark, cursor + 1)
+                if end < 0:
+                    break
+                delimiter = line[cursor + 1:end]
+                quoted = True
+                cursor = end + 1
+            else:
+                match = re.match(r"\\?([A-Za-z_][A-Za-z0-9_]*)", line[cursor:])
+                if not match:
+                    index += 2
+                    continue
+                delimiter = match.group(1)
+                if line[cursor:cursor + 1] == "\\":
+                    quoted = True
+                cursor += len(match.group(0))
+            if delimiter:
+                spans.append((index, cursor, delimiter, quoted, strip_tabs))
+            index = cursor
+            continue
+        index += 1
+    return spans
+
+def strip_heredocs(text):
+    lines = text.splitlines()
+    clean = []
+    docs = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        spans = heredoc_spans(line)
+        if not spans:
+            clean.append(line)
+            index += 1
+            continue
+        rebuilt = line
+        for start, end, _, _, _ in reversed(spans):
+            rebuilt = rebuilt[:start] + rebuilt[end:]
+        clean.append(rebuilt)
+        index += 1
+        for _, _, delimiter, quoted, strip_tabs in spans:
+            body = []
+            while index < len(lines):
+                content = lines[index].lstrip("\t") if strip_tabs else lines[index]
+                if content == delimiter:
+                    index += 1
+                    break
+                body.append(lines[index])
+                index += 1
+            docs.append({"body": "\n".join(body), "consumer": line, "quoted": quoted})
+    return "\n".join(clean), docs
+
+def strip_comments(text):
+    out = []
+    for line in text.splitlines():
+        quote = None
+        cut = len(line)
+        index = 0
+        while index < len(line):
+            char = line[index]
+            if quote is not None:
+                if char == "\\" and quote == DQ and index + 1 < len(line):
+                    index += 2
+                    continue
+                if char == quote:
+                    quote = None
+                index += 1
+                continue
+            if char in (SQ, DQ):
+                quote = char
+            elif char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+                cut = index
+                break
+            index += 1
+        out.append(line[:cut])
+    return "\n".join(out)
+
+def read_balanced(text, start):
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == SQ:
+            end = text.find(SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if char == DQ:
+            index += 1
+            while index < len(text) and text[index] != DQ:
+                if text[index] == "\\":
+                    index += 2
+                else:
+                    index += 1
+            if index >= len(text):
+                raise ValueError("unterminated quote")
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise ValueError("unbalanced substitution")
+
+def strip_substitutions(text, depth=0, unquoted_heredoc=False):
+    if depth > 8:
+        raise ValueError("nested substitution limit")
+    out = []
+    inner = []
+    index = 0
+    in_double = False
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            out.append(text[index:index + 2])
+            index += 2
+            continue
+        if not unquoted_heredoc and char == DQ:
+            in_double = not in_double
+            out.append(char)
+            index += 1
+            continue
+        if not unquoted_heredoc and char == SQ and not in_double:
+            end = text.find(SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            out.append(text[index:end + 1])
+            index = end + 1
+            continue
+        if text.startswith("$((", index):
+            end = text.find("))", index + 3)
+            if end < 0:
+                raise ValueError("unbalanced arithmetic")
+            out.append("RIGARITH")
+            index = end + 2
+            continue
+        if text.startswith("$(", index):
+            end = read_balanced(text, index + 1)
+            inner.append(text[index + 2:end])
+            out.append("RIGSUB%d" % (len(inner) - 1))
+            index = end + 1
+            continue
+        if char == "`":
+            end = text.find("`", index + 1)
+            if end < 0:
+                raise ValueError("unterminated backtick")
+            inner.append(text[index + 1:end])
+            out.append("RIGSUB%d" % (len(inner) - 1))
+            index = end + 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out), inner
+
+def shell_tokens(text):
+    tokens = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in " \t\r":
+            index += 1
+            continue
+        if char == "\n":
+            tokens.append(("\n", True))
+            index += 1
+            continue
+        pair = text[index:index + 2]
+        if pair in ("&&", "||", ">>", "<<", ">|", "&>", ">&", "<>"):
+            tokens.append((pair, True))
+            index += 2
+            continue
+        if char in ";|&()<>":
+            tokens.append((char, True))
+            index += 1
+            continue
+        value = []
+        while index < length:
+            char = text[index]
+            if char in " \t\r\n;|&()<>":
+                break
+            if char == "\\":
+                index += 1
+                if index < length:
+                    if text[index] == "\n":
+                        index += 1
+                        continue
+                    value.append(text[index])
+                    index += 1
+                continue
+            if char == SQ:
+                index += 1
+                while index < length and text[index] != SQ:
+                    value.append(text[index])
+                    index += 1
+                if index < length:
+                    index += 1
+                continue
+            if char == DQ:
+                index += 1
+                while index < length and text[index] != DQ:
+                    if text[index] == "\\" and index + 1 < length:
+                        value.append(text[index + 1])
+                        index += 2
+                        continue
+                    value.append(text[index])
+                    index += 1
+                if index < length:
+                    index += 1
+                continue
+            value.append(char)
+            index += 1
+        tokens.append(("".join(value), False))
+    return tokens
+
+RESERVED = set(("if", "then", "elif", "else", "while", "until", "do", "in",
+                "fi", "done", "esac", "{", "}", "!", "time", "coproc", "select"))
+SHELL_WORDS = set(("bash", "sh", "zsh", "dash", "ksh"))
+WRAPPERS = set(("env", "sudo", "doas", "nice", "nohup", "exec", "timeout", "command"))
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+WRAPPER_VALUE_OPTIONS = {
+    "env": set(("-u", "-C", "-S", "--unset", "--chdir", "--split-string")),
+    "sudo": set(("-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-T", "-U",
+                 "--user", "--group", "--prompt", "--close-from", "--chdir",
+                 "--host", "--role", "--type", "--command-timeout", "--other-user")),
+    "doas": set(("-u", "-C")),
+    "timeout": set(("-s", "-k", "--signal", "--kill-after")),
+    "nice": set(("-n", "--adjustment")),
+    "exec": set(("-a",)),
+    "nohup": set(),
+    "command": set(),
+}
+
+def commit_in_simple(words):
+    while words and words[0] in RESERVED:
+        words = words[1:]
+    if not words:
+        return None
+    index = 0
+    guarded = False
+    while index < len(words):
+        word = words[index]
+        if ASSIGNMENT.match(word):
+            guarded = word == "RIG_COMMIT_POLICY=guarded"
+            index += 1
+            continue
+        if word in WRAPPERS:
+            if word == "command" and index + 1 < len(words) and words[index + 1] in ("-v", "-V"):
+                return None
+            index += 1
+            value_options = WRAPPER_VALUE_OPTIONS[word]
+            while index < len(words):
+                value = words[index]
+                if ASSIGNMENT.match(value) and word in ("env", "sudo", "doas"):
+                    guarded = value == "RIG_COMMIT_POLICY=guarded"
+                    index += 1
+                    continue
+                if value == "--":
+                    index += 1
+                    break
+                if word == "env" and value.startswith("-") and not value.startswith("--") and len(value) > 1:
+                    cursor = 1
+                    while cursor < len(value) and value[cursor] in "i0v":
+                        cursor += 1
+                    if cursor < len(value) and value[cursor] in ("u", "C"):
+                        if cursor + 1 < len(value):
+                            index += 1
+                        else:
+                            index += 2
+                        continue
+                    if cursor < len(value) and value[cursor] == "S":
+                        attached = value[cursor + 1:]
+                        if attached:
+                            split_value = attached
+                            next_index = index + 1
+                        else:
+                            split_value = words[index + 1] if index + 1 < len(words) else ""
+                            next_index = index + 2
+                        remainder = " ".join(words[next_index:])
+                        combined = (split_value + " " + remainder).strip() if remainder else split_value
+                        return ("nested", combined, guarded, 0)
+                    if cursor < len(value):
+                        index += 1
+                        continue
+                if word == "env" and (value == "--split-string" or value.startswith("--split-string=")):
+                    if value == "--split-string":
+                        split_value = words[index + 1] if index + 1 < len(words) else ""
+                        next_index = index + 2
+                    else:
+                        split_value = value.split("=", 1)[1]
+                        next_index = index + 1
+                    remainder = " ".join(words[next_index:])
+                    combined = (split_value + " " + remainder).strip() if remainder else split_value
+                    return ("nested", combined, guarded, 0)
+                if value in value_options:
+                    index += 2
+                    continue
+                if value.startswith("-") and len(value) > 1:
+                    index += 1
+                    continue
+                break
+            if word == "timeout" and index < len(words):
+                index += 1
+            continue
+        break
+    if index >= len(words):
+        return None
+    name = words[index]
+    base = os.path.basename(name)
+    if name == "eval":
+        return ("nested", " ".join(words[index + 1:]), False, 0)
+    if base in SHELL_WORDS:
+        cursor = index + 1
+        while cursor < len(words) and words[cursor].startswith("-"):
+            flag = words[cursor]
+            if flag == "--":
+                cursor += 1
+                break
+            if not flag.startswith("--") and "c" in flag[1:]:
+                if cursor + 1 < len(words):
+                    return ("nested", words[cursor + 1], False, 0)
+                return None
+            cursor += 1
+        return None
+    if name != "git" and base != "git":
+        return None
+    cursor = index + 1
+    while cursor < len(words):
+        option = words[cursor]
+        if option in ("-C", "-c", "--config-env"):
+            cursor += 2
+            continue
+        if option.startswith("-C") and len(option) > 2:
+            cursor += 1
+            continue
+        if option.startswith("-c") and len(option) > 2:
+            cursor += 1
+            continue
+        if option.startswith("--config-env=") or option in (
+                "--no-pager", "--paginate", "--literal-pathspecs",
+                "--no-replace-objects", "-P"):
+            cursor += 1
+            continue
+        if option.startswith("--"):
+            cursor += 1
+            continue
+        break
+    if cursor < len(words) and words[cursor] == "commit":
+        return ("commit", guarded, 0, 0)
+    return None
+
+def analyze_script_text(text, depth=0):
+    if depth > 8 or len(text) > 1024000:
+        return []
+    try:
+        clean, docs = strip_heredocs(text)
+        clean = strip_comments(clean)
+        placeholder, substitutions = strip_substitutions(clean)
+        tokens = shell_tokens(placeholder)
+    except ValueError:
+        matches = list(re.finditer(r"(?<![A-Za-z0-9_.-])git(?:\s+(?:-C(?:\s+(?:\"[^\"]*\"|\S+)|\S+)|-c\s+\S+|--[A-Za-z0-9-]+))*\s+commit\b", clean if "clean" in locals() else text))
+        return [("commit", bool(re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", text[:m.start()])), 0, 0) for m in matches]
+    findings = []
+    for inner in substitutions:
+        findings.extend(analyze_script_text(inner, depth + 1))
+    statement = []
+    for value, is_op in tokens:
+        if is_op:
+            if statement:
+                findings.extend(analyze_simple(statement, depth))
+                statement = []
+            continue
+        statement.append(value)
+    if statement:
+        findings.extend(analyze_simple(statement, depth))
+    for doc in docs:
+        if re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|dash|ksh|eval)(?=\s|[;<|&()]|$)", doc["consumer"]):
+            findings.extend(analyze_script_text(doc["body"], depth + 1))
+        elif not doc["quoted"]:
+            try:
+                _, doc_subs = strip_substitutions(doc["body"], unquoted_heredoc=True)
+            except ValueError:
+                doc_subs = []
+            for inner in doc_subs:
+                findings.extend(analyze_script_text(inner, depth + 1))
+    return findings
+
+def analyze_simple(words, depth):
+    kind = commit_in_simple(words)
+    if kind is None:
+        return []
+    if kind[0] == "nested":
+        nested = kind[1]
+        if kind[2]:
+            nested = "RIG_COMMIT_POLICY=guarded " + nested
+        return analyze_script_text(nested, depth + 1)
+    return [(kind[0], kind[1], 0, 0)]
+
+findings = analyze_script_text(command)
+if not findings:
     print(0)
-elif len(matches) != 1:
+elif len(findings) != 1:
     print(2)
 else:
-    prefix = command[:matches[0].start()]
-    print(1 if re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", prefix) else 2)
+    print(1 if findings[0][1] else 2)
 ') || fail_closed "Bash command could not be inspected for commits."
 
   # Build the protected list before the hint so the conservative reference
@@ -574,7 +1021,7 @@ else:
   # compiles this body.
   scan_bash_command() {
   RIG_BASH_POLICY=$(printf '%s' "$BASH_CMD" | python3 -c '
-import fnmatch, glob, hashlib, os, re, shlex, subprocess, sys
+import fnmatch, glob, hashlib, os, re, shlex, stat, subprocess, sys
 command = sys.stdin.buffer.read().decode("utf-8")
 repo = os.path.realpath(sys.argv[1])
 cwd = os.path.realpath(sys.argv[2])
@@ -792,6 +1239,8 @@ FIND_WRITE_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir",
 RIG_READ_HELPERS = set(("_diff_tpl",))
 RIG_SESSION_READ = set(("list", "current", "resolve", "index", "doctor",
                         "legacy"))
+DOCTOR_FIX_CHECKS = set(("worktree_bootstrap", "codex_skill_parity"))
+SHELL_INTERPRETERS = set(("bash", "sh", "zsh", "dash", "ksh"))
 PY_WRITE_CALL = re.compile(
     r"(?:\bwrite_text\s*\(|\bwrite_bytes\s*\(|\bunlink\s*\(|\brmtree\s*\("
     r"|\brename\s*\(|\breplace\s*\(|\bremove\s*\(|\brmdir\s*\("
@@ -854,10 +1303,29 @@ def protected_forms(repo_value, rig_dir_value, protected_paths_value):
     return forms
 
 
+def protected_form_in_text(form, text):
+    if not form:
+        return False
+    if form.endswith("/"):
+        return form in text
+    boundary = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-"
+    start = 0
+    while True:
+        index = text.find(form, start)
+        if index < 0:
+            return False
+        before = text[index - 1] if index > 0 else ""
+        after_index = index + len(form)
+        after = text[after_index] if after_index < len(text) else ""
+        if (not before or before not in boundary) and (not after or after not in boundary):
+            return True
+        start = index + 1
+
+
 def protected_reference(command, forms):
     stripped = quoted_stripped(command)
     for form, raw in forms:
-        if form and form.casefold() in stripped:
+        if protected_form_in_text(normalize_word(form), stripped):
             return form, raw
     return None
 
@@ -1096,7 +1564,7 @@ def read_balanced(text, start):
     raise ValueError("unbalanced substitution")
 
 
-def strip_substitutions(text, depth=0):
+def strip_substitutions(text, depth=0, unquoted_heredoc=False):
     # Command substitutions execute, so their bodies are inspected as commands
     # and replaced with a placeholder the outer command does not parse.
     if depth > 8:
@@ -1111,12 +1579,12 @@ def strip_substitutions(text, depth=0):
             out.append(text[index:index + 2])
             index += 2
             continue
-        if char == "\"":
+        if not unquoted_heredoc and char == "\"":
             in_double = not in_double
             out.append(char)
             index += 1
             continue
-        if char == "\x27" and not in_double:
+        if not unquoted_heredoc and char == "\x27" and not in_double:
             end = text.find("\x27", index + 1)
             if end < 0:
                 raise ValueError("unterminated quote")
@@ -1405,6 +1873,14 @@ def expand_word(word, env, ctx):
     # target can be refused.
     unknown = False
     if "RIGSUB" in word:
+        match = re.fullmatch(r"RIGSUB(\d+)", word)
+        if match:
+            number = int(match.group(1))
+            substitutions = ctx.get("substitutions") or []
+            if number < len(substitutions):
+                inferred = infer_substitution(substitutions[number], env, ctx["cwd"])
+                if inferred is not None:
+                    return inferred, False
         return UNKNOWN_SENTINEL, True
     value = word
     result = []
@@ -1515,7 +1991,7 @@ def word_is_protected(value, ctx, forms):
     normalized = quoted_stripped(value)
     for form, raw in forms:
         form_normalized = normalize_word(form)
-        if form_normalized and form_normalized in normalized:
+        if protected_form_in_text(form_normalized, normalized):
             return form, raw
     base = os.path.basename(normalized.rstrip("/"))
     if base in [name.casefold() for name in UNIQUE_PROTECTED_BASENAMES]:
@@ -1890,6 +2366,70 @@ def check_rig_cli(values):
     raise Refusal("bin/rig subcommand " + values[0])
 
 
+def doctor_fix_allowlisted(name, args, ctx):
+    values = words(args)
+    if len(values) < 2 or values[0] != "doctor" or values[1] != "fix":
+        return False
+    check_name = None
+    confirm_seen = False
+    json_seen = False
+    index = 2
+    while index < len(values):
+        value = values[index]
+        if value == "--check":
+            if check_name is not None or index + 1 >= len(values):
+                return False
+            check_name = values[index + 1]
+            if check_name not in DOCTOR_FIX_CHECKS:
+                return False
+            index += 2
+            continue
+        if value == "--confirm":
+            if confirm_seen:
+                return False
+            confirm_seen = True
+        elif value == "--json":
+            if json_seen:
+                return False
+            json_seen = True
+        else:
+            return False
+        index += 1
+    if check_name is None:
+        return False
+    lexical = os.path.expanduser(name)
+    if not os.path.isabs(lexical):
+        if ctx["cwd"] is None:
+            return False
+        lexical = os.path.join(ctx["cwd"], lexical)
+    lexical = os.path.normpath(lexical)
+    trusted = os.path.join(repo, "bin", "rig")
+    manifest = os.path.join(rig_dir, "memory", ".rig-manifest")
+    try:
+        info = os.lstat(lexical)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if os.path.realpath(lexical) != os.path.realpath(trusted):
+            return False
+        trusted_info = os.lstat(trusted)
+        if not stat.S_ISREG(trusted_info.st_mode):
+            return False
+        with open(trusted, "rb") as handle:
+            content = handle.read()
+        expected = None
+        with open(manifest, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                fields = line.rstrip("\n").split(None, 1)
+                if len(fields) == 2 and fields[1] == "bin/rig":
+                    expected = fields[0].lower()
+                    break
+    except OSError:
+        return False
+    if expected is None or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return False
+    return hashlib.sha256(content).hexdigest() == expected
+
+
 def check_rig_config(values):
     if values and values[0] in ("get", "list", "show"):
         return
@@ -1915,7 +2455,7 @@ def code_writes_protected(code, language, forms):
     stripped_code = quoted_stripped(code)
     references = []
     for form, raw in forms:
-        if form and normalize_word(form) in stripped_code:
+        if protected_form_in_text(normalize_word(form), stripped_code):
             references.append((form, raw))
     if not references:
         return ""
@@ -1923,13 +2463,14 @@ def code_writes_protected(code, language, forms):
     tainted = set()
     for line in lines:
         match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
-        if match and any(normalize_word(form) in quoted_stripped(match.group(2))
+        if match and any(protected_form_in_text(normalize_word(form), quoted_stripped(match.group(2)))
                          for form, _ in references):
             tainted.add(match.group(1))
     for index, line in enumerate(lines):
         window = "\n".join(lines[max(0, index - 2):index + 3])
         normalized = quoted_stripped(window)
-        referenced = any(normalize_word(form) in normalized for form, _ in references)
+        referenced = any(protected_form_in_text(normalize_word(form), normalized)
+                         for form, _ in references)
         used_tainted = any(re.search(r"\b" + re.escape(name) + r"\b", window)
                            for name in tainted)
         if not (referenced or used_tainted):
@@ -1971,7 +2512,7 @@ def analyze_heredoc(doc, depth, env, ctx, forms):
         return analyze_code(body, language, depth + 1, forms)
     if not doc["quoted"]:
         try:
-            _, subs = strip_substitutions(body)
+            _, subs = strip_substitutions(body, unquoted_heredoc=True)
         except ValueError:
             return ""
         for sub in subs:
@@ -1979,6 +2520,44 @@ def analyze_heredoc(doc, depth, env, ctx, forms):
             if reason:
                 return reason
     return ""
+
+
+def unresolved_installer_word(word):
+    cleaned = word.strip("\x27\"")
+    for name in ("INSTALLER_SRC", "RIG_INSTALLER_SRC"):
+        if cleaned in ("$" + name + "/install.sh", "${" + name + "}/install.sh"):
+            return True
+    return False
+
+
+def trusted_installer_script(word, env, ctx):
+    expanded, unknown = expand_word(word, env, ctx)
+    if unknown or "$" in expanded or "`" in expanded:
+        return False
+    value = os.path.expanduser(expanded)
+    if not os.path.isabs(value):
+        if ctx["cwd"] is None:
+            return False
+        value = os.path.join(ctx["cwd"], value)
+    lexical = os.path.normpath(value)
+    try:
+        info = os.lstat(lexical)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        real = os.path.realpath(lexical)
+        root = os.path.dirname(real)
+        if os.path.basename(real) != "install.sh":
+            return False
+        if not os.path.isdir(os.path.join(root, "templates", "project")):
+            return False
+        version_info = os.lstat(os.path.join(root, "VERSION"))
+        if not stat.S_ISREG(version_info.st_mode):
+            return False
+        with open(real, encoding="utf-8", errors="replace") as handle:
+            header = handle.read(4096)
+    except OSError:
+        return False
+    return "The Rig installer" in header
 
 
 def check_interpreter(name, args, ctx, env, depth, forms):
@@ -2007,7 +2586,7 @@ def check_interpreter(name, args, ctx, env, depth, forms):
         if name == "node" and value in ("-e", "--eval", "-p", "--print"):
             return analyze_code(values[index + 1] if index + 1 < len(values) else "",
                                 "javascript", depth + 1, forms)
-        if name in ("bash", "sh", "zsh", "dash", "ksh") and value == "-c":
+        if name in SHELL_INTERPRETERS and value == "-c":
             return analyze_script(values[index + 1] if index + 1 < len(values) else "",
                                   depth + 1, env, ctx, forms)
         return "unprovable interpreter option " + value
@@ -2016,6 +2595,13 @@ def check_interpreter(name, args, ctx, env, depth, forms):
     script = values[index]
     if script == "-":
         return ""
+    if name in SHELL_INTERPRETERS:
+        _, unknown = expand_word(script, env, ctx)
+        if unknown:
+            if unresolved_installer_word(script):
+                return ""
+        elif trusted_installer_script(script, env, ctx):
+            return ""
     resolved = resolve_word(script, ctx)
     if resolved is None:
         return "unresolved script path"
@@ -2258,7 +2844,9 @@ def check_simple(stmt, ctx, env, depth, forms):
     if base == "rig" or name in ("bin/rig", "./bin/rig") or name.endswith("/bin/rig"):
         values = words(args)
         if values[:2] == ["doctor", "fix"]:
-            raise Refusal("bin/rig doctor fix writes protected files")
+            if not doctor_fix_allowlisted(name, args, ctx):
+                raise Refusal("bin/rig doctor fix writes protected files")
+            return
         if scope:
             check_rig_cli(values)
         return
@@ -2575,6 +3163,10 @@ def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value)
     PROTECTED_FORMS = forms_value
     seed = {"REPO": repo, "RIG_DIR": rig_dir, "PWD": cwd_value,
             "HOME": os.path.expanduser("~"), "TMPDIR": "/tmp"}
+    for env_name in ("INSTALLER_SRC", "RIG_INSTALLER_SRC"):
+        env_value = os.environ.get(env_name)
+        if env_value:
+            seed[env_name] = env_value
     ctx = {"cwd": cwd_value, "substitutions": [], "tainted": set()}
     try:
         reason = analyze_script(command, 0, seed, ctx, PROTECTED_FORMS)
@@ -2838,16 +3430,9 @@ project security log."
   if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
     scan_bash_command
   fi
-  if [[ "$VISIBLE_COMMIT" == 2 ]]; then
-    fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
-  fi
-  if [[ "$VISIBLE_COMMIT" == 1 ]]; then
+  if [[ "$VISIBLE_COMMIT" != 0 ]]; then
     BASH_CMD_LOWER=$(printf '%s' "$BASH_CMD" | tr '[:upper:]' '[:lower:]') || \
       fail_closed "Bash command could not be normalized."
-    if [[ "$BASH_CMD" =~ (^|[[:space:]])(--no-verify|-n)([[:space:]]|$) ]] || \
-       [[ "$BASH_CMD_LOWER" == *core.hookspath* || "$BASH_CMD" == *HUSKY=0* || "${HUSKY:-}" == 0 ]]; then
-      fail_closed "Commit blocked by The Rig. This command disables the Git commit-msg hook."
-    fi
     # Literal environment overrides can redirect Git after a static -C/cd
     # resolution. Run such commands from the target worktree directly.
     if [[ "$BASH_CMD" == *GIT_DIR=* || "$BASH_CMD" == *GIT_WORK_TREE=* ]]; then
@@ -2878,9 +3463,228 @@ def subject_from_file(base, value):
     except (OSError, UnicodeError):
         return ""
 
+TARGET_SQ = chr(39)
+TARGET_DQ = chr(34)
+
+def target_heredoc_spans(line):
+    spans = []
+    index = 0
+    quote = None
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\" and quote == TARGET_DQ and index + 1 < len(line):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in (TARGET_SQ, TARGET_DQ):
+            quote = char
+            index += 1
+            continue
+        if line.startswith("$((", index):
+            end = line.find("))", index + 3)
+            index = (end + 2) if end >= 0 else (index + 3)
+            continue
+        if line.startswith("$[", index):
+            end = line.find("]", index + 2)
+            index = (end + 1) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("((", index):
+            end = line.find("))", index + 2)
+            index = (end + 2) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()\x60") and (
+                index + 3 == len(line) or line[index + 3] in " \t"):
+            index += 3
+            while index < len(line):
+                if line.startswith("&&", index) or line.startswith("||", index) or line[index] == ";":
+                    break
+                index += 1
+            continue
+        if line.startswith("<<<", index):
+            index += 3
+            continue
+        if line.startswith("<<", index):
+            cursor = index + 2
+            strip_tabs = False
+            if cursor < len(line) and line[cursor] == "-":
+                strip_tabs = True
+                cursor += 1
+            while cursor < len(line) and line[cursor] in " \t":
+                cursor += 1
+            quoted = False
+            if cursor < len(line) and line[cursor] in (TARGET_SQ, TARGET_DQ):
+                mark = line[cursor]
+                end = line.find(mark, cursor + 1)
+                if end < 0:
+                    break
+                delimiter = line[cursor + 1:end]
+                quoted = True
+                cursor = end + 1
+            else:
+                match = re.match(r"\\?([A-Za-z_][A-Za-z0-9_]*)", line[cursor:])
+                if not match:
+                    index += 2
+                    continue
+                delimiter = match.group(1)
+                if line[cursor:cursor + 1] == "\\":
+                    quoted = True
+                cursor += len(match.group(0))
+            if delimiter:
+                spans.append((index, cursor, delimiter, quoted, strip_tabs))
+            index = cursor
+            continue
+        index += 1
+    return spans
+
+def strip_target_comment(line):
+    out = []
+    quote = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            out.append(char)
+            if char == "\\" and quote == TARGET_DQ and index + 1 < len(line):
+                out.append(line[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in (TARGET_SQ, TARGET_DQ):
+            quote = char
+            out.append(char)
+            index += 1
+            continue
+        if char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+            break
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+def target_read_balanced(text, start):
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == TARGET_SQ:
+            end = text.find(TARGET_SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if char == TARGET_DQ:
+            index += 1
+            while index < len(text) and text[index] != TARGET_DQ:
+                if text[index] == "\\":
+                    index += 2
+                else:
+                    index += 1
+            if index >= len(text):
+                raise ValueError("unterminated quote")
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise ValueError("unbalanced substitution")
+
+def target_substitutions(text, unquoted_heredoc=False):
+    inner = []
+    index = 0
+    in_double = False
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if not unquoted_heredoc and char == TARGET_DQ:
+            in_double = not in_double
+            index += 1
+            continue
+        if not unquoted_heredoc and char == TARGET_SQ and not in_double:
+            end = text.find(TARGET_SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if text.startswith("$((", index):
+            end = text.find("))", index + 3)
+            if end < 0:
+                raise ValueError("unbalanced arithmetic")
+            index = end + 2
+            continue
+        if text.startswith("$(", index):
+            end = target_read_balanced(text, index + 1)
+            inner.append(text[index + 2:end])
+            index = end + 1
+            continue
+        if char == "`":
+            end = text.find("`", index + 1)
+            if end < 0:
+                raise ValueError("unterminated backtick")
+            inner.append(text[index + 1:end])
+            index = end + 1
+            continue
+        index += 1
+    return inner
+
+def clean_target_script(text):
+    lines = text.splitlines()
+    clean = []
+    index = 0
+    while index < len(lines):
+        line = strip_target_comment(lines[index])
+        spans = target_heredoc_spans(line)
+        if not spans:
+            clean.append(line)
+            index += 1
+            continue
+        shell_consumer = bool(re.search(
+            r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|dash|ksh|eval)(?=\s|[;<|&()]|$)", line))
+        rebuilt = line
+        for start, end, _, _, _ in reversed(spans):
+            rebuilt = rebuilt[:start] + rebuilt[end:]
+        clean.append(rebuilt)
+        index += 1
+        bodies = []
+        for _, _, delimiter, quoted, strip_tabs in spans:
+            body = []
+            while index < len(lines):
+                content = lines[index].lstrip("\t") if strip_tabs else lines[index]
+                index += 1
+                if content == delimiter:
+                    break
+                body.append(content)
+            bodies.append(("\n".join(body), quoted))
+        for body, quoted in bodies:
+            if shell_consumer:
+                clean.append(clean_target_script(body))
+            elif not quoted:
+                try:
+                    inner_scripts = target_substitutions(body, unquoted_heredoc=True)
+                except ValueError:
+                    inner_scripts = []
+                for inner in inner_scripts:
+                    clean.append(clean_target_script(inner))
+    return "\n".join(clean)
+
 def inspect(script, current, depth=0):
     if depth > 8:
         raise ValueError("nested shell limit exceeded")
+    script = clean_target_script(script)
     lexer = shlex.shlex(script, posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -2957,6 +3761,61 @@ def inspect(script, current, depth=0):
                 targets.extend(inspect(nested, current, depth + 1))
                 i = j + 1
                 continue
+        if os.path.basename(token) == "env":
+            j = i + 1
+            split_script = ""
+            while j < len(tokens):
+                value = tokens[j]
+                if value == "--":
+                    j += 1
+                    break
+                if value in ("-u", "-C", "--unset", "--chdir"):
+                    j += 2
+                    continue
+                if value in ("-S", "--split-string"):
+                    if j + 1 < len(tokens):
+                        split_script = tokens[j + 1]
+                        j += 2
+                    else:
+                        j += 1
+                    break
+                if value.startswith("--split-string="):
+                    split_script = value.split("=", 1)[1]
+                    j += 1
+                    break
+                if value.startswith("-") and not value.startswith("--") and len(value) > 1:
+                    cursor = 1
+                    while cursor < len(value) and value[cursor] in "i0v":
+                        cursor += 1
+                    if cursor < len(value) and value[cursor] in ("u", "C"):
+                        if cursor + 1 < len(value):
+                            j += 1
+                        else:
+                            j += 2
+                        continue
+                    if cursor < len(value) and value[cursor] == "S":
+                        attached = value[cursor + 1:]
+                        if attached:
+                            split_script = attached
+                            j += 1
+                        elif j + 1 < len(tokens):
+                            split_script = tokens[j + 1]
+                            j += 2
+                        else:
+                            j += 1
+                        break
+                    j += 1
+                    continue
+                if value.startswith("-"):
+                    j += 1
+                    continue
+                break
+            if split_script:
+                remainder = " ".join(tokens[j:])
+                combined = (split_script + " " + remainder).strip() if remainder else split_script
+                targets.extend(inspect(combined, current, depth + 1))
+                i = len(tokens)
+                continue
         if token == "git" or (token.startswith("/") and os.path.basename(token) == "git"):
             target = current
             j = i + 1
@@ -3017,26 +3876,36 @@ try:
 except ValueError:
     raise SystemExit(1)
 ' "$PWD") || fail_closed "Bash commit target could not be inspected."
-  # Retain the old broad guard for nested shell strings such as
-  # bash -c 'git commit ...', whose contents are one shell token here.
-  if [[ -z "$COMMIT_TARGETS" ]] && echo "$BASH_CMD" | grep -qE '\bgit\s+commit\b'; then
-    COMMIT_TARGETS=$(printf '%s' "$INPUT" | python3 -c '
-import json, os, sys
-data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\n")
-' "$PWD") || fail_closed "Bash commit cwd could not be inspected."
-  fi
-
-    COMMIT_COUNT=$(printf '%s\n' "$COMMIT_TARGETS" | awk 'NF {n++} END {print n+0}')
-    [[ "$COMMIT_COUNT" -eq 1 ]] || fail_closed "marked commit target could not be verified."
+    # A structurally detected commit must resolve a target. A raw-text fallback
+    # would reintroduce quoted-text false positives; unresolved targets fail closed.
+    if [[ -z "$COMMIT_TARGETS" ]]; then
+      fail_closed "Bash commit target could not be inspected."
+    fi
+    PROJECT_COMMIT_TARGETS=""
     while IFS=$'\t' read -r COMMIT_TARGET DIRECT_COMMIT_TYPE; do
       [[ -n "$COMMIT_TARGET" ]] || continue
-      COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/.") || \
-        fail_closed "commit target is outside the installed project or cannot be verified."
-      COMMIT_RIG_DIR=$(rig_dir_for_root "$COMMIT_REPO") || fail_closed "commit target .rigpath is invalid."
-      COMMIT_OK="$COMMIT_RIG_DIR/memory/.rig-commit-ok"
-      [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK"
+      if COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/."); then
+        PROJECT_COMMIT_TARGETS+="${COMMIT_TARGET}"$'\t'"${DIRECT_COMMIT_TYPE}"$'\n'
+      fi
+    done <<< "$COMMIT_TARGETS"
+    if [[ -n "$PROJECT_COMMIT_TARGETS" ]]; then
+      if [[ "$VISIBLE_COMMIT" == 2 ]]; then
+        fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval. To fix: create sentinel in a separate shell call at \"\$(git -C <worktree> rev-parse --git-path rig-commit-ok)\" (prefix relative output with the worktree root), then run the guarded commit in a separate call; a batched touch && commit cannot work because approval is checked before any command runs. The active Rig guard consumes the target worktree's one-use approval."
+      fi
+      if [[ "$BASH_CMD" =~ (^|[[:space:]])(--no-verify|-n)([[:space:]]|$) ]] || \
+         [[ "$BASH_CMD_LOWER" == *core.hookspath* || "$BASH_CMD" == *HUSKY=0* || "${HUSKY:-}" == 0 ]]; then
+        fail_closed "Commit blocked by The Rig. This command disables the Git commit-msg hook."
+      fi
+      COMMIT_TARGETS="$PROJECT_COMMIT_TARGETS"
+      COMMIT_COUNT=$(printf '%s\n' "$COMMIT_TARGETS" | awk 'NF {n++} END {print n+0}')
+      [[ "$COMMIT_COUNT" -eq 1 ]] || fail_closed "marked commit target could not be verified."
+      while IFS=$'\t' read -r COMMIT_TARGET DIRECT_COMMIT_TYPE; do
+        [[ -n "$COMMIT_TARGET" ]] || continue
+        COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/.") || \
+          fail_closed "commit target is outside the installed project or cannot be verified."
+        COMMIT_RIG_DIR=$(rig_dir_for_root "$COMMIT_REPO") || fail_closed "commit target .rigpath is invalid."
+        COMMIT_OK=$(commit_approval_path "$COMMIT_REPO") || fail_closed "commit approval path could not be resolved."
+        [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK. To fix: create sentinel in a separate shell call: touch \"$COMMIT_OK\", then run RIG_COMMIT_POLICY=guarded git commit in a separate call; a batched touch && commit cannot work because approval is checked before any command runs."
 
       HOOKS_PATH=$(git -C "$COMMIT_REPO" config --get core.hooksPath 2>/dev/null || true)
       if [[ -z "$HOOKS_PATH" ]]; then
@@ -3046,6 +3915,21 @@ sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\
         HOOK_PATH="$HOOKS_PATH/commit-msg"
       fi
       if [[ "$HOOK_PATH" != /* ]]; then HOOK_PATH="$COMMIT_REPO/$HOOK_PATH"; fi
+      if [[ ! -x "$HOOK_PATH" || ! -f "$HOOK_PATH" ]]; then
+        EXPECTED_HOOK=false
+        if [[ -f "$COMMIT_REPO/.husky/commit-msg" ]] && \
+           grep -qF 'rig-commit-policy-v1' "$COMMIT_REPO/.husky/commit-msg"; then
+          EXPECTED_HOOK=true
+        fi
+        if [[ -r "$COMMIT_RIG_DIR/memory/.rig-manifest" ]] && \
+           grep -qE '(^|[[:space:]])(\.git/hooks/commit-msg|\.husky/commit-msg)$' \
+             "$COMMIT_RIG_DIR/memory/.rig-manifest"; then
+          EXPECTED_HOOK=true
+        fi
+        if [[ "$EXPECTED_HOOK" == true ]]; then
+          fail_closed "The Rig git hooks are incomplete in this worktree: the active commit-msg hook is missing or not executable at $HOOK_PATH. Run 'npx husky install' in this worktree (or 'bin/rig worktree bootstrap' for a linked stealth worktree), then retry. Approval was not consumed."
+        fi
+      fi
       if [[ -x "$HOOK_PATH" && -f "$HOOK_PATH" ]]; then
         # Run the capability argument in an isolated temporary cwd. A Git
         # commit supplies a prepared message file, never this argument. A
@@ -3071,12 +3955,12 @@ sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\
       # scripts remain outside what PreToolUse can establish.
       COMMIT_OK_AGE=$(commit_ok_age_seconds "$COMMIT_OK") || {
         rm -f "$COMMIT_OK"
-        fail_closed "commit authorization timestamp could not be verified; approval was cleared."
+        fail_closed "commit authorization timestamp could not be verified; approval was cleared. Create fresh approval in a separate shell call before retrying."
       }
       COMMIT_OK_TTL_SECONDS="${RIG_COMMIT_OK_TTL_SECONDS:-900}"
       if [[ "$COMMIT_OK_AGE" == -* ]]; then
         rm -f "$COMMIT_OK"
-        fail_closed "commit authorization is stale; request fresh approval."
+        fail_closed "commit authorization is stale; create fresh approval in a separate shell call before retrying the guarded commit in a separate call."
       fi
       case "$COMMIT_OK_TTL_SECONDS:$COMMIT_OK_AGE" in
         *[!0-9:]*|:*)
@@ -3086,7 +3970,7 @@ sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\
       esac
       if [[ "$COMMIT_OK_AGE" -gt "$COMMIT_OK_TTL_SECONDS" ]]; then
         rm -f "$COMMIT_OK"
-        fail_closed "commit authorization is stale; request fresh approval."
+        fail_closed "commit authorization is stale; create fresh approval in a separate shell call before retrying the guarded commit in a separate call."
       fi
 
       CURRENT_BRANCH=$(git -C "$COMMIT_REPO" branch --show-current 2>/dev/null) || \
@@ -3114,11 +3998,12 @@ sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\
 
       COMMIT_CLAIM="$COMMIT_OK.claimed-$$-$RANDOM"
       mv "$COMMIT_OK" "$COMMIT_CLAIM" 2>/dev/null || \
-        fail_closed "commit authorization was already claimed; request fresh approval."
+        fail_closed "commit authorization was already claimed; create fresh approval in a separate shell call before retrying the guarded commit in a separate call."
       rm -f "$COMMIT_CLAIM" || fail_closed "claimed commit authorization could not be removed."
       record_commit_fallback_pending "$COMMIT_REPO"
       echo "WARNING: No active Rig commit-msg hook; PreToolUse used the visible-command fallback." >&2
-    done <<< "$COMMIT_TARGETS"
+      done <<< "$COMMIT_TARGETS"
+    fi
   fi
 fi
 

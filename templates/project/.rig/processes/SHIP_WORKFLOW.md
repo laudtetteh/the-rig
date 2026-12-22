@@ -385,8 +385,11 @@ Body: explain WHY, not what. The diff shows what.
 
 Valid types: `feat` | `fix` | `refactor` | `test` | `docs` | `chore` | `style` | `perf` | `devops`
 
-Write the approved commit message and create approval in the target worktree's
-Rig directory. Do this before the separate `git commit` call:
+Write the approved commit message and create the approval sentinel in the
+target worktree's Git directory. Create sentinel in a separate shell call from
+`git commit`: batched `touch ... && RIG_COMMIT_POLICY=guarded git commit` is
+blocked because approval is checked before any command runs. Do this before
+the separate `git commit` call:
 
 ```bash
 cat > /tmp/commit-msg.txt << 'EOF'
@@ -395,8 +398,9 @@ feat(scope): description [REF]
 Body explaining the why.
 EOF
 REPO=$(git rev-parse --show-toplevel)
-RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
-touch "$RIG_DIR/memory/.rig-commit-ok"
+COMMIT_OK=$(git -C "$REPO" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
+touch "$COMMIT_OK"
 ```
 
 ```bash
@@ -599,12 +603,25 @@ skip this whole commit step and leave no approval sentinel behind.
 ROOT=$(git rev-parse --show-toplevel)
 REPO="$ROOT"
 RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 if [[ "$RIG_DIR" == "$ROOT/.rig" ]] && ! git -C "$ROOT" check-ignore -q .rig/memory/PROGRESS.md; then
   git -C "$ROOT" add .rig/memory/PROGRESS.md
-  touch "$RIG_DIR/memory/.rig-commit-ok"
-  RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-task housekeeping [REF]"
+  touch "$COMMIT_OK"
 else
   echo "Rig memory is external or locally ignored; no housekeeping commit is needed."
+fi
+```
+
+Then run the guarded commit in a separate shell call only when a sentinel was
+created:
+
+```bash
+ROOT=$(git rev-parse --show-toplevel)
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
+if [[ -f "$COMMIT_OK" ]]; then
+  RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-task housekeeping [REF]"
 fi
 ```
 

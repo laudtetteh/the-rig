@@ -32,9 +32,10 @@ the install is stale and stop; do not copy artifacts by hand.
 
 The on-disk read is `"$REPO/bin/rig" worktree bootstrap` only; there is no
 preview mode and no confirmation step. It copies the missing Rig-owned paths from
-the primary worktree into this linked worktree and never deletes user files. It
-refuses when this is not a linked stealth worktree or when a source path escapes
-the primary checkout.
+the primary worktree into this linked worktree, including `.husky`/`.husky/_`
+hook wiring when the primary has it, and never deletes user files. It refuses
+when this is not a linked stealth worktree or when a source path escapes the
+primary checkout.
 
 ## Raw arguments
 

@@ -82,7 +82,12 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/memory/.rig-commit-ok"
+  local sentinel
+  if sentinel="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$sentinel" in /*) ;; *) sentinel="$rig_dir/$sentinel" ;; esac
+  else
+    sentinel="$rig_dir/.git/rig-commit-ok"
+  fi
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command
@@ -230,7 +235,12 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/memory/.rig-commit-ok"
+  local sentinel
+  if sentinel="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$sentinel" in /*) ;; *) sentinel="$rig_dir/$sentinel" ;; esac
+  else
+    sentinel="$rig_dir/.git/rig-commit-ok"
+  fi
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command
@@ -252,10 +262,10 @@ _sentinel_check() {
   [ "$status" -ne 0 ]
 }
 
-@test "sentinel: git commit allowed when .rig-commit-ok exists" {
+@test "sentinel: git commit allowed when the worktree approval exists" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
-  touch "$rig_dir/memory/.rig-commit-ok"
+  mkdir -p "$rig_dir/.git"
+  touch "$rig_dir/.git/rig-commit-ok"
 
   _sentinel_check "Bash" "$rig_dir" "git commit -m 'test'"
   [ "$?" -eq 0 ]

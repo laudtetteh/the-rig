@@ -814,8 +814,8 @@ git commit
      │
      ├─► commit-msg
      │     Apply filter-commit-message-inplace.sh to message file
-     │     For RIG_COMMIT_POLICY=guarded: resolve actual worktree and .rigpath;
-     │       consume fresh one-use $RIG_DIR/memory/.rig-commit-ok approval
+     │     For RIG_COMMIT_POLICY=guarded: resolve the target worktree's Git path;
+     │       consume fresh one-use <git-path>/rig-commit-ok approval
      │     For guarded commits: block main/master except chore/docs when
      │       CLAUDE.md sets housekeeping: direct-push
      │     Exempt Git rebase/cherry-pick/revert replay from the
@@ -867,7 +867,11 @@ This compatibility check does not prove that a custom or hostile hook enforces
 approval during a real commit.
 Git hooks run only when installed and enabled. `--skip-git-hooks` omits native
 `.git/hooks` installation. If an active Rig Husky hook is present, it provides
-the same commit-time guard. Otherwise, PreToolUse retains a visible-command
+the same commit-time guard. Linked worktrees that use Husky's gitignored
+`.husky/_` path need that directory generated in the worktree (`npx husky install`,
+or `bin/rig worktree bootstrap` for a linked stealth worktree); if Rig hooks are
+expected but the active hook is missing, PreToolUse fails closed before
+consuming approval instead of silently skipping hooks. Otherwise, PreToolUse retains a visible-command
 fallback: it checks approval age, target worktree, branch, and direct-push
 subject type, then consumes approval before execution. PostToolUse logs a stub
 for the matching successful Git result. Pending markers use the tool event ID

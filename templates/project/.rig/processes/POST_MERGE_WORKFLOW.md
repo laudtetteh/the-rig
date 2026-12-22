@@ -258,8 +258,8 @@ It will be one of:
 - `housekeeping: ask` — ask the user to choose `direct-push` for this commit or a branch and PR; do not commit until they choose
 
 The user's request to run post-merge authorizes its housekeeping commit. Create
-one-use approval in the current worktree's Rig directory only after staging
-succeeds, immediately before a commit. Skip both commit examples below when
+one-use approval in the current worktree's Git directory only after staging
+succeeds, in a separate shell call immediately before a commit. Skip both commit examples below when
 the memory and task files are external or locally ignored. If Step 3 moved a
 task in a tracked in-repo install, stage the new done path. Stage the removed
 active path only when Git tracked it before the move; an untracked active path
@@ -281,8 +281,16 @@ fi
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 git -C "$ROOT" add .rig/memory/PROGRESS.md
-touch "$ROOT/.rig/memory/.rig-commit-ok"
+touch "$COMMIT_OK"
+```
+
+Run the guarded commit and push in a separate shell call:
+
+```bash
+ROOT=$(git rev-parse --show-toplevel)
 RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-merge housekeeping [#N]"
 git -C "$ROOT" push origin [BASE_BRANCH]
 ```
@@ -293,9 +301,17 @@ No branch, no PR. Done.
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 git -C "$ROOT" checkout -b chore/post-merge-[N]
 git -C "$ROOT" add .rig/memory/PROGRESS.md
-touch "$ROOT/.rig/memory/.rig-commit-ok"
+touch "$COMMIT_OK"
+```
+
+Run the guarded commit and push in a separate shell call:
+
+```bash
+ROOT=$(git rev-parse --show-toplevel)
 RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-merge housekeeping [#N]"
 git -C "$ROOT" push -u origin chore/post-merge-[N]
 ```

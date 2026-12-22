@@ -776,13 +776,19 @@ chmod +x .git/hooks/pre-commit .git/hooks/commit-msg .git/hooks/post-commit
 The `.git/hooks/` approach works for any project regardless of language. The downside:
 hooks in `.git/hooks/` are not committed to the repo, so teammates must set them up
 manually. Husky solves this by checking in hooks to `.husky/` and auto-installing them
-via `prepare` script in `package.json`.
+via `prepare` script in `package.json`. Husky's generated `.husky/_` directory is
+gitignored, so a linked worktree needs `npx husky install` in that worktree; a
+linked stealth worktree can restore missing `.husky`/`.husky/_` wiring with
+`bin/rig worktree bootstrap`. When Rig hooks are expected but the active hook is
+missing, PreToolUse fails closed before consuming approval.
 
 The `commit-msg` hook requires the filter beside it (or in `.husky/`) and refuses a
 commit if the filter is missing. Human attribution trailers are preserved. If an
-agent commit needs approval, create `.rig/memory/.rig-commit-ok` in the target
-worktree (or use its `.rigpath` directory) and run with
-`RIG_COMMIT_POLICY=guarded`. Ordinary terminal commits keep the existing format
+agent commit needs approval, create the target worktree's one-use sentinel at
+`git -C <worktree> rev-parse --git-path rig-commit-ok` (resolve relative output
+against the worktree root) and run with `RIG_COMMIT_POLICY=guarded`. The sentinel
+is per worktree, so worktrees sharing an external Rig directory do not consume
+each other's approval. Ordinary terminal commits keep the existing format
 checks. `SKIP_COMMIT_VALIDATION=1` only skips format and ticket checks.
 Guarded merge commits also require fresh approval, whether Git creates the
 commit with `git merge --no-ff` or the agent finishes it after resolving conflicts.

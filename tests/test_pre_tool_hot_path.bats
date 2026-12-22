@@ -159,7 +159,7 @@ elif kind == "legacy":
   local commit_payload
   commit_payload="$(payload bash "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'docs: policy [#699]'")"
   printf 'base-branch: main\nhousekeeping: ask\nissue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
-  touch "$RIG_DIR/memory/.rig-commit-ok"
+  touch "$TEST_PROJECT/.git/rig-commit-ok"
   run_pretool "$commit_payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *'Ask the user'* ]] || return 1

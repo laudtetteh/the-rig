@@ -59,7 +59,12 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/memory/.rig-commit-ok"
+  local sentinel
+  if sentinel="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$sentinel" in /*) ;; *) sentinel="$rig_dir/$sentinel" ;; esac
+  else
+    sentinel="$rig_dir/.git/rig-commit-ok"
+  fi
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command
@@ -474,11 +479,11 @@ print(len(s.get('permissions', {}).get('deny', [])))
   local rig_dir payload commit_output post_payload pending_id
   rig_dir="$(cat "$TEST_PROJECT/.rigpath")"
   pending_id="$(python3 -c 'import hashlib; print(hashlib.sha256(b"hookless-1").hexdigest()[:16])')"
-  touch "$rig_dir/memory/.rig-commit-ok"
+  touch "$TEST_PROJECT/.git/rig-commit-ok"
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"hookless-1","tool_input":{"command":"RIG_COMMIT_POLICY=guarded git commit --allow-empty -m \"fix: hookless [#593]\""}}'
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' _ "$TEST_PROJECT" "$payload"
   [ "$status" -eq 0 ]
-  [ ! -f "$rig_dir/memory/.rig-commit-ok" ]
+  [ ! -f "$TEST_PROJECT/.git/rig-commit-ok" ]
   [ -f "$rig_dir/memory/.rig-commit-fallback-pending-$pending_id" ]
 
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: hookless [#593]'

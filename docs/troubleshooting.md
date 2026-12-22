@@ -150,8 +150,8 @@ need to set it yourself.
 ## 3. Commit gate is blocking unexpectedly
 
 **Symptom:** A guarded `git commit` reports missing or stale approval even though you
-already said the trigger phrase. Or the sentinel file (`.rig-commit-ok`) exists but
-the commit still fails.
+already said the trigger phrase. Or the per-worktree sentinel (`rig-commit-ok` in
+the worktree's Git directory) exists but the commit still fails.
 
 **Causes and fixes:**
 
@@ -163,24 +163,40 @@ After resolving merge conflicts, a guarded `git commit` is a new approved
 attempt even while `MERGE_HEAD` exists. A guarded `git merge --no-ff` that
 creates a commit also needs approval before it starts.
 
-The sentinel lives in the effective Rig directory: `.rig/` for repo or local
-tracking, or the directory named in `.rigpath` for stealth or external tracking.
+The sentinel lives in the target worktree's Git directory, not in the shared
+Rig directory: resolve it with `git -C <worktree> rev-parse --git-path
+rig-commit-ok` (resolve relative output against the worktree root). Create the
+sentinel in a separate shell call from `git commit`; batching
+`touch ... && RIG_COMMIT_POLICY=guarded git commit` is blocked because approval
+is checked before any command runs.
 
 ```bash
-# Resolve the effective Rig directory
-RIG_DIR="$(python3 bin/rig-path.py "$PWD")" || exit 1
+# Resolve the target worktree's Git directory sentinel
+REPO="$(git rev-parse --show-toplevel)" || exit 1
+COMMIT_OK="$(git -C "$REPO" rev-parse --git-path rig-commit-ok)"
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
 
 # Check if it exists
-ls "$RIG_DIR/memory/.rig-commit-ok"
+ls "$COMMIT_OK"
 
 # Delete it and start the commit flow again
-rm "$RIG_DIR/memory/.rig-commit-ok"
+rm "$COMMIT_OK"
 ```
 
 ### Git hooks are not installed or enabled
 Check `git config --get core.hooksPath` and the executable `commit-msg` and
 `post-commit` files in the active hook directory. `--skip-git-hooks` omits native
-hook installation. With no active Rig `commit-msg`, a visible guarded agent
+hook installation. The project PreToolUse commit gate scopes itself to commits
+targeting this installed project and its linked worktrees; commits in unrelated
+repositories are not blocked, while dynamic targets and Git environment overrides
+fail closed.
+
+Linked worktrees do not inherit a gitignored Husky `.husky/_` directory. If a
+commit is refused because the active `commit-msg` hook is missing or not
+executable while Rig hooks are expected, run `npx husky install` inside that
+worktree (or `bin/rig worktree bootstrap` in a linked stealth worktree) to
+restore the hook wiring, then retry with fresh approval. The guard fails closed
+before consuming approval instead of silently skipping hooks. With no active Rig `commit-msg`, a visible guarded agent
 commit uses the limited PreToolUse gate: fresh approval, branch, and direct-push
 type are checked before approval is consumed. PostToolUse stubs progress when
 it sees a matching successful Git result; quiet output or opaque scripts may
@@ -199,8 +215,9 @@ still bypass static detection.
 
 Ordinary terminal commits without `RIG_COMMIT_POLICY=guarded` retain format and
 ticket checks but do not require the one-use approval. Agent commit commands
-must set the marker and create fresh approval in the current worktree's
-`.rig/memory` or the directory named by its `.rigpath`.
+must create fresh approval at the target worktree's Git path
+(`git -C <worktree> rev-parse --git-path rig-commit-ok`, prefixing relative
+output with the worktree root).
 
 ### Commit refused because `.rig-backup/` is staged
 

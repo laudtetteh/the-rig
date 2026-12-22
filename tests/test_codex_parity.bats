@@ -26,7 +26,9 @@ setup() {
   chmod +x "$TEST_PROJECT/bin/rig"
   cp "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" \
     "$TEST_PROJECT/.rig/rules/protected-paths.txt"
-  printf 'abc123  .rig/rules/protected-paths.txt\n' \
+  local rig_hash
+  rig_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$TEST_PROJECT/bin/rig")"
+  printf 'abc123  .rig/rules/protected-paths.txt\n%s  bin/rig\n' "$rig_hash" \
     > "$TEST_PROJECT/.rig/memory/.rig-manifest"
   printf '# Parity snapshot\nshared context\n' \
     > "$TEST_PROJECT/.rig/memory/CONTEXT_SNAPSHOT.md"
@@ -109,6 +111,16 @@ bash_payload() {
   python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$1" "$2"
 }
 
+approval_path() {
+  local repo="$1" value
+  value="$(git -C "$repo" rev-parse --git-path rig-commit-ok)"
+  case "$value" in
+    /*) ;;
+    *) value="$repo/$value" ;;
+  esac
+  printf '%s\n' "$value"
+}
+
 @test "normal Claude PreToolUse Edit denies a protected path with blocking exit 2" {
   payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":"old","new_string":"new"}}))' "$TEST_PROJECT/CLAUDE.md")"
   run_claude_pretool_from_settings "$payload"
@@ -124,32 +136,32 @@ bash_payload() {
 }
 
 @test "native Bash hook blocks plain unmarked commit even with approval" {
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m \"fix: example\""}}'
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *'Commit blocked by The Rig'* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
   install_runtime_git_hook
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"RIG_COMMIT_POLICY=guarded git commit -m \"fix: example\""}}'
-  mv "$TEST_PROJECT/.rig/memory/.rig-commit-ok" "$TEST_ROOT/approval-held"
+  mv "$(approval_path "$TEST_PROJECT")" "$TEST_ROOT/approval-held"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *'Approval is missing'* ]] || return 1
-  mv "$TEST_ROOT/approval-held" "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  mv "$TEST_ROOT/approval-held" "$(approval_path "$TEST_PROJECT")"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "marked visible commit falls back without a Git hook and rejects an incompatible installed hook" {
   git -C "$TEST_PROJECT" checkout -qb fix/hookless
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"RIG_COMMIT_POLICY=guarded git commit -m \"fix: skipped\""}}'
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
+  touch "$(approval_path "$TEST_PROJECT")"
   cat > "$TEST_PROJECT/.git/hooks/commit-msg" <<'HOOK'
 #!/bin/sh
 # RIG_COMMIT_POLICY=guarded appears only in this comment; no approval is checked.
@@ -159,16 +171,16 @@ HOOK
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *'does not support guarded commits'* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
   install_runtime_git_hook
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "guarded hook probe confines an accidental wrapper write outside the project" {
   install_runtime_git_hook
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   mv "$TEST_PROJECT/.git/hooks/commit-msg" "$TEST_PROJECT/.git/hooks/commit-msg-real"
   cat > "$TEST_PROJECT/.git/hooks/commit-msg" <<'HOOK'
 #!/bin/sh
@@ -181,29 +193,29 @@ HOOK
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_PROJECT/--rig-policy-probe" ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "hookless fallback keeps base-branch chore/docs policy and claims one approval" {
   git -C "$TEST_PROJECT" checkout -q -B main
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "docs: allowed [#593]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *"Commit to 'main' blocked"* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 
   printf 'housekeeping: direct-push\n' > "$TEST_PROJECT/CLAUDE.md"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "fix: blocked [#593]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *'Direct-to-main commit blocked'* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "docs: allowed [#593]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-fallback-pending-legacy" ]
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
@@ -212,12 +224,12 @@ HOOK
 @test "hookless fallback protects the configured base branch like main" {
   git -C "$TEST_PROJECT" checkout -q -B develop
   printf 'base-branch: develop\n' > "$TEST_PROJECT/CLAUDE.md"
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "feat: blocked [#659]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *"Commit to 'develop' blocked"* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 
   printf 'base-branch: develop\nhousekeeping: direct-push\n' > "$TEST_PROJECT/CLAUDE.md"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "feat: blocked [#659]"')"
@@ -228,10 +240,10 @@ HOOK
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "chore: allowed [#659]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 
   printf 'base-branch: "develop"\n' > "$TEST_PROJECT/CLAUDE.md"
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "feat: blocked [#659]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
@@ -240,28 +252,28 @@ HOOK
 
 @test "hookless fallback rejects and clears stale approval" {
   git -C "$TEST_PROJECT" checkout -qb fix/hookless-ttl
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
-  touch -t 200001010000 "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
+  touch -t 200001010000 "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "fix: stale [#593]"')"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   [[ "$output" == *'stale'* ]] || return 1
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "Codex adapter uses the same hookless one-shot fallback" {
   git -C "$TEST_PROJECT" checkout -qb fix/codex-hookless
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" 'RIG_COMMIT_POLICY=guarded git commit -m "fix: codex fallback [#593]"')"
   run_codex_adapter "$payload"
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-fallback-pending-legacy" ]
 }
 
 @test "marked visible commit refuses explicit Git and Husky hook bypass flags" {
   install_runtime_git_hook
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   local command payload
   for command in \
     'RIG_COMMIT_POLICY=guarded git commit --no-verify -m example' \
@@ -277,11 +289,11 @@ HOOK
 @test "marked visible commit checks native linked worktree target and Husky path" {
   setup_linked_hook_worktrees
   install_runtime_git_hook
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "RIG_COMMIT_POLICY=guarded git -C '$LINKED_FEATURE' commit -m example")"
   run_linked_pretool "$payload"
   [ "$status" -eq 2 ]
-  touch "$LINKED_FEATURE/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$LINKED_FEATURE")"
   run_linked_pretool "$payload"
   [ "$status" -eq 0 ]
 
@@ -294,23 +306,24 @@ HOOK
   [ "$status" -eq 2 ]
 }
 
-@test "marked visible commit cannot use project approval in an unrelated repository" {
+@test "marked visible commit in an unrelated repository is outside the project guard" {
   install_runtime_git_hook
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   other="$TEST_ROOT/unrelated"
   mkdir -p "$other"
   git -C "$other" init -q
-  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$other' commit -m example")"
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$other' commit --allow-empty -m example")"
   run_claude_pretool_from_settings "$payload"
-  [ "$status" -eq 2 ]
-  [[ "$output" == *'outside the installed project'* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ "$status" -eq 0 ]
+  run_codex_adapter "$payload"
+  [ "$status" -eq 0 ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "marked commit resolves nested shell, cd dash, subshell and pipeline cwd safely" {
   setup_linked_hook_worktrees
   install_runtime_git_hook
-  touch "$LINKED_FEATURE/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$LINKED_FEATURE")"
   local command payload
   for command in \
     "bash -c 'cd \"$TEST_PROJECT\" && RIG_COMMIT_POLICY=guarded git commit -m example'" \
@@ -327,18 +340,18 @@ HOOK
 @test "marked multi-repository commit chain is blocked before execution" {
   setup_linked_hook_worktrees
   install_runtime_git_hook
-  touch "$LINKED_FEATURE/.rig/memory/.rig-commit-ok" "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$LINKED_FEATURE")" "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$LINKED_FEATURE' commit -m first; RIG_COMMIT_POLICY=guarded git -C '$TEST_PROJECT' commit -m second")"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
-  [ -f "$LINKED_FEATURE/.rig/memory/.rig-commit-ok" ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$LINKED_FEATURE")" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "marked visible Git environment override is refused before target inference" {
   setup_linked_hook_worktrees
   install_runtime_git_hook
-  touch "$LINKED_FEATURE/.rig/memory/.rig-commit-ok" "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$LINKED_FEATURE")" "$(approval_path "$TEST_PROJECT")"
   payload="$(bash_payload "$TEST_PROJECT" "GIT_DIR='$TEST_PROJECT/.git' GIT_WORK_TREE='$LINKED_FEATURE' RIG_COMMIT_POLICY=guarded git commit -m example")"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
@@ -356,6 +369,110 @@ HOOK
   payload="$(bash_payload "$TEST_PROJECT" "$command")"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
+}
+
+@test "commit guard ignores quoted text, comments, and inert heredoc payloads" {
+  local command payload
+  for command in \
+    'bin/rig memory append-gap --observation "the git commit command failed"' \
+    'echo "the git commit command failed"' \
+    'echo git commit' \
+    'echo "before" # git commit in a comment is not a command' \
+    $'# git commit -m "comment only"\ntrue' \
+    $'cat <<EOF\nthe git commit command failed\nEOF'; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked: $command ($output)" >&3; return 1; }
+    run_codex_adapter "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked via Codex: $command ($output)" >&3; return 1; }
+  done
+  for command in \
+    "git commit -m example" \
+    "bash -c 'git commit -m example'" \
+    "sh -c 'git commit -m example'" \
+    $'bash <<\x27EOF\x27\ngit commit -m example\nEOF' \
+    $'RIG_COMMIT_POLICY=guarded git commit -m first; git commit -m second'; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 2 ] || { echo "Unexpectedly allowed: $command ($output)" >&3; return 1; }
+  done
+}
+
+@test "linked worktree missing Husky hooks fails closed without consuming approval" {
+  local payload
+  setup_linked_hook_worktrees
+  mkdir -p "$LINKED_FEATURE/.rig/memory" "$LINKED_FEATURE/.husky"
+  cp "$REPO_ROOT/templates/project/.husky/commit-msg" "$LINKED_FEATURE/.husky/commit-msg"
+  git -C "$TEST_PROJECT" config core.hooksPath .husky/_
+  touch "$(approval_path "$LINKED_FEATURE")"
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$LINKED_FEATURE' commit --allow-empty -m 'fix: broken hooks [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Rig git hooks are incomplete"* ]] || return 1
+  [ -f "$(approval_path "$LINKED_FEATURE")" ]
+
+  mkdir -p "$LINKED_FEATURE/.husky/_"
+  cp "$REPO_ROOT/templates/project/.husky/commit-msg" "$LINKED_FEATURE/.husky/_/commit-msg"
+  chmod +x "$LINKED_FEATURE/.husky/_/commit-msg"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  [ -f "$(approval_path "$LINKED_FEATURE")" ]
+}
+
+@test "commit guard catches wrapper and comment-heredoc edge cases" {
+  local command payload
+  for command in \
+    $'# <<EOF\ngit commit -m bypass\nEOF' \
+    'echo $((1 << n)); git commit -m bypass' \
+    $'(( 1 << n ))\ngit commit -m bypass' \
+    $'let x=1<<n\ngit commit -m bypass' \
+    $'`let x=1<<n`\ngit commit -m bypass' \
+    $'echo $[1 << n]\ngit commit -m bypass' \
+    $'cat <<EOF\n\'$(git commit -m bypass)\'\nEOF' \
+    'sudo -u root git commit -m bypass' \
+    'timeout 5 git commit -m bypass' \
+    'env -u FOO git commit -m bypass' \
+    'env -uSOME_VAR git commit -m bypass' \
+    'env -C/tmp/Src git commit -m bypass' \
+    'nice -n 5 git commit -m bypass' \
+    'sudo -S git commit -m bypass' \
+    "env -S'git commit -m bypass'" \
+    "env -iS'git commit -m bypass'" \
+    'env -S git commit -m bypass' \
+    'env --split-string git commit -m bypass'; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 2 ] || { echo "Unexpectedly allowed: $command ($output)" >&3; return 1; }
+  done
+}
+
+@test "guarded commit target ignores comment and inert heredoc commit text" {
+  install_runtime_git_hook
+  local command payload
+  for command in \
+    "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: real [#593]' # git commit -m fake" \
+    $'cat <<EOF\nline\ngit commit -m fake\nEOF\nRIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\'' \
+    $'cat <<EOF\n$(RIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\')\nEOF' \
+    "RIG_COMMIT_POLICY=guarded env -S'git commit --allow-empty -m \"fix: real [#593]\"'"; do
+    touch "$(approval_path "$TEST_PROJECT")"
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked: $command ($output)" >&3; return 1; }
+    rm -f "$(approval_path "$TEST_PROJECT")"
+  done
+}
+
+@test "intentional hookless fallback ignores custom non-Rig Husky hook" {
+  git -C "$TEST_PROJECT" checkout -qb fix/hookless-custom
+  mkdir -p "$TEST_PROJECT/.husky"
+  printf '#!/bin/sh\nexit 0\n' > "$TEST_PROJECT/.husky/commit-msg"
+  chmod +x "$TEST_PROJECT/.husky/commit-msg"
+  touch "$(approval_path "$TEST_PROJECT")"
+  local payload
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: hookless custom [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "normal Claude PreToolUse rejects malformed payload and allows ordinary read" {
@@ -395,8 +512,41 @@ HOOK
   [[ "$output" == *"governance file"* ]] || return 1
 }
 
-@test "Bash hook blocks an unmarked visible commit regardless of event cwd" {
-  payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"git commit -m fix:example"}}))' "$TEST_ROOT")"
+@test "commit guard scopes project commits and allows unrelated scratch repositories" {
+  local other payload
+  other="$TEST_ROOT/scratch"
+  mkdir -p "$other"
+  git -C "$other" init -q
+  git -C "$other" config user.email test@example.com
+  git -C "$other" config user.name "Test User"
+
+  payload="$(bash_payload "$TEST_PROJECT" "git commit --allow-empty -m fix:example")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+
+  payload="$(bash_payload "$other" "git commit --allow-empty -m test")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  run_codex_adapter "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+
+  payload="$(bash_payload "$TEST_PROJECT" "git -C '$other' commit --allow-empty -m test")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+
+  payload="$(bash_payload "$other" "git -C '$TEST_PROJECT' commit --allow-empty -m fix:example")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  run_codex_adapter "$payload"
+  [ "$status" -eq 2 ]
+
+  install_runtime_git_hook
+  touch "$(approval_path "$TEST_PROJECT")"
+  payload="$(bash_payload "$other" "RIG_COMMIT_POLICY=guarded git -C '$TEST_PROJECT' commit --allow-empty -m 'fix: scoped [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+
+  payload="$(bash_payload "$TEST_PROJECT" "D='$other'; git -C \"\$D\" commit --allow-empty -m test")"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
 }
@@ -539,20 +689,56 @@ HOOK
 }
 
 @test "Claude and Codex Bash hooks catch escaped g\\it and leave approval for Git" {
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"g\\it commit -m example"}}'
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
   run_codex_adapter "$payload"
   [ "$status" -eq 2 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
   install_runtime_git_hook
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"RIG_COMMIT_POLICY=guarded g\\it commit -m example"}}'
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
   run_codex_adapter "$payload"
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
+}
+
+@test "Codex adapter allows documented installer and doctor-fix paths" {
+  local valid="$TEST_ROOT/valid-installer" command payload
+  mkdir -p "$valid/templates/project" "$valid/installer"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee CLAUDE.md\n' > "$valid/install.sh"
+  printf '1.41.0\n' > "$valid/VERSION"
+  for command in \
+    "bin/rig doctor fix --check worktree_bootstrap --json" \
+    "bin/rig doctor fix --check codex_skill_parity --confirm --json" \
+    "bash '$valid/install.sh' --project-only --strategy agent-plan"; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_codex_adapter "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked: $command ($output)" >&3; return 1; }
+  done
+  payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bin/rig doctor fix --check claude_commands --confirm --json"}}'
+  run_codex_adapter "$payload"
+  [ "$status" -eq 2 ]
+  payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bash /tmp/evil/install.sh"}}'
+  run_codex_adapter "$payload"
+  [ "$status" -eq 2 ]
+}
+
+@test "batched sentinel creation stays blocked with separate-call guidance" {
+  local payload
+  install_runtime_git_hook
+  payload="$(bash_payload "$TEST_PROJECT" "touch \$(git -C '$TEST_PROJECT' rev-parse --git-path rig-commit-ok) && RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: batched [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"create sentinel in a separate shell call"* ]] || { echo "$output" >&3; return 1; }
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
+
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: missing [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"create sentinel in a separate shell call"* ]] || { echo "$output" >&3; return 1; }
 }
 
 @test "Codex adapter blocks plain unmarked Bash commit" {
@@ -572,7 +758,7 @@ HOOK
 
 @test "PreToolUse allows a guarded -F commit after creating its message file" {
   install_runtime_git_hook
-  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$TEST_PROJECT")"
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"printf \"docs: approved\\n\" > message.txt; RIG_COMMIT_POLICY=guarded git commit -F message.txt"}}'
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 0 ]
