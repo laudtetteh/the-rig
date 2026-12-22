@@ -7454,6 +7454,38 @@ project_layer_rel_path() {
   fi
 }
 
+# Print the checked-out global template path for a copied global artifact,
+# or nothing for generated global skills (their successor bytes come from the
+# generator and already carry a manifest baseline).
+global_carried_template_path() {
+  local layer="$1" rel="$2"
+  case "$layer" in
+    claude-global)
+      case "$rel" in
+        commands/*|rig-rules/*|bin/*) printf '%s\n' "$GLOBAL_TEMPLATES/$rel" ;;
+        VIBE.md) printf '%s\n' "$GLOBAL_TEMPLATES/rig/VIBE.md" ;;
+        skills/*/*) ;;
+        skills/*.md) printf '%s\n' "$GLOBAL_TEMPLATES/$rel" ;;
+      esac ;;
+    codex-global)
+      case "$rel" in
+        .agents/rig/global.md|rig/global.md)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig/global.md" ;;
+        .agents/rig/VIBE.md|rig/VIBE.md)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig/VIBE.md" ;;
+        .agents/rig-rules/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig-rules/${rel#.agents/rig-rules/}" ;;
+        rig-rules/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/$rel" ;;
+        .claude/rig-rules/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig-rules/${rel#.claude/rig-rules/}" ;;
+        .agents/bin/*|bin/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/bin/${rel##*/}" ;;
+      esac ;;
+  esac
+  return 0
+}
+
 # Record the successor's manifest baseline after a rename carry (issue #984).
 # The baseline is what Rig would install at the new path -- the rendered project
 # template, via the same helper the copy loop uses -- never the carried bytes.
@@ -7465,15 +7497,22 @@ project_layer_rel_path() {
 # $PROJECT_TEMPLATES source keeps whatever it already has rather than inventing
 # a value.
 record_carried_successor_baseline() {
-  local new_rel="$1" new_path="$2" base="$3" manifest_file="$4"
-  local recorded rendered successor_hash
+  local layer="$1" new_rel="$2" new_path="$3" base="$4" manifest_file="$5"
+  local recorded rendered successor_hash template_path
   [[ -n "$manifest_file" ]] || return 0
   recorded="$(read_manifest_hash "$new_rel" "$manifest_file")"
   rendered=""
-  if [[ -f "$PROJECT_TEMPLATES/$new_rel" ]]; then
-    rendered="$(converged_manifest_baseline \
-      "$PROJECT_TEMPLATES/$new_rel" "$base" "$new_rel" \
-      "$(sha256_file "$PROJECT_TEMPLATES/$new_rel")")"
+  if [[ "$layer" == project ]]; then
+    if [[ -f "$PROJECT_TEMPLATES/$new_rel" ]]; then
+      rendered="$(converged_manifest_baseline \
+        "$PROJECT_TEMPLATES/$new_rel" "$base" "$new_rel" \
+        "$(sha256_file "$PROJECT_TEMPLATES/$new_rel")")"
+    fi
+  else
+    template_path="$(global_carried_template_path "$layer" "$new_rel")"
+    if [[ -n "$template_path" && -f "$template_path" && ! -L "$template_path" ]]; then
+      rendered="$(sha256_file "$template_path")"
+    fi
   fi
   [[ -n "$rendered" ]] || return 0
   successor_hash="$(sha256_file "$new_path")"
@@ -7490,21 +7529,25 @@ carry_forward_renamed_customization() {
   local layer="$1" old_rel="$2" new_rel="$3" manifest_file="$4"
   local base old_path new_path old_hash new_hash raw report_path
   local marker marker_to marker_source marker_carried marker_template
-  local carry_incoming
+  local carry_incoming root template_path
   # Returns:
   #   0  a merge result was applied (under AGENT_DRY_RUN: could be applied)
   #   1  cannot carry: no provable base, refused merge, unsupported layout
   #   2  already carried: the marker proves the old file still has exactly the
   #      content that was carried into this successor, so there is nothing to
   #      merge and nothing to write except the baseline heal (#984)
-  # Project layer only: the historical-base resolver is keyed to
-  # templates/project, so a global skill path has no provable base and this
-  # function must not guess one.
-  [[ "$layer" == project ]] || return 1
-  [[ -n "${TARGET:-}" ]] || return 1
-  old_path="$(project_layer_rel_path "$old_rel")"
-  new_path="$(project_layer_rel_path "$new_rel")"
-  base="$(project_layer_manifest_base "$new_rel")"
+  if [[ "$layer" == project ]]; then
+    [[ -n "${TARGET:-}" ]] || return 1
+    old_path="$(project_layer_rel_path "$old_rel")"
+    new_path="$(project_layer_rel_path "$new_rel")"
+    base="$(project_layer_manifest_base "$new_rel")"
+  else
+    root="$(retire_layer_root "$layer")"
+    [[ -n "$root" ]] || return 1
+    base="${root%%|*}"
+    old_path="$base/$old_rel"
+    new_path="$base/$new_rel"
+  fi
   [[ -f "$old_path" && ! -L "$old_path" ]] || return 1
   [[ -f "$new_path" && ! -L "$new_path" ]] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
@@ -7523,7 +7566,7 @@ carry_forward_renamed_customization() {
       IFS=$'\t' read -r marker_to marker_source marker_carried marker_template <<< "$marker"
       if [[ "$marker_to" == "$new_rel" ]]; then
         if [[ -n "$marker_source" && "$marker_source" == "$(sha256_file "$old_path")" ]]; then
-          record_carried_successor_baseline "$new_rel" "$new_path" "$base" "$manifest_file"
+          record_carried_successor_baseline "$layer" "$new_rel" "$new_path" "$base" "$manifest_file"
           return 2
         fi
         # A previous carry already delivered this old file into the
@@ -7533,9 +7576,16 @@ carry_forward_renamed_customization() {
         # is then a pure addition rather than a competing edit of the same
         # trailing region. Only a verbatim template is safe here; a
         # substituted one would reintroduce raw placeholders.
-        if [[ -f "$PROJECT_TEMPLATES/$new_rel" &&
-              -z "$(project_template_placeholders "$new_rel")" ]]; then
-          carry_incoming="$PROJECT_TEMPLATES/$new_rel"
+        if [[ "$layer" == project ]]; then
+          if [[ -f "$PROJECT_TEMPLATES/$new_rel" &&
+                -z "$(project_template_placeholders "$new_rel")" ]]; then
+            carry_incoming="$PROJECT_TEMPLATES/$new_rel"
+          fi
+        else
+          template_path="$(global_carried_template_path "$layer" "$new_rel")"
+          if [[ -n "$template_path" && -f "$template_path" && ! -L "$template_path" ]]; then
+            carry_incoming="$template_path"
+          fi
         fi
       fi
     fi
@@ -7567,7 +7617,7 @@ carry_forward_renamed_customization() {
   # look "unmodified since install", so the next copy loop -- or the run after
   # the preserved old path was deleted, when this carry no longer runs --
   # overwrote it with the template.
-  record_carried_successor_baseline "$new_rel" "$new_path" "$base" "$manifest_file"
+  record_carried_successor_baseline "$layer" "$new_rel" "$new_path" "$base" "$manifest_file"
   # Mark this old content as carried so the next run is a no-op. source_sha256
   # is the old file before the merge (the merge never touches it), carried_sha
   # the successor after it, template_sha the baseline just recorded.
