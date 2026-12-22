@@ -418,13 +418,15 @@ jobs:
           # hooks exit 0 on many failure paths, so assert on those artifacts
           # rather than on the commit's exit status alone.
           rig_dir="$(cat "$smoke/project/.rigpath")"
-          touch "$rig_dir/memory/.rig-commit-ok"
+          commit_ok="$(git -C "$smoke/project" rev-parse --git-path rig-commit-ok)"
+          case "$commit_ok" in /*) ;; *) commit_ok="$smoke/project/$commit_ok" ;; esac
+          touch "$commit_ok"
           # HOME is sandboxed, so the global test identity is not visible.
           HOME="$smoke/home" RIG_COMMIT_POLICY=guarded \
             git -C "$smoke/project" \
             -c user.name="CI Test Runner" -c user.email="ci-tests@example.invalid" \
             commit --allow-empty -m "chore(ci): macOS hook smoke [#669]"
-          test ! -e "$rig_dir/memory/.rig-commit-ok"
+          test ! -e "$commit_ok"
           head_sha="$(git -C "$smoke/project" rev-parse HEAD)"
           grep -F "chore(ci): macOS hook smoke [#669] [$head_sha]" \
             "$rig_dir/memory/PROGRESS.md"
