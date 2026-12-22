@@ -180,7 +180,10 @@ rm "$RIG_DIR/memory/.rig-commit-ok"
 ### Git hooks are not installed or enabled
 Check `git config --get core.hooksPath` and the executable `commit-msg` and
 `post-commit` files in the active hook directory. `--skip-git-hooks` omits native
-hook installation. With no active Rig `commit-msg`, a visible guarded agent
+hook installation. The project PreToolUse commit gate scopes itself to commits
+targeting this installed project and its linked worktrees; commits in unrelated
+repositories are not blocked, while dynamic targets and Git environment overrides
+fail closed. With no active Rig `commit-msg`, a visible guarded agent
 commit uses the limited PreToolUse gate: fresh approval, branch, and direct-push
 type are checked before approval is consumed. PostToolUse stubs progress when
 it sees a matching successful Git result; quiet output or opaque scripts may

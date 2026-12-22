@@ -60,6 +60,8 @@ Why The Rig is built the way it is. Each entry covers what was decided, what was
 
 **Updated (2026-12-22, #1167):** The early commit gate parses shell command structure rather than raw text: quoted arguments, comments, and inert heredoc payloads do not trigger it, while actual `git commit` commands (including nested `sh -c`/`bash -c` payloads) do. Commits whose target cannot be resolved statically remain fail-closed by design.
 
+**Updated (2026-12-22, #1174):** The project commit gate applies to commits whose statically resolved target is the installed project or a linked worktree. Commits in unrelated repositories are outside this hook's commit gate; dynamic/unresolved targets and Git environment overrides remain fail-closed, and project-targeted commits still require guarded approval and honor hook-bypass refusals.
+
 ---
 
 ## 5. Task files as the plan, not the chat

@@ -3282,16 +3282,9 @@ project security log."
   if [[ "$NEED_SECURITY_SCAN" -gt 0 ]]; then
     scan_bash_command
   fi
-  if [[ "$VISIBLE_COMMIT" == 2 ]]; then
-    fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
-  fi
-  if [[ "$VISIBLE_COMMIT" == 1 ]]; then
+  if [[ "$VISIBLE_COMMIT" != 0 ]]; then
     BASH_CMD_LOWER=$(printf '%s' "$BASH_CMD" | tr '[:upper:]' '[:lower:]') || \
       fail_closed "Bash command could not be normalized."
-    if [[ "$BASH_CMD" =~ (^|[[:space:]])(--no-verify|-n)([[:space:]]|$) ]] || \
-       [[ "$BASH_CMD_LOWER" == *core.hookspath* || "$BASH_CMD" == *HUSKY=0* || "${HUSKY:-}" == 0 ]]; then
-      fail_closed "Commit blocked by The Rig. This command disables the Git commit-msg hook."
-    fi
     # Literal environment overrides can redirect Git after a static -C/cd
     # resolution. Run such commands from the target worktree directly.
     if [[ "$BASH_CMD" == *GIT_DIR=* || "$BASH_CMD" == *GIT_WORK_TREE=* ]]; then
@@ -3461,19 +3454,34 @@ try:
 except ValueError:
     raise SystemExit(1)
 ' "$PWD") || fail_closed "Bash commit target could not be inspected."
-  # A structurally detected commit must resolve a target. A raw-text fallback
-  # would reintroduce quoted-text false positives; unresolved targets fail closed.
-  if [[ -z "$COMMIT_TARGETS" ]]; then
-    fail_closed "Bash commit target could not be inspected."
-  fi
-
-    COMMIT_COUNT=$(printf '%s\n' "$COMMIT_TARGETS" | awk 'NF {n++} END {print n+0}')
-    [[ "$COMMIT_COUNT" -eq 1 ]] || fail_closed "marked commit target could not be verified."
+    # A structurally detected commit must resolve a target. A raw-text fallback
+    # would reintroduce quoted-text false positives; unresolved targets fail closed.
+    if [[ -z "$COMMIT_TARGETS" ]]; then
+      fail_closed "Bash commit target could not be inspected."
+    fi
+    PROJECT_COMMIT_TARGETS=""
     while IFS=$'\t' read -r COMMIT_TARGET DIRECT_COMMIT_TYPE; do
       [[ -n "$COMMIT_TARGET" ]] || continue
-      COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/.") || \
-        fail_closed "commit target is outside the installed project or cannot be verified."
-      COMMIT_RIG_DIR=$(rig_dir_for_root "$COMMIT_REPO") || fail_closed "commit target .rigpath is invalid."
+      if COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/."); then
+        PROJECT_COMMIT_TARGETS+="${COMMIT_TARGET}"$'\t'"${DIRECT_COMMIT_TYPE}"$'\n'
+      fi
+    done <<< "$COMMIT_TARGETS"
+    if [[ -n "$PROJECT_COMMIT_TARGETS" ]]; then
+      if [[ "$VISIBLE_COMMIT" == 2 ]]; then
+        fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
+      fi
+      if [[ "$BASH_CMD" =~ (^|[[:space:]])(--no-verify|-n)([[:space:]]|$) ]] || \
+         [[ "$BASH_CMD_LOWER" == *core.hookspath* || "$BASH_CMD" == *HUSKY=0* || "${HUSKY:-}" == 0 ]]; then
+        fail_closed "Commit blocked by The Rig. This command disables the Git commit-msg hook."
+      fi
+      COMMIT_TARGETS="$PROJECT_COMMIT_TARGETS"
+      COMMIT_COUNT=$(printf '%s\n' "$COMMIT_TARGETS" | awk 'NF {n++} END {print n+0}')
+      [[ "$COMMIT_COUNT" -eq 1 ]] || fail_closed "marked commit target could not be verified."
+      while IFS=$'\t' read -r COMMIT_TARGET DIRECT_COMMIT_TYPE; do
+        [[ -n "$COMMIT_TARGET" ]] || continue
+        COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/.") || \
+          fail_closed "commit target is outside the installed project or cannot be verified."
+        COMMIT_RIG_DIR=$(rig_dir_for_root "$COMMIT_REPO") || fail_closed "commit target .rigpath is invalid."
       COMMIT_OK="$COMMIT_RIG_DIR/memory/.rig-commit-ok"
       [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK"
 
@@ -3557,7 +3565,8 @@ except ValueError:
       rm -f "$COMMIT_CLAIM" || fail_closed "claimed commit authorization could not be removed."
       record_commit_fallback_pending "$COMMIT_REPO"
       echo "WARNING: No active Rig commit-msg hook; PreToolUse used the visible-command fallback." >&2
-    done <<< "$COMMIT_TARGETS"
+      done <<< "$COMMIT_TARGETS"
+    fi
   fi
 fi
 

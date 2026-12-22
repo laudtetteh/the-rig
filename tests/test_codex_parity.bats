@@ -294,16 +294,17 @@ HOOK
   [ "$status" -eq 2 ]
 }
 
-@test "marked visible commit cannot use project approval in an unrelated repository" {
+@test "marked visible commit in an unrelated repository is outside the project guard" {
   install_runtime_git_hook
   touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
   other="$TEST_ROOT/unrelated"
   mkdir -p "$other"
   git -C "$other" init -q
-  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$other' commit -m example")"
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$other' commit --allow-empty -m example")"
   run_claude_pretool_from_settings "$payload"
-  [ "$status" -eq 2 ]
-  [[ "$output" == *'outside the installed project'* ]] || return 1
+  [ "$status" -eq 0 ]
+  run_codex_adapter "$payload"
+  [ "$status" -eq 0 ]
   [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
 }
 
@@ -422,8 +423,41 @@ HOOK
   [[ "$output" == *"governance file"* ]] || return 1
 }
 
-@test "Bash hook blocks an unmarked visible commit regardless of event cwd" {
-  payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"git commit -m fix:example"}}))' "$TEST_ROOT")"
+@test "commit guard scopes project commits and allows unrelated scratch repositories" {
+  local other payload
+  other="$TEST_ROOT/scratch"
+  mkdir -p "$other"
+  git -C "$other" init -q
+  git -C "$other" config user.email test@example.com
+  git -C "$other" config user.name "Test User"
+
+  payload="$(bash_payload "$TEST_PROJECT" "git commit --allow-empty -m fix:example")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+
+  payload="$(bash_payload "$other" "git commit --allow-empty -m test")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  run_codex_adapter "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+
+  payload="$(bash_payload "$TEST_PROJECT" "git -C '$other' commit --allow-empty -m test")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+
+  payload="$(bash_payload "$other" "git -C '$TEST_PROJECT' commit --allow-empty -m fix:example")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  run_codex_adapter "$payload"
+  [ "$status" -eq 2 ]
+
+  install_runtime_git_hook
+  touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  payload="$(bash_payload "$other" "RIG_COMMIT_POLICY=guarded git -C '$TEST_PROJECT' commit --allow-empty -m 'fix: scoped [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+
+  payload="$(bash_payload "$TEST_PROJECT" "D='$other'; git -C \"\$D\" commit --allow-empty -m test")"
   run_claude_pretool_from_settings "$payload"
   [ "$status" -eq 2 ]
 }
