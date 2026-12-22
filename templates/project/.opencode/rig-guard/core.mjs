@@ -1306,9 +1306,23 @@ function doctorFixAllowlisted(name, args, ctx) {
     index += 1;
   }
   if (checkName === null) return false;
-  const resolved = resolveWord(name, ctx);
-  if (resolved === null) return false;
-  return resolved === canonicalPath(path.join(ctx.root, "bin", "rig"));
+  let lexical = String(name);
+  if (lexical === "~") lexical = homedir();
+  else if (lexical.startsWith("~/")) lexical = path.join(homedir(), lexical.slice(2));
+  if (!path.isAbsolute(lexical)) lexical = path.join(ctx.cwd || ctx.root, lexical);
+  lexical = path.normalize(lexical);
+  const trusted = path.join(ctx.root, "bin", "rig");
+  try {
+    const info = lstatSync(lexical);
+    if (!info.isFile()) return false;
+    if (canonicalPath(lexical) !== canonicalPath(trusted)) return false;
+    const trustedInfo = lstatSync(trusted);
+    if (!trustedInfo.isFile()) return false;
+    const header = readFileSync(trusted, "utf8").slice(0, 4096);
+    return header.includes("readonly RIG_EXIT_USAGE=64");
+  } catch {
+    return false;
+  }
 }
 
 function checkRigCli(values) {
@@ -1423,7 +1437,7 @@ function trustedInstallerScript(word, env, ctx) {
     const root = path.dirname(real);
     if (path.basename(real) !== "install.sh") return false;
     if (!statSync(path.join(root, "templates", "project")).isDirectory()) return false;
-    if (!statSync(path.join(root, "VERSION")).isFile()) return false;
+    if (!lstatSync(path.join(root, "VERSION")).isFile()) return false;
     const header = readFileSync(real, "utf8").slice(0, 4096);
     return header.includes("The Rig installer");
   } catch {

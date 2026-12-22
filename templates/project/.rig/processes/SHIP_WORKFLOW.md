@@ -608,9 +608,20 @@ COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
 if [[ "$RIG_DIR" == "$ROOT/.rig" ]] && ! git -C "$ROOT" check-ignore -q .rig/memory/PROGRESS.md; then
   git -C "$ROOT" add .rig/memory/PROGRESS.md
   touch "$COMMIT_OK"
-  RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-task housekeeping [REF]"
 else
   echo "Rig memory is external or locally ignored; no housekeeping commit is needed."
+fi
+```
+
+Then run the guarded commit in a separate shell call only when a sentinel was
+created:
+
+```bash
+ROOT=$(git rev-parse --show-toplevel)
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
+if [[ -f "$COMMIT_OK" ]]; then
+  RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-task housekeeping [REF]"
 fi
 ```
 

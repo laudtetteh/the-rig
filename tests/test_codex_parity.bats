@@ -417,6 +417,49 @@ HOOK
   [ -f "$(approval_path "$LINKED_FEATURE")" ]
 }
 
+@test "commit guard catches wrapper and comment-heredoc edge cases" {
+  local command payload
+  for command in \
+    $'# <<EOF\ngit commit -m bypass\nEOF' \
+    'echo $((1 << n)); git commit -m bypass' \
+    'sudo -u root git commit -m bypass' \
+    'timeout 5 git commit -m bypass' \
+    'env -u FOO git commit -m bypass' \
+    'nice -n 5 git commit -m bypass' \
+    'sudo -S git commit -m bypass'; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 2 ] || { echo "Unexpectedly allowed: $command ($output)" >&3; return 1; }
+  done
+}
+
+@test "guarded commit target ignores comment and inert heredoc commit text" {
+  install_runtime_git_hook
+  local command payload
+  for command in \
+    "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: real [#593]' # git commit -m fake" \
+    $'cat <<EOF\nline\ngit commit -m fake\nEOF\nRIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\''; do
+    touch "$(approval_path "$TEST_PROJECT")"
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked: $command ($output)" >&3; return 1; }
+    rm -f "$(approval_path "$TEST_PROJECT")"
+  done
+}
+
+@test "intentional hookless fallback ignores custom non-Rig Husky hook" {
+  git -C "$TEST_PROJECT" checkout -qb fix/hookless-custom
+  mkdir -p "$TEST_PROJECT/.husky"
+  printf '#!/bin/sh\nexit 0\n' > "$TEST_PROJECT/.husky/commit-msg"
+  chmod +x "$TEST_PROJECT/.husky/commit-msg"
+  touch "$(approval_path "$TEST_PROJECT")"
+  local payload
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: hookless custom [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
+}
+
 @test "normal Claude PreToolUse rejects malformed payload and allows ordinary read" {
   run_claude_pretool_from_settings '{broken'
   [ "$status" -eq 2 ]

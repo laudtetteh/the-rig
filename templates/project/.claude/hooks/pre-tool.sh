@@ -500,6 +500,12 @@ def heredoc_spans(line):
             quote = char
             index += 1
             continue
+        if char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+            break
+        if line.startswith("$((", index):
+            end = line.find("))", index + 3)
+            index = (end + 2) if end >= 0 else (index + 3)
+            continue
         if line.startswith("<<<", index):
             index += 3
             continue
@@ -740,6 +746,18 @@ RESERVED = set(("if", "then", "elif", "else", "while", "until", "do", "in",
 SHELL_WORDS = set(("bash", "sh", "zsh", "dash", "ksh"))
 WRAPPERS = set(("env", "sudo", "doas", "nice", "nohup", "exec", "timeout", "command"))
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+WRAPPER_VALUE_OPTIONS = {
+    "env": set(("-u", "-C", "-S", "--unset", "--chdir", "--split-string")),
+    "sudo": set(("-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-T", "-U",
+                 "--user", "--group", "--prompt", "--close-from", "--chdir",
+                 "--host", "--role", "--type", "--command-timeout", "--other-user")),
+    "doas": set(("-u", "-C")),
+    "timeout": set(("-s", "-k", "--signal", "--kill-after")),
+    "nice": set(("-n", "--adjustment")),
+    "exec": set(("-a",)),
+    "nohup": set(),
+    "command": set(),
+}
 
 def commit_in_simple(words):
     while words and words[0] in RESERVED:
@@ -755,17 +773,32 @@ def commit_in_simple(words):
             index += 1
             continue
         if word in WRAPPERS:
+            if word == "command" and index + 1 < len(words) and words[index + 1] in ("-v", "-V"):
+                return None
             index += 1
+            value_options = WRAPPER_VALUE_OPTIONS[word]
             while index < len(words):
                 value = words[index]
-                if ASSIGNMENT.match(value):
+                if ASSIGNMENT.match(value) and word in ("env", "sudo", "doas"):
                     guarded = value == "RIG_COMMIT_POLICY=guarded"
                     index += 1
                     continue
-                if value.startswith("-"):
+                if value == "--":
+                    index += 1
+                    break
+                if word == "env" and (value in ("-S", "--split-string") or value.startswith("--split-string=")):
+                    split_value = value.split("=", 1)[1] if "=" in value else (
+                        words[index + 1] if index + 1 < len(words) else "")
+                    return ("nested", split_value, False, 0)
+                if value in value_options:
+                    index += 2
+                    continue
+                if value.startswith("-") and len(value) > 1:
                     index += 1
                     continue
                 break
+            if word == "timeout" and index < len(words):
+                index += 1
             continue
         break
     if index >= len(words):
@@ -2295,10 +2328,27 @@ def doctor_fix_allowlisted(name, args, ctx):
         index += 1
     if check_name is None:
         return False
-    resolved = resolve_word(name, ctx)
-    if resolved is None:
+    lexical = os.path.expanduser(name)
+    if not os.path.isabs(lexical):
+        if ctx["cwd"] is None:
+            return False
+        lexical = os.path.join(ctx["cwd"], lexical)
+    lexical = os.path.normpath(lexical)
+    trusted = os.path.join(repo, "bin", "rig")
+    try:
+        info = os.lstat(lexical)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if os.path.realpath(lexical) != os.path.realpath(trusted):
+            return False
+        trusted_info = os.lstat(trusted)
+        if not stat.S_ISREG(trusted_info.st_mode):
+            return False
+        with open(trusted, encoding="utf-8", errors="replace") as handle:
+            header = handle.read(4096)
+    except OSError:
         return False
-    return resolved == os.path.realpath(os.path.join(repo, "bin", "rig"))
+    return "readonly RIG_EXIT_USAGE=64" in header
 
 
 def check_rig_config(values):
@@ -3333,9 +3383,122 @@ def subject_from_file(base, value):
     except (OSError, UnicodeError):
         return ""
 
+TARGET_SQ = chr(39)
+TARGET_DQ = chr(34)
+
+def target_heredoc_spans(line):
+    spans = []
+    index = 0
+    quote = None
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\" and quote == TARGET_DQ and index + 1 < len(line):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in (TARGET_SQ, TARGET_DQ):
+            quote = char
+            index += 1
+            continue
+        if line.startswith("$((", index):
+            end = line.find("))", index + 3)
+            index = (end + 2) if end >= 0 else (index + 3)
+            continue
+        if line.startswith("<<<", index):
+            index += 3
+            continue
+        if line.startswith("<<", index):
+            cursor = index + 2
+            strip_tabs = False
+            if cursor < len(line) and line[cursor] == "-":
+                strip_tabs = True
+                cursor += 1
+            while cursor < len(line) and line[cursor] in " \t":
+                cursor += 1
+            quoted = False
+            if cursor < len(line) and line[cursor] in (TARGET_SQ, TARGET_DQ):
+                mark = line[cursor]
+                end = line.find(mark, cursor + 1)
+                if end < 0:
+                    break
+                delimiter = line[cursor + 1:end]
+                quoted = True
+                cursor = end + 1
+            else:
+                match = re.match(r"\\?([A-Za-z_][A-Za-z0-9_]*)", line[cursor:])
+                if not match:
+                    index += 2
+                    continue
+                delimiter = match.group(1)
+                if line[cursor:cursor + 1] == "\\":
+                    quoted = True
+                cursor += len(match.group(0))
+            if delimiter:
+                spans.append((index, cursor, delimiter, quoted, strip_tabs))
+            index = cursor
+            continue
+        index += 1
+    return spans
+
+def strip_target_comment(line):
+    out = []
+    quote = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            out.append(char)
+            if char == "\\" and quote == TARGET_DQ and index + 1 < len(line):
+                out.append(line[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in (TARGET_SQ, TARGET_DQ):
+            quote = char
+            out.append(char)
+            index += 1
+            continue
+        if char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+            break
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+def clean_target_script(text):
+    lines = text.splitlines()
+    clean = []
+    index = 0
+    while index < len(lines):
+        line = strip_target_comment(lines[index])
+        spans = target_heredoc_spans(line)
+        if not spans:
+            clean.append(line)
+            index += 1
+            continue
+        rebuilt = line
+        for start, end, _, _, _ in reversed(spans):
+            rebuilt = rebuilt[:start] + rebuilt[end:]
+        clean.append(rebuilt)
+        index += 1
+        for _, _, delimiter, _, strip_tabs in spans:
+            while index < len(lines):
+                content = lines[index].lstrip("\t") if strip_tabs else lines[index]
+                index += 1
+                if content == delimiter:
+                    break
+    return "\n".join(clean)
+
 def inspect(script, current, depth=0):
     if depth > 8:
         raise ValueError("nested shell limit exceeded")
+    script = clean_target_script(script)
     lexer = shlex.shlex(script, posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -3513,7 +3676,8 @@ except ValueError:
       if [[ "$HOOK_PATH" != /* ]]; then HOOK_PATH="$COMMIT_REPO/$HOOK_PATH"; fi
       if [[ ! -x "$HOOK_PATH" || ! -f "$HOOK_PATH" ]]; then
         EXPECTED_HOOK=false
-        if [[ -f "$COMMIT_REPO/.husky/commit-msg" ]]; then
+        if [[ -f "$COMMIT_REPO/.husky/commit-msg" ]] && \
+           grep -qF 'rig-commit-policy-v1' "$COMMIT_REPO/.husky/commit-msg"; then
           EXPECTED_HOOK=true
         fi
         if [[ -r "$COMMIT_RIG_DIR/memory/.rig-manifest" ]] && \

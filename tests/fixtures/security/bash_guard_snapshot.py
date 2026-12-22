@@ -205,8 +205,8 @@ def build_project(hook_path, base, with_policy=True, old_policy=False):
     subprocess.run(["git", "-C", project, "commit", "-q", "--allow-empty",
                     "-m", "initial"], check=True)
     shutil.copyfile(hook_path, os.path.join(project, ".claude/hooks/pre-tool.sh"))
-    for rel in ("bin/rig-path.py", "bin/rig-config", "bin/rig-tracker-config.py",
-                "bin/rig-watch-board.py"):
+    for rel in ("bin/rig", "bin/rig-path.py", "bin/rig-config",
+                "bin/rig-tracker-config.py", "bin/rig-watch-board.py"):
         source = os.path.join(templates, rel)
         if os.path.exists(source):
             shutil.copyfile(source, os.path.join(project, rel))

@@ -215,8 +215,9 @@ still bypass static detection.
 
 Ordinary terminal commits without `RIG_COMMIT_POLICY=guarded` retain format and
 ticket checks but do not require the one-use approval. Agent commit commands
-must set the marker and create fresh approval in the current worktree's
-`.rig/memory` or the directory named by its `.rigpath`.
+must create fresh approval at the target worktree's Git path
+(`git -C <worktree> rev-parse --git-path rig-commit-ok`, prefixing relative
+output with the worktree root).
 
 ### Commit refused because `.rig-backup/` is staged
 

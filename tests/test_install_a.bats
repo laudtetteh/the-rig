@@ -159,10 +159,13 @@ matrix_upgrade_case() {
 # header so both split halves can call it.
 _ship_create_commit_sentinel() {
   # Mirrors Step 7 sentinel creation in /rig-ship.
-  # Creates rig-commit-ok in the worktree Git directory.
-  local rig_dir="$1"
-  mkdir -p "$rig_dir/.git"
-  touch "$rig_dir/.git/rig-commit-ok"
+  local rig_dir="$1" value
+  if value="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$value" in /*) ;; *) value="$rig_dir/$value" ;; esac
+  else
+    value="$rig_dir/.git/rig-commit-ok"
+  fi
+  touch "$value"
 }
 
 # Issue #771: defined mid-file originally; lifted into the shared
