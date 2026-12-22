@@ -69,6 +69,14 @@ _write_template() {
   printf '%s' "$content" > "$path"
 }
 
+# Write one global-layer template into the synthetic source tree.
+_write_global_template() {
+  local rel="$1" content="$2"
+  local path="$SOURCE_REPO/templates/global/$rel"
+  mkdir -p "$(dirname "$path")"
+  printf '%s' "$content" > "$path"
+}
+
 # Commit everything currently staged and tag it as a release.
 _release() {
   local tag="$1"
@@ -616,6 +624,177 @@ Rewritten upstream.
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"no <name>/<artifact> shape"* ]] || return 1
+}
+
+# ── Global-layer templates ───────────────────────────────────────────────────
+
+@test "historical base: resolves copied global-layer artifacts from templates/global" {
+  _write_global_template "rig/global.md" "# global v1.41.0
+"
+  _write_global_template "rig-rules/workflow.md" "# workflow v1.41.0
+"
+  _write_global_template "rig/VIBE.md" "# vibe v1.41.0
+"
+  _write_global_template "commands/rig-self-upgrade.md" "# upgrade v1.41.0
+"
+  _write_global_template "bin/rig-vibe" "#!/usr/bin/env bash
+echo v1.41.0
+"
+  _release "v1.41.0"
+
+  local global_hash workflow_hash vibe_hash command_hash bin_hash
+  global_hash="$(_sha256_string "# global v1.41.0
+")"
+  workflow_hash="$(_sha256_string "# workflow v1.41.0
+")"
+  vibe_hash="$(_sha256_string "# vibe v1.41.0
+")"
+  command_hash="$(_sha256_string "# upgrade v1.41.0
+")"
+  bin_hash="$(_sha256_string "#!/usr/bin/env bash
+echo v1.41.0
+")"
+
+  for pair in \
+    "codex-global|.agents/rig/global.md|$global_hash" \
+    "codex-global|rig/global.md|$global_hash" \
+    "codex-global|.agents/rig-rules/workflow.md|$workflow_hash" \
+    "codex-global|rig-rules/workflow.md|$workflow_hash" \
+    "codex-global|.claude/rig-rules/workflow.md|$workflow_hash" \
+    "codex-global|.agents/rig/VIBE.md|$vibe_hash" \
+    "codex-global|.agents/bin/rig-vibe|$bin_hash" \
+    "claude-global|commands/rig-self-upgrade.md|$command_hash" \
+    "claude-global|rig-rules/workflow.md|$workflow_hash" \
+    "claude-global|VIBE.md|$vibe_hash" \
+    "claude-global|bin/rig-vibe|$bin_hash"; do
+    IFS='|' read -r layer rel hash <<< "$pair"
+    run python3 "$RESOLVER" --source-repo "$SOURCE_REPO" --layer "$layer" \
+      --rel "$rel" --recorded-hash "$hash" --render-modes "" \
+      --output "$TEMP_DIR/base.out"
+    [ "$status" -eq 0 ] || {
+      echo "$layer $rel failed: $output"
+      return 1
+    }
+    [[ "$output" == *'"ok":true'* ]] || return 1
+    [ "$(_sha256 "$TEMP_DIR/base.out")" = "$hash" ] || return 1
+  done
+
+  # Without layer context, global paths retain the project-template refusal.
+  _resolve --rel .agents/rig/global.md --recorded-hash "$global_hash"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no historical template exists"* ]] || return 1
+}
+
+@test "historical base: replays a generated Claude global skill at each tag" {
+  _write_global_template "skills/rig-review-basics.md" "# Skill: rig-review-basics
+
+> Triggered by: \"review this\"
+> Installed at: \`~/.claude/skills/rig-review-basics.md\`
+
+Body.
+"
+  _release "v1.41.0"
+  _write_global_template "skills/rig-review-basics.md" "# Skill: rig-review-basics
+Changed upstream body.
+"
+  _release "v1.42.0"
+
+  local expected="$TEMP_DIR/claude-global-skill.out"
+  python3 - "$expected" <<'PY'
+import json
+import pathlib
+import re
+import sys
+raw = """# Skill: rig-review-basics
+
+> Triggered by: "review this"
+> Installed at: `~/.claude/skills/rig-review-basics.md`
+
+Body.
+"""
+name = "rig-review-basics"
+body = raw.replace(f"~/.claude/skills/{name}.md", f"~/.claude/skills/{name}/SKILL.md")
+trigger = re.search(r"^> Triggered by: (.+)$", body, re.M)
+description = f"Run The Rig {name} workflow"
+if trigger:
+    description += f" when asked {trigger.group(1)}"
+pathlib.Path(sys.argv[1]).write_text(
+    f"---\nname: {name}\ndescription: {json.dumps(description)}\n---\n\n{body}",
+    encoding="utf-8",
+)
+PY
+  local baseline
+  baseline="$(_sha256 "$expected")"
+
+  _resolve --layer claude-global --rel skills/rig-review-basics/SKILL.md \
+    --recorded-hash "$baseline" --render-modes "" \
+    --output "$TEMP_DIR/base.out"
+  [ "$status" -eq 0 ] || {
+    echo "$output"
+    return 1
+  }
+  [[ "$output" == *'"generated":true'* ]] || return 1
+  [[ "$output" == *'"base_tag":"v1.41.0"'* ]] || return 1
+  [ "$(_sha256 "$TEMP_DIR/base.out")" = "$baseline" ]
+}
+
+@test "historical base: replays generated Codex global skills from global sources" {
+  _write_global_template "commands/rig-self-upgrade.md" "# rig-self-upgrade
+
+Run /rig-self-upgrade.
+"
+  _write_global_template "skills/rig-review-basics.md" "# Skill: rig-review-basics
+
+> Triggered by: \"review this\"
+
+Body.
+"
+  mkdir -p "$SOURCE_REPO/installer"
+  cp "$REPO_ROOT/installer/generate-codex-skills.py" "$SOURCE_REPO/installer/"
+  _release "v1.41.0"
+
+  local out="$TEMP_DIR/gen"
+  mkdir -p "$out"
+  python3 "$SOURCE_REPO/installer/generate-codex-skills.py" --output "$out" \
+    --base-branch main "$SOURCE_REPO/templates/global/commands/rig-self-upgrade.md" \
+    --global-skills-source "$SOURCE_REPO/templates/global/skills"
+  local command_baseline skill_baseline wrapper_baseline
+  command_baseline="$(_sha256 "$out/rig-self-upgrade/references/command.md")"
+  wrapper_baseline="$(_sha256 "$out/rig-self-upgrade/SKILL.md")"
+  skill_baseline="$(_sha256 "$out/rig-review-basics/SKILL.md")"
+
+  # Move the checked-out templates on, so the historical replay is exercised.
+  _write_global_template "commands/rig-self-upgrade.md" "# changed upstream
+"
+  _write_global_template "skills/rig-review-basics.md" "# changed upstream
+"
+  _release "v1.42.0"
+
+  for pair in \
+    ".agents/skills/rig-self-upgrade/references/command.md|$command_baseline" \
+    ".agents/skills/rig-review-basics/SKILL.md|$skill_baseline" \
+    "skills/rig-review-basics/SKILL.md|$skill_baseline"; do
+    IFS='|' read -r rel baseline <<< "$pair"
+    _resolve --layer codex-global --rel "$rel" --recorded-hash "$baseline" \
+      --render-modes "" --output "$TEMP_DIR/base.out"
+    [ "$status" -eq 0 ] || {
+      echo "$rel failed: $output"
+      return 1
+    }
+    [[ "$output" == *'"generated":true'* ]] || return 1
+    [[ "$output" == *'"base_tag":"v1.41.0"'* ]] || return 1
+    [ "$(_sha256 "$TEMP_DIR/base.out")" = "$baseline" ] || return 1
+  done
+
+  # The command wrapper is identical across both releases, so the checked-out
+  # template is an equally valid proof for it; content is what matters.
+  _resolve --layer codex-global \
+    --rel .agents/skills/rig-self-upgrade/SKILL.md \
+    --recorded-hash "$wrapper_baseline" --render-modes "" \
+    --output "$TEMP_DIR/base.out"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *'"generated":true'* ]] || return 1
+  [ "$(_sha256 "$TEMP_DIR/base.out")" = "$wrapper_baseline" ]
 }
 
 # ── Hostile manifest input ───────────────────────────────────────────────────

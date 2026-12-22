@@ -114,6 +114,19 @@ print($1)
 
 # ── One report per global upgrade ────────────────────────────────────────────
 
+@test "a customized Claude global skill converges with agent-upgrade" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  local skill="$TEST_HOME/.claude/skills/rig-review-basics/SKILL.md"
+  [ -f "$skill" ]
+  printf '\nlocal skill note\n' >> "$skill"
+
+  run_global claude agent-upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -Fq 'local skill note' "$skill"
+  grep -Fq '# Skill: rig-review-basics' "$skill"
+}
+
 @test "global report: a global-only upgrade writes exactly one report under HOME/.rig" {
   run_global claude merge
   [ "$status" -eq 0 ]

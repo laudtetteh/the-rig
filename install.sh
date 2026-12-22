@@ -5912,23 +5912,38 @@ PYEOF
 # everything via stdout.
 resolve_historical_base() {
   local rel="$1" manifest_hash="$2" installed_version="${3:-}"
-  local out hint status reason recorded_render render_modes
+  local manifest_file="${4:-${MANIFEST_FILE:-}}"
+  local layer="project" out hint status reason recorded_render render_modes
   local -a version_arg=() render_arg=()
   [[ -n "$manifest_hash" ]] || { echo "no recorded manifest baseline"; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "python3 unavailable"; return 1; }
   [[ -f "$SCRIPT_DIR/installer/resolve-historical-base.py" ]] || {
     echo "historical-base resolver not installed"; return 1
   }
-  hint="$(read_manifest_base_revision "$rel")"
+  if [[ -n "$manifest_file" ]]; then
+    if [[ "$manifest_file" == "${GLOBAL_MANIFEST_FILE:-}" || \
+          "$manifest_file" == "${LEGACY_GLOBAL_MANIFEST_FILE:-}" ]]; then
+      layer="claude-global"
+    elif [[ "$manifest_file" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" || \
+            "$manifest_file" == "${LEGACY_CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; then
+      layer="codex-global"
+    fi
+  fi
+  hint="$(read_manifest_base_revision "$rel" "$manifest_file")"
   # The placeholders this path actually receives. A file can document a
   # placeholder without substituting it (rig-self-upgrade.md documents base/root but
   # is upstream-only), so the resolver must not render the documented ones
   # (#963). Generated Codex mirrors are rendered by the generator with base and
   # upstream even though their path is not in the copied-template allowlist.
-  render_modes="$(project_template_placeholders "$rel")"
-  case "$rel" in
-    .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
-  esac
+  # Global-layer templates are copied verbatim or generated with fixed values,
+  # so they are never rendered with the project's placeholders.
+  render_modes=""
+  if [[ "$layer" == "project" ]]; then
+    render_modes="$(project_template_placeholders "$rel")"
+    case "$rel" in
+      .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
+    esac
+  fi
   # Issue #971: the mode set above describes what Rig ships *today*. A retired
   # or renamed old path has no current template, and its baseline was rendered
   # by an older installer whose policy this release no longer describes, so an
@@ -5937,8 +5952,12 @@ resolve_historical_base() {
   # legacy unrestricted rendering after the restricted attempt fails. Safe
   # because no template is written from a path Rig no longer ships. A path
   # that still ships keeps exactly the restricted behaviour (#963).
+  # Global-layer paths use their own template map and are never marked
+  # retired here.
   local -a shipped_arg=()
-  project_artifact_shipped "$rel" || shipped_arg=(--retired-path)
+  if [[ "$layer" == "project" ]]; then
+    project_artifact_shipped "$rel" || shipped_arg=(--retired-path)
+  fi
   # The manifest hash was recorded against the *absolute* target path (see
   # rendered_project_template_hash(), which uses `cd "$TARGET" && pwd`), but
   # $TARGET is stored raw from --target and may be relative. Passing the raw
@@ -5962,7 +5981,7 @@ resolve_historical_base() {
   # the resolver reproduce a baseline recorded before a base-branch or
   # upstream-slug change; a legacy entry yields nothing and the resolver falls
   # back to its historical/tag scan.
-  recorded_render="$(read_manifest_render_values "$rel")"
+  recorded_render="$(read_manifest_render_values "$rel" "$manifest_file")"
   if [[ -n "$recorded_render" ]]; then
     render_arg=(--recorded-render "$recorded_render")
   fi
@@ -5972,6 +5991,7 @@ resolve_historical_base() {
   reason="$(python3 "$SCRIPT_DIR/installer/resolve-historical-base.py" \
     --source-repo "$SCRIPT_DIR" \
     --rel "$rel" \
+    --layer "$layer" \
     --recorded-hash "$manifest_hash" \
     ${hint:+--hint-revision "$hint"} \
     "${version_arg[@]+"${version_arg[@]}"}" \
@@ -6248,7 +6268,7 @@ attempt_convergence_merge() {
     base_source="migrated-baseline"
     base_arg=(--base "$base")
     base_failure=""
-  elif resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
+  elif resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version" "$manifest_file")"; then
     base="${resolved%%$'\n'*}"
     if [[ "$resolved" == *$'\n'* ]]; then
       base_source="${resolved#*$'\n'}"
@@ -7275,7 +7295,7 @@ rig_artifact_unchanged() {
   current="$(sha256_file "$base/$rel")"
   [[ "$current" == "$recorded" ]] && return 0
   [[ "$layer" == project && "$rel" == .claude/commands/*.md ]] || return 1
-  if proven="$(resolve_historical_base "$rel" "$current")"; then
+  if proven="$(resolve_historical_base "$rel" "$current" "" "$manifest_file")"; then
     # Success is two lines: the base file, then the recorded selection reason.
     rm -f "${proven%%$'\n'*}"
     return 0
@@ -7637,7 +7657,7 @@ general_rename_successors() {
         continue
       fi
     fi
-    if resolved="$(resolve_historical_base "$rel" "$old_hash")"; then
+    if resolved="$(resolve_historical_base "$rel" "$old_hash" "" "$manifest_file")"; then
       base_file="${resolved%%$'\n'*}"
       [[ -n "$base_file" ]] && rm -f "$base_file"
       [[ "${resolved#*$'\n'}" == "worktree" ]] && printf '%s\n' "$rel"
