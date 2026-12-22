@@ -606,8 +606,10 @@ _make_failing_sha_tools() {
   run env HOME="$fake_home" bash "$INSTALLER" --global-only \
     --global-agent codex --strategy upgrade
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Non-interactive mode — skipping customized file: $skill_rel"* ]] || return 1
+  [[ "$output" == *"Converged: $skill_rel"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   grep -q 'personal customization' "$skill"
+  grep -q '^# Skill: rig-debug-basics' "$skill"
 }
 
 @test "upgrade strategy: clean global Claude skills still auto-update with legacy user-owned metadata" {

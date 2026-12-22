@@ -1047,13 +1047,13 @@ data["last_run_version"] = "0.0.9"
 with open(path, "w") as fh:
     json.dump(data, fh, indent=2, sort_keys=True)
 PY
-  # Customize a Rig-owned skill so agent-upgrade refuses (status "refused",
-  # exit 3) after classifying the layer; nothing converged for that file.
-  printf '\nlocal customization for the refusal case\n' \
-    >> "$HOME/.claude/skills/rig-debug-basics/SKILL.md"
+  # A directory where the notification helper belongs refuses that destination
+  # so agent-upgrade exits 3 after classifying the layer; nothing may advance
+  # the run stamp for the refused run.
+  mkdir -p "$HOME/.claude/bin/rig-notify"
 
   run env HOME="$HOME" bash "$REPO_ROOT/install.sh" --global-only \
-    --global-agent claude --strategy agent-upgrade
+    --global-agent claude --strategy agent-upgrade --notifications
   [ "$status" -eq 3 ]
   [[ "$output" == *'"status":"refused"'* ]] || false
 

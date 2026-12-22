@@ -367,7 +367,7 @@ SH
   [[ "${lines[$((${#lines[@]} - 1))]}" == "RIG_UPGRADE_REVIEW_REQUIRED=0" ]] || return 1
 }
 
-@test "upgrade summary lists customized skips and sets manual-review signal" {
+@test "upgrade summary reports converged customizations without requiring review" {
   local fake_home="$TEMP_DIR/fake-home"
   mkdir -p "$fake_home"
   run bash -c "echo '' | HOME='$fake_home' bash '$INSTALLER' --global-only --strategy skip"
@@ -376,11 +376,12 @@ SH
 
   run bash -c "echo '' | HOME='$fake_home' bash '$INSTALLER' --global-only --strategy upgrade"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Skipped customized: 1"* ]] || return 1
-  [[ "$output" == *"Customized files requiring manual review:"* ]] || return 1
-  [[ "$output" == *"  - skills/rig-review-basics/SKILL.md"* ]] || return 1
+  [[ "$output" == *"Converged: skills/rig-review-basics/SKILL.md"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
+  [[ "$output" != *"Customized files requiring manual review:"* ]] || return 1
+  grep -q '^# Skill: rig-review-basics' "$fake_home/.claude/skills/rig-review-basics/SKILL.md"
   grep -q '# retained customization' "$fake_home/.claude/skills/rig-review-basics/SKILL.md"
-  [[ "${lines[$((${#lines[@]} - 1))]}" == "RIG_UPGRADE_REVIEW_REQUIRED=1" ]] || return 1
+  [[ "${lines[$((${#lines[@]} - 1))]}" == "RIG_UPGRADE_REVIEW_REQUIRED=0" ]] || return 1
 }
 
 # ── commit-msg: # no-issue trailer ───────────────────────────────────────────
