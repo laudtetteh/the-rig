@@ -668,6 +668,21 @@ HOOK
   [ "$status" -eq 2 ]
 }
 
+@test "batched sentinel creation stays blocked with separate-call guidance" {
+  local payload
+  install_runtime_git_hook
+  payload="$(bash_payload "$TEST_PROJECT" "touch \$(git -C '$TEST_PROJECT' rev-parse --git-path rig-commit-ok) && RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: batched [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"create sentinel in a separate shell call"* ]] || { echo "$output" >&3; return 1; }
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
+
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: missing [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"create sentinel in a separate shell call"* ]] || { echo "$output" >&3; return 1; }
+}
+
 @test "Codex adapter blocks plain unmarked Bash commit" {
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m example"}}'
   run_codex_adapter "$payload"

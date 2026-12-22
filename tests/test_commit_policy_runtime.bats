@@ -219,6 +219,18 @@ PY
 approval() { touch "$(approval_path "$TEST_PROJECT")"; }
 commit_count() { git -C "$TEST_PROJECT" rev-list --count HEAD; }
 
+@test "missing and stale approval errors name the separate sentinel call" {
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: guidance [#593]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"create sentinel in a separate shell call"* ]] || return 1
+  approval
+  touch -t 200001010000 "$(approval_path "$TEST_PROJECT")"
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: guidance [#593]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale"* && "$output" == *"separate shell call"* ]] || return 1
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
+}
+
 @test "commit-msg capability argument is side-effect-free and not an approval bypass" {
   run env RIG_COMMIT_POLICY=guarded bash -c 'cd "$1" && .git/hooks/commit-msg --rig-policy-probe' _ "$TEST_PROJECT"
   [ "$status" -eq 0 ]

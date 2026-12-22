@@ -385,8 +385,11 @@ Body: explain WHY, not what. The diff shows what.
 
 Valid types: `feat` | `fix` | `refactor` | `test` | `docs` | `chore` | `style` | `perf` | `devops`
 
-Write the approved commit message and create approval in the target worktree's
-Git directory. Do this before the separate `git commit` call:
+Write the approved commit message and create the approval sentinel in the
+target worktree's Git directory. Create sentinel in a separate shell call from
+`git commit`: batched `touch ... && RIG_COMMIT_POLICY=guarded git commit` is
+blocked because approval is checked before any command runs. Do this before
+the separate `git commit` call:
 
 ```bash
 cat > /tmp/commit-msg.txt << 'EOF'

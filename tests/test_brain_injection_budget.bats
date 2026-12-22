@@ -43,8 +43,10 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # / 14,020 B (one added decision-rule pointer). #1146 renamed commands across
 # both brains: global 118 live lines / 14,467 B, project 258 live lines /
 # 14,043 B. The global ceiling moves by the measured 52 B rename delta to
-# 14,502 B; both remain drift guards.
-GLOBAL_BYTE_CEILING=14502
+# 14,502 B; both remain drift guards. #1171/#1173 clarified the per-worktree
+# sentinel path and separate-call sequence: global 118 live lines / 14,691 B;
+# the ceiling moves to 14,726 B with the same small drift guard.
+GLOBAL_BYTE_CEILING=14726
 PROJECT_BYTE_CEILING=14050
 
 # #966: command and process bodies are agent instructions read in full, and the
@@ -502,6 +504,8 @@ REWORDED.update({
     'When this sentinel file exists, `/rig-gaps --submit` can create issues in `laudtetteh/the-rig` via the `gh` CLI.': 'When this sentinel file exists, the `rig-self-feedback --submit` command can create issues in `[UPSTREAM_REPO]` via the `gh` CLI.',
 })
 REWORDED_GLOBAL.update({
+    '''Test locally, then say **'commit approved'** (or 'ship it', 'lgtm', 'go') and I'll commit and push immediately." When the user says one of those trigger phrases, resolve the target worktree's `$RIG_DIR` from `.rigpath` or `.rig`, create `$RIG_DIR/memory/.rig-commit-ok`, and run `RIG_COMMIT_POLICY=guarded git commit` (including any `-F` command).''':
+        '''Test locally, then say **'commit approved'** (or 'ship it', 'lgtm', 'go') and I'll commit and push immediately." When the user says one of those trigger phrases, resolve the target worktree's one-use approval path with `git -C <worktree> rev-parse --git-path rig-commit-ok` (resolve relative output against the worktree root), then create sentinel in a separate shell call by touching that path, and run `RIG_COMMIT_POLICY=guarded git commit` in a separate call (including any `-F` command; do not batch touch with commit because approval is checked before commands run).''',
     '"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.': '"8% until auto-compact"), capture state before the next tool call: update `$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy.',
     'A timely `/rig-wrap` means the next session can resume cleanly.': 'Run it only when the session is actually ending.',
     'Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.': 'Before ending a session, run `/rig-session-end` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.',

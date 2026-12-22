@@ -1771,6 +1771,14 @@ def expand_word(word, env, ctx):
     # target can be refused.
     unknown = False
     if "RIGSUB" in word:
+        match = re.fullmatch(r"RIGSUB(\d+)", word)
+        if match:
+            number = int(match.group(1))
+            substitutions = ctx.get("substitutions") or []
+            if number < len(substitutions):
+                inferred = infer_substitution(substitutions[number], env, ctx["cwd"])
+                if inferred is not None:
+                    return inferred, False
         return UNKNOWN_SENTINEL, True
     value = word
     result = []
@@ -3478,7 +3486,7 @@ except ValueError:
     done <<< "$COMMIT_TARGETS"
     if [[ -n "$PROJECT_COMMIT_TARGETS" ]]; then
       if [[ "$VISIBLE_COMMIT" == 2 ]]; then
-        fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval; the active Rig guard consumes the target worktree's one-use approval."
+        fail_closed "Commit blocked by The Rig. Use one RIG_COMMIT_POLICY=guarded git commit after approval. To fix: create sentinel in a separate shell call at \"\$(git -C <worktree> rev-parse --git-path rig-commit-ok)\" (prefix relative output with the worktree root), then run the guarded commit in a separate call; a batched touch && commit cannot work because approval is checked before any command runs. The active Rig guard consumes the target worktree's one-use approval."
       fi
       if [[ "$BASH_CMD" =~ (^|[[:space:]])(--no-verify|-n)([[:space:]]|$) ]] || \
          [[ "$BASH_CMD_LOWER" == *core.hookspath* || "$BASH_CMD" == *HUSKY=0* || "${HUSKY:-}" == 0 ]]; then
@@ -3493,7 +3501,7 @@ except ValueError:
           fail_closed "commit target is outside the installed project or cannot be verified."
         COMMIT_RIG_DIR=$(rig_dir_for_root "$COMMIT_REPO") || fail_closed "commit target .rigpath is invalid."
         COMMIT_OK=$(commit_approval_path "$COMMIT_REPO") || fail_closed "commit approval path could not be resolved."
-        [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK"
+        [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK. To fix: create sentinel in a separate shell call: touch \"$COMMIT_OK\", then run RIG_COMMIT_POLICY=guarded git commit in a separate call; a batched touch && commit cannot work because approval is checked before any command runs."
 
       HOOKS_PATH=$(git -C "$COMMIT_REPO" config --get core.hooksPath 2>/dev/null || true)
       if [[ -z "$HOOKS_PATH" ]]; then
@@ -3542,12 +3550,12 @@ except ValueError:
       # scripts remain outside what PreToolUse can establish.
       COMMIT_OK_AGE=$(commit_ok_age_seconds "$COMMIT_OK") || {
         rm -f "$COMMIT_OK"
-        fail_closed "commit authorization timestamp could not be verified; approval was cleared."
+        fail_closed "commit authorization timestamp could not be verified; approval was cleared. Create fresh approval in a separate shell call before retrying."
       }
       COMMIT_OK_TTL_SECONDS="${RIG_COMMIT_OK_TTL_SECONDS:-900}"
       if [[ "$COMMIT_OK_AGE" == -* ]]; then
         rm -f "$COMMIT_OK"
-        fail_closed "commit authorization is stale; request fresh approval."
+        fail_closed "commit authorization is stale; create fresh approval in a separate shell call before retrying the guarded commit in a separate call."
       fi
       case "$COMMIT_OK_TTL_SECONDS:$COMMIT_OK_AGE" in
         *[!0-9:]*|:*)
@@ -3557,7 +3565,7 @@ except ValueError:
       esac
       if [[ "$COMMIT_OK_AGE" -gt "$COMMIT_OK_TTL_SECONDS" ]]; then
         rm -f "$COMMIT_OK"
-        fail_closed "commit authorization is stale; request fresh approval."
+        fail_closed "commit authorization is stale; create fresh approval in a separate shell call before retrying the guarded commit in a separate call."
       fi
 
       CURRENT_BRANCH=$(git -C "$COMMIT_REPO" branch --show-current 2>/dev/null) || \
@@ -3585,7 +3593,7 @@ except ValueError:
 
       COMMIT_CLAIM="$COMMIT_OK.claimed-$$-$RANDOM"
       mv "$COMMIT_OK" "$COMMIT_CLAIM" 2>/dev/null || \
-        fail_closed "commit authorization was already claimed; request fresh approval."
+        fail_closed "commit authorization was already claimed; create fresh approval in a separate shell call before retrying the guarded commit in a separate call."
       rm -f "$COMMIT_CLAIM" || fail_closed "claimed commit authorization could not be removed."
       record_commit_fallback_pending "$COMMIT_REPO"
       echo "WARNING: No active Rig commit-msg hook; PreToolUse used the visible-command fallback." >&2

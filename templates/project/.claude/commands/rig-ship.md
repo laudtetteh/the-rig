@@ -730,10 +730,12 @@ The user approved the Step 5 evidence block, then approved the commit message at
 Step 6. Do not claim that the user personally reviewed the diff or ran the
 optional validation card.
 That constitutes explicit go-ahead. Resolve the current worktree's Git directory,
-write the approved message, and create the commit sentinel. Run `git commit`
-in a separate Bash tool call. An active Rig `commit-msg` hook checks the prepared
-subject and branch, then consumes the sentinel for one attempt. Without that
-hook, PreToolUse checks the visible command and consumes the sentinel before Git runs.
+write the approved message, and create the commit sentinel in a separate shell
+call from `git commit` (batched `touch ... && git commit` is blocked because
+approval is checked before any command runs). Run `git commit` in a separate
+Bash tool call. An active Rig `commit-msg` hook checks the prepared subject and
+branch, then consumes the sentinel for one attempt. Without that hook,
+PreToolUse checks the visible command and consumes the sentinel before Git runs.
 
 ```bash
 cat > /tmp/ship-commit-msg.txt << 'EOF'

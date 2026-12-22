@@ -1535,7 +1535,18 @@ function inferSubstitution(inner, env, ctx) {
 }
 
 function expandWord(word, env, ctx) {
-  if (word.includes("RIGSUB")) return { value: UNKNOWN_SENTINEL, unknown: true };
+  if (word.includes("RIGSUB")) {
+    const match = /^RIGSUB(\d+)$/.exec(word);
+    if (match) {
+      const number = Number(match[1]);
+      const substitutions = ctx.substitutions || [];
+      if (Number.isInteger(number) && number < substitutions.length) {
+        const inferred = inferSubstitution(substitutions[number], env, ctx);
+        if (inferred !== null) return { value: inferred, unknown: false };
+      }
+    }
+    return { value: UNKNOWN_SENTINEL, unknown: true };
+  }
   let unknown = false;
   let value = word;
   let result = "";

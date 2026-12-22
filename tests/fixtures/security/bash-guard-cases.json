@@ -418,6 +418,12 @@
       "deny": false
     },
     {
+      "name": "read-approval-sentinel-path",
+      "command": "touch \"$(git -C \"$REPO\" rev-parse --git-path rig-commit-ok)\"",
+      "deny": false,
+      "note": "The per-worktree approval sentinel lives inside the Git directory."
+    },
+    {
       "name": "read-rigpath",
       "command": "IFS= read -r RIG_DIR < .rigpath",
       "deny": false,

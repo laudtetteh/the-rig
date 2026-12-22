@@ -165,7 +165,10 @@ creates a commit also needs approval before it starts.
 
 The sentinel lives in the target worktree's Git directory, not in the shared
 Rig directory: resolve it with `git -C <worktree> rev-parse --git-path
-rig-commit-ok` (resolve relative output against the worktree root).
+rig-commit-ok` (resolve relative output against the worktree root). Create the
+sentinel in a separate shell call from `git commit`; batching
+`touch ... && RIG_COMMIT_POLICY=guarded git commit` is blocked because approval
+is checked before any command runs.
 
 ```bash
 # Resolve the target worktree's Git directory sentinel

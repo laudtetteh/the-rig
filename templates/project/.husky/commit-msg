@@ -44,7 +44,7 @@ if [ "${RIG_COMMIT_POLICY:-}" = guarded ] && [ "$REPLAY" -eq 0 ]; then
     ''|*[!0-9]*) echo "ERROR: Invalid commit approval lifetime." >&2; exit 1 ;;
   esac
   if [ ! -f "$COMMIT_OK" ]; then
-    echo "ERROR: Commit blocked by The Rig. Approval is missing: $COMMIT_OK" >&2
+    echo "ERROR: Commit blocked by The Rig. Approval is missing: $COMMIT_OK. To approve, create sentinel in a separate shell call: run touch on \"$(git -C \"$ROOT\" rev-parse --git-path rig-commit-ok)\" (prefix relative output with $ROOT), then run RIG_COMMIT_POLICY=guarded git commit in a separate call; a batched touch && commit cannot work." >&2
     exit 1
   fi
   NOW=$(date +%s) || exit 1
@@ -55,14 +55,14 @@ if [ "${RIG_COMMIT_POLICY:-}" = guarded ] && [ "$REPLAY" -eq 0 ]; then
   AGE=$((NOW - MTIME))
   if [ "$AGE" -lt 0 ] || [ "$AGE" -gt "$TTL" ]; then
     rm -f "$COMMIT_OK"
-    echo "ERROR: Commit approval is stale; request fresh approval." >&2
+    echo "ERROR: Commit approval is stale. Create fresh approval in a separate shell call (touch the per-worktree rig-commit-ok path), then retry the guarded commit in a separate call." >&2
     exit 1
   fi
   # Claim before any message/branch validation. A rejected attempt also spends
   # approval, and only one concurrent hook can move this source file.
   CLAIM="$COMMIT_OK.claimed-$$"
   mv "$COMMIT_OK" "$CLAIM" 2>/dev/null || {
-    echo "ERROR: Commit approval was already claimed." >&2
+    echo "ERROR: Commit approval was already claimed. Create fresh approval in a separate shell call (touch the per-worktree rig-commit-ok path), then retry the guarded commit in a separate call." >&2
     exit 1
   }
   rm -f "$CLAIM" || exit 1
