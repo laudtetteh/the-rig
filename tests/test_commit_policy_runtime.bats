@@ -38,6 +38,16 @@ install_hooks() {
   chmod +x "$hook_dir/commit-msg" "$hook_dir/post-commit" "$hook_dir/post-merge" "$TEST_PROJECT/bin/rig-config"
 }
 
+approval_path() {
+  local repo="$1" value
+  value="$(git -C "$repo" rev-parse --git-path rig-commit-ok)"
+  case "$value" in
+    /*) ;;
+    *) value="$repo/$value" ;;
+  esac
+  printf '%s\n' "$value"
+}
+
 commit_msg_sh_e() {
   local message="$1"
   shift
@@ -91,7 +101,7 @@ commit_msg_sh_e() {
   commit_msg_sh_e 'chore: blocked on base branch' RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1
   [ "$status" -ne 0 ]
   [[ "$output" == *"Commit to 'main' blocked"* ]] || return 1
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 
   approval
   commit_msg_sh_e 'chore: blocked on base branch' RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1
@@ -206,14 +216,14 @@ PY
   [[ "$output" == *'duplicate issue-tracking'* ]] || return 1
 }
 
-approval() { touch "$TEST_PROJECT/.rig/memory/.rig-commit-ok"; }
+approval() { touch "$(approval_path "$TEST_PROJECT")"; }
 commit_count() { git -C "$TEST_PROJECT" rev-list --count HEAD; }
 
 @test "commit-msg capability argument is side-effect-free and not an approval bypass" {
   run env RIG_COMMIT_POLICY=guarded bash -c 'cd "$1" && .git/hooks/commit-msg --rig-policy-probe' _ "$TEST_PROJECT"
   [ "$status" -eq 0 ]
   [ "$output" = 'rig-commit-policy-v1' ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: probe [#593]'
   [ "$status" -ne 0 ]
   [[ "$output" == *'Approval is missing'* ]] || return 1
@@ -247,11 +257,11 @@ commit_count() { git -C "$TEST_PROJECT" rev-list --count HEAD; }
   approval
   run env SKIP_COMMIT_VALIDATION=1 git -C "$TEST_PROJECT" commit --allow-empty -m 'human commit'
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
   if grep -q 'Auto-logged' "$TEST_PROJECT/.rig/memory/PROGRESS.md"; then return 1; fi
   run env RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1 git -C "$TEST_PROJECT" commit --allow-empty -m 'agent commit'
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   grep -q 'Auto-logged by post-commit' "$TEST_PROJECT/.rig/memory/PROGRESS.md"
 }
 
@@ -260,14 +270,14 @@ commit_count() { git -C "$TEST_PROJECT" rev-list --count HEAD; }
   run env RIG_COMMIT_POLICY=guarded bash -c 'git -C "$1" commit --allow-empty -m "fix: first [#593]" && git -C "$1" commit --allow-empty -m "fix: second [#593]"' _ "$TEST_PROJECT"
   [ "$status" -ne 0 ]
   [ "$(commit_count)" -eq 2 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   git -C "$TEST_PROJECT" switch -q main
   printf 'issue-tracking: none\nhousekeeping: direct-push\n' > "$TEST_PROJECT/CLAUDE.md"
   approval
   run env RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1 git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: blocked [#593]'
   [ "$status" -ne 0 ]
   [[ "$output" == *'Direct-to-main commit blocked'* ]] || return 1
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "commit-msg protects the configured base branch like main" {
@@ -374,9 +384,9 @@ commit_count() { git -C "$TEST_PROJECT" rev-list --count HEAD; }
   linked_git_dir="$(git -C "$linked" rev-parse --absolute-git-dir)"
   run env RIG_COMMIT_POLICY=guarded GIT_DIR="$linked_git_dir" GIT_WORK_TREE="$linked" git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: linked [#593]'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"$linked/.rig/memory/.rig-commit-ok"* ]] || return 1
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
-  touch "$linked/.rig/memory/.rig-commit-ok"
+  [[ "$output" == *"$(approval_path "$linked")"* ]] || return 1
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
+  touch "$(approval_path "$linked")"
   run env RIG_COMMIT_POLICY=guarded GIT_DIR="$linked_git_dir" GIT_WORK_TREE="$linked" git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: linked [#593]'
   [ "$status" -eq 0 ]
   hash="$(git -C "$linked" rev-parse HEAD)"
@@ -470,21 +480,51 @@ SH
   [ "$(grep -Fc "$hash_b" "$progress")" -eq 1 ]
 }
 
-@test "stealth .rigpath and Husky layout use the target approval" {
+@test "stealth .rigpath and Husky layout use the per-worktree approval" {
   install_hooks husky
   external="$BATS_TEST_TMPDIR/external-rig"
   mkdir -p "$external/memory"
   printf '# External progress\n\n---\n' > "$external/memory/PROGRESS.md"
   printf '%s\n' "$external" > "$TEST_PROJECT/.rigpath"
-  approval
-  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: external [#593]'
-  [ "$status" -ne 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
   touch "$external/memory/.rig-commit-ok"
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: external [#593]'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Approval is missing"* ]] || return 1
+  [ -f "$external/memory/.rig-commit-ok" ]
+  rm "$external/memory/.rig-commit-ok"
+  approval
+  run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: external [#593]'
   [ "$status" -eq 0 ]
-  [ ! -f "$external/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   grep -Fq "$(git -C "$TEST_PROJECT" rev-parse HEAD)" "$external/memory/PROGRESS.md"
+}
+
+@test "guarded approval is isolated per linked worktree sharing an external Rig dir" {
+  local linked_a="$BATS_TEST_TMPDIR/isolated-a" linked_b="$BATS_TEST_TMPDIR/isolated-b"
+  local external="$BATS_TEST_TMPDIR/shared-approval-rig"
+  git -C "$TEST_PROJECT" worktree add -qb fix/isolated-a "$linked_a"
+  git -C "$TEST_PROJECT" worktree add -qb fix/isolated-b "$linked_b"
+  mkdir -p "$external/memory" "$linked_a/bin" "$linked_b/bin"
+  printf '# Shared progress\n\n---\n' > "$external/memory/PROGRESS.md"
+  printf '%s\n' "$external" > "$TEST_PROJECT/.rigpath"
+  printf '%s\n' "$external" > "$linked_a/.rigpath"
+  printf '%s\n' "$external" > "$linked_b/.rigpath"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$linked_a/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$linked_b/bin/rig-path.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-tracker-config.py" "$linked_a/bin/rig-tracker-config.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-tracker-config.py" "$linked_b/bin/rig-tracker-config.py"
+  touch "$(approval_path "$linked_a")" "$(approval_path "$linked_b")"
+  [ "$(approval_path "$linked_a")" != "$(approval_path "$linked_b")" ]
+
+  run env RIG_COMMIT_POLICY=guarded git -C "$linked_a" commit --allow-empty -m 'fix: isolated a [#593]'
+  [ "$status" -eq 0 ]
+  [ ! -f "$(approval_path "$linked_a")" ]
+  [ -f "$(approval_path "$linked_b")" ]
+  run env RIG_COMMIT_POLICY=guarded git -C "$linked_b" commit --allow-empty -m 'fix: isolated b [#593]'
+  [ "$status" -eq 0 ]
+  [ ! -f "$(approval_path "$linked_b")" ]
+  grep -Fq "$(git -C "$linked_a" rev-parse HEAD)" "$external/memory/PROGRESS.md"
+  grep -Fq "$(git -C "$linked_b" rev-parse HEAD)" "$external/memory/PROGRESS.md"
 }
 
 @test "hookless fallback logs the linked worktree and leaves main progress untouched" {
@@ -496,12 +536,12 @@ SH
   cp "$REPO_ROOT/templates/project/.claude/hooks/post-tool.sh" "$TEST_PROJECT/.claude/hooks/post-tool.sh"
   mv "$TEST_PROJECT/.git/hooks/commit-msg" "$TEST_PROJECT/.git/hooks/commit-msg.saved"
   mv "$TEST_PROJECT/.git/hooks/post-commit" "$TEST_PROJECT/.git/hooks/post-commit.saved"
-  touch "$linked/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$linked")"
   command="RIG_COMMIT_POLICY=guarded git -C '$linked' commit --allow-empty -m 'fix: linked fallback [#593]'"
   payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"linked-fallback","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$TEST_PROJECT" "$command")"
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' _ "$TEST_PROJECT" "$payload"
   [ "$status" -eq 0 ]
-  [ ! -f "$linked/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$linked")" ]
 
   run env RIG_COMMIT_POLICY=guarded git -C "$linked" commit --allow-empty -m 'fix: linked fallback [#593]'
   [ "$status" -eq 0 ]
@@ -576,14 +616,14 @@ SH
   mv "$TEST_PROJECT/.git/hooks/commit-msg" "$TEST_PROJECT/.git/hooks/commit-msg.saved"
   mv "$TEST_PROJECT/.git/hooks/post-commit" "$TEST_PROJECT/.git/hooks/post-commit.saved"
 
-  touch "$linked_a/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$linked_a")"
   command="RIG_COMMIT_POLICY=guarded git -C '$linked_a' commit --allow-empty -m 'fix: first [#593]'"
   payload_a="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"fallback-a","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$TEST_PROJECT" "$command")"
   command="RIG_COMMIT_POLICY=guarded git -C '$linked_b' commit --allow-empty -m 'fix: second [#593]'"
   payload_b="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"fallback-b","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$TEST_PROJECT" "$command")"
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' _ "$TEST_PROJECT" "$payload_a"
   [ "$status" -eq 0 ]
-  touch "$linked_b/.rig/memory/.rig-commit-ok"
+  touch "$(approval_path "$linked_b")"
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' _ "$TEST_PROJECT" "$payload_b"
   [ "$status" -eq 0 ]
   id_a="$(python3 -c 'import hashlib; print(hashlib.sha256(b"fallback-a").hexdigest()[:16])')"
@@ -623,7 +663,7 @@ SH
   payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"outside-git","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$outside" "$command")"
   run bash -c 'cd "$1" && printf "%s" "$2" | bash "$3"' _ "$outside" "$payload" "$TEST_PROJECT/.claude/hooks/pre-tool.sh"
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: outside [#593]'
   [ "$status" -eq 0 ]
   commit_output="$output"
@@ -643,11 +683,11 @@ SH
 
 @test "stale approval expires before an actual commit" {
   approval
-  touch -t 200001010000 "$TEST_PROJECT/.rig/memory/.rig-commit-ok"
+  touch -t 200001010000 "$(approval_path "$TEST_PROJECT")"
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'fix: stale [#593]'
   [ "$status" -ne 0 ]
   [[ "$output" == *'stale'* ]] || return 1
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 }
 
 @test "guarded cherry-pick replay does not consume approval or log a stub" {
@@ -659,7 +699,7 @@ SH
   approval
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" cherry-pick "$source_sha"
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
   if grep -q 'Auto-logged' "$TEST_PROJECT/.rig/memory/PROGRESS.md"; then return 1; fi
 }
 
@@ -675,7 +715,7 @@ SH
   approval
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" rebase main
   [ "$status" -eq 0 ]
-  [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ -f "$(approval_path "$TEST_PROJECT")" ]
   if grep -q 'Auto-logged' "$TEST_PROJECT/.rig/memory/PROGRESS.md"; then return 1; fi
 }
 
@@ -699,7 +739,7 @@ SH
   approval
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" merge --no-ff -m 'chore: merge topic [#593]' fix/merge-source
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   [ ! -e "$(git -C "$TEST_PROJECT" rev-parse --absolute-git-dir)/rig-merge-progress-pending" ]
   hash="$(git -C "$TEST_PROJECT" rev-parse HEAD)"
   grep -Fq "$hash" "$TEST_PROJECT/.rig/memory/PROGRESS.md"
@@ -734,19 +774,19 @@ SH
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit -m 'chore: resolved merge [#593]'
   [ "$status" -ne 0 ]
   [[ "$output" == *"Commit to 'main' blocked"* ]] || return 1
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 
   printf 'issue-tracking: none\nhousekeeping: direct-push\n' > "$TEST_PROJECT/CLAUDE.md"
   approval
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit -m 'fix: resolved merge [#593]'
   [ "$status" -ne 0 ]
   [[ "$output" == *'Direct-to-main commit blocked'* ]] || return 1
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
 
   approval
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit -m 'chore: resolved merge [#593]'
   [ "$status" -eq 0 ]
-  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+  [ ! -f "$(approval_path "$TEST_PROJECT")" ]
   [ ! -e "$(git -C "$TEST_PROJECT" rev-parse --absolute-git-dir)/rig-merge-progress-pending" ]
   hash="$(git -C "$TEST_PROJECT" rev-parse HEAD)"
   grep -Fq "$hash" "$TEST_PROJECT/.rig/memory/PROGRESS.md"

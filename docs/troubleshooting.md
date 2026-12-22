@@ -150,8 +150,8 @@ need to set it yourself.
 ## 3. Commit gate is blocking unexpectedly
 
 **Symptom:** A guarded `git commit` reports missing or stale approval even though you
-already said the trigger phrase. Or the sentinel file (`.rig-commit-ok`) exists but
-the commit still fails.
+already said the trigger phrase. Or the per-worktree sentinel (`rig-commit-ok` in
+the worktree's Git directory) exists but the commit still fails.
 
 **Causes and fixes:**
 
@@ -163,18 +163,21 @@ After resolving merge conflicts, a guarded `git commit` is a new approved
 attempt even while `MERGE_HEAD` exists. A guarded `git merge --no-ff` that
 creates a commit also needs approval before it starts.
 
-The sentinel lives in the effective Rig directory: `.rig/` for repo or local
-tracking, or the directory named in `.rigpath` for stealth or external tracking.
+The sentinel lives in the target worktree's Git directory, not in the shared
+Rig directory: resolve it with `git -C <worktree> rev-parse --git-path
+rig-commit-ok` (resolve relative output against the worktree root).
 
 ```bash
-# Resolve the effective Rig directory
-RIG_DIR="$(python3 bin/rig-path.py "$PWD")" || exit 1
+# Resolve the target worktree's Git directory sentinel
+REPO="$(git rev-parse --show-toplevel)" || exit 1
+COMMIT_OK="$(git -C "$REPO" rev-parse --git-path rig-commit-ok)"
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
 
 # Check if it exists
-ls "$RIG_DIR/memory/.rig-commit-ok"
+ls "$COMMIT_OK"
 
 # Delete it and start the commit flow again
-rm "$RIG_DIR/memory/.rig-commit-ok"
+rm "$COMMIT_OK"
 ```
 
 ### Git hooks are not installed or enabled

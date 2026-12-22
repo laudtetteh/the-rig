@@ -2231,7 +2231,9 @@ fi
 
 ```bash
 cd "$REPO"
-touch "$RIG_DIR/memory/.rig-commit-ok"
+COMMIT_OK=$(git -C "$REPO" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
+touch "$COMMIT_OK"
 RIG_COMMIT_POLICY=guarded git commit -m "chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]"
 ```
 

@@ -195,8 +195,8 @@ inside the external tree for external/stealth tracking):
 - `.rig/.rig-backup/` — the same transaction layout when it sits under the Rig directory
 
 Hook and process markers/locks not listed above (for example `.wrap-needed`,
-`.post-merge-pending`, `.rig-commit-ok`, `.session-obligations.lock`, and
-`.compact-checkpoint-*.md`) are not yet in the runtime prefix list.
+`.post-merge-pending`, the legacy `.rig-commit-ok`, `.session-obligations.lock`,
+and `.compact-checkpoint-*.md`) are not yet in the runtime prefix list.
 
 **Always preserved, with or without `--keep-data`, because it is user-owned
 prose rather than Rig data:**

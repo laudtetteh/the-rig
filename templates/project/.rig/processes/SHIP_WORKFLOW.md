@@ -386,7 +386,7 @@ Body: explain WHY, not what. The diff shows what.
 Valid types: `feat` | `fix` | `refactor` | `test` | `docs` | `chore` | `style` | `perf` | `devops`
 
 Write the approved commit message and create approval in the target worktree's
-Rig directory. Do this before the separate `git commit` call:
+Git directory. Do this before the separate `git commit` call:
 
 ```bash
 cat > /tmp/commit-msg.txt << 'EOF'
@@ -395,8 +395,9 @@ feat(scope): description [REF]
 Body explaining the why.
 EOF
 REPO=$(git rev-parse --show-toplevel)
-RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
-touch "$RIG_DIR/memory/.rig-commit-ok"
+COMMIT_OK=$(git -C "$REPO" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
+touch "$COMMIT_OK"
 ```
 
 ```bash
@@ -599,9 +600,11 @@ skip this whole commit step and leave no approval sentinel behind.
 ROOT=$(git rev-parse --show-toplevel)
 REPO="$ROOT"
 RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 if [[ "$RIG_DIR" == "$ROOT/.rig" ]] && ! git -C "$ROOT" check-ignore -q .rig/memory/PROGRESS.md; then
   git -C "$ROOT" add .rig/memory/PROGRESS.md
-  touch "$RIG_DIR/memory/.rig-commit-ok"
+  touch "$COMMIT_OK"
   RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-task housekeeping [REF]"
 else
   echo "Rig memory is external or locally ignored; no housekeeping commit is needed."

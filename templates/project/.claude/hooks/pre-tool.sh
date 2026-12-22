@@ -433,6 +433,16 @@ commit_ok_age_seconds() {
   printf '%s\n' "$((now - mtime))"
 }
 
+commit_approval_path() {
+  local repo="$1" approval
+  approval=$(git -C "$repo" rev-parse --git-path rig-commit-ok 2>/dev/null) || return 1
+  case "$approval" in
+    /*) ;;
+    *) approval="$repo/$approval" ;;
+  esac
+  printf '%s\n' "$approval"
+}
+
 record_commit_fallback_pending() {
   local target_repo="$1" fallback_id pending previous_head
   fallback_id=$(printf '%s' "$INPUT" | python3 -c '
@@ -3482,8 +3492,8 @@ except ValueError:
         COMMIT_REPO=$(same_project_root_for_path "$COMMIT_TARGET/.") || \
           fail_closed "commit target is outside the installed project or cannot be verified."
         COMMIT_RIG_DIR=$(rig_dir_for_root "$COMMIT_REPO") || fail_closed "commit target .rigpath is invalid."
-      COMMIT_OK="$COMMIT_RIG_DIR/memory/.rig-commit-ok"
-      [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK"
+        COMMIT_OK=$(commit_approval_path "$COMMIT_REPO") || fail_closed "commit approval path could not be resolved."
+        [[ -f "$COMMIT_OK" ]] || fail_closed "Commit blocked by The Rig. Approval is missing: $COMMIT_OK"
 
       HOOKS_PATH=$(git -C "$COMMIT_REPO" config --get core.hooksPath 2>/dev/null || true)
       if [[ -z "$HOOKS_PATH" ]]; then

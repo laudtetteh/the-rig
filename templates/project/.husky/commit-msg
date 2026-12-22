@@ -34,12 +34,11 @@ fi
 if [ "${RIG_COMMIT_POLICY:-}" = guarded ] && [ "$REPLAY" -eq 0 ]; then
   MERGE_PENDING=$(git rev-parse --git-path rig-merge-progress-pending) || exit 1
   rm -f "$MERGE_PENDING" || exit 1
-  RIG_DIR=$(python3 "$ROOT/bin/rig-path.py" "$ROOT") || exit 1
-  case "$RIG_DIR" in
+  COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok 2>/dev/null) || exit 1
+  case "$COMMIT_OK" in
     /*) ;;
-    *) echo "ERROR: The Rig .rigpath must contain an absolute directory." >&2; exit 1 ;;
+    *) COMMIT_OK="$ROOT/$COMMIT_OK" ;;
   esac
-  COMMIT_OK="$RIG_DIR/memory/.rig-commit-ok"
   TTL="${RIG_COMMIT_OK_TTL_SECONDS:-900}"
   case "$TTL" in
     ''|*[!0-9]*) echo "ERROR: Invalid commit approval lifetime." >&2; exit 1 ;;

@@ -956,7 +956,7 @@
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
   {
-   "command": "cd \"$REPO\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]\"",
+   "command": "cd \"$REPO\"\nCOMMIT_OK=$(git -C \"$REPO\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$REPO/$COMMIT_OK\"\ntouch \"$COMMIT_OK\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig $EXPECTED_VERSION [#N]\"",
    "gate": "commit",
    "hook": "deny",
    "line": 2232,
@@ -966,7 +966,7 @@
   {
    "command": "cd \"$REPO\"\ngit push -u origin \"$UPGRADE_BRANCH\"\ngh pr create --base \"$BASE_BRANCH\" --head \"$UPGRADE_BRANCH\" \\\n  --title \"chore(rig): upgrade to $EXPECTED_VERSION\" \\\n  --body \"Upgrades The Rig from $CURRENT_VERSION to $EXPECTED_VERSION. See CHANGELOG for details.\"",
    "hook": "allow",
-   "line": 2242,
+   "line": 2244,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
@@ -1280,7 +1280,7 @@
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
-   "command": "cat > /tmp/ship-commit-msg.txt << 'EOF'\n[approved commit message]\nEOF\nREPO=$(git rev-parse --show-toplevel)\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
+   "command": "cat > /tmp/ship-commit-msg.txt << 'EOF'\n[approved commit message]\nEOF\nREPO=$(git rev-parse --show-toplevel)\nCOMMIT_OK=$(git -C \"$REPO\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$REPO/$COMMIT_OK\"\ntouch \"$COMMIT_OK\"",
    "hook": "allow",
    "line": 738,
    "opencode": "allow",
@@ -1290,35 +1290,35 @@
    "command": "RIG_COMMIT_POLICY=guarded git commit -F /tmp/ship-commit-msg.txt",
    "gate": "commit",
    "hook": "deny",
-   "line": 747,
+   "line": 748,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "   gh issue comment [N] --body \"Implemented in PR #[M].\n\n   Actual scope: [one sentence on what was actually built]\n   Deviations: [any changes from the original issue description, or 'none']\"",
    "hook": "allow",
-   "line": 792,
+   "line": 793,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" ]] || exit 1\nBASE=$(sed -n 's/^base-branch:[[:space:]]*\\([^[:space:]#]*\\).*/\\1/p' \"$REPO/CLAUDE.md\" 2>/dev/null | head -1)\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1\nCOUNT=$(git rev-list --count \"$REMOTE/$BASE\"..HEAD 2>/dev/null || echo 0)\ncat <<EOF\nBranch:       $BRANCH\nPushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)\nRange:        $REMOTE/$BASE..HEAD\nBase branch:  $BASE\n\nManual PR checklist (pr-host: none):\n- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.\n- [ ] Title: <type(scope): description> with the configured tracker reference.\n- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.\n- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.\n- [ ] Labels: apply the project's type:/area: conventions when the host supports them.\n- [ ] Request review, then merge through the host's own flow.\nEOF\ngit log --oneline \"$REMOTE/$BASE\"..HEAD",
    "hook": "allow",
-   "line": 816,
+   "line": 817,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "CURRENT_BRANCH=$(git branch --show-current)\nEXISTING_PR=$(gh pr list --head \"$CURRENT_BRANCH\" --json number,title,url --jq '.[0]' 2>/dev/null || echo \"\")",
    "hook": "allow",
-   "line": 847,
+   "line": 848,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "PR_NUMBER=$(echo \"$EXISTING_PR\" | python3 -c \"import json,sys; print(json.load(sys.stdin)['number'])\" 2>/dev/null || echo \"\")\nPR_BODY=$(gh pr view \"$PR_NUMBER\" --json body -q .body 2>/dev/null || echo \"\")\nBASE=$(grep \"^base-branch:\" \"$REPO/CLAUDE.md\" 2>/dev/null | awk '{print $(2)}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nCOMMITS=$(git log \"$REMOTE/${BASE}\"..HEAD --format=\"%s\" 2>/dev/null)",
    "hook": "allow",
-   "line": 857,
+   "line": 858,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -1326,21 +1326,21 @@
    "command": "python3 -c 'import json,sys; json.dump({\"title\": sys.argv[1], \"body\": open(sys.argv[2]).read()}, open(sys.argv[3], \"w\"))' \\\n  \"[updated title]\" /tmp/ship-pr-body.md /tmp/ship-pr-payload.json\ngh api repos/{owner}/{repo}/pulls/[N] --method PATCH --input /tmp/ship-pr-payload.json\ngh pr view [N] --json title,body",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 890,
+   "line": 891,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "# Check both common paths (GitHub accepts both)\nREPO=$(git rev-parse --show-toplevel)\ncat \"$REPO/.github/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/.github/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || \\\ncat \"$REPO/docs/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/docs/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || \\\ncat \"$REPO/pull_request_template.md\" 2>/dev/null || \\\ncat \"$REPO/PULL_REQUEST_TEMPLATE.md\" 2>/dev/null || echo \"\"",
    "hook": "allow",
-   "line": 907,
+   "line": 908,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" && \"$BRANCH\" != \"$BASE\" ]] || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1",
    "hook": "allow",
-   "line": 994,
+   "line": 995,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -1348,21 +1348,21 @@
    "command": "cat > /tmp/ship-pr-body.md << 'EOF'\n[filled-in template or fallback]\nEOF\ngh pr create \\\n  --title \"type(scope): description\" \\\n  --body-file /tmp/ship-pr-body.md \\\n  --base [BASE_BRANCH] \\\n  --label \"status: needs review\" \\\n  --label \"type: [type]\" \\\n  --label \"area: [area]\"",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 1015,
+   "line": 1016,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "REPO=$(git rev-parse --show-toplevel)\nPR_NUMBER=[N]\nTRACKER_JSON=$(python3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\") || exit 1\nTRACKING=$(printf '%s' \"$TRACKER_JSON\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"tracker\"])') || exit 1\nREVIEW_DIR=$(mktemp -d)\nPR_LABELS=$(python3 \"$REPO/bin/rig-config\" get \"$REPO/CLAUDE.md\" pr-labels --choices on,off) || {\n  status=$?\n  [ \"$status\" -eq 3 ] || exit 1\n  PR_LABELS=\n}\ngh pr view \"$PR_NUMBER\" --json number,state,isDraft,headRefOid,title,body,labels,commits > \"$REVIEW_DIR/pr.json\"\ngh pr diff \"$PR_NUMBER\" --name-only > \"$REVIEW_DIR/files.txt\" || exit 1\nREVIEW_ARGS=(--pr \"$REVIEW_DIR/pr.json\" --files \"$REVIEW_DIR/files.txt\" --issue-tracking \"$TRACKING\" --payload-out \"$REVIEW_DIR/payload.json\")\nif [ -n \"$PR_LABELS\" ]; then\n  REVIEW_ARGS+=(--pr-labels \"$PR_LABELS\")\nfi\nif [[ \"$TRACKING\" == github ]] && gh api graphql \\\n  -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:50){nodes{number}}}}}' \\\n  -F o='{owner}' -F r='{repo}' -F n=\"$PR_NUMBER\" > \"$REVIEW_DIR/closing.json\"; then\n  REVIEW_ARGS+=(--closing \"$REVIEW_DIR/closing.json\")\nfi\n\"$REPO/bin/rig\" pr review-metadata \"${REVIEW_ARGS[@]}\"\necho \"review exit: $?\"",
    "hook": "allow",
-   "line": 1045,
+   "line": 1046,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
   {
    "command": "gh pr view \"$PR_NUMBER\" --json state,mergedAt",
    "hook": "allow",
-   "line": 1161,
+   "line": 1162,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-ship.md"
   },
@@ -1633,7 +1633,7 @@
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
   {
-   "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$ROOT/.rig/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push origin [BASE_BRANCH]",
+   "command": "ROOT=$(git rev-parse --show-toplevel)\nCOMMIT_OK=$(git -C \"$ROOT\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$ROOT/$COMMIT_OK\"\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$COMMIT_OK\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push origin [BASE_BRANCH]",
    "gate": "commit",
    "hook": "deny",
    "line": 282,
@@ -1641,24 +1641,24 @@
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
   {
-   "command": "ROOT=$(git rev-parse --show-toplevel)\ngit -C \"$ROOT\" checkout -b chore/post-merge-[N]\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$ROOT/.rig/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push -u origin chore/post-merge-[N]",
+   "command": "ROOT=$(git rev-parse --show-toplevel)\nCOMMIT_OK=$(git -C \"$ROOT\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$ROOT/$COMMIT_OK\"\ngit -C \"$ROOT\" checkout -b chore/post-merge-[N]\ngit -C \"$ROOT\" add .rig/memory/PROGRESS.md\ntouch \"$COMMIT_OK\"\nRIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-merge housekeeping [#N]\"\ngit -C \"$ROOT\" push -u origin chore/post-merge-[N]",
    "gate": "commit",
    "hook": "deny",
-   "line": 294,
+   "line": 296,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
   {
    "command": "gh pr create --title \"chore: post-merge housekeeping for PR #N\" \\\n  --body \"Memory updates and task file move for merged PR #N.\" \\\n  --label \"type: chore\" --base [BASE_BRANCH]",
    "hook": "allow",
-   "line": 314,
+   "line": 318,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
   {
    "command": "REPO=$(git rev-parse --show-toplevel)\npython3 \"$REPO/bin/rig-tracker-config.py\" show \"$REPO/CLAUDE.md\"",
    "hook": "allow",
-   "line": 369,
+   "line": 373,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/POST_MERGE_WORKFLOW.md"
   },
@@ -1741,7 +1741,7 @@
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
-   "command": "cat > /tmp/commit-msg.txt << 'EOF'\nfeat(scope): description [REF]\n\nBody explaining the why.\nEOF\nREPO=$(git rev-parse --show-toplevel)\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"",
+   "command": "cat > /tmp/commit-msg.txt << 'EOF'\nfeat(scope): description [REF]\n\nBody explaining the why.\nEOF\nREPO=$(git rev-parse --show-toplevel)\nCOMMIT_OK=$(git -C \"$REPO\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$REPO/$COMMIT_OK\"\ntouch \"$COMMIT_OK\"",
    "hook": "allow",
    "line": 391,
    "opencode": "allow",
@@ -1751,35 +1751,35 @@
    "command": "RIG_COMMIT_POLICY=guarded git commit -F /tmp/commit-msg.txt",
    "gate": "commit",
    "hook": "deny",
-   "line": 402,
+   "line": 403,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "   gh issue comment [N] --body \"Implemented in PR #[M].\n\n   Actual scope: [one sentence on what was actually built]\n   Deviations: [any changes from the original issue description, or 'none']\"",
    "hook": "allow",
-   "line": 445,
+   "line": 446,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" ]] || exit 1\nBASE=$(grep \"^base-branch:\" CLAUDE.md 2>/dev/null | awk '{print $2}' | tr -d '[:space:]')\nBASE=\"${BASE:-main}\"\nREMOTE=$(bin/rig base-remote) || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1\nCOUNT=$(git rev-list --count \"$REMOTE/$BASE\"..HEAD 2>/dev/null || echo 0)\ncat <<EOF\nBranch:       $BRANCH\nPushed:       $PUSH_REMOTE/$BRANCH ($COUNT commit(s) since $REMOTE/$BASE)\nRange:        $REMOTE/$BASE..HEAD\nBase branch:  $BASE\n\nManual PR checklist (pr-host: none):\n- [ ] Open a pull request from $BRANCH into $BASE on your hosting provider.\n- [ ] Title: <type(scope): description> with the configured tracker reference.\n- [ ] Body: summary, changes, dependency impact, repository-docs classification, and test plan.\n- [ ] Closing reference: use the configured tracker's own mechanism; never a GitHub close keyword for a non-GitHub tracker.\n- [ ] Labels: apply the project's type:/area: conventions when the host supports them.\n- [ ] Request review, then merge through the host's own flow.\nEOF\ngit log --oneline \"$REMOTE/$BASE\"..HEAD",
    "hook": "allow",
-   "line": 468,
+   "line": 469,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "# Check all common PR template paths\ncat .github/pull_request_template.md 2>/dev/null || \\\ncat .github/PULL_REQUEST_TEMPLATE.md 2>/dev/null || \\\ncat docs/pull_request_template.md 2>/dev/null || \\\ncat docs/PULL_REQUEST_TEMPLATE.md 2>/dev/null || \\\ncat pull_request_template.md 2>/dev/null || \\\ncat PULL_REQUEST_TEMPLATE.md 2>/dev/null",
    "hook": "allow",
-   "line": 501,
+   "line": 502,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
    "command": "BRANCH=$(git branch --show-current)\n[[ -n \"$BRANCH\" && \"$BRANCH\" != \"$BASE\" ]] || exit 1\nPUSH_REMOTE=$(git config --get \"branch.$BRANCH.remote\" || true)\nPUSH_REMOTE=\"${PUSH_REMOTE:-origin}\"\ngit push -u \"$PUSH_REMOTE\" \"$BRANCH\" || exit 1",
    "hook": "allow",
-   "line": 554,
+   "line": 555,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
@@ -1787,15 +1787,15 @@
    "command": "cat > /tmp/pr-body.md << 'EOF'\n[filled-in template or fallback]\nEOF\ngh pr create --title \"...\" --body-file /tmp/pr-body.md --base [BASE_BRANCH] \\\n  --label \"type: [type]\" --label \"area: [area]\"",
    "gate": "agent-output-scan",
    "hook": "deny",
-   "line": 573,
+   "line": 574,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
   {
-   "command": "ROOT=$(git rev-parse --show-toplevel)\nREPO=\"$ROOT\"\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\nif [[ \"$RIG_DIR\" == \"$ROOT/.rig\" ]] && ! git -C \"$ROOT\" check-ignore -q .rig/memory/PROGRESS.md; then\n  git -C \"$ROOT\" add .rig/memory/PROGRESS.md\n  touch \"$RIG_DIR/memory/.rig-commit-ok\"\n  RIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-task housekeeping [REF]\"\nelse\n  echo \"Rig memory is external or locally ignored; no housekeeping commit is needed.\"\nfi",
+   "command": "ROOT=$(git rev-parse --show-toplevel)\nREPO=\"$ROOT\"\nRIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\nCOMMIT_OK=$(git -C \"$ROOT\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$ROOT/$COMMIT_OK\"\nif [[ \"$RIG_DIR\" == \"$ROOT/.rig\" ]] && ! git -C \"$ROOT\" check-ignore -q .rig/memory/PROGRESS.md; then\n  git -C \"$ROOT\" add .rig/memory/PROGRESS.md\n  touch \"$COMMIT_OK\"\n  RIG_COMMIT_POLICY=guarded git -C \"$ROOT\" commit -m \"chore: post-task housekeeping [REF]\"\nelse\n  echo \"Rig memory is external or locally ignored; no housekeeping commit is needed.\"\nfi",
    "gate": "commit",
    "hook": "deny",
-   "line": 598,
+   "line": 599,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/SHIP_WORKFLOW.md"
   },
@@ -1912,7 +1912,7 @@
    "path": "templates/project/.rig/processes/UPGRADE_WORKFLOW.md"
   },
   {
-   "command": "ROOT=$(git rev-parse --show-toplevel)\nRIG_DIR=\"$ROOT/.rig\"\nif [ -f \"$ROOT/.rigpath\" ]; then IFS= read -r RIG_DIR < \"$ROOT/.rigpath\"; RIG_DIR=\"${RIG_DIR%$'\\r'}\"; fi\nUPGRADE_LOG=$(git rev-parse --git-path rig-self-upgrade.log)\n[[ \"$UPGRADE_LOG\" == /* ]] || UPGRADE_LOG=\"$ROOT/$UPGRADE_LOG\"\ntouch \"$RIG_DIR/memory/.rig-commit-ok\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig vX.Y.Z [#N]\" \\\n  && rm -f \"$UPGRADE_LOG\" \"$UPGRADE_LOG.failed\"",
+   "command": "ROOT=$(git rev-parse --show-toplevel)\nCOMMIT_OK=$(git -C \"$ROOT\" rev-parse --git-path rig-commit-ok)\n[[ \"$COMMIT_OK\" == /* ]] || COMMIT_OK=\"$ROOT/$COMMIT_OK\"\nUPGRADE_LOG=$(git rev-parse --git-path rig-self-upgrade.log)\n[[ \"$UPGRADE_LOG\" == /* ]] || UPGRADE_LOG=\"$ROOT/$UPGRADE_LOG\"\ntouch \"$COMMIT_OK\"\nRIG_COMMIT_POLICY=guarded git commit -m \"chore(rig): upgrade to The Rig vX.Y.Z [#N]\" \\\n  && rm -f \"$UPGRADE_LOG\" \"$UPGRADE_LOG.failed\"",
    "hook": "allow",
    "line": 724,
    "opencode": "allow",

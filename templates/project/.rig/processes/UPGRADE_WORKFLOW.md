@@ -723,11 +723,11 @@ fi
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
-RIG_DIR="$ROOT/.rig"
-if [ -f "$ROOT/.rigpath" ]; then IFS= read -r RIG_DIR < "$ROOT/.rigpath"; RIG_DIR="${RIG_DIR%$'\r'}"; fi
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 UPGRADE_LOG=$(git rev-parse --git-path rig-self-upgrade.log)
 [[ "$UPGRADE_LOG" == /* ]] || UPGRADE_LOG="$ROOT/$UPGRADE_LOG"
-touch "$RIG_DIR/memory/.rig-commit-ok"
+touch "$COMMIT_OK"
 RIG_COMMIT_POLICY=guarded git commit -m "chore(rig): upgrade to The Rig vX.Y.Z [#N]" \
   && rm -f "$UPGRADE_LOG" "$UPGRADE_LOG.failed"
 ```

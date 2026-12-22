@@ -281,8 +281,10 @@ fi
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 git -C "$ROOT" add .rig/memory/PROGRESS.md
-touch "$ROOT/.rig/memory/.rig-commit-ok"
+touch "$COMMIT_OK"
 RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-merge housekeeping [#N]"
 git -C "$ROOT" push origin [BASE_BRANCH]
 ```
@@ -293,9 +295,11 @@ No branch, no PR. Done.
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
+COMMIT_OK=$(git -C "$ROOT" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$ROOT/$COMMIT_OK"
 git -C "$ROOT" checkout -b chore/post-merge-[N]
 git -C "$ROOT" add .rig/memory/PROGRESS.md
-touch "$ROOT/.rig/memory/.rig-commit-ok"
+touch "$COMMIT_OK"
 RIG_COMMIT_POLICY=guarded git -C "$ROOT" commit -m "chore: post-merge housekeeping [#N]"
 git -C "$ROOT" push -u origin chore/post-merge-[N]
 ```

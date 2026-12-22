@@ -729,7 +729,7 @@ message is explicitly approved.
 The user approved the Step 5 evidence block, then approved the commit message at
 Step 6. Do not claim that the user personally reviewed the diff or ran the
 optional validation card.
-That constitutes explicit go-ahead. Resolve the current worktree's Rig directory,
+That constitutes explicit go-ahead. Resolve the current worktree's Git directory,
 write the approved message, and create the commit sentinel. Run `git commit`
 in a separate Bash tool call. An active Rig `commit-msg` hook checks the prepared
 subject and branch, then consumes the sentinel for one attempt. Without that
@@ -740,8 +740,9 @@ cat > /tmp/ship-commit-msg.txt << 'EOF'
 [approved commit message]
 EOF
 REPO=$(git rev-parse --show-toplevel)
-RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
-touch "$RIG_DIR/memory/.rig-commit-ok"
+COMMIT_OK=$(git -C "$REPO" rev-parse --git-path rig-commit-ok)
+[[ "$COMMIT_OK" == /* ]] || COMMIT_OK="$REPO/$COMMIT_OK"
+touch "$COMMIT_OK"
 ```
 
 ```bash

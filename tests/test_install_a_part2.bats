@@ -82,7 +82,7 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/memory/.rig-commit-ok"
+  local sentinel="$rig_dir/.git/rig-commit-ok"
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command
@@ -154,9 +154,10 @@ matrix_upgrade_case() {
 # header so both split halves can call it.
 _ship_create_commit_sentinel() {
   # Mirrors Step 7 sentinel creation in /rig-ship.
-  # Creates .rig-commit-ok in $rig_dir/memory/.
+  # Creates rig-commit-ok in the worktree Git directory.
   local rig_dir="$1"
-  touch "$rig_dir/memory/.rig-commit-ok"
+  mkdir -p "$rig_dir/.git"
+  touch "$rig_dir/.git/rig-commit-ok"
 }
 
 # Issue #771: defined mid-file originally; lifted into the shared
@@ -477,24 +478,24 @@ print(m.group(1) + (m.group(2) if m.group(2) else '/'))
 # Here we test the sentinel creation path used by /rig-ship.
 
 
-@test "ship sentinel: .rig-commit-ok created at correct path" {
+@test "ship sentinel: rig-commit-ok created at correct worktree git path" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
+  mkdir -p "$rig_dir/.git"
 
   _ship_create_commit_sentinel "$rig_dir"
-  [[ -f "$rig_dir/memory/.rig-commit-ok" ]] || return 1
+  [[ -f "$rig_dir/.git/rig-commit-ok" ]] || return 1
 }
 
-@test "ship sentinel: .rig-commit-ok absent before /rig-ship creates it" {
+@test "ship sentinel: rig-commit-ok absent before /rig-ship creates it" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
+  mkdir -p "$rig_dir/.git"
 
-  [[ ! -f "$rig_dir/memory/.rig-commit-ok" ]] || return 1
+  [[ ! -f "$rig_dir/.git/rig-commit-ok" ]] || return 1
 }
 
 @test "ship sentinel: pre-tool sentinel check passes once sentinel is created by /rig-ship" {
   local rig_dir="$TEMP_DIR/rig"
-  mkdir -p "$rig_dir/memory"
+  mkdir -p "$rig_dir/.git"
 
   # Sentinel absent → commit gate blocks
   run _sentinel_check "Bash" "$rig_dir" "git commit -m 'test'"

@@ -95,7 +95,7 @@ commit_with_late_footer() {
 @test "commit-cleanup no: guarded commits to main are still blocked" {
   write_settings 'commit-cleanup: no'
   git -C "$TEST_PROJECT" switch -q main
-  touch "$RIG_DIR/memory/.rig-commit-ok"
+  touch "$TEST_PROJECT/.git/rig-commit-ok"
   run env RIG_COMMIT_POLICY=guarded git -C "$TEST_PROJECT" commit --allow-empty -m 'feat: direct to main'
   [ "$status" -ne 0 ]
   [[ "$output" == *"create a feature branch"* ]] || return 1

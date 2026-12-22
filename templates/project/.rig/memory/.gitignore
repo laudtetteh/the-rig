@@ -33,10 +33,9 @@ ERRORS_archive.md
 verification-evidence.json
 verification-evidence.md
 
-# .rig-commit-ok is a one-shot sentinel that authorises a single git commit.
-# Created by the agent when the user gives explicit go-ahead ("commit approved", etc.).
-# Claimed by commit-msg when active, or pre-tool.sh for a visible hookless
-# fallback attempt. Never committed.
+# Legacy pre-worktree-scoped one-shot sentinel path (kept ignored for upgrades;
+# current approval lives in the target worktree's Git directory as
+# `git rev-parse --git-path rig-commit-ok`). Never committed.
 .rig-commit-ok
 .rig-commit-ok.claimed-*
 # Hookless PostToolUse markers are keyed by tool_use_id when available.

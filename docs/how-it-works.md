@@ -814,8 +814,8 @@ git commit
      │
      ├─► commit-msg
      │     Apply filter-commit-message-inplace.sh to message file
-     │     For RIG_COMMIT_POLICY=guarded: resolve actual worktree and .rigpath;
-     │       consume fresh one-use $RIG_DIR/memory/.rig-commit-ok approval
+     │     For RIG_COMMIT_POLICY=guarded: resolve the target worktree's Git path;
+     │       consume fresh one-use <git-path>/rig-commit-ok approval
      │     For guarded commits: block main/master except chore/docs when
      │       CLAUDE.md sets housekeeping: direct-push
      │     Exempt Git rebase/cherry-pick/revert replay from the

@@ -62,6 +62,8 @@ Why The Rig is built the way it is. Each entry covers what was decided, what was
 
 **Updated (2026-12-22, #1174):** The project commit gate applies to commits whose statically resolved target is the installed project or a linked worktree. Commits in unrelated repositories are outside this hook's commit gate; dynamic/unresolved targets and Git environment overrides remain fail-closed, and project-targeted commits still require guarded approval and honor hook-bypass refusals.
 
+**Updated (2026-12-22, #1171):** The one-use commit approval sentinel lives in the target worktree's Git directory (`git rev-parse --git-path rig-commit-ok`, normalized against the worktree root), not in the shared `$RIG_DIR/memory` directory. Worktrees sharing an external Rig directory therefore have isolated approvals, and the legacy shared marker is no longer read.
+
 ---
 
 ## 5. Task files as the plan, not the chat

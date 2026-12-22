@@ -285,7 +285,7 @@ with tempfile.TemporaryDirectory() as temporary:
             "#!/bin/bash\n"
             'hook_dir="$(cd "$(dirname "$0")" && pwd -P)"\n'
             'root="$(cd "$hook_dir/../.." && pwd -P)"\n'
-            'printf "%%s\\n" "$root/.rig/memory/.rig-commit-ok" >> %s\n'
+            'printf "%%s\\n" "$root/.git/rig-commit-ok" >> %s\n'
             'exec bash "$hook_dir/pre-tool-real.sh" "$@"\n'
             % shlex.quote(log))
     allowed = "gh auth status 2>&1"
@@ -302,10 +302,10 @@ with tempfile.TemporaryDirectory() as temporary:
         assert sentinels, "no worker invoked the hook"
         unique = set(sentinels)
         assert len(unique) == worker_slots, (run, sorted(unique))
-        assert all(path != os.path.join(project, ".rig/memory/.rig-commit-ok")
+        assert all(path != os.path.join(project, ".git/rig-commit-ok")
                    for path in unique), sorted(unique)
         assert all(os.path.basename(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.dirname(path))))).startswith(
+            os.path.dirname(path)))).startswith(
                 "rig-hook-worker.") for path in unique), sorted(unique)
 
     # A genuinely denied fence still denies in every worker copy.
