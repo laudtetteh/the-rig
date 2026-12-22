@@ -426,10 +426,14 @@ HOOK
     'echo $((1 << n)); git commit -m bypass' \
     $'(( 1 << n ))\ngit commit -m bypass' \
     $'let x=1<<n\ngit commit -m bypass' \
+    $'`let x=1<<n`\ngit commit -m bypass' \
     $'echo $[1 << n]\ngit commit -m bypass' \
+    $'cat <<EOF\n\'$(git commit -m bypass)\'\nEOF' \
     'sudo -u root git commit -m bypass' \
     'timeout 5 git commit -m bypass' \
     'env -u FOO git commit -m bypass' \
+    'env -uSOME_VAR git commit -m bypass' \
+    'env -C/tmp/Src git commit -m bypass' \
     'nice -n 5 git commit -m bypass' \
     'sudo -S git commit -m bypass' \
     "env -S'git commit -m bypass'" \

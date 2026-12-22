@@ -515,7 +515,7 @@ def heredoc_spans(line):
             end = line.find("))", index + 2)
             index = (end + 2) if end >= 0 else (index + 2)
             continue
-        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()") and (
+        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()\x60") and (
                 index + 3 == len(line) or line[index + 3] in " \t"):
             index += 3
             while index < len(line):
@@ -647,7 +647,7 @@ def read_balanced(text, start):
         index += 1
     raise ValueError("unbalanced substitution")
 
-def strip_substitutions(text, depth=0):
+def strip_substitutions(text, depth=0, unquoted_heredoc=False):
     if depth > 8:
         raise ValueError("nested substitution limit")
     out = []
@@ -660,12 +660,12 @@ def strip_substitutions(text, depth=0):
             out.append(text[index:index + 2])
             index += 2
             continue
-        if char == DQ:
+        if not unquoted_heredoc and char == DQ:
             in_double = not in_double
             out.append(char)
             index += 1
             continue
-        if char == SQ and not in_double:
+        if not unquoted_heredoc and char == SQ and not in_double:
             end = text.find(SQ, index + 1)
             if end < 0:
                 raise ValueError("unterminated quote")
@@ -803,18 +803,30 @@ def commit_in_simple(words):
                 if value == "--":
                     index += 1
                     break
-                if word == "env" and value.startswith("-") and not value.startswith("--") and "S" in value[1:]:
-                    position = value.index("S", 1)
-                    attached = value[position + 1:]
-                    if attached:
-                        split_value = attached
-                        next_index = index + 1
-                    else:
-                        split_value = words[index + 1] if index + 1 < len(words) else ""
-                        next_index = index + 2
-                    remainder = " ".join(words[next_index:])
-                    combined = (split_value + " " + remainder).strip() if remainder else split_value
-                    return ("nested", combined, False, 0)
+                if word == "env" and value.startswith("-") and not value.startswith("--") and len(value) > 1:
+                    cursor = 1
+                    while cursor < len(value) and value[cursor] in "i0v":
+                        cursor += 1
+                    if cursor < len(value) and value[cursor] in ("u", "C"):
+                        if cursor + 1 < len(value):
+                            index += 1
+                        else:
+                            index += 2
+                        continue
+                    if cursor < len(value) and value[cursor] == "S":
+                        attached = value[cursor + 1:]
+                        if attached:
+                            split_value = attached
+                            next_index = index + 1
+                        else:
+                            split_value = words[index + 1] if index + 1 < len(words) else ""
+                            next_index = index + 2
+                        remainder = " ".join(words[next_index:])
+                        combined = (split_value + " " + remainder).strip() if remainder else split_value
+                        return ("nested", combined, False, 0)
+                    if cursor < len(value):
+                        index += 1
+                        continue
                 if word == "env" and (value == "--split-string" or value.startswith("--split-string=")):
                     if value == "--split-string":
                         split_value = words[index + 1] if index + 1 < len(words) else ""
@@ -911,7 +923,7 @@ def analyze_script_text(text, depth=0):
             findings.extend(analyze_script_text(doc["body"], depth + 1))
         elif not doc["quoted"]:
             try:
-                _, doc_subs = strip_substitutions(doc["body"])
+                _, doc_subs = strip_substitutions(doc["body"], unquoted_heredoc=True)
             except ValueError:
                 doc_subs = []
             for inner in doc_subs:
@@ -1288,10 +1300,29 @@ def protected_forms(repo_value, rig_dir_value, protected_paths_value):
     return forms
 
 
+def protected_form_in_text(form, text):
+    if not form:
+        return False
+    if form.endswith("/"):
+        return form in text
+    boundary = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-"
+    start = 0
+    while True:
+        index = text.find(form, start)
+        if index < 0:
+            return False
+        before = text[index - 1] if index > 0 else ""
+        after_index = index + len(form)
+        after = text[after_index] if after_index < len(text) else ""
+        if (not before or before not in boundary) and (not after or after not in boundary):
+            return True
+        start = index + 1
+
+
 def protected_reference(command, forms):
     stripped = quoted_stripped(command)
     for form, raw in forms:
-        if form and form.casefold() in stripped:
+        if protected_form_in_text(normalize_word(form), stripped):
             return form, raw
     return None
 
@@ -1530,7 +1561,7 @@ def read_balanced(text, start):
     raise ValueError("unbalanced substitution")
 
 
-def strip_substitutions(text, depth=0):
+def strip_substitutions(text, depth=0, unquoted_heredoc=False):
     # Command substitutions execute, so their bodies are inspected as commands
     # and replaced with a placeholder the outer command does not parse.
     if depth > 8:
@@ -1545,12 +1576,12 @@ def strip_substitutions(text, depth=0):
             out.append(text[index:index + 2])
             index += 2
             continue
-        if char == "\"":
+        if not unquoted_heredoc and char == "\"":
             in_double = not in_double
             out.append(char)
             index += 1
             continue
-        if char == "\x27" and not in_double:
+        if not unquoted_heredoc and char == "\x27" and not in_double:
             end = text.find("\x27", index + 1)
             if end < 0:
                 raise ValueError("unterminated quote")
@@ -1957,7 +1988,7 @@ def word_is_protected(value, ctx, forms):
     normalized = quoted_stripped(value)
     for form, raw in forms:
         form_normalized = normalize_word(form)
-        if form_normalized and form_normalized in normalized:
+        if protected_form_in_text(form_normalized, normalized):
             return form, raw
     base = os.path.basename(normalized.rstrip("/"))
     if base in [name.casefold() for name in UNIQUE_PROTECTED_BASENAMES]:
@@ -2477,7 +2508,7 @@ def analyze_heredoc(doc, depth, env, ctx, forms):
         return analyze_code(body, language, depth + 1, forms)
     if not doc["quoted"]:
         try:
-            _, subs = strip_substitutions(body)
+            _, subs = strip_substitutions(body, unquoted_heredoc=True)
         except ValueError:
             return ""
         for sub in subs:
@@ -3461,7 +3492,7 @@ def target_heredoc_spans(line):
             end = line.find("))", index + 2)
             index = (end + 2) if end >= 0 else (index + 2)
             continue
-        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()") and (
+        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()\x60") and (
                 index + 3 == len(line) or line[index + 3] in " \t"):
             index += 3
             while index < len(line):
@@ -3566,7 +3597,7 @@ def target_read_balanced(text, start):
         index += 1
     raise ValueError("unbalanced substitution")
 
-def target_substitutions(text):
+def target_substitutions(text, unquoted_heredoc=False):
     inner = []
     index = 0
     in_double = False
@@ -3575,11 +3606,11 @@ def target_substitutions(text):
         if char == "\\":
             index += 2
             continue
-        if char == TARGET_DQ:
+        if not unquoted_heredoc and char == TARGET_DQ:
             in_double = not in_double
             index += 1
             continue
-        if char == TARGET_SQ and not in_double:
+        if not unquoted_heredoc and char == TARGET_SQ and not in_double:
             end = text.find(TARGET_SQ, index + 1)
             if end < 0:
                 raise ValueError("unterminated quote")
@@ -3639,7 +3670,7 @@ def clean_target_script(text):
                 clean.append(clean_target_script(body))
             elif not quoted:
                 try:
-                    inner_scripts = target_substitutions(body)
+                    inner_scripts = target_substitutions(body, unquoted_heredoc=True)
                 except ValueError:
                     inner_scripts = []
                 for inner in inner_scripts:
@@ -3725,6 +3756,61 @@ def inspect(script, current, depth=0):
                     raise ValueError("shell script is dynamic")
                 targets.extend(inspect(nested, current, depth + 1))
                 i = j + 1
+                continue
+        if os.path.basename(token) == "env":
+            j = i + 1
+            split_script = ""
+            while j < len(tokens):
+                value = tokens[j]
+                if value == "--":
+                    j += 1
+                    break
+                if value in ("-u", "-C", "--unset", "--chdir"):
+                    j += 2
+                    continue
+                if value in ("-S", "--split-string"):
+                    if j + 1 < len(tokens):
+                        split_script = tokens[j + 1]
+                        j += 2
+                    else:
+                        j += 1
+                    break
+                if value.startswith("--split-string="):
+                    split_script = value.split("=", 1)[1]
+                    j += 1
+                    break
+                if value.startswith("-") and not value.startswith("--") and len(value) > 1:
+                    cursor = 1
+                    while cursor < len(value) and value[cursor] in "i0v":
+                        cursor += 1
+                    if cursor < len(value) and value[cursor] in ("u", "C"):
+                        if cursor + 1 < len(value):
+                            j += 1
+                        else:
+                            j += 2
+                        continue
+                    if cursor < len(value) and value[cursor] == "S":
+                        attached = value[cursor + 1:]
+                        if attached:
+                            split_script = attached
+                            j += 1
+                        elif j + 1 < len(tokens):
+                            split_script = tokens[j + 1]
+                            j += 2
+                        else:
+                            j += 1
+                        break
+                    j += 1
+                    continue
+                if value.startswith("-"):
+                    j += 1
+                    continue
+                break
+            if split_script:
+                remainder = " ".join(tokens[j:])
+                combined = (split_script + " " + remainder).strip() if remainder else split_script
+                targets.extend(inspect(combined, current, depth + 1))
+                i = len(tokens)
                 continue
         if token == "git" or (token.startswith("/") and os.path.basename(token) == "git"):
             target = current

@@ -929,10 +929,29 @@ function protectedForms(root, rigDir, rules) {
   return forms;
 }
 
+function protectedFormInText(form, text) {
+  if (!form) return false;
+  const normalized = normalizeWordJS(form);
+  if (normalized.endsWith("/")) return text.includes(normalized);
+  const boundary = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
+  let start = 0;
+  while (start <= text.length) {
+    const index = text.indexOf(normalized, start);
+    if (index < 0) return false;
+    const before = index > 0 ? text[index - 1] : "";
+    const after = index + normalized.length < text.length ? text[index + normalized.length] : "";
+    if ((!before || !boundary.includes(before)) && (!after || !boundary.includes(after))) {
+      return true;
+    }
+    start = index + 1;
+  }
+  return false;
+}
+
 function protectedReference(command, forms) {
   const stripped = quotedStripped(command);
   for (const entry of forms) {
-    if (entry.form && stripped.includes(entry.form.toLowerCase())) return entry;
+    if (entry.form && protectedFormInText(entry.form, stripped)) return entry;
   }
   return null;
 }
@@ -975,7 +994,7 @@ function wordIsProtected(value, ctx, forms) {
   const normalized = quotedStripped(value);
   for (const entry of forms) {
     const form = normalizeWordJS(entry.form);
-    if (form && normalized.includes(form)) return entry;
+    if (protectedFormInText(form, normalized)) return entry;
   }
   const base = path.basename(normalized.replace(/\/+$/, "")).toLowerCase();
   if ([...UNIQUE_PROTECTED_BASENAMES].some((name) => name.toLowerCase() === base)) {

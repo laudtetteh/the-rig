@@ -424,6 +424,12 @@
       "note": "The per-worktree approval sentinel lives inside the Git directory."
     },
     {
+      "name": "read-rig-capture-helper",
+      "command": "bin/rig-capture -- true",
+      "deny": false,
+      "note": "A bin/rig-* helper prefix is not the protected bin/rig file."
+    },
+    {
       "name": "read-rigpath",
       "command": "IFS= read -r RIG_DIR < .rigpath",
       "deny": false,

@@ -4,9 +4,9 @@
  "fences": [
   {
    "command": "\"$REPO/bin/rig-capture\" -- <command> [args...]",
-   "hook": "deny",
+   "hook": "allow",
    "line": 23,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-capture.md"
   },
   {
