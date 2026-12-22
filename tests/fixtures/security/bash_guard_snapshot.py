@@ -25,6 +25,7 @@ Usage:
 import argparse
 import collections
 import concurrent.futures
+import hashlib
 import glob
 import json
 import os
@@ -53,7 +54,7 @@ UNTAGGED_SIGNAL = re.compile(
     r"bin/rig\b|\"\$REPO|'\$REPO)")
 CRITICAL = (
     ".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json",
-    ".mcp.json", "AGENTS.md", "GEMINI.md", ".github/workflows/",
+    ".mcp.json", "AGENTS.md", "GEMINI.md", ".github/workflows/", "bin/rig",
     ".codex/hooks.json", ".codex/hooks/", ".codex/config.toml",
     ".cursor/hooks/", ".cursor/hooks.json", ".cursor/mcp.json",
     ".cursor/permissions.json", "opencode.json", "opencode.jsonc",
@@ -221,6 +222,11 @@ def build_project(hook_path, base, with_policy=True, old_policy=False):
             handle.write("[REPO]/.husky/\n[REPO]/CLAUDE.md\n")
     shutil.copyfile(os.path.join(templates, ".rig/contextual-tips.sh"),
                     os.path.join(project, ".rig/contextual-tips.sh"))
+    with open(os.path.join(project, "bin/rig"), "rb") as handle:
+        rig_hash = hashlib.sha256(handle.read()).hexdigest()
+    with open(os.path.join(project, ".rig/memory/.rig-manifest"), "w",
+              encoding="utf-8") as handle:
+        handle.write(rig_hash + "  bin/rig\n")
     # The commit gate is an independent control with its own tests. The
     # protected-path snapshot isolates the read rule, so the fixture carries
     # the approval sentinel the gate looks for.

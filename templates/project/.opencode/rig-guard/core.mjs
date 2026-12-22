@@ -12,6 +12,7 @@
 // runtime inside the tested minor line but outside TESTED_VERSIONS as
 // "untested", which is distinct from an absent adapter (#985).
 
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -76,6 +77,7 @@ export const DEFAULT_RULES = [
   "[REPO]/AGENTS.md",
   "[REPO]/GEMINI.md",
   "[REPO]/.github/workflows/",
+  "[REPO]/bin/rig",
   "[REPO]/.codex/hooks.json",
   "[REPO]/.codex/hooks/",
   "[REPO]/.codex/config.toml",
@@ -1312,14 +1314,25 @@ function doctorFixAllowlisted(name, args, ctx) {
   if (!path.isAbsolute(lexical)) lexical = path.join(ctx.cwd || ctx.root, lexical);
   lexical = path.normalize(lexical);
   const trusted = path.join(ctx.root, "bin", "rig");
+  const manifest = path.join(ctx.rigDir, "memory", ".rig-manifest");
   try {
     const info = lstatSync(lexical);
     if (!info.isFile()) return false;
     if (canonicalPath(lexical) !== canonicalPath(trusted)) return false;
     const trustedInfo = lstatSync(trusted);
     if (!trustedInfo.isFile()) return false;
-    const header = readFileSync(trusted, "utf8").slice(0, 4096);
-    return header.includes("readonly RIG_EXIT_USAGE=64");
+    const content = readFileSync(trusted);
+    const manifestText = readFileSync(manifest, "utf8");
+    let expected = null;
+    for (const line of manifestText.split(/\r?\n/)) {
+      const match = /^([0-9a-fA-F]{64})\s+bin\/rig$/.exec(line);
+      if (match) {
+        expected = match[1].toLowerCase();
+        break;
+      }
+    }
+    if (expected === null) return false;
+    return createHash("sha256").update(content).digest("hex") === expected;
   } catch {
     return false;
   }

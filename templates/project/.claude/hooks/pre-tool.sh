@@ -44,6 +44,7 @@ RIG_CRITICAL_RELATIVE=(
   "AGENTS.md"
   "GEMINI.md"
   ".github/workflows/"
+  "bin/rig"
   ".codex/hooks.json"
   ".codex/hooks/"
   ".codex/config.toml"
@@ -506,6 +507,22 @@ def heredoc_spans(line):
             end = line.find("))", index + 3)
             index = (end + 2) if end >= 0 else (index + 3)
             continue
+        if line.startswith("$[", index):
+            end = line.find("]", index + 2)
+            index = (end + 1) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("((", index):
+            end = line.find("))", index + 2)
+            index = (end + 2) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()") and (
+                index + 3 == len(line) or line[index + 3] in " \t"):
+            index += 3
+            while index < len(line):
+                if line.startswith("&&", index) or line.startswith("||", index) or line[index] == ";":
+                    break
+                index += 1
+            continue
         if line.startswith("<<<", index):
             index += 3
             continue
@@ -786,10 +803,28 @@ def commit_in_simple(words):
                 if value == "--":
                     index += 1
                     break
-                if word == "env" and (value in ("-S", "--split-string") or value.startswith("--split-string=")):
-                    split_value = value.split("=", 1)[1] if "=" in value else (
-                        words[index + 1] if index + 1 < len(words) else "")
-                    return ("nested", split_value, False, 0)
+                if word == "env" and value.startswith("-") and not value.startswith("--") and "S" in value[1:]:
+                    position = value.index("S", 1)
+                    attached = value[position + 1:]
+                    if attached:
+                        split_value = attached
+                        next_index = index + 1
+                    else:
+                        split_value = words[index + 1] if index + 1 < len(words) else ""
+                        next_index = index + 2
+                    remainder = " ".join(words[next_index:])
+                    combined = (split_value + " " + remainder).strip() if remainder else split_value
+                    return ("nested", combined, False, 0)
+                if word == "env" and (value == "--split-string" or value.startswith("--split-string=")):
+                    if value == "--split-string":
+                        split_value = words[index + 1] if index + 1 < len(words) else ""
+                        next_index = index + 2
+                    else:
+                        split_value = value.split("=", 1)[1]
+                        next_index = index + 1
+                    remainder = " ".join(words[next_index:])
+                    combined = (split_value + " " + remainder).strip() if remainder else split_value
+                    return ("nested", combined, False, 0)
                 if value in value_options:
                     index += 2
                     continue
@@ -2335,6 +2370,7 @@ def doctor_fix_allowlisted(name, args, ctx):
         lexical = os.path.join(ctx["cwd"], lexical)
     lexical = os.path.normpath(lexical)
     trusted = os.path.join(repo, "bin", "rig")
+    manifest = os.path.join(rig_dir, "memory", ".rig-manifest")
     try:
         info = os.lstat(lexical)
         if not stat.S_ISREG(info.st_mode):
@@ -2344,11 +2380,20 @@ def doctor_fix_allowlisted(name, args, ctx):
         trusted_info = os.lstat(trusted)
         if not stat.S_ISREG(trusted_info.st_mode):
             return False
-        with open(trusted, encoding="utf-8", errors="replace") as handle:
-            header = handle.read(4096)
+        with open(trusted, "rb") as handle:
+            content = handle.read()
+        expected = None
+        with open(manifest, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                fields = line.rstrip("\n").split(None, 1)
+                if len(fields) == 2 and fields[1] == "bin/rig":
+                    expected = fields[0].lower()
+                    break
     except OSError:
         return False
-    return "readonly RIG_EXIT_USAGE=64" in header
+    if expected is None or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return False
+    return hashlib.sha256(content).hexdigest() == expected
 
 
 def check_rig_config(values):
@@ -3408,6 +3453,22 @@ def target_heredoc_spans(line):
             end = line.find("))", index + 3)
             index = (end + 2) if end >= 0 else (index + 3)
             continue
+        if line.startswith("$[", index):
+            end = line.find("]", index + 2)
+            index = (end + 1) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("((", index):
+            end = line.find("))", index + 2)
+            index = (end + 2) if end >= 0 else (index + 2)
+            continue
+        if line.startswith("let", index) and (index == 0 or line[index - 1] in " \t;|&()") and (
+                index + 3 == len(line) or line[index + 3] in " \t"):
+            index += 3
+            while index < len(line):
+                if line.startswith("&&", index) or line.startswith("||", index) or line[index] == ";":
+                    break
+                index += 1
+            continue
         if line.startswith("<<<", index):
             index += 3
             continue
@@ -3471,6 +3532,80 @@ def strip_target_comment(line):
         index += 1
     return "".join(out)
 
+def target_read_balanced(text, start):
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == TARGET_SQ:
+            end = text.find(TARGET_SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if char == TARGET_DQ:
+            index += 1
+            while index < len(text) and text[index] != TARGET_DQ:
+                if text[index] == "\\":
+                    index += 2
+                else:
+                    index += 1
+            if index >= len(text):
+                raise ValueError("unterminated quote")
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise ValueError("unbalanced substitution")
+
+def target_substitutions(text):
+    inner = []
+    index = 0
+    in_double = False
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == TARGET_DQ:
+            in_double = not in_double
+            index += 1
+            continue
+        if char == TARGET_SQ and not in_double:
+            end = text.find(TARGET_SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if text.startswith("$((", index):
+            end = text.find("))", index + 3)
+            if end < 0:
+                raise ValueError("unbalanced arithmetic")
+            index = end + 2
+            continue
+        if text.startswith("$(", index):
+            end = target_read_balanced(text, index + 1)
+            inner.append(text[index + 2:end])
+            index = end + 1
+            continue
+        if char == "`":
+            end = text.find("`", index + 1)
+            if end < 0:
+                raise ValueError("unterminated backtick")
+            inner.append(text[index + 1:end])
+            index = end + 1
+            continue
+        index += 1
+    return inner
+
 def clean_target_script(text):
     lines = text.splitlines()
     clean = []
@@ -3482,17 +3617,33 @@ def clean_target_script(text):
             clean.append(line)
             index += 1
             continue
+        shell_consumer = bool(re.search(
+            r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|dash|ksh|eval)(?=\s|[;<|&()]|$)", line))
         rebuilt = line
         for start, end, _, _, _ in reversed(spans):
             rebuilt = rebuilt[:start] + rebuilt[end:]
         clean.append(rebuilt)
         index += 1
-        for _, _, delimiter, _, strip_tabs in spans:
+        bodies = []
+        for _, _, delimiter, quoted, strip_tabs in spans:
+            body = []
             while index < len(lines):
                 content = lines[index].lstrip("\t") if strip_tabs else lines[index]
                 index += 1
                 if content == delimiter:
                     break
+                body.append(content)
+            bodies.append(("\n".join(body), quoted))
+        for body, quoted in bodies:
+            if shell_consumer:
+                clean.append(clean_target_script(body))
+            elif not quoted:
+                try:
+                    inner_scripts = target_substitutions(body)
+                except ValueError:
+                    inner_scripts = []
+                for inner in inner_scripts:
+                    clean.append(clean_target_script(inner))
     return "\n".join(clean)
 
 def inspect(script, current, depth=0):

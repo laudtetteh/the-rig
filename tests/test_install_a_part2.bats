@@ -82,7 +82,12 @@ _sentinel_check() {
   # Returns 0 (allow) or 1 (block).
   local tool_name="$1"
   local rig_dir="$2"
-  local sentinel="$rig_dir/.git/rig-commit-ok"
+  local sentinel
+  if sentinel="$(git -C "$rig_dir" rev-parse --git-path rig-commit-ok 2>/dev/null)"; then
+    case "$sentinel" in /*) ;; *) sentinel="$rig_dir/$sentinel" ;; esac
+  else
+    sentinel="$rig_dir/.git/rig-commit-ok"
+  fi
 
   if [[ "$tool_name" == "Bash" ]]; then
     # Simulate checking stdin for a git commit command

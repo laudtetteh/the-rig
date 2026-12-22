@@ -44,6 +44,8 @@ setup() {
     "$RIG_DIR/rules/protected-paths.txt"
   cp "$REPO_ROOT/templates/project/.rig/contextual-tips.sh" \
     "$RIG_DIR/contextual-tips.sh"
+  project_rig_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$PROJECT/bin/rig")"
+  printf '%s  bin/rig\n' "$project_rig_hash" > "$RIG_DIR/memory/.rig-manifest"
   printf 'base-branch: main\nhousekeeping: direct-push\nissue-tracking: none\n' \
     > "$PROJECT/CLAUDE.md"
 
@@ -593,6 +595,10 @@ bash \"\$INSTALLER_SRC/install.sh\" --project-only"
   printf '#!/bin/sh\nexit 0\n' > "$evil"
   mv "$PROJECT/bin/rig" "$PROJECT/bin/rig-real"
   ln -s "$evil" "$PROJECT/bin/rig"
+  run_command "bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 2 ]
+  rm "$PROJECT/bin/rig"
+  printf '#!/bin/sh\nreadonly RIG_EXIT_USAGE=64\n' > "$PROJECT/bin/rig"
   run_command "bin/rig doctor fix --check worktree_bootstrap --confirm --json"
   [ "$status" -eq 2 ]
 }

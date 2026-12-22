@@ -48,6 +48,8 @@
 [REPO]/GEMINI.md
 # CI workflows decide what runs with repository credentials.
 [REPO]/.github/workflows/
+# The project dispatcher can apply allowlisted protected repairs.
+[REPO]/bin/rig
 # Provider configuration the installer owns.
 [REPO]/.codex/hooks.json
 [REPO]/.codex/hooks/

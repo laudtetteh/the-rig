@@ -26,7 +26,9 @@ setup() {
   chmod +x "$TEST_PROJECT/bin/rig"
   cp "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" \
     "$TEST_PROJECT/.rig/rules/protected-paths.txt"
-  printf 'abc123  .rig/rules/protected-paths.txt\n' \
+  local rig_hash
+  rig_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$TEST_PROJECT/bin/rig")"
+  printf 'abc123  .rig/rules/protected-paths.txt\n%s  bin/rig\n' "$rig_hash" \
     > "$TEST_PROJECT/.rig/memory/.rig-manifest"
   printf '# Parity snapshot\nshared context\n' \
     > "$TEST_PROJECT/.rig/memory/CONTEXT_SNAPSHOT.md"
@@ -422,11 +424,18 @@ HOOK
   for command in \
     $'# <<EOF\ngit commit -m bypass\nEOF' \
     'echo $((1 << n)); git commit -m bypass' \
+    $'(( 1 << n ))\ngit commit -m bypass' \
+    $'let x=1<<n\ngit commit -m bypass' \
+    $'echo $[1 << n]\ngit commit -m bypass' \
     'sudo -u root git commit -m bypass' \
     'timeout 5 git commit -m bypass' \
     'env -u FOO git commit -m bypass' \
     'nice -n 5 git commit -m bypass' \
-    'sudo -S git commit -m bypass'; do
+    'sudo -S git commit -m bypass' \
+    "env -S'git commit -m bypass'" \
+    "env -iS'git commit -m bypass'" \
+    'env -S git commit -m bypass' \
+    'env --split-string git commit -m bypass'; do
     payload="$(bash_payload "$TEST_PROJECT" "$command")"
     run_claude_pretool_from_settings "$payload"
     [ "$status" -eq 2 ] || { echo "Unexpectedly allowed: $command ($output)" >&3; return 1; }
@@ -438,7 +447,8 @@ HOOK
   local command payload
   for command in \
     "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: real [#593]' # git commit -m fake" \
-    $'cat <<EOF\nline\ngit commit -m fake\nEOF\nRIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\''; do
+    $'cat <<EOF\nline\ngit commit -m fake\nEOF\nRIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\'' \
+    $'cat <<EOF\n$(RIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\')\nEOF'; do
     touch "$(approval_path "$TEST_PROJECT")"
     payload="$(bash_payload "$TEST_PROJECT" "$command")"
     run_claude_pretool_from_settings "$payload"
