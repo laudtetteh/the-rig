@@ -56,6 +56,8 @@ Why The Rig is built the way it is. Each entry covers what was decided, what was
 
 **Tradeoff accepted:** Structured write protection requires the provider hook system. Agent tagging is explicit: the provider cannot reliably identify all agent Bash subprocesses. The early hook rejects visible unmarked commits, but a generated or dynamically assembled unmarked command can bypass static detection. The hookless fallback is limited to visible commands. Git hooks depend on installation and can be skipped with `--no-verify`, `-c core.hooksPath=/dev/null`, or Husky's skip mechanism; they do not make commits physically impossible.
 
+**Updated (2026-12-22, #1178):** The Bash read-intent guard allowlists only the documented trusted installer invocation — `bash "$INSTALLER_SRC/install.sh"` or a script named `install.sh` inside a verified Rig installer checkout (regular file, `VERSION`, `templates/project`, installer header) — and the exact documented `bin/rig doctor fix --check <worktree_bootstrap|codex_skill_parity>` forms with optional `--json`/`--confirm`. Arbitrary scripts, oversized untrusted scripts, unknown `--check` values, duplicate flags, untrusted `rig` paths, and protected writes outside those allowlisted flows remain blocked. The OpenCode guard core mirrors the same allowlist.
+
 ---
 
 ## 5. Task files as the plan, not the chat

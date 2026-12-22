@@ -456,7 +456,7 @@ PY
     "sed 'e id' CLAUDE.md"
     "awk -f /tmp/program.awk CLAUDE.md"
     "sort -o.mcp.json CLAUDE.md"
-    "bin/rig doctor fix --check worktree_bootstrap --confirm"
+    "bin/rig doctor fix --check claude_commands --confirm --json"
     "tee \$'\\x2e'mcp.json"
     "tee .mcp.jso?"
     "bash scripts/writer.sh CLAUDE.md"
@@ -542,6 +542,9 @@ PY
     'python3 "$REPO/bin/rig-tracker-config.py" show "$REPO/CLAUDE.md"' \
     'python3 -c '\''print(open("CLAUDE.md").read())'\''' \
     'bin/rig doctor --json' \
+    'bin/rig doctor fix --check worktree_bootstrap --json' \
+    'bin/rig doctor fix --check codex_skill_parity --confirm --json' \
+    'bash "$INSTALLER_SRC/install.sh" --project-only --strategy agent-plan' \
     'bash scripts/reader.sh CLAUDE.md' \
     'cat .mcp.json' \
     'head -n 1 CLAUDE.md'; do
@@ -551,6 +554,39 @@ PY
       return 1
     }
   done
+}
+
+@test "pre-tool allows only trusted installer and documented doctor-fix forms" {
+  local valid="$BATS_TEST_TMPDIR/valid-installer" bad="$BATS_TEST_TMPDIR/bad-installer" linkdir="$BATS_TEST_TMPDIR/link-installer" big="$BATS_TEST_TMPDIR/large.sh"
+  mkdir -p "$valid/templates/project" "$valid/installer" "$bad" "$linkdir/templates/project"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee .mcp.json\n' > "$valid/install.sh"
+  printf '1.41.0\n' > "$valid/VERSION"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee .mcp.json\n' > "$bad/install.sh"
+  printf '1.41.0\n' > "$bad/VERSION"
+  printf '1.41.0\n' > "$linkdir/VERSION"
+  ln -s "$valid/install.sh" "$linkdir/install.sh"
+  python3 -c 'open(__import__("sys").argv[1], "w").write("#!/usr/bin/env bash\n" + "x" * 512100)' "$big"
+
+  run_command "bash '$valid/install.sh' --project-only --strategy agent-plan"
+  [ "$status" -eq 0 ]
+  run_command "INSTALLER_SRC='$valid'
+bash \"\$INSTALLER_SRC/install.sh\" --project-only"
+  [ "$status" -eq 0 ]
+  run_command "bash '$bad/install.sh' --project-only"
+  [ "$status" -eq 2 ]
+  run_command "bash '$linkdir/install.sh' --project-only"
+  [ "$status" -eq 2 ]
+  run_command "INSTALLER_SRC='$bad'
+bash \"\$INSTALLER_SRC/install.sh\" --project-only"
+  [ "$status" -eq 2 ]
+  run_command "bash '$big'"
+  [ "$status" -eq 2 ]
+  run_command "bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 0 ]
+  run_command "bin/rig doctor fix --check claude_commands --confirm --json"
+  [ "$status" -eq 2 ]
+  run_command "/tmp/evil/bin/rig doctor fix --check worktree_bootstrap --confirm --json"
+  [ "$status" -eq 2 ]
 }
 
 # ── Cost: ordinary work adds no interpreter spawn ───────────────────────────
@@ -667,6 +703,9 @@ const allowed = [
   "git add .claude/commands/rig-task.md",
   "python3 -c 'print(open(\"CLAUDE.md\").read())'",
   "bin/rig doctor --json",
+  "bin/rig doctor fix --check worktree_bootstrap --json",
+  "bin/rig doctor fix --check codex_skill_parity --confirm --json",
+  'bash "$INSTALLER_SRC/install.sh" --project-only --strategy agent-plan',
 ]
 for (const command of allowed) {
   const result = decide(command)
@@ -682,7 +721,9 @@ const denied = [
   "cd .claude/hooks && tee notes.txt",
   "sed 'w .mcp.json' CLAUDE.md",
   "sort -o.mcp.json CLAUDE.md",
-  "bin/rig doctor fix --check worktree_bootstrap",
+  "bin/rig doctor fix --check claude_commands --confirm --json",
+  "bin/rig doctor fix --check worktree_bootstrap --confirm --confirm --json",
+  'bash "$OTHER/install.sh" --project-only',
   "tee .mcp.jso?",
   "tee $'\\x2e'mcp.json",
 ]

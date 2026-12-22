@@ -684,9 +684,9 @@
   },
   {
    "command": "AGENT_PLAN_JSON=$(bash \"$INSTALLER_SRC/install.sh\" --project-only \\\n  --target \"$REPO\" \"${TRACKING_ARGS[@]}\" --base-branch \"$BASE_BRANCH\" \\\n  --strategy agent-plan)\nAGENT_PLAN_STATUS=$?",
-   "hook": "deny",
+   "hook": "allow",
    "line": 869,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
   {
@@ -880,9 +880,9 @@
   },
   {
    "command": "# rig-self-upgrade 4a: refresh the global layer through install.sh\nif [[ \"${HAVE_GLOBAL:-false}\" != true ]]; then\n  echo \"Global refresh: no global layer installed (skipping)\"\nelse\n  if [[ \"${CLAUDE_GLOBAL:-false}\" == true && \"${CODEX_GLOBAL:-false}\" == true ]]; then\n    GLOBAL_SELECTION=\"both\"\n  elif [[ \"${CLAUDE_GLOBAL:-false}\" == true ]]; then\n    GLOBAL_SELECTION=\"claude\"\n  else\n    GLOBAL_SELECTION=\"codex\"\n  fi\n  if bash \"$INSTALLER_SRC/install.sh\" --global-only \\\n      --global-agent \"$GLOBAL_SELECTION\" --strategy agent-upgrade; then\n    GLOBAL_REFRESH_STATUS=0\n  else\n    GLOBAL_REFRESH_STATUS=$?\n  fi\n  case \"$GLOBAL_REFRESH_STATUS\" in\n    0) GLOBAL_UPDATED+=(\"global layer: $GLOBAL_LAYERS\") ;;\n    3) GLOBAL_UPDATED+=(\"global layer: refreshed; customized files need review (see the installer's conflicts[] above)\") ;;\n    *) echo \"⚠️ Global refresh failed (exit $GLOBAL_REFRESH_STATUS); the installed global files were left as they were.\" ;;\n  esac\nfi",
-   "hook": "deny",
+   "hook": "allow",
    "line": 1848,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
   {
@@ -929,9 +929,9 @@
   },
   {
    "command": "REPAIR_ARGS=()\n[[ \"$FEATURE_DOCS\" == true ]] && REPAIR_ARGS+=(--feature-docs)\n[[ \"$CONTRIBUTE\" == true ]] && REPAIR_ARGS+=(--contribute)\nbash \"$INSTALLER_SRC/install.sh\" --project-only --target \"$REPO\" \\\n  \"${TRACKING_ARGS[@]}\" --base-branch \"$BASE_BRANCH\" \\\n  ${REPAIR_ARGS[@]+\"${REPAIR_ARGS[@]}\"} --strategy agent-upgrade",
-   "hook": "deny",
+   "hook": "allow",
    "line": 2077,
-   "opencode": "deny",
+   "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
   {

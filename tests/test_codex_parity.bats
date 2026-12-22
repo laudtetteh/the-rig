@@ -555,6 +555,27 @@ HOOK
   [ -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
 }
 
+@test "Codex adapter allows documented installer and doctor-fix paths" {
+  local valid="$TEST_ROOT/valid-installer" command payload
+  mkdir -p "$valid/templates/project" "$valid/installer"
+  printf '#!/usr/bin/env bash\n# The Rig installer\ntee CLAUDE.md\n' > "$valid/install.sh"
+  printf '1.41.0\n' > "$valid/VERSION"
+  for command in \
+    "bin/rig doctor fix --check worktree_bootstrap --json" \
+    "bin/rig doctor fix --check codex_skill_parity --confirm --json" \
+    "bash '$valid/install.sh' --project-only --strategy agent-plan"; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_codex_adapter "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked: $command ($output)" >&3; return 1; }
+  done
+  payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bin/rig doctor fix --check claude_commands --confirm --json"}}'
+  run_codex_adapter "$payload"
+  [ "$status" -eq 2 ]
+  payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bash /tmp/evil/install.sh"}}'
+  run_codex_adapter "$payload"
+  [ "$status" -eq 2 ]
+}
+
 @test "Codex adapter blocks plain unmarked Bash commit" {
   payload='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m example"}}'
   run_codex_adapter "$payload"

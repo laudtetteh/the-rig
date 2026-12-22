@@ -12,7 +12,7 @@
 // runtime inside the tested minor line but outside TESTED_VERSIONS as
 // "untested", which is distinct from an absent adapter (#985).
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -425,6 +425,8 @@ const FIND_WRITE_ACTIONS = [
 const RIG_READ_HELPERS = new Set(["_diff_tpl"]);
 const RIG_SESSION_READ = new Set(["list", "current", "resolve", "index",
                                   "doctor", "legacy"]);
+const DOCTOR_FIX_CHECKS = new Set(["worktree_bootstrap", "codex_skill_parity"]);
+const SHELL_INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 const PY_WRITE_CALL = /\bwrite_text\s*\(|\bwrite_bytes\s*\(|\bunlink\s*\(|\brmtree\s*\(|\brename\s*\(|\breplace\s*\(|\bremove\s*\(|\brmdir\s*\(|\bmkdir\s*\(|\bmakedirs\s*\(|\bchmod\s*\(|\bchown\s*\(|\bsystem\s*\(|\bpopen\s*\(|\bos\.exec|\bexec\s*\(|\beval\s*\(/;
 const PY_OPEN_WRITE = /\bopen\s*\([^()\n]{0,300}?,\s*["'][^"']*[wax+][^"']*["']/;
@@ -1276,6 +1278,39 @@ function checkGit(values, ctx) {
   }
 }
 
+function doctorFixAllowlisted(name, args, ctx) {
+  const values = wordsOf(args);
+  if (values.length < 2 || values[0] !== "doctor" || values[1] !== "fix") return false;
+  let checkName = null;
+  let confirmSeen = false;
+  let jsonSeen = false;
+  let index = 2;
+  while (index < values.length) {
+    const value = values[index];
+    if (value === "--check") {
+      if (checkName !== null || index + 1 >= values.length) return false;
+      checkName = values[index + 1];
+      if (!DOCTOR_FIX_CHECKS.has(checkName)) return false;
+      index += 2;
+      continue;
+    }
+    if (value === "--confirm") {
+      if (confirmSeen) return false;
+      confirmSeen = true;
+    } else if (value === "--json") {
+      if (jsonSeen) return false;
+      jsonSeen = true;
+    } else {
+      return false;
+    }
+    index += 1;
+  }
+  if (checkName === null) return false;
+  const resolved = resolveWord(name, ctx);
+  if (resolved === null) return false;
+  return resolved === canonicalPath(path.join(ctx.root, "bin", "rig"));
+}
+
 function checkRigCli(values) {
   if (!values.length) throw new Error("bin/rig without a subcommand");
   if (["--version", "--help", "-h", "version", "help"].includes(values[0])) return;
@@ -1364,6 +1399,38 @@ function analyzeHeredoc(doc, depth, env, ctx) {
   return "";
 }
 
+function unresolvedInstallerWord(word) {
+  const cleaned = String(word).replace(/^['"]|['"]$/g, "");
+  return ["INSTALLER_SRC", "RIG_INSTALLER_SRC"].some((name) =>
+    cleaned === "$" + name + "/install.sh" || cleaned === "${" + name + "}/install.sh");
+}
+
+function trustedInstallerScript(word, env, ctx) {
+  const expanded = expandWord(word, env, ctx);
+  if (expanded.unknown || expanded.value.includes("$") || expanded.value.includes("`")) return false;
+  let value = expanded.value;
+  if (value === "~") value = homedir();
+  else if (value.startsWith("~/")) value = path.join(homedir(), value.slice(2));
+  if (!path.isAbsolute(value)) {
+    if (ctx.cwd == null) return false;
+    value = path.join(ctx.cwd, value);
+  }
+  const lexical = path.normalize(value);
+  try {
+    const info = lstatSync(lexical);
+    if (!info.isFile()) return false;
+    const real = realpathSync(lexical);
+    const root = path.dirname(real);
+    if (path.basename(real) !== "install.sh") return false;
+    if (!statSync(path.join(root, "templates", "project")).isDirectory()) return false;
+    if (!statSync(path.join(root, "VERSION")).isFile()) return false;
+    const header = readFileSync(real, "utf8").slice(0, 4096);
+    return header.includes("The Rig installer");
+  } catch {
+    return false;
+  }
+}
+
 function checkInterpreter(name, args, ctx, env, depth) {
   const values = wordsOf(args);
   if (values.length && values[0] === "-") return "";
@@ -1380,7 +1447,7 @@ function checkInterpreter(name, args, ctx, env, depth) {
     if (name === "node" && ["-e", "--eval", "-p", "--print"].includes(value)) {
       return analyzeCode(values[index + 1] || "", "javascript", depth + 1, ctx);
     }
-    if (["bash", "sh", "zsh", "dash", "ksh"].includes(name) && value === "-c") {
+    if (SHELL_INTERPRETERS.has(name) && value === "-c") {
       return analyzeScript(values[index + 1] || "", depth + 1, env, ctx);
     }
     if (value === "-") return "";
@@ -1389,6 +1456,14 @@ function checkInterpreter(name, args, ctx, env, depth) {
   if (index >= values.length) return "interpreter without a script";
   const script = values[index];
   if (script === "-") return "";
+  if (SHELL_INTERPRETERS.has(name)) {
+    const expanded = expandWord(script, env, ctx);
+    if (expanded.unknown) {
+      if (unresolvedInstallerWord(script)) return "";
+    } else if (trustedInstallerScript(script, env, ctx)) {
+      return "";
+    }
+  }
   const resolved = resolveWord(script, ctx);
   if (resolved === null) return "unresolved script path";
   const content = readScript(resolved);
@@ -1685,7 +1760,10 @@ function checkSimple(stmt, ctx, env, depth) {
   if (base === "rig" || name === "bin/rig" || name === "./bin/rig" || name.endsWith("/bin/rig")) {
     const values = wordsOf(args);
     if (values[0] === "doctor" && values[1] === "fix") {
-      throw new Error("bin/rig doctor fix writes protected files");
+      if (!doctorFixAllowlisted(name, args, ctx)) {
+        throw new Error("bin/rig doctor fix writes protected files");
+      }
+      return;
     }
     if (scope) checkRigCli(values);
     return;
@@ -1979,6 +2057,10 @@ function protectedAccess(command, { root, rigDir, rules, cwd }) {
   const forms = protectedForms(root, rigDir, rules);
   const ctx = { root, rigDir, rules, forms, cwd, substitutions: [], tainted: new Set() };
   const seed = { REPO: root, RIG_DIR: rigDir, PWD: cwd, HOME: homedir(), TMPDIR: "/tmp" };
+  const env = globalThis.process?.env || {};
+  for (const envName of ["INSTALLER_SRC", "RIG_INSTALLER_SRC"]) {
+    if (env[envName]) seed[envName] = env[envName];
+  }
   let reason = "";
   try {
     reason = analyzeScript(command, 0, seed, ctx);

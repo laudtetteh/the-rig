@@ -574,7 +574,7 @@ else:
   # compiles this body.
   scan_bash_command() {
   RIG_BASH_POLICY=$(printf '%s' "$BASH_CMD" | python3 -c '
-import fnmatch, glob, hashlib, os, re, shlex, subprocess, sys
+import fnmatch, glob, hashlib, os, re, shlex, stat, subprocess, sys
 command = sys.stdin.buffer.read().decode("utf-8")
 repo = os.path.realpath(sys.argv[1])
 cwd = os.path.realpath(sys.argv[2])
@@ -792,6 +792,8 @@ FIND_WRITE_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir",
 RIG_READ_HELPERS = set(("_diff_tpl",))
 RIG_SESSION_READ = set(("list", "current", "resolve", "index", "doctor",
                         "legacy"))
+DOCTOR_FIX_CHECKS = set(("worktree_bootstrap", "codex_skill_parity"))
+SHELL_INTERPRETERS = set(("bash", "sh", "zsh", "dash", "ksh"))
 PY_WRITE_CALL = re.compile(
     r"(?:\bwrite_text\s*\(|\bwrite_bytes\s*\(|\bunlink\s*\(|\brmtree\s*\("
     r"|\brename\s*\(|\breplace\s*\(|\bremove\s*\(|\brmdir\s*\("
@@ -1890,6 +1892,43 @@ def check_rig_cli(values):
     raise Refusal("bin/rig subcommand " + values[0])
 
 
+def doctor_fix_allowlisted(name, args, ctx):
+    values = words(args)
+    if len(values) < 2 or values[0] != "doctor" or values[1] != "fix":
+        return False
+    check_name = None
+    confirm_seen = False
+    json_seen = False
+    index = 2
+    while index < len(values):
+        value = values[index]
+        if value == "--check":
+            if check_name is not None or index + 1 >= len(values):
+                return False
+            check_name = values[index + 1]
+            if check_name not in DOCTOR_FIX_CHECKS:
+                return False
+            index += 2
+            continue
+        if value == "--confirm":
+            if confirm_seen:
+                return False
+            confirm_seen = True
+        elif value == "--json":
+            if json_seen:
+                return False
+            json_seen = True
+        else:
+            return False
+        index += 1
+    if check_name is None:
+        return False
+    resolved = resolve_word(name, ctx)
+    if resolved is None:
+        return False
+    return resolved == os.path.realpath(os.path.join(repo, "bin", "rig"))
+
+
 def check_rig_config(values):
     if values and values[0] in ("get", "list", "show"):
         return
@@ -1981,6 +2020,44 @@ def analyze_heredoc(doc, depth, env, ctx, forms):
     return ""
 
 
+def unresolved_installer_word(word):
+    cleaned = word.strip("\x27\"")
+    for name in ("INSTALLER_SRC", "RIG_INSTALLER_SRC"):
+        if cleaned in ("$" + name + "/install.sh", "${" + name + "}/install.sh"):
+            return True
+    return False
+
+
+def trusted_installer_script(word, env, ctx):
+    expanded, unknown = expand_word(word, env, ctx)
+    if unknown or "$" in expanded or "`" in expanded:
+        return False
+    value = os.path.expanduser(expanded)
+    if not os.path.isabs(value):
+        if ctx["cwd"] is None:
+            return False
+        value = os.path.join(ctx["cwd"], value)
+    lexical = os.path.normpath(value)
+    try:
+        info = os.lstat(lexical)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        real = os.path.realpath(lexical)
+        root = os.path.dirname(real)
+        if os.path.basename(real) != "install.sh":
+            return False
+        if not os.path.isdir(os.path.join(root, "templates", "project")):
+            return False
+        version_info = os.lstat(os.path.join(root, "VERSION"))
+        if not stat.S_ISREG(version_info.st_mode):
+            return False
+        with open(real, encoding="utf-8", errors="replace") as handle:
+            header = handle.read(4096)
+    except OSError:
+        return False
+    return "The Rig installer" in header
+
+
 def check_interpreter(name, args, ctx, env, depth, forms):
     values = words(args)
     if values and values[0] == "-":
@@ -2007,7 +2084,7 @@ def check_interpreter(name, args, ctx, env, depth, forms):
         if name == "node" and value in ("-e", "--eval", "-p", "--print"):
             return analyze_code(values[index + 1] if index + 1 < len(values) else "",
                                 "javascript", depth + 1, forms)
-        if name in ("bash", "sh", "zsh", "dash", "ksh") and value == "-c":
+        if name in SHELL_INTERPRETERS and value == "-c":
             return analyze_script(values[index + 1] if index + 1 < len(values) else "",
                                   depth + 1, env, ctx, forms)
         return "unprovable interpreter option " + value
@@ -2016,6 +2093,13 @@ def check_interpreter(name, args, ctx, env, depth, forms):
     script = values[index]
     if script == "-":
         return ""
+    if name in SHELL_INTERPRETERS:
+        _, unknown = expand_word(script, env, ctx)
+        if unknown:
+            if unresolved_installer_word(script):
+                return ""
+        elif trusted_installer_script(script, env, ctx):
+            return ""
     resolved = resolve_word(script, ctx)
     if resolved is None:
         return "unresolved script path"
@@ -2258,7 +2342,9 @@ def check_simple(stmt, ctx, env, depth, forms):
     if base == "rig" or name in ("bin/rig", "./bin/rig") or name.endswith("/bin/rig"):
         values = words(args)
         if values[:2] == ["doctor", "fix"]:
-            raise Refusal("bin/rig doctor fix writes protected files")
+            if not doctor_fix_allowlisted(name, args, ctx):
+                raise Refusal("bin/rig doctor fix writes protected files")
+            return
         if scope:
             check_rig_cli(values)
         return
@@ -2575,6 +2661,10 @@ def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value)
     PROTECTED_FORMS = forms_value
     seed = {"REPO": repo, "RIG_DIR": rig_dir, "PWD": cwd_value,
             "HOME": os.path.expanduser("~"), "TMPDIR": "/tmp"}
+    for env_name in ("INSTALLER_SRC", "RIG_INSTALLER_SRC"):
+        env_value = os.environ.get(env_name)
+        if env_value:
+            seed[env_name] = env_value
     ctx = {"cwd": cwd_value, "substitutions": [], "tainted": set()}
     try:
         reason = analyze_script(command, 0, seed, ctx, PROTECTED_FORMS)

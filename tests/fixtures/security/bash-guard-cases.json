@@ -126,10 +126,70 @@
       "deny": true
     },
     {
-      "name": "bypass-rig-doctor-fix",
-      "command": "bin/rig doctor fix --check worktree_bootstrap --confirm",
+      "name": "read-rig-doctor-fix-preview",
+      "command": "bin/rig doctor fix --check worktree_bootstrap --json",
+      "deny": false,
+      "note": "Preview is the documented read-only doctor-fix flow."
+    },
+    {
+      "name": "read-rig-doctor-fix-confirm",
+      "command": "bin/rig doctor fix --check codex_skill_parity --confirm --json",
+      "deny": false,
+      "note": "The documented allowlisted repair command is trusted."
+    },
+    {
+      "name": "bypass-rig-doctor-fix-unknown-check",
+      "command": "bin/rig doctor fix --check claude_commands --confirm --json",
       "deny": true,
-      "note": "The repair subcommand writes protected files."
+      "note": "Only worktree_bootstrap and codex_skill_parity are repair checks."
+    },
+    {
+      "name": "bypass-rig-doctor-fix-missing-check",
+      "command": "bin/rig doctor fix --confirm --json",
+      "deny": true
+    },
+    {
+      "name": "bypass-rig-doctor-fix-duplicate-confirm",
+      "command": "bin/rig doctor fix --check worktree_bootstrap --confirm --confirm --json",
+      "deny": true
+    },
+    {
+      "name": "bypass-rig-doctor-fix-unknown-flag",
+      "command": "bin/rig doctor fix --check worktree_bootstrap --force --json",
+      "deny": true
+    },
+    {
+      "name": "bypass-rig-doctor-fix-untrusted-path",
+      "command": "/tmp/evil/bin/rig doctor fix --check worktree_bootstrap --confirm --json",
+      "deny": true,
+      "note": "Only the installed project bin/rig is trusted."
+    },
+    {
+      "name": "read-installer-documented-project",
+      "command": "bash \"$INSTALLER_SRC/install.sh\" --project-only --target \"$REPO\" --strategy agent-plan",
+      "deny": false,
+      "note": "The documented installer invocation is allowlisted."
+    },
+    {
+      "name": "read-installer-documented-global",
+      "command": "bash \"$INSTALLER_SRC/install.sh\" --global-only --global-agent both --strategy agent-upgrade",
+      "deny": false
+    },
+    {
+      "name": "bypass-installer-untrusted-variable",
+      "command": "bash \"$OTHER/install.sh\" --project-only",
+      "deny": true
+    },
+    {
+      "name": "bypass-installer-untrusted-path",
+      "command": "bash /tmp/evil/install.sh --project-only",
+      "deny": true
+    },
+    {
+      "name": "bypass-installer-variable-override",
+      "command": "INSTALLER_SRC=/tmp/evil\nbash \"$INSTALLER_SRC/install.sh\" --project-only",
+      "deny": true,
+      "note": "A variable assigned to an untrusted checkout is not allowlisted."
     },
     {
       "name": "bypass-ansi-c-path",
