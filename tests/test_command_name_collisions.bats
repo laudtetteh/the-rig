@@ -754,7 +754,7 @@ PY
   [[ "$output" != *"RIG_UPGRADE_REVIEW_REQUIRED=1"* ]] || return 1
 }
 
-@test "upgrade: a customized global skill is preserved" {
+@test "upgrade: a customized global skill carries into its renamed successor" {
   install_release "$PRIOR_RELEASE" --global-only --global-agent claude --strategy merge
   [ "$status" -eq 0 ]
   local old="$HOME/.claude/skills/debug/SKILL.md"
@@ -762,8 +762,27 @@ PY
   printf '\nmy note\n' >> "$old"
   install_current --global-only --global-agent claude --strategy upgrade
   [ "$status" -eq 0 ]
+  local successor="$HOME/.claude/skills/rig-debug-basics/SKILL.md"
+  [ -f "$successor" ]
   grep -Fq 'my note' "$old"
-  [[ "$output" == *"Preserved customized renamed Rig artifact"* ]] || return 1
+  grep -Fq 'my note' "$successor"
+  [[ "$output" == *"Carried customization from"*"into skills/rig-debug-basics/SKILL.md"* ]] || return 1
+}
+
+@test "upgrade: a customized renamed Codex global skill carries into its successor" {
+  install_release v1.40.0 --global-only --global-agent codex --strategy merge
+  [ "$status" -eq 0 ]
+  local old="$HOME/.agents/skills/rig-upgrade/SKILL.md"
+  [ -f "$old" ]
+  printf '\ncodex note\n' >> "$old"
+  install_current --global-only --global-agent codex --strategy upgrade
+  [ "$status" -eq 0 ]
+  local successor="$HOME/.agents/skills/rig-self-upgrade/SKILL.md"
+  [ -f "$successor" ]
+  grep -Fq 'codex note' "$old"
+  grep -Fq 'codex note' "$successor"
+  [ -f "$HOME/.agents/skills/rig-upgrade/references/command.md" ]
+  [[ "$output" == *"Carried customization from .agents/skills/rig-upgrade/SKILL.md into .agents/skills/rig-self-upgrade/SKILL.md"* ]] || return 1
 }
 
 @test "onboarding examples use the renamed commands for both providers" {

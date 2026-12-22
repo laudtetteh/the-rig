@@ -80,10 +80,14 @@ import sys
 import tempfile
 
 TEMPLATE_ROOT = "templates/project"
+GLOBAL_TEMPLATE_ROOT = "templates/global"
+GLOBAL_COMMANDS_DIR = "templates/global/commands"
+GLOBAL_SKILLS_DIR = "templates/global/skills"
 GENERATOR_PATH = "installer/generate-codex-skills.py"
 COMMANDS_DIR = "templates/project/.claude/commands"
 _TAG_PATTERN = re.compile(r"^v(\d+)(?:\.(\d+))*$")
 _SKILL_PREFIXES = (".agents/skills/", ".codex/skills/")
+LAYERS = ("project", "claude-global", "codex-global")
 LEGACY_MAX_LINE_COMPARISONS = 16384
 
 
@@ -307,13 +311,38 @@ def sha256(data):
 
 # ── candidate production ──────────────────────────────────────────────────────
 
-def is_generated_skill(rel):
-    return rel.startswith(_SKILL_PREFIXES)
+def is_generated_skill(rel, layer="project"):
+    if layer == "project":
+        return rel.startswith(_SKILL_PREFIXES)
+    if layer == "claude-global":
+        return bool(re.fullmatch(r"skills/[^/]+/SKILL\.md", rel))
+    if layer == "codex-global":
+        normalized = rel
+        for prefix in (".agents/", ".codex/"):
+            if normalized.startswith(prefix):
+                normalized = normalized[len(prefix):]
+                break
+        return normalized.startswith("skills/")
+    return False
 
 
-def skill_command_name(rel):
+def skill_command_name(rel, layer="project"):
     """`.agents/skills/wrap/SKILL.md` -> ('wrap', 'SKILL.md')."""
-    for prefix in _SKILL_PREFIXES:
+    if layer == "claude-global":
+        match = re.fullmatch(r"skills/([^/]+)/SKILL\.md", rel)
+        if match:
+            return match.group(1), "SKILL.md"
+        raise Refusal(
+            "generated skill path has no <name>/<artifact> shape: %s" % rel,
+            repair_guidance=(
+                "Only generated skill artifacts under a skill directory "
+                "can be reproduced from a historical global template."
+            ),
+        )
+    prefixes = _SKILL_PREFIXES
+    if layer == "codex-global":
+        prefixes = (".agents/skills/", ".codex/skills/", "skills/")
+    for prefix in prefixes:
         if rel.startswith(prefix):
             remainder = rel[len(prefix):]
             name, _, inner = remainder.partition("/")
@@ -351,17 +380,126 @@ def require_safe_rel(rel):
         )
 
 
-def template_path_for(rel):
+def template_path_for(rel, layer="project"):
     """Map an installed relative path to its template path in the source tree."""
-    return "%s/%s" % (TEMPLATE_ROOT, rel)
+    if layer == "project":
+        return "%s/%s" % (TEMPLATE_ROOT, rel)
+    if layer == "claude-global":
+        if rel.startswith("commands/"):
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, "commands/" + rel[len("commands/"):])
+        if rel.startswith("rig-rules/"):
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, "rig-rules/" + rel[len("rig-rules/"):])
+        if rel == "VIBE.md":
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, "rig/VIBE.md")
+        if rel.startswith("bin/"):
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, "bin/" + rel[len("bin/"):])
+        if rel.startswith("skills/") and rel.endswith(".md") \
+                and "/" not in rel[len("skills/"):]:
+            # Legacy flat Claude skill copied before the directory layout.
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, rel)
+        return None
+    if layer == "codex-global":
+        if rel in (".agents/rig/global.md", "rig/global.md"):
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, "rig/global.md")
+        if rel in (".agents/rig/VIBE.md", "rig/VIBE.md"):
+            return "%s/%s" % (GLOBAL_TEMPLATE_ROOT, "rig/VIBE.md")
+        for prefix in (".agents/rig-rules/", "rig-rules/", ".claude/rig-rules/"):
+            if rel.startswith(prefix):
+                return "%s/%s" % (GLOBAL_TEMPLATE_ROOT,
+                                  "rig-rules/" + rel[len(prefix):])
+        for prefix in (".agents/bin/", "bin/"):
+            if rel.startswith(prefix):
+                return "%s/%s" % (GLOBAL_TEMPLATE_ROOT,
+                                  "bin/" + rel[len(prefix):])
+        return None
+    return None
 
 
-def copied_candidate(source_repo, tag, rel):
-    return show(source_repo, tag, template_path_for(rel))
+def copied_candidate(source_repo, tag, rel, layer="project"):
+    template = template_path_for(rel, layer)
+    return show(source_repo, tag, template) if template else None
+
+
+def claude_global_skill(raw, name):
+    """Replay the installer's Claude global skill generation for one template."""
+    if raw is None:
+        return None
+    try:
+        body = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    body = body.replace(f"~/.claude/skills/{name}.md",
+                        f"~/.claude/skills/{name}/SKILL.md")
+    trigger = re.search(r"^> Triggered by: (.+)$", body, re.M)
+    description = f"Run The Rig {name} workflow"
+    if trigger:
+        description += f" when asked {trigger.group(1)}"
+    return (
+        f"---\nname: {name}\ndescription: {json.dumps(description)}\n---\n\n{body}"
+    ).encode("utf-8")
+
+
+def tree_markdown_files(source_repo, tag, directory):
+    """Markdown file names directly under `directory` at `tag`."""
+    rc, listing = git(source_repo, "ls-tree", "--name-only",
+                      "%s:%s" % (tag, directory))
+    if rc != 0:
+        return []
+    return sorted(
+        n for n in listing.decode("utf-8", "replace").split("\n")
+        if n.endswith(".md")
+    )
+
+
+def generated_global_candidate(source_repo, tag, rel, seen_sources, upstream=None):
+    """Reproduce one generated Codex global-layer artifact at `tag`."""
+    name, inner = skill_command_name(rel, "codex-global")
+    generator = show(source_repo, tag, GENERATOR_PATH)
+    if generator is None:
+        return None
+    command_files = tree_markdown_files(source_repo, tag, GLOBAL_COMMANDS_DIR)
+    skill_files = tree_markdown_files(source_repo, tag, GLOBAL_SKILLS_DIR)
+    if ("%s.md" % name) not in command_files \
+            and ("%s.md" % name) not in skill_files:
+        return None
+    seen_sources.append(tag)
+    workdir = tempfile.mkdtemp(prefix=".rig-histbase-global.")
+    try:
+        generator_file = os.path.join(workdir, "generate-codex-skills.py")
+        with open(generator_file, "wb") as handle:
+            handle.write(generator)
+        commands_dir = os.path.join(workdir, "commands")
+        os.makedirs(commands_dir)
+        sources = []
+        for filename in command_files:
+            blob = show(source_repo, tag,
+                        "%s/%s" % (GLOBAL_COMMANDS_DIR, filename))
+            if blob is None:
+                continue
+            path = os.path.join(commands_dir, filename)
+            with open(path, "wb") as handle:
+                handle.write(blob)
+            sources.append(path)
+        skills_dir = os.path.join(workdir, "global-skills")
+        os.makedirs(skills_dir)
+        for filename in skill_files:
+            blob = show(source_repo, tag,
+                        "%s/%s" % (GLOBAL_SKILLS_DIR, filename))
+            if blob is None:
+                continue
+            with open(os.path.join(skills_dir, filename), "wb") as handle:
+                handle.write(blob)
+        return replay_generator_sources(
+            generator_file, sorted(sources), name, inner,
+            base_branch="main", upstream=upstream,
+            global_skills_dir=skills_dir,
+        )
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 def generated_candidate(source_repo, tag, rel, base_branch, seen_commands,
-                        upstream=None):
+                        upstream=None, layer="project"):
     """Reproduce one generated Codex skill artifact at `tag`.
 
     Replays the historical generator over the historical command tree. Both
@@ -374,19 +512,27 @@ def generated_candidate(source_repo, tag, rel, base_branch, seen_commands,
     `upstream` is the slug installer/upstream-repo.txt held at that tag, used
     when the baseline predates render-value recording (#963).
     """
-    name, inner = skill_command_name(rel)
+    if layer == "claude-global":
+        name, inner = skill_command_name(rel, layer)
+        if inner != "SKILL.md":
+            return None
+        raw = show(source_repo, tag, "%s/%s.md" % (GLOBAL_SKILLS_DIR, name))
+        if raw is None:
+            return None
+        seen_commands.append(tag)
+        return claude_global_skill(raw, name)
+    if layer == "codex-global":
+        return generated_global_candidate(
+            source_repo, tag, rel, seen_commands, upstream
+        )
+
+    name, inner = skill_command_name(rel, layer)
 
     generator = show(source_repo, tag, GENERATOR_PATH)
     if generator is None:
         return None  # generator did not exist at this tag
 
-    rc, listing = git(source_repo, "ls-tree", "--name-only", "%s:%s" % (tag, COMMANDS_DIR))
-    if rc != 0:
-        return None
-    command_files = [
-        n for n in listing.decode("utf-8", "replace").split("\n")
-        if n.endswith(".md")
-    ]
+    command_files = tree_markdown_files(source_repo, tag, COMMANDS_DIR)
     if "%s.md" % name not in command_files:
         # Skip this revision rather than aborting the scan. A command can be
         # absent at one tag and present (and provable) at an older one — every
@@ -475,16 +621,9 @@ def tag_upstream_values(source_repo, tags):
     return values
 
 
-def replay_generator(generator_file, commands_dir, name, inner, base_branch,
-                     upstream=None):
-    """Run one generator over one command tree and return the named artifact."""
-    sources = sorted(
-        os.path.join(commands_dir, filename)
-        for filename in os.listdir(commands_dir)
-        if filename.endswith(".md")
-    )
-    if not sources:
-        return None
+def replay_generator_sources(generator_file, sources, name, inner, base_branch,
+                             upstream=None, global_skills_dir=None):
+    """Run one generator over an explicit source list and return an artifact."""
     output_dir = tempfile.mkdtemp(prefix=".rig-histbase-out.")
     try:
         try:
@@ -498,9 +637,14 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch,
             rendered_upstream = upstream if upstream is not None else upstream_repo_value()
             if rendered_upstream:
                 env["RIG_UPSTREAM_REPO"] = rendered_upstream
+            command = [
+                sys.executable, generator_file, "--output", output_dir,
+                "--base-branch", base_branch or "[BASE_BRANCH]",
+            ] + sources
+            if global_skills_dir:
+                command += ["--global-skills-source", global_skills_dir]
             proc = subprocess.run(
-                [sys.executable, generator_file, "--output", output_dir,
-                 "--base-branch", base_branch or "[BASE_BRANCH]"] + sources,
+                command,
                 capture_output=True,
                 env=env,
                 # A historical generator that hangs or reads stdin would
@@ -522,10 +666,43 @@ def replay_generator(generator_file, commands_dir, name, inner, base_branch,
         shutil.rmtree(output_dir, ignore_errors=True)
 
 
+def replay_generator(generator_file, commands_dir, name, inner, base_branch,
+                     upstream=None, global_skills_dir=None):
+    """Run one generator over one command tree and return the named artifact."""
+    sources = sorted(
+        os.path.join(commands_dir, filename)
+        for filename in os.listdir(commands_dir)
+        if filename.endswith(".md")
+    )
+    if not sources and not global_skills_dir:
+        return None
+    return replay_generator_sources(
+        generator_file, sources, name, inner, base_branch, upstream,
+        global_skills_dir=global_skills_dir
+    )
+
+
 def generated_from_tree(args, generator_file, commands_dir, upstream=None,
                         base_branch=None):
     """Reproduce a generated skill artifact from on-disk generator + commands."""
-    name, inner = skill_command_name(args.rel)
+    layer = getattr(args, "layer", "project")
+    name, inner = skill_command_name(args.rel, layer)
+    if layer == "codex-global":
+        skills_dir = os.path.join(args.source_repo, GLOBAL_SKILLS_DIR)
+        if not os.path.isdir(commands_dir) or not os.path.isdir(skills_dir):
+            return None
+        if not os.path.isfile(os.path.join(commands_dir, "%s.md" % name)) \
+                and not os.path.isfile(os.path.join(skills_dir, "%s.md" % name)):
+            return None
+        sources = sorted(
+            os.path.join(commands_dir, filename)
+            for filename in os.listdir(commands_dir)
+            if filename.endswith(".md")
+        )
+        return replay_generator_sources(
+            generator_file, sources, name, inner, "main", upstream,
+            global_skills_dir=skills_dir,
+        )
     if not os.path.isfile(os.path.join(commands_dir, "%s.md" % name)):
         return None
     return replay_generator(
@@ -545,9 +722,26 @@ def worktree_candidate(args, generated):
     It is exactly as safe as a tag candidate: the content still has to hash to
     the manifest's recorded baseline before it is accepted.
     """
+    layer = getattr(args, "layer", "project")
     if generated:
+        if layer == "claude-global":
+            name, inner = skill_command_name(args.rel, layer)
+            if inner != "SKILL.md":
+                return None
+            path = os.path.join(args.source_repo, GLOBAL_SKILLS_DIR,
+                                "%s.md" % name)
+            if not os.path.isfile(path) or os.path.islink(path):
+                return None
+            try:
+                with open(path, "rb") as handle:
+                    return claude_global_skill(handle.read(), name)
+            except OSError:
+                return None
         generator = os.path.join(args.source_repo, GENERATOR_PATH)
-        commands = os.path.join(args.source_repo, COMMANDS_DIR)
+        if layer == "codex-global":
+            commands = os.path.join(args.source_repo, GLOBAL_COMMANDS_DIR)
+        else:
+            commands = os.path.join(args.source_repo, COMMANDS_DIR)
         if not os.path.isfile(generator) or not os.path.isdir(commands):
             return None
         recorded = recorded_render_values(args)
@@ -556,7 +750,10 @@ def worktree_candidate(args, generated):
             recorded.get("upstream_repo"), recorded.get("base_branch")
         )
 
-    path = os.path.join(args.source_repo, template_path_for(args.rel))
+    template = template_path_for(args.rel, layer)
+    if template is None:
+        return None
+    path = os.path.join(args.source_repo, template)
     if not os.path.isfile(path) or os.path.islink(path):
         return None
     try:
@@ -582,9 +779,46 @@ def candidate_contents(args, candidates, generated, seen_commands,
     under both, or a retargeted fork's baseline is unprovable.
     """
     tag_upstreams = tag_upstreams or {}
+    layer = getattr(args, "layer", "project")
     if generated:
         recorded = recorded_render_values(args)
         seen = set()
+        if layer == "claude-global":
+            name, inner = skill_command_name(args.rel, layer)
+            if inner != "SKILL.md":
+                return
+            template = "%s/%s.md" % (GLOBAL_SKILLS_DIR, name)
+            oids = object_ids(
+                args.source_repo,
+                ["%s:%s" % (tag, template) for tag in candidates],
+            )
+            for tag, oid in zip(candidates, oids):
+                key = (oid, tag_upstreams.get(tag))
+                if oid is None or key in seen:
+                    continue
+                seen.add(key)
+                raw = read_object(args.source_repo, oid)
+                rendered = claude_global_skill(raw, name)
+                if rendered is None:
+                    continue
+                seen_commands.append(tag)
+                yield tag, rendered
+            return
+        if layer == "codex-global":
+            for tag in candidates:
+                generator = tree_id(args.source_repo, tag, GENERATOR_PATH)
+                commands = tree_id(args.source_repo, tag, GLOBAL_COMMANDS_DIR)
+                skills = tree_id(args.source_repo, tag, GLOBAL_SKILLS_DIR)
+                key = (generator, commands, skills, tag_upstreams.get(tag))
+                if generator is None or key in seen:
+                    continue
+                seen.add(key)
+                yield tag, generated_candidate(
+                    args.source_repo, tag, args.rel, "main",
+                    seen_commands, tag_upstreams.get(tag),
+                    layer="codex-global",
+                )
+            return
         for tag in candidates:
             generator = tree_id(args.source_repo, tag, GENERATOR_PATH)
             commands = tree_id(args.source_repo, tag, COMMANDS_DIR)
@@ -593,7 +827,7 @@ def candidate_contents(args, candidates, generated, seen_commands,
             bases = [recorded.get("base_branch", args.base_branch)]
             if "base_branch" not in recorded:
                 command = show(args.source_repo, tag, "%s/%s.md" % (
-                    COMMANDS_DIR, skill_command_name(args.rel)[0]))
+                    COMMANDS_DIR, skill_command_name(args.rel, layer)[0]))
                 bases.extend(legacy_base_candidates(args, command))
             for base in dict.fromkeys(bases):
                 key = (generator, commands, tag_upstreams.get(tag), base)
@@ -606,7 +840,9 @@ def candidate_contents(args, candidates, generated, seen_commands,
                 )
         return
 
-    template = template_path_for(args.rel)
+    template = template_path_for(args.rel, layer)
+    if template is None:
+        return
     oids = object_ids(
         args.source_repo, ["%s:%s" % (tag, template) for tag in candidates]
     )
@@ -874,7 +1110,7 @@ def version_anchored_base(args):
     if args.max_tags and args.max_tags > 0:
         candidates = candidates[: args.max_tags]
 
-    generated = is_generated_skill(args.rel)
+    generated = is_generated_skill(args.rel, args.layer)
     seen_commands = []
     scanned = 0
     tag_upstreams = tag_upstream_values(args.source_repo, candidates)
@@ -942,9 +1178,9 @@ def content_addressed_base(args, generated):
         if "upstream" in active:
             wanted.add("[UPSTREAM_REPO]")
     generated_command = None
-    if generated:
+    if generated and args.layer == "project":
         generated_command = "%s/%s.md" % (
-            COMMANDS_DIR, skill_command_name(args.rel)[0]
+            COMMANDS_DIR, skill_command_name(args.rel, args.layer)[0]
         )
     saw_placeholders = set()
     for tag, raw in candidate_contents(
@@ -969,13 +1205,25 @@ def content_addressed_base(args, generated):
             return tag, rendered, scanned, "recorded-baseline"
 
     if generated and not seen_commands:
+        skill_name = skill_command_name(args.rel, args.layer)[0]
+        if args.layer == "project":
+            raise Refusal(
+                "generated skill '%s' has no canonical Claude command at any "
+                "revision" % skill_name,
+                repair_guidance=(
+                    "The skill was generated from a command that exists at no "
+                    "released revision. Regenerate skills with "
+                    "installer/generate-codex-skills.py instead of merging."
+                ),
+                tags_scanned=scanned,
+            )
         raise Refusal(
-            "generated skill '%s' has no canonical Claude command at any "
-            "revision" % skill_command_name(args.rel)[0],
+            "generated global skill '%s' has no template or source command at "
+            "any revision" % skill_name,
             repair_guidance=(
-                "The skill was generated from a command that exists at no "
-                "released revision. Regenerate skills with "
-                "installer/generate-codex-skills.py instead of merging."
+                "The global skill was generated from a template that exists "
+                "at no released revision. Restore it from .rig-backup/ and "
+                "accept the incoming template, or resolve it manually."
             ),
             tags_scanned=scanned,
         )
@@ -1056,11 +1304,11 @@ def resolve(args):
     require_git_source(args.source_repo)
     require_safe_rel(args.rel)
 
-    generated = is_generated_skill(args.rel)
+    generated = is_generated_skill(args.rel, args.layer)
     if generated:
         # Raises Refusal early for a structurally unusable skill path, before
         # anything is scanned.
-        skill_command_name(args.rel)
+        skill_command_name(args.rel, args.layer)
 
     anchored = version_anchored_base(args) if args.installed_version else None
 
@@ -1120,6 +1368,17 @@ def main():
     parser.add_argument("--repo-root")
     parser.add_argument("--base-branch")
     parser.add_argument("--project-name")
+    parser.add_argument(
+        "--layer",
+        choices=LAYERS,
+        default="project",
+        help=(
+            "manifest layer being resolved: project, claude-global, or "
+            "codex-global. Global layers map to templates/global and replay "
+            "the global skill generators; default project preserves the "
+            "project-template behavior."
+        ),
+    )
     parser.add_argument(
         "--recorded-render",
         help=(
@@ -1212,7 +1471,7 @@ def main():
         "base_tag": tag,
         "base_source": source,
         "tags_scanned": scanned,
-        "generated": is_generated_skill(args.rel),
+        "generated": is_generated_skill(args.rel, args.layer),
     }
     doc.update(detail or {})
     print(json.dumps(doc, separators=(",", ":")))

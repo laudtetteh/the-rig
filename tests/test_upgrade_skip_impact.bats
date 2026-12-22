@@ -124,9 +124,11 @@ assert_codex_retrofit_reports_divergence() {
     --target "$TEST_PROJECT" --project-name Fixture --tracking repo \
     --global-agent claude --project-agent claude --strategy upgrade </dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Preserved customized renamed Rig artifact: skills/explain/SKILL.md"* ]] || return 1
+  [[ "$output" == *"Carried customization from skills/explain/SKILL.md into skills/rig-explain-basics/SKILL.md"* ]] || return 1
   [[ "$output" != *"To converge customized project files"* ]] || return 1
-  [[ "$output" == *"Review each listed file"* ]] || return 1
+  [[ "$output" == *"RIG_UPGRADE_REVIEW_REQUIRED=0"* ]] || return 1
+  grep -Fq '<!-- custom global skill -->' "$fixture_home/.claude/skills/explain/SKILL.md"
+  grep -Fq '<!-- custom global skill -->' "$fixture_home/.claude/skills/rig-explain-basics/SKILL.md"
 }
 
 @test "a Claude-only customized command is listed without a provider divergence claim" {

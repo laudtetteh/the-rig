@@ -128,16 +128,14 @@ PY
   [ "$status" -eq 0 ]
 
   grep -Fq 'user customization' "$CLAUDE_DIR/skills/rig-review-basics/SKILL.md"
+  grep -Fq '# Skill: rig-review-basics' "$CLAUDE_DIR/skills/rig-review-basics/SKILL.md"
   [ -f "$CLAUDE_DIR/.rig-global-manifest" ]
+  grep -Eq '^[0-9a-f]{64}  skills/rig-review-basics/SKILL\.md$' \
+    "$CLAUDE_DIR/.rig-global-manifest"
   case "$output" in
-    *'skipping customized file: skills/rig-review-basics/SKILL.md'*) ;;
+    *'Converged: skills/rig-review-basics/SKILL.md'*) ;;
     *) return 1 ;;
   esac
-  # A preserved customization is not recorded as the new baseline.
-  if grep -Eq '^[0-9a-f]{64}  skills/rig-review-basics/SKILL\.md$' \
-    "$CLAUDE_DIR/.rig-global-manifest"; then
-    return 1
-  fi
   # The legacy install and its history stay in place.
   [ -f "$TEST_HOME/.claude/.rig-global-manifest" ]
   [ -f "$TEST_HOME/.claude/CLAUDE.md" ]
@@ -203,8 +201,11 @@ PY
   [ "$status" -eq 0 ]
 
   grep -Fq 'user customization' "$CODEX_HOME_DIR/skills/rig-review-basics/SKILL.md"
+  grep -Fq '# Skill: rig-review-basics' "$CODEX_HOME_DIR/skills/rig-review-basics/SKILL.md"
+  grep -Eq '^[0-9a-f]{64}  skills/rig-review-basics/SKILL\.md$' \
+    "$CODEX_HOME_DIR/.rig-global-manifest"
   case "$output" in
-    *'skipping customized file: skills/rig-review-basics/SKILL.md'*) ;;
+    *'Converged: skills/rig-review-basics/SKILL.md'*) ;;
     *) return 1 ;;
   esac
   # The legacy Codex install stays where it was.

@@ -596,18 +596,19 @@ _make_failing_sha_tools() {
   run env HOME="$fake_home" bash "$INSTALLER" --global-only \
     --global-agent codex --strategy upgrade
   [ "$status" -eq 0 ]
-  local skill
-  skill="$(find "$fake_home/.agents/skills" -name SKILL.md -print -quit)"
-  [ -n "$skill" ]
-  local skill_rel="${skill#$fake_home/}"
+  local skill="$fake_home/.agents/skills/rig-debug-basics/SKILL.md"
+  local skill_rel=".agents/skills/rig-debug-basics/SKILL.md"
+  [ -f "$skill" ]
   grep -q "  $skill_rel$" "$fake_home/.agents/.rig-global-manifest"
 
   printf '\n<!-- personal customization -->\n' >> "$skill"
   run env HOME="$fake_home" bash "$INSTALLER" --global-only \
     --global-agent codex --strategy upgrade
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Non-interactive mode — skipping customized file: $skill_rel"* ]] || return 1
+  [[ "$output" == *"Converged: $skill_rel"* ]] || return 1
+  [[ "$output" == *"Skipped customized: 0"* ]] || return 1
   grep -q 'personal customization' "$skill"
+  grep -q '^# Skill: rig-debug-basics' "$skill"
 }
 
 @test "upgrade strategy: clean global Claude skills still auto-update with legacy user-owned metadata" {

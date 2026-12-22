@@ -7,6 +7,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Customized Rig-owned files in the Claude and Codex global layers now use smart convergence: historical-base resolution receives the layer context and maps global brain, rule, command, VIBE, helper, and generated skill paths to `templates/global` (or replays the historical global generators) instead of looking only under `templates/project`. User-owned global files (`CLAUDE.md`, `AGENTS.md`, memory, and rules marked `owner=user`) remain excluded from 3-way merging (#1163).
+
 ## [1.41.0] — 2026-12-19
 
 ### Added

@@ -5912,23 +5912,38 @@ PYEOF
 # everything via stdout.
 resolve_historical_base() {
   local rel="$1" manifest_hash="$2" installed_version="${3:-}"
-  local out hint status reason recorded_render render_modes
+  local manifest_file="${4:-${MANIFEST_FILE:-}}"
+  local layer="project" out hint status reason recorded_render render_modes
   local -a version_arg=() render_arg=()
   [[ -n "$manifest_hash" ]] || { echo "no recorded manifest baseline"; return 1; }
   command -v python3 >/dev/null 2>&1 || { echo "python3 unavailable"; return 1; }
   [[ -f "$SCRIPT_DIR/installer/resolve-historical-base.py" ]] || {
     echo "historical-base resolver not installed"; return 1
   }
-  hint="$(read_manifest_base_revision "$rel")"
+  if [[ -n "$manifest_file" ]]; then
+    if [[ "$manifest_file" == "${GLOBAL_MANIFEST_FILE:-}" || \
+          "$manifest_file" == "${LEGACY_GLOBAL_MANIFEST_FILE:-}" ]]; then
+      layer="claude-global"
+    elif [[ "$manifest_file" == "${CODEX_GLOBAL_MANIFEST_FILE:-}" || \
+            "$manifest_file" == "${LEGACY_CODEX_GLOBAL_MANIFEST_FILE:-}" ]]; then
+      layer="codex-global"
+    fi
+  fi
+  hint="$(read_manifest_base_revision "$rel" "$manifest_file")"
   # The placeholders this path actually receives. A file can document a
   # placeholder without substituting it (rig-self-upgrade.md documents base/root but
   # is upstream-only), so the resolver must not render the documented ones
   # (#963). Generated Codex mirrors are rendered by the generator with base and
   # upstream even though their path is not in the copied-template allowlist.
-  render_modes="$(project_template_placeholders "$rel")"
-  case "$rel" in
-    .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
-  esac
+  # Global-layer templates are copied verbatim or generated with fixed values,
+  # so they are never rendered with the project's placeholders.
+  render_modes=""
+  if [[ "$layer" == "project" ]]; then
+    render_modes="$(project_template_placeholders "$rel")"
+    case "$rel" in
+      .agents/skills/*|.codex/skills/*) render_modes="base upstream" ;;
+    esac
+  fi
   # Issue #971: the mode set above describes what Rig ships *today*. A retired
   # or renamed old path has no current template, and its baseline was rendered
   # by an older installer whose policy this release no longer describes, so an
@@ -5937,8 +5952,12 @@ resolve_historical_base() {
   # legacy unrestricted rendering after the restricted attempt fails. Safe
   # because no template is written from a path Rig no longer ships. A path
   # that still ships keeps exactly the restricted behaviour (#963).
+  # Global-layer paths use their own template map and are never marked
+  # retired here.
   local -a shipped_arg=()
-  project_artifact_shipped "$rel" || shipped_arg=(--retired-path)
+  if [[ "$layer" == "project" ]]; then
+    project_artifact_shipped "$rel" || shipped_arg=(--retired-path)
+  fi
   # The manifest hash was recorded against the *absolute* target path (see
   # rendered_project_template_hash(), which uses `cd "$TARGET" && pwd`), but
   # $TARGET is stored raw from --target and may be relative. Passing the raw
@@ -5962,7 +5981,7 @@ resolve_historical_base() {
   # the resolver reproduce a baseline recorded before a base-branch or
   # upstream-slug change; a legacy entry yields nothing and the resolver falls
   # back to its historical/tag scan.
-  recorded_render="$(read_manifest_render_values "$rel")"
+  recorded_render="$(read_manifest_render_values "$rel" "$manifest_file")"
   if [[ -n "$recorded_render" ]]; then
     render_arg=(--recorded-render "$recorded_render")
   fi
@@ -5972,6 +5991,7 @@ resolve_historical_base() {
   reason="$(python3 "$SCRIPT_DIR/installer/resolve-historical-base.py" \
     --source-repo "$SCRIPT_DIR" \
     --rel "$rel" \
+    --layer "$layer" \
     --recorded-hash "$manifest_hash" \
     ${hint:+--hint-revision "$hint"} \
     "${version_arg[@]+"${version_arg[@]}"}" \
@@ -6248,7 +6268,7 @@ attempt_convergence_merge() {
     base_source="migrated-baseline"
     base_arg=(--base "$base")
     base_failure=""
-  elif resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version")"; then
+  elif resolved="$(resolve_historical_base "$rel" "$manifest_hash" "$installed_version" "$manifest_file")"; then
     base="${resolved%%$'\n'*}"
     if [[ "$resolved" == *$'\n'* ]]; then
       base_source="${resolved#*$'\n'}"
@@ -7275,7 +7295,7 @@ rig_artifact_unchanged() {
   current="$(sha256_file "$base/$rel")"
   [[ "$current" == "$recorded" ]] && return 0
   [[ "$layer" == project && "$rel" == .claude/commands/*.md ]] || return 1
-  if proven="$(resolve_historical_base "$rel" "$current")"; then
+  if proven="$(resolve_historical_base "$rel" "$current" "" "$manifest_file")"; then
     # Success is two lines: the base file, then the recorded selection reason.
     rm -f "${proven%%$'\n'*}"
     return 0
@@ -7434,6 +7454,38 @@ project_layer_rel_path() {
   fi
 }
 
+# Print the checked-out global template path for a copied global artifact,
+# or nothing for generated global skills (their successor bytes come from the
+# generator and already carry a manifest baseline).
+global_carried_template_path() {
+  local layer="$1" rel="$2"
+  case "$layer" in
+    claude-global)
+      case "$rel" in
+        commands/*|rig-rules/*|bin/*) printf '%s\n' "$GLOBAL_TEMPLATES/$rel" ;;
+        VIBE.md) printf '%s\n' "$GLOBAL_TEMPLATES/rig/VIBE.md" ;;
+        skills/*/*) ;;
+        skills/*.md) printf '%s\n' "$GLOBAL_TEMPLATES/$rel" ;;
+      esac ;;
+    codex-global)
+      case "$rel" in
+        .agents/rig/global.md|rig/global.md)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig/global.md" ;;
+        .agents/rig/VIBE.md|rig/VIBE.md)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig/VIBE.md" ;;
+        .agents/rig-rules/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig-rules/${rel#.agents/rig-rules/}" ;;
+        rig-rules/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/$rel" ;;
+        .claude/rig-rules/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/rig-rules/${rel#.claude/rig-rules/}" ;;
+        .agents/bin/*|bin/*)
+          printf '%s\n' "$GLOBAL_TEMPLATES/bin/${rel##*/}" ;;
+      esac ;;
+  esac
+  return 0
+}
+
 # Record the successor's manifest baseline after a rename carry (issue #984).
 # The baseline is what Rig would install at the new path -- the rendered project
 # template, via the same helper the copy loop uses -- never the carried bytes.
@@ -7445,15 +7497,22 @@ project_layer_rel_path() {
 # $PROJECT_TEMPLATES source keeps whatever it already has rather than inventing
 # a value.
 record_carried_successor_baseline() {
-  local new_rel="$1" new_path="$2" base="$3" manifest_file="$4"
-  local recorded rendered successor_hash
+  local layer="$1" new_rel="$2" new_path="$3" base="$4" manifest_file="$5"
+  local recorded rendered successor_hash template_path
   [[ -n "$manifest_file" ]] || return 0
   recorded="$(read_manifest_hash "$new_rel" "$manifest_file")"
   rendered=""
-  if [[ -f "$PROJECT_TEMPLATES/$new_rel" ]]; then
-    rendered="$(converged_manifest_baseline \
-      "$PROJECT_TEMPLATES/$new_rel" "$base" "$new_rel" \
-      "$(sha256_file "$PROJECT_TEMPLATES/$new_rel")")"
+  if [[ "$layer" == project ]]; then
+    if [[ -f "$PROJECT_TEMPLATES/$new_rel" ]]; then
+      rendered="$(converged_manifest_baseline \
+        "$PROJECT_TEMPLATES/$new_rel" "$base" "$new_rel" \
+        "$(sha256_file "$PROJECT_TEMPLATES/$new_rel")")"
+    fi
+  else
+    template_path="$(global_carried_template_path "$layer" "$new_rel")"
+    if [[ -n "$template_path" && -f "$template_path" && ! -L "$template_path" ]]; then
+      rendered="$(sha256_file "$template_path")"
+    fi
   fi
   [[ -n "$rendered" ]] || return 0
   successor_hash="$(sha256_file "$new_path")"
@@ -7470,21 +7529,25 @@ carry_forward_renamed_customization() {
   local layer="$1" old_rel="$2" new_rel="$3" manifest_file="$4"
   local base old_path new_path old_hash new_hash raw report_path
   local marker marker_to marker_source marker_carried marker_template
-  local carry_incoming
+  local carry_incoming root template_path
   # Returns:
   #   0  a merge result was applied (under AGENT_DRY_RUN: could be applied)
   #   1  cannot carry: no provable base, refused merge, unsupported layout
   #   2  already carried: the marker proves the old file still has exactly the
   #      content that was carried into this successor, so there is nothing to
   #      merge and nothing to write except the baseline heal (#984)
-  # Project layer only: the historical-base resolver is keyed to
-  # templates/project, so a global skill path has no provable base and this
-  # function must not guess one.
-  [[ "$layer" == project ]] || return 1
-  [[ -n "${TARGET:-}" ]] || return 1
-  old_path="$(project_layer_rel_path "$old_rel")"
-  new_path="$(project_layer_rel_path "$new_rel")"
-  base="$(project_layer_manifest_base "$new_rel")"
+  if [[ "$layer" == project ]]; then
+    [[ -n "${TARGET:-}" ]] || return 1
+    old_path="$(project_layer_rel_path "$old_rel")"
+    new_path="$(project_layer_rel_path "$new_rel")"
+    base="$(project_layer_manifest_base "$new_rel")"
+  else
+    root="$(retire_layer_root "$layer")"
+    [[ -n "$root" ]] || return 1
+    base="${root%%|*}"
+    old_path="$base/$old_rel"
+    new_path="$base/$new_rel"
+  fi
   [[ -f "$old_path" && ! -L "$old_path" ]] || return 1
   [[ -f "$new_path" && ! -L "$new_path" ]] || return 1
   command -v python3 >/dev/null 2>&1 || return 1
@@ -7503,7 +7566,7 @@ carry_forward_renamed_customization() {
       IFS=$'\t' read -r marker_to marker_source marker_carried marker_template <<< "$marker"
       if [[ "$marker_to" == "$new_rel" ]]; then
         if [[ -n "$marker_source" && "$marker_source" == "$(sha256_file "$old_path")" ]]; then
-          record_carried_successor_baseline "$new_rel" "$new_path" "$base" "$manifest_file"
+          record_carried_successor_baseline "$layer" "$new_rel" "$new_path" "$base" "$manifest_file"
           return 2
         fi
         # A previous carry already delivered this old file into the
@@ -7513,9 +7576,16 @@ carry_forward_renamed_customization() {
         # is then a pure addition rather than a competing edit of the same
         # trailing region. Only a verbatim template is safe here; a
         # substituted one would reintroduce raw placeholders.
-        if [[ -f "$PROJECT_TEMPLATES/$new_rel" &&
-              -z "$(project_template_placeholders "$new_rel")" ]]; then
-          carry_incoming="$PROJECT_TEMPLATES/$new_rel"
+        if [[ "$layer" == project ]]; then
+          if [[ -f "$PROJECT_TEMPLATES/$new_rel" &&
+                -z "$(project_template_placeholders "$new_rel")" ]]; then
+            carry_incoming="$PROJECT_TEMPLATES/$new_rel"
+          fi
+        else
+          template_path="$(global_carried_template_path "$layer" "$new_rel")"
+          if [[ -n "$template_path" && -f "$template_path" && ! -L "$template_path" ]]; then
+            carry_incoming="$template_path"
+          fi
         fi
       fi
     fi
@@ -7547,7 +7617,7 @@ carry_forward_renamed_customization() {
   # look "unmodified since install", so the next copy loop -- or the run after
   # the preserved old path was deleted, when this carry no longer runs --
   # overwrote it with the template.
-  record_carried_successor_baseline "$new_rel" "$new_path" "$base" "$manifest_file"
+  record_carried_successor_baseline "$layer" "$new_rel" "$new_path" "$base" "$manifest_file"
   # Mark this old content as carried so the next run is a no-op. source_sha256
   # is the old file before the merge (the merge never touches it), carried_sha
   # the successor after it, template_sha the baseline just recorded.
@@ -7637,7 +7707,7 @@ general_rename_successors() {
         continue
       fi
     fi
-    if resolved="$(resolve_historical_base "$rel" "$old_hash")"; then
+    if resolved="$(resolve_historical_base "$rel" "$old_hash" "" "$manifest_file")"; then
       base_file="${resolved%%$'\n'*}"
       [[ -n "$base_file" ]] && rm -f "$base_file"
       [[ "${resolved#*$'\n'}" == "worktree" ]] && printf '%s\n' "$rel"

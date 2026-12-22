@@ -74,7 +74,11 @@ orchestrates the same installer.
 
 A plain `--strategy upgrade` converges too. Convergence is a property of the
 upgrade path, not of agent mode: agent mode changes the *output contract*
-(JSON, exit `3`), not the merge rules.
+(JSON, exit `3`), not the merge rules. Customized Rig-owned files in the
+Claude and Codex global layers converge from their `templates/global`
+history and generated global skill sources; user-owned files (`CLAUDE.md`,
+`AGENTS.md`, memory, rules, and other `owner=user` entries) are never
+3-way-merged in either layer.
 
 `/rig-self-upgrade` defaults to `--mode=agent` (`agent-upgrade`) and falls back to
 it in non-interactive contexts. `--mode=classic` selects the per-file

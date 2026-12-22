@@ -114,6 +114,20 @@ assert text.endswith("<!-- rig:global-brain:end -->\n"), repr(text[-60:])
 PY
 }
 
+@test "customized Codex global brain and rules converge with agent-upgrade" {
+  install_codex_global --strategy merge
+  [ "$status" -eq 0 ]
+
+  printf '\nlocal brain note\n' >> "$TEST_HOME/.agents/rig/global.md"
+  printf '\nlocal rule note\n' >> "$TEST_HOME/.agents/rig-rules/workflow.md"
+  install_codex_global --strategy agent-upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  grep -Fq 'local brain note' "$TEST_HOME/.agents/rig/global.md"
+  grep -Fq 'local rule note' "$TEST_HOME/.agents/rig-rules/workflow.md"
+  grep -Fq '## Hard rules' "$TEST_HOME/.agents/rig/global.md"
+}
+
 @test "a CRLF AGENTS.md keeps its bytes outside the block and its final newline" {
   mkdir -p "$TEST_HOME/.codex"
   printf 'first line\r\n\r\nsecond line\r\n' > "$TEST_HOME/.codex/AGENTS.md"
