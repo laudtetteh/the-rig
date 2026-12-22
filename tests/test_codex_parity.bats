@@ -358,6 +358,33 @@ HOOK
   [ "$status" -eq 2 ]
 }
 
+@test "commit guard ignores quoted text, comments, and inert heredoc payloads" {
+  local command payload
+  for command in \
+    'bin/rig memory append-gap --observation "the git commit command failed"' \
+    'echo "the git commit command failed"' \
+    'echo git commit' \
+    'echo "before" # git commit in a comment is not a command' \
+    $'# git commit -m "comment only"\ntrue' \
+    $'cat <<EOF\nthe git commit command failed\nEOF'; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked: $command ($output)" >&3; return 1; }
+    run_codex_adapter "$payload"
+    [ "$status" -eq 0 ] || { echo "Unexpectedly blocked via Codex: $command ($output)" >&3; return 1; }
+  done
+  for command in \
+    "git commit -m example" \
+    "bash -c 'git commit -m example'" \
+    "sh -c 'git commit -m example'" \
+    $'bash <<\x27EOF\x27\ngit commit -m example\nEOF' \
+    $'RIG_COMMIT_POLICY=guarded git commit -m first; git commit -m second'; do
+    payload="$(bash_payload "$TEST_PROJECT" "$command")"
+    run_claude_pretool_from_settings "$payload"
+    [ "$status" -eq 2 ] || { echo "Unexpectedly allowed: $command ($output)" >&3; return 1; }
+  done
+}
+
 @test "normal Claude PreToolUse rejects malformed payload and allows ordinary read" {
   run_claude_pretool_from_settings '{broken'
   [ "$status" -eq 2 ]

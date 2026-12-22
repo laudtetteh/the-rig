@@ -467,40 +467,394 @@ if [[ "$TOOL" == "Bash" ]]; then
   # and heredoc bodies may contain quoting that shlex cannot interpret, while
   # the old hook allowed them when no Git commit was visible.
   VISIBLE_COMMIT=$(printf '%s' "$BASH_CMD" | python3 -c '
-import re, sys
+import os, re, sys
 command = sys.stdin.buffer.read().decode("utf-8")
-heredoc = re.compile(r"<<(-?)(?!<)\s*(?:\x27([A-Za-z_][A-Za-z_0-9]*)\x27|\"([A-Za-z_][A-Za-z_0-9]*)\"|([A-Za-z_][A-Za-z_0-9]*))")
-visible = []
-pending = []
-for line in command.splitlines(keepends=True):
-    if pending:
-        delimiter, keep_body, strip_tabs = pending[0]
-        content = line.rstrip("\r\n")
-        if (content.lstrip("\t") if strip_tabs else content) == delimiter:
-            pending.pop(0)
-        elif keep_body:
-            visible.append(line)
-        continue
-    visible.append(line)
-    # A filename such as example.sh does not execute its heredoc body. A
-    # shell command or eval can, including when it appears after a pipe.
-    shell_heredoc = bool(re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|eval)(?=\s|[;<|&()]|$)", line))
-    for match in heredoc.finditer(line):
-        # An unquoted heredoc expands command substitutions even when the
-        # receiving command is cat. Inspect its body conservatively.
-        pending.append((next(group for group in match.groups()[1:] if group), shell_heredoc or bool(match.group(4)), bool(match.group(1))))
-command = "".join(visible)
-# Shell backslash escaping can spell the Git binary as g\it.
-command = re.sub(r"\\([A-Za-z])", r"\1", command)
-pattern = r"\bgit(?:\s+(?:-C(?:\s+(?:\"[^\"]*\"|\x27[^\x27]*\x27|\S+)|\S+)|-c\s+\S+|--[A-Za-z0-9-]+))*\s+commit\b"
-matches = list(re.finditer(pattern, command))
-if not matches:
+SQ = chr(39)
+DQ = chr(34)
+
+def heredoc_spans(line):
+    spans = []
+    index = 0
+    quote = None
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\" and quote == DQ and index + 1 < len(line):
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in (SQ, DQ):
+            quote = char
+            index += 1
+            continue
+        if line.startswith("<<<", index):
+            index += 3
+            continue
+        if line.startswith("<<", index):
+            cursor = index + 2
+            strip_tabs = False
+            if cursor < len(line) and line[cursor] == "-":
+                strip_tabs = True
+                cursor += 1
+            while cursor < len(line) and line[cursor] in " \t":
+                cursor += 1
+            quoted = False
+            if cursor < len(line) and line[cursor] in (SQ, DQ):
+                mark = line[cursor]
+                end = line.find(mark, cursor + 1)
+                if end < 0:
+                    break
+                delimiter = line[cursor + 1:end]
+                quoted = True
+                cursor = end + 1
+            else:
+                match = re.match(r"\\?([A-Za-z_][A-Za-z0-9_]*)", line[cursor:])
+                if not match:
+                    index += 2
+                    continue
+                delimiter = match.group(1)
+                if line[cursor:cursor + 1] == "\\":
+                    quoted = True
+                cursor += len(match.group(0))
+            if delimiter:
+                spans.append((index, cursor, delimiter, quoted, strip_tabs))
+            index = cursor
+            continue
+        index += 1
+    return spans
+
+def strip_heredocs(text):
+    lines = text.splitlines()
+    clean = []
+    docs = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        spans = heredoc_spans(line)
+        if not spans:
+            clean.append(line)
+            index += 1
+            continue
+        rebuilt = line
+        for start, end, _, _, _ in reversed(spans):
+            rebuilt = rebuilt[:start] + rebuilt[end:]
+        clean.append(rebuilt)
+        index += 1
+        for _, _, delimiter, quoted, strip_tabs in spans:
+            body = []
+            while index < len(lines):
+                content = lines[index].lstrip("\t") if strip_tabs else lines[index]
+                if content == delimiter:
+                    index += 1
+                    break
+                body.append(lines[index])
+                index += 1
+            docs.append({"body": "\n".join(body), "consumer": line, "quoted": quoted})
+    return "\n".join(clean), docs
+
+def strip_comments(text):
+    out = []
+    for line in text.splitlines():
+        quote = None
+        cut = len(line)
+        index = 0
+        while index < len(line):
+            char = line[index]
+            if quote is not None:
+                if char == "\\" and quote == DQ and index + 1 < len(line):
+                    index += 2
+                    continue
+                if char == quote:
+                    quote = None
+                index += 1
+                continue
+            if char in (SQ, DQ):
+                quote = char
+            elif char == "#" and (index == 0 or line[index - 1] in " \t;|&()<>"):
+                cut = index
+                break
+            index += 1
+        out.append(line[:cut])
+    return "\n".join(out)
+
+def read_balanced(text, start):
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == SQ:
+            end = text.find(SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            index = end + 1
+            continue
+        if char == DQ:
+            index += 1
+            while index < len(text) and text[index] != DQ:
+                if text[index] == "\\":
+                    index += 2
+                else:
+                    index += 1
+            if index >= len(text):
+                raise ValueError("unterminated quote")
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise ValueError("unbalanced substitution")
+
+def strip_substitutions(text, depth=0):
+    if depth > 8:
+        raise ValueError("nested substitution limit")
+    out = []
+    inner = []
+    index = 0
+    in_double = False
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            out.append(text[index:index + 2])
+            index += 2
+            continue
+        if char == DQ:
+            in_double = not in_double
+            out.append(char)
+            index += 1
+            continue
+        if char == SQ and not in_double:
+            end = text.find(SQ, index + 1)
+            if end < 0:
+                raise ValueError("unterminated quote")
+            out.append(text[index:end + 1])
+            index = end + 1
+            continue
+        if text.startswith("$((", index):
+            end = text.find("))", index + 3)
+            if end < 0:
+                raise ValueError("unbalanced arithmetic")
+            out.append("RIGARITH")
+            index = end + 2
+            continue
+        if text.startswith("$(", index):
+            end = read_balanced(text, index + 1)
+            inner.append(text[index + 2:end])
+            out.append("RIGSUB%d" % (len(inner) - 1))
+            index = end + 1
+            continue
+        if char == "`":
+            end = text.find("`", index + 1)
+            if end < 0:
+                raise ValueError("unterminated backtick")
+            inner.append(text[index + 1:end])
+            out.append("RIGSUB%d" % (len(inner) - 1))
+            index = end + 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out), inner
+
+def shell_tokens(text):
+    tokens = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in " \t\r":
+            index += 1
+            continue
+        if char == "\n":
+            tokens.append(("\n", True))
+            index += 1
+            continue
+        pair = text[index:index + 2]
+        if pair in ("&&", "||", ">>", "<<", ">|", "&>", ">&", "<>"):
+            tokens.append((pair, True))
+            index += 2
+            continue
+        if char in ";|&()<>":
+            tokens.append((char, True))
+            index += 1
+            continue
+        value = []
+        while index < length:
+            char = text[index]
+            if char in " \t\r\n;|&()<>":
+                break
+            if char == "\\":
+                index += 1
+                if index < length:
+                    if text[index] == "\n":
+                        index += 1
+                        continue
+                    value.append(text[index])
+                    index += 1
+                continue
+            if char == SQ:
+                index += 1
+                while index < length and text[index] != SQ:
+                    value.append(text[index])
+                    index += 1
+                if index < length:
+                    index += 1
+                continue
+            if char == DQ:
+                index += 1
+                while index < length and text[index] != DQ:
+                    if text[index] == "\\" and index + 1 < length:
+                        value.append(text[index + 1])
+                        index += 2
+                        continue
+                    value.append(text[index])
+                    index += 1
+                if index < length:
+                    index += 1
+                continue
+            value.append(char)
+            index += 1
+        tokens.append(("".join(value), False))
+    return tokens
+
+RESERVED = set(("if", "then", "elif", "else", "while", "until", "do", "in",
+                "fi", "done", "esac", "{", "}", "!", "time", "coproc", "select"))
+SHELL_WORDS = set(("bash", "sh", "zsh", "dash", "ksh"))
+WRAPPERS = set(("env", "sudo", "doas", "nice", "nohup", "exec", "timeout", "command"))
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+def commit_in_simple(words):
+    while words and words[0] in RESERVED:
+        words = words[1:]
+    if not words:
+        return None
+    index = 0
+    guarded = False
+    while index < len(words):
+        word = words[index]
+        if ASSIGNMENT.match(word):
+            guarded = word == "RIG_COMMIT_POLICY=guarded"
+            index += 1
+            continue
+        if word in WRAPPERS:
+            index += 1
+            while index < len(words):
+                value = words[index]
+                if ASSIGNMENT.match(value):
+                    guarded = value == "RIG_COMMIT_POLICY=guarded"
+                    index += 1
+                    continue
+                if value.startswith("-"):
+                    index += 1
+                    continue
+                break
+            continue
+        break
+    if index >= len(words):
+        return None
+    name = words[index]
+    base = os.path.basename(name)
+    if name == "eval":
+        return ("nested", " ".join(words[index + 1:]), False, 0)
+    if base in SHELL_WORDS:
+        cursor = index + 1
+        while cursor < len(words) and words[cursor].startswith("-"):
+            flag = words[cursor]
+            if flag == "--":
+                cursor += 1
+                break
+            if not flag.startswith("--") and "c" in flag[1:]:
+                if cursor + 1 < len(words):
+                    return ("nested", words[cursor + 1], False, 0)
+                return None
+            cursor += 1
+        return None
+    if name != "git" and base != "git":
+        return None
+    cursor = index + 1
+    while cursor < len(words):
+        option = words[cursor]
+        if option in ("-C", "-c", "--config-env"):
+            cursor += 2
+            continue
+        if option.startswith("-C") and len(option) > 2:
+            cursor += 1
+            continue
+        if option.startswith("-c") and len(option) > 2:
+            cursor += 1
+            continue
+        if option.startswith("--config-env=") or option in (
+                "--no-pager", "--paginate", "--literal-pathspecs",
+                "--no-replace-objects", "-P"):
+            cursor += 1
+            continue
+        if option.startswith("--"):
+            cursor += 1
+            continue
+        break
+    if cursor < len(words) and words[cursor] == "commit":
+        return ("commit", guarded, 0, 0)
+    return None
+
+def analyze_script_text(text, depth=0):
+    if depth > 8 or len(text) > 1024000:
+        return []
+    try:
+        clean, docs = strip_heredocs(text)
+        clean = strip_comments(clean)
+        placeholder, substitutions = strip_substitutions(clean)
+        tokens = shell_tokens(placeholder)
+    except ValueError:
+        matches = list(re.finditer(r"(?<![A-Za-z0-9_.-])git(?:\s+(?:-C(?:\s+(?:\"[^\"]*\"|\S+)|\S+)|-c\s+\S+|--[A-Za-z0-9-]+))*\s+commit\b", clean if "clean" in locals() else text))
+        return [("commit", bool(re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", text[:m.start()])), 0, 0) for m in matches]
+    findings = []
+    for inner in substitutions:
+        findings.extend(analyze_script_text(inner, depth + 1))
+    statement = []
+    for value, is_op in tokens:
+        if is_op:
+            if statement:
+                findings.extend(analyze_simple(statement, depth))
+                statement = []
+            continue
+        statement.append(value)
+    if statement:
+        findings.extend(analyze_simple(statement, depth))
+    for doc in docs:
+        if re.search(r"(?<![A-Za-z0-9_.-])(?:bash|sh|zsh|dash|ksh|eval)(?=\s|[;<|&()]|$)", doc["consumer"]):
+            findings.extend(analyze_script_text(doc["body"], depth + 1))
+        elif not doc["quoted"]:
+            try:
+                _, doc_subs = strip_substitutions(doc["body"])
+            except ValueError:
+                doc_subs = []
+            for inner in doc_subs:
+                findings.extend(analyze_script_text(inner, depth + 1))
+    return findings
+
+def analyze_simple(words, depth):
+    kind = commit_in_simple(words)
+    if kind is None:
+        return []
+    if kind[0] == "nested":
+        return analyze_script_text(kind[1], depth + 1)
+    return [(kind[0], kind[1], 0, 0)]
+
+findings = analyze_script_text(command)
+if not findings:
     print(0)
-elif len(matches) != 1:
+elif len(findings) != 1:
     print(2)
 else:
-    prefix = command[:matches[0].start()]
-    print(1 if re.search(r"RIG_COMMIT_POLICY=guarded[ \t]+$", prefix) else 2)
+    print(1 if findings[0][1] else 2)
 ') || fail_closed "Bash command could not be inspected for commits."
 
   # Build the protected list before the hint so the conservative reference
@@ -3107,15 +3461,10 @@ try:
 except ValueError:
     raise SystemExit(1)
 ' "$PWD") || fail_closed "Bash commit target could not be inspected."
-  # Retain the old broad guard for nested shell strings such as
-  # bash -c 'git commit ...', whose contents are one shell token here.
-  if [[ -z "$COMMIT_TARGETS" ]] && echo "$BASH_CMD" | grep -qE '\bgit\s+commit\b'; then
-    COMMIT_TARGETS=$(printf '%s' "$INPUT" | python3 -c '
-import json, os, sys
-data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-sys.stdout.buffer.write(os.fsencode(os.path.abspath(cwd or sys.argv[1])) + b"\t\n")
-' "$PWD") || fail_closed "Bash commit cwd could not be inspected."
+  # A structurally detected commit must resolve a target. A raw-text fallback
+  # would reintroduce quoted-text false positives; unresolved targets fail closed.
+  if [[ -z "$COMMIT_TARGETS" ]]; then
+    fail_closed "Bash commit target could not be inspected."
   fi
 
     COMMIT_COUNT=$(printf '%s\n' "$COMMIT_TARGETS" | awk 'NF {n++} END {print n+0}')

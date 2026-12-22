@@ -58,6 +58,8 @@ Why The Rig is built the way it is. Each entry covers what was decided, what was
 
 **Updated (2026-12-22, #1178):** The Bash read-intent guard allowlists only the documented trusted installer invocation — `bash "$INSTALLER_SRC/install.sh"` or a script named `install.sh` inside a verified Rig installer checkout (regular file, `VERSION`, `templates/project`, installer header) — and the exact documented `bin/rig doctor fix --check <worktree_bootstrap|codex_skill_parity>` forms with optional `--json`/`--confirm`. Arbitrary scripts, oversized untrusted scripts, unknown `--check` values, duplicate flags, untrusted `rig` paths, and protected writes outside those allowlisted flows remain blocked. The OpenCode guard core mirrors the same allowlist.
 
+**Updated (2026-12-22, #1167):** The early commit gate parses shell command structure rather than raw text: quoted arguments, comments, and inert heredoc payloads do not trigger it, while actual `git commit` commands (including nested `sh -c`/`bash -c` payloads) do. Commits whose target cannot be resolved statically remain fail-closed by design.
+
 ---
 
 ## 5. Task files as the plan, not the chat
