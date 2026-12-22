@@ -564,6 +564,31 @@ PY
   [ ! -e "$BATS_TEST_TMPDIR/outside-bin/rig" ]
 }
 
+@test "linked stealth worktree bootstrap restores missing Husky hook wiring" {
+  local external="$BATS_TEST_TMPDIR/external-rig"
+  local linked="$BATS_TEST_TMPDIR/linked"
+  mkdir -p "$external/memory" "$CASE_DIR/.husky/_"
+  cp "$CASE_DIR/.rig/memory/.rig-manifest" "$external/memory/.rig-manifest"
+  printf '%s\n' "$external" > "$CASE_DIR/.rigpath"
+  printf '.husky/\n.rigpath\nCLAUDE.md\nPROJECT_BRIEF.md\n.claude/\n' > "$CASE_DIR/.git/info/exclude"
+  printf '#!/bin/sh\nexit 0\n' > "$CASE_DIR/.husky/commit-msg"
+  printf '#!/bin/sh\nexit 0\n' > "$CASE_DIR/.husky/_/commit-msg"
+  chmod +x "$CASE_DIR/.husky/commit-msg" "$CASE_DIR/.husky/_/commit-msg"
+  printf 'seed\n' > "$CASE_DIR/README.md"
+  git -C "$CASE_DIR" config user.email test@example.com
+  git -C "$CASE_DIR" config user.name Test
+  git -C "$CASE_DIR" add README.md
+  git -C "$CASE_DIR" commit -qm seed
+  git -C "$CASE_DIR" worktree add -q -b linked-hooks "$linked"
+  mkdir -p "$linked/.husky"
+  printf 'linked hook\n' > "$linked/.husky/commit-msg"
+
+  run bash -c "cd '$linked' && '$CASE_DIR/bin/rig' worktree bootstrap"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  [ -f "$linked/.husky/_/commit-msg" ]
+  grep -q 'linked hook' "$linked/.husky/commit-msg"
+}
+
 @test "linked Codex-only worktree requires present primary artifacts but not absent Claude assets" {
   local external="$BATS_TEST_TMPDIR/external-rig"
   local linked="$BATS_TEST_TMPDIR/linked"

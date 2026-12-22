@@ -183,7 +183,14 @@ Check `git config --get core.hooksPath` and the executable `commit-msg` and
 hook installation. The project PreToolUse commit gate scopes itself to commits
 targeting this installed project and its linked worktrees; commits in unrelated
 repositories are not blocked, while dynamic targets and Git environment overrides
-fail closed. With no active Rig `commit-msg`, a visible guarded agent
+fail closed.
+
+Linked worktrees do not inherit a gitignored Husky `.husky/_` directory. If a
+commit is refused because the active `commit-msg` hook is missing or not
+executable while Rig hooks are expected, run `npx husky install` inside that
+worktree (or `bin/rig worktree bootstrap` in a linked stealth worktree) to
+restore the hook wiring, then retry with fresh approval. The guard fails closed
+before consuming approval instead of silently skipping hooks. With no active Rig `commit-msg`, a visible guarded agent
 commit uses the limited PreToolUse gate: fresh approval, branch, and direct-push
 type are checked before approval is consumed. PostToolUse stubs progress when
 it sees a matching successful Git result; quiet output or opaque scripts may

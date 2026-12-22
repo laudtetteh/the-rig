@@ -386,6 +386,27 @@ HOOK
   done
 }
 
+@test "linked worktree missing Husky hooks fails closed without consuming approval" {
+  local payload
+  setup_linked_hook_worktrees
+  mkdir -p "$LINKED_FEATURE/.rig/memory" "$LINKED_FEATURE/.husky"
+  cp "$REPO_ROOT/templates/project/.husky/commit-msg" "$LINKED_FEATURE/.husky/commit-msg"
+  git -C "$TEST_PROJECT" config core.hooksPath .husky/_
+  touch "$LINKED_FEATURE/.rig/memory/.rig-commit-ok"
+  payload="$(bash_payload "$TEST_PROJECT" "RIG_COMMIT_POLICY=guarded git -C '$LINKED_FEATURE' commit --allow-empty -m 'fix: broken hooks [#593]'")"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Rig git hooks are incomplete"* ]] || return 1
+  [ -f "$LINKED_FEATURE/.rig/memory/.rig-commit-ok" ]
+
+  mkdir -p "$LINKED_FEATURE/.husky/_"
+  cp "$REPO_ROOT/templates/project/.husky/commit-msg" "$LINKED_FEATURE/.husky/_/commit-msg"
+  chmod +x "$LINKED_FEATURE/.husky/_/commit-msg"
+  run_claude_pretool_from_settings "$payload"
+  [ "$status" -eq 0 ] || { echo "$output" >&3; return 1; }
+  [ -f "$LINKED_FEATURE/.rig/memory/.rig-commit-ok" ]
+}
+
 @test "normal Claude PreToolUse rejects malformed payload and allows ordinary read" {
   run_claude_pretool_from_settings '{broken'
   [ "$status" -eq 2 ]

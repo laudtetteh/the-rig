@@ -867,7 +867,11 @@ This compatibility check does not prove that a custom or hostile hook enforces
 approval during a real commit.
 Git hooks run only when installed and enabled. `--skip-git-hooks` omits native
 `.git/hooks` installation. If an active Rig Husky hook is present, it provides
-the same commit-time guard. Otherwise, PreToolUse retains a visible-command
+the same commit-time guard. Linked worktrees that use Husky's gitignored
+`.husky/_` path need that directory generated in the worktree (`npx husky install`,
+or `bin/rig worktree bootstrap` for a linked stealth worktree); if Rig hooks are
+expected but the active hook is missing, PreToolUse fails closed before
+consuming approval instead of silently skipping hooks. Otherwise, PreToolUse retains a visible-command
 fallback: it checks approval age, target worktree, branch, and direct-push
 subject type, then consumes approval before execution. PostToolUse logs a stub
 for the matching successful Git result. Pending markers use the tool event ID

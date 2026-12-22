@@ -3493,6 +3493,20 @@ except ValueError:
         HOOK_PATH="$HOOKS_PATH/commit-msg"
       fi
       if [[ "$HOOK_PATH" != /* ]]; then HOOK_PATH="$COMMIT_REPO/$HOOK_PATH"; fi
+      if [[ ! -x "$HOOK_PATH" || ! -f "$HOOK_PATH" ]]; then
+        EXPECTED_HOOK=false
+        if [[ -f "$COMMIT_REPO/.husky/commit-msg" ]]; then
+          EXPECTED_HOOK=true
+        fi
+        if [[ -r "$COMMIT_RIG_DIR/memory/.rig-manifest" ]] && \
+           grep -qE '(^|[[:space:]])(\.git/hooks/commit-msg|\.husky/commit-msg)$' \
+             "$COMMIT_RIG_DIR/memory/.rig-manifest"; then
+          EXPECTED_HOOK=true
+        fi
+        if [[ "$EXPECTED_HOOK" == true ]]; then
+          fail_closed "The Rig git hooks are incomplete in this worktree: the active commit-msg hook is missing or not executable at $HOOK_PATH. Run 'npx husky install' in this worktree (or 'bin/rig worktree bootstrap' for a linked stealth worktree), then retry. Approval was not consumed."
+        fi
+      fi
       if [[ -x "$HOOK_PATH" && -f "$HOOK_PATH" ]]; then
         # Run the capability argument in an isolated temporary cwd. A Git
         # commit supplies a prepared message file, never this argument. A

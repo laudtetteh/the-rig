@@ -776,7 +776,11 @@ chmod +x .git/hooks/pre-commit .git/hooks/commit-msg .git/hooks/post-commit
 The `.git/hooks/` approach works for any project regardless of language. The downside:
 hooks in `.git/hooks/` are not committed to the repo, so teammates must set them up
 manually. Husky solves this by checking in hooks to `.husky/` and auto-installing them
-via `prepare` script in `package.json`.
+via `prepare` script in `package.json`. Husky's generated `.husky/_` directory is
+gitignored, so a linked worktree needs `npx husky install` in that worktree; a
+linked stealth worktree can restore missing `.husky`/`.husky/_` wiring with
+`bin/rig worktree bootstrap`. When Rig hooks are expected but the active hook is
+missing, PreToolUse fails closed before consuming approval.
 
 The `commit-msg` hook requires the filter beside it (or in `.husky/`) and refuses a
 commit if the filter is missing. Human attribution trailers are preserved. If an
