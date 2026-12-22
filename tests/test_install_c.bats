@@ -596,10 +596,9 @@ _make_failing_sha_tools() {
   run env HOME="$fake_home" bash "$INSTALLER" --global-only \
     --global-agent codex --strategy upgrade
   [ "$status" -eq 0 ]
-  local skill
-  skill="$(find "$fake_home/.agents/skills" -name SKILL.md -print -quit)"
-  [ -n "$skill" ]
-  local skill_rel="${skill#$fake_home/}"
+  local skill="$fake_home/.agents/skills/rig-debug-basics/SKILL.md"
+  local skill_rel=".agents/skills/rig-debug-basics/SKILL.md"
+  [ -f "$skill" ]
   grep -q "  $skill_rel$" "$fake_home/.agents/.rig-global-manifest"
 
   printf '\n<!-- personal customization -->\n' >> "$skill"
