@@ -430,6 +430,18 @@
       "note": "A bin/rig-* helper prefix is not the protected bin/rig file."
     },
     {
+      "name": "read-python-write-rig-capture",
+      "command": "python3 -c 'open(\"bin/rig-capture\",\"w\").write(\"x\")'",
+      "deny": false,
+      "note": "bin/rig-capture is not the protected bin/rig file."
+    },
+    {
+      "name": "bypass-heredoc-single-quoted-substitution",
+      "command": "cat <<EOF\n'$(tee .mcp.json)'\nEOF",
+      "deny": true,
+      "note": "Single quotes are literal in an unquoted heredoc; command substitution still runs."
+    },
+    {
       "name": "read-rigpath",
       "command": "IFS= read -r RIG_DIR < .rigpath",
       "deny": false,

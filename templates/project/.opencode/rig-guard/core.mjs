@@ -661,7 +661,7 @@ function readBalanced(text, start) {
   throw new Error("unbalanced substitution");
 }
 
-function stripSubstitutions(text) {
+function stripSubstitutions(text, unquotedHeredoc = false) {
   const inner = [];
   let out = "";
   let index = 0;
@@ -669,8 +669,8 @@ function stripSubstitutions(text) {
   while (index < text.length) {
     const char = text[index];
     if (char === "\\") { out += text.slice(index, index + 2); index += 2; continue; }
-    if (char === '"') { inDouble = !inDouble; out += char; index += 1; continue; }
-    if (char === "'" && !inDouble) {
+    if (!unquotedHeredoc && char === '"') { inDouble = !inDouble; out += char; index += 1; continue; }
+    if (!unquotedHeredoc && char === "'" && !inDouble) {
       const end = text.indexOf("'", index + 1);
       if (end < 0) throw new Error("unterminated quote");
       out += text.slice(index, end + 1);
@@ -1390,20 +1390,20 @@ function scriptLanguage(consumer) {
 function codeWritesProtected(code, language, forms) {
   const strippedCode = quotedStripped(code);
   const references = forms.filter((entry) => entry.form
-    && strippedCode.includes(normalizeWordJS(entry.form)));
+    && protectedFormInText(entry.form, strippedCode));
   if (!references.length) return "";
   const lines = code.split("\n");
   const tainted = new Set();
   for (const line of lines) {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(line);
-    if (match && references.some((entry) => quotedStripped(match[2]).includes(normalizeWordJS(entry.form)))) {
+    if (match && references.some((entry) => protectedFormInText(entry.form, quotedStripped(match[2])))) {
       tainted.add(match[1]);
     }
   }
   for (let index = 0; index < lines.length; index += 1) {
     const window = lines.slice(Math.max(0, index - 2), index + 3).join("\n");
     const normalized = quotedStripped(window);
-    const referenced = references.some((entry) => normalized.includes(normalizeWordJS(entry.form)));
+    const referenced = references.some((entry) => protectedFormInText(entry.form, normalized));
     const usedTainted = [...tainted].some((name) => new RegExp("\\b" + name + "\\b").test(window));
     if (!(referenced || usedTainted)) continue;
     if (language === "python") {
@@ -1435,7 +1435,7 @@ function analyzeHeredoc(doc, depth, env, ctx) {
   if (language === "python" || language === "javascript") return analyzeCode(doc.body, language, depth + 1, ctx);
   if (!doc.quoted) {
     try {
-      const stripped = stripSubstitutions(doc.body);
+      const stripped = stripSubstitutions(doc.body, true);
       for (const inner of stripped.inner) {
         const reason = analyzeScript(inner, depth + 1, env, ctx);
         if (reason) return reason;

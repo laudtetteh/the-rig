@@ -823,7 +823,7 @@ def commit_in_simple(words):
                             next_index = index + 2
                         remainder = " ".join(words[next_index:])
                         combined = (split_value + " " + remainder).strip() if remainder else split_value
-                        return ("nested", combined, False, 0)
+                        return ("nested", combined, guarded, 0)
                     if cursor < len(value):
                         index += 1
                         continue
@@ -836,7 +836,7 @@ def commit_in_simple(words):
                         next_index = index + 1
                     remainder = " ".join(words[next_index:])
                     combined = (split_value + " " + remainder).strip() if remainder else split_value
-                    return ("nested", combined, False, 0)
+                    return ("nested", combined, guarded, 0)
                 if value in value_options:
                     index += 2
                     continue
@@ -935,7 +935,10 @@ def analyze_simple(words, depth):
     if kind is None:
         return []
     if kind[0] == "nested":
-        return analyze_script_text(kind[1], depth + 1)
+        nested = kind[1]
+        if kind[2]:
+            nested = "RIG_COMMIT_POLICY=guarded " + nested
+        return analyze_script_text(nested, depth + 1)
     return [(kind[0], kind[1], 0, 0)]
 
 findings = analyze_script_text(command)
@@ -2452,7 +2455,7 @@ def code_writes_protected(code, language, forms):
     stripped_code = quoted_stripped(code)
     references = []
     for form, raw in forms:
-        if form and normalize_word(form) in stripped_code:
+        if protected_form_in_text(normalize_word(form), stripped_code):
             references.append((form, raw))
     if not references:
         return ""
@@ -2460,13 +2463,14 @@ def code_writes_protected(code, language, forms):
     tainted = set()
     for line in lines:
         match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
-        if match and any(normalize_word(form) in quoted_stripped(match.group(2))
+        if match and any(protected_form_in_text(normalize_word(form), quoted_stripped(match.group(2)))
                          for form, _ in references):
             tainted.add(match.group(1))
     for index, line in enumerate(lines):
         window = "\n".join(lines[max(0, index - 2):index + 3])
         normalized = quoted_stripped(window)
-        referenced = any(normalize_word(form) in normalized for form, _ in references)
+        referenced = any(protected_form_in_text(normalize_word(form), normalized)
+                         for form, _ in references)
         used_tainted = any(re.search(r"\b" + re.escape(name) + r"\b", window)
                            for name in tainted)
         if not (referenced or used_tainted):

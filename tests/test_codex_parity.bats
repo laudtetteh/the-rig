@@ -452,7 +452,8 @@ HOOK
   for command in \
     "RIG_COMMIT_POLICY=guarded git commit --allow-empty -m 'fix: real [#593]' # git commit -m fake" \
     $'cat <<EOF\nline\ngit commit -m fake\nEOF\nRIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\'' \
-    $'cat <<EOF\n$(RIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\')\nEOF'; do
+    $'cat <<EOF\n$(RIG_COMMIT_POLICY=guarded git commit --allow-empty -m \'fix: real [#593]\')\nEOF' \
+    "RIG_COMMIT_POLICY=guarded env -S'git commit --allow-empty -m \"fix: real [#593]\"'"; do
     touch "$(approval_path "$TEST_PROJECT")"
     payload="$(bash_payload "$TEST_PROJECT" "$command")"
     run_claude_pretool_from_settings "$payload"
