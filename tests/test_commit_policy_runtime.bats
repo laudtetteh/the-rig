@@ -38,6 +38,71 @@ install_hooks() {
   chmod +x "$hook_dir/commit-msg" "$hook_dir/post-commit" "$hook_dir/post-merge" "$TEST_PROJECT/bin/rig-config"
 }
 
+commit_msg_sh_e() {
+  local message="$1"
+  shift
+  printf '%s\n' "$message" > "$BATS_TEST_TMPDIR/commit-message"
+  run env "$@" bash -c 'cd "$1" && exec sh -e .git/hooks/commit-msg "$2"' _ \
+    "$TEST_PROJECT" "$BATS_TEST_TMPDIR/commit-message"
+}
+
+@test "commit-msg is safe under Husky sh -e when optional settings are missing" {
+  printf 'issue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
+  commit_msg_sh_e 'feat: missing every optional setting'
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'issue-tracking: none\nbranch-prefixes: fix/\n' > "$TEST_PROJECT/CLAUDE.md"
+  commit_msg_sh_e 'feat: missing subject limit'
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'issue-tracking: none\ncommit-subject-max-length: 72\n' > "$TEST_PROJECT/CLAUDE.md"
+  commit_msg_sh_e 'feat: missing branch prefixes'
+  [ "$status" -eq 0 ] || return 1
+
+  printf 'issue-tracking: none\nbranch-prefixes: fix/\ncommit-subject-max-length: 72\n' > "$TEST_PROJECT/CLAUDE.md"
+  commit_msg_sh_e 'feat: missing commit types'
+  [ "$status" -eq 0 ] || return 1
+}
+
+@test "commit-msg under sh -e reports malformed declared settings cleanly" {
+  local setting message expected entry
+  for entry in \
+    'branch-prefixes: feature//|feat: malformed prefix|Invalid branch prefix' \
+    'commit-subject-max-length: zero|feat: malformed limit|must be a positive integer' \
+    'commit-types: feat//|feat: malformed types|contains an invalid type' \
+    'commit-cleanup: maybe|feat: malformed cleanup|Fix the commit-cleanup: line' \
+    'branch-prefixes:|feat: empty prefixes|must be a comma-separated list' \
+    'commit-subject-max-length:|feat: empty limit|must be a positive integer'; do
+    setting="${entry%%|*}"
+    entry="${entry#*|}"
+    message="${entry%%|*}"
+    expected="${entry#*|}"
+    printf 'issue-tracking: none\n%s\n' "$setting" > "$TEST_PROJECT/CLAUDE.md"
+    commit_msg_sh_e "$message"
+    [ "$status" -ne 0 ] || return 1
+    [[ "$output" == *"$expected"* ]] || { echo "Missing '$expected' in: $output" >&3; return 1; }
+  done
+}
+
+@test "SKIP_COMMIT_VALIDATION under sh -e cannot bypass guarded base-branch policy" {
+  git -C "$TEST_PROJECT" switch -q main
+  printf 'issue-tracking: none\nhousekeeping: pr-required\n' > "$TEST_PROJECT/CLAUDE.md"
+  approval
+  commit_msg_sh_e 'chore: blocked on base branch' RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Commit to 'main' blocked"* ]] || return 1
+  [ ! -f "$TEST_PROJECT/.rig/memory/.rig-commit-ok" ]
+
+  approval
+  commit_msg_sh_e 'chore: blocked on base branch' RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1
+  [ "$status" -ne 0 ]
+  git -C "$TEST_PROJECT" switch -q fix/runtime
+  printf 'issue-tracking: none\n' > "$TEST_PROJECT/CLAUDE.md"
+  approval
+  commit_msg_sh_e 'not a conventional subject' RIG_COMMIT_POLICY=guarded SKIP_COMMIT_VALIDATION=1
+  [ "$status" -eq 0 ]
+}
+
 @test "commit-msg accepts a configured tracker and reference pattern" {
   printf "issue-tracking: Jira # team tracker\nissue-ref-pattern: '[A-Z]+-[0-9]+'\nissue-ref-example: APP-123\n" > "$TEST_PROJECT/CLAUDE.md"
   run git -C "$TEST_PROJECT" commit --allow-empty -m 'feat: add intake [APP-123]'
