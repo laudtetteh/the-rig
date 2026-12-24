@@ -1,0 +1,1757 @@
+#!/usr/bin/env python3
+"""rig-session-retention - inspect and mutate provider session retention.
+
+Standalone, dependency-free Python 3 CLI installed byte-equal into the Claude,
+Codex, and project bin roots. It configures only Claude Code's explicit
+user-level settings, and archives, restores, or deletes Codex and OpenCode
+sessions through their native CLI/app-server/API surfaces. It never reads,
+moves, or modifies provider transcript files or SQLite databases.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from datetime import datetime, timezone
+
+SCHEMA_VERSION = 1
+MAX_CONFIG_BYTES = 1024 * 1024
+MAX_PROVIDER_OUTPUT = 4 * 1024 * 1024
+DEFAULT_CLEANUP_DAYS = 30
+CLAUDE_CONFIG_KEYS = ("cleanupPeriodDays", "desktopSessionCleanupPeriodDays")
+SESSION_ACTIVE_STATES = ("active", "running", "busy", "in_progress")
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_REFUSED = 3
+EXIT_PROVIDER = 4
+EXIT_CONFIG = 5
+
+USAGE = """usage: rig-session-retention status [--json]
+       rig-session-retention plan --provider <codex|opencode> [--action archive|restore|delete] [--older-than DAYS] [--keep-last N] [--session ID]... [--json]
+       rig-session-retention config --provider claude [--cleanup-period-days N] [--desktop-cleanup-period-days N] [--confirm TOKEN] [--json]
+       rig-session-retention archive|prune --provider <codex|opencode> [--older-than DAYS] [--keep-last N] [--session ID]... [--confirm TOKEN] [--json]
+       rig-session-retention restore --provider <codex|opencode> [--older-than DAYS] [--session ID]... [--confirm TOKEN] [--json]
+       rig-session-retention delete --provider <codex|opencode> [--older-than DAYS] [--keep-last N] [--session ID]... [--confirm TOKEN] [--json]
+       rig-session-retention --help
+
+Preview is the default for config, archive, prune, restore, and delete.
+Applying requires the exact confirmation_token from that preview.
+Delete is never implied: it requires the explicit delete subcommand.
+Claude: explicit user-level cleanupPeriodDays and desktopSessionCleanupPeriodDays only.
+Codex/OpenCode: native list/archive/restore/delete via provider CLIs/APIs only.
+OpenCode has project-tier Rig delivery only; there is no Rig global OpenCode tier.
+No provider transcript files or SQLite databases are read or modified.
+State overrides: CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_CONFIG_HOME, HOME.
+Runner overrides: RIG_SESSION_RETENTION_CODEX_BIN, RIG_SESSION_RETENTION_OPENCODE_BIN.
+Exit: 0 ok, 2 usage, 3 refused/confirmation, 4 provider, 5 config I/O.
+"""
+
+
+class CliError(Exception):
+    def __init__(self, error, message, exit_code):
+        Exception.__init__(self, message)
+        self.error = error
+        self.message = message
+        self.exit_code = exit_code
+
+
+def usage(message):
+    return CliError("usage", message, EXIT_USAGE)
+
+
+def refused(error, message):
+    return CliError(error, message, EXIT_REFUSED)
+
+
+def provider_error(error, message):
+    return CliError(error, message, EXIT_PROVIDER)
+
+
+def config_error(error, message):
+    return CliError(error, message, EXIT_CONFIG)
+
+
+def emit_json(document):
+    sys.stdout.write(
+        json.dumps(document, separators=(",", ":"), sort_keys=True) + "\n"
+    )
+
+
+def home_dir():
+    return os.path.abspath(os.path.expanduser(os.environ.get("HOME") or "~"))
+
+
+def claude_config_dir():
+    raw = os.environ.get("CLAUDE_CONFIG_DIR")
+    if raw:
+        return os.path.abspath(os.path.expanduser(raw))
+    return os.path.join(home_dir(), ".claude")
+
+
+def claude_settings_path():
+    return os.path.join(claude_config_dir(), "settings.json")
+
+
+def codex_config_home():
+    raw = os.environ.get("CODEX_HOME")
+    if raw:
+        return os.path.abspath(os.path.expanduser(raw))
+    return os.path.join(home_dir(), ".codex")
+
+
+def codex_config_path():
+    return os.path.join(codex_config_home(), "config.toml")
+
+
+def opencode_config_dir():
+    raw = os.environ.get("XDG_CONFIG_HOME")
+    base = os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(
+        home_dir(), ".config"
+    )
+    return os.path.join(base, "opencode")
+
+
+def opencode_config_path():
+    directory = opencode_config_dir()
+    for name in ("opencode.json", "opencode.jsonc"):
+        path = os.path.join(directory, name)
+        if os.path.lexists(path):
+            return path
+    return os.path.join(directory, "opencode.json")
+
+
+def now_ts():
+    raw = os.environ.get("RIG_SESSION_RETENTION_NOW")
+    if raw:
+        parsed = parse_timestamp(raw)
+        if parsed is not None:
+            return parsed
+    return time.time()
+
+
+def iso_from_ts(timestamp):
+    if timestamp is None:
+        return None
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
+def parse_timestamp(value):
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if number > 1e12:
+            number /= 1000.0
+        return number
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text):
+            number = float(text)
+            if number > 1e12:
+                number /= 1000.0
+            return number
+        candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
+        try:
+            parsed = datetime.fromisoformat(candidate)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    return None
+
+
+def sha256_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def sha256_file(path):
+    with open(path, "rb") as handle:
+        return sha256_bytes(handle.read())
+
+
+def provider_bin(provider):
+    if provider == "codex":
+        env_key = "RIG_SESSION_RETENTION_CODEX_BIN"
+        default = "codex"
+    elif provider == "opencode":
+        env_key = "RIG_SESSION_RETENTION_OPENCODE_BIN"
+        default = "opencode"
+    else:
+        return None
+    override = os.environ.get(env_key)
+    if override:
+        path = os.path.abspath(os.path.expanduser(override))
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+        return None
+    return shutil.which(default)
+
+
+def run_provider(provider, args, input_text=None):
+    binary = provider_bin(provider)
+    if binary is None:
+        raise provider_error(
+            "provider_unavailable",
+            "%s provider CLI is not available" % provider,
+        )
+    try:
+        completed = subprocess.run(
+            [binary] + list(args),
+            input=input_text,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        raise provider_error(
+            "provider_timeout", "%s provider command timed out" % provider
+        )
+    except OSError as exc:
+        raise provider_error(
+            "provider_unavailable",
+            "cannot run %s provider CLI: %s" % (provider, exc),
+        )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        if len(detail) > 300:
+            detail = detail[:300] + "..."
+        raise provider_error(
+            "provider_command_failed",
+            "%s provider command failed (exit %d)%s"
+            % (
+                provider,
+                completed.returncode,
+                ": " + detail if detail else "",
+            ),
+        )
+    output = completed.stdout or ""
+    if len(output) > MAX_PROVIDER_OUTPUT:
+        raise provider_error(
+            "malformed_provider_output",
+            "%s provider output exceeds %d bytes"
+            % (provider, MAX_PROVIDER_OUTPUT),
+        )
+    return output
+
+
+def extract_rows(payload, provider):
+    rows = None
+    if isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, dict):
+        for key in ("sessions", "data", "threads", "items", "results"):
+            if isinstance(payload.get(key), list):
+                rows = payload[key]
+                break
+    if rows is None:
+        raise provider_error(
+            "malformed_provider_output",
+            "%s provider returned an unrecognized session list" % provider,
+        )
+    return rows
+
+
+def parse_json_output(text, provider):
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        raise provider_error(
+            "malformed_provider_output",
+            "%s provider output is not valid JSON" % provider,
+        )
+
+
+def parse_codex_list(output):
+    rows = None
+    error_message = None
+    for line in output.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(message, dict):
+            continue
+        if message.get("id") == 2:
+            if isinstance(message.get("error"), dict):
+                error_message = message["error"].get("message") or "RPC error"
+            elif "result" in message:
+                rows = extract_rows(message.get("result"), "codex")
+            break
+    if error_message is not None:
+        raise provider_error("provider_error", "codex: %s" % error_message)
+    if rows is None:
+        parsed = parse_json_output(output, "codex")
+        if isinstance(parsed, dict) and isinstance(parsed.get("result"), dict):
+            parsed = parsed["result"]
+        rows = extract_rows(parsed, "codex")
+    return rows
+
+
+def normalize_session(provider, row):
+    if not isinstance(row, dict):
+        raise provider_error(
+            "malformed_provider_output",
+            "%s provider returned a non-object session" % provider,
+        )
+    session_id = None
+    for key in ("id", "sessionID", "sessionId", "threadId", "thread_id"):
+        value = row.get(key)
+        if isinstance(value, str) and value:
+            session_id = value
+            break
+    if not session_id or session_id.startswith("-") or any(
+        ch in session_id for ch in ("\n", "\r", "\x00")
+    ):
+        raise provider_error(
+            "malformed_provider_output",
+            "%s provider returned a session without a safe id" % provider,
+        )
+    title = ""
+    for key in ("title", "name", "summary"):
+        value = row.get(key)
+        if isinstance(value, str):
+            title = value
+            break
+    time_block = row.get("time") if isinstance(row.get("time"), dict) else {}
+    updated = None
+    for candidate in (
+        row.get("updatedAt"),
+        row.get("updated_at"),
+        row.get("updated"),
+        time_block.get("updated"),
+        row.get("createdAt"),
+        row.get("created_at"),
+        row.get("created"),
+        time_block.get("created"),
+    ):
+        updated = parse_timestamp(candidate)
+        if updated is not None:
+            break
+    created = parse_timestamp(
+        row.get("createdAt") or row.get("created_at") or time_block.get("created")
+    )
+    status_raw = row.get("status")
+    status = ""
+    if isinstance(status_raw, str):
+        status = status_raw.strip().lower()
+    elif isinstance(status_raw, dict):
+        status = str(
+            status_raw.get("type") or status_raw.get("state") or ""
+        ).strip().lower()
+    archived = bool(
+        row.get("archived") is True
+        or row.get("isArchived") is True
+        or row.get("archivedAt")
+        or time_block.get("archived")
+        or status == "archived"
+    )
+    active = bool(
+        row.get("active") is True
+        or row.get("isActive") is True
+        or status in SESSION_ACTIVE_STATES
+    )
+    parent = None
+    for key in (
+        "parentId",
+        "parentID",
+        "parent_id",
+        "parent",
+        "parentSessionId",
+        "parentThreadId",
+    ):
+        value = row.get(key)
+        if isinstance(value, str) and value:
+            parent = value
+            break
+    return {
+        "id": session_id,
+        "title": title,
+        "updated_at": updated,
+        "created_at": created,
+        "archived": archived,
+        "active": active,
+        "status": status,
+        "parent_id": parent,
+    }
+
+
+def list_sessions(provider):
+    if provider == "codex":
+        payload = "\n".join(
+            [
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "clientInfo": {
+                                "name": "rig-session-retention",
+                                "version": "1.0.0",
+                            }
+                        },
+                    }
+                ),
+                json.dumps(
+                    {"jsonrpc": "2.0", "method": "initialized", "params": {}}
+                ),
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "thread/list",
+                        "params": {},
+                    }
+                ),
+            ]
+        ) + "\n"
+        output = run_provider(
+            "codex", ["app-server", "--listen", "stdio://"], input_text=payload
+        )
+        rows = parse_codex_list(output)
+    elif provider == "opencode":
+        output = run_provider(
+            "opencode", ["session", "list", "--format", "json"]
+        )
+        rows = extract_rows(parse_json_output(output, "opencode"), "opencode")
+    else:
+        raise refused(
+            "unsupported_provider",
+            "%s has no native archive/list surface" % provider,
+        )
+    sessions = [normalize_session(provider, row) for row in rows]
+    ids = [row["id"] for row in sessions]
+    if len(set(ids)) != len(ids):
+        raise provider_error(
+            "malformed_provider_output",
+            "%s provider returned duplicate session ids" % provider,
+        )
+    return sessions
+
+
+def current_session_id(provider):
+    if provider == "codex":
+        return os.environ.get("CODEX_THREAD_ID") or None
+    if provider == "opencode":
+        return os.environ.get("OPENCODE_SESSION_ID") or None
+    return None
+
+
+# ── Settings observation ─────────────────────────────────────────────────────
+
+
+def read_regular_bytes(path, error_factory, not_regular_error="not_regular_file"):
+    if os.path.islink(path):
+        raise error_factory("symlink_refused", "refusing to follow symlink: %s" % path)
+    if not os.path.isfile(path):
+        raise error_factory(not_regular_error, "not a regular file: %s" % path)
+    try:
+        size = os.stat(path).st_size
+    except OSError as exc:
+        raise error_factory("read_failed", "cannot stat %s: %s" % (path, exc))
+    if size > MAX_CONFIG_BYTES:
+        raise error_factory(
+            "oversized_json",
+            "settings file exceeds %d bytes: %s" % (MAX_CONFIG_BYTES, path),
+        )
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_CONFIG_BYTES + 1)
+    except OSError as exc:
+        raise error_factory("read_failed", "cannot read %s: %s" % (path, exc))
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise error_factory(
+            "oversized_json",
+            "settings file exceeds %d bytes: %s" % (MAX_CONFIG_BYTES, path),
+        )
+    return raw
+
+
+def parse_json_object(raw, path, error_factory):
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise error_factory("malformed_json", "settings file is not UTF-8: %s" % path)
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        raise error_factory("malformed_json", "settings file is not valid JSON: %s" % path)
+    if not isinstance(data, dict):
+        raise error_factory(
+            "malformed_json", "settings file is not a JSON object: %s" % path
+        )
+    return data
+
+
+def observe_claude_settings(path):
+    observed = {}
+    if not os.path.lexists(path):
+        for key in CLAUDE_CONFIG_KEYS:
+            observed[key] = {
+                "state": "absent",
+                "value": None,
+                "source": "user",
+                "minimum": 1,
+                "default": DEFAULT_CLEANUP_DAYS if key == "cleanupPeriodDays" else None,
+            }
+        return {"state": "absent", "path": path, "reason": None}, observed
+    try:
+        raw = read_regular_bytes(path, config_error)
+        data = parse_json_object(raw, path, config_error)
+    except CliError as exc:
+        reason = exc.error
+        for key in CLAUDE_CONFIG_KEYS:
+            observed[key] = {
+                "state": "malformed",
+                "value": None,
+                "source": "user",
+                "reason": reason,
+                "minimum": 1,
+                "default": DEFAULT_CLEANUP_DAYS if key == "cleanupPeriodDays" else None,
+            }
+        return {
+            "state": "malformed",
+            "path": path,
+            "reason": reason,
+            "sha256": None,
+        }, observed
+    for key in CLAUDE_CONFIG_KEYS:
+        if key not in data:
+            state = "unset"
+            value = None
+        else:
+            value = data[key]
+            if type(value) is int and value >= 1:
+                state = "set"
+            else:
+                state = "unknown"
+        observed[key] = {
+            "state": state,
+            "value": value if state in ("set", "unknown") else None,
+            "source": "user",
+            "minimum": 1,
+            "default": DEFAULT_CLEANUP_DAYS if key == "cleanupPeriodDays" else None,
+        }
+    return {
+        "state": "present",
+        "path": path,
+        "reason": None,
+        "sha256": sha256_bytes(raw),
+    }, observed
+
+
+def strip_toml_comment(line):
+    in_string = None
+    escaped = False
+    for index, ch in enumerate(line):
+        if in_string is not None:
+            if in_string == '"' and escaped:
+                escaped = False
+            elif in_string == '"' and ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+            continue
+        if ch == "#":
+            return line[:index]
+    return line
+
+
+def parse_toml_scalar(raw):
+    value = raw.strip()
+    if not value:
+        raise ValueError("empty TOML value")
+    if value in ("true", "false"):
+        return value == "true"
+    if re.fullmatch(r"[+-]?[0-9]+", value):
+        return int(value)
+    if re.fullmatch(r"[+-]?[0-9]+\.[0-9]+", value):
+        return float(value)
+    if value.startswith('"'):
+        if len(value) < 2 or not value.endswith('"'):
+            raise ValueError("unterminated TOML string")
+        return json.loads(value)
+    if value.startswith("'"):
+        if len(value) < 2 or not value.endswith("'"):
+            raise ValueError("unterminated TOML string")
+        return value[1:-1]
+    if value.startswith("["):
+        if not value.endswith("]"):
+            raise ValueError("unterminated TOML array")
+        return [item.strip() for item in value[1:-1].split(",") if item.strip()]
+    if value.startswith("{"):
+        if not value.endswith("}"):
+            raise ValueError("unterminated TOML table")
+        return value
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", value):
+        raise ValueError("unquoted TOML word")
+    return value
+
+
+def parse_simple_toml(text):
+    data = {}
+    section = None
+    for raw_line in text.splitlines():
+        line = strip_toml_comment(raw_line).strip()
+        if not line:
+            continue
+        if line.startswith("[["):
+            if not line.endswith("]]"):
+                raise ValueError("unterminated TOML array table")
+            name = line[2:-2].strip()
+            if not name:
+                raise ValueError("empty TOML array table")
+            section = name
+            data.setdefault(section, [])
+            continue
+        if line.startswith("["):
+            if not line.endswith("]"):
+                raise ValueError("unterminated TOML table")
+            name = line[1:-1].strip()
+            if not name:
+                raise ValueError("empty TOML table")
+            section = name
+            data.setdefault(section, {})
+            continue
+        if "=" not in line:
+            raise ValueError("TOML line without assignment")
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ValueError("empty TOML key")
+        value = parse_toml_scalar(raw_value)
+        target = data if section is None else data.get(section)
+        if isinstance(target, list):
+            target = {}
+        if not isinstance(target, dict):
+            target = data[section] = {}
+        parts = [part.strip() for part in key.split(".")]
+        cursor = target
+        for part in parts[:-1]:
+            nested = cursor.get(part)
+            if not isinstance(nested, dict):
+                nested = {}
+                cursor[part] = nested
+            cursor = nested
+        cursor[parts[-1]] = value
+    return data
+
+
+def observe_toml_settings(path):
+    def build(history_state, file_state, reason=None, raw=None):
+        observed = {
+            "history": {
+                "persistence": {"state": history_state, "value": None},
+                "max_bytes": {"state": history_state, "value": None},
+            },
+            "cleanupPeriodDays": {
+                "state": "unknown",
+                "value": None,
+                "reason": "no_documented_session_retention_setting",
+            },
+        }
+        if reason is not None:
+            observed["history"]["persistence"]["reason"] = reason
+            observed["history"]["max_bytes"]["reason"] = reason
+        file_info = {
+            "state": file_state,
+            "path": path,
+            "reason": reason,
+            "sha256": sha256_bytes(raw) if raw is not None else None,
+        }
+        return file_info, observed
+
+    if not os.path.lexists(path):
+        return build("absent", "absent")
+    try:
+        raw = read_regular_bytes(path, config_error)
+        text = raw.decode("utf-8")
+    except (CliError, UnicodeDecodeError) as exc:
+        reason = exc.error if isinstance(exc, CliError) else "malformed"
+        return build("malformed", "malformed", reason=reason)
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = None
+    try:
+        if tomllib is not None:
+            data = tomllib.loads(text)
+        else:
+            data = parse_simple_toml(text)
+    except Exception:
+        return build("malformed", "malformed", reason="malformed_toml")
+    file_info, observed = build("unset", "present", raw=raw)
+    history = data.get("history") if isinstance(data, dict) else None
+    if history is not None and not isinstance(history, dict):
+        observed["history"]["persistence"] = {
+            "state": "unknown",
+            "value": None,
+            "reason": "history_not_table",
+        }
+        observed["history"]["max_bytes"] = {
+            "state": "unknown",
+            "value": None,
+            "reason": "history_not_table",
+        }
+    elif isinstance(history, dict):
+        persistence = history.get("persistence")
+        if "persistence" not in history:
+            pass
+        elif isinstance(persistence, str):
+            observed["history"]["persistence"] = {
+                "state": "set",
+                "value": persistence,
+            }
+        else:
+            observed["history"]["persistence"] = {
+                "state": "unknown",
+                "value": persistence
+                if isinstance(persistence, (str, int, float, bool))
+                else None,
+            }
+        max_bytes = history.get("max_bytes")
+        if "max_bytes" not in history:
+            pass
+        elif type(max_bytes) is int and max_bytes >= 1:
+            observed["history"]["max_bytes"] = {
+                "state": "set",
+                "value": max_bytes,
+            }
+        else:
+            observed["history"]["max_bytes"] = {
+                "state": "unknown",
+                "value": max_bytes
+                if isinstance(max_bytes, (str, int, float, bool))
+                else None,
+            }
+    return file_info, observed
+
+
+def strip_jsonc(text):
+    out = []
+    index = 0
+    length = len(text)
+    in_string = False
+    escaped = False
+    while index < length:
+        ch = text[index]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            index += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            index += 1
+            continue
+        if ch == "/" and index + 1 < length and text[index + 1] == "/":
+            while index < length and text[index] != "\n":
+                index += 1
+            continue
+        if ch == "/" and index + 1 < length and text[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (
+                text[index] == "*" and text[index + 1] == "/"
+            ):
+                index += 1
+            index += 2
+            continue
+        out.append(ch)
+        index += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def observe_opencode_config(path):
+    unknown = {
+        "cleanupPeriodDays": {
+            "state": "unknown",
+            "value": None,
+            "reason": "no_documented_session_retention_setting",
+        }
+    }
+    if not os.path.lexists(path):
+        return {"state": "absent", "path": path, "reason": None}, unknown
+    try:
+        raw = read_regular_bytes(path, config_error)
+        text = raw.decode("utf-8")
+        try:
+            data = json.loads(text)
+        except ValueError:
+            if path.endswith(".jsonc"):
+                data = json.loads(strip_jsonc(text))
+            else:
+                raise
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except (CliError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        reason = exc.error if isinstance(exc, CliError) else "malformed_json"
+        return {"state": "malformed", "path": path, "reason": reason}, unknown
+    return {
+        "state": "present",
+        "path": path,
+        "reason": None,
+        "sha256": sha256_bytes(raw),
+    }, unknown
+
+
+def build_status():
+    claude_file, claude_observed = observe_claude_settings(claude_settings_path())
+    codex_file, codex_observed = observe_toml_settings(codex_config_path())
+    opencode_file, opencode_observed = observe_opencode_config(
+        opencode_config_path()
+    )
+
+    def runner_state(provider):
+        path = provider_bin(provider)
+        return {
+            "state": "available" if path else "absent",
+            "path": path,
+        }
+
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "providers": {
+            "claude": {
+                "delivery": "global_and_project",
+                "capabilities": {
+                    "config": True,
+                    "list": False,
+                    "archive": False,
+                    "restore": False,
+                    "delete": False,
+                },
+                "retention_policy": {
+                    "state": "supported",
+                    "kind": "age_based_config",
+                    "reason": "cleanupPeriodDays sweeps after session start; no native archive or age-targeted delete",
+                },
+                "settings_file": claude_file,
+                "observed": claude_observed,
+            },
+            "codex": {
+                "delivery": "global_and_project",
+                "capabilities": {
+                    "config": False,
+                    "list": True,
+                    "archive": True,
+                    "restore": True,
+                    "delete": True,
+                },
+                "retention_policy": {
+                    "state": "unknown",
+                    "kind": "none_documented",
+                    "reason": "no documented age-based session retention policy; history settings target history.jsonl",
+                },
+                "runner": runner_state("codex"),
+                "settings_file": codex_file,
+                "observed": codex_observed,
+            },
+            "opencode": {
+                "delivery": "project_only",
+                "capabilities": {
+                    "config": False,
+                    "list": True,
+                    "archive": True,
+                    "restore": True,
+                    "delete": True,
+                },
+                "retention_policy": {
+                    "state": "unknown",
+                    "kind": "none_documented",
+                    "reason": "no documented retention config key; Rig does not own opencode.json(c)",
+                },
+                "rig_owns_config": False,
+                "runner": runner_state("opencode"),
+                "settings_file": opencode_file,
+                "observed": opencode_observed,
+            },
+        },
+        "transcript_access": False,
+        "sqlite_access": False,
+    }
+
+
+def print_status(document):
+    for name in ("claude", "codex", "opencode"):
+        provider = document["providers"][name]
+        sys.stdout.write(
+            "%s: delivery=%s config=%s list=%s archive=%s restore=%s delete=%s\n"
+            % (
+                name,
+                provider["delivery"],
+                provider["capabilities"]["config"],
+                provider["capabilities"]["list"],
+                provider["capabilities"]["archive"],
+                provider["capabilities"]["restore"],
+                provider["capabilities"]["delete"],
+            )
+        )
+        sys.stdout.write(
+            "  settings_file: %s (%s)\n"
+            % (provider["settings_file"]["state"], provider["settings_file"]["path"])
+        )
+        for key in sorted(provider["observed"]):
+            item = provider["observed"][key]
+            value = "" if item.get("value") is None else " = %r" % item["value"]
+            reason = (
+                " (%s)" % item["reason"] if item.get("reason") else ""
+            )
+            sys.stdout.write("  %s: %s%s%s\n" % (key, item["state"], value, reason))
+
+
+# ── Claude config plan/apply ─────────────────────────────────────────────────
+
+
+def parse_positive_int(raw, label):
+    if not isinstance(raw, str) or not re.fullmatch(r"-?[0-9]+", raw.strip()):
+        raise refused("invalid_integer", "%s must be an integer" % label)
+    value = int(raw.strip())
+    if value < 1:
+        raise refused("value_below_minimum", "%s must be at least 1" % label)
+    return value
+
+
+def parse_non_negative_int(raw, label):
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]+", raw.strip()):
+        raise refused("invalid_integer", "%s must be a non-negative integer" % label)
+    return int(raw.strip())
+
+
+def backup_candidate(path):
+    base = path + ".rig-session-retention.bak"
+    if not os.path.lexists(base):
+        return base
+    index = 1
+    while True:
+        candidate = base + "." + str(index)
+        if not os.path.lexists(candidate):
+            return candidate
+        index += 1
+
+
+def load_claude_for_write(path):
+    if not os.path.lexists(path):
+        return None, {}
+    raw = read_regular_bytes(path, config_error)
+    data = parse_json_object(raw, path, config_error)
+    return raw, data
+
+
+def build_config_plan(provider, updates):
+    if provider != "claude":
+        raise refused(
+            "unsupported_provider",
+            "config writes only support --provider claude (user-level cleanup settings)",
+        )
+    if not updates:
+        raise usage(
+            "config needs --cleanup-period-days N or --desktop-cleanup-period-days N"
+        )
+    invalid = [key for key in updates if key not in CLAUDE_CONFIG_KEYS]
+    if invalid:
+        raise usage("unknown config key: %s" % invalid[0])
+    path = claude_settings_path()
+    before_raw, before_data = load_claude_for_write(path)
+    changes = []
+    for key in CLAUDE_CONFIG_KEYS:
+        if key not in updates:
+            continue
+        value = parse_positive_int(updates[key], key)
+        present = key in before_data
+        existing = before_data.get(key)
+        if present and not (type(existing) is int and existing >= 1):
+            raise config_error(
+                "existing_value_invalid",
+                "existing %s is not a positive integer; refusing to overwrite it"
+                % key,
+            )
+        changes.append(
+            {
+                "key": key,
+                "present": present,
+                "before": existing if present else None,
+                "after": value,
+            }
+        )
+    before_sha = sha256_bytes(before_raw) if before_raw is not None else None
+    token_payload = {
+        "action": "config",
+        "provider": "claude",
+        "path": path,
+        "before_exists": before_raw is not None,
+        "before_sha256": before_sha,
+        "changes": changes,
+    }
+    token = sha256_bytes(
+        json.dumps(
+            token_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        ).encode("utf-8")
+    )
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "action": "config",
+        "provider": "claude",
+        "dry_run": True,
+        "no_write": True,
+        "applied": False,
+        "path": path,
+        "settings_file": "present" if before_raw is not None else "absent",
+        "before_sha256": before_sha,
+        "backup_path": backup_candidate(path) if before_raw is not None else None,
+        "changes": changes,
+        "confirmation_token": token,
+        "refusal_reasons": [],
+    }
+
+
+def atomic_write_bytes(path, raw, mode):
+    parent = os.path.dirname(path) or "."
+    if not os.path.isdir(parent):
+        os.makedirs(parent, mode=0o700)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=".settings.", suffix=".tmp", dir=parent
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+        temporary = None
+        try:
+            directory_fd = os.open(parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            pass
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
+def apply_config(provider, updates, confirm):
+    plan = build_config_plan(provider, updates)
+    if confirm != plan["confirmation_token"]:
+        raise refused(
+            "confirmation_mismatch",
+            "confirmation token does not match the current preview; preview again",
+        )
+    path = plan["path"]
+    before_raw, before_data = load_claude_for_write(path)
+    backup_path = None
+    if before_raw is not None:
+        candidate = backup_candidate(path)
+        try:
+            descriptor = os.open(
+                candidate,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                stat.S_IMODE(os.stat(path).st_mode) or 0o600,
+            )
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(before_raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise config_error(
+                "backup_failed", "cannot write settings backup: %s" % exc
+            )
+        backup_path = candidate
+    after_data = dict(before_data)
+    for change in plan["changes"]:
+        after_data[change["key"]] = change["after"]
+    raw = (
+        json.dumps(after_data, indent=2, ensure_ascii=False, sort_keys=False) + "\n"
+    ).encode("utf-8")
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise config_error(
+            "oversized_json",
+            "refusing to write a settings file over %d bytes" % MAX_CONFIG_BYTES,
+        )
+    if before_raw is not None:
+        mode = stat.S_IMODE(os.stat(path).st_mode) or 0o600
+    else:
+        mode = 0o600
+    try:
+        atomic_write_bytes(path, raw, mode)
+    except OSError as exc:
+        raise config_error("write_failed", "cannot write %s: %s" % (path, exc))
+    document = dict(plan)
+    document.update(
+        {
+            "dry_run": False,
+            "no_write": False,
+            "applied": True,
+            "backup_path": backup_path,
+            "after_sha256": sha256_bytes(raw),
+        }
+    )
+    return document
+
+
+# ── Session plan/apply ───────────────────────────────────────────────────────
+
+
+def descendants_of(sessions_by_id, root_id):
+    children = {}
+    for session in sessions_by_id.values():
+        parent = session.get("parent_id")
+        if parent:
+            children.setdefault(parent, []).append(session["id"])
+    result = []
+    stack = list(children.get(root_id, []))
+    seen = set()
+    while stack:
+        current = stack.pop(0)
+        if current in seen or current == root_id:
+            continue
+        seen.add(current)
+        result.append(current)
+        stack.extend(children.get(current, []))
+    return result
+
+
+def session_depth(sessions_by_id, session_id):
+    depth = 0
+    seen = {session_id}
+    current = sessions_by_id.get(session_id)
+    while current is not None:
+        parent = current.get("parent_id")
+        if not parent or parent in seen or parent not in sessions_by_id:
+            break
+        seen.add(parent)
+        depth += 1
+        current = sessions_by_id.get(parent)
+    return depth
+
+
+def build_session_plan(provider, action, older_than, keep_last, explicit, now):
+    if provider not in ("codex", "opencode"):
+        raise refused(
+            "unsupported_provider",
+            "%s has no supported archive/restore/delete surface here" % provider,
+        )
+    if action not in ("archive", "restore", "delete"):
+        raise usage('action must be "archive", "restore", or "delete"')
+    if older_than is None and not explicit:
+        raise usage(
+            "%s needs --older-than DAYS or at least one --session ID" % action
+        )
+    if keep_last is None:
+        keep_last = 0
+    elif keep_last < 0:
+        raise refused("invalid_integer", "--keep-last must be non-negative")
+    sessions = list_sessions(provider)
+    sessions_by_id = {row["id"]: row for row in sessions}
+    for session_id in explicit:
+        if session_id not in sessions_by_id:
+            raise refused(
+                "unknown_session",
+                "%s session not found in provider listing: %s"
+                % (provider, session_id),
+            )
+    ordered = sorted(
+        sessions,
+        key=lambda row: (
+            -(row["updated_at"] or row["created_at"] or 0),
+            row["id"],
+        ),
+    )
+    protected = {}
+
+    def protect(session_id, reason):
+        if session_id not in sessions_by_id and session_id not in (
+            current_session_id(provider) or "",
+        ):
+            return
+        reasons = protected.setdefault(session_id, [])
+        if reason not in reasons:
+            reasons.append(reason)
+
+    current = current_session_id(provider)
+    if current:
+        if current in sessions_by_id:
+            protect(current, "current_session")
+        elif current in explicit:
+            protect(current, "current_session")
+    for session in sessions:
+        if session["active"]:
+            protect(session["id"], "active_session")
+    for session in ordered[:keep_last]:
+        protect(session["id"], "keep_last")
+
+    if explicit:
+        base_ids = []
+        for session_id in explicit:
+            if session_id in base_ids:
+                continue
+            row = sessions_by_id[session_id]
+            if action == "restore" and not row["archived"]:
+                continue
+            if action in ("archive", "delete") and row["archived"]:
+                continue
+            base_ids.append(session_id)
+    else:
+        cutoff = now - (older_than or 0) * 86400
+        base_ids = []
+        for session in ordered:
+            if action == "restore":
+                if not session["archived"]:
+                    continue
+            else:
+                if session["archived"]:
+                    continue
+            timestamp = session["updated_at"]
+            if timestamp is None:
+                continue
+            if timestamp > cutoff:
+                continue
+            base_ids.append(session["id"])
+        base_ids.sort()
+
+    selected_map = {}
+    selected_direct = []
+    for session_id in base_ids:
+        if session_id in protected:
+            continue
+        selected_direct.append(session_id)
+        selected_map[session_id] = {
+            "id": session_id,
+            "title": sessions_by_id.get(session_id, {}).get("title", "")
+            if session_id in sessions_by_id
+            else "",
+            "updated_at": iso_from_ts(
+                sessions_by_id.get(session_id, {}).get("updated_at")
+            )
+            if session_id in sessions_by_id
+            else None,
+            "source": "direct",
+            "cascade_of": None,
+        }
+    refusal_reasons = []
+
+    cascaded = []
+    if action == "delete":
+        root_ids = list(selected_direct)
+        for root_id in root_ids:
+            descendants = descendants_of(sessions_by_id, root_id)
+            blocked = [item for item in descendants if item in protected]
+            if blocked:
+                selected_direct.remove(root_id)
+                selected_map.pop(root_id, None)
+                protect(root_id, "cascade_contains_protected")
+                continue
+            for descendant in descendants:
+                if descendant in selected_map:
+                    continue
+                if descendant in protected:
+                    continue
+                cascaded.append(
+                    {
+                        "id": descendant,
+                        "title": sessions_by_id[descendant].get("title", ""),
+                        "updated_at": iso_from_ts(
+                            sessions_by_id[descendant].get("updated_at")
+                        ),
+                        "source": "cascade",
+                        "cascade_of": root_id,
+                    }
+                )
+                selected_map[descendant] = cascaded[-1]
+    # A root whose descendant is protected is recorded with the cascade reason.
+    direct_rows = [
+        selected_map[session_id]
+        for session_id in selected_direct
+        if session_id in selected_map
+    ]
+    direct_rows.sort(key=lambda row: row["id"])
+    cascaded_sorted = sorted(cascaded, key=lambda row: row["id"])
+    combined = list(direct_rows) + list(cascaded_sorted)
+    combined.sort(key=lambda row: row["id"])
+    if not combined:
+        refusal_reasons.append("no_eligible_sessions")
+    protected_rows = []
+    for session_id in sorted(protected):
+        session = sessions_by_id.get(session_id, {})
+        protected_rows.append(
+            {
+                "id": session_id,
+                "title": session.get("title", ""),
+                "reasons": sorted(protected[session_id]),
+            }
+        )
+    token_payload = {
+        "action": action,
+        "provider": provider,
+        "older_than_days": older_than,
+        "keep_last": keep_last,
+        "explicit_sessions": sorted(explicit),
+        "sessions": [
+            {
+                "id": row["id"],
+                "source": row["source"],
+                "cascade_of": row["cascade_of"],
+                "updated_at": row["updated_at"],
+            }
+            for row in combined
+        ],
+    }
+    token = None
+    if combined:
+        token = sha256_bytes(
+            json.dumps(
+                token_payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+            ).encode("utf-8")
+        )
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "provider": provider,
+        "action": action,
+        "dry_run": True,
+        "no_write": True,
+        "applied": False,
+        "filters": {
+            "older_than_days": older_than,
+            "keep_last": keep_last,
+            "sessions": sorted(explicit),
+        },
+        "current_session": current,
+        "sessions": direct_rows,
+        "cascaded": cascaded_sorted,
+        "cascade_count": len(cascaded_sorted),
+        "protected": protected_rows,
+        "counts": {
+            "listed": len(sessions),
+            "selected": len(combined),
+            "cascade": len(cascaded_sorted),
+            "protected": len(protected_rows),
+        },
+        "confirmation_token": token,
+        "refusal_reasons": refusal_reasons,
+    }
+
+
+def provider_operation(provider, action, session_id):
+    if provider == "codex":
+        if action == "archive":
+            command = "archive"
+        elif action == "restore":
+            command = "unarchive"
+        else:
+            command = "delete"
+        run_provider("codex", [command, session_id])
+        return
+    if provider == "opencode":
+        if action in ("archive", "restore"):
+            suffix = "archive" if action == "archive" else "unarchive"
+            encoded = urllib.parse.quote(session_id, safe="")
+            run_provider(
+                "opencode",
+                ["api", "POST", "/session/%s/%s" % (encoded, suffix)],
+            )
+        else:
+            run_provider("opencode", ["session", "delete", session_id])
+        return
+    raise refused("unsupported_provider", "unsupported provider: %s" % provider)
+
+
+def apply_sessions(provider, action, older_than, keep_last, explicit, now, confirm):
+    plan = build_session_plan(
+        provider, action, older_than, keep_last, explicit, now
+    )
+    if not plan["confirmation_token"]:
+        raise refused(
+            "no_eligible_sessions",
+            "no eligible sessions match the preview; nothing to apply",
+        )
+    if confirm != plan["confirmation_token"]:
+        raise refused(
+            "confirmation_mismatch",
+            "confirmation token does not match the current preview; preview again",
+        )
+    sessions = list_sessions(provider)
+    sessions_by_id = {row["id"]: row for row in sessions}
+    entries = list(plan["sessions"]) + list(plan["cascaded"])
+    if action == "delete":
+        entries.sort(
+            key=lambda row: (-session_depth(sessions_by_id, row["id"]), row["id"])
+        )
+    else:
+        entries.sort(key=lambda row: row["id"])
+    executed = []
+    for entry in entries:
+        try:
+            provider_operation(provider, action, entry["id"])
+        except CliError as exc:
+            document = dict(plan)
+            document.update(
+                {
+                    "ok": False,
+                    "schema_version": SCHEMA_VERSION,
+                    "error": exc.error,
+                    "message": exc.message,
+                    "executed": executed,
+                    "dry_run": False,
+                    "no_write": False,
+                    "applied": False,
+                }
+            )
+            exc.document = document
+            raise
+        executed.append(
+            {
+                "id": entry["id"],
+                "operation": action,
+                "source": entry["source"],
+            }
+        )
+    document = dict(plan)
+    document.update(
+        {
+            "dry_run": False,
+            "no_write": False,
+            "applied": True,
+            "executed": executed,
+        }
+    )
+    return document
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+
+class Options:
+    def __init__(self):
+        self.json = False
+        self.help = False
+        self.provider = None
+        self.action = None
+        self.older_than = None
+        self.keep_last = None
+        self.sessions = []
+        self.cleanup_period_days = None
+        self.desktop_cleanup_period_days = None
+        self.confirm = None
+        self.dry_run = False
+        self.positional = []
+
+
+def parse(argv):
+    options = Options()
+    index = 0
+    value_flags = {
+        "--provider": "provider",
+        "--action": "action",
+        "--older-than": "older_than",
+        "--keep-last": "keep_last",
+        "--session": "sessions",
+        "--cleanup-period-days": "cleanup_period_days",
+        "--desktop-cleanup-period-days": "desktop_cleanup_period_days",
+        "--confirm": "confirm",
+    }
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--json":
+            options.json = True
+        elif argument in ("-h", "--help", "help"):
+            options.help = True
+        elif argument == "--dry-run":
+            options.dry_run = True
+        elif argument in value_flags:
+            index += 1
+            if index >= len(argv):
+                raise usage("%s needs a value" % argument)
+            setattr(
+                options,
+                value_flags[argument],
+                options.sessions + [argv[index]]
+                if value_flags[argument] == "sessions"
+                else argv[index],
+            )
+        elif any(
+            argument.startswith(flag + "=") for flag in value_flags
+        ):
+            flag, raw_value = argument.split("=", 1)
+            field = value_flags[flag]
+            if field == "sessions":
+                options.sessions.append(raw_value)
+            else:
+                setattr(options, field, raw_value)
+        elif argument.startswith("-") and argument != "-":
+            raise usage('unknown option "%s"' % argument)
+        else:
+            options.positional.append(argument)
+        index += 1
+    if options.help:
+        return options
+    command = options.positional[0].lower() if options.positional else "status"
+    if command not in (
+        "status",
+        "plan",
+        "config",
+        "archive",
+        "prune",
+        "restore",
+        "delete",
+    ):
+        raise usage('unknown command "%s"' % options.positional[0])
+    options.command = command
+    options.arguments = options.positional[1:]
+    if options.arguments:
+        raise usage('"%s" takes no positional arguments' % command)
+    return options
+
+
+def fail(error, message, json_mode, exit_code, document=None):
+    sys.stderr.write("rig-session-retention: error: %s\n" % message)
+    if json_mode:
+        if document is None:
+            document = {
+                "ok": False,
+                "schema_version": SCHEMA_VERSION,
+                "error": error,
+                "message": message,
+            }
+        emit_json(document)
+    return exit_code
+
+
+def command_status(options):
+    if (
+        options.provider
+        or options.action
+        or options.older_than
+        or options.keep_last is not None
+        or options.sessions
+        or options.cleanup_period_days is not None
+        or options.desktop_cleanup_period_days is not None
+        or options.confirm is not None
+        or options.dry_run
+    ):
+        raise usage("status takes only --json")
+    document = build_status()
+    if options.json:
+        emit_json(document)
+    else:
+        print_status(document)
+    return EXIT_OK
+
+
+def session_filters(options, action):
+    older_than = None
+    if options.older_than is not None:
+        older_than = parse_non_negative_int(options.older_than, "--older-than")
+    keep_last = None
+    if options.keep_last is not None:
+        keep_last = parse_non_negative_int(options.keep_last, "--keep-last")
+    return older_than, keep_last
+
+
+def command_plan(options):
+    if options.confirm is not None:
+        raise usage("plan is preview-only and does not accept --confirm")
+    if not options.provider:
+        raise usage("plan needs --provider codex|opencode")
+    action = options.action or "archive"
+    if action not in ("archive", "restore", "delete"):
+        raise usage('--action must be "archive", "restore", or "delete"')
+    older_than, keep_last = session_filters(options, action)
+    now = now_ts()
+    document = build_session_plan(
+        options.provider, action, older_than, keep_last, options.sessions, now
+    )
+    if options.json:
+        emit_json(document)
+    else:
+        print_plan(document)
+    return EXIT_OK
+
+
+def print_plan(document):
+    sys.stdout.write(
+        "provider: %s\naction: %s (preview)\n" % (document["provider"], document["action"])
+    )
+    for row in document["sessions"]:
+        suffix = ""
+        if row.get("source") == "cascade":
+            suffix = " [cascade of %s]" % row.get("cascade_of")
+        sys.stdout.write("- %s%s\n" % (row["id"], suffix))
+    for row in document.get("cascaded", []):
+        sys.stdout.write(
+            "- %s [cascade of %s]\n" % (row["id"], row.get("cascade_of"))
+        )
+    for row in document.get("protected", []):
+        sys.stdout.write(
+            "protected: %s (%s)\n" % (row["id"], ", ".join(row["reasons"]))
+        )
+    sys.stdout.write("cascade_count: %d\n" % document.get("cascade_count", 0))
+    token = document.get("confirmation_token")
+    if token:
+        sys.stdout.write("confirmation_token: %s\n" % token)
+        sys.stdout.write("Run the same command with --confirm <token> to apply.\n")
+    else:
+        sys.stdout.write("confirmation_token: none\n")
+    for reason in document.get("refusal_reasons", []):
+        sys.stdout.write("refusal: %s\n" % reason)
+
+
+def command_config(options):
+    provider = options.provider or "claude"
+    updates = {}
+    if options.cleanup_period_days is not None:
+        updates["cleanupPeriodDays"] = options.cleanup_period_days
+    if options.desktop_cleanup_period_days is not None:
+        updates["desktopSessionCleanupPeriodDays"] = (
+            options.desktop_cleanup_period_days
+        )
+    if options.action is not None or options.older_than is not None or (
+        options.keep_last is not None
+    ) or options.sessions or options.dry_run:
+        raise usage("config accepts only config value flags and --confirm")
+    if options.confirm is not None:
+        document = apply_config(provider, updates, options.confirm)
+    else:
+        document = build_config_plan(provider, updates)
+    if options.json:
+        emit_json(document)
+    else:
+        sys.stdout.write(
+            "provider: %s\naction: config%s\n"
+            % (provider, " (applied)" if document.get("applied") else " (preview)")
+        )
+        sys.stdout.write("path: %s\n" % document["path"])
+        for change in document["changes"]:
+            sys.stdout.write(
+                "%s: %r -> %r\n"
+                % (change["key"], change["before"], change["after"])
+            )
+        if document.get("backup_path"):
+            sys.stdout.write("backup_path: %s\n" % document["backup_path"])
+        if not document.get("applied") and document.get("confirmation_token"):
+            sys.stdout.write(
+                "confirmation_token: %s\n" % document["confirmation_token"]
+            )
+            sys.stdout.write(
+                "Run the same command with --confirm <token> to apply.\n"
+            )
+    return EXIT_OK
+
+
+def command_sessions(options):
+    if not options.provider:
+        raise usage("%s needs --provider codex|opencode" % options.command)
+    if options.action is not None:
+        raise usage("%s does not accept --action" % options.command)
+    if options.provider not in ("codex", "opencode"):
+        raise refused(
+            "unsupported_provider",
+            "%s has no supported archive/restore/delete surface" % options.provider,
+        )
+    action = {
+        "archive": "archive",
+        "prune": "archive",
+        "restore": "restore",
+        "delete": "delete",
+    }[options.command]
+    older_than, keep_last = session_filters(options, action)
+    if action == "restore" and older_than is None and not options.sessions:
+        raise usage("restore needs --older-than DAYS or at least one --session ID")
+    if options.dry_run and options.confirm is not None:
+        raise usage("--dry-run and --confirm cannot be combined")
+    now = now_ts()
+    if options.confirm is not None and not options.dry_run:
+        document = apply_sessions(
+            options.provider,
+            action,
+            older_than,
+            keep_last,
+            options.sessions,
+            now,
+            options.confirm,
+        )
+    else:
+        document = build_session_plan(
+            options.provider,
+            action,
+            older_than,
+            keep_last,
+            options.sessions,
+            now,
+        )
+    if options.json:
+        emit_json(document)
+    else:
+        print_plan(document)
+        if document.get("applied"):
+            sys.stdout.write(
+                "applied: %d operation(s)\n" % len(document.get("executed", []))
+            )
+    return EXIT_OK
+
+
+def main(argv):
+    json_mode = "--json" in argv
+    try:
+        options = parse(argv)
+    except CliError as exc:
+        return fail(exc.error, exc.message, json_mode, exc.exit_code)
+    if options.help:
+        sys.stdout.write(USAGE)
+        return EXIT_OK
+    try:
+        if options.command == "status":
+            return command_status(options)
+        if options.command == "plan":
+            return command_plan(options)
+        if options.command == "config":
+            return command_config(options)
+        return command_sessions(options)
+    except CliError as exc:
+        document = getattr(exc, "document", None)
+        return fail(
+            exc.error, exc.message, json_mode, exc.exit_code, document=document
+        )
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
