@@ -121,6 +121,56 @@ rig_wrap_warning() {
   printf '⚠️ The last session ended without running %s. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run %s now to capture session state before starting new work — or say '"'"'skip wrap'"'"' to proceed anyway.' \
     "$invocation" "$invocation"
 }
+
+# Print the active session anchor for wrap attribution, reading it from a
+# session record file only when no anchor was supplied.
+rig_wrap_anchor_from_file() {
+  local anchor="${1:-}" file="${2:-}"
+  if [[ -z "$anchor" && -n "$file" && -f "$file" ]] && command -v python3 >/dev/null 2>&1; then
+    anchor=$(SESSION_F="$file" python3 -c 'import json, os
+try:
+    value = json.load(open(os.environ["SESSION_F"])).get("anchor")
+    if isinstance(value, str):
+        print(value, end="")
+except Exception:
+    pass' 2>/dev/null || true)
+  fi
+  printf '%s' "$anchor"
+}
+
+# Classify a wrap marker relative to the active session anchor. Prints one of:
+#   none    — no marker file
+#   current — the marker names this session's anchor
+#   legacy  — the marker is empty or carries unscoped legacy content
+#   other   — the marker names only other sessions' anchors
+rig_wrap_marker_class() {
+  local marker="$1" anchor="${2:-}" line
+  local any_line=0 has_current=0 has_other=0 has_legacy=0
+  [[ -f "$marker" ]] || { printf 'none'; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    any_line=1
+    if [[ "$line" == anchor=* && -n "${line#anchor=}" ]]; then
+      if [[ -n "$anchor" && "$line" == "anchor=$anchor" ]]; then
+        has_current=1
+      else
+        has_other=1
+      fi
+    else
+      has_legacy=1
+    fi
+  done < "$marker"
+  if [[ "$has_current" == 1 ]]; then
+    printf 'current'
+  elif [[ "$has_legacy" == 1 || "$any_line" == 0 ]]; then
+    printf 'legacy'
+  elif [[ "$has_other" == 1 ]]; then
+    printf 'other'
+  else
+    printf 'legacy'
+  fi
+}
 # ── End provider-correct housekeeping reminders ──────────────────────────────
 
 # ── Resume cost thresholds (#964) ─────────────────────────────────────────────
@@ -405,9 +455,12 @@ fit_checkpoint() {
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 flag_warnings() {
-  local w=""
+  local w="" wrap_anchor=""
   if [[ -f "$WRAP_NEEDED" ]]; then
-    w+="$(rig_wrap_warning)"
+    wrap_anchor=$(rig_wrap_anchor_from_file "${SESSION_UUID:-${RIG_SESSION_ANCHOR:-}}" "$SESSION_FILE")
+    case "$(rig_wrap_marker_class "$WRAP_NEEDED" "$wrap_anchor")" in
+      current|legacy) w+="$(rig_wrap_warning)";;
+    esac
   fi
   if [[ -f "$POST_MERGE_PENDING" ]]; then
     [[ -n "$w" ]] && w+=$'\n\n'

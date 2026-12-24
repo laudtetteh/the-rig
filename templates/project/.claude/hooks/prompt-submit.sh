@@ -119,6 +119,56 @@ rig_wrap_warning() {
   printf '⚠️ The last session ended without running %s. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run %s now to capture session state before starting new work — or say '"'"'skip wrap'"'"' to proceed anyway.' \
     "$invocation" "$invocation"
 }
+
+# Print the active session anchor for wrap attribution, reading it from a
+# session record file only when no anchor was supplied.
+rig_wrap_anchor_from_file() {
+  local anchor="${1:-}" file="${2:-}"
+  if [[ -z "$anchor" && -n "$file" && -f "$file" ]] && command -v python3 >/dev/null 2>&1; then
+    anchor=$(SESSION_F="$file" python3 -c 'import json, os
+try:
+    value = json.load(open(os.environ["SESSION_F"])).get("anchor")
+    if isinstance(value, str):
+        print(value, end="")
+except Exception:
+    pass' 2>/dev/null || true)
+  fi
+  printf '%s' "$anchor"
+}
+
+# Classify a wrap marker relative to the active session anchor. Prints one of:
+#   none    — no marker file
+#   current — the marker names this session's anchor
+#   legacy  — the marker is empty or carries unscoped legacy content
+#   other   — the marker names only other sessions' anchors
+rig_wrap_marker_class() {
+  local marker="$1" anchor="${2:-}" line
+  local any_line=0 has_current=0 has_other=0 has_legacy=0
+  [[ -f "$marker" ]] || { printf 'none'; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    any_line=1
+    if [[ "$line" == anchor=* && -n "${line#anchor=}" ]]; then
+      if [[ -n "$anchor" && "$line" == "anchor=$anchor" ]]; then
+        has_current=1
+      else
+        has_other=1
+      fi
+    else
+      has_legacy=1
+    fi
+  done < "$marker"
+  if [[ "$has_current" == 1 ]]; then
+    printf 'current'
+  elif [[ "$has_legacy" == 1 || "$any_line" == 0 ]]; then
+    printf 'legacy'
+  elif [[ "$has_other" == 1 ]]; then
+    printf 'other'
+  else
+    printf 'legacy'
+  fi
+}
 # ── End provider-correct housekeeping reminders ──────────────────────────────
 
 WRAP_NEEDED="$RIG_DIR/memory/.wrap-needed"
@@ -281,6 +331,15 @@ if [[ -n "$PROMPT_SESSION_JSON" ]]; then
   PROMPT_SESSION_FILE=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; d=json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")); print((d.get("session_file") or "") if d.get("confidence")=="exact" else "")' 2>/dev/null || true)
   PROMPT_SESSION_ANCHOR=$(printf '%s' "$PROMPT_SESSION_JSON" | python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace")).get("anchor") or "")' 2>/dev/null || true)
 fi
+# Attribute a wrap reminder only when it names this exact session's anchor or
+# carries legacy/unscoped content; other-anchor-only markers stay silent.
+WRAP_WARNING_PENDING=false
+if [[ -f "$WRAP_NEEDED" ]]; then
+  WRAP_ANCHOR=$(rig_wrap_anchor_from_file "${PROMPT_SESSION_ANCHOR:-${RIG_SESSION_ANCHOR:-}}" "${PROMPT_SESSION_FILE:-${RIG_SESSION_FILE:-}}")
+  case "$(rig_wrap_marker_class "$WRAP_NEEDED" "$WRAP_ANCHOR")" in
+    current|legacy) WRAP_WARNING_PENDING=true;;
+  esac
+fi
 # ── Mid-session voice switching ──────────────────────────────────────────────
 # SessionStart emits the active voice once. Every `rig-vibe` write bumps an
 # `epoch` revision in the state file, so this per-prompt surface compares the
@@ -434,12 +493,12 @@ if [[ -r "$TIP_CATALOG" && ! -f "$RIG_DIR/memory/.rig-tips-disabled" ]]; then
   fi
 fi
 
-if [[ -z "$WARNINGS" && ! -f "$WRAP_NEEDED" && ! -f "$POST_MERGE_PENDING" && "$NUDGE_PENDING" == false && "$HANDOFF_PENDING" == false && -z "$TIP_PENDING" && -z "$VIBE_LINE" ]]; then
+if [[ -z "$WARNINGS" && "$WRAP_WARNING_PENDING" == false && ! -f "$POST_MERGE_PENDING" && "$NUDGE_PENDING" == false && "$HANDOFF_PENDING" == false && -z "$TIP_PENDING" && -z "$VIBE_LINE" ]]; then
   exit 0
 fi
 
 # Build warning text for housekeeping flags
-if [[ -f "$WRAP_NEEDED" ]]; then
+if [[ "$WRAP_WARNING_PENDING" == true ]]; then
   [[ -n "$WARNINGS" ]] && WARNINGS+=$'\n\n'
   WARNINGS+="$(rig_wrap_warning)"
 fi

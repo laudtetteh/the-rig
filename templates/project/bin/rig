@@ -335,6 +335,8 @@ Content matching is never part of normal resolution.
 Wrap clear can use --adopt-legacy-if-marker-token TOKEN to adopt only an unchanged
 project reminder with no unexpanded untagged progress stub. Other reminders remain
 pending while this session clears. A current-session tagged stub blocks clear.
+A scoped clear whose marker holds only other sessions' anchors succeeds as a
+no-op without legacy adoption and leaves those anchors untouched.
 EOF
       ;;
     session-name) printf 'Usage: rig session-name suggest [--json] < evidence.json\n       rig session-name set [--tentative|--final] [--complete] [--json] <name>\n\nSuggest uses the canonical naming contract, accumulates evidence only on the exact active session, and never writes a session name. set preserves the confirmed name verbatim.\n';;
@@ -599,6 +601,7 @@ marker_token=(marker_content_hash+":"+str(marker_stat.st_mtime_ns)+":"+str(marke
               if marker_stat is not None else "missing")
 cleared_global=False
 legacy_preserved=False
+scoped_noop=False
 if kind=="wrap":
     scoped=[]; legacy=[]
     for line in raw.splitlines():
@@ -610,6 +613,10 @@ if kind=="wrap":
             # when a new exact session adds its own scoped reminder.
             legacy.append("unscoped_legacy="+uuid.uuid4().hex)
         if anchor not in scoped: scoped.append(anchor)
+    elif anchor not in scoped and scoped and not legacy and marker.exists():
+        # Only other sessions' anchors are present: this session has nothing
+        # to clear, so succeed without touching the marker or adopting legacy.
+        scoped_noop=True
     else:
         if anchor not in scoped and (legacy or marker.exists()) and not (adopt or guarded_adopt):
             print(json.dumps({"ok":False,"reason":"legacy_adoption_required","no_write":True})); raise SystemExit(3)
@@ -685,8 +692,8 @@ d["updated_at"]=now; d["revision"]=int(d.get("revision",0))+1
 fd,tmp=tempfile.mkstemp(prefix=".session-",suffix=".tmp",dir=str(p.parent))
 with os.fdopen(fd,"w") as f: json.dump(d,f,indent=2); f.write("\n"); f.flush(); os.fsync(f.fileno())
 os.replace(tmp,p)
-if action=="clear": write_marker()
-print(json.dumps({"ok":True,"anchor":anchor,"kind":kind,"action":action,"cleared_global":cleared_global,"legacy_preserved":legacy_preserved,"revision":d["revision"]}))
+if action=="clear" and not scoped_noop: write_marker()
+print(json.dumps({"ok":True,"anchor":anchor,"kind":kind,"action":action,"cleared_global":cleared_global,"legacy_preserved":legacy_preserved,"scoped_noop":scoped_noop,"revision":d["revision"]}))
 PY
 }
 
@@ -12609,7 +12616,8 @@ Usage: rig session obligation mark --kind post-merge --merge-sha SHA [--merged-a
 
 Marks or clears an obligation on the exact current session. A post-merge
 obligation requires the pending marker's exact --merge-sha; a mismatch leaves
-the reminder in place.
+the reminder in place. A wrap clear on a marker holding only other sessions'
+anchors succeeds as a scoped no-op and preserves those anchors.
 EOF
       ;;
     session:decision) cat <<'EOF'

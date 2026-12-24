@@ -47,6 +47,53 @@ prompt_context() {
   CONTEXT=$(OUTPUT="$output" python3 -c 'import json,os; print(json.loads(os.environ["OUTPUT"])["additionalContext"])')
 }
 
+install_rig_helpers() {
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$CASE_DIR/bin/rig"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-session-resolve.py" "$CASE_DIR/bin/rig-session-resolve.py"
+  chmod +x "$CASE_DIR/bin/rig"
+}
+
+bind_reminder_session() {
+  (cd "$CASE_DIR" && RIG_SESSION_PID=613613 bin/rig session bind --agent "$1" --native-session-id "$2" --source startup --json)
+}
+
+prompt_context_payload() {
+  local agent="$1" payload="$2"
+  run env RIG_AGENT="$agent" bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/prompt-submit.sh' _ "$CASE_DIR" "$payload"
+  [ "$status" -eq 0 ]
+  if [ -z "$output" ]; then
+    CONTEXT=""
+  else
+    CONTEXT=$(OUTPUT="$output" python3 -c 'import json,os; print(json.loads(os.environ["OUTPUT"]).get("additionalContext",""))')
+  fi
+}
+
+session_start_context() {
+  local agent="$1" payload="$2"
+  run env RIG_AGENT="$agent" RIG_SESSION_PID=613613 bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/session-start.sh' _ "$CASE_DIR" "$payload"
+  [ "$status" -eq 0 ]
+  if [ -z "$output" ]; then
+    CONTEXT=""
+  else
+    CONTEXT=$(OUTPUT="$output" python3 -c 'import json,os
+data=json.loads(os.environ["OUTPUT"])
+print(data.get("hookSpecificOutput",{}).get("additionalContext") or data.get("additionalContext") or "")')
+  fi
+}
+
+codex_adapter_context() {
+  local payload="$1"
+  run bash -c 'cd "$1" && printf "%s" "$2" | bash .codex/hooks/rig-adapter.sh' _ "$CASE_DIR" "$payload"
+  [ "$status" -eq 0 ]
+  if [ -z "$output" ]; then
+    CONTEXT=""
+  else
+    CONTEXT=$(OUTPUT="$output" python3 -c 'import json,os
+data=json.loads(os.environ["OUTPUT"])
+print(data.get("hookSpecificOutput",{}).get("additionalContext") or data.get("additionalContext") or "")')
+  fi
+}
+
 @test "Claude reminders name /rig-post-merge and /rig-session-end" {
   write_marker abc123 2026-07-31T10:20:30-07:00
   touch "$RIG_DIR/memory/.wrap-needed"
@@ -225,4 +272,72 @@ import json, sys
 ctx = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
 assert "Rig voice:" not in ctx, ctx[:400]
 '
+}
+
+@test "#1170: Claude and Codex prompt reminders ignore another anchor's wrap marker" {
+  install_rig_helpers
+  local claude_json codex_json claude_anchor codex_anchor marker
+  claude_json=$(bind_reminder_session claude claude-reminder-1170)
+  codex_json=$(bind_reminder_session codex codex-reminder-1170)
+  claude_anchor=$(printf '%s' "$claude_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])')
+  codex_anchor=$(printf '%s' "$codex_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])')
+  marker="$RIG_DIR/memory/.wrap-needed"
+
+  # Only the Codex session needs wrap: the Claude prompt must stay silent.
+  printf 'anchor=%s\n' "$codex_anchor" > "$marker"
+  prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-reminder-1170","prompt":"hi"}'
+  [[ "$CONTEXT" != *"without running /rig-session-end"* ]] || return 1
+  # A near-match keyword is not this session's anchor either.
+  printf 'anchor=%sextra\n' "$claude_anchor" > "$marker"
+  prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-reminder-1170","prompt":"hi"}'
+  [[ "$CONTEXT" != *"without running /rig-session-end"* ]] || return 1
+  # The exact current anchor warns in Claude's syntax.
+  printf 'anchor=%s\n' "$claude_anchor" > "$marker"
+  prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-reminder-1170","prompt":"hi"}'
+  [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
+  [[ "$CONTEXT" != *'$rig-session-end'* ]] || return 1
+
+  # Codex sees the same scoping through the adapter, in $skill syntax.
+  printf 'anchor=%s\n' "$claude_anchor" > "$marker"
+  codex_adapter_context '{"hook_event_name":"UserPromptSubmit","session_id":"codex-reminder-1170","prompt":"hi"}'
+  [[ "$CONTEXT" != *'$rig-session-end'* ]] || return 1
+  printf 'anchor=%s\n' "$codex_anchor" > "$marker"
+  codex_adapter_context '{"hook_event_name":"UserPromptSubmit","session_id":"codex-reminder-1170","prompt":"hi"}'
+  [[ "$CONTEXT" == *'Run $rig-session-end now'* ]] || return 1
+  [[ "$CONTEXT" != *'/rig-session-end'* ]] || return 1
+}
+
+@test "#1170: Claude and Codex session-start reminders scope anchors and keep legacy warnings" {
+  install_rig_helpers
+  local claude_json codex_json claude_anchor codex_anchor marker
+  claude_json=$(bind_reminder_session claude claude-start-1170)
+  codex_json=$(bind_reminder_session codex codex-start-1170)
+  claude_anchor=$(printf '%s' "$claude_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])')
+  codex_anchor=$(printf '%s' "$codex_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["anchor"])')
+  marker="$RIG_DIR/memory/.wrap-needed"
+
+  printf 'anchor=%s\n' "$codex_anchor" > "$marker"
+  session_start_context claude '{"source":"startup","session_id":"claude-start-1170"}'
+  [[ "$CONTEXT" != *"without running /rig-session-end"* ]] || return 1
+  codex_adapter_context '{"hook_event_name":"SessionStart","source":"startup","session_id":"codex-start-1170"}'
+  [[ "$CONTEXT" == *'Run $rig-session-end now'* ]] || return 1
+  [[ "$CONTEXT" != *'/rig-session-end'* ]] || return 1
+
+  printf 'anchor=%s\n' "$claude_anchor" > "$marker"
+  session_start_context claude '{"source":"startup","session_id":"claude-start-1170"}'
+  [[ "$CONTEXT" == *"Run /rig-session-end now"* ]] || return 1
+  codex_adapter_context '{"hook_event_name":"SessionStart","source":"startup","session_id":"codex-start-1170"}'
+  [[ "$CONTEXT" != *'$rig-session-end'* ]] || return 1
+
+  # Legacy/unscoped content still warns even when another anchor shares the marker.
+  printf 'anchor=%s\nunscoped_progress=abc123\n' "$codex_anchor" > "$marker"
+  session_start_context claude '{"source":"startup","session_id":"claude-start-1170"}'
+  [[ "$CONTEXT" == *"without running /rig-session-end"* ]] || return 1
+  printf 'anchor=%s\nunscoped_progress=abc123\n' "$claude_anchor" > "$marker"
+  codex_adapter_context '{"hook_event_name":"SessionStart","source":"startup","session_id":"codex-start-1170"}'
+  [[ "$CONTEXT" == *'Run $rig-session-end now'* ]] || return 1
+  # An empty legacy marker still warns.
+  : > "$marker"
+  prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-start-1170","prompt":"hi"}'
+  [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
 }

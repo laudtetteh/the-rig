@@ -316,6 +316,21 @@ An older hook that only touches an existing nonempty marker and writes no
 PROGRESS stub leaves no origin to recover if a later scoped writer replaces
 that marker. Upgrade that hook to the generation-writing version.
 
+`.wrap-needed` remains a shared marker file: any session may read its lines, and
+`anchor=<id>` entries for several sessions can coexist. Reminder attribution is
+scoped, not file-global. Claude's `SessionStart` and `UserPromptSubmit` hooks
+(and the Codex adapter that runs the same scripts) classify the marker against
+the active session anchor: a marker naming the current anchor warns, and an
+empty marker or one carrying unscoped/legacy lines warns as before. A marker
+that contains only other sessions' anchors does not claim the current session
+missed a wrap and emits no wrap warning; another session's pending work stays
+visible in the file without being attributed to this session. A scoped
+`rig session obligation clear --kind wrap` against such an other-anchor-only
+marker succeeds as a no-op (`scoped_noop: true`) without `--adopt-legacy`,
+leaves every other anchor untouched, and does not invent legacy content. Any
+legacy/unscoped line (including an empty marker) keeps the existing
+`legacy_adoption_required` guard and explicit adoption path.
+
 ---
 
 ## The memory system
