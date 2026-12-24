@@ -23,14 +23,61 @@ the validation cases; it is a CI specification, not a per-project procedure.
 > **RIG_DIR resolution (stealth/external mode):** Resolve `$RIG_DIR/` before every
 > project-scope step. `--version` and `--scope=global` must still work when no
 > project checkout is available; in those modes, skip project-only probes if
-> `git rev-parse --show-toplevel` fails.
+> `git rev-parse --show-toplevel` fails. Pre-v1.30 targets lack `bin/rig-path.py`;
+> the inline helper uses it only when it is a regular non-symlink file and
+> otherwise applies the same one-line `.rigpath` rules with traversal and
+> control-character refusals.
 >
 > ```bash
+> # Resolve $RIG_DIR like bin/rig-path.py. Prefer the installed helper only when
+> # it is a regular non-symlink file; pre-v1.30 targets lack it.
+> _rig_resolve_dir() {
+>   local root="$1" helper="" pointer="" out=""
+>   helper="$root/bin/rig-path.py"
+>   if [[ -f "$helper" && ! -L "$helper" ]]; then
+>     python3 "$helper" "$root" || return $?
+>     return 0
+>   fi
+>   pointer="$root/.rigpath"
+>   if [[ ! -e "$pointer" && ! -L "$pointer" ]]; then
+>     printf '%s\n' "$root/.rig"
+>     return 0
+>   fi
+>   if [[ -L "$pointer" || ! -f "$pointer" ]]; then
+>     printf '.rigpath must be a regular file\n' >&2
+>     return 3
+>   fi
+>   if ! out=$(python3 - "$pointer" "$root" <<'PY'
+> import pathlib, sys
+> pointer, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+> try:
+>     lines = pointer.read_text(encoding="utf-8").splitlines()
+> except (OSError, UnicodeError):
+>     lines = []
+> if len(lines) != 1 or not lines[0]:
+>     print(".rigpath must contain one nonempty path", file=sys.stderr)
+>     raise SystemExit(3)
+> value = lines[0]
+> if any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+>     print(".rigpath contains a control character", file=sys.stderr)
+>     raise SystemExit(3)
+> path = pathlib.Path(value)
+> if ".." in path.parts:
+>     print(".rigpath must not contain a traversal component", file=sys.stderr)
+>     raise SystemExit(3)
+> print(path if path.is_absolute() else root / path)
+> PY
+>   ); then
+>     return 3
+>   fi
+>   printf '%s\n' "$out"
+> }
+>
 > REPO=$(git rev-parse --show-toplevel)
 > if [[ -e "$REPO/.rigpath" || -L "$REPO/.rigpath" ]]; then
 >   # First line only, CR/LF stripped -- never strip interior spaces, or a
 >   # path such as ".../projects/my app" silently becomes ".../projects/myapp".
->   RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+>   RIG_DIR=$(_rig_resolve_dir "$REPO") || exit 1
 > else
 >   RIG_DIR="$REPO/.rig"
 > fi
@@ -69,9 +116,53 @@ command through `--preflight --json` and stop on a nonzero result.
 If the user passes `--version`, skip all phases and print version info only:
 
 ```bash
+# Resolve $RIG_DIR like bin/rig-path.py. Prefer the installed helper only when
+# it is a regular non-symlink file; pre-v1.30 targets lack it.
+_rig_resolve_dir() {
+  local root="$1" helper="" pointer="" out=""
+  helper="$root/bin/rig-path.py"
+  if [[ -f "$helper" && ! -L "$helper" ]]; then
+    python3 "$helper" "$root" || return $?
+    return 0
+  fi
+  pointer="$root/.rigpath"
+  if [[ ! -e "$pointer" && ! -L "$pointer" ]]; then
+    printf '%s\n' "$root/.rig"
+    return 0
+  fi
+  if [[ -L "$pointer" || ! -f "$pointer" ]]; then
+    printf '.rigpath must be a regular file\n' >&2
+    return 3
+  fi
+  if ! out=$(python3 - "$pointer" "$root" <<'PY'
+import pathlib, sys
+pointer, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+try:
+    lines = pointer.read_text(encoding="utf-8").splitlines()
+except (OSError, UnicodeError):
+    lines = []
+if len(lines) != 1 or not lines[0]:
+    print(".rigpath must contain one nonempty path", file=sys.stderr)
+    raise SystemExit(3)
+value = lines[0]
+if any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+    print(".rigpath contains a control character", file=sys.stderr)
+    raise SystemExit(3)
+path = pathlib.Path(value)
+if ".." in path.parts:
+    print(".rigpath must not contain a traversal component", file=sys.stderr)
+    raise SystemExit(3)
+print(path if path.is_absolute() else root / path)
+PY
+  ); then
+    return 3
+  fi
+  printf '%s\n' "$out"
+}
+
 if REPO=$(git rev-parse --show-toplevel 2>/dev/null); then
   if [[ -e "$REPO/.rigpath" || -L "$REPO/.rigpath" ]]; then
-    RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+    RIG_DIR=$(_rig_resolve_dir "$REPO") || exit 1
   else
     RIG_DIR="$REPO/.rig"
   fi
@@ -529,6 +620,50 @@ normally computes `$TRACKING`) hasn't run yet at Phase 0e — detect it locally
 here instead of assuming a variable set by a later phase:
 
 ```bash
+# Resolve $RIG_DIR like bin/rig-path.py. Prefer the installed helper only when
+# it is a regular non-symlink file; pre-v1.30 targets lack it.
+_rig_resolve_dir() {
+  local root="$1" helper="" pointer="" out=""
+  helper="$root/bin/rig-path.py"
+  if [[ -f "$helper" && ! -L "$helper" ]]; then
+    python3 "$helper" "$root" || return $?
+    return 0
+  fi
+  pointer="$root/.rigpath"
+  if [[ ! -e "$pointer" && ! -L "$pointer" ]]; then
+    printf '%s\n' "$root/.rig"
+    return 0
+  fi
+  if [[ -L "$pointer" || ! -f "$pointer" ]]; then
+    printf '.rigpath must be a regular file\n' >&2
+    return 3
+  fi
+  if ! out=$(python3 - "$pointer" "$root" <<'PY'
+import pathlib, sys
+pointer, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+try:
+    lines = pointer.read_text(encoding="utf-8").splitlines()
+except (OSError, UnicodeError):
+    lines = []
+if len(lines) != 1 or not lines[0]:
+    print(".rigpath must contain one nonempty path", file=sys.stderr)
+    raise SystemExit(3)
+value = lines[0]
+if any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+    print(".rigpath contains a control character", file=sys.stderr)
+    raise SystemExit(3)
+path = pathlib.Path(value)
+if ".." in path.parts:
+    print(".rigpath must not contain a traversal component", file=sys.stderr)
+    raise SystemExit(3)
+print(path if path.is_absolute() else root / path)
+PY
+  ); then
+    return 3
+  fi
+  printf '%s\n' "$out"
+}
+
 CLAUDE_MD="$REPO/CLAUDE.md"
 if [[ -f "$CLAUDE_MD" ]]; then
   # Local, self-contained tracking-mode detection (Phase 1c computes the
@@ -542,7 +677,7 @@ if [[ -f "$CLAUDE_MD" ]]; then
   _git_exclude=$(git -C "$REPO" rev-parse --git-path info/exclude 2>/dev/null || echo ".git/info/exclude")
   [[ "$_git_exclude" == /* ]] || _git_exclude="$REPO/$_git_exclude"
   if [[ -e "$REPO/.rigpath" || -L "$REPO/.rigpath" ]]; then
-    _rigpath_dir=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+    _rigpath_dir=$(_rig_resolve_dir "$REPO") || exit 1
     _rigpath_dir="${_rigpath_dir%$'\r'}"
     if [[ "$_rigpath_dir" == "$HOME/.rig/projects/"* ]]; then
       TRACKING="stealth"
@@ -776,6 +911,103 @@ the `.rigpath` target and by git state, never by whether `.husky/` exists):
 | `local` | no `.rigpath`; `$RIG_DIR/` is in the git exclude file (`git rev-parse --git-path info/exclude`) or `.gitignore` | `$REPO/.rig` (excluded) | `.husky/` (tracked) |
 
 ```bash
+# Resolve $RIG_DIR like bin/rig-path.py. Prefer the installed helper only when
+# it is a regular non-symlink file; pre-v1.30 targets lack it.
+_rig_resolve_dir() {
+  local root="$1" helper="" pointer="" out=""
+  helper="$root/bin/rig-path.py"
+  if [[ -f "$helper" && ! -L "$helper" ]]; then
+    python3 "$helper" "$root" || return $?
+    return 0
+  fi
+  pointer="$root/.rigpath"
+  if [[ ! -e "$pointer" && ! -L "$pointer" ]]; then
+    printf '%s\n' "$root/.rig"
+    return 0
+  fi
+  if [[ -L "$pointer" || ! -f "$pointer" ]]; then
+    printf '.rigpath must be a regular file\n' >&2
+    return 3
+  fi
+  if ! out=$(python3 - "$pointer" "$root" <<'PY'
+import pathlib, sys
+pointer, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+try:
+    lines = pointer.read_text(encoding="utf-8").splitlines()
+except (OSError, UnicodeError):
+    lines = []
+if len(lines) != 1 or not lines[0]:
+    print(".rigpath must contain one nonempty path", file=sys.stderr)
+    raise SystemExit(3)
+value = lines[0]
+if any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+    print(".rigpath contains a control character", file=sys.stderr)
+    raise SystemExit(3)
+path = pathlib.Path(value)
+if ".." in path.parts:
+    print(".rigpath must not contain a traversal component", file=sys.stderr)
+    raise SystemExit(3)
+print(path if path.is_absolute() else root / path)
+PY
+  ); then
+    return 3
+  fi
+  printf '%s\n' "$out"
+}
+
+# Resolve the base remote through bin/rig base-remote when the target supports
+# it (v1.35+). Pre-v1.35 targets exit 64 for the unknown subcommand; then parse
+# git-remote: from CLAUDE.md with the same single-value grammar and fail closed
+# on duplicate or invalid settings.
+_rig_base_remote() {
+  local root="$1" config="" value="" count="" status=0 output=""
+  config="$root/CLAUDE.md"
+  if [[ -f "$root/bin/rig" && -x "$root/bin/rig" ]]; then
+    output=$("$root/bin/rig" base-remote 2>/dev/null) || status=$?
+    if [[ "$status" -eq 0 ]]; then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    if [[ "$status" -ne 64 ]]; then
+      "$root/bin/rig" base-remote >/dev/null || true
+      return "$status"
+    fi
+  fi
+  if [[ ! -e "$config" && ! -L "$config" ]]; then
+    value="origin"
+  else
+    if [[ ! -f "$config" ]]; then
+      printf 'ERROR: %s must be a regular file\n' "$config" >&2
+      return 2
+    fi
+    count="$(grep -c '^git-remote:' "$config" 2>/dev/null || true)"
+    if [[ "${count:-0}" -gt 1 ]]; then
+      printf 'ERROR: %s sets git-remote: more than once:\n' "$config" >&2
+      grep -n '^git-remote:' "$config" >&2 || true
+      return 2
+    fi
+    value="$(sed -n 's/^git-remote:[[:space:]]*//p' "$config" 2>/dev/null | head -1)"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in
+      \"*) value="${value#\"}"; value="${value%%\"*}" ;;
+      \'*) value="${value#\'}"; value="${value%%\'*}" ;;
+      *) value="${value%%#*}"; value="${value%"${value##*[![:space:]]}"}" ;;
+    esac
+    if [[ "$value" == *[[:space:]]* ]]; then
+      printf "ERROR: invalid git-remote value '%s' in %s (one value expected)\n" "$value" "$config" >&2
+      return 2
+    fi
+    value="${value:-origin}"
+    case "$value" in
+      -*|/*|*/|.*|*..*|*[!A-Za-z0-9._/-]*)
+        printf "ERROR: invalid git-remote value '%s' in %s (use a git remote name)\n" "$value" "$config" >&2
+        return 2
+        ;;
+    esac
+  fi
+  printf '%s\n' "$value"
+}
+
 # Tracking mode
 # Read .rigpath's first line verbatim (CR/LF stripped only): interior spaces
 # are part of the path, and passing a mangled path as --rig-dir would make
@@ -784,7 +1016,7 @@ the `.rigpath` target and by git state, never by whether `.husky/` exists):
 GIT_EXCLUDE=$(git -C "$REPO" rev-parse --git-path info/exclude 2>/dev/null || echo ".git/info/exclude")
 [[ "$GIT_EXCLUDE" == /* ]] || GIT_EXCLUDE="$REPO/$GIT_EXCLUDE"
 if [[ -e "$REPO/.rigpath" || -L "$REPO/.rigpath" ]]; then
-  RIG_DIR=$(python3 "$REPO/bin/rig-path.py" "$REPO") || exit 1
+  RIG_DIR=$(_rig_resolve_dir "$REPO") || exit 1
   if [[ "$RIG_DIR" == "$HOME/.rig/projects/"* ]]; then
     TRACKING="stealth"
     HOOKS_DIR="$REPO/.git/hooks"
@@ -830,7 +1062,7 @@ UPSTREAM_SLOT_PATTERN+='REPO\]'
 # a different branch.
 # On duplicate lines BASE_BRANCH stays empty: `--base-branch ""` counts as no
 # flag, so install.sh itself stops with its ambiguity error.
-REMOTE=$("$REPO/bin/rig" base-remote) || exit 1
+REMOTE=$(_rig_base_remote "$REPO") || exit 1
 BASE_BRANCH_VALUES=$(sed -n 's/^base-branch:[[:space:]]*\([^[:space:]#][^[:space:]#]*\).*/\1/p' "$REPO/CLAUDE.md" 2>/dev/null |
   sed -e 's/^"\(..*\)"$/\1/' -e "s/^'\(..*\)'\$/\1/" || true)
 BASE_BRANCH_COUNT=$(grep -c '^base-branch:' "$REPO/CLAUDE.md" 2>/dev/null || true)

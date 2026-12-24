@@ -53,6 +53,16 @@ orchestrates the same installer.
    still appears when `--strategy` is omitted, and `--strategy interactive`
    still prompts per file.
 
+5. Old targets need no helper bootstrap. The refreshed `/rig-self-upgrade`
+   snippets work back to v1.27.1: when `bin/rig-path.py` (v1.30.0) is absent
+   they resolve `.rigpath` with the same one-line rules and refuse symlinked,
+   non-regular, control-character, and traversal paths; when
+   `bin/rig base-remote` (v1.35.0) is absent or exits 64 they parse
+   `git-remote:` from `CLAUDE.md` with the same single-value grammar, default
+   to `origin`, and fail closed on malformed or duplicate settings. A stale
+   project-installed command still needs the global-first bootstrap so the
+   refreshed installer-source command is the one that runs.
+
 ---
 
 ## 2. Strategies and modes
