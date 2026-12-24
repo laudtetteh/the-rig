@@ -59,12 +59,16 @@ Then record the lane's `worktree` path and `owned_files` in `state.json` and
 verify every active lane resolves its own git directory before dispatch:
 
 ```bash
-git -C "$LANE_DIR" rev-parse --git-dir
+git -C "$LANE_DIR" rev-parse --absolute-git-dir
 ```
 
-Every active lane must print a distinct path, and none may equal the primary
-checkout's git directory. If a lane's `rev-parse --git-dir` resolves to the
-primary repository or another lane's worktree, stop and recreate that lane.
+The primary checkout, every linked worktree, and every clone must print a
+distinct absolute path: the primary checkout's `.git` directory, each linked
+worktree's own directory under the repository's `.git/worktrees/`, or each
+clone's own `.git` directory. Relative `--git-dir` is not sufficient because
+both the primary checkout and a separate clone print `.git`, making a clone
+look like the primary. If a lane's `rev-parse --absolute-git-dir` resolves to
+the primary repository or another lane's worktree, stop and recreate that lane.
 
 ### Isolation warnings and prohibitions
 
@@ -72,8 +76,8 @@ primary repository or another lane's worktree, stop and recreate that lane.
   duplicate a `.git` file pointer or index, so the copy silently shares the
   original object database, index, and `HEAD`. Staging in the copy then mutates
   the original index. Use `git worktree add` or `git clone --no-hardlinks`; a
-  copied tree is not isolated until its `rev-parse --git-dir` proves it has its
-  own git directory.
+  copied tree is not isolated until its `rev-parse --absolute-git-dir` proves
+  it has its own absolute git directory.
 - **Never run `git commit`, `git rebase`, `git push`, `git stash`, or
   `git checkout`/`git switch` in another lane's worktree.** Each lane's branch,
   index, and `HEAD` belong to that lane only. The lane owner or the parent makes

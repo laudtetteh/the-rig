@@ -103,8 +103,11 @@ never copy a checkout by hand. Copying a worktree or repository can
 duplicate a `.git` file pointer or index, so the copy silently shares the
 original object database, index, and `HEAD`; staging in the copy then mutates
 the original index. Record `owned_files` and the lane's `worktree` path in
-`state.json`, and verify each active lane's
-`git -C "$LANE_DIR" rev-parse --git-dir` is distinct before dispatch.
+`state.json`. Verify each active lane with
+`git -C "$LANE_DIR" rev-parse --absolute-git-dir`; the primary checkout, every
+linked worktree, and every clone must print distinct absolute paths. Relative
+`--git-dir` is not sufficient: both the primary checkout and a separate clone
+print `.git`, so a clone would look like the primary.
 
 Never run `git commit`, `git rebase`, `git push`, `git stash`, or
 `git checkout`/`git switch` in another lane's worktree. Do not edit a script or

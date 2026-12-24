@@ -110,12 +110,14 @@ isolated. After setup, record the lane's `worktree` path and `owned_files` in
 dispatch:
 
 ```bash
-git -C "$LANE_DIR" rev-parse --git-dir
+git -C "$LANE_DIR" rev-parse --absolute-git-dir
 ```
 
-Every active lane must print a distinct path, and none may equal the primary
-checkout's git directory. If a lane resolves to the primary repository or
-another lane's worktree, stop and recreate it.
+The primary checkout, every linked worktree, and every clone must print a
+distinct absolute path. Do not use relative `--git-dir` for this check: both the
+primary checkout and a separate clone print `.git`, so a clone would look like
+the primary. If a lane resolves to the primary repository or another lane's
+worktree, stop and recreate it.
 
 Cross-lane rules:
 

@@ -818,7 +818,7 @@ PY
     for phrase in \
       'git worktree add' \
       'git clone --no-hardlinks' \
-      'rev-parse --git-dir' \
+      'rev-parse --absolute-git-dir' \
       '`.git` file pointer' \
       "another lane's worktree" \
       'git commit' 'git rebase' 'git push' 'git stash' 'git checkout' \
@@ -828,5 +828,9 @@ PY
         return 1
       }
     done
+    if grep -Fq 'rev-parse --git-dir' "$file"; then
+      echo "$(basename "$file") still recommends relative rev-parse --git-dir"
+      return 1
+    fi
   done
 }
