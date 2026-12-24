@@ -51,6 +51,22 @@ errors. `session repair` requires `--anchor`, `--agent`, and `--native-session-i
 Add `--verbose` only when the user explicitly asks for native IDs, and never persist
 them.
 
+## Activity timestamps
+
+`updated_at` (preferred) and `lifecycle.last_event_at` record the latest activity
+of an exact active session record; sweep surfaces such as `session index --stale`,
+`session archive`, `session reap`, and `/rig-loose-ends` read them, so an active
+session must not look stale merely because it was bound earlier in a long-lived
+process. `bin/rig session touch --agent <claude|codex|opencode> --native-session-id
+<id> [--json]` refreshes both fields (and increments `revision`) for the exact
+active record under the session locks, without changing the anchor, names,
+lineage, native binding, or transcript content; ended, done, missing,
+ambiguous, malformed, and cross-project records are refused with no write. The
+OpenCode session plugin calls `touch` on every prompt admission, including
+already-bound sessions, and `prompt-submit.sh` calls it best-effort for Claude
+and Codex after exact resolution. Failures never block the prompt or change its
+context.
+
 ## Confirm
 
 Every write route is two calls: the preview above, then **the same preview

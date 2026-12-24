@@ -313,6 +313,9 @@ except (ValueError,TypeError,AttributeError):
       PROMPT_SESSION_JSON="$RESOLVED"
       BRANCH_WARNING=$(rig_branch_change_warning "$RESOLVED")
       [[ -n "$BRANCH_WARNING" ]] && WARNINGS="$BRANCH_WARNING"
+      # Refresh activity timestamps for sweep and loose-ends windows. A touch
+      # failure is best-effort and must never change the prompt context.
+      "$REPO/bin/rig" session touch --agent "$PROMPT_AGENT" --native-session-id "$PROMPT_NATIVE_ID" --json >/dev/null 2>&1 || true
     fi
   fi
 fi

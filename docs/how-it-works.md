@@ -632,6 +632,22 @@ payload. If that hook cannot attach, `rig session current --json` reports a
 retrofit command when a native ID environment variable is available. Resolution
 never picks a session from branch name or recent activity alone.
 
+Active work refreshes session activity timestamps. `bin/rig session touch
+--agent <claude|codex|opencode> --native-session-id <id> [--json]` resolves the
+exact active record for that native binding and atomically updates `updated_at`
+and `lifecycle.last_event_at` (plus `revision`) under the session bind and
+per-record locks. It never changes the anchor, names, lineage, native binding,
+or transcript content, and it refuses ended, done, missing, ambiguous,
+malformed, or cross-project records with no write. The OpenCode session plugin
+calls it on every prompt admission, including already-bound sessions in the
+same long-lived process; the Claude/Codex `prompt-submit.sh` hook calls it
+best-effort after an existing record resolves exactly. A touch failure is
+ignored so a prompt is never blocked by activity bookkeeping. The sweep
+surfaces (`session index --stale`, `session archive`, `session reap`, and
+`/rig-loose-ends`) read `updated_at` first, falling back to
+`lifecycle.last_event_at`, so an active session no longer looks stale in the
+sweep window just because it was bound earlier in the process.
+
 Attaching from a hook event does not export that ID to later tool-call shells.
 When a client supplies neither a native ID environment variable nor a launcher
 hint to those shells, a standalone `rig session current` remains unresolved.

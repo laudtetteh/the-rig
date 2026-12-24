@@ -140,9 +140,56 @@ export default {
     }
 
     // Bind each distinct native session at most once per process. Re-admission
-    // of an already-bound session is a continuation that `bin/rig session bind`
-    // updates idempotently, so the first admission is the only one we spawn.
+    // of an already-bound session is a continuation that refreshes activity
+    // timestamps through `bin/rig session touch` on every prompt admission.
     const bound = new Set<string>()
+    const touchActivity = async (sessionID: string): Promise<void> => {
+      const root = projectRoot()
+      const rigDir = resolveRigDir(root)
+      await new Promise<void>((resolve) => {
+        let settled = false
+        let timer: any = undefined
+        const finish = () => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          resolve()
+        }
+        let child: any
+        try {
+          child = spawn(`${root}/bin/rig`, [
+            "session", "touch", "--agent", "opencode", "--native-session-id", sessionID, "--json",
+          ], {
+            cwd: root,
+            env: { ...process.env, RIG_ROOT: root, RIG_DIR: rigDir },
+            stdio: "ignore",
+          })
+        } catch {
+          log({ event: "touch_error", sessionID })
+          resolve()
+          return
+        }
+        // Best-effort and non-blocking: a slow or failing touch never stalls
+        // the prompt admission or changes its outcome.
+        timer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL")
+          } catch {
+            // A process that already exited needs no kill.
+          }
+          log({ event: "touch_timeout", sessionID })
+          finish()
+        }, 5000)
+        child.on("error", () => {
+          log({ event: "touch_error", sessionID })
+          finish()
+        })
+        child.on("close", (code: number | null) => {
+          if (code !== 0) log({ event: "touch_error", sessionID, code })
+          finish()
+        })
+      })
+    }
 
     await register.call(ctx.session, "prompt", async (event: any) => {
       const decision = decide({ sessionID: event?.sessionID, version, supported, source: "hook" })
@@ -150,7 +197,10 @@ export default {
         log({ event: "no_bind", sessionID: event?.sessionID, reason: decision.reason })
         return
       }
-      if (bound.has(decision.sessionID)) return
+      if (bound.has(decision.sessionID)) {
+        await touchActivity(decision.sessionID)
+        return
+      }
 
       // The runtime reports a fork/child relation on the session record. A
       // failed lookup is not a binding failure: bind the root rather than
@@ -194,6 +244,7 @@ export default {
         bound.add(decision.sessionID)
         log({ event: "bound", sessionID: decision.sessionID, relation: parentage.relation,
               parent: parentage.parentNativeSessionId, version, supported, attempts: result.attempts })
+        await touchActivity(decision.sessionID)
       } else {
         // Unconditional: a lost binding must never be silent, and must not
         // depend on an optional environment variable.

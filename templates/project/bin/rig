@@ -31,6 +31,7 @@ Commands:
   rig session legacy        Quarantine or restore a historical flat record
   rig session repair        Preview or confirm explicit orphan repair
   rig session retrofit      Bind this process' native session ID safely
+  rig session touch         Refresh activity timestamps for an exact active session
   rig session obligation    Mark or clear an exact session obligation
   rig session decision      Record, list, or close non-blocking decisions
   rig sprint                Audit, plan, or inspect a durable sprint
@@ -324,7 +325,7 @@ layer's state is unavailable, 70 a plan could not be read or execution failed.
 EOF
       ;;
     session) cat <<'EOF'
-Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|obligation|decision> [options]
+Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|touch|obligation|decision> [options]
 
 Native IDs are redacted unless --verbose is explicitly supplied.
 Repair is preview-only unless --confirm TOKEN and --reason REASON are supplied.
@@ -6490,6 +6491,148 @@ print(json.dumps({"ok":True,"schema_version":1,"session_file":str(p),"anchor":d[
 PY
 }
 
+session_touch() {
+  local agent="" native_id="" json=false arg
+  for arg in "$@"; do [[ "$arg" == --json ]] && json=true; done
+  _touch_invalid() {
+    if [[ "$json" == true ]]; then printf '{"ok":false,"reason":"invalid_input","no_write":true}\n'
+    else printf 'session touch refused: invalid_input\n' >&2
+    fi
+    return 3
+  }
+  while [[ "$#" -gt 0 ]]; do
+    arg="$1"
+    case "$arg" in
+      --agent) [[ "$#" -ge 2 ]] || { _touch_invalid; return; }; agent="$2"; shift 2;;
+      --native-session-id) [[ "$#" -ge 2 ]] || { _touch_invalid; return; }; native_id="$2"; shift 2;;
+      --json) json=true; shift;;
+      *) _touch_invalid; return;;
+    esac
+  done
+  [[ "$agent" == claude || "$agent" == codex || "$agent" == opencode ]] || { _touch_invalid; return; }
+  [[ -n "$native_id" && "$native_id" != -* && "$native_id" != *[[:space:]]* && ${#native_id} -le 512 ]] || { _touch_invalid; return; }
+  if [[ "$agent" == opencode && ! "$native_id" =~ ^ses_[A-Za-z0-9_-]{4,251}$ ]]; then
+    _touch_invalid
+    return
+  fi
+  RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" RIG_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" \
+    python3 - "$agent" "$native_id" "$json" <<'PY'
+import datetime, fcntl, hashlib, json, os, pathlib, re, stat, subprocess, sys, tempfile
+agent, native_id = sys.argv[1], sys.argv[2]
+as_json = sys.argv[3] == "true"
+def emit(ok, reason, extra=None, code=0):
+    out = {"ok": ok, "reason": reason}
+    out.update(extra or {})
+    if as_json or not ok:
+        print(json.dumps(out))
+    else:
+        print("Touched session %s at %s" % (extra.get("anchor", "-"), extra.get("updated_at", "-")))
+    raise SystemExit(code)
+def project_identity(root):
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+            text=True, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL).strip()
+        common = pathlib.Path(common if os.path.isabs(common) else root / common).resolve()
+    except (OSError, subprocess.SubprocessError):
+        common = root.resolve()
+    return hashlib.sha256(str(common).encode()).hexdigest()
+root = pathlib.Path(os.environ["RIG_ROOT"]).resolve()
+rig = pathlib.Path(os.environ["RIG_DIR"])
+sessions = rig / "memory" / "sessions"
+def safe_sessions():
+    if sessions.is_symlink() or not sessions.is_dir():
+        return False
+    if any(parent.is_symlink() for parent in sessions.parents):
+        return False
+    return True
+if not safe_sessions():
+    emit(False, "not_found", {"no_write": True}, 1)
+lock_path = sessions / ".bind.lock"
+if lock_path.is_symlink():
+    emit(False, "invalid_session_path", {"no_write": True}, 4)
+try:
+    bind_lock = open(lock_path, "a+")
+except OSError:
+    emit(False, "not_found", {"no_write": True}, 1)
+fcntl.flock(bind_lock.fileno(), fcntl.LOCK_EX)
+resolver = pathlib.Path(os.environ["RIG_RESOLVER"])
+try:
+    resolved = subprocess.run(
+        [sys.executable, str(resolver), "--agent", agent, "--native-session-id", native_id, "--json"],
+        text=True, capture_output=True, encoding="utf-8", errors="replace",
+        env=dict(os.environ, RIG_ROOT=str(root), RIG_DIR=str(rig)))
+    payload = json.loads(resolved.stdout) if resolved.stdout.strip() else {}
+except (OSError, ValueError, subprocess.SubprocessError):
+    emit(False, "resolver_failed", {"no_write": True}, 4)
+if not isinstance(payload, dict):
+    payload = {}
+if resolved.returncode != 0 or payload.get("ok") is not True:
+    reason = payload.get("reason") if isinstance(payload.get("reason"), str) else "resolver_failed"
+    emit(False, reason, {"no_write": True}, resolved.returncode if resolved.returncode else 3)
+if payload.get("confidence") != "exact" or payload.get("state") != "active":
+    emit(False, "invalid_lifecycle_transition", {"no_write": True}, 3)
+record_file = payload.get("session_file")
+anchor = payload.get("anchor")
+if not isinstance(record_file, str) or not record_file or not isinstance(anchor, str) or not anchor:
+    emit(False, "malformed_record", {"no_write": True}, 4)
+path = pathlib.Path(record_file)
+try:
+    resolved_path = path.resolve(strict=True)
+    relative = resolved_path.relative_to(sessions.resolve())
+except (OSError, ValueError, RuntimeError):
+    emit(False, "invalid_session_path", {"no_write": True}, 4)
+if "done" in relative.parts or path.is_symlink() or not path.is_file():
+    emit(False, "ended_record", {"no_write": True}, 3)
+try:
+    record_lock = open(str(path) + ".lock", "a+")
+except OSError:
+    emit(False, "invalid_session_path", {"no_write": True}, 4)
+with record_lock:
+    fcntl.flock(record_lock.fileno(), fcntl.LOCK_EX)
+    try:
+        if path.stat().st_size > 1048576:
+            raise ValueError
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        emit(False, "malformed_record", {"no_write": True}, 4)
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        emit(False, "malformed_record", {"no_write": True}, 4)
+    if (not isinstance(data.get("native"), dict) or not isinstance(data.get("project"), dict) or
+            not isinstance(data.get("lifecycle"), dict) or
+            not isinstance(data.get("anchor"), str) or
+            not isinstance(data.get("agent"), str)):
+        emit(False, "malformed_record", {"no_write": True}, 4)
+    if data.get("anchor") != anchor or data.get("agent") != agent or \
+            data["native"].get("session_id") != native_id:
+        emit(False, "record_changed", {"no_write": True}, 3)
+    if data["project"].get("identity") != project_identity(root):
+        emit(False, "cross_project", {"no_write": True}, 3)
+    if data["lifecycle"].get("state") != "active":
+        emit(False, "ended_record", {"no_write": True}, 3)
+    now = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
+    data["updated_at"] = now
+    data["lifecycle"]["last_event_at"] = now
+    data["revision"] = int(data.get("revision", 0)) + 1
+    mode = stat.S_IMODE(path.stat().st_mode)
+    fd, tmp = tempfile.mkstemp(prefix=".session-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(data, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+    emit(True, "touched", {"anchor": anchor, "session_file": str(path), "revision": data["revision"], "updated_at": now})
+PY
+}
+
 session_retrofit() {
   local agent="" from_env=false source="resume" json=false verbose=false arg native_id="" native_arg="" env_name resolved status
   local -a resolve_args bind_args
@@ -12608,6 +12751,16 @@ starts an exact continuation after an ended record. Content matching is
 never used. Native IDs are redacted unless --verbose is supplied.
 EOF
       ;;
+    session:touch) cat <<'EOF'
+Usage: rig session touch --agent claude|codex|opencode --native-session-id ID [--json]
+
+Refreshes updated_at and lifecycle.last_event_at for the exact active record
+bound to that native session ID under the session locks. Anchor, naming,
+lineage, native binding, and transcript content are never changed. Ended,
+done, missing, ambiguous, malformed, or cross-project records are refused with
+no write.
+EOF
+      ;;
     session:obligation) cat <<'EOF'
 Usage: rig session obligation mark --kind post-merge --merge-sha SHA [--merged-at TIMESTAMP] [--json]
        rig session obligation clear --kind post-merge --merge-sha SHA [--json]
@@ -13435,7 +13588,7 @@ main() {
       subcommand="${1:-}"; shift || true
       # Help never runs the subcommand, so it cannot resolve, bind or write.
       if help_requested "$@" && subcommand_help "$command" "$subcommand"; then return; fi
-      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:suggest) session_name_suggest "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
+      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:touch) session_touch "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:suggest) session_name_suggest "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
     *) shift; usage_error "unknown command: $command" "$@";;
   esac
 }
