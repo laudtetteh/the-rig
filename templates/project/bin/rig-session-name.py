@@ -13,6 +13,8 @@ import tempfile
 
 ALLOWED_TYPES = {"feat", "fix", "chore", "docs", "test", "refactor", "devops"}
 REF_PATTERN = re.compile(r"^(?:#[1-9][0-9]*|PR [1-9][0-9]*|[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})$")
+# Must match the resolver and doctor ended-continuation state contract.
+CONTINUATION_PARENT_STATES = ("complete", "inactive", "ended_no_wrap", "orphaned")
 
 
 def fail(reason, message, code=3):
@@ -196,8 +198,8 @@ def ancestors(record, sessions, current_path):
         parent_lifecycle = {} if parent_lifecycle is None else parent_lifecycle
         if not isinstance(parent_lifecycle, dict):
             fail("invalid_session_record", "continuation parent lifecycle must be an object", 4)
-        if parent_lifecycle.get("state") != "complete":
-            fail("invalid_continuation_lineage", "continuation parent is not complete", 4)
+        if parent_lifecycle.get("state") not in CONTINUATION_PARENT_STATES:
+            fail("invalid_continuation_lineage", "continuation parent is not in an ended session state", 4)
         evidence = naming_evidence(parent.get("naming_evidence"))
         parent_milestone = evidence.get("milestone", "")
         if not is_unicode_text(parent_milestone) or len(parent_milestone) > 80 or "\n" in parent_milestone or "\r" in parent_milestone:

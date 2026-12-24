@@ -318,6 +318,116 @@ PAYLOAD
 }
 
 
+@test "shared generator accepts every resolver-valid ended continuation ancestor without rewriting parents" {
+  helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  for state in complete inactive ended_no_wrap orphaned; do
+    rig_dir="$TEST_ROOT/rig-$state"
+    sessions="$rig_dir/memory/sessions"
+    mkdir -p "$sessions/done"
+    parent_dir="$sessions"
+    if [ "$state" = complete ]; then parent_dir="$sessions/done"; fi
+    parent="$parent_dir/session-parent.json"
+    active="$sessions/session-current.json"
+    cat > "$parent" <<JSON
+{"schema_version":1,"anchor":"parent-uuid","project":{"identity":"project-key"},"lifecycle":{"state":"$state"},"naming_evidence":{"schema_version":1,"milestone":"v1.41.0","units":[{"id":"issue-1165","type":"fix","area":"session","summary":"parent work","refs":["#1165"]}]}}
+JSON
+    cat > "$active" <<'JSON'
+{"schema_version":1,"anchor":"current-uuid","project":{"identity":"project-key"},"lineage":{"kind":"continuation","parent_anchor":"parent-uuid"},"lifecycle":{"state":"active"},"revision":1}
+JSON
+    resolver="$TEST_ROOT/resolve-$state"
+    cat > "$resolver" <<EOF
+#!/usr/bin/env bash
+cat <<'IDENTITY'
+{"ok":true,"confidence":"exact","state":"active","anchor":"current-uuid","session_file":"$active"}
+IDENTITY
+EOF
+    chmod +x "$resolver"
+    parent_before=$(cksum "$parent")
+    run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+      '{"schema_version":1,"complete":true,"units":[{"id":"issue-1166","type":"fix","area":"session","summary":"accept ancestor","refs":["#1166"]}]}' \
+      "$rig_dir" "$resolver" "$helper"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"persisted":true'* ]] || return 1
+    [[ "$output" == *'"milestone":"v1.41.0"'* ]] || return 1
+    [[ "$output" == *'"work_unit_count":2'* ]] || return 1
+    [ "$(cksum "$parent")" = "$parent_before" ]
+    STATE="$state" PARENT="$parent" ACTIVE="$active" python3 - <<'PY'
+import json, os
+parent = json.load(open(os.environ["PARENT"]))
+assert parent["lifecycle"]["state"] == os.environ["STATE"]
+active = json.load(open(os.environ["ACTIVE"]))
+assert active["revision"] == 2
+assert active["lineage"]["parent_anchor"] == "parent-uuid"
+assert sorted(unit["id"] for unit in active["naming_evidence"]["units"]) == ["issue-1165", "issue-1166"]
+PY
+  done
+}
+
+@test "shared generator refuses invalid ambiguous cyclic cross-project and malformed continuation ancestry without mutation" {
+  helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  for case_id in active_parent missing_state unknown_state malformed_lifecycle ambiguous_parent cycle cross_project missing_parent; do
+    rig_dir="$TEST_ROOT/refuse-$case_id"
+    CASE_ID="$case_id" RIG_DIR_CASE="$rig_dir" python3 - <<'PY'
+import json, os, pathlib
+rig_dir = pathlib.Path(os.environ["RIG_DIR_CASE"])
+sessions = rig_dir / "memory" / "sessions"
+(sessions / "done").mkdir(parents=True, exist_ok=True)
+case = os.environ["CASE_ID"]
+parent = {"schema_version": 1, "anchor": "parent-uuid", "project": {"identity": "project-key"},
+          "lifecycle": {"state": "inactive"},
+          "naming_evidence": {"schema_version": 1, "milestone": "v1.41.0",
+                              "units": [{"id": "issue-1165", "type": "fix", "area": "session",
+                                         "summary": "parent work", "refs": ["#1165"]}]}}
+active = {"schema_version": 1, "anchor": "current-uuid", "project": {"identity": "project-key"},
+          "lineage": {"kind": "continuation", "parent_anchor": "parent-uuid"},
+          "lifecycle": {"state": "active"}, "revision": 1}
+parent_path = sessions / "session-parent.json"
+if case == "active_parent":
+    parent["lifecycle"]["state"] = "active"
+elif case == "missing_state":
+    parent["lifecycle"] = {}
+elif case == "unknown_state":
+    parent["lifecycle"]["state"] = "paused"
+elif case == "malformed_lifecycle":
+    parent["lifecycle"] = []
+elif case == "ambiguous_parent":
+    (sessions / "done" / "session-parent-copy.json").write_text(json.dumps(parent))
+elif case == "cycle":
+    parent["lifecycle"]["state"] = "orphaned"
+    parent["lineage"] = {"kind": "continuation", "parent_anchor": "current-uuid"}
+elif case == "cross_project":
+    parent["project"]["identity"] = "other-project"
+if case != "missing_parent":
+    parent_path.write_text(json.dumps(parent))
+(sessions / "session-current.json").write_text(json.dumps(active))
+PY
+    resolver="$TEST_ROOT/resolve-refuse-$case_id"
+    active="$rig_dir/memory/sessions/session-current.json"
+    cat > "$resolver" <<EOF
+#!/usr/bin/env bash
+cat <<'IDENTITY'
+{"ok":true,"confidence":"exact","state":"active","anchor":"current-uuid","session_file":"$active"}
+IDENTITY
+EOF
+    chmod +x "$resolver"
+    before=$(cd "$rig_dir/memory/sessions" && find . -type f -name '*.json' -print | sort | xargs cksum)
+    run bash -c 'printf "%s\\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+      '{"schema_version":1,"complete":true,"units":[{"id":"issue-1166","type":"fix","area":"session","summary":"accept ancestor","refs":["#1166"]}]}' \
+      "$rig_dir" "$resolver" "$helper"
+    [ "$status" -eq 4 ]
+    case "$case_id" in
+      ambiguous_parent|missing_parent) expected=incomplete_continuation_evidence ;;
+      cross_project) expected=cross_project ;;
+      malformed_lifecycle) expected=invalid_session_record ;;
+      *) expected=invalid_continuation_lineage ;;
+    esac
+    [[ "$output" == *'"reason":"'"$expected"'"'* ]] || return 1
+    [[ "$output" != *"Traceback"* ]] || return 1
+    after=$(cd "$rig_dir/memory/sessions" && find . -type f -name '*.json' -print | sort | xargs cksum)
+    [ "$before" = "$after" ]
+  done
+}
+
 @test "shared generator accepts custom tracker references and reference-free units" {
   run_install merge
   [ "$status" -eq 0 ]
