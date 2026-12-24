@@ -36,6 +36,57 @@ fi
 
 ---
 
+## Lane isolation and worktrees
+
+`--worktree` (the default) gives every lane its own checkout and branch so no
+two lanes share an index, `HEAD`, or working tree. `--in-place` is safe only
+when one lane is active in that checkout; concurrent lanes always need distinct
+worktrees.
+
+### Per-lane setup
+
+Create each lane with one safe mechanism, never by copying a checkout:
+
+```bash
+# Preferred: a linked worktree from the shared repository.
+git -C "$REPO" worktree add "$LANE_DIR" -b "$BRANCH" "<base-ref>"
+
+# Only when a lane needs its own repository, clone without hardlinks.
+git clone --no-hardlinks "$REPO" "$LANE_DIR"
+```
+
+Then record the lane's `worktree` path and `owned_files` in `state.json` and
+verify every active lane resolves its own git directory before dispatch:
+
+```bash
+git -C "$LANE_DIR" rev-parse --git-dir
+```
+
+Every active lane must print a distinct path, and none may equal the primary
+checkout's git directory. If a lane's `rev-parse --git-dir` resolves to the
+primary repository or another lane's worktree, stop and recreate that lane.
+
+### Isolation warnings and prohibitions
+
+- **Never copy a checkout by hand.** Copying a worktree or repository can
+  duplicate a `.git` file pointer or index, so the copy silently shares the
+  original object database, index, and `HEAD`. Staging in the copy then mutates
+  the original index. Use `git worktree add` or `git clone --no-hardlinks`; a
+  copied tree is not isolated until its `rev-parse --git-dir` proves it has its
+  own git directory.
+- **Never run `git commit`, `git rebase`, `git push`, `git stash`, or
+  `git checkout`/`git switch` in another lane's worktree.** Each lane's branch,
+  index, and `HEAD` belong to that lane only. The lane owner or the parent makes
+  any needed change explicitly inside that lane.
+- **Do not edit a script or test file while a Bats run is executing it.**
+  Editing mid-run changes later cases or corrupts the runner. Let the run
+  finish or stop it first, then edit and re-run.
+
+The implementation and docs dispatch prompts repeat these constraints so a fresh
+subagent cannot drift.
+
+---
+
 ## Step 0 — Preflight (read-only)
 
 1. Stop if `REPO` cannot be resolved. Never guess `$RIG_DIR`.
@@ -66,6 +117,7 @@ fi
 
 5. Check the tree. Never dispatch a lane into a dirty primary checkout or over
    another owner's uncommitted work. Unrelated untracked files are preserved.
+   Set up each lane with the procedure in "Lane isolation and worktrees".
 
 6. Read an existing board and the watcher registry:
    `$RIG_DIR/memory/LANES.md`, `$RIG_DIR/.lanes/state.json`, and
@@ -187,6 +239,8 @@ For each candidate:
 - A lane may start only if it owns named files and none overlaps an active
   lane's owned files.
 - Tickets sharing a hot file go on one branch as separate commits and one PR.
+- Give every dispatched lane its own checkout through "Lane isolation and
+  worktrees" before dispatch; never share a worktree between active lanes.
 - If the file graph is saturated, do not open another lane. Switch to review and
   merge, and say which hot file bound the count.
 - Fill to the target (`--lanes`, default from `PROJECT_CONVENTIONS.md`, else 5)
@@ -218,7 +272,9 @@ the truth.
 
 ```text
 You are lane <L> on <repo>. Work only in <worktree>; never touch another lane's
-files or the primary checkout.
+files or the primary checkout. Never run `git commit`, `git rebase`, `git push`,
+`git stash`, or `git checkout`/`git switch` in another lane's worktree. Do not
+edit a script or test file while a Bats run is executing it.
 
 Issue: #<N> — <title>
 Owned files (do not edit anything else): <paths>
@@ -249,6 +305,9 @@ could not reproduce.
 ```text
 You are lane <L> on <repo>. READ-ONLY unless the task says otherwise.
 Never run the full local test suite. Do not commit, push, or write GitHub.
+Never run `git commit`, `git rebase`, `git push`, `git stash`, or
+`git checkout`/`git switch` in another lane's worktree. Do not edit a script or
+test file while a Bats run is executing it.
 
 Question: <the exact question>
 Ground truth: <files and commands to read>
