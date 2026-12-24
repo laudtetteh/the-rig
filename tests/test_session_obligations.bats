@@ -229,6 +229,38 @@ marker_token() {
   if grep -Eq '^unscoped_' "$marker"; then return 1; fi
 }
 
+@test "clear treats empty and whitespace anchor lines as legacy, never scoped no-op" {
+  local result file marker before
+  result=$(bind empty-anchor-mix); file=$(field "$result" session_file)
+  marker="$CASE_DIR/.rig/memory/.wrap-needed"
+  printf 'anchor=other-session\nanchor=\n' > "$marker"
+  before=$(cksum "$marker")
+  run env RIG_SESSION_FILE="$file" "$CASE_DIR/bin/rig" session obligation clear --kind wrap --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *legacy_adoption_required* ]] || return 1
+  [ "$before" = "$(cksum "$marker")" ]
+
+  printf 'anchor=other-session\nanchor=   \n' > "$marker"
+  before=$(cksum "$marker")
+  run env RIG_SESSION_FILE="$file" "$CASE_DIR/bin/rig" session obligation clear --kind wrap --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *legacy_adoption_required* ]] || return 1
+  [ "$before" = "$(cksum "$marker")" ]
+
+  printf 'anchor=\n' > "$marker"
+  before=$(cksum "$marker")
+  run env RIG_SESSION_FILE="$file" "$CASE_DIR/bin/rig" session obligation clear --kind wrap --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *legacy_adoption_required* ]] || return 1
+  [ "$before" = "$(cksum "$marker")" ]
+
+  printf 'anchor=other-session\nanchor=\n' > "$marker"
+  run env RIG_SESSION_FILE="$file" "$CASE_DIR/bin/rig" session obligation clear --kind wrap --adopt-legacy --json
+  [ "$status" -eq 0 ]
+  grep -Fxq 'anchor=other-session' "$marker"
+  if grep -Fxq 'anchor=' "$marker"; then return 1; fi
+}
+
 @test "guarded wrap clear refuses a new tagged stub owned by the current session" {
   local result file anchor marker observed before
   result=$(bind tagged-current); file=$(field "$result" session_file); anchor=$(field "$result" anchor)

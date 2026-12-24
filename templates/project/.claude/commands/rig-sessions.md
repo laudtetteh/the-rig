@@ -63,10 +63,11 @@ process. `bin/rig session touch --agent <claude|codex|opencode> --native-session
 active record under the session locks, without changing the anchor, names,
 lineage, native binding, or transcript content; ended, done, missing,
 ambiguous, malformed, and cross-project records are refused with no write. The
-OpenCode session plugin calls `touch` on every prompt admission, including
-already-bound sessions, and `prompt-submit.sh` calls it best-effort for Claude
-and Codex after exact resolution. Failures never block the prompt or change its
-context.
+OpenCode session plugin spawns `touch` in the background on every prompt
+admission, including already-bound sessions, and never awaits it; a hung touch
+is killed after a bounded timeout and cannot delay prompt admission.
+`prompt-submit.sh` calls it best-effort for Claude and Codex after exact
+resolution. Failures never block the prompt or change its context.
 
 ## Confirm
 

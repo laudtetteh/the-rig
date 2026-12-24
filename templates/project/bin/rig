@@ -607,8 +607,10 @@ scoped_noop=False
 if kind=="wrap":
     scoped=[]; legacy=[]
     for line in raw.splitlines():
-        if line.startswith("anchor="): scoped.append(line[7:])
-        elif line.strip(): legacy.append(line)
+        if line.startswith("anchor=") and line[7:].strip():
+            scoped.append(line[7:])
+        elif line.strip():
+            legacy.append(line)
     if action=="mark":
         if raw_bytes==b"" and not legacy:
             # A prior hook's empty marker is an unknown obligation. Keep it
@@ -6541,6 +6543,76 @@ def project_identity(root):
 root = pathlib.Path(os.environ["RIG_ROOT"]).resolve()
 rig = pathlib.Path(os.environ["RIG_DIR"])
 sessions = rig / "memory" / "sessions"
+
+def valid_touch_record(data):
+    # Same v1 schema contract as rig-session-index.py record_error(), checked
+    # before any activity write so a malformed record is never rewritten.
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int:
+        return False
+    if data["schema_version"] != 1:
+        return False
+    if any(not isinstance(data.get(key), dict) for key in ("native", "project", "lifecycle")):
+        return False
+    if any(key in data and not isinstance(data[key], dict) for key in ("runtime", "names", "lineage")):
+        return False
+    lineage = data.get("lineage") or {}
+    if any(key in lineage and lineage[key] is not None and not isinstance(lineage[key], str)
+           for key in ("kind", "parent_anchor", "parent_native_session_id")):
+        return False
+    for owner, fields in (("names", ("final", "tentative", "display_title")),
+                          ("runtime", ("branch",))):
+        values = data.get(owner) or {}
+        if any(key in values and values[key] is not None and not isinstance(values[key], str)
+               for key in fields):
+            return False
+    native = data["native"]
+    project = data["project"]
+    lifecycle = data["lifecycle"]
+    if (not isinstance(data.get("anchor"), str) or
+            not re.fullmatch(r"[A-Za-z0-9._-]+", data["anchor"]) or
+            data.get("agent") not in ("claude", "codex", "opencode")):
+        return False
+    session_id = native.get("session_id")
+    if not isinstance(session_id, str) or not session_id or not 8 <= len(session_id) <= 256:
+        return False
+    if (not isinstance(project.get("identity"), str) or
+            not re.fullmatch(r"[0-9a-f]{64}", project["identity"])):
+        return False
+    root_realpath = project.get("root_realpath")
+    if not isinstance(root_realpath, str):
+        return False
+    try:
+        if not pathlib.Path(root_realpath).is_absolute():
+            return False
+    except (OSError, ValueError, TypeError):
+        return False
+    if lifecycle.get("state") not in ("active", "complete", "inactive", "ended_no_wrap", "orphaned"):
+        return False
+    if type(data.get("revision")) is not int:
+        return False
+    return True
+
+def malformed_matching_record():
+    for base in (sessions, sessions / "done"):
+        if not base.is_dir():
+            continue
+        for candidate in base.glob("session-*.json"):
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            try:
+                if candidate.stat().st_size > 1048576:
+                    continue
+                record = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, ValueError):
+                continue
+            if not isinstance(record, dict) or record.get("agent") != agent:
+                continue
+            native = record.get("native")
+            if not isinstance(native, dict) or native.get("session_id") != native_id:
+                continue
+            if not valid_touch_record(record):
+                return True
+    return False
 def safe_sessions():
     if sessions.is_symlink() or not sessions.is_dir():
         return False
@@ -6570,6 +6642,9 @@ if not isinstance(payload, dict):
     payload = {}
 if resolved.returncode != 0 or payload.get("ok") is not True:
     reason = payload.get("reason") if isinstance(payload.get("reason"), str) else "resolver_failed"
+    if reason in ("not_found", "invalid_session_anchor", "cross_project", "invalid_native_binding",
+                  "invalid_lifecycle_transition") and malformed_matching_record():
+        emit(False, "malformed_record", {"no_write": True}, 4)
     emit(False, reason, {"no_write": True}, resolved.returncode if resolved.returncode else 3)
 if payload.get("confidence") != "exact" or payload.get("state") != "active":
     emit(False, "invalid_lifecycle_transition", {"no_write": True}, 3)
@@ -6597,12 +6672,7 @@ with record_lock:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
         emit(False, "malformed_record", {"no_write": True}, 4)
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
-        emit(False, "malformed_record", {"no_write": True}, 4)
-    if (not isinstance(data.get("native"), dict) or not isinstance(data.get("project"), dict) or
-            not isinstance(data.get("lifecycle"), dict) or
-            not isinstance(data.get("anchor"), str) or
-            not isinstance(data.get("agent"), str)):
+    if not valid_touch_record(data):
         emit(False, "malformed_record", {"no_write": True}, 4)
     if data.get("anchor") != anchor or data.get("agent") != agent or \
             data["native"].get("session_id") != native_id:
@@ -6614,7 +6684,7 @@ with record_lock:
     now = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
     data["updated_at"] = now
     data["lifecycle"]["last_event_at"] = now
-    data["revision"] = int(data.get("revision", 0)) + 1
+    data["revision"] = data["revision"] + 1
     mode = stat.S_IMODE(path.stat().st_mode)
     fd, tmp = tempfile.mkstemp(prefix=".session-", suffix=".tmp", dir=str(path.parent))
     try:
@@ -6972,7 +7042,7 @@ try:
         emit(False, "invalid_session_path", {"no_write": True}, 4)
     build_progress(existing_progress)
 except ValueError as exc:
-    emit(False, str(exc), {"no_write": True}, 1)
+    emit(False, str(exc) or "progress_unreadable", {"no_write": True}, 4)
 
 for directory in (memory, sessions, done):
     if directory.is_symlink() or directory.exists() and not directory.is_dir():
@@ -7009,8 +7079,11 @@ try:
         "migration": {},
         "revision": 1,
     }
-    old_progress = progress.read_bytes() if progress.is_file() else None
-    new_progress = build_progress(old_progress)
+    try:
+        old_progress = progress.read_bytes() if progress.is_file() else None
+        new_progress = build_progress(old_progress)
+    except ValueError as exc:
+        emit(False, str(exc) or "progress_unreadable", {"no_write": True}, 4)
     progress_mode = stat.S_IMODE(progress.stat().st_mode) if progress.is_file() else 0o644
     fd, tmp = tempfile.mkstemp(prefix=".progress-", suffix=".tmp", dir=str(memory))
     try:

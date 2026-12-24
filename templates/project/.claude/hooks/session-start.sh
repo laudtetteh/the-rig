@@ -144,15 +144,18 @@ except Exception:
 #   legacy  — the marker is empty or carries unscoped legacy content
 #   other   — the marker names only other sessions' anchors
 rig_wrap_marker_class() {
-  local marker="$1" anchor="${2:-}" line
+  local marker="$1" anchor="${2:-}" line value
   local any_line=0 has_current=0 has_other=0 has_legacy=0
   [[ -f "$marker" ]] || { printf 'none'; return 0; }
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*$ ]] && continue
     any_line=1
-    if [[ "$line" == anchor=* && -n "${line#anchor=}" ]]; then
-      if [[ -n "$anchor" && "$line" == "anchor=$anchor" ]]; then
+    if [[ "$line" == anchor=* ]]; then
+      value="${line#anchor=}"
+      if [[ -z "${value//[[:space:]]/}" ]]; then
+        has_legacy=1
+      elif [[ -n "$anchor" && "$line" == "anchor=$anchor" ]]; then
         has_current=1
       else
         has_other=1

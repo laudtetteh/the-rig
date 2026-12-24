@@ -140,54 +140,44 @@ export default {
     }
 
     // Bind each distinct native session at most once per process. Re-admission
-    // of an already-bound session is a continuation that refreshes activity
-    // timestamps through `bin/rig session touch` on every prompt admission.
+    // of an already-bound session spawns a background `bin/rig session touch`
+    // on every prompt admission; activity refresh is never awaited.
     const bound = new Set<string>()
-    const touchActivity = async (sessionID: string): Promise<void> => {
+    const touchActivity = (sessionID: string): void => {
       const root = projectRoot()
       const rigDir = resolveRigDir(root)
-      await new Promise<void>((resolve) => {
-        let settled = false
-        let timer: any = undefined
-        const finish = () => {
-          if (settled) return
-          settled = true
-          if (timer !== undefined) clearTimeout(timer)
-          resolve()
-        }
-        let child: any
+      let child: any
+      try {
+        child = spawn(`${root}/bin/rig`, [
+          "session", "touch", "--agent", "opencode", "--native-session-id", sessionID, "--json",
+        ], {
+          cwd: root,
+          env: { ...process.env, RIG_ROOT: root, RIG_DIR: rigDir },
+          stdio: "ignore",
+        })
+      } catch {
+        log({ event: "touch_error", sessionID })
+        return
+      }
+      // Fire-and-forget: the prompt admission never awaits this child. A
+      // bounded kill timer stops a hung touch without delaying the prompt.
+      const timer = setTimeout(() => {
         try {
-          child = spawn(`${root}/bin/rig`, [
-            "session", "touch", "--agent", "opencode", "--native-session-id", sessionID, "--json",
-          ], {
-            cwd: root,
-            env: { ...process.env, RIG_ROOT: root, RIG_DIR: rigDir },
-            stdio: "ignore",
-          })
+          child.kill("SIGKILL")
         } catch {
-          log({ event: "touch_error", sessionID })
-          resolve()
-          return
+          // A process that already exited needs no kill.
         }
-        // Best-effort and non-blocking: a slow or failing touch never stalls
-        // the prompt admission or changes its outcome.
-        timer = setTimeout(() => {
-          try {
-            child.kill("SIGKILL")
-          } catch {
-            // A process that already exited needs no kill.
-          }
-          log({ event: "touch_timeout", sessionID })
-          finish()
-        }, 5000)
-        child.on("error", () => {
-          log({ event: "touch_error", sessionID })
-          finish()
-        })
-        child.on("close", (code: number | null) => {
-          if (code !== 0) log({ event: "touch_error", sessionID, code })
-          finish()
-        })
+        log({ event: "touch_timeout", sessionID })
+      }, 5000)
+      if (timer && typeof (timer as any).unref === "function") (timer as any).unref()
+      if (typeof child.unref === "function") child.unref()
+      child.on("error", () => {
+        clearTimeout(timer)
+        log({ event: "touch_error", sessionID })
+      })
+      child.on("close", (code: number | null) => {
+        clearTimeout(timer)
+        if (code !== 0) log({ event: "touch_error", sessionID, code })
       })
     }
 
@@ -198,7 +188,7 @@ export default {
         return
       }
       if (bound.has(decision.sessionID)) {
-        await touchActivity(decision.sessionID)
+        touchActivity(decision.sessionID)
         return
       }
 
@@ -244,7 +234,7 @@ export default {
         bound.add(decision.sessionID)
         log({ event: "bound", sessionID: decision.sessionID, relation: parentage.relation,
               parent: parentage.parentNativeSessionId, version, supported, attempts: result.attempts })
-        await touchActivity(decision.sessionID)
+        touchActivity(decision.sessionID)
       } else {
         // Unconditional: a lost binding must never be silent, and must not
         // depend on an optional environment variable.

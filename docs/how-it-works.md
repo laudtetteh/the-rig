@@ -328,8 +328,9 @@ visible in the file without being attributed to this session. A scoped
 `rig session obligation clear --kind wrap` against such an other-anchor-only
 marker succeeds as a no-op (`scoped_noop: true`) without `--adopt-legacy`,
 leaves every other anchor untouched, and does not invent legacy content. Any
-legacy/unscoped line (including an empty marker) keeps the existing
-`legacy_adoption_required` guard and explicit adoption path.
+legacy/unscoped line (including an empty marker or an empty/whitespace-only
+`anchor=` line) keeps the existing `legacy_adoption_required` guard and
+explicit adoption path.
 
 ---
 
@@ -650,8 +651,10 @@ and `lifecycle.last_event_at` (plus `revision`) under the session bind and
 per-record locks. It never changes the anchor, names, lineage, native binding,
 or transcript content, and it refuses ended, done, missing, ambiguous,
 malformed, or cross-project records with no write. The OpenCode session plugin
-calls it on every prompt admission, including already-bound sessions in the
-same long-lived process; the Claude/Codex `prompt-submit.sh` hook calls it
+calls it in the background on every prompt admission, including already-bound
+sessions in the same long-lived process; the prompt handler never awaits the
+touch, and a hung or failing touch is killed after a bounded timeout without
+delaying the prompt. The Claude/Codex `prompt-submit.sh` hook calls it
 best-effort after an existing record resolves exactly. A touch failure is
 ignored so a prompt is never blocked by activity bookkeeping. The sweep
 surfaces (`session index --stale`, `session archive`, `session reap`, and

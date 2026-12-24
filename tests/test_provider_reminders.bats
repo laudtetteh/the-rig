@@ -340,4 +340,12 @@ assert "Rig voice:" not in ctx, ctx[:400]
   : > "$marker"
   prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-start-1170","prompt":"hi"}'
   [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
+
+  # Empty or whitespace-only anchor lines are legacy, never a scoped anchor.
+  printf 'anchor=%s\nanchor=\n' "$claude_anchor" > "$marker"
+  prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-start-1170","prompt":"hi"}'
+  [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
+  printf 'anchor=%s\nanchor=   \n' "$claude_anchor" > "$marker"
+  prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-start-1170","prompt":"hi"}'
+  [[ "$CONTEXT" == *"without running /rig-session-end."* ]] || return 1
 }

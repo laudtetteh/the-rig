@@ -245,6 +245,24 @@ PY
   [ "$before" = "$(rig_tree)" ]
 }
 
+@test "#1176: backfill refuses unreadable or ambiguous PROGRESS with exit 4 and no write" {
+  local before
+  printf '\377\376\375' > "$CASE_DIR/.rig/memory/PROGRESS.md"
+  before=$(rig_tree)
+  run backfill claude claude-unreadable-progress "Unreadable progress"
+  [ "$status" -eq 4 ]
+  json_assert "$output" 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["reason"]=="progress_unreadable" and d.get("no_write") is True, d'
+  [ "$before" = "$(rig_tree)" ]
+
+  printf '<!-- Add entries above this line, newest first -->\n<!-- Add entries above this line, newest first -->\n' \
+    > "$CASE_DIR/.rig/memory/PROGRESS.md"
+  before=$(rig_tree)
+  run backfill claude claude-ambiguous-progress "Ambiguous progress"
+  [ "$status" -eq 4 ]
+  json_assert "$output" 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["reason"]=="marker_ambiguous" and d.get("no_write") is True, d'
+  [ "$before" = "$(rig_tree)" ]
+}
+
 @test "#1176: backfill creates a valid PROGRESS log when none exists" {
   rm -f "$CASE_DIR/.rig/memory/PROGRESS.md"
   run backfill claude claude-fresh-progress "Fresh progress"
