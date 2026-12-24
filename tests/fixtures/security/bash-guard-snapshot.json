@@ -117,7 +117,7 @@
   {
    "command": "REPO=${REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}\n[ -n \"$REPO\" ] || exit 1\nif [ -z \"${RIG_DIR:-}\" ]; then\n  if [ -e \"$REPO/.rigpath\" ] || [ -L \"$REPO/.rigpath\" ]; then\n    RIG_DIR=$(python3 \"$REPO/bin/rig-path.py\" \"$REPO\") || exit 1\n  else\n    RIG_DIR=\"$REPO/.rig\"\n  fi\nfi\nANCHOR=\"${RIG_WATCH_ANCHOR:-}\"\nif [ -z \"$ANCHOR\" ]; then\n  ANCHOR=$(\"$REPO/bin/rig\" session current --json 2>/dev/null | python3 -c 'import json,sys\ntry: d=json.load(sys.stdin)\nexcept ValueError: d={}\nprint(d.get(\"anchor\") or \"\" if d.get(\"ok\") is True else \"\")' 2>/dev/null) || ANCHOR=\"\"\nfi\npython3 - \"$RIG_DIR/memory/.rig-watch\" \"$ANCHOR\" <<'PY'\nimport glob, json, os, sys\n\nregistry, anchor = sys.argv[1], sys.argv[2]\n\n\ndef alive(pid):\n    try:\n        os.kill(pid, 0)\n    except ProcessLookupError:\n        return False\n    except PermissionError:\n        return True\n    return True\n\n\ndef stop_reason(status_file, log_file):\n    # The watcher writes \"- stop-reason: <kind>\" to the status file on every\n    # clean stop, so a bound expiry is never confused with a crash.\n    if status_file and os.path.isfile(status_file):\n        try:\n            for line in open(status_file, encoding=\"utf-8\"):\n                if line.startswith(\"- stop-reason:\"):\n                    return line.split(\":\", 1)[1].strip()\n        except OSError:\n            pass\n    last = \"\"\n    if log_file and os.path.isfile(log_file):\n        try:\n            for line in open(log_file, encoding=\"utf-8\"):\n                if \" stop \" in line:\n                    last = line.split(\" stop \", 1)[1].strip()\n        except OSError:\n            pass\n    for prefix, kind in ((\"max-age\", \"max-age\"), (\"timeout\", \"timeout\"),\n                         (\"signal:\", \"signal\")):\n        if last.startswith(prefix):\n            return kind\n    return \"\"\n\n\nentries = []\nfor path in glob.glob(os.path.join(registry, \"*.json\")):\n    try:\n        data = json.load(open(path, encoding=\"utf-8\"))\n    except (OSError, ValueError):\n        continue  # unreadable entries are tolerated; the watcher prunes them\n    if not isinstance(data, dict):\n        continue\n    pid = data.get(\"pid\")\n    if not isinstance(pid, int) or pid <= 0:\n        continue\n    entries.append({\n        \"pid\": pid,\n        \"anchor\": str(data.get(\"anchor\") or \"\"),\n        \"queue\": str(data.get(\"queue\") or \"\"),\n        \"started\": str(data.get(\"started\") or \"\"),\n        \"status_file\": str(data.get(\"status_file\") or \"\"),\n        \"log_file\": str(data.get(\"log_file\") or \"\"),\n    })\n\nlive = [entry for entry in entries if alive(entry[\"pid\"])]\nall_open = [entry for entry in live if entry[\"queue\"] == \"all-open\"]\nif all_open:\n    chosen = next((e for e in all_open if anchor and e[\"anchor\"] == anchor),\n                  all_open[0])\n    owner = (\"self\" if anchor and chosen[\"anchor\"] == anchor else\n             \"other\" if chosen[\"anchor\"] else \"unattributed\")\n    print(\"rig-lanes watcher: reuse pid=%d owner=%s queue=all-open\"\n          % (chosen[\"pid\"], owner))\n    raise SystemExit(0)\nif live:\n    print(\"rig-lanes watcher: stop-first pid=%d queue=%s\"\n          % (live[0][\"pid\"], live[0][\"queue\"] or \"unknown\"))\n    raise SystemExit(0)\n\ndef newest_activity(candidate):\n    # Last artifact write beats the registry's start timestamp; a stale dead\n    # entry must not outrank a newer watcher whose registry entry was removed.\n    stamps = []\n    for key in (\"log_file\", \"status_file\"):\n        path = candidate.get(key)\n        if path and os.path.isfile(path):\n            try:\n                stamps.append(os.path.getmtime(path))\n            except OSError:\n                pass\n    when = max(stamps) if stamps else 0.0\n    return (when, candidate.get(\"started\", \"\"), candidate[\"pid\"])\n\n\ndead_entries = []\nfor entry in entries:\n    if alive(entry[\"pid\"]):\n        continue\n    entry = dict(entry)\n    entry[\"registered\"] = True\n    if not entry[\"status_file\"]:\n        entry[\"status_file\"] = os.path.join(\n            registry, \"status-%d.md\" % entry[\"pid\"])\n    if not entry[\"log_file\"]:\n        entry[\"log_file\"] = os.path.join(\n            registry, \"changes-%d.log\" % entry[\"pid\"])\n    dead_entries.append(entry)\n\ndead_pids = set(entry[\"pid\"] for entry in dead_entries)\nartifacts = []\nfor path in glob.glob(os.path.join(registry, \"changes-*.log\")):\n    pid_text = os.path.basename(path)[len(\"changes-\"):-len(\".log\")]\n    if not pid_text.isdigit():\n        continue\n    pid = int(pid_text)\n    if pid in dead_pids or alive(pid):\n        continue\n    artifacts.append({\n        \"pid\": pid,\n        \"started\": \"\",\n        \"status_file\": os.path.join(registry, \"status-%s.md\" % pid_text),\n        \"log_file\": path,\n        \"registered\": False,\n    })\n\ncandidates = dead_entries + artifacts\nif candidates:\n    prior = max(candidates, key=newest_activity)\n    kind = stop_reason(prior.get(\"status_file\"), prior.get(\"log_file\"))\n    if not kind and not prior[\"registered\"] and dead_entries:\n        # A one-shot log is not a crash, and must not mask an older dead\n        # registry entry either.\n        prior = max(dead_entries, key=newest_activity)\n        kind = stop_reason(prior.get(\"status_file\"), prior.get(\"log_file\"))\n    if kind:\n        print(\"rig-lanes watcher: start reason=%s prior-pid=%d\"\n              % (kind, prior[\"pid\"]))\n    elif prior[\"registered\"]:\n        # A registered watcher that died without a stop record crashed.\n        print(\"rig-lanes watcher: start reason=crash prior-pid=%d\"\n              % prior[\"pid\"])\n    else:\n        # One-shot runs never register and exit without a stop record; their\n        # surviving log is not evidence of a crash.\n        print(\"rig-lanes watcher: start reason=none\")\nelse:\n    print(\"rig-lanes watcher: start reason=none\")\nPY",
    "hook": "allow",
-   "line": 101,
+   "line": 123,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-lanes.md"
   },
@@ -1563,23 +1563,37 @@
    "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
   },
   {
-   "command": "   TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |\n     sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)\n   TRACKER=${TRACKER:-github}",
-   "hook": "allow",
-   "line": 49,
-   "opencode": "allow",
+   "command": "# Preferred: a linked worktree from the shared repository.\ngit -C \"$REPO\" worktree add \"$LANE_DIR\" -b \"$BRANCH\" \"<base-ref>\"\n\n# Only when a lane needs its own repository, clone without hardlinks.\ngit clone --no-hardlinks \"$REPO\" \"$LANE_DIR\"",
+   "hook": "deny",
+   "line": 50,
+   "opencode": "deny",
    "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
   },
   {
-   "command": "   gh pr list --state open --json number,title,headRefOid,headRefName,labels,isDraft,mergeable,url --limit 200",
+   "command": "git -C \"$LANE_DIR\" rev-parse --absolute-git-dir",
    "hook": "allow",
    "line": 61,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
   },
   {
+   "command": "   TRACKER=$(sed -n 's/^issue-tracking:[[:space:]]*//p' \"$REPO/CLAUDE.md\" 2>/dev/null |\n     sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | head -1)\n   TRACKER=${TRACKER:-github}",
+   "hook": "allow",
+   "line": 104,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
+  },
+  {
+   "command": "   gh pr list --state open --json number,title,headRefOid,headRefName,labels,isDraft,mergeable,url --limit 200",
+   "hook": "allow",
+   "line": 116,
+   "opencode": "allow",
+   "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
+  },
+  {
    "command": "WATCH_OK=0\nfor surface in \\\n  \"$REPO/.claude/commands/rig-watch-ci.md\" \\\n  \"$REPO/.agents/skills/rig-watch-ci/references/command.md\" \\\n  \"$REPO/.opencode/commands/rig-watch-ci.md\"; do\n  [ -f \"$surface\" ] || continue\n  grep -Fq 'persistent watcher over every open PR' \"$surface\" || continue\n  grep -Fq 'memory/.rig-watch/<pid>.json' \"$surface\" || continue\n  grep -Fq 'Superseded attempts share a check name' \"$surface\" || continue\n  grep -Fq -- '--idle-interval' \"$surface\" || continue\n  WATCH_OK=1\n  break\ndone\nif [ \"$WATCH_OK\" -ne 1 ]; then\n  echo \"rig-lanes: installed rig-watch-ci lacks the all-open-PR watcher registry or newest-attempt dedupe; run the rig-self-upgrade command (requires #1069 or later)\" >&2\n  exit 1\nfi",
    "hook": "allow",
-   "line": 354,
+   "line": 417,
    "opencode": "allow",
    "path": "templates/project/.rig/processes/LANES_WORKFLOW.md"
   },
