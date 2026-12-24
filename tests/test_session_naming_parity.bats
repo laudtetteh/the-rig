@@ -267,11 +267,12 @@ EOF
   mkdir -p "$sessions/done"
   active="$sessions/session-current.json"
   parent="$sessions/done/session-parent.json"
+  cp "$REPO_ROOT/templates/project/bin/rig-session-resolve.py" "$TEST_ROOT/rig-session-resolve.py"
   cat > "$parent" <<'JSON'
-{"schema_version":1,"anchor":"parent-uuid","project":{"identity":"project-key"},"lifecycle":{"state":"complete"},"naming_evidence":{"schema_version":1,"milestone":"v1.36.0","units":[{"id":"issue-201","type":"fix","area":"upgrade","summary":"preserve backups","refs":["#201"]}]}}
+{"schema_version":1,"anchor":"parent-uuid","agent":"codex","native":{"session_id":"parent-native-id"},"project":{"identity":"project-key"},"lifecycle":{"state":"complete"},"naming_evidence":{"schema_version":1,"milestone":"v1.36.0","units":[{"id":"issue-201","type":"fix","area":"upgrade","summary":"preserve backups","refs":["#201"]}]}}
 JSON
   cat > "$active" <<'JSON'
-{"schema_version":1,"anchor":"current-uuid","project":{"identity":"project-key"},"lineage":{"kind":"continuation","parent_anchor":"parent-uuid"},"lifecycle":{"state":"active"},"revision":1}
+{"schema_version":1,"anchor":"current-uuid","agent":"codex","native":{"session_id":"current-native-id"},"project":{"identity":"project-key"},"lineage":{"kind":"continuation","parent_anchor":"parent-uuid","parent_native_session_id":"parent-native-id"},"lifecycle":{"state":"active"},"revision":1}
 JSON
   resolver="$TEST_ROOT/resolve-rig"
   cat > "$resolver" <<EOF
@@ -320,6 +321,7 @@ PAYLOAD
 
 @test "shared generator accepts every resolver-valid ended continuation ancestor without rewriting parents" {
   helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-session-resolve.py" "$TEST_ROOT/rig-session-resolve.py"
   for state in complete inactive ended_no_wrap orphaned; do
     rig_dir="$TEST_ROOT/rig-$state"
     sessions="$rig_dir/memory/sessions"
@@ -329,10 +331,10 @@ PAYLOAD
     parent="$parent_dir/session-parent.json"
     active="$sessions/session-current.json"
     cat > "$parent" <<JSON
-{"schema_version":1,"anchor":"parent-uuid","project":{"identity":"project-key"},"lifecycle":{"state":"$state"},"naming_evidence":{"schema_version":1,"milestone":"v1.41.0","units":[{"id":"issue-1165","type":"fix","area":"session","summary":"parent work","refs":["#1165"]}]}}
+{"schema_version":1,"anchor":"parent-uuid","agent":"codex","native":{"session_id":"parent-native-id"},"project":{"identity":"project-key"},"lifecycle":{"state":"$state"},"naming_evidence":{"schema_version":1,"milestone":"v1.41.0","units":[{"id":"issue-1165","type":"fix","area":"session","summary":"parent work","refs":["#1165"]}]}}
 JSON
     cat > "$active" <<'JSON'
-{"schema_version":1,"anchor":"current-uuid","project":{"identity":"project-key"},"lineage":{"kind":"continuation","parent_anchor":"parent-uuid"},"lifecycle":{"state":"active"},"revision":1}
+{"schema_version":1,"anchor":"current-uuid","agent":"codex","native":{"session_id":"current-native-id"},"project":{"identity":"project-key"},"lineage":{"kind":"continuation","parent_anchor":"parent-uuid","parent_native_session_id":"parent-native-id"},"lifecycle":{"state":"active"},"revision":1}
 JSON
     resolver="$TEST_ROOT/resolve-$state"
     cat > "$resolver" <<EOF
@@ -365,7 +367,8 @@ PY
 
 @test "shared generator refuses invalid ambiguous cyclic cross-project and malformed continuation ancestry without mutation" {
   helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
-  for case_id in active_parent missing_state unknown_state malformed_lifecycle ambiguous_parent cycle cross_project missing_parent; do
+  cp "$REPO_ROOT/templates/project/bin/rig-session-resolve.py" "$TEST_ROOT/rig-session-resolve.py"
+  for case_id in active_parent missing_state unknown_state malformed_lifecycle ambiguous_parent cycle cross_project missing_parent agent_mismatch missing_parent_native mismatched_parent_native missing_child_native second_active_child; do
     rig_dir="$TEST_ROOT/refuse-$case_id"
     CASE_ID="$case_id" RIG_DIR_CASE="$rig_dir" python3 - <<'PY'
 import json, os, pathlib
@@ -373,13 +376,16 @@ rig_dir = pathlib.Path(os.environ["RIG_DIR_CASE"])
 sessions = rig_dir / "memory" / "sessions"
 (sessions / "done").mkdir(parents=True, exist_ok=True)
 case = os.environ["CASE_ID"]
-parent = {"schema_version": 1, "anchor": "parent-uuid", "project": {"identity": "project-key"},
+parent = {"schema_version": 1, "anchor": "parent-uuid", "agent": "codex",
+          "native": {"session_id": "parent-native-id"}, "project": {"identity": "project-key"},
           "lifecycle": {"state": "inactive"},
           "naming_evidence": {"schema_version": 1, "milestone": "v1.41.0",
                               "units": [{"id": "issue-1165", "type": "fix", "area": "session",
                                          "summary": "parent work", "refs": ["#1165"]}]}}
-active = {"schema_version": 1, "anchor": "current-uuid", "project": {"identity": "project-key"},
-          "lineage": {"kind": "continuation", "parent_anchor": "parent-uuid"},
+active = {"schema_version": 1, "anchor": "current-uuid", "agent": "codex",
+          "native": {"session_id": "current-native-id"}, "project": {"identity": "project-key"},
+          "lineage": {"kind": "continuation", "parent_anchor": "parent-uuid",
+                      "parent_native_session_id": "parent-native-id"},
           "lifecycle": {"state": "active"}, "revision": 1}
 parent_path = sessions / "session-parent.json"
 if case == "active_parent":
@@ -394,9 +400,25 @@ elif case == "ambiguous_parent":
     (sessions / "done" / "session-parent-copy.json").write_text(json.dumps(parent))
 elif case == "cycle":
     parent["lifecycle"]["state"] = "orphaned"
-    parent["lineage"] = {"kind": "continuation", "parent_anchor": "current-uuid"}
+    parent["lineage"] = {"kind": "continuation", "parent_anchor": "current-uuid",
+                         "parent_native_session_id": "current-native-id"}
 elif case == "cross_project":
     parent["project"]["identity"] = "other-project"
+elif case == "agent_mismatch":
+    active["agent"] = "claude"
+elif case == "missing_parent_native":
+    parent["native"] = {}
+elif case == "mismatched_parent_native":
+    active["lineage"]["parent_native_session_id"] = "other-native-id"
+elif case == "missing_child_native":
+    active["native"] = {}
+elif case == "second_active_child":
+    (sessions / "session-sibling.json").write_text(json.dumps({
+        "schema_version": 1, "anchor": "sibling-uuid", "agent": "codex",
+        "native": {"session_id": "sibling-native-id"}, "project": {"identity": "project-key"},
+        "lineage": {"kind": "continuation", "parent_anchor": "parent-uuid",
+                    "parent_native_session_id": "parent-native-id"},
+        "lifecycle": {"state": "active"}, "revision": 1}))
 if case != "missing_parent":
     parent_path.write_text(json.dumps(parent))
 (sessions / "session-current.json").write_text(json.dumps(active))

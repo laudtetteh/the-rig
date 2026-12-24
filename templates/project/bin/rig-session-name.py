@@ -147,9 +147,38 @@ def load_record(path, sessions):
     return data
 
 
+def validate_continuation_graph(rig_bin, rig_dir, anchor):
+    resolver = rig_bin.parent / "rig-session-resolve.py"
+    if resolver.is_symlink() or not resolver.is_file():
+        fail("invalid_continuation_lineage", "continuation lineage validator is unavailable", 4)
+    root = os.environ.get("RIG_ROOT") or str(rig_dir.parent)
+    graph_env = dict(os.environ, RIG_ROOT=root, RIG_DIR=str(rig_dir))
+    try:
+        result = subprocess.run([sys.executable, str(resolver), "--graph-check"],
+                                check=False, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", env=graph_env)
+        graph = json.loads(result.stdout)
+    except (OSError, ValueError, RuntimeError):
+        fail("lineage_validation_failed", "continuation lineage could not be validated", 4)
+    if not isinstance(graph, dict):
+        fail("lineage_validation_failed", "continuation lineage could not be validated", 4)
+    if "invalid_anchors" not in graph:
+        reason = graph.get("reason")
+        if not is_unicode_text(reason) or not reason:
+            reason = "lineage_validation_failed"
+        fail(reason, "continuation lineage could not be validated", 4)
+    invalid = graph.get("invalid_anchors")
+    duplicates = graph.get("duplicate_native_anchors", [])
+    if not isinstance(invalid, list) or not isinstance(duplicates, list):
+        fail("lineage_validation_failed", "continuation lineage could not be validated", 4)
+    if anchor in invalid or anchor in duplicates:
+        fail("invalid_continuation_lineage", "continuation lineage is not graph-valid", 4)
+
+
 def ancestors(record, sessions, current_path):
     groups = []
     milestones = []
+    has_continuation = False
     seen = {record["anchor"]}
     child = record
     while True:
@@ -168,6 +197,7 @@ def ancestors(record, sessions, current_path):
             fail("invalid_session_record", "continuation kind must be a string", 4)
         if lineage_kind != "continuation":
             break
+        has_continuation = True
         if parent_anchor in seen:
             fail("invalid_continuation_lineage", "continuation lineage contains a cycle", 4)
         seen.add(parent_anchor)
@@ -208,7 +238,7 @@ def ancestors(record, sessions, current_path):
             milestones.append(parent_milestone)
         groups.extend(normalized_unit(unit) for unit in evidence.get("units", []))
         child = parent
-    return groups, milestones
+    return groups, milestones, has_continuation
 
 
 def atomic_write(path, data):
@@ -293,7 +323,9 @@ def main():
                 if (not is_unicode_text(old_milestone) or len(old_milestone) > 80
                         or "\n" in old_milestone or "\r" in old_milestone):
                     fail("invalid_session_record", "session naming milestone is malformed", 4)
-                parent_units, parent_milestones = ancestors(record, sessions, path)
+                parent_units, parent_milestones, has_continuation = ancestors(record, sessions, path)
+                if has_continuation:
+                    validate_continuation_graph(rig_bin, rig_dir, record["anchor"])
                 recorded_milestones = set(parent_milestones + ([old_milestone] if old_milestone else []))
                 if len(recorded_milestones) > 1:
                     fail("ambiguous_milestone", "continuation chain records conflicting milestones")
