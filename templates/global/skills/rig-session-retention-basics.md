@@ -27,8 +27,8 @@ none exists, report that the install is stale; do not reimplement its logic.
 | Provider | What this tool does | Limits |
 |---|---|---|
 | Claude Code | Reads user-level `cleanupPeriodDays` / `desktopSessionCleanupPeriodDays`; writes those explicit user-level keys only after confirmation | No native archive/restore; `claude purge` deletes whole-project state and is not age-targeted |
-| Codex | Lists through `codex app-server` thread APIs; archives, restores, and deletes through `codex archive` / `unarchive` / `delete` | No documented age-based retention policy; `history.persistence` / `history.max_bytes` target `history.jsonl`, not session retention |
-| OpenCode | Lists through `opencode session list`; archives/restores through the native API; deletes through `opencode session delete` | No documented retention config key; Rig does not own `opencode.json(c)`; OpenCode has project-tier delivery only, with no Rig global tier |
+| Codex | Lists through schema-checked `codex app-server` `thread/list` (`archived` filter and `nextCursor` pagination); archives, restores, and deletes through `codex archive` / `unarchive` / `delete --force <uuid>` | No documented age-based retention policy; `history.persistence` / `history.max_bytes` target `history.jsonl`, not session retention; delete requires a UUID and refuses others before mutation |
+| OpenCode | Lists through paginated `opencode api GET /api/session` plus `/api/session/active` (including archived and child sessions); archives/restores through `opencode api PATCH /api/session/<id>` with `{"archived":true\|false}`; deletes through `opencode session delete` | No documented retention config key; Rig does not own `opencode.json(c)`; delete cascades child sessions; OpenCode has project-tier delivery only, with no Rig global tier |
 
 This global skill (`rig-session-retention-basics`) is installed in the Claude
 and Codex global skill roots and drives the `/rig-session-retention` project
@@ -56,7 +56,9 @@ the same contract and states the project-tier limitation.
    subcommand only when the user asked to permanently delete sessions.
 5. Active/current sessions and `--keep-last N` are protected. Cascaded child
    sessions are listed and accounted for before confirmation; a protected
-   descendant blocks deleting its ancestor.
+   descendant blocks deleting its ancestor. Provider mutations are not
+   transactional across multiple sessions: stop on the first provider failure
+   and report `executed` accurately; token/filter refusals apply zero mutations.
 6. Claude config writes only explicit user-level keys, preserve unknown keys,
    back up the prior file, write atomically, and refuse symlinks, malformed or
    oversized JSON, non-integers, and values below 1.
@@ -71,6 +73,8 @@ the same contract and states the project-tier limitation.
   `opencode.json(c)` from this skill.
 - Never pass a guessed session ID or a `--confirm` token the user did not
   approve.
-- Never claim full cross-provider parity: Claude is config-only, Codex has
-  native archive/restore/delete without a documented retention policy, and
-  OpenCode is project-tier with native API/CLI mutation only.
+- Never claim full cross-provider parity: Claude is config-only; Codex uses
+  schema-checked app-server listing plus CLI `archive`/`unarchive`/`delete
+  --force <uuid>` without a documented retention policy; OpenCode is
+  project-tier with paginated API listing, `PATCH archived` archive/restore,
+  and cascading CLI delete, with no documented retention config.

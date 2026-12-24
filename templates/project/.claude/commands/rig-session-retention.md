@@ -24,8 +24,8 @@ logic or edit provider state by hand.
 | Provider | Supported | Limits |
 |---|---|---|
 | Claude Code | `status --json`; `config` for explicit user-level `cleanupPeriodDays` and `desktopSessionCleanupPeriodDays` | No native archive/restore; cleanup sweeps after session start; `claude purge` is whole-project and is not used |
-| Codex | `status --json`; native list, archive, restore, and delete through `codex app-server` thread listing and `codex archive` / `unarchive` / `delete` | No documented age-based retention policy; `history.persistence` and `history.max_bytes` target `history.jsonl`, not session retention |
-| OpenCode | `status --json`; native list, archive, restore, and delete through `opencode session list`, the native API, and `opencode session delete` | No documented retention config key; Rig does not own or write `opencode.json(c)`; OpenCode project-tier delivery only, with no Rig global tier |
+| Codex | `status --json`; schema-checked `codex app-server` `thread/list` (`archived` filter + `nextCursor` pagination); archive/restore/delete through `codex archive` / `unarchive` / `delete --force <uuid>` | No documented age-based retention policy; `history.persistence` and `history.max_bytes` target `history.jsonl`, not session retention; delete requires a UUID and refuses non-UUID ids before mutation |
+| OpenCode | `status --json`; paginated `opencode api GET /api/session` + `/api/session/active` covering archived and child sessions; archive/restore through `PATCH /api/session/<id>` with `{"archived":true\|false}`; delete through `opencode session delete` | No documented retention config key; Rig does not own or write `opencode.json(c)`; delete cascades child sessions; OpenCode project-tier delivery only, with no Rig global tier |
 
 Do not describe the providers as having full parity. Claude is configuration
 only; Codex and OpenCode expose native archive/restore/delete without a
@@ -64,8 +64,12 @@ token from an earlier run, and never use a delete token for archive or restore
 
 Delete is never the default and requires the explicit `delete` subcommand.
 Active/current sessions and `--keep-last N` are protected; child sessions
-removed by a provider delete cascade are listed before confirmation, and a
-protected descendant blocks deleting its ancestor.
+removed by OpenCode's cascading `session delete` (and Codex parent/child
+threads) are listed before confirmation, and a protected descendant blocks
+deleting its ancestor. Provider mutations are not transactional across multiple
+sessions: on a provider failure the CLI stops immediately, attempts no further
+sessions, and reports completed operations in `executed`; token/filter refusals
+apply zero mutations.
 
 ## Claude config safety
 
@@ -81,6 +85,7 @@ settings, Codex `config.toml`, or `opencode.json(c)`.
 Pass `--json` output through unchanged. Report `ok`, `error`, every selected
 and protected session with its reason, `cascade_count`, `refusal_reasons`, and
 exit codes: 0 success, 2 usage, 3 refused/confirmation mismatch, 4 provider
-failure/unavailable, 5 config or backup I/O. On a refusal, report the reason and
-stop. Never read provider transcript files or SQLite databases, and never claim
-full cross-provider parity.
+failure/unavailable (including missing required Codex app-server schema fields,
+which fail closed), 5 config or backup I/O. On a refusal or partial provider
+failure, report the reason, `executed`, and stop. Never read provider transcript
+files or SQLite databases, and never claim full cross-provider parity.

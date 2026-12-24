@@ -27,6 +27,12 @@ MAX_PROVIDER_OUTPUT = 4 * 1024 * 1024
 DEFAULT_CLEANUP_DAYS = 30
 CLAUDE_CONFIG_KEYS = ("cleanupPeriodDays", "desktopSessionCleanupPeriodDays")
 SESSION_ACTIVE_STATES = ("active", "running", "busy", "in_progress")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+OPENCODE_PAGE_LIMIT = "100"
+CODEX_PAGE_LIMIT = 100
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -46,7 +52,8 @@ Preview is the default for config, archive, prune, restore, and delete.
 Applying requires the exact confirmation_token from that preview.
 Delete is never implied: it requires the explicit delete subcommand.
 Claude: explicit user-level cleanupPeriodDays and desktopSessionCleanupPeriodDays only.
-Codex/OpenCode: native list/archive/restore/delete via provider CLIs/APIs only.
+Codex: schema-checked app-server thread/list plus archive/unarchive/delete --force <uuid>.
+OpenCode: paginated GET /api/session, PATCH /api/session/<id> {"archived":bool}, session delete.
 OpenCode has project-tier Rig delivery only; there is no Rig global OpenCode tier.
 No provider transcript files or SQLite databases are read or modified.
 State overrides: CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_CONFIG_HOME, HOME.
@@ -275,8 +282,8 @@ def parse_json_output(text, provider):
         )
 
 
-def parse_codex_list(output):
-    rows = None
+def parse_codex_thread_list_result(output):
+    result = None
     error_message = None
     for line in output.splitlines():
         line = line.strip()
@@ -292,16 +299,178 @@ def parse_codex_list(output):
             if isinstance(message.get("error"), dict):
                 error_message = message["error"].get("message") or "RPC error"
             elif "result" in message:
-                rows = extract_rows(message.get("result"), "codex")
+                result = message["result"]
             break
     if error_message is not None:
         raise provider_error("provider_error", "codex: %s" % error_message)
-    if rows is None:
-        parsed = parse_json_output(output, "codex")
-        if isinstance(parsed, dict) and isinstance(parsed.get("result"), dict):
-            parsed = parsed["result"]
-        rows = extract_rows(parsed, "codex")
-    return rows
+    if result is None:
+        raise provider_error(
+            "malformed_provider_output",
+            "codex app-server returned no thread/list result",
+        )
+    if isinstance(result, list):
+        return {"data": result, "nextCursor": None}
+    if not isinstance(result, dict) or not isinstance(result.get("data"), list):
+        raise provider_error(
+            "malformed_provider_output",
+            "codex thread/list result has no data array",
+        )
+    next_cursor = result.get("nextCursor")
+    if next_cursor is not None and not isinstance(next_cursor, str):
+        raise provider_error(
+            "malformed_provider_output",
+            "codex thread/list nextCursor is not a string",
+        )
+    return {
+        "data": result["data"],
+        "nextCursor": next_cursor if next_cursor else None,
+    }
+
+
+def read_codex_thread_list_schema():
+    """Read the installed app-server schema and fail closed on missing fields."""
+    with tempfile.TemporaryDirectory(
+        prefix="rig-session-retention-codex-schema-"
+    ) as directory:
+        run_provider(
+            "codex",
+            ["app-server", "generate-json-schema", "--out", directory],
+        )
+        params_path = os.path.join(directory, "v2", "ThreadListParams.json")
+        response_path = os.path.join(directory, "v2", "ThreadListResponse.json")
+        schemas = {}
+        for label, path in (
+            ("ThreadListParams", params_path),
+            ("ThreadListResponse", response_path),
+        ):
+            if os.path.islink(path) or not os.path.isfile(path):
+                raise provider_error(
+                    "codex_schema_unavailable",
+                    "installed codex app-server schema is missing %s" % label,
+                )
+            if os.stat(path).st_size > MAX_CONFIG_BYTES:
+                raise provider_error(
+                    "codex_schema_unavailable",
+                    "installed codex %s schema is oversized" % label,
+                )
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    document = json.loads(handle.read())
+            except (OSError, ValueError, UnicodeError, RecursionError):
+                raise provider_error(
+                    "malformed_provider_schema",
+                    "installed codex %s schema is not valid JSON" % label,
+                )
+            if not isinstance(document, dict):
+                raise provider_error(
+                    "malformed_provider_schema",
+                    "installed codex %s schema is not an object" % label,
+                )
+            schemas[label] = document
+    params_properties = schemas["ThreadListParams"].get("properties")
+    response_properties = schemas["ThreadListResponse"].get("properties")
+    if not isinstance(params_properties, dict) or not isinstance(
+        response_properties, dict
+    ):
+        raise provider_error(
+            "malformed_provider_schema",
+            "codex app-server schema has no properties object",
+        )
+    missing = []
+    if "archived" not in params_properties:
+        missing.append("ThreadListParams.archived")
+    if "cursor" not in params_properties:
+        missing.append("ThreadListParams.cursor")
+    if "limit" not in params_properties:
+        missing.append("ThreadListParams.limit")
+    if "nextCursor" not in response_properties:
+        missing.append("ThreadListResponse.nextCursor")
+    if missing:
+        raise provider_error(
+            "schema_unsupported",
+            "installed codex app-server thread/list schema lacks: %s"
+            % ", ".join(missing),
+        )
+    return schemas
+
+
+def codex_thread_list_page(params):
+    payload = "\n".join(
+        [
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "clientInfo": {
+                            "name": "rig-session-retention",
+                            "version": "1.0.0",
+                        }
+                    },
+                }
+            ),
+            json.dumps({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "thread/list",
+                    "params": params,
+                }
+            ),
+        ]
+    ) + "\n"
+    output = run_provider(
+        "codex", ["app-server", "--listen", "stdio://"], input_text=payload
+    )
+    return parse_codex_thread_list_result(output)
+
+
+def opencode_api(method, path, params=None, data=None):
+    args = ["api", method, path]
+    for key, value in (params or []):
+        args.extend(["--param", "%s=%s" % (key, value)])
+    if data is not None:
+        args.extend(
+            ["--data", json.dumps(data, separators=(",", ":"), ensure_ascii=True)]
+        )
+    return run_provider("opencode", args)
+
+
+def parse_opencode_sessions_page(output):
+    parsed = parse_json_output(output, "opencode")
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("data"), list):
+        raise provider_error(
+            "malformed_provider_output",
+            "opencode GET /api/session returned no data array",
+        )
+    cursor = parsed.get("cursor")
+    next_cursor = None
+    if cursor is not None:
+        if not isinstance(cursor, dict):
+            raise provider_error(
+                "malformed_provider_output",
+                "opencode session cursor is not an object",
+            )
+        next_cursor = cursor.get("next")
+        if next_cursor is not None and not isinstance(next_cursor, str):
+            raise provider_error(
+                "malformed_provider_output",
+                "opencode session cursor.next is not a string",
+            )
+    return parsed["data"], next_cursor if next_cursor else None
+
+
+def opencode_active_ids():
+    output = opencode_api("GET", "/api/session/active")
+    parsed = parse_json_output(output, "opencode")
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("data"), dict):
+        raise provider_error(
+            "malformed_provider_output",
+            "opencode GET /api/session/active returned no data object",
+        )
+    return set(key for key in parsed["data"] if isinstance(key, str))
 
 
 def normalize_session(provider, row):
@@ -324,7 +493,7 @@ def normalize_session(provider, row):
             "%s provider returned a session without a safe id" % provider,
         )
     title = ""
-    for key in ("title", "name", "summary"):
+    for key in ("title", "name", "summary", "preview"):
         value = row.get(key)
         if isinstance(value, str):
             title = value
@@ -359,7 +528,9 @@ def normalize_session(provider, row):
         row.get("archived") is True
         or row.get("isArchived") is True
         or row.get("archivedAt")
-        or time_block.get("archived")
+        or (
+            "archived" in time_block and time_block.get("archived") is not None
+        )
         or status == "archived"
     )
     active = bool(
@@ -392,51 +563,76 @@ def normalize_session(provider, row):
     }
 
 
+def list_codex_sessions():
+    read_codex_thread_list_schema()
+    sessions = []
+    for archived in (False, True):
+        cursor = None
+        seen_cursors = set()
+        while True:
+            params = {"archived": archived, "limit": CODEX_PAGE_LIMIT}
+            if cursor is not None:
+                params["cursor"] = cursor
+            page = codex_thread_list_page(params)
+            for row in page["data"]:
+                session = normalize_session("codex", row)
+                session["archived"] = archived
+                if archived:
+                    session["active"] = False
+                sessions.append(session)
+            next_cursor = page["nextCursor"]
+            if next_cursor is None:
+                break
+            if next_cursor in seen_cursors or next_cursor == cursor:
+                raise provider_error(
+                    "provider_pagination_loop",
+                    "codex thread/list repeated nextCursor %r" % next_cursor,
+                )
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+    return sessions
+
+
+def list_opencode_sessions():
+    rows = []
+    cursor = None
+    seen_cursors = set()
+    while True:
+        params = [("limit", OPENCODE_PAGE_LIMIT), ("order", "desc")]
+        if cursor is not None:
+            params.append(("cursor", cursor))
+        output = opencode_api("GET", "/api/session", params=params)
+        page_rows, next_cursor = parse_opencode_sessions_page(output)
+        rows.extend(page_rows)
+        if next_cursor is None:
+            break
+        if next_cursor in seen_cursors or next_cursor == cursor:
+            raise provider_error(
+                "provider_pagination_loop",
+                "opencode session list repeated cursor.next %r" % next_cursor,
+            )
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    active_ids = opencode_active_ids()
+    sessions = []
+    for row in rows:
+        session = normalize_session("opencode", row)
+        if session["id"] in active_ids:
+            session["active"] = True
+        sessions.append(session)
+    return sessions
+
+
 def list_sessions(provider):
     if provider == "codex":
-        payload = "\n".join(
-            [
-                json.dumps(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "clientInfo": {
-                                "name": "rig-session-retention",
-                                "version": "1.0.0",
-                            }
-                        },
-                    }
-                ),
-                json.dumps(
-                    {"jsonrpc": "2.0", "method": "initialized", "params": {}}
-                ),
-                json.dumps(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 2,
-                        "method": "thread/list",
-                        "params": {},
-                    }
-                ),
-            ]
-        ) + "\n"
-        output = run_provider(
-            "codex", ["app-server", "--listen", "stdio://"], input_text=payload
-        )
-        rows = parse_codex_list(output)
+        sessions = list_codex_sessions()
     elif provider == "opencode":
-        output = run_provider(
-            "opencode", ["session", "list", "--format", "json"]
-        )
-        rows = extract_rows(parse_json_output(output, "opencode"), "opencode")
+        sessions = list_opencode_sessions()
     else:
         raise refused(
             "unsupported_provider",
             "%s has no native archive/list surface" % provider,
         )
-    sessions = [normalize_session(provider, row) for row in rows]
     ids = [row["id"] for row in sessions]
     if len(set(ids)) != len(ids):
         raise provider_error(
@@ -1301,6 +1497,18 @@ def build_session_plan(provider, action, older_than, keep_last, explicit, now):
     cascaded_sorted = sorted(cascaded, key=lambda row: row["id"])
     combined = list(direct_rows) + list(cascaded_sorted)
     combined.sort(key=lambda row: row["id"])
+    if provider == "codex" and action == "delete":
+        invalid_uuid = [
+            row["id"]
+            for row in combined
+            if not UUID_RE.fullmatch(row["id"])
+        ]
+        if invalid_uuid:
+            raise refused(
+                "non_uuid_session",
+                "codex delete --force requires UUID session ids: %s"
+                % ", ".join(invalid_uuid),
+            )
     if not combined:
         refusal_reasons.append("no_eligible_sessions")
     protected_rows = []
@@ -1376,15 +1584,24 @@ def provider_operation(provider, action, session_id):
             command = "unarchive"
         else:
             command = "delete"
-        run_provider("codex", [command, session_id])
+        if action == "delete":
+            if not UUID_RE.fullmatch(session_id):
+                raise refused(
+                    "non_uuid_session",
+                    "codex delete --force requires a UUID session id: %s"
+                    % session_id,
+                )
+            run_provider("codex", ["delete", "--force", session_id])
+        else:
+            run_provider("codex", [command, session_id])
         return
     if provider == "opencode":
+        encoded = urllib.parse.quote(session_id, safe="")
         if action in ("archive", "restore"):
-            suffix = "archive" if action == "archive" else "unarchive"
-            encoded = urllib.parse.quote(session_id, safe="")
-            run_provider(
-                "opencode",
-                ["api", "POST", "/session/%s/%s" % (encoded, suffix)],
+            opencode_api(
+                "PATCH",
+                "/api/session/%s" % encoded,
+                data={"archived": action == "archive"},
             )
         else:
             run_provider("opencode", ["session", "delete", session_id])

@@ -22,19 +22,67 @@ setup() {
   export FAKE_CODEX_STATE="$TEST_ROOT/codex-sessions.json"
   export FAKE_OPENCODE_STATE="$TEST_ROOT/opencode-sessions.json"
   export FAKE_CALL_LOG="$TEST_ROOT/calls.log"
+  export FAKE_CODEX_LIST_LOG="$TEST_ROOT/codex-list.log"
+  export FAKE_OPENCODE_LIST_LOG="$TEST_ROOT/opencode-list.log"
   : > "$FAKE_CALL_LOG"
+  : > "$FAKE_CODEX_LIST_LOG"
+  : > "$FAKE_OPENCODE_LIST_LOG"
 
   cat > "$RIG_SESSION_RETENTION_CODEX_BIN" <<'PY'
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
+
 args = sys.argv[1:]
 log = os.environ["FAKE_CALL_LOG"]
 state_path = os.environ["FAKE_CODEX_STATE"]
-if args[:1] == ["app-server"]:
+list_log = os.environ.get("FAKE_CODEX_LIST_LOG")
+UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def load():
     try:
-        state = json.load(open(state_path, encoding="utf-8"))
+        return json.load(open(state_path, encoding="utf-8"))
     except Exception:
-        state = {"sessions": []}
+        return {"sessions": []}
+
+
+def fail(message, code=2):
+    sys.stderr.write(message + "\n")
+    sys.exit(code)
+
+
+if args[:2] == ["app-server", "generate-json-schema"]:
+    if "--out" not in args:
+        fail("generate-json-schema requires --out")
+    out = args[args.index("--out") + 1]
+    os.makedirs(os.path.join(out, "v2"), exist_ok=True)
+    params = {
+        "type": "object",
+        "properties": {
+            "archived": {"type": ["boolean", "null"]},
+            "cursor": {"type": ["string", "null"]},
+            "limit": {"type": ["integer", "null"]},
+        },
+    }
+    if os.environ.get("FAKE_CODEX_SCHEMA_OMIT_ARCHIVED") == "1":
+        params["properties"].pop("archived", None)
+    with open(os.path.join(out, "v2", "ThreadListParams.json"), "w", encoding="utf-8") as handle:
+        json.dump(params, handle)
+    with open(os.path.join(out, "v2", "ThreadListResponse.json"), "w", encoding="utf-8") as handle:
+        json.dump(
+            {
+                "type": "object",
+                "properties": {
+                    "data": {"type": "array"},
+                    "nextCursor": {"type": ["string", "null"]},
+                },
+            },
+            handle,
+        )
+    sys.exit(0)
+
+if args[:1] == ["app-server"]:
+    state = load()
     out = []
     for line in sys.stdin.read().splitlines():
         try:
@@ -46,36 +94,286 @@ if args[:1] == ["app-server"]:
         elif msg.get("id") == 2:
             if state.get("error"):
                 out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": state["error"]}})
-            else:
-                out.append({"jsonrpc": "2.0", "id": 2, "result": {"data": state.get("sessions", [])}})
+                continue
+            params = msg.get("params")
+            if not isinstance(params, dict) or type(params.get("archived")) is not bool:
+                out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list requires boolean archived"}})
+                continue
+            if type(params.get("limit")) is not int or params["limit"] < 1:
+                out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list requires positive limit"}})
+                continue
+            cursor = params.get("cursor")
+            offset = 0
+            if cursor is not None:
+                match = re.fullmatch(r"offset:(\d+)", cursor) if isinstance(cursor, str) else None
+                if not match:
+                    out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "invalid cursor"}})
+                    continue
+                offset = int(match.group(1))
+            if list_log:
+                with open(list_log, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(params, sort_keys=True) + "\n")
+            rows = [
+                row
+                for row in state.get("sessions", [])
+                if bool(row.get("archived")) == params["archived"]
+            ]
+            page_size = min(int(state.get("page_size", params["limit"])), params["limit"])
+            page = rows[offset:offset + page_size]
+            next_cursor = "offset:%d" % (offset + page_size) if offset + page_size < len(rows) else None
+            clean = [{k: v for k, v in row.items() if k != "archived"} for row in page]
+            out.append({"jsonrpc": "2.0", "id": 2, "result": {"data": clean, "nextCursor": next_cursor}})
     for row in out:
         print(json.dumps(row))
     sys.exit(0)
-with open(log, "a", encoding="utf-8") as handle:
-    handle.write("codex " + " ".join(args) + "\n")
-sys.exit(int(os.environ.get("FAKE_CODEX_FAIL", "0")))
+
+if args[:1] and args[0] in ("archive", "unarchive", "delete"):
+    if args[0] == "delete":
+        if len(args) != 3 or args[1] != "--force" or not UUID.fullmatch(args[2]):
+            fail("codex delete requires --force <uuid>")
+    elif len(args) != 2:
+        fail("codex %s requires a session id" % args[0])
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write("codex " + " ".join(args) + "\n")
+    if os.environ.get("FAKE_CODEX_FAIL") == "1" or os.environ.get("FAKE_CODEX_FAIL_ID") == args[-1]:
+        fail("simulated codex failure", 1)
+    sys.exit(0)
+fail("unexpected codex args")
 PY
   chmod +x "$RIG_SESSION_RETENTION_CODEX_BIN"
 
   cat > "$RIG_SESSION_RETENTION_OPENCODE_BIN" <<'PY'
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
+from datetime import datetime, timezone
+from urllib.parse import unquote
+
 args = sys.argv[1:]
 log = os.environ["FAKE_CALL_LOG"]
 state_path = os.environ["FAKE_OPENCODE_STATE"]
-if args[:2] == ["session", "list"]:
+list_log = os.environ.get("FAKE_OPENCODE_LIST_LOG")
+
+
+def load():
     try:
-        state = json.load(open(state_path, encoding="utf-8"))
+        return json.load(open(state_path, encoding="utf-8"))
     except Exception:
-        state = {"sessions": []}
+        return {"sessions": []}
+
+
+def save(state):
+    with open(state_path, "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+
+
+def fail(message, code=2):
+    sys.stderr.write(message + "\n")
+    sys.exit(code)
+
+
+def to_ms(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value if value > 1e12 else value * 1000)
+    if isinstance(value, str) and value:
+        text = value[:-1] + "+00:00" if value.endswith("Z") else value
+        try:
+            parsed = datetime.fromisoformat(text)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return int(parsed.timestamp() * 1000)
+        except ValueError:
+            return 0
+    return 0
+
+
+def is_archived(row):
+    time_block = row.get("time") if isinstance(row.get("time"), dict) else {}
+    return bool(
+        row.get("archived") is True
+        or row.get("status") == "archived"
+        or ("archived" in time_block and time_block.get("archived") is not None)
+    )
+
+
+def active_ids(state):
+    ids = set(state.get("active", []) if isinstance(state.get("active"), list) else [])
+    for row in state.get("sessions", []):
+        if row.get("active") is True or row.get("status") == "active":
+            ids.add(row["id"])
+    return ids
+
+
+def expose(row, active):
+    item = {
+        key: row[key]
+        for key in (
+            "id", "parentID", "title", "projectID", "agent", "model", "cost",
+            "tokens", "outcome", "location", "subpath", "metadata",
+            "permissions", "revert", "fork",
+        )
+        if key in row
+    }
+    time_block = {}
+    if isinstance(row.get("time"), dict):
+        time_block.update(row["time"])
+    if "createdAt" in row:
+        time_block.setdefault("created", to_ms(row["createdAt"]))
+    if "updatedAt" in row:
+        time_block.setdefault("updated", to_ms(row["updatedAt"]))
+    if "updated" not in time_block:
+        time_block["updated"] = time_block.get("created", 0)
+    if "created" not in time_block:
+        time_block["created"] = time_block["updated"]
+    if is_archived(row):
+        time_block["archived"] = time_block["updated"]
+    else:
+        time_block.pop("archived", None)
+    item["time"] = time_block
+    return item
+
+
+if args[:2] == ["session", "list"]:
+    state = load()
     if state.get("raw") is not None:
         sys.stdout.write(state["raw"])
-    else:
-        print(json.dumps(state.get("sessions", [])))
-    sys.exit(int(os.environ.get("FAKE_OPENCODE_LIST_FAIL", "0")))
-with open(log, "a", encoding="utf-8") as handle:
-    handle.write("opencode " + " ".join(args) + "\n")
-sys.exit(int(os.environ.get("FAKE_OPENCODE_FAIL", "0")))
+        sys.exit(int(os.environ.get("FAKE_OPENCODE_LIST_FAIL", "0")))
+    count = 100
+    for index, value in enumerate(args):
+        if value in ("--max-count", "-n") and index + 1 < len(args):
+            count = int(args[index + 1])
+    rows = [row for row in state.get("sessions", []) if not row.get("parentID")][:count]
+    print(json.dumps([
+        {
+            "id": row["id"],
+            "title": row.get("title", ""),
+            "updated": to_ms(row.get("updatedAt")),
+            "created": to_ms(row.get("createdAt") or row.get("updatedAt")),
+            "projectId": "fake-project",
+            "directory": "/tmp/fake-project",
+        }
+        for row in rows
+    ]))
+    sys.exit(0)
+
+if args[:1] == ["api"]:
+    if len(args) < 3:
+        fail("api requires method and path")
+    method, path = args[1], args[2]
+    params = {}
+    data = None
+    index = 3
+    while index < len(args):
+        if args[index] == "--param" and index + 1 < len(args):
+            key, _, value = args[index + 1].partition("=")
+            params[key] = value
+            index += 2
+        elif args[index] == "--data" and index + 1 < len(args):
+            data = args[index + 1]
+            index += 2
+        elif args[index] == "--header" and index + 1 < len(args):
+            index += 2
+        else:
+            fail("unexpected api argument: %s" % args[index])
+    state = load()
+    if method == "GET" and path == "/api/session":
+        if state.get("raw") is not None:
+            sys.stdout.write(state["raw"])
+            sys.exit(int(os.environ.get("FAKE_OPENCODE_LIST_FAIL", "0")))
+        if os.environ.get("FAKE_OPENCODE_LIST_FAIL") == "1":
+            fail("simulated list failure", 1)
+        if params.get("order", "desc") not in ("asc", "desc"):
+            fail("invalid order")
+        rows = list(state.get("sessions", []))
+        if params.get("parentID") == "null":
+            rows = [row for row in rows if not row.get("parentID")]
+        if "archived" in params:
+            if params["archived"] not in ("true", "false"):
+                fail("invalid archived")
+            wanted = params["archived"] == "true"
+            rows = [row for row in rows if is_archived(row) == wanted]
+        try:
+            limit = int(params.get("limit", "50"))
+        except ValueError:
+            fail("invalid limit")
+        if limit < 1:
+            fail("limit must be positive")
+        page_size = min(limit, int(state.get("page_size", 100)))
+        offset = 0
+        if "cursor" in params:
+            match = re.fullmatch(r"offset:(\d+)", params["cursor"])
+            if not match:
+                fail("invalid cursor")
+            offset = int(match.group(1))
+        page = rows[offset:offset + page_size]
+        next_cursor = "offset:%d" % (offset + page_size) if offset + page_size < len(rows) else None
+        if list_log:
+            with open(list_log, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"method": method, "path": path, "params": params}, sort_keys=True) + "\n")
+        active = active_ids(state)
+        print(json.dumps({
+            "data": [expose(row, active) for row in page],
+            "cursor": {"previous": None, "next": next_cursor},
+        }))
+        sys.exit(0)
+    if method == "GET" and path == "/api/session/active":
+        active = active_ids(state)
+        print(json.dumps({"data": {session_id: {"type": "running"} for session_id in sorted(active)}}))
+        sys.exit(0)
+    if method == "PATCH" and re.fullmatch(r"/api/session/[^/]+", path):
+        session_id = unquote(path.rsplit("/", 1)[1])
+        if data is None:
+            fail("PATCH requires --data")
+        try:
+            body = json.loads(data)
+        except ValueError:
+            fail("PATCH body is not JSON")
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"archived"}
+            or type(body.get("archived")) is not bool
+        ):
+            fail("PATCH body must be exactly {\"archived\": boolean}")
+        rows = state.get("sessions", [])
+        matched = [row for row in rows if row.get("id") == session_id]
+        if not matched:
+            fail("session not found", 1)
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write("opencode api PATCH %s --data %s\n" % (
+                path, json.dumps(body, separators=(",", ":"))
+            ))
+        if os.environ.get("FAKE_OPENCODE_FAIL") == "1" or os.environ.get("FAKE_OPENCODE_FAIL_ID") == session_id:
+            fail("simulated opencode failure", 1)
+        matched[0]["archived"] = body["archived"]
+        if not body["archived"]:
+            matched[0].pop("archived", None)
+            if isinstance(matched[0].get("time"), dict):
+                matched[0]["time"].pop("archived", None)
+        save(state)
+        sys.exit(0)
+    fail("HTTP 404 Not Found: unsupported OpenCode API route %s %s" % (method, path), 1)
+
+if args[:2] == ["session", "delete"]:
+    if len(args) != 3:
+        fail("session delete requires a session id")
+    session_id = args[2]
+    state = load()
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write("opencode session delete " + session_id + "\n")
+    if os.environ.get("FAKE_OPENCODE_FAIL") == "1" or os.environ.get("FAKE_OPENCODE_FAIL_ID") == session_id:
+        fail("simulated opencode failure", 1)
+    rows = state.get("sessions", [])
+    remove = {session_id}
+    changed = True
+    while changed:
+        changed = False
+        for row in rows:
+            if row.get("id") not in remove and row.get("parentID") in remove:
+                remove.add(row["id"])
+                changed = True
+    state["sessions"] = [row for row in rows if row.get("id") not in remove]
+    save(state)
+    sys.exit(0)
+fail("unexpected opencode args: " + " ".join(args))
 PY
   chmod +x "$RIG_SESSION_RETENTION_OPENCODE_BIN"
   OUT_FILE="$TEST_ROOT/out"
@@ -354,89 +652,114 @@ assert d["no_write"] is True
   if printf '%s\n' "$LOG" | grep -Fq 'delete'; then return 1; fi
 }
 
-@test "Codex delete is explicit, never implied, and accounts for cascades" {
-  codex_sessions '[
-    {"id":"parent-1","title":"Parent","updatedAt":"2026-10-01T00:00:00Z"},
-    {"id":"child-1","title":"Child","updatedAt":"2026-10-02T00:00:00Z","parentId":"parent-1"},
-    {"id":"grand-1","title":"Grandchild","updatedAt":"2026-10-03T00:00:00Z","parentId":"child-1"},
-    {"id":"other-1","title":"Other","updatedAt":"2026-10-04T00:00:00Z"}
-  ]'
-  retention archive --provider codex --session parent-1 --json
+@test "Codex delete is explicit, requires UUIDs with --force, and accounts for cascades" {
+  P="11111111-1111-4111-8111-111111111111"
+  C="22222222-2222-4222-8222-222222222222"
+  G="33333333-3333-4333-8333-333333333333"
+  O="44444444-4444-4444-8444-444444444444"
+  codex_sessions "[
+    {\"id\":\"$P\",\"title\":\"Parent\",\"updatedAt\":\"2026-10-01T00:00:00Z\"},
+    {\"id\":\"$C\",\"title\":\"Child\",\"updatedAt\":\"2026-10-02T00:00:00Z\",\"parentId\":\"$P\"},
+    {\"id\":\"$G\",\"title\":\"Grandchild\",\"updatedAt\":\"2026-10-03T00:00:00Z\",\"parentId\":\"$C\"},
+    {\"id\":\"$O\",\"title\":\"Other\",\"updatedAt\":\"2026-10-04T00:00:00Z\"}
+  ]"
+  retention archive --provider codex --session "$P" --json
   [ "$STATUS" -eq 0 ]
   ARCHIVE_TOKEN="$(field "$OUT" confirmation_token)"
   printf '%s' "$OUT" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-assert [r["id"] for r in d["sessions"]] == ["parent-1"], d["sessions"]
-'
+assert [r["id"] for r in d["sessions"]] == [sys.argv[1]], d["sessions"]
+' "$P"
 
-  retention delete --provider codex --session parent-1 --json
+  retention delete --provider codex --session "$P" --json
   [ "$STATUS" -eq 0 ]
   [ "$(field "$OUT" action)" = "delete" ]
   DELETE_TOKEN="$(field "$OUT" confirmation_token)"
-  printf '%s' "$OUT" | python3 -c '
+  python3 - "$OUT" "$P" "$C" "$G" <<'PY'
 import json, sys
-d = json.load(sys.stdin)
-assert [r["id"] for r in d["sessions"]] == ["parent-1"], d["sessions"]
-assert [r["id"] for r in d["cascaded"]] == ["child-1", "grand-1"], d["cascaded"]
+d = json.loads(sys.argv[1])
+p, c, g = sys.argv[2:5]
+assert [r["id"] for r in d["sessions"]] == [p], d["sessions"]
+assert sorted(r["id"] for r in d["cascaded"]) == sorted([c, g]), d["cascaded"]
 assert d["cascade_count"] == 2
 assert d["sessions"][0]["source"] == "direct"
 assert all(r["source"] == "cascade" for r in d["cascaded"])
-'
+PY
   [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
 
-  retention delete --provider codex --session parent-1 --confirm "$ARCHIVE_TOKEN" --json
+  retention delete --provider codex --session "$P" --confirm "$ARCHIVE_TOKEN" --json
   [ "$STATUS" -eq 3 ]
   [ "$(field "$OUT" error)" = "confirmation_mismatch" ]
   [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
 
-  retention delete --provider codex --session parent-1 --confirm "$DELETE_TOKEN" --json
+  retention delete --provider codex --session "$P" --confirm "$DELETE_TOKEN" --json
   [ "$STATUS" -eq 0 ]
   [ "$(field "$OUT" applied)" = "true" ]
   LOG="$(call_log)"
-  printf '%s\n' "$LOG" | grep -Fq 'codex delete grand-1'
-  printf '%s\n' "$LOG" | grep -Fq 'codex delete child-1'
-  printf '%s\n' "$LOG" | grep -Fq 'codex delete parent-1'
-  python3 - "$LOG" <<'PY'
+  python3 - "$LOG" "$G" "$C" "$P" <<'PY'
 import sys
 lines = sys.argv[1].splitlines()
-assert lines == ["codex delete grand-1", "codex delete child-1", "codex delete parent-1"], lines
+g, c, p = sys.argv[2:5]
+assert lines == [
+    "codex delete --force " + g,
+    "codex delete --force " + c,
+    "codex delete --force " + p,
+], lines
 PY
 }
 
+@test "Codex delete refuses non-UUID ids before any mutation" {
+  P="11111111-1111-4111-8111-111111111111"
+  codex_sessions "[
+    {\"id\":\"$P\",\"title\":\"Parent\",\"updatedAt\":\"2026-10-01T00:00:00Z\"},
+    {\"id\":\"not-a-uuid\",\"title\":\"Named\",\"updatedAt\":\"2026-10-02T00:00:00Z\"}
+  ]"
+  retention delete --provider codex --session "$P" --session not-a-uuid --json
+  [ "$STATUS" -eq 3 ]
+  [ "$(field "$OUT" error)" = "non_uuid_session" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+}
+
 @test "Codex cascade protection blocks deleting a parent with an active or keep-last descendant" {
-  codex_sessions '[
-    {"id":"parent-a","title":"Parent A","updatedAt":"2026-10-01T00:00:00Z"},
-    {"id":"child-a","title":"Active child","updatedAt":"2026-10-02T00:00:00Z","parentId":"parent-a","active":true},
-    {"id":"parent-b","title":"Parent B","updatedAt":"2026-10-01T00:00:00Z"},
-    {"id":"child-b","title":"New child","updatedAt":"2026-12-20T00:00:00Z","parentId":"parent-b"}
-  ]'
-  retention delete --provider codex --session parent-a --json
+  PA="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+  CA="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  PB="cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+  CB="dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+  codex_sessions "[
+    {\"id\":\"$PA\",\"title\":\"Parent A\",\"updatedAt\":\"2026-10-01T00:00:00Z\"},
+    {\"id\":\"$CA\",\"title\":\"Active child\",\"updatedAt\":\"2026-10-02T00:00:00Z\",\"parentId\":\"$PA\",\"active\":true},
+    {\"id\":\"$PB\",\"title\":\"Parent B\",\"updatedAt\":\"2026-10-01T00:00:00Z\"},
+    {\"id\":\"$CB\",\"title\":\"New child\",\"updatedAt\":\"2026-12-20T00:00:00Z\",\"parentId\":\"$PB\"}
+  ]"
+  retention delete --provider codex --session "$PA" --json
   [ "$STATUS" -eq 0 ]
   [ "$(field "$OUT" confirmation_token)" = "null" ]
-  printf '%s' "$OUT" | python3 -c '
+  python3 - "$OUT" "$PA" "$CA" <<'PY'
 import json, sys
-d = json.load(sys.stdin)
+d = json.loads(sys.argv[1])
+pa, ca = sys.argv[2:4]
 assert d["sessions"] == [], d
 assert "no_eligible_sessions" in d["refusal_reasons"]
 reasons = {r["id"]: set(r["reasons"]) for r in d["protected"]}
-assert "cascade_contains_protected" in reasons["parent-a"], reasons
-assert "active_session" in reasons["child-a"], reasons
-'
-  retention delete --provider codex --session parent-a --confirm anything --json
+assert "cascade_contains_protected" in reasons[pa], reasons
+assert "active_session" in reasons[ca], reasons
+PY
+  retention delete --provider codex --session "$PA" --confirm anything --json
   [ "$STATUS" -eq 3 ]
   [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
 
-  retention delete --provider codex --session parent-b --keep-last 1 --json
+  retention delete --provider codex --session "$PB" --keep-last 1 --json
   [ "$STATUS" -eq 0 ]
   [ "$(field "$OUT" confirmation_token)" = "null" ]
-  printf '%s' "$OUT" | python3 -c '
+  python3 - "$OUT" "$PB" "$CB" <<'PY'
 import json, sys
-d = json.load(sys.stdin)
+d = json.loads(sys.argv[1])
+pb, cb = sys.argv[2:4]
 reasons = {r["id"]: set(r["reasons"]) for r in d["protected"]}
-assert "keep_last" in reasons["child-b"], reasons
-assert "cascade_contains_protected" in reasons["parent-b"], reasons
-'
+assert "keep_last" in reasons[cb], reasons
+assert "cascade_contains_protected" in reasons[pb], reasons
+PY
 }
 
 @test "Codex restore selects archived sessions and calls unarchive" {
@@ -456,6 +779,138 @@ assert [r["id"] for r in d["sessions"]] == ["old-arch"], d["sessions"]
   retention restore --provider codex --older-than 30 --confirm "$TOKEN" --json
   [ "$STATUS" -eq 0 ]
   [ "$(call_log)" = "codex unarchive old-arch" ]
+}
+
+@test "Codex schema-driven thread/list paginates active and archived threads and fails closed on unsupported schema" {
+  printf '{"sessions":[
+    {"id":"old-live-a","title":"Live A","updatedAt":"2026-10-01T00:00:00Z"},
+    {"id":"old-live-b","title":"Live B","updatedAt":"2026-10-02T00:00:00Z"},
+    {"id":"old-arch-a","title":"Arch A","updatedAt":"2026-10-03T00:00:00Z","archived":true},
+    {"id":"old-arch-b","title":"Arch B","updatedAt":"2026-10-04T00:00:00Z","archived":true}
+  ],"page_size":1}\n' > "$FAKE_CODEX_STATE"
+
+  retention restore --provider codex --older-than 30 --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" counts.listed)" = "4" ]
+  python3 - "$OUT" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert sorted(r["id"] for r in d["sessions"]) == ["old-arch-a", "old-arch-b"], d["sessions"]
+PY
+  python3 - "$FAKE_CODEX_LIST_LOG" <<'PY'
+import json, sys
+entries = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+assert any(e["archived"] is False and "cursor" in e for e in entries), entries
+assert any(e["archived"] is True and "cursor" in e for e in entries), entries
+archived_calls = [e for e in entries if e["archived"] is True]
+assert len(archived_calls) == 2, entries
+assert archived_calls[0].get("cursor") is None or archived_calls[0].get("cursor") == "offset:1", entries
+assert archived_calls[1].get("cursor") == "offset:1", entries
+PY
+
+  printf '{"sessions":[]}\n' > "$FAKE_CODEX_STATE"
+  : > "$FAKE_CALL_LOG"
+  STATUS=0
+  env FAKE_CODEX_SCHEMA_OMIT_ARCHIVED=1 "$CLI" archive --provider codex \
+    --older-than 30 --json >"$OUT_FILE" 2>"$ERR_FILE" || STATUS=$?
+  OUT="$(cat "$OUT_FILE")"
+  ERR="$(cat "$ERR_FILE")"
+  [ "$STATUS" -ne 0 ]
+  [ "$(field "$OUT" error)" = "schema_unsupported" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+}
+
+@test "Codex multi-entry provider failure stops immediately and reports completed writes" {
+  codex_sessions '[
+    {"id":"old-1","title":"One","updatedAt":"2026-10-01T00:00:00Z"},
+    {"id":"old-2","title":"Two","updatedAt":"2026-10-02T00:00:00Z"},
+    {"id":"old-3","title":"Three","updatedAt":"2026-10-03T00:00:00Z"}
+  ]'
+  retention archive --provider codex --older-than 30 --json
+  [ "$STATUS" -eq 0 ]
+  TOKEN="$(field "$OUT" confirmation_token)"
+  [ -n "$TOKEN" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+
+  STATUS=0
+  env FAKE_CODEX_FAIL_ID=old-2 "$CLI" archive --provider codex --older-than 30 \
+    --confirm "$TOKEN" --json >"$OUT_FILE" 2>"$ERR_FILE" || STATUS=$?
+  OUT="$(cat "$OUT_FILE")"
+  ERR="$(cat "$ERR_FILE")"
+  [ "$STATUS" -ne 0 ]
+  [ "$(field "$OUT" ok)" = "false" ]
+  [ "$(field "$OUT" applied)" = "false" ]
+  [ "$(field "$OUT" error)" = "provider_command_failed" ]
+  python3 - "$OUT" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+assert [row["id"] for row in d["executed"]] == ["old-1"], d["executed"]
+PY
+  python3 - "$(call_log)" <<'PY'
+import sys
+lines = sys.argv[1].splitlines()
+assert lines == ["codex archive old-1", "codex archive old-2"], lines
+PY
+}
+
+@test "OpenCode enumerates the complete paginated graph including children and beyond 100 sessions" {
+  python3 - "$FAKE_OPENCODE_STATE" <<'PY'
+import json, sys
+sessions = []
+for index in range(105):
+    sessions.append({
+        "id": "ses_%03d" % index,
+        "title": "Session %03d" % index,
+        "updatedAt": "2026-10-01T00:00:00Z",
+    })
+sessions.append({
+    "id": "ses_child",
+    "title": "Child",
+    "updatedAt": "2026-10-02T00:00:00Z",
+    "parentID": "ses_000",
+})
+json.dump({"sessions": sessions, "active": ["ses_001"], "page_size": 50},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PY
+
+  retention archive --provider opencode --session ses_child --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" counts.listed)" = "106" ]
+  printf '%s' "$OUT" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert [r["id"] for r in d["sessions"]] == ["ses_child"], d["sessions"]
+'
+  python3 - "$FAKE_OPENCODE_LIST_LOG" <<'PY'
+import json, sys
+entries = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+assert len(entries) == 3, entries
+assert entries[0]["method"] == "GET" and entries[0]["path"] == "/api/session", entries
+assert "archived" not in entries[0]["params"] and "parentID" not in entries[0]["params"], entries
+assert entries[0]["params"].get("limit") == "100", entries
+assert "cursor" not in entries[0]["params"], entries
+assert entries[1]["params"].get("cursor") == "offset:50", entries
+assert entries[2]["params"].get("cursor") == "offset:100", entries
+PY
+
+  retention delete --provider opencode --session ses_000 --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" cascade_count)" = "1" ]
+  printf '%s' "$OUT" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert [r["id"] for r in d["cascaded"]] == ["ses_child"], d
+'
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+
+  retention archive --provider opencode --session ses_001 --json
+  [ "$STATUS" -eq 0 ]
+  python3 - "$OUT" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+reasons = {r["id"]: set(r["reasons"]) for r in d["protected"]}
+assert "active_session" in reasons["ses_001"], reasons
+PY
 }
 
 @test "OpenCode archive, restore, delete, active/current protection, and cascade use the native CLI/API" {
@@ -483,8 +938,14 @@ assert "keep_last" in reasons["ses_new"], reasons
   retention archive --provider opencode --older-than 30 --keep-last 1 --confirm "$TOKEN" --json
   [ "$STATUS" -eq 0 ]
   LOG="$(call_log)"
-  printf '%s\n' "$LOG" | grep -Fq 'opencode api POST /session/ses_old_a/archive'
-  printf '%s\n' "$LOG" | grep -Fq 'opencode api POST /session/ses_old_b/archive'
+  python3 - "$LOG" <<'PY'
+import sys
+lines = sorted(sys.argv[1].splitlines())
+assert lines == [
+    'opencode api PATCH /api/session/ses_old_a --data {"archived":true}',
+    'opencode api PATCH /api/session/ses_old_b --data {"archived":true}',
+], lines
+PY
 
   : > "$FAKE_CALL_LOG"
   retention restore --provider opencode --session ses_arch --json
@@ -492,7 +953,7 @@ assert "keep_last" in reasons["ses_new"], reasons
   RESTORE_TOKEN="$(field "$OUT" confirmation_token)"
   retention restore --provider opencode --session ses_arch --confirm "$RESTORE_TOKEN" --json
   [ "$STATUS" -eq 0 ]
-  [ "$(call_log)" = "opencode api POST /session/ses_arch/unarchive" ]
+  [ "$(call_log)" = 'opencode api PATCH /api/session/ses_arch --data {"archived":false}' ]
 
   : > "$FAKE_CALL_LOG"
   opencode_sessions '[
@@ -519,7 +980,7 @@ assert lines == [
 PY
 }
 
-@test "provider failures and malformed provider output are refused without partial writes" {
+@test "provider failures and malformed provider output are refused without mutations" {
   printf '{"sessions":[]}\n' > "$FAKE_CODEX_STATE"
   printf '[]\n' > "$FAKE_OPENCODE_STATE"
   printf '{"raw":"not json"}\n' > "$FAKE_OPENCODE_STATE"

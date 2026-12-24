@@ -16,8 +16,8 @@ rather than claiming parity.
 | Provider | Delivery | Supported | Limits |
 |---|---|---|---|
 | Claude Code | Global skill + project command/parity | `status --json`; preview/confirmed `config` for user-level `cleanupPeriodDays` and `desktopSessionCleanupPeriodDays` | Age-based deletion via `cleanupPeriodDays` (default 30, minimum 1, sweep runs after a session starts); `desktopSessionCleanupPeriodDays` separately controls Desktop/Cowork transcripts. No native archive/restore. `claude purge` deletes whole-project state and is not age-targeted, so the helper never uses it. |
-| Codex | Global skill + project command/parity | Native list through `codex app-server` thread APIs; archive, restore (`unarchive`), and delete through `codex archive` / `codex unarchive` / `codex delete` | No documented age-based session-retention policy. `history.persistence` / `history.max_bytes` target `history.jsonl`, not a general session-retention policy, and the helper never writes `config.toml`. |
-| OpenCode | OpenCode project-tier command/skill only; no Rig global tier | Native list through `opencode session list --format json`; archive/restore through the native API; delete through `opencode session delete` | No documented retention config key; Rig does not own or write `opencode.json(c)`. OpenCode project-tier delivery only; there is no Rig global OpenCode skill root. |
+| Codex | Global skill + project command/parity | Native list through schema-checked `codex app-server` `thread/list` (`archived` filter plus `nextCursor` pagination); archive, restore (`unarchive`), and delete through `codex archive` / `codex unarchive` / `codex delete --force <uuid>` | No documented age-based session-retention policy. `history.persistence` / `history.max_bytes` target `history.jsonl`, not a general session-retention policy, and the helper never writes `config.toml`. Delete requires `--force` and a UUID session id; non-UUID ids are refused before any mutation. |
+| OpenCode | OpenCode project-tier command/skill only; no Rig global tier | Native list through paginated `GET /api/session` (archived and child sessions included) plus `GET /api/session/active`; archive/restore through `PATCH /api/session/{id}` with `{"archived": true\|false}`; delete through `opencode session delete` | No documented retention config key; Rig does not own or write `opencode.json(c)`. `opencode session delete` is documented as deleting child sessions, so the plan accounts for descendants and protects active/current/`--keep-last` descendants. OpenCode project-tier delivery only; there is no Rig global OpenCode skill root. |
 
 The global skill `rig-session-retention-basics` lives at
 `$CLAUDE_CONFIG_DIR/skills/rig-session-retention-basics/SKILL.md` and
@@ -55,10 +55,15 @@ the explicit `delete` subcommand.
 `restore` selects archived sessions only and requires `--session` or
 `--older-than`. `--keep-last N` protects the newest N listed sessions, and the
 current provider session (`CODEX_THREAD_ID` or `OPENCODE_SESSION_ID`) and any
-listed session marked active are always protected. Child sessions removed by a
-provider delete cascade are listed in `cascaded` and counted in
+session the provider reports active are always protected. OpenCode deletion
+uses `opencode session delete`, which cascades to child sessions; Codex
+parent/child threads are also expanded from the listing so descendants are
+explicitly targeted. Descendants are listed in `cascaded` and counted in
 `cascade_count`; a protected descendant blocks deleting its ancestor. Delete
-executes deepest children first and lists every operation.
+executes deepest children first and lists every operation. Provider mutations
+are not transactional across multiple sessions: on a provider failure the
+helper stops immediately, does not attempt remaining sessions, and reports
+exactly what completed in `executed`.
 
 Exit codes: `0` success, `2` usage, `3` refused or confirmation mismatch, `4`
 provider failure/unavailable, `5` config or backup I/O. `--json` emits one
@@ -98,13 +103,26 @@ Codex `config.toml`, or `opencode.json(c)`.
 
 ## Provider adapters and test overrides
 
-Codex listing speaks JSON-RPC to `codex app-server --listen stdio://`
-(`initialize` + `thread/list`); Codex mutations call the native `codex archive`,
-`codex unarchive`, and `codex delete` commands. OpenCode listing calls
-`opencode session list --format json`; archive and restore call the native API
-(`opencode api POST /session/<id>/archive` and `/unarchive`), and delete calls
-`opencode session delete <id>`. No provider transcript path or SQLite database
-is opened.
+Codex listing first runs `codex app-server generate-json-schema --out <temp>`
+and checks the installed `v2/ThreadListParams.json` and
+`v2/ThreadListResponse.json` schemas for `archived`, `cursor`, `limit`, and
+`nextCursor`; a missing field fails closed with `schema_unsupported` instead of
+assuming archived threads appear with empty params. It then speaks JSON-RPC to
+`codex app-server --listen stdio://` (`initialize` + `thread/list`) for both
+`archived: false` and `archived: true`, following `nextCursor` pagination.
+Codex mutations call the native `codex archive`, `codex unarchive`, and
+`codex delete --force <uuid>` commands.
+
+OpenCode listing calls `opencode api GET /api/session` with `limit=100` and
+`order=desc`, following `cursor.next` across pages and omitting both `parentID`
+and `archived` filters so the complete session graph (child sessions and
+archived sessions, including more than 100 entries) is visible. It separately
+calls `opencode api GET /api/session/active` to protect running sessions.
+Archive and restore call `opencode api PATCH /api/session/<id> --data
+{"archived":true|false}`; delete calls `opencode session delete <id>`, whose
+provider contract removes child sessions too. The helper does not call the
+nonexistent `/session/<id>/archive` route. No provider transcript path or
+SQLite database is opened.
 
 For isolated tests, `RIG_SESSION_RETENTION_CODEX_BIN` and
 `RIG_SESSION_RETENTION_OPENCODE_BIN` point at fake provider CLIs, and
@@ -128,7 +146,9 @@ per-command coverage matrix in `docs/rig-tips.md` requires the matching
   there is no OpenCode global delivery tier.
 - `tests/test_session_retention.bats` covers status state transitions, config
   preservation/backup/atomic/refusal paths, token-bound preview/apply, stale
-  tokens, archive/restore/delete, active/current/`--keep-last` protection,
-  cascade accounting, provider failures, decoy transcript/SQLite
+  tokens, schema-driven Codex archived/paginated listing, UUID/`--force` delete
+  refusal, OpenCode PATCH routes and paginated >100/child graph enumeration,
+  multi-entry partial-failure reporting, active/current/`--keep-last`
+  protection, cascade accounting, provider failures, decoy transcript/SQLite
   non-interference, and installer/skill/command parity using isolated fixtures
-  with fake provider CLIs.
+  with strict fake provider CLIs.
