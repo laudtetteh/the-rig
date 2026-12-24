@@ -593,6 +593,17 @@ recorded PID is alive, whose native ID the current process still reports, or
 that resolves as the current session, and writes a redacted
 `session-reap-audit.jsonl` entry.
 
+`bin/rig session backfill --agent <claude|codex|opencode> --native-session-id
+<id> --created <ts> --ended <ts> --name <name> --provenance <text> [--json]`
+creates one completed schema-v1 record for historical work under
+`memory/sessions/done/` with rooted lineage, the supplied historical timestamps,
+and a `provenance` object (`contract: rig-session-backfill/v1`, `source`,
+`recorded_at`). It appends a matching `<!-- sid:<anchor> -->` PROGRESS.md stub
+atomically under `.progress.lock`, copies no transcript, and refuses with no
+write when the native ID is already bound anywhere (active, done, archived, or
+legacy/quarantined) or when the store or input fails validation. Malformed input
+exits 3; malformed store or historical flat-record guard refusals exit 4.
+
 `bin/rig session index --json` searches Rig session records in the current
 project, immediate installed projects under the configured project roots, and
 immediate external Rig directories under `~/.rig/projects/`. Set

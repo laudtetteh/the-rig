@@ -32,6 +32,7 @@ Commands:
   rig session repair        Preview or confirm explicit orphan repair
   rig session retrofit      Bind this process' native session ID safely
   rig session touch         Refresh activity timestamps for an exact active session
+  rig session backfill      Create a completed record for historical work
   rig session obligation    Mark or clear an exact session obligation
   rig session decision      Record, list, or close non-blocking decisions
   rig sprint                Audit, plan, or inspect a durable sprint
@@ -325,7 +326,7 @@ layer's state is unavailable, 70 a plan could not be read or execution failed.
 EOF
       ;;
     session) cat <<'EOF'
-Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|touch|obligation|decision> [options]
+Usage: rig session <resolve|current|list|index|archive|doctor|legacy|repair|retrofit|touch|backfill|obligation|decision> [options]
 
 Native IDs are redacted unless --verbose is explicitly supplied.
 Repair is preview-only unless --confirm TOKEN and --reason REASON are supplied.
@@ -6633,6 +6634,441 @@ with record_lock:
 PY
 }
 
+session_backfill() {
+  RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" python3 - "$@" <<'PY'
+import datetime as dt, fcntl, hashlib, json, os, pathlib, re, stat, subprocess, sys, tempfile, uuid
+
+args = sys.argv[1:]
+as_json = "--json" in args
+
+def emit(ok, reason, extra=None, code=0):
+    out = {"ok": ok, "reason": reason}
+    out.update(extra or {})
+    if as_json:
+        print(json.dumps(out))
+    elif ok:
+        print("Backfilled %s session %s -> %s" % (extra.get("agent", ""), extra.get("anchor", ""), extra.get("session_file", "")))
+    else:
+        message = extra.get("message") if isinstance(extra, dict) else None
+        print("rig: session backfill refused: " + reason + (" (" + str(message) + ")" if message else ""), file=sys.stderr)
+    raise SystemExit(code)
+
+def invalid(message):
+    emit(False, "invalid_input", {"message": message, "no_write": True}, 3)
+
+known = {"--agent", "--native-session-id", "--created", "--ended", "--name", "--provenance"}
+values = {}
+i = 0
+while i < len(args):
+    arg = args[i]
+    if arg == "--json":
+        i += 1
+        continue
+    if arg not in known:
+        invalid("unknown option: " + arg)
+    if i + 1 >= len(args) or arg in values:
+        invalid(arg + " requires one value")
+    value = args[i + 1]
+    if not isinstance(value, str) or not value or value.startswith("-"):
+        invalid(arg + " requires a non-empty value")
+    values[arg] = value
+    i += 2
+missing = [name for name in ("--agent", "--native-session-id", "--created", "--ended", "--name", "--provenance") if name not in values]
+if missing:
+    invalid("missing required option(s): " + ", ".join(missing))
+agent = values["--agent"]
+native_id = values["--native-session-id"]
+created_raw = values["--created"]
+ended_raw = values["--ended"]
+name = values["--name"]
+provenance = values["--provenance"]
+
+if agent not in ("claude", "codex", "opencode"):
+    invalid("--agent must be claude, codex, or opencode")
+
+def safe_text(value, field, maximum):
+    if value != value.strip():
+        invalid(field + " must not have leading or trailing whitespace")
+    if len(value) > maximum:
+        invalid(field + " exceeds " + str(maximum) + " characters")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        invalid(field + " must be single-line printable text")
+    return value
+
+if len(native_id) > 512 or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in native_id):
+    invalid("--native-session-id must be a non-empty safe identifier")
+if agent == "opencode" and not re.fullmatch(r"ses_[A-Za-z0-9_-]{4,251}", native_id):
+    invalid("OpenCode native session ID must match ses_[A-Za-z0-9_-]+")
+safe_text(name, "--name", 200)
+safe_text(provenance, "--provenance", 240)
+
+def parse_time(value, field):
+    if not isinstance(value, str) or value != value.strip() or ("T" not in value and "t" not in value):
+        invalid(field + " must be an ISO-8601 timestamp with a timezone")
+    try:
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        invalid(field + " must be an ISO-8601 timestamp with a timezone")
+    if parsed.tzinfo is None:
+        invalid(field + " must include a timezone offset or Z")
+    return parsed
+
+created_dt = parse_time(created_raw, "--created")
+ended_dt = parse_time(ended_raw, "--ended")
+if ended_dt < created_dt:
+    invalid("--ended must be greater than or equal to --created")
+
+root = pathlib.Path(os.environ["RIG_ROOT"]).resolve()
+rig = pathlib.Path(os.environ["RIG_DIR"])
+memory = rig / "memory"
+sessions = memory / "sessions"
+done = sessions / "done"
+
+def project_identity():
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+            text=True, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL).strip()
+        common = pathlib.Path(common if os.path.isabs(common) else root / common).resolve()
+    except (OSError, subprocess.SubprocessError):
+        common = root.resolve()
+    return hashlib.sha256(str(common).encode()).hexdigest()
+
+project_id = project_identity()
+native_hash_prefix = hashlib.sha256(native_id.encode()).hexdigest()[:16]
+
+def historical_flat(data):
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != 1:
+        return False
+    if any(key in data for key in ("native", "project", "lifecycle")):
+        return False
+    if (not isinstance(data.get("anchor"), str) or not data["anchor"] or
+            data.get("agent") not in ("claude", "codex") or
+            data.get("status") not in ("active", "inactive", "complete", "ended_no_wrap") or
+            not isinstance(data.get("binding"), str) or
+            not isinstance(data.get("project_root"), str)):
+        return False
+    if data.get("status") != "active":
+        return True
+    prefix = data.get("native_session_id_sha256_prefix")
+    return (isinstance(prefix, str) and len(prefix) == 16 and
+            all(char in "0123456789abcdef" for char in prefix) and
+            isinstance(data.get("started_at"), str) and isinstance(data.get("privacy_note"), str))
+
+def flat_matches(data):
+    if not isinstance(data, dict):
+        return False
+    prefix = data.get("native_session_id_sha256_prefix")
+    if isinstance(prefix, str) and prefix.lower() == native_hash_prefix:
+        return True
+    native = data.get("native")
+    if isinstance(native, dict) and native.get("session_id") == native_id:
+        return True
+    return False
+
+def unsafe_dir(path):
+    if path.is_symlink():
+        return True
+    return path.exists() and not path.is_dir()
+
+def read_json_file(path, require_regular=True):
+    if require_regular and (path.is_symlink() or not path.is_file()):
+        return None, "unsafe"
+    try:
+        if path.stat().st_size > 1048576:
+            return None, "malformed"
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None, "malformed"
+    if not isinstance(data, dict):
+        return None, "malformed"
+    return data, None
+
+def valid_v1_shapes(data):
+    return (all(isinstance(data.get(key), dict) for key in ("native", "project", "lifecycle")) and
+            all(key not in data or isinstance(data[key], dict) for key in ("runtime", "lineage", "migration", "names")) and
+            all(value is None or isinstance(value, str) for value in
+                (data.get("anchor"), data.get("agent"), data["native"].get("session_id"),
+                 data["project"].get("identity"), data["lifecycle"].get("state"),
+                 (data.get("lineage") or {}).get("parent_anchor"))))
+
+def add_collision_if_match(data, path, label):
+    if not isinstance(data, dict):
+        return None
+    if data.get("schema_version") == 1 and isinstance(data.get("native"), dict):
+        if data["native"].get("session_id") == native_id:
+            return {"existing_record": label, "reason": "native_conflict"}
+    if flat_matches(data):
+        return {"existing_record": label, "reason": "native_conflict"}
+    return None
+
+def scan_store():
+    if memory.exists() and unsafe_dir(memory):
+        emit(False, "invalid_session_path", {"no_write": True}, 4)
+    if sessions.exists() and unsafe_dir(sessions):
+        emit(False, "invalid_session_path", {"no_write": True}, 4)
+    if done.exists() and unsafe_dir(done):
+        emit(False, "invalid_session_path", {"no_write": True}, 4)
+    anchors = set()
+    flat_paths = []
+    records = []
+    sources = []
+    if sessions.is_dir():
+        sources.extend(sorted(sessions.glob("session-*.json")))
+        if done.is_dir():
+            sources.extend(sorted(done.glob("session-*.json")))
+    for path in sources:
+        if path.is_symlink() or not path.is_file():
+            emit(False, "invalid_session_path", {"no_write": True}, 4)
+        data, error = read_json_file(path)
+        if error == "unsafe":
+            emit(False, "invalid_session_path", {"no_write": True}, 4)
+        if error == "malformed" or not isinstance(data, dict):
+            emit(False, "malformed_record", {"no_write": True}, 4)
+        if historical_flat(data):
+            flat_paths.append(path)
+            continue
+        schema = data.get("schema_version")
+        if type(schema) is int and schema > 1:
+            emit(False, "unsupported_schema", {"no_write": True}, 4)
+        if schema != 1 or not valid_v1_shapes(data):
+            emit(False, "malformed_record", {"no_write": True}, 4)
+        relative = path.relative_to(sessions).as_posix()
+        if isinstance(data.get("anchor"), str) and data["anchor"]:
+            anchors.add(data["anchor"])
+        records.append((path, relative, data))
+    if flat_paths:
+        relative = flat_paths[0].relative_to(sessions).as_posix()
+        extra = {"session_file": relative, "no_write": True}
+        if re.fullmatch(r"(?:done/)?session-[A-Za-z0-9._-]+\.json", relative):
+            extra["next_step"] = "bin/rig session legacy --file " + relative + " --json"
+        emit(False, "historical_flat_record", extra, 4)
+    for base_name, pattern in (("legacy-quarantine", "*.json"), ("legacy-backups", "*.json")):
+        base = sessions / base_name
+        if base.is_symlink():
+            emit(False, "invalid_session_path", {"no_write": True}, 4)
+        if not base.is_dir():
+            continue
+        for path in sorted(base.glob(pattern)):
+            data, error = read_json_file(path, require_regular=False)
+            if data is not None and flat_matches(data):
+                emit(False, "native_conflict", {"existing_record": base_name + "/" + path.name, "no_write": True}, 3)
+    archive = sessions / "archive"
+    if archive.exists() or archive.is_symlink():
+        if archive.is_symlink() or not archive.is_dir():
+            emit(False, "invalid_session_path", {"no_write": True}, 4)
+        for path in sorted(archive.rglob("session-*.json")):
+            if path.is_symlink() or not path.is_file():
+                emit(False, "invalid_session_path", {"no_write": True}, 4)
+            data, error = read_json_file(path)
+            if error or not isinstance(data, dict):
+                emit(False, "malformed_record", {"no_write": True}, 4)
+            if historical_flat(data):
+                if flat_matches(data):
+                    emit(False, "native_conflict", {"existing_record": path.relative_to(sessions).as_posix(), "no_write": True}, 3)
+                continue
+            relative = path.relative_to(sessions).as_posix()
+            if isinstance(data.get("anchor"), str) and data["anchor"]:
+                anchors.add(data["anchor"])
+            if data.get("schema_version") == 1 and isinstance(data.get("native"), dict) and data["native"].get("session_id") == native_id:
+                emit(False, "native_conflict", {"existing_record": relative, "no_write": True}, 3)
+    for path, relative, data in records:
+        collision = add_collision_if_match(data, path, relative)
+        if collision:
+            emit(False, "native_conflict", {"existing_record": collision["existing_record"], "no_write": True}, 3)
+    return anchors
+
+anchors = scan_store()
+now = dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+anchor = str(uuid.uuid4())
+while anchor in anchors:
+    anchor = str(uuid.uuid4())
+created_date = ended_dt.strftime("%Y%m%d")
+dest = done / ("session-" + created_date + "-" + anchor + ".json")
+if dest.exists() or dest.is_symlink():
+    emit(False, "destination_exists", {"no_write": True}, 3)
+
+progress = memory / "PROGRESS.md"
+stub_date = ended_dt.date().isoformat()
+marker = "<!-- Add entries above this line, newest first -->"
+
+def build_progress(raw_bytes):
+    if raw_bytes is None:
+        text = "# Progress\n\n## Format\n\n" + marker + "\n"
+    else:
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("progress_unreadable")
+    first_break = re.search(r"\r\n|\n|\r", text)
+    newline = first_break.group(0) if first_break else "\n"
+    stub = ("## [" + stub_date + "] — " + name + " <!-- sid:" + anchor + " -->" + newline * 2 +
+            "_Backfilled " + agent + " session record from " + provenance + ". No provider transcript was copied._" + newline * 2)
+    marker_count = text.count(marker)
+    if marker_count > 1:
+        raise ValueError("marker_ambiguous")
+    if marker_count == 1:
+        marker_index = text.index(marker)
+        entries = []
+        fence_char = None
+        fence_length = 0
+        offset = 0
+        for line in text.splitlines(keepends=True):
+            content = line.rstrip("\r\n")
+            fence = re.match(r"^ {0,3}(`{3,}|~{3,})", content)
+            if fence:
+                run = fence.group(1)
+                if fence_char is None:
+                    fence_char, fence_length = run[0], len(run)
+                elif run[0] == fence_char and len(run) >= fence_length and not content[fence.end(1):].strip():
+                    fence_char = None
+            elif fence_char is None:
+                match = re.match(r"^##[ \t]+(?:\[(\d{4}-\d{2}-\d{2})\]|(\d{4}-\d{2}-\d{2})(?=[ \t—–-]|$))", content)
+                if match and offset < marker_index:
+                    entries.append((offset, match.group(1) or match.group(2)))
+            offset += len(line)
+        insert_at = marker_index
+        for position, entry_date in entries:
+            if entry_date < stub_date:
+                insert_at = position
+                break
+        before = text[:insert_at]
+        after = text[insert_at:]
+        if before and not before.endswith(newline * 2):
+            before += newline if before.endswith(("\n", "\r")) else newline * 2
+        after = after.lstrip("\r\n")
+        return (before + stub + after).encode("utf-8")
+    # Markerless historical log: insert before the first dated entry, else append.
+    fence_char = None
+    fence_length = 0
+    offset = 0
+    first_entry = None
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        fence = re.match(r"^ {0,3}(`{3,}|~{3,})", content)
+        if fence:
+            run = fence.group(1)
+            if fence_char is None:
+                fence_char, fence_length = run[0], len(run)
+            elif run[0] == fence_char and len(run) >= fence_length and not content[fence.end(1):].strip():
+                fence_char = None
+        elif fence_char is None and re.match(r"^##[ \t]+(?:\[[0-9]{4}-[0-9]{2}-[0-9]{2}\]|[0-9]{4}-[0-9]{2}-[0-9]{2}(?=[ \t—–-]|$))", content):
+            first_entry = offset
+            break
+        offset += len(line)
+    if first_entry is None:
+        prefix, suffix = text, ""
+    else:
+        prefix, suffix = text[:first_entry], text[first_entry:]
+    if prefix and not prefix.endswith(newline * 2):
+        prefix += newline if prefix.endswith(("\n", "\r")) else newline * 2
+    return (prefix + stub + suffix).encode("utf-8")
+
+if progress.is_symlink():
+    emit(False, "invalid_session_path", {"no_write": True}, 4)
+try:
+    existing_progress = progress.read_bytes() if progress.is_file() else None
+    if progress.exists() and not progress.is_file():
+        emit(False, "invalid_session_path", {"no_write": True}, 4)
+    build_progress(existing_progress)
+except ValueError as exc:
+    emit(False, str(exc), {"no_write": True}, 1)
+
+for directory in (memory, sessions, done):
+    if directory.is_symlink() or directory.exists() and not directory.is_dir():
+        emit(False, "invalid_session_path", {"no_write": True}, 4)
+    directory.mkdir(parents=True, exist_ok=True)
+bind_lock_path = sessions / ".bind.lock"
+progress_lock_path = memory / ".progress.lock"
+if bind_lock_path.is_symlink() or progress_lock_path.is_symlink():
+    emit(False, "invalid_session_path", {"no_write": True}, 4)
+bind_lock = open(bind_lock_path, "a+")
+progress_lock = open(progress_lock_path, "a+")
+fcntl.flock(bind_lock.fileno(), fcntl.LOCK_EX)
+fcntl.flock(progress_lock.fileno(), fcntl.LOCK_EX)
+try:
+    scan_store()
+    if dest.exists() or dest.is_symlink():
+        emit(False, "destination_exists", {"no_write": True}, 3)
+    record = {
+        "schema_version": 1,
+        "anchor": anchor,
+        "agent": agent,
+        "native": {"session_id": native_id, "root_session_id": native_id, "bound_at": now, "source": "backfill"},
+        "project": {"root_realpath": str(root), "identity": project_id, "worktree_realpath": str(root)},
+        "created_at": created_raw,
+        "updated_at": ended_raw,
+        "runtime": {"pid": None, "launcher": "backfill", "cwd": str(root), "branch": None, "head": None},
+        "lineage": {"parent_anchor": None, "parent_native_session_id": None, "kind": "root"},
+        "names": {"tentative": None, "final": name, "native_title": None, "display_title": name, "native_sync": "unknown"},
+        "lifecycle": {"state": "complete", "last_event": "backfill", "last_event_at": ended_raw,
+                      "end_reason": "backfilled",
+                      "end_evidence": {"source": "session_backfill", "recorded_at": now}},
+        "flags": {"wrap_needed": False, "post_merge_pending": False},
+        "provenance": {"contract": "rig-session-backfill/v1", "source": provenance, "recorded_at": now},
+        "migration": {},
+        "revision": 1,
+    }
+    old_progress = progress.read_bytes() if progress.is_file() else None
+    new_progress = build_progress(old_progress)
+    progress_mode = stat.S_IMODE(progress.stat().st_mode) if progress.is_file() else 0o644
+    fd, tmp = tempfile.mkstemp(prefix=".progress-", suffix=".tmp", dir=str(memory))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(new_progress)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, progress_mode)
+        os.replace(tmp, progress)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".session-", suffix=".tmp", dir=str(done))
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write((json.dumps(record, indent=2) + "\n").encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, dest)
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+    except OSError:
+        try:
+            if old_progress is None:
+                progress.unlink()
+            else:
+                fd, tmp = tempfile.mkstemp(prefix=".progress-", suffix=".tmp", dir=str(memory))
+                try:
+                    with os.fdopen(fd, "wb") as handle:
+                        handle.write(old_progress)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.chmod(tmp, progress_mode)
+                    os.replace(tmp, progress)
+                finally:
+                    try:
+                        os.unlink(tmp)
+                    except FileNotFoundError:
+                        pass
+        except OSError:
+            pass
+        emit(False, "write_failed", {"message": "could not write session record", "no_write": True}, 4)
+    emit(True, "backfilled", {"anchor": anchor, "agent": agent, "session_file": str(dest),
+                              "state": "complete", "created_at": created_raw, "updated_at": ended_raw,
+                              "provenance": provenance, "progress_stub": True})
+finally:
+    progress_lock.close()
+    bind_lock.close()
+PY
+}
+
 session_retrofit() {
   local agent="" from_env=false source="resume" json=false verbose=false arg native_id="" native_arg="" env_name resolved status
   local -a resolve_args bind_args
@@ -12761,6 +13197,29 @@ done, missing, ambiguous, malformed, or cross-project records are refused with
 no write.
 EOF
       ;;
+    session:backfill) cat <<'EOF'
+Usage: rig session backfill --agent claude|codex|opencode --native-session-id ID
+                            --created TIMESTAMP --ended TIMESTAMP --name NAME
+                            --provenance TEXT [--json]
+
+Creates one completed schema-v1 session record for historical work under
+$RIG_DIR/memory/sessions/done/, stamped with the supplied ISO-8601 timestamps
+(each includes a timezone; --ended must be >= --created) and a rooted
+provenance object: {"contract":"rig-session-backfill/v1","source":TEXT,
+"recorded_at":NOW}. --provenance is single-line printable text up to 240
+characters; --name is up to 200 characters. No provider transcript is read or
+copied.
+
+Also appends a matching newest-first PROGRESS.md stub whose heading carries
+<!-- sid:<anchor> -->, atomically under .progress.lock. A missing PROGRESS.md
+is created with the standard format and marker.
+
+Refuses with no write when the native session ID is already bound anywhere
+(active, done, archived, or legacy record), when the store is malformed,
+unsupported, or holds a historical flat record, or when an input is invalid.
+Exit codes: 0 written, 3 refused/invalid input, 4 store guard refusal.
+EOF
+      ;;
     session:obligation) cat <<'EOF'
 Usage: rig session obligation mark --kind post-merge --merge-sha SHA [--merged-at TIMESTAMP] [--json]
        rig session obligation clear --kind post-merge --merge-sha SHA [--json]
@@ -13588,7 +14047,7 @@ main() {
       subcommand="${1:-}"; shift || true
       # Help never runs the subcommand, so it cannot resolve, bind or write.
       if help_requested "$@" && subcommand_help "$command" "$subcommand"; then return; fi
-      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:touch) session_touch "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:suggest) session_name_suggest "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
+      case "$command:$subcommand" in session:resolve) session_resolve "$@";; session:bind) session_bind "$@";; session:retrofit) session_retrofit "$@";; session:touch) session_touch "$@";; session:backfill) session_backfill "$@";; session:current) session_current "$@";; session:list) session_inspect list "$@";; session:index) session_index "$@";; session:archive) session_archive "$@";; session:reap) session_reap "$@";; session:reconcile) session_reconcile "$@";; session:doctor) session_inspect doctor "$@";; session:legacy) session_legacy "$@";; session:repair) session_repair "$@";; session:obligation) session_obligation "$@";; session:decision) session_decision "$@";; session-name:suggest) session_name_suggest "$@";; session-name:set) session_name_set "$@";; memory:validate) memory_markers validate "$@";; memory:repair-markers) memory_markers repair-markers "$@";; memory:append-gap) memory_append_gap "$@";; memory:append-progress) memory_append_progress "$@";; memory:write-snapshot) memory_write_snapshot "$@";; memory:restore-snapshot) memory_restore_snapshot "$@";; memory:workflow-lock) memory_workflow_lock "$@";; *) usage_error "unexpected $command subcommand" "$@";; esac;;
     *) shift; usage_error "unknown command: $command" "$@";;
   esac
 }
