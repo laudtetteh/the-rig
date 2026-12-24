@@ -1,0 +1,26 @@
+# Local focused-run measurement for tests/test_session_retention.bats (#1165)
+# Command: /usr/bin/time -p bats tests/test_session_retention.bats
+# Date: 2026-12-24
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 16/16 tests passed; real 192.95 s, user 102.47 s, sys 72.92 s
+# Note: provisional local weight; replace with hosted per-file TAP timing after the first green CI run.
+1..16
+ok 1 rig-session-retention is an executable python3 CLI with help
+ok 2 status --json reports distinct absent, unset, malformed, unknown, and set states
+ok 3 status --json reports present codex history settings without claiming a retention policy
+ok 4 Claude config previews by default, applies only with the exact token, preserves keys, and backs up
+ok 5 Claude config refuses symlinks, malformed JSON, oversized JSON, non-integers, and values below 1
+ok 6 Claude config token is bound to current bytes and rejects a stale preview
+ok 7 Codex archive previews, protects current, active, and keep-last sessions, and applies by exact token
+ok 8 Codex delete is explicit, never implied, and accounts for cascades
+ok 9 Codex cascade protection blocks deleting a parent with an active or keep-last descendant
+ok 10 Codex restore selects archived sessions and calls unarchive
+ok 11 OpenCode archive, restore, delete, active/current protection, and cascade use the native CLI/API
+ok 12 provider failures and malformed provider output are refused without partial writes
+ok 13 missing provider runner is reported as absent and mutations fail cleanly
+ok 14 transcript and SQLite decoys are never read, moved, or modified
+ok 15 installer wires the global helper, global skill, and project command parity without an OpenCode global tier
+ok 16 docs, index, changelog, tips decision, skill, and command state provider limits
+real 192.95
+user 102.47
+sys 72.92

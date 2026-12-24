@@ -1,7 +1,7 @@
-# Skill: rig-session-retention
+# Skill: rig-session-retention-basics
 
 > Triggered by: "clean up old provider sessions"
-> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-session-retention/SKILL.md` (default `~/.claude/skills/rig-session-retention/SKILL.md`)
+> Installed at: `$CLAUDE_CONFIG_DIR/skills/rig-session-retention-basics/SKILL.md` (default `~/.claude/skills/rig-session-retention-basics/SKILL.md`)
 
 Inspect and manage provider session retention through the canonical
 `rig-session-retention` CLI. Never hand-edit provider config or provider
@@ -30,9 +30,10 @@ none exists, report that the install is stale; do not reimplement its logic.
 | Codex | Lists through `codex app-server` thread APIs; archives, restores, and deletes through `codex archive` / `unarchive` / `delete` | No documented age-based retention policy; `history.persistence` / `history.max_bytes` target `history.jsonl`, not session retention |
 | OpenCode | Lists through `opencode session list`; archives/restores through the native API; deletes through `opencode session delete` | No documented retention config key; Rig does not own `opencode.json(c)`; OpenCode has project-tier delivery only, with no Rig global tier |
 
-This global skill is installed in the Claude and Codex global skill roots. In an
-OpenCode project, the project command mirror carries the same contract and
-states the project-tier limitation.
+This global skill (`rig-session-retention-basics`) is installed in the Claude
+and Codex global skill roots and drives the `/rig-session-retention` project
+command contract. In an OpenCode project, the project command mirror carries
+the same contract and states the project-tier limitation.
 
 ---
 

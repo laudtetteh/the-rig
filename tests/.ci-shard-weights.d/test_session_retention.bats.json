@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_session_retention.bats",
+  "measurements": [
+    {
+      "seconds": 193.0,
+      "sources": {
+        "analysis_head": "4c9e502f1921b90634c4d37069c1659114131873",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_session_retention.local-20261224.txt"
+        ],
+        "method": "focused local Bats wall time on the #1165 follow-up diff (/usr/bin/time -p bats tests/test_session_retention.bats); replace with measured hosted per-file TAP timing after the first green CI run that includes this file",
+        "local_wall_seconds": 192.95,
+        "test_count": 16,
+        "selection": "replace with measured hosted per-file TAP timing after first green CI run"
+      }
+    }
+  ]
+}

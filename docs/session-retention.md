@@ -19,10 +19,10 @@ rather than claiming parity.
 | Codex | Global skill + project command/parity | Native list through `codex app-server` thread APIs; archive, restore (`unarchive`), and delete through `codex archive` / `codex unarchive` / `codex delete` | No documented age-based session-retention policy. `history.persistence` / `history.max_bytes` target `history.jsonl`, not a general session-retention policy, and the helper never writes `config.toml`. |
 | OpenCode | OpenCode project-tier command/skill only; no Rig global tier | Native list through `opencode session list --format json`; archive/restore through the native API; delete through `opencode session delete` | No documented retention config key; Rig does not own or write `opencode.json(c)`. OpenCode project-tier delivery only; there is no Rig global OpenCode skill root. |
 
-The global skill lives at
-`$CLAUDE_CONFIG_DIR/skills/rig-session-retention/SKILL.md` and
-`$CODEX_HOME/skills/rig-session-retention/SKILL.md` (default `~/.agents` when
-`CODEX_HOME` is unset). The project command is
+The global skill `rig-session-retention-basics` lives at
+`$CLAUDE_CONFIG_DIR/skills/rig-session-retention-basics/SKILL.md` and
+`$CODEX_HOME/skills/rig-session-retention-basics/SKILL.md` (default `~/.agents`
+when `CODEX_HOME` is unset). The project command is
 `.claude/commands/rig-session-retention.md`, with generated Codex and OpenCode
 project mirrors. The standalone helper is installed byte-equal in the Claude,
 Codex, and project `bin/` roots.

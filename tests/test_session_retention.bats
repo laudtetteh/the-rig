@@ -627,8 +627,8 @@ SH
     cmp -s "$dest" "$REPO_ROOT/templates/global/bin/rig-session-retention"
   done
 
-  [ -f "$FAKE_HOME/.claude/skills/rig-session-retention/SKILL.md" ]
-  [ -f "$FAKE_HOME/.agents/skills/rig-session-retention/SKILL.md" ]
+  [ -f "$FAKE_HOME/.claude/skills/rig-session-retention-basics/SKILL.md" ]
+  [ -f "$FAKE_HOME/.agents/skills/rig-session-retention-basics/SKILL.md" ]
   [ -f "$PROJ/.claude/commands/rig-session-retention.md" ]
   [ -f "$PROJ/.agents/skills/rig-session-retention/SKILL.md" ]
   [ -f "$PROJ/.agents/skills/rig-session-retention/references/command.md" ]
@@ -640,9 +640,9 @@ SH
   grep -q '  bin/rig-session-retention$' "$PROJ/.rig/memory/.rig-manifest"
   grep -q '  \.claude/commands/rig-session-retention\.md$' "$PROJ/.rig/memory/.rig-manifest"
   grep -q '  bin/rig-session-retention$' "$FAKE_HOME/.claude/.rig-global-manifest"
-  grep -q '  skills/rig-session-retention/SKILL.md$' "$FAKE_HOME/.claude/.rig-global-manifest"
+  grep -q '  skills/rig-session-retention-basics/SKILL.md$' "$FAKE_HOME/.claude/.rig-global-manifest"
   grep -q '  \.agents/bin/rig-session-retention$' "$FAKE_HOME/.agents/.rig-global-manifest"
-  grep -q '  \.agents/skills/rig-session-retention/SKILL.md$' "$FAKE_HOME/.agents/.rig-global-manifest"
+  grep -q '  \.agents/skills/rig-session-retention-basics/SKILL.md$' "$FAKE_HOME/.agents/.rig-global-manifest"
 }
 
 @test "docs, index, changelog, tips decision, skill, and command state provider limits" {
@@ -656,9 +656,9 @@ SH
   grep -Fq '#1165' "$REPO_ROOT/CHANGELOG.md"
   grep -Fq 'rig-session-retention' "$REPO_ROOT/templates/project/.rig/contextual-tips.sh"
   grep -Fq 'No tip' "$REPO_ROOT/templates/project/.rig/contextual-tips.sh"
-  [ -f "$REPO_ROOT/templates/global/skills/rig-session-retention.md" ]
+  [ -f "$REPO_ROOT/templates/global/skills/rig-session-retention-basics.md" ]
   [ -f "$REPO_ROOT/templates/project/.claude/commands/rig-session-retention.md" ]
-  grep -Fq 'OpenCode' "$REPO_ROOT/templates/global/skills/rig-session-retention.md"
+  grep -Fq 'OpenCode' "$REPO_ROOT/templates/global/skills/rig-session-retention-basics.md"
   grep -Fq 'OpenCode project-tier' "$REPO_ROOT/templates/project/.claude/commands/rig-session-retention.md"
   grep -Fq 'confirmation_token' "$REPO_ROOT/templates/project/.claude/commands/rig-session-retention.md"
 }
