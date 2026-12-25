@@ -244,6 +244,7 @@ PY
   printf 'deadbeefdeadbeef  %s\n' "$stale_rel" >> "$flat"
   printf '%s  %s\n' "$(file_sha256 "$TEST_PROJECT/$user_rel")" "$user_rel" >> "$flat"
   rm -f "$metadata"
+  [ ! -e "$metadata" ]
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --project-agent claude --tracking repo --strategy upgrade
@@ -253,6 +254,10 @@ PY
   grep -Fq 'keep these user bytes' "$TEST_PROJECT/$user_rel"
   grep -qF "  $user_rel" "$flat"
   grep -qF "  $stale_rel" "$flat"
+  # Normal upgrade bookkeeping writes .rig/VERSION and recreates the sidecar
+  # for that entry before the audit; this is why the fixture starts flat-only
+  # but does not promise the sidecar stays absent.
+  [ -f "$metadata" ]
 
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --project-agent claude --tracking repo --repair-stale
@@ -261,13 +266,14 @@ PY
   if grep -qF "  $stale_rel" "$flat"; then return 1; fi
   grep -Fq 'keep these user bytes' "$TEST_PROJECT/$user_rel"
   grep -qF "  $user_rel" "$flat"
-  if [[ -f "$metadata" ]]; then
-    python3 - "$metadata" "$stale_rel" <<'PY'
+  [ -f "$metadata" ]
+  python3 - "$metadata" "$stale_rel" <<'PY'
 import json, sys
 metadata, stale_rel = sys.argv[1:]
-assert stale_rel not in json.load(open(metadata, encoding="utf-8"))["entries"]
+data = json.load(open(metadata, encoding="utf-8"))
+assert stale_rel not in data["entries"]
+assert ".rig/VERSION" in data["entries"]
 PY
-  fi
 }
 
 @test "manifest-pair projection ignores unsafe paths" {

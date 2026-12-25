@@ -1343,8 +1343,23 @@ assert c["stale_manifest_entries"]["state"] == "pass" and c["stale_manifest_entr
   cp "$BATS_TEST_TMPDIR/rig-ship.before" "$CASE_DIR/.claude/commands/rig-ship.md"
 }
 
-@test "deleted carried rename paths are not stale and leave the active expected sets" {
+@test "carried rename paths require a non-empty target before leaving stale and expected sets" {
   printf 'hash .claude/commands/old-carried.md\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
+  cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
+{
+  "schema_version": 1,
+  "entries": {},
+  "carried_renames": {
+    ".claude/commands/old-carried.md": {"to": ""}
+  }
+}
+EOF
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "fail" and ".claude/commands/old-carried.md" in c["stale_manifest_entries"]["detail"], c["stale_manifest_entries"]
+assert c["claude_commands"]["state"] == "fail" and "old-carried.md" in c["claude_commands"]["detail"], c["claude_commands"]'
+
   cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
 {
   "schema_version": 1,

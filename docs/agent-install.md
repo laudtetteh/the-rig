@@ -394,19 +394,22 @@ The installer and `rig doctor` project the manifest pair as the union of the
 classic flat manifest (`$RIG_DIR/memory/.rig-manifest`) and its JSON companion
 (`$RIG_DIR/memory/.rig-manifest.json`), ignoring unsafe relpaths. A missing
 row present in either half is reported stale, and `--repair-stale` removes it
-from both; a legacy flat-only manifest without a JSON sidecar is repaired in
-place and the repair itself does not create one. `rig doctor`'s command and
-Codex-skill expected sets use the same union, so a stale flat-only alias is
-reported consistently before repair and clears after it. Retiring a Rig
-artifact also drops its rows from both halves when the old file is already
-missing or archived. The installer still reports wrong-type and symlink
-findings as manual-review items.
+from both. A legacy flat-only manifest without a JSON sidecar is still audited
+and its missing flat row removed; normal upgrade bookkeeping (for example
+writing `.rig/VERSION`) may create or rewrite the sidecar for other entries
+before the audit runs. `rig doctor`'s command and Codex-skill expected sets
+use the same union, so a stale flat-only alias is reported consistently before
+repair and clears after it. Retiring a Rig artifact also drops its rows from
+both halves when the old file is already missing or archived. The installer
+still reports wrong-type and symlink findings as manual-review items.
 
 An incoming file whose bytes already equal the installed copy converges
 instead of being reported customized. For `.rig/contextual-tips.sh`, an exact
-template match promotes the manifest record to `owner=rig` with the current
-baseline and exits 0 without writing a `.rig-new` sidecar; differing catalog
-bytes keep the preserve-and-sidecar behavior.
+template match promotes an unproven or user-owned manifest record to
+`owner=rig` with the current baseline and reports it updated (an already
+Rig-owned match is reported up to date), exits 0, and never writes a
+`.rig-new` sidecar; differing catalog bytes keep the preserve-and-sidecar
+behavior.
 
 ---
 

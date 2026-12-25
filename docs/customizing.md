@@ -958,7 +958,7 @@ On upgrade, for each Rig-owned file:
 
 | Condition | What happens |
 |---|---|
-| Dest hash == new template hash | Already up to date — skipped; `.rig/contextual-tips.sh` also promotes an unproven or user-owned entry to `owner=rig` |
+| Dest hash == new template hash | Up to date — skipped. `.rig/contextual-tips.sh` promotes an unproven or user-owned entry to `owner=rig` and reports it `Updated:`; only an `owner=rig` entry with matching baseline is skipped as `Up to date:` |
 | Dest hash == manifest hash | Unmodified since install — overwritten silently (backup kept) |
 | Dest hash != manifest hash | You've customized it — diff shown, you choose: overwrite / skip |
 | No manifest entry | First upgrade (manifest didn't exist yet) — overwritten silently |
@@ -967,16 +967,19 @@ The installer and `rig doctor` project the manifest pair as the union of
 classic flat rows in `.rig-manifest` and JSON metadata entries in
 `.rig-manifest.json`, ignoring unsafe relpaths. A missing row present in
 either half is reported stale, and `--repair-stale` removes genuinely missing
-entries from both halves; a legacy flat-only manifest without a JSON sidecar
-is audited and repaired in place, and the repair itself does not create one.
-Retired artifacts also drop leftover rows from both halves when the old path is
-already missing or archived. Wrong-type and symlink entries remain
-manual-review findings.
+entries from both halves. A legacy flat-only manifest without a JSON sidecar
+is still audited and its missing flat row is removed; normal upgrade
+bookkeeping (for example writing `.rig/VERSION`) may create or rewrite the
+sidecar for other entries before the audit runs. Retired artifacts also drop
+leftover rows from both halves when the old path is already missing or
+archived. Wrong-type and symlink entries remain manual-review findings.
 
 An installed file whose bytes already equal the incoming template is treated
-as up to date instead of customized. For `.rig/contextual-tips.sh` this exact
-match also promotes the manifest record to `owner=rig` with current baseline
-metadata, exits 0, and never writes a `.rig-new` sidecar. Content that differs
+as up to date instead of customized. For `.rig/contextual-tips.sh`, an exact
+match with missing or user-owned provenance promotes the manifest record to
+`owner=rig` with current baseline metadata and reports `Updated:`; an already
+Rig-owned entry with the same recorded baseline is reported `Up to date:`.
+Both paths exit 0 and never write a `.rig-new` sidecar. Content that differs
 is still preserved with a `.rig-new` sidecar unless it matches one of the
 known shipped legacy catalogs with an identical manifest baseline.
 
@@ -1534,10 +1537,12 @@ from the manifest automatically, because removing that entry doesn't touch
 the filesystem. The installer's and `rig doctor`'s projection uses the union
 of the flat manifest and its JSON companion, so `stale_manifest_entries`
 reports a redundant flat-only missing row and `--repair-stale` drops it from
-both halves; the repair itself does not create a sidecar for a legacy
-flat-only manifest. The other three mean something unexpected is sitting at a
-path the manifest expected to be a plain file or directory — for example a
-tracked path that became a symlink, or a symlink whose target vanished.
+both halves. A legacy flat-only manifest without a sidecar is still audited
+and its missing flat row removed; a normal upgrade can create the sidecar for
+other entries such as `.rig/VERSION` before the audit runs. The other three
+mean something unexpected is sitting at a path the manifest expected to be a
+plain file or directory — for example a tracked path that became a symlink,
+or a symlink whose target vanished.
 Inspect the path by hand, decide whether it's a real customization or
 accidental drift, and either restore the expected artifact type or update the
 manifest entry to match reality before re-running the upgrade.

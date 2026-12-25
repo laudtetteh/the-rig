@@ -3066,7 +3066,7 @@ def read_manifest_metadata_entries(path):
     if isinstance(carried_raw, dict):
         for rel, marker in carried_raw.items():
             if (manifest_path_is_safe(rel) and isinstance(marker, dict)
-                    and isinstance(marker.get("to"), str)):
+                    and isinstance(marker.get("to"), str) and marker["to"]):
                 carried[rel] = marker["to"]
     return entries, carried, True, True
 
