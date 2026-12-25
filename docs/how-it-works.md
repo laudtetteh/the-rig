@@ -316,6 +316,22 @@ An older hook that only touches an existing nonempty marker and writes no
 PROGRESS stub leaves no origin to recover if a later scoped writer replaces
 that marker. Upgrade that hook to the generation-writing version.
 
+`.wrap-needed` remains a shared marker file: any session may read its lines, and
+`anchor=<id>` entries for several sessions can coexist. Reminder attribution is
+scoped, not file-global. Claude's `SessionStart` and `UserPromptSubmit` hooks
+(and the Codex adapter that runs the same scripts) classify the marker against
+the active session anchor: a marker naming the current anchor warns, and an
+empty marker or one carrying unscoped/legacy lines warns as before. A marker
+that contains only other sessions' anchors does not claim the current session
+missed a wrap and emits no wrap warning; another session's pending work stays
+visible in the file without being attributed to this session. A scoped
+`rig session obligation clear --kind wrap` against such an other-anchor-only
+marker succeeds as a no-op (`scoped_noop: true`) without `--adopt-legacy`,
+leaves every other anchor untouched, and does not invent legacy content. Any
+legacy/unscoped line (including an empty marker or an empty/whitespace-only
+`anchor=` line) keeps the existing `legacy_adoption_required` guard and
+explicit adoption path.
+
 ---
 
 ## The memory system
@@ -578,6 +594,17 @@ recorded PID is alive, whose native ID the current process still reports, or
 that resolves as the current session, and writes a redacted
 `session-reap-audit.jsonl` entry.
 
+`bin/rig session backfill --agent <claude|codex|opencode> --native-session-id
+<id> --created <ts> --ended <ts> --name <name> --provenance <text> [--json]`
+creates one completed schema-v1 record for historical work under
+`memory/sessions/done/` with rooted lineage, the supplied historical timestamps,
+and a `provenance` object (`contract: rig-session-backfill/v1`, `source`,
+`recorded_at`). It appends a matching `<!-- sid:<anchor> -->` PROGRESS.md stub
+atomically under `.progress.lock`, copies no transcript, and refuses with no
+write when the native ID is already bound anywhere (active, done, archived, or
+legacy/quarantined) or when the store or input fails validation. Malformed input
+exits 3; malformed store or historical flat-record guard refusals exit 4.
+
 `bin/rig session index --json` searches Rig session records in the current
 project, immediate installed projects under the configured project roots, and
 immediate external Rig directories under `~/.rig/projects/`. Set
@@ -616,6 +643,24 @@ that skips SessionStart, UserPromptSubmit can bind the exact ID in its event
 payload. If that hook cannot attach, `rig session current --json` reports a
 retrofit command when a native ID environment variable is available. Resolution
 never picks a session from branch name or recent activity alone.
+
+Active work refreshes session activity timestamps. `bin/rig session touch
+--agent <claude|codex|opencode> --native-session-id <id> [--json]` resolves the
+exact active record for that native binding and atomically updates `updated_at`
+and `lifecycle.last_event_at` (plus `revision`) under the session bind and
+per-record locks. It never changes the anchor, names, lineage, native binding,
+or transcript content, and it refuses ended, done, missing, ambiguous,
+malformed, or cross-project records with no write. The OpenCode session plugin
+calls it in the background on every prompt admission, including already-bound
+sessions in the same long-lived process; the prompt handler never awaits the
+touch, and a hung or failing touch is killed after a bounded timeout without
+delaying the prompt. The Claude/Codex `prompt-submit.sh` hook calls it
+best-effort after an existing record resolves exactly. A touch failure is
+ignored so a prompt is never blocked by activity bookkeeping. The sweep
+surfaces (`session index --stale`, `session archive`, `session reap`, and
+`/rig-loose-ends`) read `updated_at` first, falling back to
+`lifecycle.last_event_at`, so an active session no longer looks stale in the
+sweep window just because it was bound earlier in the process.
 
 Attaching from a hook event does not export that ID to later tool-call shells.
 When a client supplies neither a native ID environment variable nor a launcher

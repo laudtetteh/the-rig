@@ -38,6 +38,7 @@ No arguments. Output the tables below directly — do not read individual comman
 | `/rig-status` | Project state dashboard: current branch, active tasks, backlog count, recent `PROGRESS.md` entries, pending flags, and a one-line health verdict. Add `--health` for the full installation health check (hooks, memory, settings, flags). Read-only. Use Claude Code's built-in `/status` for version, model and account details. |
 | `/rig-session-name` | Suggest or set the current session name through the shared exact-session generator; callable at any time without triggering a full cycle. |
 | `/rig-sessions` | List, search, archive, restore, and check this project's Rig session records. Read-only by default (`--search`, `--stale`, `--doctor`); `--archive`, `--restore`, `--legacy`, and `--repair` preview first and write only on a confirmed content-bound token. Index queries pass `--project current` so another project's bad records cannot make them exit 2; `--all` opts into the machine-wide index. Distinct from `/rig-session-name`, which names the *current* session. |
+| `/rig-session-retention` | Inspect provider session-retention capabilities, configure Claude Code user-level `cleanupPeriodDays` / `desktopSessionCleanupPeriodDays`, and preview/confirm archive, restore, or explicit delete for Codex and OpenCode sessions through native CLI/API surfaces. Claude is config-only; Codex/OpenCode have no documented retention policy; OpenCode is project-tier only; no provider transcript or SQLite database is read. |
 
 ## Rig tips
 

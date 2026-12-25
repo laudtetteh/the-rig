@@ -74,6 +74,7 @@ COMMANDS = (
     "rig-audit-claims", "rig-self-doctor", "rig-help", "rig-learn", "rig-self-improve",
     "rig-execute", "rig-ship", "rig-skills", "rig-status", "rig-loose-ends",
     "rig-task", "rig-self-upgrade", "rig-verify", "rig-vibe", "rig-watch-ci", "rig-session-end",
+    "rig-sessions", "rig-session-retention",
 )
 
 

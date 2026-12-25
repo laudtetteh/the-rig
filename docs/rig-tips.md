@@ -145,6 +145,7 @@ trigger, network-dependent, or covered by a broader tip.
 | `/rig-review-pr-comments` | No tip: needs a PR with review comments (network). `/rig-watch-ci` covers the polling moment. |
 | `/rig-execute` | `task-run-ship` — a task file is active. |
 | `/rig-session-name` | `session-name` — the repository has committed work. |
+| `/rig-session-retention` | No tip: provider session state is not local Rig evidence, and reading provider transcripts or SQLite databases is out of scope. |
 | `/rig-sessions` | `session-records` — two or more durable session records exist. |
 | `/rig-ship` | `task-run-ship` — a task file is active. |
 | `/rig-skills` | `skills-inventory` — a hand-maintained Codex skill is installed. |

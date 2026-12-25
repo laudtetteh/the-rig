@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `rig-session-retention` helper CLI, global Claude/Codex `rig-session-retention-basics` skill, and project command (including generated Codex and OpenCode project mirrors): `status --json` reports per-provider capabilities and observed settings with distinct absent/unset/malformed/unknown states; Claude user-level `cleanupPeriodDays` / `desktopSessionCleanupPeriodDays` writes are preview-first, token-confirmed, backup-protected, atomic, preserve unknown keys, and refuse symlinks/malformed/oversized JSON/non-integers/values below 1; Codex listing reads the installed app-server JSON schema and runs an interactive `codex app-server` `initialize` handshake before sending schema-checked `thread/list` `archived` filters with `nextCursor` pagination, and Codex deletion uses `codex delete --force <uuid>` with UUID validation. OpenCode listing paginates `GET /api/session` (archived and child sessions included) with `/api/session/active`, archive/restore uses `PATCH /api/session/<id>` `{"archived": true|false}`, and delete uses the cascading `opencode session delete` with descendant accounting. Mutations protect active/current and `--keep-last` sessions, never make delete the default, stop with accurate `executed` reporting on provider failure, and never read or modify provider transcripts or SQLite databases. OpenCode is project-tier only with no Rig global tier (#1165).
+
 ### Fixed
 
 - Customized Rig-owned files in the Claude and Codex global layers now use smart convergence: historical-base resolution receives the layer context and maps global brain, rule, command, VIBE, helper, and generated skill paths to `templates/global` (or replays the historical global generators) instead of looking only under `templates/project`. User-owned global files (`CLAUDE.md`, `AGENTS.md`, memory, and rules marked `owner=user`) remain excluded from 3-way merging (#1163).

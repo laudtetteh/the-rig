@@ -503,6 +503,9 @@ evidence_upgrade_interrupted() {
 }
 suppress_upgrade() { ! tip_command_available rig-self-upgrade || tip_command_already_used rig-self-upgrade; }
 
+# Coverage decision: No tip for rig-session-retention. Provider session state
+# is not local Rig evidence, and reading provider transcripts or SQLite
+# databases is out of scope.
 tip_catalog() {
   cat <<'CATALOG'
 110|doctor-settings|evidence_settings_broken|suppress_doctor|Rig tip (workflow): .claude/settings.json is not valid JSON, so hooks cannot be trusted. Run {rig-self-doctor} to diagnose the install, then fix the file before starting work.

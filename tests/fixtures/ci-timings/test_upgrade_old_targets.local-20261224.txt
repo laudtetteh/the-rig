@@ -1,0 +1,30 @@
+# Local focused-run measurement for tests/test_upgrade_old_targets.bats (#1179)
+# Command: /usr/bin/time -p bats tests/test_upgrade_old_targets.bats
+# Date: 2026-12-24
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 19/19 tests passed; exit 0; real 26.70 s, user 11.77 s, sys 7.77 s
+# Note: single local measurement; provisional weight basis only, to be replaced
+# by the first hosted green per-file TAP timing.
+1..19
+ok 1 v1.27.1 top block: resolves .rigpath without bin/rig-path.py
+ok 2 v1.27.1 --version: resolves .rigpath without bin/rig-path.py
+ok 3 v1.27.1 0e: tracking detection resolves .rigpath without bin/rig-path.py
+ok 4 v1.27.1 1c: relative .rigpath resolves against repo root and legacy base-remote falls back
+ok 5 v1.27.1 1c: .rigpath with interior spaces is preserved verbatim
+ok 6 v1.30-v1.34 1c: legacy base-remote exit 64 falls back to git-remote in CLAUDE.md
+ok 7 v1.30-v1.34 1c: absent CLAUDE.md defaults the base remote to origin
+ok 8 v1.30-v1.34 1c: git-remote uses the same single-value grammar
+ok 9 v1.30-v1.34 1c: empty git-remote value defaults to origin
+ok 10 v1.30-v1.34 1c: duplicate git-remote lines fail closed
+ok 11 v1.30-v1.34 1c: malformed git-remote values fail closed
+ok 12 v1.27.1 fallback: a symlinked bin/rig-path.py is never executed
+ok 13 v1.27.1 fallback: a symlinked .rigpath is refused
+ok 14 v1.27.1 fallback: a non-regular .rigpath is refused
+ok 15 v1.27.1 fallback: control characters in .rigpath are refused
+ok 16 v1.27.1 fallback: traversal components in .rigpath are refused
+ok 17 v1.27.1 fallback: empty or multi-line .rigpath is refused
+ok 18 current target: 1c uses installed rig-path.py and bin/rig base-remote
+ok 19 current target: malformed git-remote remains fatal through bin/rig
+real 26.70
+user 11.77
+sys 7.77

@@ -168,11 +168,42 @@ if raw:
 
 @test "acknowledging a branch leaves the session record valid for session doctor" {
   bind_session claude claude-doctor
-  before=$(find "$RIG_DIR/memory/sessions" -name 'session-*.json' -exec cat {} +)
+  local record_file before after
+  record_file=$(find "$RIG_DIR/memory/sessions" -name 'session-*.json' -print)
+  [ -n "$record_file" ]
+  [ "$(printf '%s\n' "$record_file" | wc -l | tr -d ' ')" -eq 1 ]
+  before=$(cat "$record_file")
   switch_to feat/beta
   submit_prompt claude claude-doctor
   [[ "$CONTEXT" == *"Branch changed under this session"* ]] || return 1
-  [ "$before" = "$(find "$RIG_DIR/memory/sessions" -name 'session-*.json' -exec cat {} +)" ]
+  [ "$record_file" = "$(find "$RIG_DIR/memory/sessions" -name 'session-*.json' -print)" ]
+  after=$(cat "$record_file")
+  # #1175 prompt activity refreshes updated_at, lifecycle.last_event_at, and
+  # revision; branch acknowledgement itself must leave every other field and
+  # the schema untouched rather than rewriting or corrupting the record.
+  BEFORE="$before" AFTER="$after" run python3 - <<'PY'
+import copy
+import json
+import os
+
+before = json.loads(os.environ["BEFORE"])
+after = json.loads(os.environ["AFTER"])
+
+def scrub_activity(record):
+    record = copy.deepcopy(record)
+    record.pop("updated_at", None)
+    record.pop("revision", None)
+    if isinstance(record.get("lifecycle"), dict):
+        record["lifecycle"].pop("last_event_at", None)
+    return record
+
+assert after["schema_version"] == before["schema_version"] == 1
+assert scrub_activity(before) == scrub_activity(after), "branch acknowledgement changed semantic fields"
+assert type(after.get("revision")) is int and after["revision"] > before["revision"]
+assert isinstance(after.get("updated_at"), str) and after["updated_at"]
+assert after["updated_at"] == after["lifecycle"]["last_event_at"]
+PY
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   run bash -c 'cd "$1" && bin/rig session doctor --json' _ "$CASE_DIR"
   [ "$status" -eq 0 ]
 }

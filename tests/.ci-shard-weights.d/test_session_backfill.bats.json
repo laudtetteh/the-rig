@@ -1,0 +1,19 @@
+{
+  "file": "tests/test_session_backfill.bats",
+  "measurements": [
+    {
+      "seconds": 29.1,
+      "sources": {
+        "analysis_head": "142b83146271ecaa6b1acd31d745310b7c0a2617",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_session_backfill.local-20261224.txt"
+        ],
+        "method": "single local measurement: /usr/bin/time -p bats tests/test_session_backfill.bats reported real 29.05 s, user 14.04 s, sys 9.95 s across 8 tests, all passing; 29.1 s is the rounded upper bound. Local/provisional, not a hosted TAP timing. Replace with the first hosted green per-file TAP timing.",
+        "test_count": 8,
+        "measured_wall_seconds": 29.05,
+        "run_conclusion": "success",
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}

@@ -66,50 +66,149 @@ except (ValueError, TypeError, AttributeError):
            printf '%s' "$RESULT" | grep -Fq "$SHORT_HASH"; then
           TARGET_RIG_DIR=$(python3 "$HOOK_ROOT/bin/rig-path.py" "$TARGET_REPO") || exit 2
           PROGRESS_FILE="$TARGET_RIG_DIR/memory/PROGRESS.md"
-          if [[ -f "$PROGRESS_FILE" ]]; then
+          # Missing logs are skipped silently; symlinks and non-regular paths
+          # reach the writer so it can fail closed with a precise warning.
+          if [[ -e "$PROGRESS_FILE" || -L "$PROGRESS_FILE" ]]; then
             COMMIT_MSG=$(git -C "$TARGET_REPO" log -1 --format=%s 2>/dev/null || true)
             COMMIT_DATE=$(date +%Y-%m-%d)
             # Coordinate with post-commit and bin/rig memory append-progress
             # across all worktrees sharing this external Rig directory.
+            # Exit 3 means the writer already emitted its precise warning.
             STUB_RESULT=$(python3 - "$PROGRESS_FILE" "$COMMIT_HASH" "$COMMIT_MSG" "$COMMIT_DATE" <<'PY'
 import fcntl, os, pathlib, re, stat, sys, tempfile
+
 path = pathlib.Path(sys.argv[1])
 sha, subject, date = sys.argv[2:]
+origin = "post-tool hook"
 sid = os.environ.get("RIG_SESSION_ANCHOR", "")
 sid_suffix = f" <!-- sid:{sid} -->" if re.fullmatch(r"[A-Za-z0-9-]+", sid) else ""
-with open(path.parent / ".progress.lock", "a+") as lock:
-    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-    if path.is_symlink() or not path.is_file():
-        raise SystemExit(1)
-    with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as source:
-        original = source.read()
+
+
+def fail(reason):
+    print(
+        "WARNING: The Rig could not append the guarded commit to PROGRESS.md: " + reason,
+        file=sys.stderr,
+    )
+    raise SystemExit(3)
+
+
+lock_path = path.parent / ".progress.lock"
+try:
+    lock = open(lock_path, "a+")
+except OSError as error:
+    fail(f"cannot open {lock_path} ({error.strerror or error}); fix directory permissions or the lock file and append the stub manually.")
+
+with lock:
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    except OSError as error:
+        fail(f"cannot lock {lock_path} ({error.strerror or error}); fix permissions and append the stub manually.")
+    try:
+        info = os.lstat(path)
+    except OSError as error:
+        fail(f"{path} is missing or unavailable ({error.strerror or error}); restore it as a readable regular file and append the stub manually.")
+    if stat.S_ISLNK(info.st_mode):
+        fail(f"{path} is a symlink; replace it with a regular file and append the stub manually.")
+    if not stat.S_ISREG(info.st_mode):
+        fail(f"{path} is not a regular file; replace it with a regular file and append the stub manually.")
+    try:
+        with open(path, "rb") as source:
+            raw = source.read()
+    except OSError as error:
+        fail(f"cannot read {path} ({error.strerror or error}); check its permissions and append the stub manually.")
+    try:
+        original = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        fail(f"{path} is malformed (invalid UTF-8); repair the file and append the stub manually.")
+    if "\x00" in original:
+        fail(f"{path} is malformed (contains NUL bytes); repair the file and append the stub manually.")
     if sha in original:
         raise SystemExit(0)
+    first_break = re.search(r"\r\n|\n|\r", original)
+    newline = first_break.group() if first_break else "\n"
     lines = original.splitlines(keepends=True)
     position = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == "---"), None)
-    if position is None:
-        raise SystemExit(1)
-    if not lines[position].endswith("\n"):
-        lines[position] += "\n"
-    stub = f"\n## {date} — {subject} [{sha}]{sid_suffix}\n_Auto-logged by post-tool hook. Expand this entry during wrap-up._\n\n---\n"
-    lines.insert(position + 1, stub)
-    fd, temporary = tempfile.mkstemp(prefix=".progress-", suffix=".tmp", dir=str(path.parent))
+    if position is not None:
+        if not lines[position].endswith(("\n", "\r")):
+            lines[position] += newline
+        stub = (
+            newline
+            + f"## {date} — {subject} [{sha}]{sid_suffix}"
+            + newline
+            + f"_Auto-logged by {origin}. Expand this entry during wrap-up._"
+            + newline * 2
+            + "---"
+            + newline
+        )
+        lines.insert(position + 1, stub)
+        text = "".join(lines)
+    else:
+        # Markerless historical log: match bin/rig memory append-progress.
+        # Preserve the header (including fenced examples) and insert above
+        # the first real dated entry instead of beneath the oldest one.
+        offset = 0
+        first_entry = None
+        fence_char = None
+        fence_length = 0
+        for line in lines:
+            content = line.rstrip("\r\n")
+            fence = re.match(r"^ {0,3}(\x60{3,}|~{3,})", content)
+            if fence:
+                run = fence.group(1)
+                if fence_char is None:
+                    fence_char, fence_length = run[0], len(run)
+                elif run[0] == fence_char and len(run) >= fence_length and not content[fence.end(1):].strip():
+                    fence_char = None
+            elif fence_char is None and re.match(r"^##[ \t]+(?:\[[0-9]{4}-[0-9]{2}-[0-9]{2}\]|[0-9]{4}-[0-9]{2}-[0-9]{2}(?=[ \t—–-]|$))", content):
+                first_entry = offset
+                break
+            offset += len(line)
+        entry = (
+            f"## {date} — {subject} [{sha}]{sid_suffix}"
+            + newline
+            + f"_Auto-logged by {origin}. Expand this entry during wrap-up._"
+            + newline * 2
+        )
+        prefix = original if first_entry is None else original[:first_entry]
+        suffix = "" if first_entry is None else original[first_entry:]
+        if prefix and not prefix.endswith(newline * 2):
+            prefix += newline if prefix.endswith(("\n", "\r")) else newline * 2
+        text = prefix + entry + suffix
     try:
-        os.fchmod(fd, stat.S_IMODE(path.stat().st_mode))
-        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
-            handle.write("".join(lines))
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        fd, temporary = tempfile.mkstemp(prefix=".progress-", suffix=".tmp", dir=str(path.parent))
+    except OSError as error:
+        fail(f"cannot create a temporary file in {path.parent} ({error.strerror or error}); check directory permissions and append the stub manually.")
+    try:
+        try:
+            os.fchmod(fd, stat.S_IMODE(info.st_mode))
+            with os.fdopen(fd, "wb") as handle:
+                fd = None
+                handle.write(text.encode("utf-8", "surrogateescape"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        except OSError as error:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            fail(f"cannot replace {path} ({error.strerror or error}); no changes were written, check permissions and append the stub manually.")
     finally:
-        if os.path.exists(temporary):
+        try:
             os.unlink(temporary)
+        except OSError:
+            pass
     print("inserted")
 PY
-) || {
+)
+            STUB_STATUS=$?
+            if [[ "$STUB_STATUS" -ne 0 && "$STUB_STATUS" -ne 3 ]]; then
               echo "WARNING: The Rig could not append the guarded commit to PROGRESS.md." >&2
+            fi
+            if [[ "$STUB_STATUS" -ne 0 ]]; then
               STUB_RESULT=""
-            }
+            fi
             if [[ "$STUB_RESULT" == inserted ]]; then
               # stop.sh counts "PROGRESS stub:" lines to decide when a session needs /rig-session-end.
               echo "[$(date +%H:%M:%S)] PROGRESS stub: $COMMIT_HASH $COMMIT_MSG" >> "$SESSION_LOG"

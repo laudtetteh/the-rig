@@ -124,6 +124,7 @@ PROJECT_COARSE_PATHS = (
 PROJECT_METADATA_REL_PATHS = (
     ".rigpath",
     "bin/rig-vibe",
+    "bin/rig-session-retention",
 )
 PROJECT_RIG_METADATA_PATHS = (
     "VERSION",
@@ -588,7 +589,10 @@ def derive_global_touch_set(host, templates, rel_prefix=""):
             for rel in _walk_files(templates):
                 if rel == "rig/global.md" or rel == "rig/VIBE.md":
                     paths.add(_rel_prefix_join(rel_prefix, rel))
-                elif rel.startswith("rig-rules/") or rel == "bin/rig-vibe":
+                elif rel.startswith("rig-rules/") or rel in (
+                    "bin/rig-vibe",
+                    "bin/rig-session-retention",
+                ):
                     paths.add(_rel_prefix_join(rel_prefix, rel))
                 elif rel.startswith("skills/") and rel.endswith(".md"):
                     stem = os.path.splitext(os.path.basename(rel))[0]
