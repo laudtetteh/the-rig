@@ -428,6 +428,7 @@ PY
 }
 
 @test "a malformed manifest skips checks that depend on its entries" {
+  printf 'hash .claude/commands/ghost-in-flat.md\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
   printf '{bad\n' > "$CASE_DIR/.rig/memory/.rig-manifest.json"
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
@@ -1095,7 +1096,7 @@ PYEOF
 assert "manifest_provenance" not in c and "stealth_status" not in c and "idempotence" not in c
 assert not any("#448" in x["detail"] or "#449" in x["detail"] or "test_install_idempotence" in x["detail"] for x in d["checks"])
 assert c["manifest_mode_hash"]["ok"] and "no manifest metadata file" in c["manifest_mode_hash"]["detail"]
-assert c["stale_manifest_entries"]["ok"] and "no manifest metadata file" in c["stale_manifest_entries"]["detail"]'
+assert c["stale_manifest_entries"]["state"] == "pass" and c["stale_manifest_entries"]["detail"] == "no stale entries"'
 }
 
 @test "doctor inside a Rig source checkout reports the idempotence test pointer" {
@@ -1246,6 +1247,133 @@ EOF
   run "$CASE_DIR/bin/rig" doctor --json
   [ "$status" -eq 1 ]
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c=next(x for x in d["checks"] if x["name"]=="stale_manifest_entries"); assert not c["ok"] and "bin/rig-vanished" in c["detail"]'
+}
+
+@test "flat-only stale aliases are reported stale and use the same projection in command and skill checks" {
+  make_generated_skill rig-task
+  make_generated_skill rig-ship
+  printf 'hash .claude/commands/retired-alias.md\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
+  printf 'hash .agents/skills/retired-alias/references/command.md\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
+  python3 - "$CASE_DIR" <<'PY'
+import hashlib, json, pathlib, sys
+project = pathlib.Path(sys.argv[1])
+entries = {}
+for rel in (".claude/commands/rig-task.md", ".claude/commands/rig-ship.md"):
+    path = project / rel
+    entries[rel] = {
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "owner": "rig",
+        "mode": None,
+    }
+(project / ".rig/memory/.rig-manifest.json").write_text(
+    json.dumps({"schema_version": 1, "entries": entries}))
+PY
+
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "fail" and "retired-alias.md" in c["stale_manifest_entries"]["detail"] and "retired-alias/references/command.md" in c["stale_manifest_entries"]["detail"], c["stale_manifest_entries"]
+assert c["claude_commands"]["state"] == "fail" and "retired-alias.md" in c["claude_commands"]["detail"], c["claude_commands"]
+assert c["codex_skill_parity"]["state"] == "fail" and "retired-alias" in c["codex_skill_parity"]["detail"], c["codex_skill_parity"]'
+
+  # Simulate --repair-stale dropping the missing flat-only rows from both
+  # halves; doctor must agree across all three checks.
+  python3 - "$CASE_DIR" <<'PY'
+import pathlib, sys
+project = pathlib.Path(sys.argv[1])
+flat = project / ".rig/memory/.rig-manifest"
+keep = [
+    line for line in flat.read_text().splitlines()
+    if line.split(None, 1)[-1:] not in (
+        [".claude/commands/retired-alias.md"],
+        [".agents/skills/retired-alias/references/command.md"],
+    )
+]
+flat.write_text("\n".join(keep) + "\n")
+PY
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "pass" and c["stale_manifest_entries"]["detail"] == "no stale entries", c["stale_manifest_entries"]
+assert c["claude_commands"]["state"] == "pass", c["claude_commands"]
+assert c["codex_skill_parity"]["state"] == "pass", c["codex_skill_parity"]'
+}
+
+@test "legacy flat-only manifests audit stale entries safely and keep wrong-type and symlink findings non-destructive" {
+  local flat="$CASE_DIR/.rig/memory/.rig-manifest"
+  local metadata="$CASE_DIR/.rig/memory/.rig-manifest.json"
+  local saved="$BATS_TEST_TMPDIR/manifest.before"
+  [ ! -e "$metadata" ]
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "pass" and "no stale entries" in c["stale_manifest_entries"]["detail"]'
+
+  cp "$flat" "$saved"
+  printf 'hash .claude/commands/legacy-flat-missing.md\n' >> "$flat"
+  printf 'hash ../outside.md\nhash /absolute/outside.md\n' >> "$flat"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "fail" and "legacy-flat-missing.md" in c["stale_manifest_entries"]["detail"], c["stale_manifest_entries"]
+assert "../outside.md" not in c["stale_manifest_entries"]["detail"] and "/absolute/outside.md" not in c["stale_manifest_entries"]["detail"], c["stale_manifest_entries"]
+assert c["claude_commands"]["state"] == "fail" and "legacy-flat-missing.md" in c["claude_commands"]["detail"], c["claude_commands"]'
+  [ ! -e "$metadata" ]
+
+  cp "$saved" "$flat"
+  cp "$CASE_DIR/.claude/commands/rig-ship.md" "$BATS_TEST_TMPDIR/rig-ship.before"
+  rm "$CASE_DIR/.claude/commands/rig-ship.md"
+  mkdir "$CASE_DIR/.claude/commands/rig-ship.md"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "pass" and c["stale_manifest_entries"]["detail"] == "no stale entries", c["stale_manifest_entries"]'
+  [ -d "$CASE_DIR/.claude/commands/rig-ship.md" ]
+  [ ! -e "$metadata" ]
+
+  rmdir "$CASE_DIR/.claude/commands/rig-ship.md"
+  ln -s /nonexistent-doctor-stale-target "$CASE_DIR/.claude/commands/rig-ship.md"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "pass" and c["stale_manifest_entries"]["detail"] == "no stale entries", c["stale_manifest_entries"]'
+  [ -L "$CASE_DIR/.claude/commands/rig-ship.md" ]
+  [ ! -e "$metadata" ]
+  rm "$CASE_DIR/.claude/commands/rig-ship.md"
+  cp "$BATS_TEST_TMPDIR/rig-ship.before" "$CASE_DIR/.claude/commands/rig-ship.md"
+}
+
+@test "carried rename paths require a non-empty target before leaving stale and expected sets" {
+  printf 'hash .claude/commands/old-carried.md\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"
+  cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
+{
+  "schema_version": 1,
+  "entries": {},
+  "carried_renames": {
+    ".claude/commands/old-carried.md": {"to": ""}
+  }
+}
+EOF
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 1 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "fail" and ".claude/commands/old-carried.md" in c["stale_manifest_entries"]["detail"], c["stale_manifest_entries"]
+assert c["claude_commands"]["state"] == "fail" and "old-carried.md" in c["claude_commands"]["detail"], c["claude_commands"]'
+
+  cat > "$CASE_DIR/.rig/memory/.rig-manifest.json" <<'EOF'
+{
+  "schema_version": 1,
+  "entries": {},
+  "carried_renames": {
+    ".claude/commands/old-carried.md": {"to": ".claude/commands/rig-task.md"}
+  }
+}
+EOF
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
+assert c["stale_manifest_entries"]["state"] == "pass" and c["stale_manifest_entries"]["detail"] == "no stale entries", c["stale_manifest_entries"]
+assert c["claude_commands"]["state"] == "pass", c["claude_commands"]'
 }
 
 @test "manifest mode/hash and stale-entry gates resolve .rig/-prefixed entries against the external stealth dir, not project root" {
@@ -1989,7 +2117,8 @@ PY
   run env _RIG_INSTALLER_DIR="$BATS_TEST_TMPDIR/installer-fixture" "$CASE_DIR/bin/rig" doctor --json
   assert_context_advisory claude_commands codex_skill_parity stealth_status manifest_mode_hash
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}
-assert c["stale_manifest_entries"]["state"] == "pass", c["stale_manifest_entries"]
+assert c["stale_manifest_entries"]["state"] == "fail", c["stale_manifest_entries"]
+assert "propose.md" in c["stale_manifest_entries"]["detail"] and "new-feature.md" in c["stale_manifest_entries"]["detail"], c["stale_manifest_entries"]
 assert c["content_file_types"]["state"] == "pass", c["content_file_types"]
 assert "source repository (stealth)" in d["context"]["detail"]'
 

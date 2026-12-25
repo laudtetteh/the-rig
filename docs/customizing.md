@@ -958,10 +958,30 @@ On upgrade, for each Rig-owned file:
 
 | Condition | What happens |
 |---|---|
-| Dest hash == new template hash | Already up to date — skipped |
+| Dest hash == new template hash | Up to date — skipped. `.rig/contextual-tips.sh` promotes an unproven or user-owned entry to `owner=rig` and reports it `Updated:`; only an `owner=rig` entry with matching baseline is skipped as `Up to date:` |
 | Dest hash == manifest hash | Unmodified since install — overwritten silently (backup kept) |
 | Dest hash != manifest hash | You've customized it — diff shown, you choose: overwrite / skip |
 | No manifest entry | First upgrade (manifest didn't exist yet) — overwritten silently |
+
+The installer and `rig doctor` project the manifest pair as the union of
+classic flat rows in `.rig-manifest` and JSON metadata entries in
+`.rig-manifest.json`, ignoring unsafe relpaths. A missing row present in
+either half is reported stale, and `--repair-stale` removes genuinely missing
+entries from both halves. A legacy flat-only manifest without a JSON sidecar
+is still audited and its missing flat row is removed; normal upgrade
+bookkeeping (for example writing `.rig/VERSION`) may create or rewrite the
+sidecar for other entries before the audit runs. Retired artifacts also drop
+leftover rows from both halves when the old path is already missing or
+archived. Wrong-type and symlink entries remain manual-review findings.
+
+An installed file whose bytes already equal the incoming template is treated
+as up to date instead of customized. For `.rig/contextual-tips.sh`, an exact
+match with missing or user-owned provenance promotes the manifest record to
+`owner=rig` with current baseline metadata and reports `Updated:`; an already
+Rig-owned entry with the same recorded baseline is reported `Up to date:`.
+Both paths exit 0 and never write a `.rig-new` sidecar. Content that differs
+is still preserved with a `.rig-new` sidecar unless it matches one of the
+known shipped legacy catalogs with an identical manifest baseline.
 
 Backups are written to `.rig-backup/<timestamp>/` in the project root before any
 overwrite. In stealth or external tracking mode, backups go to
@@ -1378,8 +1398,8 @@ runs these current postflight checks:
 | `transcript_retention` | Read-only advisory of Claude Code's observed `cleanupPeriodDays`: project local, project shared, then user settings, or the documented 30-day default when unset. JSON includes `retention_days` and `source` when known. Malformed settings are unknown; managed policy and `--settings` can override the observation. Codex and OpenCode remain provider-specific unknown with probed settings paths. If a Rig Claude session's `last_activity_at` is beyond the observed window, names its oldest date and project and says the provider transcript may be unavailable. Reads no transcript content and changes no settings | No provider is selected or detected; invalid target metadata yields an unknown advisory instead |
 | `vibe` | Read-only voice check: the machine-wide state file (or the shipped Avery/`normal` default), a corrupt/oversized/wrong-schema/symlinked fallback as advisory, and the `bin/rig-vibe` CLI in the project root plus each selected Claude/Codex global root. A missing CLI fails only when the manifest records it as Rig-owned; otherwise it is advisory with an upgrade hint. Never writes state | Target metadata is invalid |
 | `content_file_types` | Files read for doctor checks are regular files; named pipes, symlinks, devices, and directories are refused before opening | Never; a non-regular content input fails |
-| `claude_commands` | Installed Claude command files match the manifest or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists. Reports `advisory` (with "expected in the source repository") only in the detected source repository, where the git-excluded command mirror is maintained by hand and is present |
-| `codex_skill_parity` | Manifest-recorded Codex skill inventory is present; wrappers and references for available Claude commands match after the generator's substitutions; copied Claude skill trees match by content | Codex mirroring is not enabled, or Claude command source is absent. Reports `advisory` only in the detected source repository, when the finding comes from its hand-maintained mirror rather than an empty or copied-only one |
+| `claude_commands` | Installed Claude command files match the manifest-pair projection (union of flat rows and JSON metadata entries, unsafe paths ignored) or at least exist when no manifest baseline is present | Claude is not selected or present and no manifest command baseline exists. Reports `advisory` (with "expected in the source repository") only in the detected source repository, where the git-excluded command mirror is maintained by hand and is present |
+| `codex_skill_parity` | Codex skill inventory recorded in the manifest-pair projection is present; wrappers and references for available Claude commands match after the generator's substitutions; copied Claude skill trees match by content | Codex mirroring is not enabled, or Claude command source is absent. Reports `advisory` only in the detected source repository, when the finding comes from its hand-maintained mirror rather than an empty or copied-only one |
 | `codex_project_instructions` | Codex has an effective project brain when Codex is an installed target: an `AGENTS.override.md`/`AGENTS.md` that is not blocked by explicit project distrust, or a `CLAUDE.md` named by an effective `project_doc_fallback_filenames` entry from user config or a trusted project layer. A fallback or `AGENTS.md` gated by explicit `untrusted` is advisory and names the config entry; absent trust that gates a configured fallback fails and names the entry to add | Codex is not an installed project target, or present target metadata is invalid |
 | `codex_hook_trust` | Reads the project `.codex/hooks.json` event names and the user `$CODEX_HOME/config.toml` (else `~/.codex/config.toml`) `[hooks.state."..."]` records. Only events present in `hooks.json` are required, mapped to snake_case (`session_start`, `user_prompt_submit`). No record fails and names `/hooks`; records for every event are advisory because doctor never recomputes Codex's hash and any `hooks.json` change re-arms the review. An unreadable config is advisory | Codex is not an installed project target, target metadata is invalid, or the project has no `.codex/hooks.json` |
 | `codex_instruction_chain` | Measures the project instruction chain Codex concatenates from the project root to the working directory (`AGENTS.override.md`, then `AGENTS.md`, then `project_doc_fallback_filenames`, at most one file per directory) against `project_doc_max_bytes` after layering every `.codex/config.toml` Codex applies from the project root down to the working directory (default 32 KiB), and names the file Codex would truncate first. The global `$CODEX_HOME/AGENTS.md` is reported separately; Codex's documentation does not state whether it counts toward `project_doc_max_bytes`, and a live probe on codex-cli 0.172.0 saw it injected in full. That observation is pinned by the "global Codex AGENTS.md is reported separately from the project chain" test in `tests/test_rig_doctor.bats`, which skips when that runtime is absent. Each layer is enabled through Codex's trust lookup: the layer directory's own `[projects.*]` keys first, then the project root's, then the git checkout root's (the main checkout for a linked worktree), with the deeper layer's setting winning. A trusted project root therefore enables a nested layer with no trust entry of its own, an explicit `untrusted` nested entry disables only that layer, and an explicit `untrusted` working directory or checkout root makes Codex skip project instructions entirely. The detail states which layers loaded or were ignored. An explicit `project_root_markers = []` means the working directory is the root. Advisory at 80% or more, failure above the limit | Codex is not configured, no instruction file exists, or the Codex config is unreadable |
@@ -1398,7 +1418,7 @@ runs these current postflight checks:
 | `manifest_provenance` | Every `.rig-manifest.json` entry's `owner`/`source`/`generator`/`provider`/`type` value is within its known vocabulary. Reported only where `installer/validate-manifest-provenance.py` is present (The Rig's own source checkout) | No manifest metadata file exists |
 | `stealth_status` | No Rig-generated artifact is tracked by git or visible-and-unignored in a stealth/external install. Reported only where `installer/audit-stealth.py` is present (The Rig's own source checkout) | The project isn't a stealth/external install. Reports `advisory` only in the detected source repository, and only for the public source artifacts that repository tracks on purpose |
 | `manifest_mode_hash` | Every Rig-owned artifact's file mode and content hash still match what the manifest recorded (catches hand-edits outside the installer) | No manifest metadata file exists. Reports `advisory` only in the detected source repository, where Rig files are a local git-excluded dogfood install and no git-tracked artifact has drifted |
-| `stale_manifest_entries` | No manifest entry points at a path that no longer exists on disk | No manifest metadata file exists |
+| `stale_manifest_entries` | No manifest-pair entry points at a path that no longer exists on disk. Audits the union of flat rows and JSON metadata entries with unsafe paths ignored; a legacy flat-only manifest is audited, and a missing old path recorded in metadata `carried_renames` is ignored | Both manifest files are absent, or the JSON metadata sidecar is malformed |
 | `context_snapshot_size` | `CONTEXT_SNAPSHOT.md` is under the warn threshold for the project's selected provider. Doctor warns at 8,000 characters for Claude Code and at 4,000 (80% of the configured number) for the shipped Codex adapter, and fails above the provider's configured cap: Claude Code's 10,000-character `additionalContext` cap, or the Codex adapter's `additionalContextLimit` (5,000 shipped), an approximate token threshold compared in characters. The doctor-side Codex threshold is not a hook warning: the session-start hook warns at 8,000 characters and truncates at 10,000 regardless of provider. The detail carries the exact size, the provider, and the number and unit it was measured against, plus a fix hint. An unreadable snapshot, or one that is not a regular file, fails rather than reporting zero or skipping | No snapshot exists, or the checkout is not a project install |
 | `upgrade_state_size` | Measures `$RIG_DIR/upgrade-reports/`, `$RIG_DIR/upgrade-conflicts/`, and the project base's `.rig-backup/` without following symlinks. Advisory when any directory exceeds 10 MiB (10,485,760 bytes); the detail names each measured directory and the fix hint names the matching dry-run prune command (`reports prune`, `conflicts prune`, or `backups prune`). Never fails an installation for state size | Not a project install |
 | `instruction_volume` | Reports one provider-labelled row per present instruction file: the global Claude brain (`$CLAUDE_CONFIG_DIR/CLAUDE.md`), the global Codex brain (`$CODEX_HOME/rig/global.md`, default `~/.agents/rig/global.md`), the project `CLAUDE.md` (Claude Code, Codex through the fallback, and OpenCode by default), and the project `AGENTS.override.md` when present, else `AGENTS.md` (Codex). Each row carries raw lines, live lines, and live bytes (HTML comments stripped) plus the distance to the relevant line target. The global Claude brain is advisory above 200 raw lines (Anthropic's `CLAUDE.md` memory guidance; the #798 split landed at 182, a reference point rather than a rule). The project files' distance to the repository's 255-live-line drift target, and the global Codex brain's distance to the same 200-raw reference, are reported without an advisory. Never fails an install or upgrade for size; an unreadable file, or one that is not a regular file, fails. This measures instruction volume only — it does not check what Claude Code, Codex, or OpenCode actually loaded | No global Claude or Codex brain exists and no project `CLAUDE.md`, `AGENTS.md`, or `AGENTS.override.md` exists |
@@ -1443,9 +1463,11 @@ checks backed by installed files or the manifest still run. Older installs
 without this file continue to use those available sources.
 
 `codex_skill_parity` names each divergent command, wrapper, or copied skill.
-It combines the classic and structured manifest entries for the installed
-command-skill inventory. If neither baseline exists, inventory is
-advisory while content differences for available command pairs still fail.
+It reads the manifest-pair projection (union of flat and JSON metadata entries,
+unsafe paths ignored) for the installed command-skill inventory. `claude_commands`
+uses the same projection for its expected command set. If neither baseline
+exists, inventory is advisory while content differences for available command
+pairs still fail.
 Only command names may receive the generator's slash-to-dollar rewrite;
 copied Claude skill names do not become command names. Without either
 manifest, the comparison can use present non-copied skill names as command
@@ -1512,9 +1534,15 @@ any Rig tooling to do that for you.
 never auto-repaired, including by `--repair-stale` — only a genuinely
 `missing` entry (the tracked path no longer exists at all) is safe to drop
 from the manifest automatically, because removing that entry doesn't touch
-the filesystem. The other three mean something unexpected is sitting at a
-path the manifest expected to be a plain file or directory — for example a
-tracked path that became a symlink, or a symlink whose target vanished.
+the filesystem. The installer's and `rig doctor`'s projection uses the union
+of the flat manifest and its JSON companion, so `stale_manifest_entries`
+reports a redundant flat-only missing row and `--repair-stale` drops it from
+both halves. A legacy flat-only manifest without a sidecar is still audited
+and its missing flat row removed; a normal upgrade can create the sidecar for
+other entries such as `.rig/VERSION` before the audit runs. The other three
+mean something unexpected is sitting at a path the manifest expected to be a
+plain file or directory — for example a tracked path that became a symlink,
+or a symlink whose target vanished.
 Inspect the path by hand, decide whether it's a real customization or
 accidental drift, and either restore the expected artifact type or update the
 manifest entry to match reality before re-running the upgrade.
