@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_progress_markerless.bats",
+  "measurements": [
+    {
+      "seconds": 45.7,
+      "sources": {
+        "analysis_head": "7ad0cef47610266b4be5508594c26f31f50f40aa",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_progress_markerless.local-20261224.txt"
+        ],
+        "test_count": 14,
+        "method": "single local wall-clock measurement: /usr/bin/time -p bats tests/test_progress_markerless.bats reported real 45.68 s, user 21.58 s, sys 15.48 s; 45.7 s is the rounded upper bound. Replace with the first hosted green per-file TAP timing.",
+        "run_conclusion": "success",
+        "selection": "local focused-run upper bound; replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}
