@@ -1,0 +1,17 @@
+command: /usr/bin/time -p bats tests/test_session_backfill.bats
+exit_status: 0
+elapsed_real_seconds: 29.05
+user_seconds: 14.04
+sys_seconds: 9.95
+
+1..8
+ok 1 #1176: backfill writes complete provenance-bearing records for every provider
+ok 2 #1176: backfill keeps PROGRESS stubs newest-first and preserves existing entries
+ok 3 #1176: backfill rejects malformed input with no writes
+ok 4 #1176: backfill refuses an existing active or completed native binding without overwriting
+ok 5 #1176: backfill refuses archived and legacy records without writing
+ok 6 #1176: backfill refuses unreadable or ambiguous PROGRESS with exit 4 and no write
+ok 7 #1176: backfill creates a valid PROGRESS log when none exists
+ok 8 #1176: backfill help and command docs describe the command and schema
+
+single local measurement on macOS, head 142b83146271ecaa6b1acd31d745310b7c0a2617; local provisional, replace with the first hosted green per-file TAP timing
