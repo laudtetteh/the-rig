@@ -192,6 +192,7 @@ malformed = False
 unsupported = False
 unsafe_path = False
 flat_paths = []
+# Must match naming's CONTINUATION_PARENT_STATES and the doctor lineage check.
 ended_states = ("complete", "inactive", "ended_no_wrap", "orphaned")
 for base in (session_dir, session_dir / "done"):
     if base.is_dir():

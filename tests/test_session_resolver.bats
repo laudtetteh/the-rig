@@ -715,6 +715,44 @@ SH
   [[ "$output" == *'"reason": "duplicate_native_id"'* ]] || return 1
 }
 
+@test "doctor and naming accept every resolver-valid ended continuation ancestor without rewriting parents" {
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-session-name.py" "$CASE_DIR/bin/rig-session-name.py"
+  local state parent pfile child cfile parent_before
+  for state in complete inactive ended_no_wrap orphaned; do
+    rm -f "$CASE_DIR/.rig/memory/sessions/session-*.json" "$CASE_DIR/.rig/memory/sessions/done/session-*.json"
+    parent=$("$CASE_DIR/bin/rig" session bind --agent codex --native-session-id "parent-$state" --source startup)
+    [ "$?" -eq 0 ]
+    pfile=$(printf '%s' "$parent" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])')
+    if [ "$state" = complete ]; then
+      run env RIG_SESSION_FILE="$pfile" "$CASE_DIR/bin/rig" session-name set --final --complete "parent $state"
+      [ "$status" -eq 0 ]
+      pfile=$(find "$CASE_DIR/.rig/memory/sessions/done" -name 'session-*.json' | head -1)
+    else
+      STATE="$state" PFILE="$pfile" python3 -c 'import json,os; p=os.environ["PFILE"]; d=json.load(open(p)); d["lifecycle"]["state"]=os.environ["STATE"]; json.dump(d,open(p,"w"))'
+    fi
+    child=$("$CASE_DIR/bin/rig" session bind --agent codex --native-session-id "child-$state" --parent-native-session-id "parent-$state" --source resume --allow-continuation)
+    [ "$?" -eq 0 ]
+    cfile=$(printf '%s' "$child" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_file"])')
+    run "$CASE_DIR/bin/rig" session doctor --json
+    [ "$status" -eq 0 ]
+    parent_before=$(cksum "$pfile")
+    run bash -c 'printf "%s\\n" "$1" | env RIG_SESSION_FILE="$2" "$3" session-name suggest --json' _ \
+      '{"schema_version":1,"complete":true,"units":[{"id":"issue-1166","type":"fix","area":"session","summary":"accept ancestor","refs":["#1166"]}]}' \
+      "$cfile" "$CASE_DIR/bin/rig"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"persisted":true'* ]] || return 1
+    [ "$(cksum "$pfile")" = "$parent_before" ]
+    STATE="$state" PARENT="$pfile" CHILD="$cfile" python3 - <<'PY'
+import json, os
+parent = json.load(open(os.environ["PARENT"]))
+assert parent["lifecycle"]["state"] == os.environ["STATE"]
+child = json.load(open(os.environ["CHILD"]))
+assert child["revision"] == 2
+assert child["naming_evidence"]["units"][0]["id"] == "issue-1166"
+PY
+  done
+}
+
 @test "legacy PID records stay readable but cannot be named without an exact launcher" {
   file="$CASE_DIR/.rig/memory/sessions/session-778899.json"
   write_session "$file" legacy-anchor feat/current
