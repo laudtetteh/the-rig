@@ -110,8 +110,10 @@ preview/confirm route: the six required flags are the complete input.
 - `--native-session-id` is non-empty safe text (`ses_...` for OpenCode), `--name`
   is single-line printable text up to 200 characters, and `--provenance` is
   single-line printable text up to 240 characters.
-- It writes one completed schema-v1 record under
-  `$RIG_DIR/memory/sessions/done/session-<YYYYMMDD>-<anchor>.json` with
+- It writes one completed schema-v1 record into the completed-record
+  destination of the project's session store (the `done` subdirectory under the
+  session records inside `$RIG_DIR/memory`), named
+  `session-<YYYYMMDD>-<anchor>.json`, with
   `lifecycle.state: "complete"`, `lifecycle.end_reason: "backfilled"`,
   `native.source: "backfill"`, `names.final`/`display_title` set to the name,
   a root lineage, and
