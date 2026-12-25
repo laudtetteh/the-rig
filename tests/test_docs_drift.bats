@@ -803,3 +803,34 @@ print("ok: capture bounds match the code")
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "lanes docs cover worktree and clone isolation plus cross-lane prohibitions" {
+  local workflow="$REPO_ROOT/templates/project/.rig/processes/LANES_WORKFLOW.md"
+  local command="$REPO_ROOT/templates/project/.claude/commands/rig-lanes.md"
+  local doc="$REPO_ROOT/docs/rig-lanes.md"
+  local file
+
+  for file in "$workflow" "$command" "$doc"; do
+    [ -f "$file" ] || {
+      echo "missing lanes doc: $file"
+      return 1
+    }
+    for phrase in \
+      'git worktree add' \
+      'git clone --no-hardlinks' \
+      'rev-parse --absolute-git-dir' \
+      '`.git` file pointer' \
+      "another lane's worktree" \
+      'git commit' 'git rebase' 'git push' 'git stash' 'git checkout' \
+      'while a Bats run is executing it'; do
+      grep -Fq -- "$phrase" "$file" || {
+        echo "$(basename "$file") omits lanes isolation guidance: $phrase"
+        return 1
+      }
+    done
+    if grep -Fq 'rev-parse --git-dir' "$file"; then
+      echo "$(basename "$file") still recommends relative rev-parse --git-dir"
+      return 1
+    fi
+  done
+}

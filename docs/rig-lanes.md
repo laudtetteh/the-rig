@@ -84,6 +84,53 @@ schema, reconciliation rules, lifecycle states, lane prompts, merge order, and
 refill check live in
 [`LANES_WORKFLOW.md`](../templates/project/.rig/processes/LANES_WORKFLOW.md).
 
+## Lane isolation
+
+`--worktree` (the default) gives every lane its own checkout and branch.
+`--in-place` is safe only when one lane is active in that checkout; concurrent
+lanes must never share a working tree.
+
+Set up each lane with one safe mechanism, never by copying a checkout. Use
+`git worktree add` from the shared repository, or `git clone --no-hardlinks`
+when a lane needs its own repository:
+
+```bash
+# Preferred: a linked worktree from the shared repository.
+git -C "$REPO" worktree add "$LANE_DIR" -b "$BRANCH" "<base-ref>"
+
+# Only when a lane needs its own repository, clone without hardlinks.
+git clone --no-hardlinks "$REPO" "$LANE_DIR"
+```
+
+Copying a worktree or repository can duplicate a `.git` file pointer or index,
+so the copy silently shares the original object database, index, and `HEAD`;
+staging in the copy then mutates the original index. A copied checkout is not
+isolated. After setup, record the lane's `worktree` path and `owned_files` in
+`state.json` and verify every active lane resolves its own git directory before
+dispatch:
+
+```bash
+git -C "$LANE_DIR" rev-parse --absolute-git-dir
+```
+
+The primary checkout, every linked worktree, and every clone must print a
+distinct absolute path. Do not use relative `--git-dir` for this check: both the
+primary checkout and a separate clone print `.git`, so a clone would look like
+the primary. If a lane resolves to the primary repository or another lane's
+worktree, stop and recreate it.
+
+Cross-lane rules:
+
+- Never run `git commit`, `git rebase`, `git push`, `git stash`, or
+  `git checkout`/`git switch` in another lane's worktree. Each lane's branch,
+  index, and `HEAD` belong to that lane only.
+- Do not edit a script or test file while a Bats run is executing it. Editing
+  mid-run changes later cases or corrupts the runner; let the run finish or stop
+  it, then edit and re-run.
+
+The canonical procedure and rationale live in
+[`LANES_WORKFLOW.md`](../templates/project/.rig/processes/LANES_WORKFLOW.md).
+
 ## How the loop works
 
 1. **Preflight** — resolve `$REPO`/`$RIG_DIR`, read conventions and tasks, list

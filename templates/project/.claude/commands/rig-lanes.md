@@ -92,6 +92,28 @@ first and expect one rebuild.
 7. **Close out** — stop this session's watchers, write the final board, and hand
    off open lanes with branch, head, PR, and next action.
 
+## Lane isolation
+
+Summary of the canonical isolation contract in
+`$RIG_DIR/processes/LANES_WORKFLOW.md`. `--worktree` (default) gives each lane
+its own checkout and branch; `--in-place` is safe only when one lane is active
+in that checkout. Create every lane with `git worktree add` from the shared
+repository, or `git clone --no-hardlinks` when a lane needs its own repository;
+never copy a checkout by hand. Copying a worktree or repository can
+duplicate a `.git` file pointer or index, so the copy silently shares the
+original object database, index, and `HEAD`; staging in the copy then mutates
+the original index. Record `owned_files` and the lane's `worktree` path in
+`state.json`. Verify each active lane with
+`git -C "$LANE_DIR" rev-parse --absolute-git-dir`; the primary checkout, every
+linked worktree, and every clone must print distinct absolute paths. Relative
+`--git-dir` is not sufficient: both the primary checkout and a separate clone
+print `.git`, so a clone would look like the primary.
+
+Never run `git commit`, `git rebase`, `git push`, `git stash`, or
+`git checkout`/`git switch` in another lane's worktree. Do not edit a script or
+test file while a Bats run is executing it. The full procedure and rationale
+remain in the canonical workflow.
+
 ## Watcher liveness before reporting
 
 Run this before every report, before the refill check. It reads the registry and
