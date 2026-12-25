@@ -390,14 +390,17 @@ is preserved. A customized (or otherwise unrecognized) brain gets the new core
 written beside it as `CLAUDE.md.rig-new`, plus the exact `diff -u` command to
 merge it yourself; the installer never rewrites the brain itself.
 
-The stale-manifest audit projects the union of the classic flat manifest
-(`$RIG_DIR/memory/.rig-manifest`) and its JSON companion
+The installer and `rig doctor` project the manifest pair as the union of the
+classic flat manifest (`$RIG_DIR/memory/.rig-manifest`) and its JSON companion
 (`$RIG_DIR/memory/.rig-manifest.json`), ignoring unsafe relpaths. A missing
 row present in either half is reported stale, and `--repair-stale` removes it
 from both; a legacy flat-only manifest without a JSON sidecar is repaired in
-place and the repair itself does not create one. Retiring a Rig artifact also
-drops its rows from both halves when the old file is already missing or
-archived. Wrong-type and symlink findings still require manual review.
+place and the repair itself does not create one. `rig doctor`'s command and
+Codex-skill expected sets use the same union, so a stale flat-only alias is
+reported consistently before repair and clears after it. Retiring a Rig
+artifact also drops its rows from both halves when the old file is already
+missing or archived. The installer still reports wrong-type and symlink
+findings as manual-review items.
 
 An incoming file whose bytes already equal the installed copy converges
 instead of being reported customized. For `.rig/contextual-tips.sh`, an exact

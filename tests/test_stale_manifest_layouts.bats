@@ -164,6 +164,17 @@ metadata, rel = sys.argv[1:]
 assert rel not in json.load(open(metadata, encoding="utf-8"))["entries"]
 PY
 
+  run bash -c 'cd "$1" && "$1/bin/rig" doctor --json' _ "$TEST_PROJECT"
+  DOCTOR_OUTPUT="$output" ALIAS_REL="$rel" python3 - <<'PY'
+import json, os
+checks = {c["name"]: c for c in json.loads(os.environ["DOCTOR_OUTPUT"])["checks"]}
+rel = os.environ["ALIAS_REL"]
+assert checks["stale_manifest_entries"]["state"] == "fail", checks["stale_manifest_entries"]
+assert rel in checks["stale_manifest_entries"]["detail"], checks["stale_manifest_entries"]
+assert checks["claude_commands"]["state"] == "fail", checks["claude_commands"]
+assert rel in checks["claude_commands"]["detail"], checks["claude_commands"]
+PY
+
   run bash "$INSTALLER" --project-only --target "$TEST_PROJECT" \
     --project-name Test --project-agent claude --tracking repo --repair-stale
   [ "$status" -eq 0 ]
@@ -177,6 +188,14 @@ assert rel not in entries
 assert len(entries) == int(before_count), (len(entries), before_count)
 PY
   [ -f "$TEST_PROJECT/.rig/_archive/commands/alias-1180.md" ]
+
+  run bash -c 'cd "$1" && "$1/bin/rig" doctor --json' _ "$TEST_PROJECT"
+  DOCTOR_OUTPUT="$output" python3 - <<'PY'
+import json, os
+checks = {c["name"]: c for c in json.loads(os.environ["DOCTOR_OUTPUT"])["checks"]}
+assert checks["stale_manifest_entries"]["state"] == "pass", checks["stale_manifest_entries"]
+assert checks["claude_commands"]["state"] == "pass", checks["claude_commands"]
+PY
 }
 
 @test "--repair-stale removes a stale row from both manifest halves and reports it once" {

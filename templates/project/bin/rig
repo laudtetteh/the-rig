@@ -3021,27 +3021,83 @@ else:
 
 # Legacy installs can lack target metadata while their manifest still records
 # required Claude settings. Use that evidence before deciding to skip JSON.
+# The active inventory is the union of both manifest halves, matching
+# install.sh's manifest_pair() projection: flat rows (.rig-manifest) and JSON
+# metadata entries (.rig-manifest.json), with unsafe relpaths ignored. A
+# legacy flat-only install has no sidecar and remains valid; a malformed
+# sidecar stays a manifest_mode_hash failure and skips stale_manifest_entries.
 manifest = rig / "memory" / ".rig-manifest"
-manifest_lines = read(manifest).splitlines()
-manifest_paths = set()
-for line in manifest_lines:
-    fields = line.split(None, 1)
-    if len(fields) == 2:
-        manifest_paths.add(fields[1])
+manifest_metadata = rig / "memory" / ".rig-manifest.json"
+
+def manifest_path_is_safe(rel):
+    return (isinstance(rel, str) and bool(rel)
+            and not rel.startswith("/")
+            and ".." not in rel.split("/")
+            and not any(ch in rel for ch in "\t\r\n\0"))
+
+def read_flat_manifest_rows(path):
+    hashes = {}
+    for line in read(path).splitlines():
+        stripped = line.rstrip("\n")
+        if not stripped or stripped.lstrip().startswith("#"):
+            continue
+        fields = stripped.split(None, 1)
+        if len(fields) != 2:
+            continue
+        digest, rel = fields
+        if not manifest_path_is_safe(rel):
+            continue
+        hashes.setdefault(rel, digest)
+    return hashes
+
+def read_manifest_metadata_entries(path):
+    if not path.is_file():
+        return {}, {}, False, True
+    try:
+        data = json.loads(read(path))
+    except (ValueError, AttributeError):
+        return {}, {}, True, False
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
+        return {}, {}, True, False
+    entries = {rel: entry for rel, entry in data["entries"].items()
+               if manifest_path_is_safe(rel)}
+    carried_raw = data.get("carried_renames")
+    carried = {}
+    if isinstance(carried_raw, dict):
+        for rel, marker in carried_raw.items():
+            if (manifest_path_is_safe(rel) and isinstance(marker, dict)
+                    and isinstance(marker.get("to"), str)):
+                carried[rel] = marker["to"]
+    return entries, carried, True, True
+
+def resolve_manifest_artifact(rel):
+    # Manifest relpaths are recorded relative to the logical .rig/ root, not
+    # the project root. In stealth/external mode .rig/ is physically rig_dir()
+    # (RIG_DIR, resolved via .rigpath), not root/.rig — mirrors install.sh's
+    # report_stale_manifest_entries() resolve() helper.
+    if rel == ".rig" or rel.startswith(".rig/"):
+        stripped = rel[len(".rig/"):] if rel.startswith(".rig/") else ""
+        return (rig / stripped) if stripped else rig
+    return root / rel
+
+manifest_flat_present = manifest.is_file() and not manifest.is_symlink()
+manifest_flat_rows = read_flat_manifest_rows(manifest) if manifest_flat_present else {}
+manifest_metadata_entries, manifest_carried, manifest_metadata_present, manifest_metadata_valid = \
+    read_manifest_metadata_entries(manifest_metadata)
+manifest_projection_paths = set(manifest_flat_rows) | set(manifest_metadata_entries)
+
+def manifest_path_is_carried_away(rel):
+    if rel not in manifest_carried:
+        return False
+    artifact = resolve_manifest_artifact(rel)
+    return not artifact.exists() and not artifact.is_symlink()
+
+manifest_paths = {rel for rel in manifest_projection_paths
+                  if not manifest_path_is_carried_away(rel)}
 
 # OpenCode delivery is project-only. Count only exact generated paths recorded
 # as Rig-owned in provenance; other files under .opencode belong to the user.
-opencode_entries = None
-opencode_provenance = rig / "memory" / ".rig-manifest.json"
-try:
-    handle = open_regular_content(opencode_provenance)
-    if handle is not None:
-        with handle:
-            opencode_data = json.load(handle)
-        if isinstance(opencode_data, dict) and isinstance(opencode_data.get("entries"), dict):
-            opencode_entries = opencode_data["entries"]
-except (OSError, ValueError):
-    pass  # The manifest_provenance check reports malformed metadata below.
+opencode_entries = manifest_metadata_entries if manifest_metadata_valid else None
 
 opencode_inventory = {}
 for family, pattern in (
@@ -3472,12 +3528,9 @@ else:
         check("upgrade_state_size", True,
               "within the " + threshold + " advisory threshold: " + ", ".join(measured))
 
-# The per-install manifest records exactly which optional commands were selected.
-expected = []
-for line in manifest_lines:
-    fields = line.split(None, 1)
-    if len(fields) == 2 and fields[1].startswith(".claude/commands/") and fields[1].endswith(".md"):
-        expected.append(fields[1])
+# The manifest pair records exactly which optional commands were selected.
+expected = sorted(rel for rel in manifest_paths
+                  if rel.startswith(".claude/commands/") and rel.endswith(".md"))
 command_dir = root / ".claude" / "commands"
 if expected:
     missing = [item for item in expected if not (root / item).is_file()]
@@ -3527,16 +3580,9 @@ elif skills_available:
                 result.add(parts[2])
         return result - copied_names
 
+    # manifest_paths is the path-safe manifest-pair union (both halves), so a
+    # flat-only or metadata-only entry is active until repair removes it.
     generated_baseline = generated_names(manifest_paths)
-    # Either manifest can retain a selected skill entry that the other lost.
-    # Read both independently even when target metadata is missing.
-    try:
-        metadata = json.loads(read(rig / "memory" / ".rig-manifest.json"))
-        entries = metadata.get("entries") if isinstance(metadata, dict) and metadata.get("schema_version") == 1 else None
-        if isinstance(entries, dict):
-            generated_baseline |= generated_names(entries)
-    except ValueError:
-        pass
     inventory_unverified = not generated_baseline
     expected_generated = (generated_baseline | command_names) if generated_baseline else command_names
     missing_skills = sorted(expected_generated - skill_names)
@@ -5214,8 +5260,6 @@ def find_installer_script(name):
             return candidate
     return None
 
-manifest_metadata = rig / "memory" / ".rig-manifest.json"
-
 # Manifest provenance gate: delegates to validate-manifest-provenance.py when
 # present. Malformed base_revision/generator/provider values are reported as
 # failures; entries that simply predate provenance tracking (legacy/unknown)
@@ -5336,32 +5380,59 @@ if stealth_script is not None:
 # capability-manifest smoke checks (exists/executable/json-key/command
 # against installer/capabilities.v1.json) — it has no notion of the
 # per-artifact install manifest, so this is new logic, not a duplicate.
-if manifest_metadata.is_file():
-    try:
-        manifest_json = json.loads(read(manifest_metadata))
-        manifest_entries = manifest_json.get("entries")
-        if not isinstance(manifest_entries, dict):
-            raise ValueError("entries is not an object")
-    except (ValueError, AttributeError):
-        manifest_entries = None
+def check_stale_manifest_entries(evidence_path):
+    # Stale-state: any projected entry (either manifest half, any owner) whose
+    # artifact no longer exists on disk at all. Path-safe union projection and
+    # carried-rename handling mirror install.sh's manifest_pair() /
+    # report_stale_manifest_entries(), so flat-only missing/retired aliases
+    # cannot pass here while still breaking claude_commands or
+    # codex_skill_parity, and --repair-stale removes both halves consistently.
+    stale = []
+    for rel in sorted(manifest_projection_paths):
+        if not manifest_path_is_safe(rel):
+            continue
+        artifact = resolve_manifest_artifact(rel)
+        if (not artifact.exists() and not artifact.is_symlink()
+                and not manifest_path_is_carried_away(rel)):
+            stale.append(rel)
+    if stale:
+        stale_detail = f"{len(stale)} stale entr{'y' if len(stale) == 1 else 'ies'}: " + ", ".join(stale[:5])
+        if len(stale) > 5:
+            stale_detail += f" and {len(stale) - 5} more"
+    else:
+        stale_detail = "no stale entries"
+    stale_evidence = None
+    if stale:
+        stale_evidence = [
+            {"source": "manifest", "claim": "manifest file", "value": str(evidence_path)},
+            {"source": "manifest", "claim": "entries", "value": len(manifest_projection_paths)},
+            {"source": "disk", "claim": "missing entries", "value": len(stale)},
+        ]
+        for rel in stale[:5]:
+            entry = manifest_metadata_entries.get(rel)
+            stale_evidence.append({
+                "source": "manifest", "claim": f"entries[{rel!r}].owner",
+                "value": entry.get("owner") if isinstance(entry, dict) else "absent"})
+            stale_evidence.append({
+                "source": "resolution", "claim": f"{rel} resolves to",
+                "value": str(resolve_manifest_artifact(rel))})
+            stale_evidence.append({"source": "disk", "claim": "lexists", "value": "false"})
+        if len(stale) > 5:
+            stale_evidence.append({
+                "source": "disk", "claim": "further stale entries", "value": len(stale) - 5})
+    check("stale_manifest_entries", not stale, stale_detail,
+          fix="/rig-self-upgrade --scope=project --mode=agent (reports and repairs stale manifest entries)",
+          evidence=stale_evidence)
 
-    if manifest_entries is None:
+if manifest_metadata_present:
+    if not manifest_metadata_valid:
         check("manifest_mode_hash", False, "manifest metadata file is not valid JSON",
               fix=f"python3 -m json.tool {shlex.quote(str(manifest_metadata))}")
         check("stale_manifest_entries", True, "requires valid manifest metadata entries", state=SKIPPED)
     else:
-        def path_is_safe(rel):
-            return isinstance(rel, str) and rel and not rel.startswith("/") and ".." not in rel.split("/")
-
-        # Manifest relpaths are recorded relative to the logical .rig/ root,
-        # not the project root. In stealth/external mode .rig/ is physically
-        # rig_dir() (RIG_DIR, resolved via .rigpath), not root/.rig — mirrors
-        # install.sh's report_stale_manifest_entries() resolve() helper.
-        def resolve_artifact(rel):
-            if rel == ".rig" or rel.startswith(".rig/"):
-                stripped = rel[len(".rig/"):] if rel.startswith(".rig/") else ""
-                return (rig / stripped) if stripped else rig
-            return root / rel
+        manifest_entries = manifest_metadata_entries
+        path_is_safe = manifest_path_is_safe
+        resolve_artifact = resolve_manifest_artifact
 
         # Mode/hash drift: only Rig-owned entries are meaningful here. A
         # hash/mode mismatch on a user-owned (customized) file is expected
@@ -5510,46 +5581,13 @@ if manifest_metadata.is_file():
         else:
             check("manifest_mode_hash", True, "no rig-owned manifest entries to check", state=SKIPPED)
 
-        # Stale-state: any manifest entry (any owner) whose artifact no longer
-        # exists on disk at all. This mirrors report_stale_manifest_entries()'s
-        # own existence-check logic in install.sh (same path-safety filter,
-        # same os.path.lexists semantics), reimplemented directly here rather
-        # than shelling out to install.sh: that function is gated on
-        # in-progress upgrade state ($COLLISION_STRATEGY, $REPAIR_STALE, a
-        # live $TARGET) that doctor does not have and should not fabricate.
-        stale = [rel for rel in sorted(manifest_entries)
-                 if path_is_safe(rel) and not resolve_artifact(rel).exists() and not resolve_artifact(rel).is_symlink()]
-        if stale:
-            stale_detail = f"{len(stale)} stale entr{'y' if len(stale) == 1 else 'ies'}: " + ", ".join(stale[:5])
-            if len(stale) > 5:
-                stale_detail += f" and {len(stale) - 5} more"
-        else:
-            stale_detail = "no stale entries"
-        stale_evidence = None
-        if stale:
-            stale_evidence = [
-                {"source": "manifest", "claim": "manifest file", "value": str(manifest_metadata)},
-                {"source": "manifest", "claim": "entries", "value": len(manifest_entries)},
-                {"source": "disk", "claim": "missing entries", "value": len(stale)},
-            ]
-            for rel in stale[:5]:
-                entry = manifest_entries.get(rel)
-                stale_evidence.append({
-                    "source": "manifest", "claim": f"entries[{rel!r}].owner",
-                    "value": entry.get("owner") if isinstance(entry, dict) else "absent"})
-                stale_evidence.append({
-                    "source": "resolution", "claim": f"{rel} resolves to",
-                    "value": str(resolve_artifact(rel))})
-                stale_evidence.append({"source": "disk", "claim": "lexists", "value": "false"})
-            if len(stale) > 5:
-                stale_evidence.append({
-                    "source": "disk", "claim": "further stale entries", "value": len(stale) - 5})
-        check("stale_manifest_entries", not stale, stale_detail,
-              fix="/rig-self-upgrade --scope=project --mode=agent (reports and repairs stale manifest entries)",
-              evidence=stale_evidence)
+        check_stale_manifest_entries(manifest_metadata)
 else:
     check("manifest_mode_hash", True, "skipped: no manifest metadata file present", state=SKIPPED)
-    check("stale_manifest_entries", True, "skipped: no manifest metadata file present", state=SKIPPED)
+    if manifest_flat_present:
+        check_stale_manifest_entries(manifest)
+    else:
+        check("stale_manifest_entries", True, "skipped: no manifest metadata file present", state=SKIPPED)
 
 # ── Global on-demand rule files (#798) ────────────────────────────────────────
 # The always-on global brain points at ~/.claude/rig-rules/<name>.md by path.
