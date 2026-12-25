@@ -41,6 +41,7 @@ under Confirm.
 | `/rig-sessions --restore` | `bin/rig session archive --list --json`, then `bin/rig session archive --restore <archive_id> --json` |
 | `/rig-sessions --legacy` | `bin/rig session legacy --file <name> --json` |
 | `/rig-sessions --repair` | `bin/rig session repair --anchor <anchor> --agent <claude\|codex> --native-session-id <id> --json` |
+| `/rig-sessions --backfill ...` | `bin/rig session backfill --agent <claude\|codex\|opencode> --native-session-id <id> --created <ts> --ended <ts> --name <name> --provenance <text> --json` |
 
 `session archive` requires at least one `--anchor`, and `--older-than` needs
 `--stale` on the index; both minimums are 7 days. A lineage group needs every
@@ -50,6 +51,23 @@ under Confirm.
 errors. `session repair` requires `--anchor`, `--agent`, and `--native-session-id`.
 Add `--verbose` only when the user explicitly asks for native IDs, and never persist
 them.
+
+## Activity timestamps
+
+`updated_at` (preferred) and `lifecycle.last_event_at` record the latest activity
+of an exact active session record; sweep surfaces such as `session index --stale`,
+`session archive`, `session reap`, and `/rig-loose-ends` read them, so an active
+session must not look stale merely because it was bound earlier in a long-lived
+process. `bin/rig session touch --agent <claude|codex|opencode> --native-session-id
+<id> [--json]` refreshes both fields (and increments `revision`) for the exact
+active record under the session locks, without changing the anchor, names,
+lineage, native binding, or transcript content; ended, done, missing,
+ambiguous, malformed, and cross-project records are refused with no write. The
+OpenCode session plugin spawns `touch` in the background on every prompt
+admission, including already-bound sessions, and never awaits it; a hung touch
+is killed after a bounded timeout and cannot delay prompt admission.
+`prompt-submit.sh` calls it best-effort for Claude and Codex after exact
+resolution. Failures never block the prompt or change its context.
 
 ## Confirm
 
@@ -79,6 +97,35 @@ is only for an interrupted operation the CLI reports; it is not a general retry.
 Show the preview's `confirmation_token` and the records it covers, then wait for the
 user to approve that exact token before appending `--confirm`. Never auto-confirm from
 an earlier run.
+
+## Backfill historical sessions
+
+`bin/rig session backfill --agent <claude|codex|opencode> --native-session-id <id>
+--created <ts> --ended <ts> --name <name> --provenance <text> [--json]` is the
+explicit one-step writer for past work whose original session is gone. It is not a
+preview/confirm route: the six required flags are the complete input.
+
+- Both timestamps must be ISO-8601 with a timezone (`Z` or an offset), and
+  `--ended` must be at or after `--created`.
+- `--native-session-id` is non-empty safe text (`ses_...` for OpenCode), `--name`
+  is single-line printable text up to 200 characters, and `--provenance` is
+  single-line printable text up to 240 characters.
+- It writes one completed schema-v1 record into the completed-record
+  destination of the project's session store (the `done` subdirectory under the
+  session records inside `$RIG_DIR/memory`), named
+  `session-<YYYYMMDD>-<anchor>.json`, with
+  `lifecycle.state: "complete"`, `lifecycle.end_reason: "backfilled"`,
+  `native.source: "backfill"`, `names.final`/`display_title` set to the name,
+  a root lineage, and
+  `provenance: {"contract":"rig-session-backfill/v1","source":<provenance>,"recorded_at":<now>}`.
+- It atomically appends a matching newest-first `PROGRESS.md` stub with
+  `<!-- sid:<anchor> -->` under `.progress.lock` (creating a standard log if
+  missing) and copies no provider transcript.
+- It refuses without writing when the native session ID is already bound in any
+  active, done, archived, or legacy/quarantined record, when the store contains a
+  malformed or future-schema record or a historical flat record (naming
+  `bin/rig session legacy --file <file> --json` as the next step), or when input
+  validation fails. Invalid input exits 3; store guard refusals exit 4.
 
 ## Render
 

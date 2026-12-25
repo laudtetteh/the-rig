@@ -917,3 +917,467 @@ prompt_voice_line_count() {
   if prompt_context | grep -Fq 'Rig voice: joe'; then return 1; fi
   [ -L "$RIG_VIBE_FILE" ]
 }
+
+# ── #1175: activity refresh (session touch) ──────────────────────────────────
+
+bind_touch_session() {
+  "$REPO/bin/rig" session bind --agent "$1" --native-session-id "$2" --source startup --json
+}
+
+session_field() {
+  printf '%s' "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$2"
+}
+
+age_session_file() {
+  local file="$1"
+  FILE="$file" python3 - <<'PY'
+import json, os
+path = os.environ["FILE"]
+data = json.load(open(path))
+old = "2020-01-02T03:04:05+00:00"
+data["created_at"] = old
+data["updated_at"] = old
+data["lifecycle"]["last_event_at"] = old
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
+}
+
+session_identity_snapshot() {
+  local file="$1"
+  FILE="$file" python3 - <<'PY'
+import json, os
+data = json.load(open(os.environ["FILE"]))
+snapshot = {
+    "anchor": data.get("anchor"),
+    "agent": data.get("agent"),
+    "native": data.get("native"),
+    "project": data.get("project"),
+    "created_at": data.get("created_at"),
+    "names": data.get("names"),
+    "lineage": data.get("lineage"),
+    "flags": data.get("flags"),
+}
+print(json.dumps(snapshot, sort_keys=True))
+PY
+}
+
+mutate_touch_record() {
+  local file="$1" case_name="$2"
+  FILE="$file" MUTATION="$case_name" python3 - <<'PY'
+import json, os
+path = os.environ["FILE"]
+data = json.load(open(path))
+name = os.environ["MUTATION"]
+if name == "revision_string":
+    data["revision"] = "oops"
+elif name == "revision_bool":
+    data["revision"] = True
+elif name == "missing_root":
+    data["project"].pop("root_realpath", None)
+elif name == "relative_root":
+    data["project"]["root_realpath"] = "relative/root"
+elif name == "bad_identity":
+    data["project"]["identity"] = "not-a-64-hex-identity"
+elif name == "identity_null":
+    data["project"]["identity"] = None
+elif name == "bad_lifecycle_state":
+    data["lifecycle"]["state"] = "bogus"
+elif name == "lifecycle_null":
+    data["lifecycle"]["state"] = None
+elif name == "runtime_string":
+    data["runtime"] = "bad"
+elif name == "names_bad_field":
+    data.setdefault("names", {})["final"] = 5
+elif name == "lineage_bad_field":
+    data.setdefault("lineage", {})["parent_anchor"] = 5
+elif name == "anchor_bad":
+    data["anchor"] = "bad anchor!"
+elif name == "native_nonstring":
+    data["native"]["session_id"] = 123
+elif name == "native_short":
+    data["native"]["session_id"] = "abc"
+elif name == "native_long":
+    data["native"]["session_id"] = "n" * 300
+else:
+    raise SystemExit("unknown mutation " + name)
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
+}
+
+@test "#1175: session touch refreshes updated_at and last_event_at for the exact active record" {
+  local bound file anchor before rev
+  bound=$(bind_touch_session claude touch-exact-1175)
+  file=$(session_field "$bound" session_file)
+  anchor=$(session_field "$bound" anchor)
+  run env RIG_SESSION_FILE="$file" "$REPO/bin/rig" session-name set --final --json 'touch name'
+  [ "$status" -eq 0 ]
+  age_session_file "$file"
+  before=$(session_identity_snapshot "$file")
+  rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["revision"])' "$file")
+
+  run "$REPO/bin/rig" session touch --agent claude --native-session-id touch-exact-1175 --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+assert data["ok"] is True, data
+assert data["anchor"], data
+assert data["updated_at"].startswith(("2026-", "2025-")), data["updated_at"]
+'
+
+  [ "$(session_identity_snapshot "$file")" = "$before" ]
+  FILE="$file" ANCHOR="$anchor" REV="$rev" python3 - <<'PY'
+import json, os
+data = json.load(open(os.environ["FILE"]))
+assert data["anchor"] == os.environ["ANCHOR"]
+assert data["updated_at"] != "2020-01-02T03:04:05+00:00", data["updated_at"]
+assert data["lifecycle"]["last_event_at"] == data["updated_at"], data["lifecycle"]
+assert data["lifecycle"]["state"] == "active"
+assert data["revision"] == int(os.environ["REV"]) + 1
+PY
+}
+
+@test "#1175: session touch refuses ended, done, malformed, missing, and invalid input without writing" {
+  local bound file anchor before
+  # Missing native binding.
+  run "$REPO/bin/rig" session touch --agent claude --native-session-id touch-missing-1175 --json
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'"reason": "not_found"'* ]] || return 1
+  # Invalid input and malformed OpenCode native ID.
+  run "$REPO/bin/rig" session touch --agent claude --json
+  [ "$status" -eq 3 ]
+  run "$REPO/bin/rig" session touch --agent opencode --native-session-id not-a-slug --json
+  [ "$status" -eq 3 ]
+
+  # Ended record refusal with no write.
+  bound=$(bind_touch_session codex touch-ended-1175)
+  file=$(session_field "$bound" session_file)
+  SESSION_F="$file" python3 -c 'import json,os; p=os.environ["SESSION_F"]; d=json.load(open(p)); d["lifecycle"]["state"]="inactive"; json.dump(d,open(p,"w"),indent=2)'
+  before=$(cksum "$file")
+  run "$REPO/bin/rig" session touch --agent codex --native-session-id touch-ended-1175 --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason": "ended_record"'* && "$output" == *'"no_write": true'* ]] || return 1
+  [ "$before" = "$(cksum "$file")" ]
+
+  # Completed record moved to done/ is refused too.
+  bound=$(bind_touch_session claude touch-done-1175)
+  file=$(session_field "$bound" session_file)
+  run env RIG_SESSION_FILE="$file" "$REPO/bin/rig" session-name set --final --complete --json 'done touch'
+  [ "$status" -eq 0 ]
+  run "$REPO/bin/rig" session touch --agent claude --native-session-id touch-done-1175 --json
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason": "ended_record"'* ]] || return 1
+
+  # A malformed record in the store makes resolution refuse without a write.
+  bound=$(bind_touch_session claude touch-malformed-1175)
+  file=$(session_field "$bound" session_file)
+  before=$(cksum "$file")
+  printf '{broken\n' > "$RIG_DIR/memory/sessions/session-broken-1175.json"
+  run "$REPO/bin/rig" session touch --agent claude --native-session-id touch-malformed-1175 --json
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason": "malformed_record"'* ]] || return 1
+  [ "$before" = "$(cksum "$file")" ]
+  [ "$(cat "$RIG_DIR/memory/sessions/session-broken-1175.json")" = '{broken' ]
+}
+
+@test "#1175: session touch validates the record schema before writing" {
+  local case_name agent native touch_native bound file before
+  while IFS='|' read -r case_name agent native touch_native; do
+    [ -n "$case_name" ] || continue
+    if [ "$touch_native" = "LONG_NATIVE_300" ]; then
+      touch_native=$(python3 -c 'print("n" * 300)')
+    fi
+    bound=$(bind_touch_session "$agent" "$native")
+    file=$(session_field "$bound" session_file)
+    cp "$file" "$TMPDIR/mutate-orig.json"
+    mutate_touch_record "$file" "$case_name"
+    before=$(cksum "$file")
+    run "$REPO/bin/rig" session touch --agent "$agent" --native-session-id "$touch_native" --json
+    if [ "$status" -ne 4 ]; then
+      echo "case $case_name exited $status: $output" >&3
+      return 1
+    fi
+    printf '%s' "$output" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+assert data == {"ok": False, "reason": "malformed_record", "no_write": True}, data
+'
+    if [[ "$output" == *Traceback* ]]; then return 1; fi
+    [ "$before" = "$(cksum "$file")" ]
+    cp "$TMPDIR/mutate-orig.json" "$file"
+  done <<'EOF'
+revision_string|claude|touch-bad-revision-string-1175|touch-bad-revision-string-1175
+revision_bool|claude|touch-bad-revision-bool-1175|touch-bad-revision-bool-1175
+missing_root|claude|touch-bad-root-1175|touch-bad-root-1175
+relative_root|claude|touch-bad-relroot-1175|touch-bad-relroot-1175
+bad_identity|claude|touch-bad-identity-1175|touch-bad-identity-1175
+identity_null|claude|touch-null-identity-1175|touch-null-identity-1175
+bad_lifecycle_state|claude|touch-bad-state-1175|touch-bad-state-1175
+lifecycle_null|claude|touch-null-state-1175|touch-null-state-1175
+runtime_string|claude|touch-bad-runtime-1175|touch-bad-runtime-1175
+names_bad_field|claude|touch-bad-names-1175|touch-bad-names-1175
+lineage_bad_field|claude|touch-bad-lineage-1175|touch-bad-lineage-1175
+anchor_bad|claude|touch-bad-anchor-1175|touch-bad-anchor-1175
+native_nonstring|claude|touch-bad-native-type-1175|touch-bad-native-type-1175
+native_short|claude|touch-bad-native-short-1175|abc
+native_long|claude|touch-bad-native-long-1175|LONG_NATIVE_300
+EOF
+}
+
+@test "#1175: Claude and Codex prompt-submit refresh updated_at after existing resolution" {
+  local agent bound file infile status
+  for agent in claude codex; do
+    bound=$(bind_touch_session "$agent" "touch-prompt-$agent")
+    file=$(session_field "$bound" session_file)
+    age_session_file "$file"
+    infile=$(mktemp)
+    python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","session_id":sys.argv[1],"prompt":"continue"}))' "touch-prompt-$agent" > "$infile"
+    (cd "$REPO" && exec env RIG_AGENT="$agent" bash "$HOOK_DIR/prompt-submit.sh" < "$infile" > "$RUN_OUTPUT_FILE" 2>"$TMPDIR/prompt.err")
+    status=$?
+    rm -f "$infile"
+    [ "$status" -eq 0 ]
+    FILE="$file" python3 - <<'PY'
+import json, os
+data = json.load(open(os.environ["FILE"]))
+assert data["updated_at"] != "2020-01-02T03:04:05+00:00", data["updated_at"]
+assert data["lifecycle"]["last_event_at"] == data["updated_at"], data["lifecycle"]
+assert data["lifecycle"]["state"] == "active"
+PY
+  done
+}
+
+@test "#1175: a failing touch never breaks prompt-submit" {
+  local bound file before attempted infile status
+  bound=$(bind_touch_session codex touch-fail-1175)
+  file=$(session_field "$bound" session_file)
+  age_session_file "$file"
+  before=$(cksum "$file")
+  attempted="$REPO/touch-attempted"
+  printf 'unscoped_legacy=test\n' > "$RIG_DIR/memory/.wrap-needed"
+  cp "$REPO/bin/rig" "$REPO/bin/rig-real"
+  cat > "$REPO/bin/rig" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == session && "${2:-}" == touch ]]; then
+  printf 'attempted\n' > "$(dirname "$0")/../touch-attempted"
+  exit 9
+fi
+exec "$(dirname "$0")/rig-real" "$@"
+SH
+  chmod +x "$REPO/bin/rig"
+  payload='{"hook_event_name":"UserPromptSubmit","session_id":"touch-fail-1175","prompt":"continue"}'
+  infile=$(mktemp)
+  printf '%s' "$payload" > "$infile"
+  # Run under errexit: without the hook's guarded call, a nonzero touch would
+  # abort here instead of continuing to the wrap reminder.
+  (cd "$REPO" && exec env RIG_AGENT=codex bash -e "$HOOK_DIR/prompt-submit.sh" < "$infile" > "$RUN_OUTPUT_FILE" 2>"$TMPDIR/prompt.err")
+  status=$?
+  rm -f "$infile"
+  [ "$status" -eq 0 ]
+  [ -f "$attempted" ]
+  [ "$before" = "$(cksum "$file")" ]
+  grep -Fq 'without running $rig-session-end' "$RUN_OUTPUT_FILE"
+}
+
+@test "#1175: OpenCode touches activity on every prompt admission including already-bound sessions" {
+  command -v node >/dev/null || skip "node is required for the OpenCode prompt-touch test"
+  local project plugin core
+  project="$BATS_TEST_TMPDIR/oc-touch"
+  plugin="$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-session.ts"
+  core="$BATS_TEST_DIRNAME/../templates/project/.opencode/rig-session/core.mjs"
+  mkdir -p "$project/bin" "$project/.rig/memory/sessions"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$project/bin/rig-real"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$project/bin/rig-path.py"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-session-resolve.py" "$project/bin/rig-session-resolve.py"
+  cat > "$project/bin/rig" <<'SH'
+#!/usr/bin/env bash
+printf '%s %s\n' "${1:-}" "${2:-}" >> "$(dirname "$0")/../rig-calls.log"
+exec "$(dirname "$0")/rig-real" "$@"
+SH
+  chmod +x "$project/bin/rig" "$project/bin/rig-real"
+  git -C "$project" init -q
+  git -C "$project" config user.email test@example.com
+  git -C "$project" config user.name Test
+  git -C "$project" commit --allow-empty -q -m initial
+  if ! node --input-type=module - "$plugin" >/dev/null 2>&1 <<'JS'
+import { pathToFileURL } from "node:url"
+const plugin = await import(pathToFileURL(process.argv[2]).href)
+if (!plugin.default) process.exit(1)
+JS
+  then
+    skip "node cannot import TypeScript plugin sources"
+  fi
+  run node --input-type=module - "$plugin" "$project" <<'JS'
+import { readFileSync, readdirSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+const pluginPath = process.argv[2]
+const project = process.argv[3]
+const plugin = (await import(pathToFileURL(pluginPath).href)).default
+const handlers = {}
+const ctx = {
+  location: { directory: project },
+  app: { version: "2.4.2" },
+  session: {
+    get: async () => ({}),
+    hook: (name, fn) => { handlers[name] = fn },
+  },
+}
+await plugin.setup(ctx)
+if (typeof handlers.prompt !== "function") throw new Error("prompt hook not registered")
+const sessionID = "ses_touchmulti12345"
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function waitFor(check, label, timeout = 8000) {
+  const deadline = Date.now() + timeout
+  let lastError = null
+  while (Date.now() < deadline) {
+    try {
+      const value = check()
+      if (value) return value
+    } catch (error) {
+      lastError = error
+    }
+    await sleep(25)
+  }
+  throw new Error("timed out waiting for " + label + (lastError ? ": " + lastError : ""))
+}
+await handlers.prompt({ sessionID })
+const dir = path.join(project, ".rig", "memory", "sessions")
+const recordName = readdirSync(dir).filter((name) => name.startsWith("session-") && name.endsWith(".json"))[0]
+if (!recordName) throw new Error("first prompt did not bind a record")
+const recordPath = path.join(dir, recordName)
+const readRecord = () => JSON.parse(readFileSync(recordPath, "utf8"))
+await waitFor(() => {
+  const current = readRecord()
+  return current.revision >= 2 ? current : null
+}, "first background touch")
+let record = readRecord()
+const anchor = record.anchor
+const revision = record.revision
+const old = "2020-01-02T03:04:05+00:00"
+record.updated_at = old
+record.lifecycle.last_event_at = old
+writeFileSync(recordPath, JSON.stringify(record, null, 2) + "\n")
+await handlers.prompt({ sessionID })
+record = await waitFor(() => {
+  const current = readRecord()
+  return current.updated_at !== old && current.lifecycle.last_event_at !== old ? current : null
+}, "second background touch")
+if (record.lifecycle.last_event_at !== record.updated_at) throw new Error("activity timestamps differ")
+if (record.anchor !== anchor) throw new Error("anchor changed")
+if (record.revision !== revision + 1) throw new Error("revision did not advance once")
+const calls = await waitFor(() => {
+  const lines = readFileSync(path.join(project, "rig-calls.log"), "utf8").trim().split("\n")
+  return lines.filter((line) => line === "session touch").length >= 2 ? lines : null
+}, "second touch invocation")
+const binds = calls.filter((line) => line === "session bind")
+const touches = calls.filter((line) => line === "session touch")
+if (binds.length !== 1) throw new Error("bind ran " + binds.length + " times")
+if (touches.length !== 2) throw new Error("touch ran " + touches.length + " times")
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "#1175: OpenCode prompt admission does not wait for a hung touch" {
+  command -v node >/dev/null || skip "node is required for the OpenCode non-blocking touch test"
+  local project plugin
+  project="$BATS_TEST_TMPDIR/oc-touch-hung"
+  plugin="$BATS_TEST_DIRNAME/../templates/project/.opencode/plugins/rig-session.ts"
+  mkdir -p "$project/bin" "$project/.rig/memory/sessions"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig" "$project/bin/rig-real"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-path.py" "$project/bin/rig-path.py"
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-session-resolve.py" "$project/bin/rig-session-resolve.py"
+  cat > "$project/bin/rig" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == session && "${2:-}" == touch ]]; then
+  printf 'touch-start\n' >> "$(dirname "$0")/../touch-starts.log"
+  sleep 3
+  exit 0
+fi
+exec "$(dirname "$0")/rig-real" "$@"
+SH
+  chmod +x "$project/bin/rig" "$project/bin/rig-real"
+  git -C "$project" init -q
+  git -C "$project" config user.email test@example.com
+  git -C "$project" config user.name Test
+  git -C "$project" commit --allow-empty -q -m initial
+  if ! node --input-type=module - "$plugin" >/dev/null 2>&1 <<'JS'
+import { pathToFileURL } from "node:url"
+const plugin = await import(pathToFileURL(process.argv[2]).href)
+if (!plugin.default) process.exit(1)
+JS
+  then
+    skip "node cannot import TypeScript plugin sources"
+  fi
+  run node --input-type=module - "$plugin" "$project" <<'JS'
+import { existsSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+const plugin = (await import(pathToFileURL(process.argv[2]).href)).default
+const project = process.argv[3]
+const handlers = {}
+const ctx = {
+  location: { directory: project },
+  app: { version: "2.4.2" },
+  session: {
+    get: async () => ({}),
+    hook: (name, fn) => { handlers[name] = fn },
+  },
+}
+await plugin.setup(ctx)
+const sessionID = "ses_hungtouch123456"
+const firstStart = Date.now()
+await handlers.prompt({ sessionID })
+const firstElapsed = Date.now() - firstStart
+if (firstElapsed > 2000) throw new Error("first prompt admission stalled for " + firstElapsed + "ms")
+const secondStart = Date.now()
+await handlers.prompt({ sessionID })
+const secondElapsed = Date.now() - secondStart
+if (secondElapsed > 2000) throw new Error("already-bound prompt admission stalled for " + secondElapsed + "ms")
+const marker = path.join(project, "touch-starts.log")
+const deadline = Date.now() + 3000
+while (Date.now() < deadline && !existsSync(marker)) {
+  await new Promise((resolve) => setTimeout(resolve, 25))
+}
+const starts = readFileSync(marker, "utf8").trim().split("\n").filter(Boolean)
+if (starts.length < 2) throw new Error("hung touch was not spawned for each admission: " + starts.length)
+JS
+  [ "$status" -eq 0 ]
+}
+
+@test "#1175: refreshed activity removes an active session from the stale sweep window" {
+  local bound file anchor
+  cp "$BATS_TEST_DIRNAME/../templates/project/bin/rig-session-reap.py" "$REPO/bin/rig-session-reap.py"
+  chmod +x "$REPO/bin/rig-session-reap.py"
+  bound=$(bind_touch_session opencode ses_touchstale1175)
+  file=$(session_field "$bound" session_file)
+  anchor=$(session_field "$bound" anchor)
+  FILE="$file" python3 - <<'PY'
+import datetime as dt, json, os
+path = os.environ["FILE"]
+data = json.load(open(path))
+old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=40)).isoformat()
+data["created_at"] = old
+data["updated_at"] = old
+data["lifecycle"]["last_event_at"] = old
+data["runtime"]["pid"] = 99999999
+json.dump(data, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
+  run env -u RIG_SESSION_FILE -u RIG_SESSION_ANCHOR -u OPENCODE_SESSION_ID bash -c 'cd "$1" && bin/rig session reap --older-than 7 --dry-run --json' _ "$REPO"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert any(c["anchor"]==sys.argv[1] for c in d["candidates"]), d' "$anchor"
+  run "$REPO/bin/rig" session touch --agent opencode --native-session-id ses_touchstale1175 --json
+  [ "$status" -eq 0 ]
+  run env -u RIG_SESSION_FILE -u RIG_SESSION_ANCHOR -u OPENCODE_SESSION_ID bash -c 'cd "$1" && bin/rig session reap --older-than 7 --dry-run --json' _ "$REPO"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+anchor = sys.argv[1]
+assert not any(c["anchor"] == anchor for c in data["candidates"]), data
+skipped = next(s for s in data["skipped"] if s["anchor"] == anchor)
+assert "too_recent" in skipped["skip_reasons"], skipped
+' "$anchor"
+}

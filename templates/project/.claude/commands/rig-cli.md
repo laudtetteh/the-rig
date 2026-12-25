@@ -89,6 +89,8 @@ unknown options, so an injected `--json` turns a working call into a usage error
 | `session retrofit` | yes | Hook-facing manual rebind. |
 | `session obligation` | yes | Hook-facing marker maintenance. |
 | `session decision` | yes | Emits JSON whether or not `--json` is given. |
+| `session touch` | yes | Refreshes activity timestamps for an exact active session. |
+| `session backfill` | yes | Writes one completed historical record with provenance. |
 | `sprint` | yes | `audit`, `plan`, or `status`. |
 | `task inventory` | yes | Install-manifest task classification. |
 | `pr review-metadata` | yes | Requires caller-fetched `--pr FILE`. |
