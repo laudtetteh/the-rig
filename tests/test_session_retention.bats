@@ -30,7 +30,7 @@ setup() {
 
   cat > "$RIG_SESSION_RETENTION_CODEX_BIN" <<'PY'
 #!/usr/bin/env python3
-import json, os, re, sys
+import json, os, re, select, sys, time
 
 args = sys.argv[1:]
 log = os.environ["FAKE_CALL_LOG"]
@@ -83,31 +83,78 @@ if args[:2] == ["app-server", "generate-json-schema"]:
 
 if args[:1] == ["app-server"]:
     state = load()
-    out = []
-    for line in sys.stdin.read().splitlines():
+    mode = os.environ.get("FAKE_CODEX_APP_SERVER_MODE", "ok")
+
+    def emit(message):
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+    def writer_closed():
+        try:
+            poller = select.poll()
+            poller.register(
+                sys.stdin.fileno(),
+                select.POLLIN | select.POLLHUP | select.POLLERR,
+            )
+            for _, event in poller.poll(0):
+                if event & (select.POLLHUP | select.POLLERR):
+                    return True
+        except Exception:
+            pass
+        return False
+
+    initialized = False
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            break
+        line = line.strip()
+        if not line:
+            continue
         try:
             msg = json.loads(line)
-        except Exception:
+        except ValueError:
+            sys.stderr.write("malformed JSON request\n")
+            sys.exit(2)
+        if msg.get("id") == 1 and msg.get("method") == "initialize":
+            emit({"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "fake"}}})
+            # A single-payload writer closes stdin before reading this response.
+            # Like the real server, stop instead of consuming later buffered lines.
+            if writer_closed():
+                sys.exit(0)
+            if mode == "eof_after_initialize":
+                sys.exit(0)
+            if mode == "malformed_after_initialize":
+                sys.stdout.write("not-json\n")
+                sys.stdout.flush()
+                sys.exit(0)
+            if mode == "hang_after_initialize":
+                time.sleep(30)
+                sys.exit(0)
             continue
-        if msg.get("id") == 1:
-            out.append({"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "fake"}}})
-        elif msg.get("id") == 2:
+        if msg.get("method") == "initialized" and msg.get("id") is None:
+            initialized = True
+            continue
+        if msg.get("id") == 2 and msg.get("method") == "thread/list":
+            if not initialized:
+                emit({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list before initialized"}})
+                continue
             if state.get("error"):
-                out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": state["error"]}})
+                emit({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": state["error"]}})
                 continue
             params = msg.get("params")
             if not isinstance(params, dict) or type(params.get("archived")) is not bool:
-                out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list requires boolean archived"}})
+                emit({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list requires boolean archived"}})
                 continue
             if type(params.get("limit")) is not int or params["limit"] < 1:
-                out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list requires positive limit"}})
+                emit({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "thread/list requires positive limit"}})
                 continue
             cursor = params.get("cursor")
             offset = 0
             if cursor is not None:
                 match = re.fullmatch(r"offset:(\d+)", cursor) if isinstance(cursor, str) else None
                 if not match:
-                    out.append({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "invalid cursor"}})
+                    emit({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "invalid cursor"}})
                     continue
                 offset = int(match.group(1))
             if list_log:
@@ -122,9 +169,8 @@ if args[:1] == ["app-server"]:
             page = rows[offset:offset + page_size]
             next_cursor = "offset:%d" % (offset + page_size) if offset + page_size < len(rows) else None
             clean = [{k: v for k, v in row.items() if k != "archived"} for row in page]
-            out.append({"jsonrpc": "2.0", "id": 2, "result": {"data": clean, "nextCursor": next_cursor}})
-    for row in out:
-        print(json.dumps(row))
+            emit({"jsonrpc": "2.0", "id": 2, "result": {"data": clean, "nextCursor": next_cursor}})
+            continue
     sys.exit(0)
 
 if args[:1] and args[0] in ("archive", "unarchive", "delete"):
@@ -779,6 +825,41 @@ assert [r["id"] for r in d["sessions"]] == ["old-arch"], d["sessions"]
   retention restore --provider codex --older-than 30 --confirm "$TOKEN" --json
   [ "$STATUS" -eq 0 ]
   [ "$(call_log)" = "codex unarchive old-arch" ]
+}
+
+@test "Codex app-server handshake is interactive and reports malformed, EOF, and timeout failures" {
+  codex_sessions '[
+    {"id":"old-1","title":"Old one","updatedAt":"2026-10-01T00:00:00Z"}
+  ]'
+  : > "$FAKE_CODEX_LIST_LOG"
+  retention archive --provider codex --older-than 30 --json
+  [ "$STATUS" -eq 0 ]
+  TOKEN="$(field "$OUT" confirmation_token)"
+  [ -n "$TOKEN" ]
+  [ -s "$FAKE_CODEX_LIST_LOG" ]
+  if grep -Fq 'offset:' "$FAKE_CODEX_LIST_LOG"; then return 1; fi
+
+  : > "$FAKE_CALL_LOG"
+  for mode in eof_after_initialize malformed_after_initialize; do
+    STATUS=0
+    env FAKE_CODEX_APP_SERVER_MODE="$mode" "$CLI" archive --provider codex \
+      --older-than 30 --json >"$OUT_FILE" 2>"$ERR_FILE" || STATUS=$?
+    OUT="$(cat "$OUT_FILE")"
+    ERR="$(cat "$ERR_FILE")"
+    [ "$STATUS" -ne 0 ]
+    [ "$(field "$OUT" error)" = "malformed_provider_output" ]
+  done
+
+  STATUS=0
+  env RIG_SESSION_RETENTION_CODEX_TIMEOUT=0.3 \
+    FAKE_CODEX_APP_SERVER_MODE=hang_after_initialize \
+    "$CLI" archive --provider codex --older-than 30 --json \
+    >"$OUT_FILE" 2>"$ERR_FILE" || STATUS=$?
+  OUT="$(cat "$OUT_FILE")"
+  ERR="$(cat "$ERR_FILE")"
+  [ "$STATUS" -ne 0 ]
+  [ "$(field "$OUT" error)" = "provider_timeout" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
 }
 
 @test "Codex schema-driven thread/list paginates active and archived threads and fails closed on unsupported schema" {

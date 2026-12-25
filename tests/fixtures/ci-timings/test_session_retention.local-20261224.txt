@@ -1,10 +1,10 @@
 # Local focused-run measurement for tests/test_session_retention.bats (#1165)
 # Command: /usr/bin/time -p bats tests/test_session_retention.bats
 # Date: 2026-12-24
-# Host: macOS authoring machine (local, shared/saturated, not hosted CI)
-# Result: 20/20 tests passed; real 354.70 s, user 113.08 s, sys 76.71 s
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 21/21 tests passed; real 202.45 s, user 109.59 s, sys 72.31 s
 # Note: provisional local weight; replace with hosted per-file TAP timing after the first green CI run.
-1..20
+1..21
 ok 1 rig-session-retention is an executable python3 CLI with help
 ok 2 status --json reports distinct absent, unset, malformed, unknown, and set states
 ok 3 status --json reports present codex history settings without claiming a retention policy
@@ -16,15 +16,16 @@ ok 8 Codex delete is explicit, requires UUIDs with --force, and accounts for cas
 ok 9 Codex delete refuses non-UUID ids before any mutation
 ok 10 Codex cascade protection blocks deleting a parent with an active or keep-last descendant
 ok 11 Codex restore selects archived sessions and calls unarchive
-ok 12 Codex schema-driven thread/list paginates active and archived threads and fails closed on unsupported schema
-ok 13 Codex multi-entry provider failure stops immediately and reports completed writes
-ok 14 OpenCode enumerates the complete paginated graph including children and beyond 100 sessions
-ok 15 OpenCode archive, restore, delete, active/current protection, and cascade use the native CLI/API
-ok 16 provider failures and malformed provider output are refused without mutations
-ok 17 missing provider runner is reported as absent and mutations fail cleanly
-ok 18 transcript and SQLite decoys are never read, moved, or modified
-ok 19 installer wires the global helper, global skill, and project command parity without an OpenCode global tier
-ok 20 docs, index, changelog, tips decision, skill, and command state provider limits
-real 354.70
-user 113.08
-sys 76.71
+ok 12 Codex app-server handshake is interactive and reports malformed, EOF, and timeout failures
+ok 13 Codex schema-driven thread/list paginates active and archived threads and fails closed on unsupported schema
+ok 14 Codex multi-entry provider failure stops immediately and reports completed writes
+ok 15 OpenCode enumerates the complete paginated graph including children and beyond 100 sessions
+ok 16 OpenCode archive, restore, delete, active/current protection, and cascade use the native CLI/API
+ok 17 provider failures and malformed provider output are refused without mutations
+ok 18 missing provider runner is reported as absent and mutations fail cleanly
+ok 19 transcript and SQLite decoys are never read, moved, or modified
+ok 20 installer wires the global helper, global skill, and project command parity without an OpenCode global tier
+ok 21 docs, index, changelog, tips decision, skill, and command state provider limits
+real 202.45
+user 109.59
+sys 72.31

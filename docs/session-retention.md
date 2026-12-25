@@ -107,9 +107,12 @@ Codex listing first runs `codex app-server generate-json-schema --out <temp>`
 and checks the installed `v2/ThreadListParams.json` and
 `v2/ThreadListResponse.json` schemas for `archived`, `cursor`, `limit`, and
 `nextCursor`; a missing field fails closed with `schema_unsupported` instead of
-assuming archived threads appear with empty params. It then speaks JSON-RPC to
-`codex app-server --listen stdio://` (`initialize` + `thread/list`) for both
-`archived: false` and `archived: true`, following `nextCursor` pagination.
+assuming archived threads appear with empty params. It then runs an interactive
+line-delimited JSON-RPC session with `codex app-server --listen stdio://`:
+sends `initialize`, waits for the matching response, then sends `initialized`
+and `thread/list` for both `archived: false` and `archived: true`, following
+`nextCursor` pagination. Reads are line-buffered with a bounded timeout, and
+the child is cleaned up/killed on EOF, malformed output, or timeout.
 Codex mutations call the native `codex archive`, `codex unarchive`, and
 `codex delete --force <uuid>` commands.
 
