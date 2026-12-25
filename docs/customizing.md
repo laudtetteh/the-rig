@@ -958,10 +958,26 @@ On upgrade, for each Rig-owned file:
 
 | Condition | What happens |
 |---|---|
-| Dest hash == new template hash | Already up to date — skipped |
+| Dest hash == new template hash | Already up to date — skipped; `.rig/contextual-tips.sh` also promotes an unproven or user-owned entry to `owner=rig` |
 | Dest hash == manifest hash | Unmodified since install — overwritten silently (backup kept) |
 | Dest hash != manifest hash | You've customized it — diff shown, you choose: overwrite / skip |
 | No manifest entry | First upgrade (manifest didn't exist yet) — overwritten silently |
+
+The installer projects the manifest pair as the union of classic flat rows in
+`.rig-manifest` and JSON metadata entries in `.rig-manifest.json`, ignoring
+unsafe relpaths. A missing row present in either half is reported stale, and
+`--repair-stale` removes genuinely missing entries from both halves; a legacy
+flat-only manifest without a JSON sidecar is audited and repaired in place,
+and the repair itself does not create one. Retired artifacts also drop leftover
+rows from both halves when the old path is already missing or archived.
+Wrong-type and symlink entries remain manual-review findings.
+
+An installed file whose bytes already equal the incoming template is treated
+as up to date instead of customized. For `.rig/contextual-tips.sh` this exact
+match also promotes the manifest record to `owner=rig` with current baseline
+metadata, exits 0, and never writes a `.rig-new` sidecar. Content that differs
+is still preserved with a `.rig-new` sidecar unless it matches one of the
+known shipped legacy catalogs with an identical manifest baseline.
 
 Backups are written to `.rig-backup/<timestamp>/` in the project root before any
 overwrite. In stealth or external tracking mode, backups go to
@@ -1512,9 +1528,13 @@ any Rig tooling to do that for you.
 never auto-repaired, including by `--repair-stale` — only a genuinely
 `missing` entry (the tracked path no longer exists at all) is safe to drop
 from the manifest automatically, because removing that entry doesn't touch
-the filesystem. The other three mean something unexpected is sitting at a
-path the manifest expected to be a plain file or directory — for example a
-tracked path that became a symlink, or a symlink whose target vanished.
+the filesystem. The installer's projection uses the union of the flat
+manifest and its JSON companion, so `--repair-stale` drops a missing entry
+from both halves, including flat-only rows the JSON metadata omits; the repair
+itself does not create a sidecar for a legacy flat-only manifest. The other
+three mean something unexpected is sitting at a path the manifest expected to
+be a plain file or directory — for example a tracked path that became a
+symlink, or a symlink whose target vanished.
 Inspect the path by hand, decide whether it's a real customization or
 accidental drift, and either restore the expected artifact type or update the
 manifest entry to match reality before re-running the upgrade.

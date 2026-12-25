@@ -27,7 +27,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 | `--project-name <name>` | string | Project name substituted into templates |
 | `--skip-git-hooks` | — | Skip writing to `.git/hooks/` (stealth + existing Husky setup); without an active Rig `commit-msg` hook, visible guarded agent commits use the limited PreToolUse approval gate |
 | `--recover` | — | Restore an interrupted transaction without applying a new version |
-| `--repair-stale` | — | Repair stale Rig-owned manifest entries when the on-disk file still matches the running template |
+| `--repair-stale` | — | Audit both halves of the manifest pair and drop genuinely missing entries from both; wrong-type and symlink entries still require manual review |
 | `--feature-docs` | — | Install optional feature documentation helpers |
 | `--subagents` | — | Install optional subagent hook support |
 | `--contribute` | — | Enable opt-in contribution helpers |
@@ -389,6 +389,21 @@ it with the current core and the on-demand `rig-rules/` files. Every other brain
 is preserved. A customized (or otherwise unrecognized) brain gets the new core
 written beside it as `CLAUDE.md.rig-new`, plus the exact `diff -u` command to
 merge it yourself; the installer never rewrites the brain itself.
+
+The stale-manifest audit projects the union of the classic flat manifest
+(`$RIG_DIR/memory/.rig-manifest`) and its JSON companion
+(`$RIG_DIR/memory/.rig-manifest.json`), ignoring unsafe relpaths. A missing
+row present in either half is reported stale, and `--repair-stale` removes it
+from both; a legacy flat-only manifest without a JSON sidecar is repaired in
+place and the repair itself does not create one. Retiring a Rig artifact also
+drops its rows from both halves when the old file is already missing or
+archived. Wrong-type and symlink findings still require manual review.
+
+An incoming file whose bytes already equal the installed copy converges
+instead of being reported customized. For `.rig/contextual-tips.sh`, an exact
+template match promotes the manifest record to `owner=rig` with the current
+baseline and exits 0 without writing a `.rig-new` sidecar; differing catalog
+bytes keep the preserve-and-sidecar behavior.
 
 ---
 

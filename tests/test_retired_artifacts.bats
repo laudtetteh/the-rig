@@ -265,6 +265,43 @@ assert not missing, "not restorable by rollback: " + ", ".join(missing)
   [[ "$output" == *"Removed obsolete Rig artifact: .agents/skills/obsolete-probe/SKILL.md (probe skill retired)"* ]] || return 1
 }
 
+@test "upgrade: an already-absent retired artifact drops stale rows from both manifest halves" {
+  local installer
+  installer="$(scratch_installer)"
+  add_retired_row "$installer" "project|.claude/commands/obsolete-absent.md|probe already absent"
+  install_with "$installer" merge
+  [ "$status" -eq 0 ]
+
+  local rel=".claude/commands/obsolete-absent.md"
+  local flat="$TEST_PROJECT/.rig/memory/.rig-manifest"
+  local metadata="$flat.json"
+  mkdir -p "$TEST_PROJECT/.rig/_archive/commands"
+  printf '# archived probe\n' > "$TEST_PROJECT/.rig/_archive/commands/obsolete-absent.md"
+  python3 - "$flat" "$metadata" "$rel" <<'PY'
+import json, sys
+flat, metadata, rel = sys.argv[1:]
+data = json.load(open(metadata, encoding="utf-8"))
+data["entries"][rel] = {
+    "sha256": "deadbeef", "owner": "rig", "source": "claude-native",
+    "type": "file", "mode": "644", "installer_version": "0.0.1",
+}
+json.dump(data, open(metadata, "w", encoding="utf-8"), indent=2, sort_keys=True)
+with open(flat, "a", encoding="utf-8") as fh:
+    fh.write("deadbeef  " + rel + "\n")
+PY
+  [ ! -e "$TEST_PROJECT/$rel" ]
+
+  install_with "$installer" upgrade
+  [ "$status" -eq 0 ]
+  if grep -qF "  $rel" "$flat"; then return 1; fi
+  python3 - "$metadata" "$rel" <<'PY'
+import json, sys
+metadata, rel = sys.argv[1:]
+assert rel not in json.load(open(metadata, encoding="utf-8"))["entries"]
+PY
+  [ -f "$TEST_PROJECT/.rig/_archive/commands/obsolete-absent.md" ]
+}
+
 @test "upgrade: agent-plan reports a no-replacement retirement without changing anything" {
   local installer
   installer="$(scratch_installer)"

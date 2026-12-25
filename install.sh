@@ -1018,6 +1018,195 @@ for e in d.get("future_revision") or []:
   return 0
 }
 
+# Single reader/mutator for the two halves of a manifest pair:
+#   <manifest_file>  classic text rows: "<sha256>  <rel>"
+#   <metadata_file>  JSON companion: {"schema_version":1,"entries":{...},...}
+# Both halves describe one inventory, and either can lag the other (legacy
+# flat-only installs have no JSON sidecar; a partial write can leave a row in
+# one half only). Callers must use this union projection instead of trusting
+# only one half, filter unsafe relpaths, and keep track of whether metadata
+# proved each row.
+#
+# Subcommands:
+#   entries <manifest_file> <metadata_file>
+#       Emit one tab-separated row per safe relpath, sorted:
+#       rel, flat_hash, metadata_present (1|0), recorded_type, carried_to
+#   has <manifest_file> <metadata_file> <rel>
+#       Exit 0 when rel is in either half, 1 otherwise. A raw substring
+#       pre-check avoids spawning Python for every absent retirement row.
+#   remove <manifest_file> <metadata_file> <rel>
+#       Atomically drop rel from every flat row and the JSON entries map.
+#       Missing files stay missing; malformed metadata is never rewritten.
+manifest_pair() {
+  local command="$1"
+  shift
+  if [[ "$command" == has ]]; then
+    local manifest_file="$1" metadata_file="$2" target_rel="$3"
+    if [[ "${_MANIFEST_PAIR_CACHE_MANIFEST:-}" != "$manifest_file" || \
+          "${_MANIFEST_PAIR_CACHE_METADATA:-}" != "$metadata_file" ]]; then
+      _MANIFEST_PAIR_CACHE_MANIFEST="$manifest_file"
+      _MANIFEST_PAIR_CACHE_METADATA="$metadata_file"
+      _MANIFEST_PAIR_CACHE_FLAT=""
+      _MANIFEST_PAIR_CACHE_META=""
+      if [[ -f "$manifest_file" ]]; then
+        _MANIFEST_PAIR_CACHE_FLAT="$(< "$manifest_file")"
+      fi
+      if [[ -f "$metadata_file" ]]; then
+        _MANIFEST_PAIR_CACHE_META="$(< "$metadata_file")"
+      fi
+    fi
+    if [[ "$_MANIFEST_PAIR_CACHE_FLAT" != *"$target_rel"* && \
+          "$_MANIFEST_PAIR_CACHE_META" != *"$target_rel"* ]]; then
+      return 1
+    fi
+  else
+    # A mutating command changes membership, so the next has query must reload.
+    _MANIFEST_PAIR_CACHE_MANIFEST=""
+  fi
+  python3 - "$command" "$@" <<'PYEOF'
+import json, os, stat, sys, tempfile
+
+command = sys.argv[1]
+manifest_file = sys.argv[2] if len(sys.argv) > 2 else ""
+metadata_file = sys.argv[3] if len(sys.argv) > 3 else ""
+target_rel = sys.argv[4] if len(sys.argv) > 4 else ""
+
+
+def is_safe_rel(rel):
+    return (isinstance(rel, str) and bool(rel)
+            and not rel.startswith("/")
+            and ".." not in rel.split("/")
+            and not any(ch in rel for ch in "\t\r\n\0"))
+
+
+def read_flat(path):
+    hashes = {}
+    if not os.path.isfile(path):
+        return hashes
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                stripped = line.rstrip("\n")
+                if not stripped or stripped.lstrip().startswith("#"):
+                    continue
+                fields = stripped.split(None, 1)
+                if len(fields) != 2:
+                    continue
+                digest, rel = fields
+                if not is_safe_rel(rel):
+                    continue
+                hashes.setdefault(rel, digest)
+    except OSError:
+        pass
+    return hashes
+
+
+def read_metadata(path):
+    if not os.path.isfile(path):
+        return {}, {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}, {}
+    if not isinstance(data, dict):
+        return {}, {}
+    entries = data.get("entries")
+    if not isinstance(entries, dict):
+        entries = {}
+    carried = data.get("carried_renames")
+    if not isinstance(carried, dict):
+        carried = {}
+    return entries, carried
+
+
+def atomic_write(path, write_fn):
+    directory = os.path.dirname(path) or "."
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except OSError:
+        mode = None
+    fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            write_fn(fh)
+        if mode is not None:
+            os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+if command == "entries":
+    flat = read_flat(manifest_file)
+    entries, carried = read_metadata(metadata_file)
+    metadata_rels = {
+        rel: entry for rel, entry in entries.items()
+        if is_safe_rel(rel)
+    }
+    for rel in sorted(set(flat) | set(metadata_rels)):
+        entry = metadata_rels.get(rel)
+        recorded_type = ""
+        if isinstance(entry, dict) and isinstance(entry.get("type"), str):
+            recorded_type = entry["type"]
+        carried_to = ""
+        marker = carried.get(rel)
+        if isinstance(marker, dict) and isinstance(marker.get("to"), str):
+            carried_to = marker["to"]
+        metadata_present = "1" if rel in metadata_rels else "0"
+        print("\t".join((rel, flat.get(rel, ""), metadata_present,
+                         recorded_type, carried_to)))
+elif command == "has":
+    if not is_safe_rel(target_rel):
+        raise SystemExit(1)
+    flat = read_flat(manifest_file)
+    if target_rel in flat:
+        raise SystemExit(0)
+    entries, _ = read_metadata(metadata_file)
+    raise SystemExit(0 if target_rel in entries else 1)
+elif command == "remove":
+    if not is_safe_rel(target_rel):
+        raise SystemExit(2)
+    if os.path.isfile(manifest_file):
+        try:
+            with open(manifest_file, encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            lines = []
+        kept = []
+        changed = False
+        for line in lines:
+            stripped = line.rstrip("\n")
+            fields = []
+            if stripped and not stripped.lstrip().startswith("#"):
+                fields = stripped.split(None, 1)
+            if len(fields) == 2 and fields[1] == target_rel:
+                changed = True
+                continue
+            kept.append(line)
+        if changed:
+            def write_flat(fh):
+                fh.writelines(kept)
+            atomic_write(manifest_file, write_flat)
+    if os.path.isfile(metadata_file):
+        try:
+            with open(metadata_file, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("entries"), dict) and \
+           target_rel in data["entries"]:
+            del data["entries"][target_rel]
+            def write_metadata(fh):
+                json.dump(data, fh, indent=2, sort_keys=True)
+                fh.write("\n")
+            atomic_write(metadata_file, write_metadata)
+else:
+    raise SystemExit(2)
+PYEOF
+}
+
 # Audit a manifest's tracked entries against what's actually on disk.
 #
 #   metadata_file  the *.json metadata companion to a .rig-manifest file
@@ -1061,8 +1250,14 @@ for e in d.get("future_revision") or []:
 report_stale_manifest_entries() {
   [[ "$COLLISION_STRATEGY" == upgrade ]] || return 0
   local metadata_file="$1" artifact_root="$2" label="$3" rig_root="${4:-}" managed="${5:-true}"
-  [[ -f "$metadata_file" ]] || return 0
-  local stale_count=0 category stale_rel
+  local manifest_file="${metadata_file%.json}"
+  [[ -f "$metadata_file" || -f "$manifest_file" ]] || return 0
+  local stale_count=0 category stale_rel entries_file
+  entries_file="$(rig_temp_file manifest-pair-entries)" || return 0
+  if ! manifest_pair entries "$manifest_file" "$metadata_file" > "$entries_file"; then
+    rm -f "$entries_file"
+    return 0
+  fi
   while IFS=$'\t' read -r category stale_rel; do
     [[ -n "$stale_rel" ]] || continue
     stale_count=$((stale_count + 1))
@@ -1073,7 +1268,7 @@ report_stale_manifest_entries() {
     UPGRADE_STALE_FILES[${#UPGRADE_STALE_FILES[@]}]="$label:$category:$stale_rel"
     if [[ "$category" == missing ]]; then
       if [[ "$REPAIR_STALE" == true ]]; then
-        repair_stale_manifest_entry "$metadata_file" "${metadata_file%.json}" "$stale_rel"
+        repair_stale_manifest_entry "$metadata_file" "$manifest_file" "$stale_rel"
         info "Repaired stale manifest entry: $label:$stale_rel"
       else
         UPGRADE_STALE_UNREPAIRED_COUNT=$((UPGRADE_STALE_UNREPAIRED_COUNT + 1))
@@ -1084,10 +1279,10 @@ report_stale_manifest_entries() {
       warn "Stale manifest entry requires manual repair ($category): $label:$stale_rel"
       UPGRADE_STALE_UNREPAIRED_COUNT=$((UPGRADE_STALE_UNREPAIRED_COUNT + 1))
     fi
-  done < <(python3 - "$metadata_file" "$artifact_root" "$rig_root" <<'PYEOF'
-import json, os, subprocess, sys
+  done < <(python3 - "$entries_file" "$artifact_root" "$rig_root" <<'PYEOF'
+import os, subprocess, sys
 
-metadata, root, rig_root = sys.argv[1:]
+entries_file, root, rig_root = sys.argv[1:]
 
 def resolve(rel):
     if rel.startswith(".git/hooks/"):
@@ -1103,27 +1298,20 @@ def resolve(rel):
         return os.path.join(rig_root, stripped) if stripped else rig_root
     return os.path.join(root, rel)
 
-try:
-    with open(metadata) as fh:
-        data = json.load(fh)
-except (OSError, ValueError):
-    raise SystemExit(0)
-carried = data.get("carried_renames")
-if not isinstance(carried, dict):
-    carried = {}
-for rel in sorted(data.get("entries", {})):
-    if not isinstance(rel, str) or rel.startswith("/") or ".." in rel.split("/"):
+with open(entries_file, encoding="utf-8") as fh:
+    rows = [line.rstrip("\n").split("\t") for line in fh if line.strip()]
+
+for row in rows:
+    if len(row) != 5:
         continue
-    entry = data["entries"].get(rel)
-    recorded_type = entry.get("type") if isinstance(entry, dict) else None
+    rel, _flat_hash, _metadata_present, recorded_type, carried_to = row
     path = resolve(rel)
 
     if not os.path.lexists(path):
         # Issue #984: an old path that was carried into a successor and then
         # deleted on purpose is not a stale entry. The marker is the record of
         # that move; it stays as an inert audit trail.
-        marker = carried.get(rel)
-        if isinstance(marker, dict) and marker.get("to"):
+        if carried_to:
             continue
         print(f"missing\t{rel}")
         continue
@@ -1132,17 +1320,18 @@ for rel in sorted(data.get("entries", {})):
     if is_symlink:
         if not os.path.exists(path):  # follows the link — False means dangling
             print(f"dangling-symlink\t{rel}")
-        elif recorded_type not in (None, "symlink"):
+        elif recorded_type not in ("", "symlink"):
             print(f"unexpected-symlink\t{rel}")
         continue
 
-    if recorded_type in (None, "missing"):
+    if recorded_type in ("", "missing"):
         continue
     actual_type = "directory" if os.path.isdir(path) else ("file" if os.path.isfile(path) else "other")
     if recorded_type != actual_type:
         print(f"wrong-type\t{rel}")
 PYEOF
   )
+  rm -f "$entries_file"
   if [[ "$managed" == true && "$stale_count" -gt 0 ]]; then
     UPGRADE_STALE_COUNT=$((UPGRADE_STALE_COUNT + stale_count))
   fi
@@ -1157,7 +1346,7 @@ audit_global_stale_manifests() {
   [[ "$COLLISION_STRATEGY" == upgrade && "$DO_GLOBAL" == true ]] || return 0
   local before
 
-  if [[ -f "${GLOBAL_MANIFEST_FILE}.json" ]]; then
+  if [[ -f "${GLOBAL_MANIFEST_FILE}.json" || -f "$GLOBAL_MANIFEST_FILE" ]]; then
     before="$UPGRADE_STALE_COUNT"
     if has_agent "$GLOBAL_AGENT" claude; then
       report_stale_manifest_entries "${GLOBAL_MANIFEST_FILE}.json" "$CLAUDE_DIR" global "" true
@@ -1168,7 +1357,7 @@ audit_global_stale_manifests() {
     fi
   fi
 
-  if [[ -f "${CODEX_GLOBAL_MANIFEST_FILE}.json" ]]; then
+  if [[ -f "${CODEX_GLOBAL_MANIFEST_FILE}.json" || -f "$CODEX_GLOBAL_MANIFEST_FILE" ]]; then
     before="$UPGRADE_STALE_COUNT"
     if has_agent "$GLOBAL_AGENT" codex; then
       report_stale_manifest_entries "${CODEX_GLOBAL_MANIFEST_FILE}.json" "$CODEX_GLOBAL_BASE" codex-global "" true
@@ -1194,43 +1383,9 @@ repair_stale_manifest_entry() {
   if [[ "${#journal_paths[@]}" -gt 0 ]]; then
     journal_manifest_mutation "$manifest_file" "${journal_paths[@]}" || return 1
   fi
-  python3 - "$metadata_file" "$manifest_file" "$rel" <<'PYEOF'
-import json, os, sys, tempfile
-
-metadata_file, manifest_file, rel = sys.argv[1:]
-if os.path.isfile(metadata_file):
-    with open(metadata_file) as fh:
-        data = json.load(fh)
-    entries = data.get("entries", {})
-    if rel in entries:
-        del entries[rel]
-        directory = os.path.dirname(metadata_file) or "."
-        fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
-        try:
-            with os.fdopen(fd, "w") as fh:
-                json.dump(data, fh, indent=2, sort_keys=True)
-                fh.write("\n")
-            os.replace(temporary, metadata_file)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-if os.path.isfile(manifest_file):
-    with open(manifest_file) as fh:
-        lines = fh.readlines()
-    directory = os.path.dirname(manifest_file) or "."
-    fd, temporary = tempfile.mkstemp(prefix=".rig-manifest.", dir=directory, text=True)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            for line in lines:
-                fields = line.rstrip("\n").split(None, 1)
-                if len(fields) == 2 and fields[1] == rel:
-                    continue
-                fh.write(line)
-        os.replace(temporary, manifest_file)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-PYEOF
+  if ! manifest_pair remove "$manifest_file" "$metadata_file" "$rel"; then
+    return 1
+  fi
 }
 
 # The manifest that holds this root's prior baseline. When an override moved
@@ -1413,6 +1568,7 @@ write_manifest_entry() {
   mv "$tmp" "$manifest_file"
   write_manifest_metadata "$hash" "$rel" "$manifest_file" "$artifact_path" \
     "$(manifest_render_values "$rel" "$manifest_file")"
+  _MANIFEST_PAIR_CACHE_MANIFEST=""
 }
 
 # Record the on-disk content of a Rig-owned artifact whose customization this
@@ -6975,6 +7131,36 @@ migrate_contextual_tips_catalog() {
   manifest_hash="$(read_manifest_hash "$rel" "$manifest_file")"
   owner="$(read_manifest_owner "$rel" "$manifest_file")"
 
+  # A symlinked catalog is never adopted or followed.
+  if [[ -L "$dest" ]]; then
+    warn "Customized symlink detected: ${rel}"
+    record_upgrade_result skipped-conflict "$rel"
+    return
+  fi
+
+  # Exact template bytes are not a customization, even when older installs
+  # recorded the catalog as user-owned or lost its manifest entry. Converge by
+  # promoting the manifest record to Rig provenance with the current baseline;
+  # never write a .rig-new sidecar for a file that already matches.
+  if [[ -f "$dest" ]]; then
+    dest_hash="$(sha256_file "$dest")"
+    if [[ -n "$new_hash" && -n "$dest_hash" && "$dest_hash" == "$new_hash" ]]; then
+      if [[ "$owner" == rig && "$manifest_hash" == "$dest_hash" ]]; then
+        info "Up to date: ${rel}"
+        record_upgrade_result up-to-date "$rel"
+        return
+      fi
+      if [[ "$AGENT_DRY_RUN" != true ]]; then
+        write_manifest_entry "$dest_hash" "$rel" "$manifest_file" "$dest"
+      fi
+      local _tips_exact_expected
+      _tips_exact_expected="$(expected_write_descriptor "$src" "$dest" "$base" "$rel")"
+      success "Updated: ${rel}"
+      record_upgrade_result updated "$rel" "" "$_tips_exact_expected"
+      return
+    fi
+  fi
+
   # Already classified by this or a later installer: normal Rig-owned upgrade
   # semantics (unchanged updates in place, a customization is preserved).
   if [[ "$owner" == rig ]]; then
@@ -6984,13 +7170,6 @@ migrate_contextual_tips_catalog() {
 
   if [[ ! -e "$dest" && ! -L "$dest" ]]; then
     copy_file "$src" "$dest" "$base" "$rel"
-    return
-  fi
-
-  # A symlinked catalog is never adopted or followed.
-  if [[ -L "$dest" ]]; then
-    warn "Customized symlink detected: ${rel}"
-    record_upgrade_result skipped-conflict "$rel"
     return
   fi
 
@@ -7949,7 +8128,26 @@ retire_rig_artifact() {
   [[ -n "$root" ]] || return 0
   base="${root%%|*}"; manifest_file="${root#*|}"
   old_path="$base/$old_rel"
-  [[ -e "$old_path" || -L "$old_path" ]] || return 0
+  if [[ ! -e "$old_path" && ! -L "$old_path" ]]; then
+    # The artifact was already removed or archived, but a stale row can still
+    # sit in either half of the manifest pair (legacy upgrades retired the file
+    # before pair cleanup existed). Bookkeeping only: no filesystem path is
+    # touched, and agent-plan stays read-only.
+    manifest_pair has "$manifest_file" "${manifest_file}.json" "$old_rel" || return 0
+    if ! upgrade_manifest_mutation_allowed "$manifest_file" "$old_rel"; then
+      return 0
+    fi
+    if [[ "$AGENT_DRY_RUN" == true ]]; then
+      info "Would drop stale manifest row for retired Rig artifact: $old_rel"
+      return 0
+    fi
+    snapshot_upgrade_metadata
+    if ! repair_stale_manifest_entry "${manifest_file}.json" "$manifest_file" "$old_rel"; then
+      return 1
+    fi
+    info "Dropped stale manifest row for retired Rig artifact: $old_rel"
+    return 0
+  fi
   style="$(retire_style "$layer" "$old_rel" "$new_rel")"
   if [[ "$style" == obsolete ]]; then
     why="$reason"

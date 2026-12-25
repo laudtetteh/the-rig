@@ -1,0 +1,9 @@
+# Provisional local timing for tests/test_contextual_tips_upgrade.bats
+# Date: 2026-12-25 (local 2026-12-24 PT)
+# Head: 41220bdc820ab90bc620e10e3136af45a972a602 (with lane changes uncommitted)
+# Command: time bats tests/test_contextual_tips_upgrade.bats
+# Result: 1..4, all ok
+# Real: 8m53.200s (533.2 s) for 4 tests and 10 installer invocations
+# Host: local, load average 8-14 on 16 cores during the run
+# Local-to-hosted ratio: 3.1x inherited from adjacent install-heavy suites
+# Hosted estimate: 533.2 / 3.1 = 172.0 s, rounded up to 180.0 s
