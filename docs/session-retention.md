@@ -10,8 +10,9 @@ transcript files or SQLite databases (#1165).
 
 ## Provider coverage and limits
 
-Session retention is asymmetric across providers; the helper states these limits
-rather than claiming parity.
+Session retention is asymmetric across providers; the helper reports these
+limits per provider rather than treating them as uniform. See
+`docs/opencode-parity-acceptance-matrix.md` for the provider surface matrix.
 
 | Provider | Delivery | Supported | Limits |
 |---|---|---|---|

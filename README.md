@@ -590,6 +590,7 @@ rather than blocking the whole command.
 ```
 /rig-cli <verb> [args...]  →  run any bin/rig verb as a skill: flags passed verbatim, --help delegated, launchers printed instead of executed
 /rig-sessions  →  list and search this project's Rig session records; `--all` goes machine-wide; `--archive` / `--restore` / `--doctor` / `--legacy` / `--repair` preview before writing
+/rig-session-retention  →  inspect provider retention capabilities, preview/confirm Claude cleanup configuration, and archive/restore/delete Codex and OpenCode sessions with safety protections
 /rig-status   →  project dashboard (branch, active tasks, backlog, recent progress, flags) + one-line health verdict
 /rig-doc-list     →  show docs/INDEX.md without loading full doc files
 /rig-help     →  print all Rig commands with descriptions and key flags

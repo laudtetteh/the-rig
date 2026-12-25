@@ -1577,7 +1577,7 @@ def build_session_plan(provider, action, older_than, keep_last, explicit, now):
             row = sessions_by_id[session_id]
             if action == "restore" and not row["archived"]:
                 continue
-            if action in ("archive", "delete") and row["archived"]:
+            if action == "archive" and row["archived"]:
                 continue
             base_ids.append(session_id)
     else:
@@ -1587,7 +1587,7 @@ def build_session_plan(provider, action, older_than, keep_last, explicit, now):
             if action == "restore":
                 if not session["archived"]:
                     continue
-            else:
+            elif action == "archive":
                 if session["archived"]:
                     continue
             timestamp = session["updated_at"]

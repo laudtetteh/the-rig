@@ -1061,6 +1061,45 @@ assert lines == [
 PY
 }
 
+@test "OpenCode delete includes archived sessions while protecting active and keep-last sessions" {
+  opencode_sessions '[
+    {"id":"ses_arch_one","title":"Archived one","updatedAt":"2026-09-01T00:00:00Z","archived":true},
+    {"id":"ses_arch_two","title":"Archived two","updatedAt":"2026-09-02T00:00:00Z","archived":true},
+    {"id":"ses_live_old","title":"Live old","updatedAt":"2026-10-01T00:00:00Z","archived":false},
+    {"id":"ses_new","title":"New","updatedAt":"2026-12-20T00:00:00Z","archived":false}
+  ]'
+  unset OPENCODE_SESSION_ID
+  retention delete --provider opencode --session ses_arch_one --json
+  [ "$STATUS" -eq 0 ]
+  EXPLICIT_TOKEN="$(field "$OUT" confirmation_token)"
+  printf '%s' "$OUT" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert [row["id"] for row in d["sessions"]] == ["ses_arch_one"], d["sessions"]
+'
+  retention delete --provider opencode --session ses_arch_one --confirm "$EXPLICIT_TOKEN" --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(call_log)" = "opencode session delete ses_arch_one" ]
+
+  : > "$FAKE_CALL_LOG"
+  retention delete --provider opencode --older-than 30 --keep-last 1 --json
+  [ "$STATUS" -eq 0 ]
+  TOKEN="$(field "$OUT" confirmation_token)"
+  printf '%s' "$OUT" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert sorted(row["id"] for row in d["sessions"]) == ["ses_arch_two", "ses_live_old"], d["sessions"]
+reasons = {row["id"]: set(row["reasons"]) for row in d["protected"]}
+assert "keep_last" in reasons["ses_new"], reasons
+'
+  retention delete --provider opencode --older-than 30 --keep-last 1 --confirm "$TOKEN" --json
+  [ "$STATUS" -eq 0 ]
+  LOG="$(call_log)"
+  printf '%s\n' "$LOG" | grep -Fq 'opencode session delete ses_arch_two'
+  printf '%s\n' "$LOG" | grep -Fq 'opencode session delete ses_live_old'
+  if printf '%s\n' "$LOG" | grep -Fq 'ses_new'; then return 1; fi
+}
+
 @test "provider failures and malformed provider output are refused without mutations" {
   printf '{"sessions":[]}\n' > "$FAKE_CODEX_STATE"
   printf '[]\n' > "$FAKE_OPENCODE_STATE"

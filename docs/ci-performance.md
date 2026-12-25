@@ -4,8 +4,8 @@ Issue #1077 set one numeric acceptance clause for the hosted gate: p50 per-PR
 wall time, dispatch to green `ci gate` with queue wait included, at or under 15
 minutes. The shard recalibration merged as #1104 (`f30590e`) on
 2026-12-13T10:41:23Z with a 19-shard plan whose slowest planned shard was then
-782.3 s; seven later test files raised the live table to 212 files and
-15,584.2 s, and the slowest shard on the current 19-shard plan is 820.3 s.
+782.3 s; later test waves raised the live table to 220 files and
+16,234.7 s, and the slowest shard on the current 19-shard plan is 854.6 s.
 The owner's 2026-12-15 decision amended the acceptance to the measured floor
 after the single-wave repack could not fit under 900 s per job (see
 [Single-wave repack and amended acceptance](#single-wave-repack-and-amended-acceptance-2026-12-15)).
@@ -115,7 +115,7 @@ minutes. Run 49125745288 is the clean example: 15 shards and 5 macOS legs start
 at 0.3–0.5 min, macOS legs end at 10.8–13.8 min, and shards 0, 1, 2 and 18
 start at 10.8–11.6 min and end at 22.7–24.7 min.
 
-So the gate is two waves, not one: the 820.3 s planned maximum on the live
+So the gate is two waves, not one: the 854.6 s planned maximum on the live
 plan is the *work* inside a shard, while the gate's floor is roughly twice
 that, because four shards cannot start until the macOS legs release their
 slots. Individual jobs finish inside 15 minutes; the run does not.
@@ -150,11 +150,16 @@ unmeasured.
 
 ## Single-wave repack and amended acceptance (2026-12-15)
 
+The table and arithmetic below are the **2026-12-15 snapshot** (`212 files`,
+`15,584.2 s`, `820.3 s` planned maximum). At v1.42.0 the live 19-shard table is
+`220 files`, `16,234.7 s`, with an `854.6 s` planned maximum; re-measure before
+changing shapes rather than treating the snapshot as current.
+
 The owner's 2026-12-15 decision asked for one wave: at most 20 long jobs with
 every job under 900 s, re-measured, and explicitly allowed amending the
 acceptance to the measured floor if that cannot be built.
 
-It cannot be built on the live table (212 files, 15,584.2 s):
+It cannot be built on the live table at that snapshot (212 files, 15,584.2 s):
 
 | Plan | Shards | macOS legs | Long jobs | Max planned shard |
 |---|---|---|---|---|

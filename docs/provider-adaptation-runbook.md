@@ -687,8 +687,9 @@ to what happened and record every divergence.
   keeps saying "delivered" after the code stopped doing it.
 - **Do not publish a provider row before its Pass 4 evidence exists.** A
   partial row names exactly what is missing (session binding, wrap, subagent
-  control), not a category that is half delivered. No pass creates full parity;
-  each surface ships or stays gated on its own.
+  control), not a category that is half delivered. Each surface ships or stays
+  gated on its own with per-provider limits stated plainly; see the OpenCode
+  parity acceptance matrix.
 
 ---
 

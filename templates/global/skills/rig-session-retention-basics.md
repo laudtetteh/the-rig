@@ -73,7 +73,7 @@ the same contract and states the project-tier limitation.
   `opencode.json(c)` from this skill.
 - Never pass a guessed session ID or a `--confirm` token the user did not
   approve.
-- Never claim full cross-provider parity: Claude is config-only; Codex uses
+- Keep per-provider limits explicit (see the repository's OpenCode parity acceptance matrix): Claude is config-only; Codex uses
   schema-checked app-server listing plus CLI `archive`/`unarchive`/`delete
   --force <uuid>` without a documented retention policy; OpenCode is
   project-tier with paginated API listing, `PATCH archived` archive/restore,
