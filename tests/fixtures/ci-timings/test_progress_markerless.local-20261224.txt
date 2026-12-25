@@ -1,0 +1,23 @@
+# Local focused-run measurement for tests/test_progress_markerless.bats (#1172)
+# Command: /usr/bin/time -p bats tests/test_progress_markerless.bats
+# Date: 2026-12-24
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 14/14 tests passed; real 45.68 s, user 21.58 s, sys 15.48 s
+1..14
+ok 1 post-commit appends stub to markerless log above first dated entry outside fences
+ok 2 post-commit preserves CRLF and legacy bracketed entries in markerless log
+ok 3 post-commit keeps marker behavior on the fresh template
+ok 4 post-commit appends after header when markerless log has no dated entries
+ok 5 post-commit deduplicates an existing SHA in a markerless log
+ok 6 post-commit appends SID suffix to markerless stubs
+ok 7 post-commit fails closed on symlink PROGRESS with a precise warning
+ok 8 post-commit fails closed on non-regular PROGRESS with a precise warning
+ok 9 post-commit fails closed on unreadable PROGRESS with a precise warning
+ok 10 post-commit fails closed on malformed PROGRESS with a precise warning
+ok 11 PostToolUse fallback appends stub to markerless log and logs the stub line
+ok 12 Codex PostToolUse surface uses the same markerless append contract
+ok 13 PostToolUse fallback deduplicates an existing SHA in a markerless log
+ok 14 PostToolUse fallback fails closed on symlink, non-regular, and malformed PROGRESS
+real 45.68
+user 21.58
+sys 15.48
