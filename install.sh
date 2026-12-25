@@ -231,7 +231,7 @@ is_rig_owned() {
     return 0
   fi
   case "$rel" in
-    bin/rig|bin/rig-vibe|bin/rig-path.py|bin/rig-session-name.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
+    bin/rig|bin/rig-vibe|bin/rig-session-retention|bin/rig-path.py|bin/rig-session-name.py|bin/rig-connector-preflight|bin/rig-sprint|bin/rig-tab-title-watch|bin/rig-watch-board.py|bin/rig-session-resolve.py|bin/rig-session-index.py|bin/rig-session-archive.py|bin/rig-session-reap.py|bin/rig_project_roots.py|bin/rig-snapshot.py|bin/rig-tracker-config.py|bin/rig-config|bin/rig-capture|\
     .claude/hooks/*|\
     .claude/commands/*|\
     .claude/agents/*|\
@@ -9291,6 +9291,36 @@ PYEOF
   else
     warn "Skipped the voice CLI due to a conflicting destination; voice injection will be unavailable."
   fi
+
+  # ── Session-retention CLI (#1165) ─────────────────────────────────────────
+  # Standalone helper following the rig-vibe multi-root pattern: byte-equal
+  # across the Claude, Codex, and project bin roots. No provider wrapper
+  # re-implements the policy or session adapters.
+  _claude_sr_rel="bin/rig-session-retention"
+  _claude_sr_dest="$CLAUDE_DIR/$_claude_sr_rel"
+  if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+    _copy_global_file_upgrade "$GLOBAL_TEMPLATES/bin/rig-session-retention" \
+      "$_claude_sr_dest" "$CLAUDE_DIR" "$_claude_sr_rel" "$GLOBAL_MANIFEST_FILE"
+    if [[ "$AGENT_DRY_RUN" != true && -f "$_claude_sr_dest" && ! -L "$_claude_sr_dest" ]]; then
+      chmod +x "$_claude_sr_dest"
+      if upgrade_report_enabled; then
+        record_report_artifact "refresh" "$CLAUDE_DIR" "$_claude_sr_rel" \
+          "" "" "" "$(sha256_file "$_claude_sr_dest")" \
+          "$(manifest_artifact_mode "$_claude_sr_dest")" "file" ""
+      fi
+    fi
+  elif guard_destination_before_write "$CLAUDE_GUARD_BASE" "$_claude_sr_dest" "$_claude_sr_rel"; then
+    if [[ "$AGENT_DRY_RUN" != true ]]; then
+      mkdir -p "$CLAUDE_DIR/bin"
+      cp "$GLOBAL_TEMPLATES/bin/rig-session-retention" "$_claude_sr_dest"
+      chmod +x "$_claude_sr_dest"
+      success "Created $_claude_sr_rel"
+      write_manifest_entry "$(sha256_file "$_claude_sr_dest")" \
+        "$_claude_sr_rel" "$GLOBAL_MANIFEST_FILE" "$_claude_sr_dest"
+    fi
+  else
+    warn "Skipped the session-retention CLI due to a conflicting destination."
+  fi
   if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
     _copy_global_file_upgrade "$GLOBAL_TEMPLATES/rig/VIBE.md" "$CLAUDE_DIR/VIBE.md" \
       "$CLAUDE_DIR" "VIBE.md" "$GLOBAL_MANIFEST_FILE"
@@ -9431,6 +9461,34 @@ PYEOF
       fi
     else
       warn "Skipped the Codex voice CLI due to a conflicting destination."
+    fi
+
+    # ── Codex session-retention CLI (#1165) ────────────────────────────────
+    _codex_sr_rel="${CODEX_GLOBAL_REL_PREFIX}bin/rig-session-retention"
+    _codex_sr_dest="$CODEX_GLOBAL_BASE/$_codex_sr_rel"
+    if [[ "$COLLISION_STRATEGY" == "upgrade" ]]; then
+      _copy_global_file_upgrade "$GLOBAL_TEMPLATES/bin/rig-session-retention" \
+        "$_codex_sr_dest" "$CODEX_GLOBAL_BASE" "$_codex_sr_rel" \
+        "$CODEX_GLOBAL_MANIFEST_FILE"
+      if [[ "$AGENT_DRY_RUN" != true && -f "$_codex_sr_dest" && ! -L "$_codex_sr_dest" ]]; then
+        chmod +x "$_codex_sr_dest"
+        if upgrade_report_enabled; then
+          record_report_artifact "refresh" "$CODEX_GLOBAL_BASE" "$_codex_sr_rel" \
+            "" "" "" "$(sha256_file "$_codex_sr_dest")" \
+            "$(manifest_artifact_mode "$_codex_sr_dest")" "file" ""
+        fi
+      fi
+    elif guard_destination_before_write "$CODEX_GLOBAL_BASE" "$_codex_sr_dest" "$_codex_sr_rel"; then
+      if [[ "$AGENT_DRY_RUN" != true ]]; then
+        mkdir -p "$CODEX_GLOBAL_ROOT/bin"
+        cp "$GLOBAL_TEMPLATES/bin/rig-session-retention" "$_codex_sr_dest"
+        chmod +x "$_codex_sr_dest"
+        success "Created $_codex_sr_rel"
+        write_manifest_entry "$(sha256_file "$_codex_sr_dest")" \
+          "$_codex_sr_rel" "$CODEX_GLOBAL_MANIFEST_FILE" "$_codex_sr_dest"
+      fi
+    else
+      warn "Skipped the Codex session-retention CLI due to a conflicting destination."
     fi
 
     _codex_vibe_doc_rel="$(codex_global_rel ".agents/rig/VIBE.md")"
@@ -10536,6 +10594,14 @@ PYEOF
     fi
     refresh_executable_manifest_entry "$TARGET/bin/rig-vibe" "bin/rig-vibe"
   fi
+  if [[ -f "$GLOBAL_TEMPLATES/bin/rig-session-retention" ]]; then
+    copy_file "$GLOBAL_TEMPLATES/bin/rig-session-retention" \
+      "$TARGET/bin/rig-session-retention" "$TARGET" "bin/rig-session-retention"
+    if [[ "$AGENT_DRY_RUN" != true && -f "$TARGET/bin/rig-session-retention" && ! -L "$TARGET/bin/rig-session-retention" ]]; then
+      chmod +x "$TARGET/bin/rig-session-retention"
+    fi
+    refresh_executable_manifest_entry "$TARGET/bin/rig-session-retention" "bin/rig-session-retention"
+  fi
   if [[ -f "$GLOBAL_TEMPLATES/rig/VIBE.md" ]]; then
     if [[ "$RIG_TRACKING" == "external" || "$RIG_TRACKING" == "stealth" ]]; then
       _vibe_doc_dest="$EXTERNAL_RIG_DIR/VIBE.md"
@@ -11285,6 +11351,7 @@ PYEOF
         # enumeration above cannot see it. Name it explicitly; do not add a
         # bin/rig* glob, for the over-exclusion reason above.
         [[ -f "$GLOBAL_TEMPLATES/bin/rig-vibe" ]] && _stealth_exclude "bin/rig-vibe"
+        [[ -f "$GLOBAL_TEMPLATES/bin/rig-session-retention" ]] && _stealth_exclude "bin/rig-session-retention"
         finish_direct_writer_report
       else
         info "Skipped stealth .git/info/exclude update due to a conflicting destination."

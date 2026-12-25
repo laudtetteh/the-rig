@@ -30,6 +30,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`uninstall.md`](uninstall.md) | `rig uninstall`: the dry-run plan, `--confirm <plan_sha256>` quarantine-first actuator, flags, exit codes, evidence rules (baseline + manifest, no guessing), `--keep-data`, external tracking, and what remains open on #1075 |
 | [`rig-tips.md`](rig-tips.md) | Rig tips: delivery providers, the `--list`/`--show`/`--reset` entry points, controls, the trigger model, and the per-command coverage matrix (#722) |
 | [`rig-vibe.md`](rig-vibe.md) | The machine-wide voice: state file and fallback, `rig-vibe` CLI, the cast and intensity contract, and per-provider injection (#1074) |
+| [`session-retention.md`](session-retention.md) | Provider-native session retention: `rig-session-retention` CLI, Claude user-level `cleanupPeriodDays` config safety, Codex/OpenCode archive/restore/delete limits, and token-bound preview/confirm (#1165) |
 | [`command-prefix-audit.md`](command-prefix-audit.md) | Per-reference decisions for the #715 public command and skill prefix migration |
 | [`rig-dir-path-audit.md`](rig-dir-path-audit.md) | Line-level root decisions for unambiguous paths in shipped guidance (#720) |
 | [`decisions.md`](decisions.md) | Key design decisions with rationale and tradeoffs — read before changing core behaviour |
