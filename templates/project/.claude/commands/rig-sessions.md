@@ -66,8 +66,9 @@ ambiguous, malformed, and cross-project records are refused with no write. The
 OpenCode session plugin spawns `touch` in the background on every prompt
 admission, including already-bound sessions, and never awaits it; a hung touch
 is killed after a bounded timeout and cannot delay prompt admission.
-`prompt-submit.sh` calls it best-effort for Claude and Codex after exact
-resolution. Failures never block the prompt or change its context.
+`prompt-submit.sh` calls it synchronously as best effort for Claude and Codex
+after exact resolution; a nonzero result is ignored and does not change the
+context, though a slow touch shares the hook's time budget.
 
 ## Confirm
 

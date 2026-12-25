@@ -27,9 +27,9 @@ logic or edit provider state by hand.
 | Codex | `status --json`; schema-checked `codex app-server` `thread/list` (`archived` filter + `nextCursor` pagination); archive/restore/delete through `codex archive` / `unarchive` / `delete --force <uuid>` | No documented age-based retention policy; `history.persistence` and `history.max_bytes` target `history.jsonl`, not session retention; delete requires a UUID and refuses non-UUID ids before mutation |
 | OpenCode | `status --json`; paginated `opencode api GET /api/session` + `/api/session/active` covering archived and child sessions; archive/restore through `PATCH /api/session/<id>` with `{"archived":true\|false}`; delete through `opencode session delete` | No documented retention config key; Rig does not own or write `opencode.json(c)`; delete cascades child sessions; OpenCode project-tier delivery only, with no Rig global tier |
 
-Do not describe the providers as having full parity. Claude is configuration
+Keep each provider's limits explicit instead of collapsing them into one capability claim. Claude is configuration
 only; Codex and OpenCode expose native archive/restore/delete without a
-documented retention-policy setting.
+documented retention-policy setting. See the repository's OpenCode parity acceptance matrix.
 
 ## Routes
 
@@ -88,4 +88,4 @@ exit codes: 0 success, 2 usage, 3 refused/confirmation mismatch, 4 provider
 failure/unavailable (including missing required Codex app-server schema fields,
 which fail closed), 5 config or backup I/O. On a refusal or partial provider
 failure, report the reason, `executed`, and stop. Never read provider transcript
-files or SQLite databases, and never claim full cross-provider parity.
+files or SQLite databases, and keep per-provider limits explicit (see the repository's OpenCode parity acceptance matrix).

@@ -10,7 +10,7 @@
 #   claude  https://code.claude.com/docs/en/commands ("All commands" table,
 #           including bundled skills and every alias) and
 #           https://code.claude.com/docs/en/slash-commands ("Resolve skills
-#           that share a name"). Reviewed 2026-12-09 against Claude Code 2.1.340.
+#           that share a name"). Reviewed 2026-12-25 against Claude Code 2.1.358.
 #           Entries marked "superset" are names Claude Code documents or once
 #           shipped that the current table no longer lists; they stay reserved
 #           so a re-introduced built-in cannot shadow a Rig name.
@@ -19,7 +19,7 @@
 #           kebab-case plus each strum to_string/serialize alias. This is a
 #           deliberate superset: a variant renamed by to_string keeps its
 #           kebab-case name here too. The new /dot variant is included.
-#           Reviewed 2026-12-09 against rust-v0.177.0-alpha.1.
+#           Reviewed 2026-12-25 against rust-v0.180.0.
 #   opencode (V2) has no reviewed built-in command inventory, so this file has
 #           no "opencode" section. OpenCode V2 does ship TUI built-ins, but a
 #           project command is addressed by its own name: an unknown name
@@ -78,6 +78,7 @@ claude desktop
 claude diff
 claude doctor
 claude effort
+claude eval-builder
 claude exit
 claude export
 # superset: historical name; kept so a re-introduced built-in cannot collide
@@ -229,6 +230,7 @@ codex model
 codex multi-agents
 codex new
 codex permissions
+codex persistent
 codex pet
 codex pets
 codex plan
