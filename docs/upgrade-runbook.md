@@ -116,6 +116,14 @@ there, so it is treated as `ours` with a note in the conflict report.
 | `--strategy agent-plan` | No | One JSON plan | `0` success, `3` refused, anything else fatal |
 | `--strategy agent-upgrade` | Yes, safe and convergeable actions | One JSON result plus `report_path` / `rollback_id` when a mutation occurred | `0` success, `3` refused, anything else fatal |
 
+For a combined-layer run, `agent-upgrade` prefers the project `report_path`
+when the project layer wrote a report and falls back to the global report at
+`$HOME/.rig/upgrade-reports/<rollback_id>.json` (with that report's
+`rollback_id`) when only the global layer mutated. On a `--global-only` run it
+always reports the global report and its `rollback_id`. Both fields are absent
+only when no report was written (for example `agent-plan`, a converged no-op
+run, or a first global install).
+
 `agent-plan` writes no upgrade report and takes no preflight snapshot. It is
 provably read-only.
 
@@ -148,8 +156,9 @@ tracking, or the external directory named by `.rigpath` for `external` /
 
 | Artifact | Path | Written when |
 |---|---|---|
-| Upgrade report | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` mutation; never by `agent-plan` |
-| Report metadata | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` | Beside the report; holds the pre-run manifest pair and `$RIG_DIR/VERSION` |
+| Project upgrade report | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` mutation in the project layer; never by `agent-plan` |
+| Global upgrade report | `$HOME/.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` mutation in the global layer; never by `agent-plan` or a first global install |
+| Report metadata | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` (project) or `$HOME/.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` (global) | Beside the report. Project metadata holds the pre-run project manifest pair, `.rig-manifest.after.json`, and `$RIG_DIR/VERSION`. Global metadata holds `claude/` and `codex/` subdirectories, each with that provider's pre-run manifest pair (`.rig-global-manifest`, `.rig-global-manifest.json`) and post-run `.after` pair (`.rig-global-manifest.after`, `.rig-global-manifest.after.json`); it has no `VERSION` file |
 | Conflict reports | `$RIG_DIR/upgrade-conflicts/YYYYMMDD_HHMMSS_PID/` | One directory per run; one bounded JSON file per affected artifact |
 | Backup transaction | `<base>/.rig-backup/.in-progress/` while running, renamed to a timestamped directory after the layer commits | `upgrade` / `agent-upgrade` writes |
 | Layer decision | `$HOME/.rig-backup/.layer-in-progress/` for global writes or `<project>/.rig-backup/.layer-in-progress/` for project writes, removed after recovery or finalization | Coordinates all bases in one layer |
@@ -174,6 +183,16 @@ The report is a rollback contract, not a log:
   snapshot, and the pre-run metadata snapshot.
 - A run that changed nothing writes no report, because there is nothing to roll
   back to.
+- `changes[]` is the complete rollback set, not only manifest-tracked
+  artifacts. It also records direct writes and `.rig-new` sidecars written
+  beside preserved files (for example `.claude/CLAUDE.md.rig-new`) that stay
+  out of the manifest. In the agent result, `artifacts[]` and `summary` count
+  manifest-classified artifacts only, so such a sidecar appears in the report's
+  `changes[]` without a matching `summary` or `artifacts[]` row. The global
+  report's `roots.<provider>.artifact_count` counts every `changes[]` entry
+  for that root, including sidecars. Reconcile totals by comparing `changes[]`
+  (all filesystem mutations) with the mutating `summary` counters plus these
+  report-only entries.
 
 Reports and conflict reports are ignored inside repo-tracked installs through
 `$RIG_DIR/.gitignore` (`/upgrade-reports/`, `/upgrade-conflicts/`). In `repo`
