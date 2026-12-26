@@ -330,12 +330,18 @@ assert "Rig voice:" not in ctx, ctx[:400]
   [[ "$CONTEXT" != *'$rig-session-end'* ]] || return 1
 
   # Legacy/unscoped content still warns even when another anchor shares the marker.
-  printf 'anchor=%s\nunscoped_progress=abc123\n' "$codex_anchor" > "$marker"
+  printf 'anchor=%s\nunscoped_legacy=abc123\n' "$codex_anchor" > "$marker"
   session_start_context claude '{"source":"startup","session_id":"claude-start-1170"}'
   [[ "$CONTEXT" == *"without running /rig-session-end"* ]] || return 1
-  printf 'anchor=%s\nunscoped_progress=abc123\n' "$claude_anchor" > "$marker"
+  printf 'anchor=%s\nunscoped_legacy=abc123\n' "$claude_anchor" > "$marker"
   codex_adapter_context '{"hook_event_name":"SessionStart","source":"startup","session_id":"codex-start-1170"}'
   [[ "$CONTEXT" == *'Run $rig-session-end now'* ]] || return 1
+  # A project-only unscoped_progress reminder is non-blocking and warns neither session.
+  printf 'unscoped_progress=abc123\n' > "$marker"
+  session_start_context claude '{"source":"startup","session_id":"claude-start-1170"}'
+  [[ "$CONTEXT" != *"without running /rig-session-end"* ]] || return 1
+  codex_adapter_context '{"hook_event_name":"SessionStart","source":"startup","session_id":"codex-start-1170"}'
+  [[ "$CONTEXT" != *'$rig-session-end'* ]] || return 1
   # An empty legacy marker still warns.
   : > "$marker"
   prompt_context_payload claude '{"hook_event_name":"UserPromptSubmit","session_id":"claude-start-1170","prompt":"hi"}'

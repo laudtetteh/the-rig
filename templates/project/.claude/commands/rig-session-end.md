@@ -2560,7 +2560,25 @@ printf '%s\n' "$WRAP_CLEAR_JSON"
 "$REPO/bin/rig" session-name set --final --complete "$CONFIRMED_NAME"
 ```
 
-If the clear reports `legacy_preserved:true`, report that a project reminder remains.
+Evaluate the clear's `remaining_classification` before its boolean flags:
+- If `remaining_classification` is `other` or `legacy`, first report that
+  another session's pending wrap or an unadopted legacy reminder remains and
+  name its classification; do not delete it and do not describe the marker as
+  cleared. If `project_reminder_remaining:true` is also present, mention the
+  non-blocking project reminder separately after that pending obligation.
+- If `remaining_classification` is `project` (and no `other`/`legacy`
+  obligation remains), the exact session wrap obligation is cleared. Report
+  only a non-blocking project reminder that unscoped auto-logged PROGRESS
+  entries still need expansion, and include
+  `"$REPO/bin/rig" session obligation status --json` as the inspect/recovery
+  command. Do not report it as a missing-wrap warning.
+- If `remaining_classification` is `none`, report the exact marker as cleared.
+If the clear reports `legacy_preserved:true` with `remaining_classification`
+`legacy` or `other`, apply the first clause above rather than the project-only
+message. If the clear refuses with `legacy_adoption_required`, run
+`"$REPO/bin/rig" session obligation status --json`, show the classification and
+hint, and either use the explicit `--adopt-legacy` path only for an unchanged
+legacy marker or report the refusal and recovery command.
 If it reports `owned_progress_unexpanded`, leave the session active, expand that
 entry, refresh the snapshot under a new workflow lock, and retry. A continuation
 name covers work since the parent wrap; the parent remains complete. Never write the
@@ -2630,12 +2648,19 @@ rm -f "$RIG_DIR/memory/.compact-checkpoint-${PPID}.md" 2>/dev/null || true
 ```
 
 Log the exact scoped wrap obligation as cleared. Report `.wrap-needed` as
-cleared only when the marker is gone; otherwise report the remaining project
-or other-session reminder. Log the compact checkpoint and UUID sentinel cleanup.
+cleared only when `remaining_classification` is `none`; for `project` report
+only the non-blocking project reminder, for `other` name another session's
+pending wrap, and for `legacy` report the unadopted legacy reminder. Never
+report another session's or project-only marker as a missing wrap. Log the
+compact checkpoint and UUID sentinel cleanup.
 
 `.wrap-needed` may contain multiple `anchor=` entries. The exact-session clear
 removes only the current anchor and deletes the reminder only when no scoped or
-unadopted legacy obligation remains.
+unadopted legacy obligation remains. `"$REPO/bin/rig" session obligation status
+--json` classifies markers as `current`, `legacy`, `other`, `project`, or `none`;
+only `current` and `legacy` trigger the missing-wrap warning. A
+`project` marker holds only unscoped progress reminder lines and is
+non-blocking; the next exact wrap clears it once untagged stubs are expanded.
 The workflow lock release after the snapshot update signals to concurrent
 sessions that wrap memory housekeeping is complete. The snapshot writer clears
 its own short-lived write marker.

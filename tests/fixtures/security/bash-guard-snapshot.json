@@ -319,9 +319,9 @@
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
   {
-   "command": "[[ -n \"${POST_MERGE_ACK_SHA:-}\" ]] || {\n  echo \"No verified merge SHA to acknowledge.\" >&2\n  exit 1\n}\nif [[ -n \"${POST_MERGE_SESSION_ANCHOR:-}\" ]]; then\n  ACK_SESSION_JSON=$(\"$REPO/bin/rig\" session resolve --json) || {\n    echo \"Exact session resolution changed; merge reminder retained.\" >&2\n    exit 1\n  }\n  ACK_SESSION_ANCHOR=$(printf '%s' \"$ACK_SESSION_JSON\" | \\\n    python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n  [[ \"$ACK_SESSION_ANCHOR\" == \"$POST_MERGE_SESSION_ANCHOR\" ]] || {\n    echo \"Session owner changed; merge reminder retained.\" >&2\n    exit 1\n  }\n  if [[ -e \"$RIG_DIR/memory/.post-merge-pending\" || -L \"$RIG_DIR/memory/.post-merge-pending\" ]]; then\n    \"$REPO/bin/rig\" session obligation clear --kind post-merge \\\n      --merge-sha \"$POST_MERGE_ACK_SHA\" --json || {\n        echo \"Exact merge acknowledgement refused; the newer or differently owned reminder remains pending.\" >&2\n        exit 1\n      }\n  else\n    ACK_SESSION_FILE=$(printf '%s' \"$ACK_SESSION_JSON\" | \\\n      python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_file\") or \"\")')\n    ACK_PENDING=$(SESSION_F=\"$ACK_SESSION_FILE\" python3 -c '\nimport json,os\nd=json.load(open(os.environ[\"SESSION_F\"]))\nprint(\"true\" if d.get(\"obligations\",{}).get(\"post_merge\",{}).get(\"pending\") is True or d.get(\"flags\",{}).get(\"post_merge_pending\") is True else \"false\")') || exit 1\n    [[ \"$ACK_PENDING\" == false ]] || {\n      echo \"Session still records a pending merge but its marker is missing; stop for recovery.\" >&2\n      exit 1\n    }\n    echo \"No post-merge marker; exact session has no pending merge obligation.\"\n  fi\nelse\n  echo \"Exact session identity unavailable; merge reminder retained for recovery.\"\nfi",
+   "command": "[[ -n \"${POST_MERGE_ACK_SHA:-}\" ]] || {\n  echo \"No verified merge SHA to acknowledge.\" >&2\n  exit 1\n}\nif [[ -n \"${POST_MERGE_SESSION_ANCHOR:-}\" ]]; then\n  ACK_SESSION_JSON=$(\"$REPO/bin/rig\" session resolve --json) || {\n    echo \"Exact session resolution changed; merge reminder retained.\" >&2\n    exit 1\n  }\n  ACK_SESSION_ANCHOR=$(printf '%s' \"$ACK_SESSION_JSON\" | \\\n    python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"anchor\") or \"\")')\n  [[ \"$ACK_SESSION_ANCHOR\" == \"$POST_MERGE_SESSION_ANCHOR\" ]] || {\n    echo \"Session owner changed; merge reminder retained.\" >&2\n    exit 1\n  }\n  if [[ -e \"$RIG_DIR/memory/.post-merge-pending\" || -L \"$RIG_DIR/memory/.post-merge-pending\" ]]; then\n    ACK_RESULT=$(\"$REPO/bin/rig\" session obligation clear --kind post-merge \\\n      --merge-sha \"$POST_MERGE_ACK_SHA\" --adopt-other-owner --adopt-stale --json) || {\n        printf '%s\\n' \"${ACK_RESULT:-{\\\"ok\\\":false,\\\"reason\\\":\\\"acknowledgement_refused\\\"}}\" >&2\n        echo \"Exact merge acknowledgement refused; the newer or unverified reminder remains pending. Inspect with \\\"$REPO/bin/rig\\\" session obligation status --json and acknowledge its exact merge SHA.\" >&2\n        exit 1\n      }\n    printf '%s\\n' \"$ACK_RESULT\"\n  else\n    ACK_SESSION_FILE=$(printf '%s' \"$ACK_SESSION_JSON\" | \\\n      python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"session_file\") or \"\")')\n    ACK_PENDING=$(SESSION_F=\"$ACK_SESSION_FILE\" python3 -c '\nimport json,os\nd=json.load(open(os.environ[\"SESSION_F\"]))\nprint(\"true\" if d.get(\"obligations\",{}).get(\"post_merge\",{}).get(\"pending\") is True or d.get(\"flags\",{}).get(\"post_merge_pending\") is True else \"false\")') || exit 1\n    [[ \"$ACK_PENDING\" == false ]] || {\n      echo \"Session still records a pending merge but its marker is missing; stop for recovery.\" >&2\n      exit 1\n    }\n    echo \"No post-merge marker; exact session has no pending merge obligation.\"\n  fi\nelse\n  echo \"Exact session identity unavailable; merge reminder retained for recovery.\"\nfi",
    "hook": "allow",
-   "line": 354,
+   "line": 358,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-post-merge.md"
   },
@@ -620,9 +620,9 @@
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
   {
-   "command": "[[ -f \"$RIG_DIR/memory/.wrap-needed\" ]] && echo \"WRAP NEEDED\"\n[[ -f \"$RIG_DIR/memory/.post-merge-pending\" ]] && echo \"POST-MERGE NEEDED\"",
+   "command": "STATUS_JSON=$(\"$REPO/bin/rig\" session obligation status --json 2>/dev/null || true)\nSTATUS_JSON=\"$STATUS_JSON\" python3 - <<'PY'\nimport json, os\ntry:\n    data = json.loads(os.environ[\"STATUS_JSON\"])\nexcept Exception:\n    raise SystemExit(0)\nwrap = (data.get(\"wrap\") or {}).get(\"classification\")\npost = data.get(\"post_merge\") or {}\nif wrap in (\"current\", \"legacy\"):\n    print(\"wrap-needed\")\nif wrap == \"project\":\n    print(\"project-reminder\")\nif post.get(\"pending\") is True:\n    print(\"post-merge-pending\")\nPY",
    "hook": "allow",
-   "line": 536,
+   "line": 537,
    "opencode": "allow",
    "path": "templates/project/.claude/commands/rig-self-upgrade.md"
   },
@@ -1402,7 +1402,7 @@
    "path": "templates/project/.claude/commands/rig-status.md"
   },
   {
-   "command": "[[ -f \"$RIG_DIR/memory/.wrap-needed\" ]] && echo \"wrap-needed\"\n[[ -f \"$RIG_DIR/memory/.post-merge-pending\" ]] && echo \"post-merge-pending\"",
+   "command": "STATUS_JSON=$(\"$REPO/bin/rig\" session obligation status --json)\nSTATUS_JSON=\"$STATUS_JSON\" python3 - <<'PY'\nimport json, os\ndata = json.loads(os.environ[\"STATUS_JSON\"])\nwrap = (data.get(\"wrap\") or {}).get(\"classification\")\npost = data.get(\"post_merge\") or {}\nif wrap in (\"current\", \"legacy\"):\n    print(\"wrap-needed\")\nif wrap == \"project\":\n    print(\"project-reminder\")\nif post.get(\"pending\") is True:\n    print(\"post-merge-pending\")\nPY",
    "hook": "allow",
    "line": 114,
    "opencode": "allow",

@@ -51,11 +51,11 @@ use `<repo>/.rig`.
   where the hooks are absent or fail.
 -->
 
-- If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
+- If `bin/rig session obligation status --json` reports `wrap.classification` as `current` or `legacy`: say exactly —
   > "⚠️ The last session ended without running `$rig-session-end`. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run `$rig-session-end` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
-- If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
+- If `bin/rig session obligation status --json` reports `post_merge.pending` true: say exactly —
   > "⚠️ A merge landed since `$rig-post-merge` was last run. Memory may not reflect the merged state. Run `$rig-post-merge` now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 

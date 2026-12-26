@@ -33,7 +33,7 @@ Commands:
   rig session retrofit      Bind this process' native session ID safely
   rig session touch         Refresh activity timestamps for an exact active session
   rig session backfill      Create a completed record for historical work
-  rig session obligation    Mark or clear an exact session obligation
+  rig session obligation    Mark, clear, or inspect exact session obligations
   rig session decision      Record, list, or close non-blocking decisions
   rig sprint                Audit, plan, or inspect a durable sprint
   rig task inventory        Identify installed, omitted, or uncertain task lifecycle
@@ -558,7 +558,7 @@ PY
 }
 
 session_obligation() {
-  local action="${1:-}" kind="" merge_sha="" merged_at="" adopt=false guarded_adopt=false marker_token="" json=false arg resolved file anchor
+  local action="${1:-}" kind="" merge_sha="" merged_at="" adopt=false guarded_adopt=false marker_token="" adopt_other_owner=false adopt_stale=false json=false arg resolved file anchor
   shift || true
   while [[ "$#" -gt 0 ]]; do
     arg="$1"
@@ -568,27 +568,224 @@ session_obligation() {
       --merged-at) [[ "$#" -ge 2 ]] || { usage_error "--merged-at requires a value" "$@"; return; }; merged_at="$2"; shift 2;;
       --adopt-legacy) adopt=true; shift;;
       --adopt-legacy-if-marker-token) [[ "$#" -ge 2 ]] || { usage_error "--adopt-legacy-if-marker-token requires a value" "$@"; return; }; guarded_adopt=true; marker_token="$2"; shift 2;;
+      --adopt-other-owner) adopt_other_owner=true; shift;;
+      --adopt-stale) adopt_stale=true; shift;;
       --json) json=true; shift;;
       *) usage_error "unknown obligation option: $arg" "$@"; return;;
     esac
   done
-  [[ "$action" == mark || "$action" == clear ]] || { usage_error "obligation action must be mark or clear"; return; }
+  [[ "$action" == mark || "$action" == clear || "$action" == status ]] || { usage_error "obligation action must be mark, clear, or status"; return; }
+  if [[ "$action" == status ]]; then
+    [[ -z "$kind" || "$kind" == wrap || "$kind" == post-merge ]] || { usage_error "obligation kind must be wrap or post-merge"; return; }
+    [[ -z "$merged_at" && "$adopt" == false && "$guarded_adopt" == false && "$adopt_other_owner" == false && "$adopt_stale" == false ]] || { usage_error "obligation status accepts only --kind, --merge-sha, and --json"; return; }
+    resolved=$(session_resolve --json 2>/dev/null || true)
+    anchor=$(printf '%s' "$resolved" | python3 -c 'import json,sys
+try:
+    print(json.load(sys.stdin).get("anchor") or "")
+except Exception:
+    pass' 2>/dev/null || true)
+    RIG_DIR="$(rig_dir)" SESSION_ANCHOR="$anchor" STATUS_KIND="$kind" STATUS_MERGE_SHA="$merge_sha" REPO_ROOT="${REPO:-$(rig_root)}" python3 <<'PY'
+import json, os, pathlib, re, subprocess
+rig=pathlib.Path(os.environ["RIG_DIR"]); memory=rig/"memory"
+anchor=os.environ.get("SESSION_ANCHOR","")
+verified=os.environ.get("STATUS_MERGE_SHA","")
+repo=os.environ.get("REPO_ROOT","")
+def read_text(name):
+    p=memory/name
+    if not p.exists(): return None
+    try: return p.read_bytes().decode("utf-8","surrogateescape")
+    except OSError: return ""
+def wrap_status(raw):
+    if raw is None: return {"exists":False,"classification":"none","actionable":False,"anchors":[],"other_anchors":[],"legacy":False,"project_reminders":[]}
+    anchors=[]; legacy=False; project=[]; nonempty=0
+    for line in raw.splitlines():
+        line=line.rstrip("\r")
+        if not line.strip(): continue
+        nonempty+=1
+        if line.startswith("anchor="):
+            value=line[7:]
+            if value.strip(): anchors.append(value)
+            else: legacy=True
+        elif line.startswith("unscoped_progress="):
+            value=line[len("unscoped_progress="):]
+            if value.strip(): project.append(value)
+            else: legacy=True
+        else: legacy=True
+    if nonempty==0: legacy=True
+    if anchor and anchor in anchors: cls="current"
+    elif legacy: cls="legacy"
+    elif anchors: cls="other"
+    elif project: cls="project"
+    else: cls="legacy"
+    return {"exists":True,"classification":cls,"actionable":cls in ("current","legacy"),"anchors":anchors,"other_anchors":[a for a in anchors if a!=anchor],"legacy":legacy,"project_reminders":project}
+def hexish(value): return bool(re.fullmatch(r"[0-9a-fA-F]{7,64}",value or ""))
+def resolve_commit(value):
+    if not repo or not hexish(value): return None
+    try:
+        result=subprocess.run(["git","-C",repo,"rev-parse","--verify",value+"^{commit}"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        if result.returncode==0:
+            resolved=result.stdout.decode("ascii","ignore").strip().lower()
+            return resolved or None
+    except Exception:
+        pass
+    return None
+def is_ancestor(old,new):
+    if not old or not new: return False
+    try:
+        return subprocess.run(["git","-C",repo,"merge-base","--is-ancestor",old,new],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+    except Exception:
+        return False
+def merge_relation(marker_sha,target):
+    if not marker_sha or not target: return "none"
+    if marker_sha==target: return "same"
+    if not hexish(marker_sha) or not hexish(target): return "unverified"
+    old=resolve_commit(marker_sha); new=resolve_commit(target)
+    if not old or not new: return "unverified"
+    if old==new: return "same"
+    if is_ancestor(old,new): return "older"
+    if is_ancestor(new,old): return "newer"
+    return "unverified"
+def post_merge_status(raw):
+    if raw is None: return {"exists":False,"classification":"none","pending":False,"actionable":False,"valid":False,"owner":"none","merge_sha":"","merged_at":"","anchor":"","relation":"none"}
+    values={}
+    for line in raw.splitlines():
+        line=line.rstrip("\r")
+        if "=" in line:
+            key,value=line.split("=",1); values[key]=value
+    sha=values.get("merge_sha",""); merged_at=values.get("merged_at",""); marker_anchor=values.get("anchor","")
+    valid=bool(sha.strip())
+    if not valid:
+        cls="legacy"; owner="none"
+    elif marker_anchor.strip():
+        if anchor and marker_anchor==anchor: cls="current"; owner="current"
+        else: cls="other"; owner="other"
+    else:
+        cls="unscoped"; owner="unscoped"
+    result={"exists":True,"classification":cls,"pending":True,"actionable":True,"valid":valid,"owner":owner,"merge_sha":sha,"merged_at":merged_at,"anchor":marker_anchor,"relation":"none"}
+    if verified and sha: result["relation"]=merge_relation(sha,verified)
+    if verified: result["verified_merge_sha"]=verified
+    return result
+wrap=wrap_status(read_text(".wrap-needed")); post=post_merge_status(read_text(".post-merge-pending"))
+kind_filter=os.environ.get("STATUS_KIND","")
+if kind_filter=="wrap":
+    out={"ok":True,"anchor":anchor,"session_available":bool(anchor),"kind":"wrap","wrap":wrap}
+elif kind_filter=="post-merge":
+    out={"ok":True,"anchor":anchor,"session_available":bool(anchor),"kind":"post-merge","post_merge":post}
+else:
+    out={"ok":True,"anchor":anchor,"session_available":bool(anchor),"wrap":wrap,"post_merge":post}
+print(json.dumps(out))
+PY
+    return
+  fi
   [[ "$kind" == wrap || "$kind" == post-merge ]] || { usage_error "obligation kind must be wrap or post-merge"; return; }
   [[ "$kind" != post-merge || -n "$merge_sha" ]] || { usage_error "post-merge obligation requires --merge-sha"; return; }
+  [[ "$kind" == post-merge || ( "$adopt_other_owner" == false && "$adopt_stale" == false ) ]] || { usage_error "--adopt-other-owner and --adopt-stale are valid only for post-merge clear"; return; }
+  [[ "$action" == clear || ( "$adopt_other_owner" == false && "$adopt_stale" == false ) ]] || { usage_error "post-merge adoption flags require clear"; return; }
   [[ -z "$merged_at" || ( "$kind" == post-merge && "$action" == mark && "$merged_at" != *$'\n'* && "$merged_at" != *$'\r'* ) ]] || { usage_error "--merged-at is valid only for a single-line post-merge mark"; return; }
   [[ "$guarded_adopt" == false || ( "$action" == clear && "$kind" == wrap && "$adopt" == false ) ]] || { usage_error "guarded legacy adoption requires wrap clear without --adopt-legacy"; return; }
   resolved=$(session_resolve --json) || return $?
   file=$(printf '%s' "$resolved" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("session_file") or "")')
   anchor=$(printf '%s' "$resolved" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("anchor") or "")')
   [[ -n "$file" && -n "$anchor" ]] || return "$RIG_EXIT_UNAVAILABLE"
-  RIG_DIR="$(rig_dir)" SESSION_F="$file" SESSION_ANCHOR="$anchor" OBLIGATION_ACTION="$action" OBLIGATION_KIND="$kind" MERGE_SHA="$merge_sha" MERGED_AT="$merged_at" ADOPT_LEGACY="$adopt" GUARDED_ADOPT="$guarded_adopt" OBSERVED_MARKER_TOKEN="$marker_token" python3 <<'PY'
-import datetime, fcntl, hashlib, json, os, pathlib, re, tempfile, uuid
+  RIG_DIR="$(rig_dir)" SESSION_F="$file" SESSION_ANCHOR="$anchor" OBLIGATION_ACTION="$action" OBLIGATION_KIND="$kind" MERGE_SHA="$merge_sha" MERGED_AT="$merged_at" ADOPT_LEGACY="$adopt" GUARDED_ADOPT="$guarded_adopt" OBSERVED_MARKER_TOKEN="$marker_token" ADOPT_OTHER_OWNER="$adopt_other_owner" ADOPT_STALE="$adopt_stale" REPO_ROOT="${REPO:-$(rig_root)}" python3 <<'PY'
+import datetime, fcntl, hashlib, json, os, pathlib, re, subprocess, tempfile, uuid
 rig=pathlib.Path(os.environ["RIG_DIR"]); memory=rig/"memory"; memory.mkdir(parents=True,exist_ok=True)
 p=pathlib.Path(os.environ["SESSION_F"]); anchor=os.environ["SESSION_ANCHOR"]
 action=os.environ["OBLIGATION_ACTION"]; kind=os.environ["OBLIGATION_KIND"]
 merge_sha=os.environ.get("MERGE_SHA",""); merged_at=os.environ.get("MERGED_AT",""); adopt=os.environ.get("ADOPT_LEGACY")=="true"
 guarded_adopt=os.environ.get("GUARDED_ADOPT")=="true"; observed_token=os.environ.get("OBSERVED_MARKER_TOKEN","")
+adopt_other_owner=os.environ.get("ADOPT_OTHER_OWNER")=="true"; adopt_stale=os.environ.get("ADOPT_STALE")=="true"
+repo=os.environ.get("REPO_ROOT","")
 marker=memory/(".wrap-needed" if kind=="wrap" else ".post-merge-pending")
+def classify_wrap(raw,anchor):
+    anchors=[]; legacy=False; project=[]; nonempty=0
+    for line in raw.splitlines():
+        line=line.rstrip("\r")
+        if not line.strip(): continue
+        nonempty+=1
+        if line.startswith("anchor="):
+            value=line[7:]
+            if value.strip(): anchors.append(value)
+            else: legacy=True
+        elif line.startswith("unscoped_progress="):
+            value=line[len("unscoped_progress="):]
+            if value.strip(): project.append(value)
+            else: legacy=True
+        else: legacy=True
+    if nonempty==0: legacy=True
+    if anchor and anchor in anchors: return "current"
+    if legacy: return "legacy"
+    if anchors: return "other"
+    if project: return "project"
+    return "legacy"
+def hexish(value): return bool(re.fullmatch(r"[0-9a-fA-F]{7,64}",value or ""))
+def resolve_commit(value):
+    if not repo or not hexish(value): return None
+    try:
+        result=subprocess.run(["git","-C",repo,"rev-parse","--verify",value+"^{commit}"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        if result.returncode==0:
+            resolved=result.stdout.decode("ascii","ignore").strip().lower()
+            return resolved or None
+    except Exception:
+        pass
+    return None
+def is_ancestor(old,new):
+    if not old or not new: return False
+    try:
+        return subprocess.run(["git","-C",repo,"merge-base","--is-ancestor",old,new],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+    except Exception:
+        return False
+def merge_relation(marker_sha,target):
+    if not marker_sha or not target: return "none"
+    if marker_sha==target: return "same"
+    if not hexish(marker_sha) or not hexish(target): return "unverified"
+    old=resolve_commit(marker_sha); new=resolve_commit(target)
+    if not old or not new: return "unverified"
+    if old==new: return "same"
+    if is_ancestor(old,new): return "older"
+    if is_ancestor(new,old): return "newer"
+    return "unverified"
+def repair_owner_record(owner_anchor,verified_sha,marker_sha,now,current_path):
+    if not owner_anchor or owner_anchor==anchor: return False
+    sessions=memory/"sessions"
+    if not sessions.is_dir(): return False
+    repaired=False
+    for path in sorted(sessions.rglob("*.json")):
+        if path.is_symlink() or not path.is_file(): continue
+        try:
+            if path.resolve()==current_path.resolve(): continue
+            with open(path,encoding="utf-8",errors="surrogateescape") as handle:
+                probe=json.load(handle)
+            if probe.get("schema_version")!=1 or probe.get("anchor")!=owner_anchor: continue
+            lock=open(str(path)+".lock","a+"); fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+            try:
+                with open(path,encoding="utf-8",errors="surrogateescape") as handle:
+                    record=json.load(handle)
+                if record.get("schema_version")!=1 or record.get("anchor")!=owner_anchor: continue
+                flags=record.setdefault("flags",{}); obligations=record.setdefault("obligations",{})
+                if not isinstance(flags,dict) or not isinstance(obligations,dict): continue
+                prior=obligations.get("post_merge",{})
+                prior_sha=prior.get("merge_sha") or marker_sha
+                target_sha=verified_sha or prior_sha
+                repair={"pending":False,"merge_sha":target_sha,"acknowledged_at":now,"acknowledged_by_anchor":anchor,"adopted_by_anchor":anchor}
+                if target_sha and prior_sha and target_sha!=prior_sha:
+                    repair["superseded_by_merge_sha"]=target_sha
+                    repair["superseded_marker_merge_sha"]=prior_sha
+                obligations["post_merge"]=repair
+                flags["post_merge_pending"]=False
+                record["updated_at"]=now; record["revision"]=int(record.get("revision",0))+1
+                fd,tmp=tempfile.mkstemp(prefix=".session-",suffix=".tmp",dir=str(path.parent))
+                with os.fdopen(fd,"w",encoding="utf-8") as out:
+                    json.dump(record,out,indent=2); out.write("\n"); out.flush(); os.fsync(out.fileno())
+                os.replace(tmp,path)
+                repaired=True
+            finally:
+                lock.close()
+            break
+        except Exception:
+            continue
+    return repaired
+
 global_lock=open(memory/".session-obligations.lock","a+"); fcntl.flock(global_lock.fileno(),fcntl.LOCK_EX)
 record_lock=open(str(p)+".lock","a+"); fcntl.flock(record_lock.fileno(),fcntl.LOCK_EX)
 with open(p) as f: d=json.load(f)
@@ -604,6 +801,11 @@ marker_token=(marker_content_hash+":"+str(marker_stat.st_mtime_ns)+":"+str(marke
 cleared_global=False
 legacy_preserved=False
 scoped_noop=False
+adopted_stale_marker=None
+adopted_owner_anchor=""
+owner_record_repaired=False
+remaining_classification="none"
+project_reminder_remaining=False
 if kind=="wrap":
     scoped=[]; legacy=[]
     for line in raw.splitlines():
@@ -623,7 +825,7 @@ if kind=="wrap":
         scoped_noop=True
     else:
         if anchor not in scoped and (legacy or marker.exists()) and not (adopt or guarded_adopt):
-            print(json.dumps({"ok":False,"reason":"legacy_adoption_required","no_write":True})); raise SystemExit(3)
+            print(json.dumps({"ok":False,"reason":"legacy_adoption_required","no_write":True,"classification":classify_wrap(raw,anchor),"hint":"Inspect with `rig session obligation status --json`; clear an unchanged legacy marker with --adopt-legacy, or rerun rig-session-end with --adopt-legacy-if-marker-token."})); raise SystemExit(3)
         scoped=[value for value in scoped if value!=anchor]
         reviewed=guarded_adopt and observed_token and observed_token==marker_token
         pending_unscoped_stub=False
@@ -644,7 +846,7 @@ if kind=="wrap":
             except OSError:
                 print(json.dumps({"ok":False,"reason":"progress_unreadable","no_write":True})); raise SystemExit(3)
             if pending_owned_stub:
-                print(json.dumps({"ok":False,"reason":"owned_progress_unexpanded","no_write":True})); raise SystemExit(3)
+                print(json.dumps({"ok":False,"reason":"owned_progress_unexpanded","no_write":True,"classification":classify_wrap(raw,anchor),"hint":"Expand this session's auto-logged PROGRESS stub, refresh the snapshot, and retry the wrap clear."})); raise SystemExit(3)
             if pending_unscoped_stub:
                 reviewed=False
                 if not legacy: legacy.append("unscoped_progress="+uuid.uuid4().hex)
@@ -658,6 +860,8 @@ if kind=="wrap":
         if adopt or reviewed: legacy=[]
         elif guarded_adopt: legacy_preserved=bool(legacy)
     content="".join("anchor="+value+"\n" for value in scoped)+"".join(value+"\n" for value in legacy)
+    remaining_classification="none" if not content else classify_wrap(content,anchor)
+    project_reminder_remaining=any(line.startswith("unscoped_progress=") and line[len("unscoped_progress="):].strip() for line in content.splitlines())
 else:
     values={}
     for line in raw.splitlines():
@@ -667,10 +871,26 @@ else:
         values.update({"merge_sha":merge_sha,"anchor":anchor})
         if merged_at: values["merged_at"]=merged_at
     else:
-        if not marker.exists() or values.get("merge_sha")!=merge_sha:
-            print(json.dumps({"ok":False,"reason":"merge_mismatch","no_write":True})); raise SystemExit(3)
-        if values.get("anchor") and values["anchor"]!=anchor:
-            print(json.dumps({"ok":False,"reason":"marker_owner_mismatch","no_write":True})); raise SystemExit(3)
+        marker_sha=values.get("merge_sha","")
+        marker_anchor=values.get("anchor","")
+        if not marker.exists() or not marker_sha:
+            print(json.dumps({"ok":False,"reason":"merge_mismatch","no_write":True,"marker_exists":marker.exists(),"marker_merge_sha":marker_sha,"verified_merge_sha":merge_sha,"hint":"Inspect with `rig session obligation status --json`; no pending marker matches this verified merge."})); raise SystemExit(3)
+        relation=merge_relation(marker_sha,merge_sha)
+        if relation=="same":
+            if marker_anchor and marker_anchor!=anchor and not adopt_other_owner:
+                print(json.dumps({"ok":False,"reason":"marker_owner_mismatch","no_write":True,"marker_merge_sha":marker_sha,"marker_anchor":marker_anchor,"verified_merge_sha":merge_sha,"relation":"same","hint":"The verified merge matches this marker. Adopt this other-session marker explicitly with --adopt-other-owner after verifying the merge, or clear it from the owning session."})); raise SystemExit(3)
+            if marker_anchor and marker_anchor!=anchor:
+                adopted_owner_anchor=marker_anchor
+        elif relation=="older":
+            if not adopt_stale:
+                print(json.dumps({"ok":False,"reason":"merge_mismatch","no_write":True,"marker_merge_sha":marker_sha,"verified_merge_sha":merge_sha,"marker_anchor":marker_anchor,"relation":"older","hint":"Verify this exact merge SHA; the marker is a proven older ancestor of the verified merge, so retry with --adopt-stale after inspection. Run `rig session obligation status --json` to inspect ownership."})); raise SystemExit(3)
+            adopted_stale_marker={"merge_sha":marker_sha,"merged_at":values.get("merged_at",""),"anchor":marker_anchor}
+            adopted_owner_anchor=marker_anchor
+        else:
+            if not adopt_stale:
+                print(json.dumps({"ok":False,"reason":"merge_mismatch","no_write":True,"marker_merge_sha":marker_sha,"verified_merge_sha":merge_sha,"marker_anchor":marker_anchor,"relation":relation,"hint":"Verify this exact merge SHA; if the marker is an older verified merge, retry with --adopt-stale. Run `rig session obligation status --json` to inspect ownership."})); raise SystemExit(3)
+            reason="marker_newer_than_verified_merge" if relation=="newer" else "stale_adoption_unverified"
+            print(json.dumps({"ok":False,"reason":reason,"no_write":True,"marker_merge_sha":marker_sha,"verified_merge_sha":merge_sha,"marker_anchor":marker_anchor,"relation":relation,"hint":"The marker is not a proven older ancestor of the verified merge; inspect with `rig session obligation status --json` and acknowledge the marker's own merge SHA or clear it from its owner."})); raise SystemExit(3)
         values={}
     content="".join(key+"="+values[key]+"\n" for key in ("merge_sha","merged_at","anchor") if values.get(key))
 def write_marker():
@@ -691,13 +911,24 @@ if kind=="wrap":
     obligations["wrap"]={"pending":action=="mark","marked_at":now if action=="mark" else obligations.get("wrap",{}).get("marked_at"),"cleared_at":now if action=="clear" else None}
 else:
     flags["post_merge_pending"]=(action=="mark")
-    obligations["post_merge"]={"pending":action=="mark","merge_sha":merge_sha,"acknowledged_at":now if action=="clear" else None}
+    record={"pending":action=="mark","merge_sha":merge_sha,"acknowledged_at":now if action=="clear" else None}
+    if action=="clear":
+        if adopted_stale_marker: record["adopted_stale_marker"]=adopted_stale_marker
+        if adopted_owner_anchor: record["adopted_owner_anchor"]=adopted_owner_anchor
+    obligations["post_merge"]=record
 d["updated_at"]=now; d["revision"]=int(d.get("revision",0))+1
 fd,tmp=tempfile.mkstemp(prefix=".session-",suffix=".tmp",dir=str(p.parent))
 with os.fdopen(fd,"w") as f: json.dump(d,f,indent=2); f.write("\n"); f.flush(); os.fsync(f.fileno())
 os.replace(tmp,p)
+if kind=="post-merge" and action=="clear" and adopted_owner_anchor:
+    owner_record_repaired=repair_owner_record(adopted_owner_anchor,merge_sha,(adopted_stale_marker or {}).get("merge_sha") or merge_sha,now,p)
 if action=="clear" and not scoped_noop: write_marker()
-print(json.dumps({"ok":True,"anchor":anchor,"kind":kind,"action":action,"cleared_global":cleared_global,"legacy_preserved":legacy_preserved,"scoped_noop":scoped_noop,"revision":d["revision"]}))
+result={"ok":True,"anchor":anchor,"kind":kind,"action":action,"cleared_global":cleared_global,"legacy_preserved":legacy_preserved,"scoped_noop":scoped_noop,"revision":d["revision"]}
+if kind=="wrap":
+    result.update({"remaining_classification":remaining_classification,"project_reminder_remaining":project_reminder_remaining})
+else:
+    result.update({"adopted_owner_anchor":adopted_owner_anchor,"adopted_stale_marker":bool(adopted_stale_marker),"owner_record_repaired":owner_record_repaired})
+print(json.dumps(result))
 PY
 }
 
@@ -13333,14 +13564,20 @@ EOF
       ;;
     session:obligation) cat <<'EOF'
 Usage: rig session obligation mark --kind post-merge --merge-sha SHA [--merged-at TIMESTAMP] [--json]
-       rig session obligation clear --kind post-merge --merge-sha SHA [--json]
+       rig session obligation clear --kind post-merge --merge-sha SHA [--adopt-other-owner] [--adopt-stale] [--json]
        rig session obligation (mark|clear) --kind wrap [--adopt-legacy] [--json]
        rig session obligation clear --kind wrap --adopt-legacy-if-marker-token TOKEN [--json]
+       rig session obligation status [--kind wrap|post-merge] [--merge-sha SHA] [--json]
 
-Marks or clears an obligation on the exact current session. A post-merge
-obligation requires the pending marker's exact --merge-sha; a mismatch leaves
-the reminder in place. A wrap clear on a marker holding only other sessions'
-anchors succeeds as a scoped no-op and preserves those anchors.
+Marks, clears, or classifies an obligation on the exact current session. A
+post-merge clear requires the pending marker's exact --merge-sha; a mismatch
+leaves the reminder in place and reports why. --adopt-other-owner adopts an
+other-session marker for the same verified merge SHA, and --adopt-stale clears
+a marker whose merge SHA is a proven ancestor of the verified merge. A wrap
+clear on a marker holding only other sessions' anchors succeeds as a scoped
+no-op and preserves those anchors. Status classifies wrap markers as none,
+current, legacy, other, or project, and post-merge markers with owner and merge
+relation fields; legacy/unscoped project reminders are non-blocking.
 EOF
       ;;
     session:decision) cat <<'EOF'

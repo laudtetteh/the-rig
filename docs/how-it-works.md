@@ -190,8 +190,8 @@ OpenCode:    rig-lifecycle observes prompt admission, context snapshots, and
              compaction, and injects at most one contextual tip at the first
              model request (rig-observer separately records durable end and
              subagent lineage)
-     │  Reads CONTEXT_SNAPSHOT.md + checks .wrap-needed / .post-merge-pending
-     │  Injects snapshot content and any warnings as additionalContext
+     │  Reads CONTEXT_SNAPSHOT.md + classifies .wrap-needed / .post-merge-pending
+     │  Injects snapshot content and any actionable warnings as additionalContext
      │  (before the first user turn — no manual file read required)
      │
      ▼
@@ -301,14 +301,17 @@ lifecycle and observation signals instead of running these scripts.
 In a shared Rig directory, an exact native SessionEnd attributes an unexpanded
 auto-logged commit only when its PROGRESS heading carries that session's
 `<!-- sid:... -->` marker. A stub without a session anchor leaves a project-wide
-`.wrap-needed` reminder for review; it does not assign another session a wrap
-obligation. A later full wrap can clear that reminder with explicit legacy
-adoption. Legacy sessions retain the unscoped reminder path.
+`unscoped_progress=` reminder classified as `project`; it is non-blocking, does
+not assign another session a wrap obligation, and the next exact wrap clears it
+once the untagged stub is expanded. Legacy sessions retain the unscoped
+`unscoped_legacy=` warning path.
 Wrap records the reminder's content and file metadata token when it acquires
 the workflow lock. At completion it adopts an older unscoped reminder only if
-that token still matches and no unexpanded untagged progress stub remains.
-An unexpanded stub tagged to the current session blocks finalization until
-that new work is captured in the wrap.
+that token still matches and no unexpanded untagged progress stub remains; an
+unexpanded untagged stub leaves only the non-blocking `project` reminder rather
+than a session-owned missing-wrap warning. An unexpanded stub tagged to the
+current session blocks finalization until that new work is captured in the
+wrap.
 Another session's pending work stays visible. Legacy SessionEnd refreshes
 the unscoped marker's generation, so an existing empty marker cannot hide a
 newer reminder.
@@ -318,19 +321,57 @@ that marker. Upgrade that hook to the generation-writing version.
 
 `.wrap-needed` remains a shared marker file: any session may read its lines, and
 `anchor=<id>` entries for several sessions can coexist. Reminder attribution is
-scoped, not file-global. Claude's `SessionStart` and `UserPromptSubmit` hooks
-(and the Codex adapter that runs the same scripts) classify the marker against
-the active session anchor: a marker naming the current anchor warns, and an
-empty marker or one carrying unscoped/legacy lines warns as before. A marker
-that contains only other sessions' anchors does not claim the current session
-missed a wrap and emits no wrap warning; another session's pending work stays
-visible in the file without being attributed to this session. A scoped
-`rig session obligation clear --kind wrap` against such an other-anchor-only
-marker succeeds as a no-op (`scoped_noop: true`) without `--adopt-legacy`,
-leaves every other anchor untouched, and does not invent legacy content. Any
-legacy/unscoped line (including an empty marker or an empty/whitespace-only
+scoped, not file-global. `rig session obligation status --json` is the single
+marker-state contract used by the brain fallback and mirrored by the hook
+classifiers. It classifies the wrap marker as:
+
+- `current` — names this session's anchor (blocking wrap warning);
+- `legacy` — empty, malformed, or carrying unscoped legacy content (blocking
+  wrap warning and explicit `--adopt-legacy` clear guard);
+- `other` — names only other sessions' anchors (no warning for this session;
+  another session's pending work stays visible in the file);
+- `project` — carries only non-blocking `unscoped_progress=` lines from
+  untagged auto-logged PROGRESS stubs (no missing-wrap warning; the next exact
+  wrap clears it once untagged stubs are expanded);
+- `none` — no marker file.
+
+Claude's `SessionStart` and `UserPromptSubmit` hooks (and the Codex adapter
+that runs the same scripts) use the same classification. A marker naming the
+current anchor or carrying legacy content warns as before; an empty marker or
+one carrying unscoped legacy lines warns as before. A marker that contains only
+other sessions' anchors or only `unscoped_progress=` project reminders emits no
+wrap warning. A scoped `rig session obligation clear --kind wrap` against an
+other-anchor-only marker succeeds as a no-op (`scoped_noop: true`) without
+`--adopt-legacy`, leaves every other anchor untouched, and does not invent
+legacy content. Any unscoped/legacy line (including `unscoped_progress` for
+direct-clear adoption purposes, an empty marker, or an empty/whitespace-only
 `anchor=` line) keeps the existing `legacy_adoption_required` guard and
-explicit adoption path.
+explicit adoption path; guarded wrap clear handles unchanged markers via
+`--adopt-legacy-if-marker-token`. Refusals include the classification and a
+`hint` recovery command.
+
+`.post-merge-pending` classification carries the marker's `merge_sha`,
+`merged_at`, anchor owner (`current`, `other`, `unscoped`, or `legacy` when
+empty/malformed), and relation to a supplied verified `--merge-sha`
+(`same`, `older`, `newer`, `unverified`, or `none`). Both inputs are resolved
+to canonical Git commits before comparison, so an abbreviated prefix of the
+same merge is `same`, not `older`; unresolvable or ambiguous inputs are
+`unverified`. Hooks warn for any
+non-`none` post-merge state through the shared classifier instead of checking
+bare file existence. `rig session obligation clear --kind post-merge
+--merge-sha SHA` requires the exact pending SHA (or a resolved same commit);
+a mismatch leaves the marker and returns `merge_mismatch` with a `hint`.
+`--adopt-other-owner` clears an other-session marker only when the verified
+SHA matches and repairs the owner record; `--adopt-stale` clears a marker only
+when its resolved SHA is a proven strict Git ancestor of the verified merge,
+recording `adopted_stale_marker` in the acknowledging session and repairing the
+owner record to the superseding merge SHA while preserving the old SHA in
+`superseded_marker_merge_sha`. Newer, unrelated, or
+unverified markers still refuse visibly (`marker_newer_than_verified_merge`,
+`stale_adoption_unverified`, or `marker_owner_mismatch`) with reason and
+recovery hint. `rig session obligation status --json` accepts `--kind
+wrap|post-merge` to return only that marker kind and reports the same owner
+and merge-relation fields for inspection.
 
 ---
 
@@ -737,16 +778,16 @@ Session starts
      └─► session-start.sh (SessionStart)
            Resolves RIG_DIR (.rigpath if present, else $REPO/.rig)
            Reads CONTEXT_SNAPSHOT.md — injects as additionalContext
-           Checks .wrap-needed — injects warning if present
-           Checks .post-merge-pending — injects warning if present
+           Classifies .wrap-needed — warns only for current/legacy markers
+           Classifies .post-merge-pending — warns for pending/legacy markers
            (fires before the first user turn — no manual file read required)
 
 User submits a prompt
      │
      └─► prompt-submit.sh (UserPromptSubmit)
            Attaches an unbound resumed thread from its exact event session_id
-           Re-checks .wrap-needed / .post-merge-pending on every prompt
-           Re-injects warnings when flags are present
+           Re-classifies .wrap-needed / .post-merge-pending on every prompt
+           Re-injects actionable warnings; other/project markers stay silent
            Warns once per branch change for the exact active session
            (ensures flags surface even mid-session without repeating session-start)
 

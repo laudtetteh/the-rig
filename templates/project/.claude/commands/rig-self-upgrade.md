@@ -531,18 +531,35 @@ the installer source using Phase 0c, then continue directly to Phase 4.
 
 ### 0a — Session state
 
-Check for housekeeping flags before touching anything:
+Check for housekeeping flags through the shared marker-state contract before
+touching anything:
 
 ```bash
-[[ -f "$RIG_DIR/memory/.wrap-needed" ]] && echo "WRAP NEEDED"
-[[ -f "$RIG_DIR/memory/.post-merge-pending" ]] && echo "POST-MERGE NEEDED"
+STATUS_JSON=$("$REPO/bin/rig" session obligation status --json 2>/dev/null || true)
+STATUS_JSON="$STATUS_JSON" python3 - <<'PY'
+import json, os
+try:
+    data = json.loads(os.environ["STATUS_JSON"])
+except Exception:
+    raise SystemExit(0)
+wrap = (data.get("wrap") or {}).get("classification")
+post = data.get("post_merge") or {}
+if wrap in ("current", "legacy"):
+    print("wrap-needed")
+if wrap == "project":
+    print("project-reminder")
+if post.get("pending") is True:
+    print("post-merge-pending")
+PY
 ```
 
-- If `.wrap-needed` exists: say "⚠️ A previous session ended without `/rig-session-end`. Run `/rig-session-end`
+- On `wrap-needed` (classification `current` or `legacy`): say "⚠️ A previous session ended without `/rig-session-end`. Run `/rig-session-end`
   first to avoid losing state — or say 'skip wrap' to proceed anyway." Wait for the user.
-- If `.post-merge-pending` exists: say "⚠️ A merge landed since last `/rig-post-merge`. Run
+- On `project-reminder` (classification `project`): report only a non-blocking project reminder that unscoped PROGRESS entries still need expansion; do not claim the previous session failed to wrap.
+- On `post-merge-pending` (`post_merge.pending` true): say "⚠️ A merge landed since last `/rig-post-merge`. Run
   `/rig-post-merge` first — or say 'skip post-merge' to proceed anyway." Wait for the user.
-- If neither flag exists: proceed silently.
+- Other-anchor-only wrap markers are not attributed to this session and produce no missing-wrap warning.
+- If no line is printed: proceed silently.
 
 ### 0b — Record current version
 

@@ -372,11 +372,11 @@ When starting a new session, read in this order:
   Check manually only if the hook is absent or the session started without one.
 -->
 
-- If `$RIG_DIR/memory/.wrap-needed` exists: say exactly —
+- If `bin/rig session obligation status --json` reports `wrap.classification` as `current` or `legacy`: say exactly —
   > "⚠️ The last session ended without running the `rig-session-end` command. CONTEXT_SNAPSHOT.md may be stale and PROGRESS.md has unexpanded entries. Run the `rig-session-end` command now to capture session state before we start new work — or say 'skip wrap' to proceed anyway."
   Wait for the user's response before continuing.
 
-- If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly —
+- If `bin/rig session obligation status --json` reports `post_merge.pending` true: say exactly —
   > "⚠️ A merge landed since the `rig-post-merge` command was last run. Memory may not reflect the merged state. Run the `rig-post-merge` command now — or say 'skip post-merge' to proceed anyway."
   Wait for the user's response before continuing.
 
