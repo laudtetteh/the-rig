@@ -2639,7 +2639,8 @@ assert "Warn only" in detail and "never rewrites" in detail, detail
 fix = item["fix"]
 assert "never rewrites" in fix and "not prompt-injection enforcement" in fix, fix
 '
-  ! grep -Fq "SECRET_TOKEN_DO_NOT_ECHO" "$output"
+  run grep -Fq "SECRET_TOKEN_DO_NOT_ECHO" "$output"
+  [ "$status" -ne 0 ]
 
   run python3 - "$CASE_DIR" "$BATS_TEST_TMPDIR/before-hashes" <<'PY'
 import hashlib, pathlib, sys
@@ -2762,7 +2763,8 @@ assert "never remove security rules" in detail, detail
 volume = next(c for c in report["checks"] if c["name"] == "instruction_volume")
 assert "FLOW.md" not in volume["detail"] and "rig-demo.md" not in volume["detail"], volume
 '
-  ! grep -Fq "SECRET_PROCESS_BODY" "$output"
+  run grep -Fq "SECRET_PROCESS_BODY" "$output"
+  [ "$status" -ne 0 ]
 
   # A generated Codex mirror is also excluded; its presence may fail the
   # unrelated codex_skill_parity comparison, but footprint counts stay canonical.
