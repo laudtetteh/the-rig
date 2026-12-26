@@ -4253,6 +4253,7 @@ snapshot_upgrade_metadata() {
 # contract that `rig upgrade rollback` already reads, so it is not reused here.
 UPGRADE_GLOBAL_REPORT_JOURNAL=""
 UPGRADE_GLOBAL_REPORT_PATH=""
+UPGRADE_GLOBAL_ROLLBACK_ID=""
 UPGRADE_GLOBAL_METADATA_SNAPSHOT=""
 UPGRADE_GLOBAL_HAD_PRIOR_MANIFEST=false
 UPGRADE_GLOBAL_MANIFEST_BEFORE_CLAUDE=""
@@ -4321,6 +4322,7 @@ global_prior_manifest_exists() {
 init_global_upgrade_report() {
   [[ -n "$UPGRADE_GLOBAL_REPORT_JOURNAL" ]] && return 0
   UPGRADE_GLOBAL_REPORT_JOURNAL="$(rig_temp_file global-upgrade-report)"
+  UPGRADE_GLOBAL_ROLLBACK_ID="${BACKUP_TS}_$$"
 }
 
 # Called once, under the global writer lock and before the global layer's first
@@ -4804,7 +4806,7 @@ write_global_upgrade_report() {
   set +e
   python3 - "$UPGRADE_GLOBAL_REPORT_JOURNAL" "$report_path" \
       "${AGENT_MODE:-classic}" "${1:-success}" \
-      "${UPGRADE_ROLLBACK_ID:-${BACKUP_TS}_$$}" "$INSTALLER_VERSION" \
+      "${UPGRADE_GLOBAL_ROLLBACK_ID:-${BACKUP_TS}_$$}" "$INSTALLER_VERSION" \
       "${RIG_TRACKING:-}" "$origin_target" "$UPGRADE_GLOBAL_ORIGIN_INVOCATION" \
       "${EXTERNAL_RIG_DIR:-}" "$selection" \
       "$CLAUDE_CONFIG_ROOT" "$GLOBAL_MANIFEST_FILE" "${GLOBAL_MANIFEST_FILE}.json" \
@@ -12111,12 +12113,24 @@ if [[ -n "$AGENT_MODE" ]]; then
   printf '%s\n' "${UPGRADE_ARTIFACT_RECORDS[@]:-}" > "$_agent_records_file"
   _agent_reports_file="$(mktemp)"
   printf '%s\n' "${UPGRADE_CONFLICT_REPORTS[@]:-}" > "$_agent_reports_file"
+  # A combined run can write both a project report and a global report. The
+  # project report stays the default pointer (the frozen contract); a
+  # global-only run, or any run where the project layer wrote no report (for
+  # example only the global layer mutated, or a fresh project with no prior
+  # manifest), points at the global report instead, so report_path/rollback_id
+  # are never silently absent while a report exists (#1192).
+  _agent_report_path="$UPGRADE_REPORT_PATH"
+  _agent_rollback_id="$UPGRADE_ROLLBACK_ID"
+  if [[ -z "$_agent_report_path" && -n "$UPGRADE_GLOBAL_REPORT_PATH" ]]; then
+    _agent_report_path="$UPGRADE_GLOBAL_REPORT_PATH"
+    _agent_rollback_id="$UPGRADE_GLOBAL_ROLLBACK_ID"
+  fi
   _agent_json="$(python3 - \
     "$AGENT_MODE" "$_agent_status" "$_agent_records_file" \
     "$UPGRADE_UPDATED_COUNT" "$UPGRADE_MERGED_COUNT" "$UPGRADE_REMOVED_COUNT" \
     "$UPGRADE_SKIPPED_CUSTOMIZED_COUNT" "$UPGRADE_SKIPPED_CONFLICT_COUNT" \
     "$UPGRADE_SKIPPED_UNTRACKED_COUNT" "$UPGRADE_STALE_COUNT" "$UPGRADE_CONVERGED_COUNT" \
-    "$UPGRADE_REPORT_PATH" "$UPGRADE_ROLLBACK_ID" \
+    "$_agent_report_path" "$_agent_rollback_id" \
     "$_FLAG_BASE_BRANCH" "${_CONFIGURED_BASE:-}" "${BASE_BRANCH:-}" \
     "$UPGRADE_CONVERGED_PARTIAL_COUNT" "$_agent_reports_file" \
     "$UPGRADE_CONFLICT_DIR" <<'PYEOF'

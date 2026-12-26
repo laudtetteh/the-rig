@@ -333,6 +333,101 @@ mode_of() {
   [ "$(_global_field "sorted(c['storage_root'] == \"$TEST_HOME/.claude\" for c in d['changes'])")" = "[False, True]" ]
 }
 
+# ── Agent JSON report pointers ───────────────────────────────────────────────
+
+@test "global report: global-only agent-upgrade JSON exposes report_path and rollback_id" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  age_claude_global
+
+  run_global claude agent-upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  run python3 -c "
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d.get('report_path'), d
+assert d.get('rollback_id'), d
+assert os.path.isfile(d['report_path']), d['report_path']
+assert os.path.realpath(d['report_path']) == os.path.realpath(sys.argv[1]), (d['report_path'], sys.argv[1])
+report = json.load(open(d['report_path']))
+assert report['layer'] == 'global', report
+assert report['rollback_id'] == d['rollback_id'], (report['rollback_id'], d['rollback_id'])
+assert os.path.basename(d['report_path']) == d['rollback_id'] + '.json', d['report_path']
+print('ok')
+" "$(_report_file)" <<< "$output"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+}
+
+@test "global report: global-only agent-upgrade JSON omits report pointers when no report is written" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+
+  run_global claude agent-upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -d "$GLOBAL_REPORTS" ]
+
+  run python3 -c "
+import json, sys
+d = json.loads(sys.stdin.read())
+assert 'report_path' not in d and 'rollback_id' not in d, d
+print('ok')
+" <<< "$output"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+}
+
+@test "global report: .rig-new sidecar reconciles report changes with agent summary counters" {
+  run_global claude merge
+  [ "$status" -eq 0 ]
+  # A customized global brain makes the pre-split migration write the current
+  # template as CLAUDE.md.rig-new. Clear its recorded migration so the chain
+  # runs again and creates the sidecar on this upgrade.
+  printf '\n# customized global brain\n' >> "$TEST_HOME/.claude/CLAUDE.md"
+  python3 - "$TEST_HOME/.claude/.rig-state.json" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["migrations"] = [m for m in data.get("migrations", [])
+                      if "0001-pre-split-global-brain" not in m]
+json.dump(data, open(path, "w"), indent=2)
+PYEOF
+  age_claude_global
+
+  run_global claude agent-upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+  run python3 -c "
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d.get('report_path') and d.get('rollback_id'), d
+report = json.load(open(d['report_path']))
+summary = d['summary']
+sidecars = [c for c in report['changes'] if c['path'].endswith('.rig-new')]
+manifest_changes = [c for c in report['changes'] if not c['path'].endswith('.rig-new')]
+assert [c['path'] for c in sidecars] == ['.claude/CLAUDE.md.rig-new'], report['changes']
+sidecar = sidecars[0]
+assert sidecar['operation'] == 'created', sidecar
+assert sidecar['absence_proof'] == 'lstat', sidecar
+assert sidecar['provider_root'] == 'claude', sidecar
+# Sidecars are report-only rollback changes: never manifest-classified
+# artifacts, so they are absent from artifacts[] and summary counters.
+assert not any(a['path'].endswith('.rig-new') for a in d['artifacts']), d['artifacts']
+mutating = (summary['updated'] + summary['merged'] + summary['converged']
+            + summary['converged_partial'] + summary['removed_obsolete'])
+assert mutating == 1, summary
+assert [c['path'] for c in manifest_changes] == ['skills/rig-review-basics/SKILL.md'], manifest_changes
+assert len(report['changes']) == mutating + len(sidecars) == 2, report['changes']
+# The per-root artifact_count counts every changes[] entry for the root,
+# including the report-recorded sidecar.
+assert report['roots']['claude']['artifact_count'] == 2, report['roots']['claude']
+print('ok')
+" <<< "$output"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
+}
+
 # ── The two reports never mix ────────────────────────────────────────────────
 
 @test "global report: a project report from the same run carries no global path" {
@@ -343,12 +438,27 @@ mode_of() {
 
   GLOBAL_AGENTS=claude run_combined agent-upgrade
   [ "$status" -eq 0 ]
+  local combined_json="$output"
 
   # Both reports exist, one per layer, in their own directories.
   [ "$(_report_count)" = "1" ]
   local project_reports
   project_reports="$(ls "$TEST_PROJECT/.rig/upgrade-reports/"*.json 2>/dev/null | wc -l | tr -d ' ')"
   [ "$project_reports" = "1" ]
+
+  # The combined agent result prefers the project report when one was written;
+  # a combined run where only the global layer mutated falls back to the
+  # global report instead.
+  run python3 -c "
+import json, os, sys
+d = json.loads(sys.argv[1])
+assert d.get('report_path') and d.get('rollback_id'), d
+assert os.path.realpath(d['report_path']) == os.path.realpath(sys.argv[2]), (d['report_path'], sys.argv[2])
+assert os.path.basename(d['report_path'])[:-5] == d['rollback_id'], d
+print('ok')
+" "$combined_json" "$(ls "$TEST_PROJECT/.rig/upgrade-reports/"*.json | tail -1)"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
 
   run python3 -c "
 import json, os, sys
@@ -372,6 +482,37 @@ print('ok')
   # The global report records the origin project for audit, not authorization.
   [ "$(_global_field "d['origin_project']['target']")" = "$(cd "$TEST_PROJECT" && pwd -P)" ]
   [ "$(_global_field "d['layer']")" = "global" ]
+}
+
+@test "global report: combined run with only the global layer mutated points at the global report" {
+  GLOBAL_AGENTS=claude run_combined merge
+  [ "$status" -eq 0 ]
+  # Age only a global artifact: the project layer has nothing to mutate, so no
+  # project report exists and the global report is the only pointer available.
+  age_claude_global
+
+  GLOBAL_AGENTS=claude run_combined agent-upgrade
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local combined_json="$output"
+
+  [ "$(_report_count)" = "1" ]
+  local project_reports
+  project_reports="$(ls "$TEST_PROJECT/.rig/upgrade-reports/"*.json 2>/dev/null | wc -l | tr -d ' ')"
+  [ "$project_reports" = "0" ]
+
+  run python3 -c "
+import json, os, sys
+d = json.loads(sys.argv[1])
+assert d.get('report_path') and d.get('rollback_id'), d
+assert os.path.realpath(d['report_path']) == os.path.realpath(sys.argv[2]), (d['report_path'], sys.argv[2])
+assert os.path.basename(d['report_path']) == d['rollback_id'] + '.json', d
+report = json.load(open(d['report_path']))
+assert report['layer'] == 'global', report
+assert report['rollback_id'] == d['rollback_id'], (report['rollback_id'], d['rollback_id'])
+print('ok')
+" "$combined_json" "$(_report_file)"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
 }
 
 # ── Writes outside the copy path ─────────────────────────────────────────────
@@ -440,6 +581,19 @@ print('ok')
 
   run_global claude agent-upgrade --notifications
   [ "$status" -eq 3 ]
+
+  run python3 -c "
+import json, os, sys
+d = json.loads(sys.stdin.read())
+assert d.get('report_path') and d.get('rollback_id'), d
+assert os.path.isfile(d['report_path']), d['report_path']
+report = json.load(open(d['report_path']))
+assert report['status'] == 'refused', report
+assert report['rollback_id'] == d['rollback_id'], (report['rollback_id'], d['rollback_id'])
+print('ok')
+" <<< "$output"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "ok" ]
 
   [ "$(_report_count)" = "1" ]
   [ "$(_global_field "d['status']")" = "refused" ]
