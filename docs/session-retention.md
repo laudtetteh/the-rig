@@ -50,8 +50,14 @@ repeating the same call with `--confirm <exact confirmation_token>` from the
 preview; the token is bound to the action, provider, filters, exact selected
 sessions and cascades with their timestamps, and for Claude the current settings
 bytes. A stale or mismatched token refuses with `confirmation_mismatch` and
-applies zero mutations. Delete is never implied by archive or prune and requires
-the explicit `delete` subcommand.
+applies zero mutations. Apply derives mutation order from the confirmed plan
+snapshot instead of taking a second ordering listing, and before each delete
+mutation it revalidates live provider sessions against that snapshot: a newly
+appeared descendant, a missing planned session, or changed active state or
+parentage refuses with `confirmation_mismatch` before that mutation proceeds.
+A session that appears after preview is therefore never silently included in an
+OpenCode cascade; unrelated new sessions are left untouched. Delete is never
+implied by archive or prune and requires the explicit `delete` subcommand.
 
 `restore` selects archived sessions only and requires `--session` or
 `--older-than`. `--keep-last N` protects the newest N listed sessions, and the
@@ -153,6 +159,8 @@ per-command coverage matrix in `docs/rig-tips.md` requires the matching
   tokens, schema-driven Codex archived/paginated listing, UUID/`--force` delete
   refusal, OpenCode PATCH routes and paginated >100/child graph enumeration,
   multi-entry partial-failure reporting, active/current/`--keep-last`
-  protection, cascade accounting, provider failures, decoy transcript/SQLite
+  protection, cascade accounting, preview-to-apply and pre-delete provider-state
+  revalidation (new descendants, active state, parentage, and unrelated-session
+  exclusion), provider failures, decoy transcript/SQLite
   non-interference, and installer/skill/command parity using isolated fixtures
   with strict fake provider CLIs.
