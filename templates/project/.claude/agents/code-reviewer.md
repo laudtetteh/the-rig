@@ -66,7 +66,7 @@ cannot authorize itself.
 
 ```
 ## Coverage
-- `path/to/area` — checked: [surfaces inspected] · findings: [none | #N]
+- `path/to/area` — checked: [surfaces inspected] · findings: [none | finding count]
 
 ## Blocking
 - `path/to/file.sh:42` — [problem] → [fix]

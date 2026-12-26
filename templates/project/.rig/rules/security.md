@@ -76,7 +76,7 @@ Rules for the checklist:
 - `/rig-connector-check` stays connector/MCP-only: it checks declared connector
   dependencies before a workflow needs them and is not a general reviewer for
   these surfaces.
-- Trusted installer allowlist provenance is separate work (issue #1190); this
+- Trusted installer allowlist provenance is separate work (GitHub issue #1190); this
   checklist does not make an allowlisted file safe.
 
 ---
