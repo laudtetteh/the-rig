@@ -1514,7 +1514,9 @@ def session_depth(sessions_by_id, session_id):
     return depth
 
 
-def build_session_plan(provider, action, older_than, keep_last, explicit, now):
+def build_session_plan(
+    provider, action, older_than, keep_last, explicit, now, with_apply_metadata=False
+):
     if provider not in ("codex", "opencode"):
         raise refused(
             "unsupported_provider",
@@ -1707,7 +1709,7 @@ def build_session_plan(provider, action, older_than, keep_last, explicit, now):
                 ensure_ascii=True,
             ).encode("utf-8")
         )
-    return {
+    document = {
         "ok": True,
         "schema_version": SCHEMA_VERSION,
         "provider": provider,
@@ -1734,6 +1736,31 @@ def build_session_plan(provider, action, older_than, keep_last, explicit, now):
         "confirmation_token": token,
         "refusal_reasons": refusal_reasons,
     }
+    if with_apply_metadata:
+        if action == "delete":
+            apply_order = [
+                row["id"]
+                for row in sorted(
+                    combined,
+                    key=lambda row: (
+                        -session_depth(sessions_by_id, row["id"]),
+                        row["id"],
+                    ),
+                )
+            ]
+        else:
+            apply_order = [
+                row["id"] for row in sorted(combined, key=lambda row: row["id"])
+            ]
+        document["_rig_apply_order"] = apply_order
+        document["_rig_snapshot"] = {
+            row["id"]: {
+                "parent_id": row.get("parent_id"),
+                "active": bool(row.get("active")),
+            }
+            for row in sessions
+        }
+    return document
 
 
 def provider_operation(provider, action, session_id):
@@ -1769,10 +1796,60 @@ def provider_operation(provider, action, session_id):
     raise refused("unsupported_provider", "unsupported provider: %s" % provider)
 
 
+def validate_delete_provider_state(provider, snapshot, planned_ids, executed_ids):
+    """Re-check live provider state against the confirmed delete plan.
+
+    OpenCode's session delete cascades to descendants. A session that appeared
+    after the plan snapshot must refuse the delete instead of being removed as
+    an unreported cascade. Active state and parentage of planned sessions are
+    checked against the same snapshot so mutation order cannot drift.
+    """
+    sessions = list_sessions(provider)
+    sessions_by_id = {row["id"]: row for row in sessions}
+    remaining = planned_ids - executed_ids
+    for session_id in sorted(remaining):
+        row = sessions_by_id.get(session_id)
+        if row is None:
+            raise refused(
+                "confirmation_mismatch",
+                "provider session %s disappeared after the preview; preview again"
+                % session_id,
+            )
+        expected = snapshot.get(session_id, {})
+        if row.get("parent_id") != expected.get("parent_id"):
+            raise refused(
+                "confirmation_mismatch",
+                "provider session parentage changed for %s; preview again"
+                % session_id,
+            )
+        if bool(row.get("active")) != bool(expected.get("active")):
+            raise refused(
+                "confirmation_mismatch",
+                "provider session active state changed for %s; preview again"
+                % session_id,
+            )
+    for root_id in sorted(remaining):
+        for descendant in descendants_of(sessions_by_id, root_id):
+            if descendant not in planned_ids:
+                raise refused(
+                    "confirmation_mismatch",
+                    "provider session %s appeared under %s after the preview; preview again"
+                    % (descendant, root_id),
+                )
+
+
 def apply_sessions(provider, action, older_than, keep_last, explicit, now, confirm):
     plan = build_session_plan(
-        provider, action, older_than, keep_last, explicit, now
+        provider,
+        action,
+        older_than,
+        keep_last,
+        explicit,
+        now,
+        with_apply_metadata=True,
     )
+    apply_order = plan.pop("_rig_apply_order")
+    snapshot = plan.pop("_rig_snapshot")
     if not plan["confirmation_token"]:
         raise refused(
             "no_eligible_sessions",
@@ -1783,17 +1860,35 @@ def apply_sessions(provider, action, older_than, keep_last, explicit, now, confi
             "confirmation_mismatch",
             "confirmation token does not match the current preview; preview again",
         )
-    sessions = list_sessions(provider)
-    sessions_by_id = {row["id"]: row for row in sessions}
-    entries = list(plan["sessions"]) + list(plan["cascaded"])
-    if action == "delete":
-        entries.sort(
-            key=lambda row: (-session_depth(sessions_by_id, row["id"]), row["id"])
-        )
-    else:
-        entries.sort(key=lambda row: row["id"])
+    entries_by_id = {}
+    for row in list(plan["sessions"]) + list(plan["cascaded"]):
+        entries_by_id[row["id"]] = row
+    entries = [entries_by_id[session_id] for session_id in apply_order]
+    planned_ids = set(entries_by_id)
     executed = []
+    executed_ids = set()
     for entry in entries:
+        if action == "delete":
+            try:
+                validate_delete_provider_state(
+                    provider, snapshot, planned_ids, executed_ids
+                )
+            except CliError as exc:
+                document = dict(plan)
+                document.update(
+                    {
+                        "ok": False,
+                        "schema_version": SCHEMA_VERSION,
+                        "error": exc.error,
+                        "message": exc.message,
+                        "executed": executed,
+                        "dry_run": False,
+                        "no_write": False,
+                        "applied": False,
+                    }
+                )
+                exc.document = document
+                raise
         try:
             provider_operation(provider, action, entry["id"])
         except CliError as exc:
@@ -1819,6 +1914,7 @@ def apply_sessions(provider, action, older_than, keep_last, explicit, now, confi
                 "source": entry["source"],
             }
         )
+        executed_ids.add(entry["id"])
     document = dict(plan)
     document.update(
         {

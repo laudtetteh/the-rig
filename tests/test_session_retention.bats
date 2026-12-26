@@ -360,6 +360,43 @@ if args[:1] == ["api"]:
             "data": [expose(row, active) for row in page],
             "cursor": {"previous": None, "next": next_cursor},
         }))
+        sys.stdout.flush()
+        count_path = state_path + ".listcount"
+        try:
+            count = int(open(count_path, encoding="utf-8").read().strip())
+        except Exception:
+            count = 0
+        count += 1
+        with open(count_path, "w", encoding="utf-8") as handle:
+            handle.write(str(count))
+        race_after = os.environ.get("FAKE_OPENCODE_RACE_AFTER_LIST")
+        if race_after and count == int(race_after):
+            race_state = load()
+            race_mode = os.environ.get("FAKE_OPENCODE_RACE_MODE", "child")
+            if race_mode == "child":
+                child_id = os.environ.get("FAKE_OPENCODE_RACE_CHILD_ID", "ses_race_child")
+                race_state.setdefault("sessions", []).append({
+                    "id": child_id,
+                    "title": "Race-added child",
+                    "updatedAt": os.environ.get(
+                        "FAKE_OPENCODE_RACE_CHILD_UPDATED", "2026-10-02T00:00:00Z"
+                    ),
+                    "parentID": os.environ.get("FAKE_OPENCODE_RACE_PARENT_ID", "ses_root"),
+                })
+                if os.environ.get("FAKE_OPENCODE_RACE_ACTIVE") == "1":
+                    race_state.setdefault("active", []).append(child_id)
+                if os.environ.get("FAKE_OPENCODE_RACE_ARCHIVED") == "1":
+                    race_state["sessions"][-1]["archived"] = True
+            elif race_mode == "active":
+                race_state.setdefault("active", []).append(
+                    os.environ["FAKE_OPENCODE_RACE_SESSION_ID"]
+                )
+            elif race_mode == "reparent":
+                target = os.environ["FAKE_OPENCODE_RACE_SESSION_ID"]
+                for row in race_state.get("sessions", []):
+                    if row.get("id") == target:
+                        row.pop("parentID", None)
+            save(race_state)
         sys.exit(0)
     if method == "GET" and path == "/api/session/active":
         active = active_ids(state)
@@ -1242,4 +1279,126 @@ SH
   grep -Fq 'OpenCode' "$REPO_ROOT/templates/global/skills/rig-session-retention-basics.md"
   grep -Fq 'OpenCode project-tier' "$REPO_ROOT/templates/project/.claude/commands/rig-session-retention.md"
   grep -Fq 'confirmation_token' "$REPO_ROOT/templates/project/.claude/commands/rig-session-retention.md"
+}
+
+@test "OpenCode delete refuses a child added between preview and apply" {
+  opencode_sessions '[
+    {"id":"ses_root","title":"Root","updatedAt":"2026-10-01T00:00:00Z"}
+  ]'
+  unset OPENCODE_SESSION_ID
+  retention delete --provider opencode --session ses_root --json
+  [ "$STATUS" -eq 0 ]
+  TOKEN="$(field "$OUT" confirmation_token)"
+  python3 - "$FAKE_OPENCODE_STATE" <<'PY'
+import json, sys
+path = sys.argv[1]
+state = json.load(open(path, encoding="utf-8"))
+state["sessions"].append({
+    "id": "ses_late_child",
+    "title": "Late child",
+    "updatedAt": "2026-10-02T00:00:00Z",
+    "parentID": "ses_root",
+})
+json.dump(state, open(path, "w", encoding="utf-8"))
+PY
+  retention delete --provider opencode --session ses_root --confirm "$TOKEN" --json
+  [ "$STATUS" -eq 3 ]
+  [ "$(field "$OUT" error)" = "confirmation_mismatch" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+  python3 - "$FAKE_OPENCODE_STATE" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+assert sorted(row["id"] for row in state["sessions"]) == [
+    "ses_late_child", "ses_root",
+], state
+PY
+}
+
+@test "OpenCode delete refuses a descendant that appears after the apply plan snapshot" {
+  opencode_sessions '[
+    {"id":"ses_root","title":"Root","updatedAt":"2026-10-01T00:00:00Z"}
+  ]'
+  unset OPENCODE_SESSION_ID
+  retention delete --provider opencode --session ses_root --json
+  [ "$STATUS" -eq 0 ]
+  TOKEN="$(field "$OUT" confirmation_token)"
+  export FAKE_OPENCODE_RACE_AFTER_LIST=2
+  export FAKE_OPENCODE_RACE_PARENT_ID=ses_root
+  retention delete --provider opencode --session ses_root --confirm "$TOKEN" --json
+  [ "$STATUS" -eq 3 ]
+  [ "$(field "$OUT" error)" = "confirmation_mismatch" ]
+  [ "$(field "$OUT" applied)" = "false" ]
+  [ "$(field "$OUT" executed)" = "[]" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+  python3 - "$FAKE_OPENCODE_STATE" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+assert sorted(row["id"] for row in state["sessions"]) == [
+    "ses_race_child", "ses_root",
+], state
+PY
+}
+
+@test "OpenCode delete refuses active-state and parentage changes after the apply snapshot" {
+  opencode_sessions '[
+    {"id":"ses_root","title":"Root","updatedAt":"2026-10-01T00:00:00Z"},
+    {"id":"ses_old","title":"Old","updatedAt":"2026-10-02T00:00:00Z"},
+    {"id":"ses_child","title":"Child","updatedAt":"2026-10-03T00:00:00Z","parentID":"ses_root"}
+  ]'
+  unset OPENCODE_SESSION_ID
+  retention delete --provider opencode --session ses_old --json
+  [ "$STATUS" -eq 0 ]
+  OLD_TOKEN="$(field "$OUT" confirmation_token)"
+  export FAKE_OPENCODE_RACE_AFTER_LIST=3
+  export FAKE_OPENCODE_RACE_MODE=active
+  export FAKE_OPENCODE_RACE_SESSION_ID=ses_old
+  retention delete --provider opencode --session ses_old --confirm "$OLD_TOKEN" --json
+  [ "$STATUS" -eq 3 ]
+  [ "$(field "$OUT" error)" = "confirmation_mismatch" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+  unset FAKE_OPENCODE_RACE_MODE FAKE_OPENCODE_RACE_SESSION_ID
+
+  : > "$FAKE_CALL_LOG"
+  rm -f "$FAKE_OPENCODE_STATE.listcount"
+  export FAKE_OPENCODE_RACE_AFTER_LIST=2
+  retention delete --provider opencode --session ses_root --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" cascade_count)" = "1" ]
+  ROOT_TOKEN="$(field "$OUT" confirmation_token)"
+  export FAKE_OPENCODE_RACE_MODE=reparent
+  export FAKE_OPENCODE_RACE_SESSION_ID=ses_child
+  retention delete --provider opencode --session ses_root --confirm "$ROOT_TOKEN" --json
+  [ "$STATUS" -eq 3 ]
+  [ "$(field "$OUT" error)" = "confirmation_mismatch" ]
+  [ "$(call_log | wc -l | tr -d ' ')" -eq 0 ]
+  python3 - "$FAKE_OPENCODE_STATE" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+assert sorted(row["id"] for row in state["sessions"]) == [
+    "ses_child", "ses_old", "ses_root",
+], state
+PY
+}
+
+@test "OpenCode delete excludes an unrelated session appearing after the apply snapshot" {
+  opencode_sessions '[
+    {"id":"ses_root","title":"Root","updatedAt":"2026-10-01T00:00:00Z"}
+  ]'
+  unset OPENCODE_SESSION_ID
+  retention delete --provider opencode --session ses_root --json
+  [ "$STATUS" -eq 0 ]
+  TOKEN="$(field "$OUT" confirmation_token)"
+  export FAKE_OPENCODE_RACE_AFTER_LIST=2
+  export FAKE_OPENCODE_RACE_CHILD_ID=ses_unrelated
+  export FAKE_OPENCODE_RACE_PARENT_ID=ses_elsewhere
+  retention delete --provider opencode --session ses_root --confirm "$TOKEN" --json
+  [ "$STATUS" -eq 0 ]
+  [ "$(field "$OUT" applied)" = "true" ]
+  [ "$(field "$OUT" executed.0.id)" = "ses_root" ]
+  [ "$(call_log)" = "opencode session delete ses_root" ]
+  python3 - "$FAKE_OPENCODE_STATE" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [row["id"] for row in state["sessions"]] == ["ses_unrelated"], state
+PY
 }
