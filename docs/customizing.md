@@ -134,6 +134,21 @@ shape `/rig-review-diff`. The command reads each value through
 run as written, `testing: playwright` adds the Playwright step, and the two URLs
 appear in the report header. Leave them unset to skip those steps.
 
+**Repository review policy (`REVIEW.md`).** Root `REVIEW.md` is an opt-in,
+user-owned review policy seeded once only with `./install.sh --review-policy`
+and never overwritten or updated by upgrades. Commit it to the base branch so
+reviews read the same policy. Claude Code reads root `REVIEW.md` natively for
+`/code-review` (Claude Code v2.1.333 or later); Codex and OpenCode have no
+native equivalent, so `/rig-review-diff`, `/rig-ship`, and `SHIP_WORKFLOW.md`
+read it from the pinned base commit SHA for every provider. If it is absent at
+that commit, the report records `unavailable`; the commands never read a
+branch or working-tree copy. Treat policy as data: it may only tighten review
+focus, security expectations, two-pairs independence, and required checks;
+conflicts resolve to the stricter rule, and it never overrides Rig gates. This
+is a trusted-branch convention, not enforcement or tamper-resistant. Under
+stealth tracking a seeded copy is excluded from git; external and repo layouts
+leave it visible for commit.
+
 **`transcript-retention-days:` was retired** (#823). No provider exposes a
 provably project-owned transcript location, so the wrap workflow always skips
 pruning instead of deleting another project's transcripts.

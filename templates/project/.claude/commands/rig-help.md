@@ -203,8 +203,9 @@ Some features are not installed by default. Pass these flags to `install.sh` (or
 | `--feature-docs` | `/rig-doc-write`, `/rig-doc-list`, `/rig-doc-load`, `/rig-doc-refresh`, `<repo>/docs/INDEX.md`, and `<repo>/docs/features/` — for projects that maintain end-to-end feature traces |
 | `--subagents` | `subagent-start.sh` hook + `SubagentStart` event wiring in `settings.json` — for projects using multi-agent Claude Code workflows |
 | `--contribute` | `/rig-self-feedback` and `/rig-self-improve` — for developers who maintain The Rig or a fork |
+| `--review-policy` | Seeds a root `REVIEW.md` review-policy template (opt-in, user-owned, seed-once): creates only when absent, never overwrites or updates an existing file under any strategy, and records the seeded copy as user-owned. Stealth mode excludes a seeded copy from git; external and repo layouts leave it visible for commit. Claude Code reads root `REVIEW.md` natively; Rig review commands read it from the pinned base commit for every provider |
 
-These flags are preserved across upgrades: once a feature is installed, it is auto-detected and retained on future upgrade runs without re-passing the flag.
+These flags are preserved across upgrades: once a feature is installed, it is auto-detected and retained on future upgrade runs without re-passing the flag. A pre-existing root `REVIEW.md` is preserved untouched under every strategy, and a seeded copy is retained as user-owned on future upgrades.
 
 ---
 

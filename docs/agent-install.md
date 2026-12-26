@@ -32,6 +32,7 @@ The installer is interactive by default; the flags below bypass all prompts.
 | `--subagents` | — | Install optional subagent hook support |
 | `--contribute` | — | Enable opt-in contribution helpers |
 | `--notifications` | — | Install optional notification support. Global layer only: Claude gets `$CLAUDE_CONFIG_DIR/bin/rig-notify` (default `~/.claude/bin`) plus settings hooks; Codex gets `$CODEX_HOME/bin/rig-notify` when `CODEX_HOME` is set, and `~/.agents/bin/rig-notify` otherwise, invoked by the project `.codex` hook adapter |
+| `--review-policy` | — | Seed root `REVIEW.md` review-policy template (opt-in, user-owned, seed-once). Creates only when absent and never overwrites or updates an existing file under any strategy. Claude Code reads root `REVIEW.md` natively (v2.1.333+); Rig review commands read it from the pinned base commit for every provider. Stealth mode excludes a seeded copy from git |
 
 **Tracking modes:**
 
