@@ -14,6 +14,20 @@
         "test_count": 4,
         "selection": "replace with the first hosted green per-file TAP timing"
       }
+    },
+    {
+      "seconds": 102.3,
+      "sources": {
+        "analysis_head": "776e3ba9f84edd13e5410727b1fb62d93070cf97",
+        "run_ids": [
+          "51796767972"
+        ],
+        "log_files": [
+          "run-51796767972.log"
+        ],
+        "matrix": "planned:19",
+        "method": "median of preceding TAP result intervals, starting at the plan"
+      }
     }
   ]
 }
