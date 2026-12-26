@@ -12115,9 +12115,10 @@ if [[ -n "$AGENT_MODE" ]]; then
   printf '%s\n' "${UPGRADE_CONFLICT_REPORTS[@]:-}" > "$_agent_reports_file"
   # A combined run can write both a project report and a global report. The
   # project report stays the default pointer (the frozen contract); a
-  # global-only run (or one where only the global layer mutated) points at the
-  # global report instead, so report_path/rollback_id are never silently absent
-  # while a report exists (#1192).
+  # global-only run, or any run where the project layer wrote no report (for
+  # example only the global layer mutated, or a fresh project with no prior
+  # manifest), points at the global report instead, so report_path/rollback_id
+  # are never silently absent while a report exists (#1192).
   _agent_report_path="$UPGRADE_REPORT_PATH"
   _agent_rollback_id="$UPGRADE_ROLLBACK_ID"
   if [[ -z "$_agent_report_path" && -n "$UPGRADE_GLOBAL_REPORT_PATH" ]]; then
