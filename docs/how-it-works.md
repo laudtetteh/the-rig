@@ -723,9 +723,9 @@ continue to refuse malformed current records.
 
 ### Claude Code hooks (`.claude/`)
 
-Wired via `.claude/settings.json`. A default install ships nine Claude hooks
-covering the session lifecycle; `subagent-start.sh` is added when `--subagents`
-is enabled.
+Wired via `.claude/settings.json`. A default install ships nine Claude hooks:
+eight session-lifecycle hooks plus the opt-in `redact-secrets.sh`;
+`subagent-start.sh` is added when `--subagents` is enabled.
 
 These are intentionally Claude-specific handlers. Codex events are received by
 `.codex/hooks.json` and normalized by `.codex/hooks/rig-adapter.sh` before they
@@ -784,11 +784,20 @@ Every tool call
      │       branch/type and consumes approval before the visible call runs
      │     Exit 2 (block) if any check fails
      │
-     └─► post-tool.sh (PostToolUse)
-           Logs completion to session log
-           For approved visible guarded commits, auto-stubs PROGRESS.md
-             when the Git result contains the matching commit hash
-           For Bash, warn when a new branch name misses the expected prefix
+     ├─► post-tool.sh (PostToolUse)
+     │     Logs completion to session log
+     │     For approved visible guarded commits, auto-stubs PROGRESS.md
+     │       when the Git result contains the matching commit hash
+     │     For Bash, warn when a new branch name misses the expected prefix
+     │
+     └─► redact-secrets.sh (PostToolUse, opt-in, Claude Code only)
+           Disabled unless RIG_TOOL_OUTPUT_REDACT=1; stateless pattern masking
+           Replaces secret-shaped strings in tool_response via
+             hookSpecificOutput.updatedToolOutput; preserves Bash/MCP shape
+           Fail-visible "not redacted" warning on failure; no secret map/logs
+           Tool already ran: egress/logs/telemetry originals are not undone
+           (stateful rehydration out of scope; Codex/OpenCode parity unclaimed)
+           See docs/secret-redaction-pilot.md
 
 Before context compaction
      │
