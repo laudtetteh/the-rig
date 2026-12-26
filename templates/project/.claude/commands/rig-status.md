@@ -94,7 +94,27 @@ If none: `**Active tasks:** none`
 Count task files in `$RIG_DIR/tasks/backlog/`, excluding dotfiles and
 `TASK_example.md*`. Show: `**Backlog:** N task(s)` — count only, no details.
 
-### 4. Recent progress
+### 4. Open decisions
+
+Read the exact session's existing decision ledger (read-only; list does not create or modify it):
+
+```bash
+"$REPO/bin/rig" session decision list --json
+```
+
+Also scan active task cards for an optional `## OPEN DECISIONS` block. Render:
+
+```
+**Open decisions (N):**
+- `<ledger-id>` — [question] — open (ledger)
+- `<ledger-id>` — [question] — unverified (not in current session ledger; task card says `<status>`)
+```
+
+Show `open` only when the ID matches an open entry in the current session's ledger output. If an ID is absent (another session, answered, or ledger unavailable), label it `unverified`; never mark it resolved or infer the answer. If the session is not exact or the ledger cannot be read, state that and show task-card entries as unverified. If none: `**Open decisions:** none`.
+
+Only the user resolves decisions; this command never closes, answers, or writes the ledger or task card. `$RIG_DIR/memory/DECISIONS.md` records durable architectural/product decisions; a blocking question belongs under `## Blockers` with `**On block**`; neither replaces the existing `rig session decision` ledger.
+
+### 5. Recent progress
 
 Read `$RIG_DIR/memory/PROGRESS.md`. New entries are inserted at the top
 (after the `## Format` section when it exists), so the most recent entries are
@@ -109,7 +129,7 @@ Show the five most recent entry headings and the first body line under each:
 
 If the file is absent: skip this section.
 
-### 5. Pending flags
+### 6. Pending flags
 
 ```bash
 [[ -f "$RIG_DIR/memory/.wrap-needed" ]] && echo "wrap-needed"
@@ -121,7 +141,7 @@ If `.post-merge-pending` exists: `⚠️ /rig-post-merge pending — a merge lan
 
 If no flags: omit this section.
 
-### 6. Health verdict
+### 7. Health verdict
 
 ```bash
 python3 - "$REPO" <<'PY'
@@ -542,6 +562,8 @@ diagnostic step.
 ## Notes
 
 - `/rig-status` is read-only in both modes. It never modifies any file.
+- `/rig-status` never resolves, closes, or answers a decision; it only reads the
+  existing `rig session decision` ledger and task-card `OPEN DECISIONS` claims.
 - `--health` is a view of the doctor checks, not a second diagnostic. To see
   every passing, skipped, failing, and advisory check, run the CLI with no flags
   (or pass `--json`).

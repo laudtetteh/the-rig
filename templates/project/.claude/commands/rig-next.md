@@ -22,6 +22,8 @@ Use the current conversation for decisions and work discussed but not yet ticket
 
 The ledger is private to `$RIG_DIR/memory/session-decisions/<anchor>.json`; list does not modify it. Include each unresolved question, proposed change, or approval request the agent raised while continuing without waiting. When an agent asks such a non-blocking question, it must immediately append it with `rig session decision append --question "..."`; when the user answers, close that entry with its ID and answer. Do not record blocking questions that are waiting for an answer.
 
+Also cross-check active task cards' optional `## OPEN DECISIONS` blocks against that ledger. Show a task-card entry as open only when its ledger ID matches an open entry in the current session's ledger output; mark other IDs `unverified` (another session, answered, or ledger unavailable) rather than resolved. Carry unresolved ledger IDs, questions, and task-card references into the report. Only the user resolves decisions; `/rig-next` never edits a task card, answers, or closes a ledger entry.
+
 Report:
 
 - Uncommitted or unpushed work, including changed paths and branch ahead/behind state.

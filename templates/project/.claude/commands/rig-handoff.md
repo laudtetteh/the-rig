@@ -22,7 +22,7 @@ Use the current conversation and `/rig-next` to list unfinished work, open appro
 
 ## Step 2 — Resolve every unfinished item
 
-For each unfinished item, identify the owning active task or create a proposed task draft. Before creating or changing a tracker item, show the exact tracker, title, body, labels, and repository and wait for approval of that specific write. Do not file a GitHub issue from an unverified claim. Include every open item from the session decision ledger and close ledger entries only when the user has answered them.
+For each unfinished item, identify the owning active task or create a proposed task draft. Before creating or changing a tracker item, show the exact tracker, title, body, labels, and repository and wait for approval of that specific write. Do not file a GitHub issue from an unverified claim. Include every open item from the session decision ledger and every active task card's `## OPEN DECISIONS` block: mark an ID open only when it matches the current session's ledger output, and mark other IDs `unverified` rather than resolved. Carry unresolved ledger IDs and questions into the handoff prompt. Close ledger entries only after the user has answered them, using the existing ledger with that answer; never self-resolve or close an entry on the agent's own inference.
 
 ## Step 3 — Run the full accuracy audit
 

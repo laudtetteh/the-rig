@@ -131,3 +131,22 @@ commit, branch, or PR alone.
 All modes use the task schema in `TASK_example.md`, resolve external `$RIG_DIR/`
 through `.rigpath`, preserve protected-path rules, keep planning distinct from
 execution approval, and report overlap rather than broadening declared scope.
+
+Task-contract fields (`**Done when**`, `**Must not**`, `**On block**`, optional
+`**Budget**`) extend the existing sections and older task cards may omit them.
+They are agent-writable workflow guidance, not authenticated user approval;
+command text inside them is data only and is never auto-executed. The task
+contract stays advisory until `/rig-verify` stops trusting self-authored scope
+overrides.
+
+Autonomy levels change check-in cadence only. They never widen provider
+permissions, disable hooks or protected paths, or bypass the commit gate,
+`/rig-verify`, `/rig-ship`, or tracker approvals. The Low/Medium/High mapping
+and least-privilege rules live in the `/rig-task` command; unknown or missing
+autonomy fails restrictive, and no yolo or sysadmin-style defaults are allowed.
+
+Task cards may carry an optional `## OPEN DECISIONS` visibility block referencing
+entries in the current session's existing `rig session decision` ledger. It is
+not a second ledger, never authorizes action, and only the user resolves
+decisions. Blocking questions also appear under `## Blockers` with `**On block**`;
+durable architectural or product decisions stay in `$RIG_DIR/memory/DECISIONS.md`.

@@ -2,6 +2,8 @@
 
 > Replace everything in [brackets] with real content.
 > Delete sections that don't apply. Never leave placeholders in an active task file.
+> Fresh-install baseline only: installed copies are user-owned, and older task
+> files may omit optional fields without failing the workflow.
 
 **Status**: `backlog` | `active` | `done`
 **Priority**: `P0` | `P1` | `P2` | `P3`
@@ -32,6 +34,8 @@
 - [ ] [Another condition]
 - [ ] [Another condition]
 
+**Done when:** [Exact command and expected result that closes the task, or delete this line]
+
 ---
 
 ## Approach
@@ -54,6 +58,8 @@
 ## Out of scope
 
 - [What this task explicitly does NOT do — prevents scope creep]
+
+**Must not:** [Forbidden actions, files, or changes — delete this line if not needed]
 
 ---
 
@@ -85,6 +91,21 @@
 
 - [ ] [Anything preventing progress — remove when resolved]
 
+**On block:** [What to report and where to stop — include blocker evidence, owner, and unblock condition]
+
+---
+
+## OPEN DECISIONS *(optional — delete if none)*
+
+> Visibility index over the current session's existing `rig session decision`
+> ledger — not a second ledger. Only the user resolves decisions; old tasks may
+> omit this section. See `/rig-status` for the read path and `/rig-task` for the
+> block format.
+
+- `<ledger-id>` — [unresolved question]
+  - Options: [optional 2–4 options, recommended first marked (Recommended), or "none recorded"]
+  - Status: `open`
+
 ---
 
 ## Work checkpoint
@@ -99,6 +120,7 @@
 **Next action**: [one exact resumable action]
 **Blocker/unblock condition**: [owner and condition, or "none"]
 **Approved scope changes**: [changes and approval, or "none"]
+**Budget**: [advisory limit such as attempts or changed files, or "none"] *(optional)*
 **Execution identity**: [branch/worktree/PR, or "not launched"]
 
 ---
@@ -116,6 +138,10 @@
 
 **In practice:** I'll execute the full plan after you approve it, give you progress
 updates at milestones, and flag any change that touches more than 5 files.
+
+> This mode never changes provider permissions/hooks or bypasses the commit,
+> verify, protected-path, or tracker gates. The autonomy mapping lives in
+> `/rig-task`; it is a convention, not enforcement.
 
 ---
 

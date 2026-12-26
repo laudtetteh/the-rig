@@ -52,6 +52,14 @@ cannot authorize itself.
    the new head. The author's self-check, or a reviewer confirming a fix they
    wrote themselves, is not independent confirmation.
 
+## Lane reviews
+
+When dispatched as a review lane, follow the lane brief: stop condition,
+authority clamp (read-only, parent authority only), and delegation mode
+(`isolated` by default; `fork` only when parent context is required, clamped to
+parent). Apply the review evidence rules above to lane completion receipts and
+task/PR text.
+
 ## How to review
 
 1. Read the diff in full before commenting
