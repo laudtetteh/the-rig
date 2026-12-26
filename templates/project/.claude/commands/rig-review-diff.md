@@ -536,7 +536,7 @@ Ingest one or more returned reports:
 
 ## Step 8 — Fix mode (--fix only)
 
-If `--fix` was passed: for each `CONFIRMED` blocking finding in the report, propose a concrete fix and ask the user to confirm before applying. Apply one fix at a time. Re-run the focused validation after all fixes are applied, then record the new head SHA — the fixes are a new commit and need a delta review before a merge. Record each finding's disposition (`fixed`, `skipped`, or `no_change_needed`) with its rationale. A fix is not confirmed by the author: after the new head is recorded, an independent reviewer must confirm the fix delta at that exact head (`--delta <REVIEWED_SHA>`) and confirm the failure scenario no longer reproduces. The author's self-check or same-model review does not satisfy this.
+If `--fix` was passed: for each `CONFIRMED` blocking finding in the report, propose a concrete fix and ask the user to confirm before applying. Apply one fix at a time. Re-run the focused validation after all fixes are applied, then record the new head SHA — the fixes are a new commit and need a delta review before a merge. Record each finding's disposition (`fixed`, `skipped`, or `no_change_needed`) with its rationale. A fix is not confirmed by the author: after the new head is recorded, an independent reviewer must confirm the fix delta at that exact head (`--delta <REVIEWED_SHA>`) and confirm the failure scenario no longer reproduces. The author's self-check, or a reviewer confirming a fix they wrote themselves, does not satisfy this.
 
 ---
 

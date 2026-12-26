@@ -73,7 +73,7 @@ Rules for the checklist:
 - This checklist is advisory review guidance, not an enforcement boundary. It
   does not close the OpenCode command-shell execution path (separate hardening
   work) and must not be described as a sandbox.
-- `/rig-connector-check` stays connector/MCP-only: it checks declared connector
+- The `rig-connector-check` command stays connector/MCP-only: it checks declared connector
   dependencies before a workflow needs them and is not a general reviewer for
   these surfaces.
 - Trusted installer allowlist provenance is separate work (GitHub issue #1190); this
