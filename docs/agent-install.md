@@ -501,9 +501,22 @@ schema, exit-code table, and classification semantics:
 `.rig/processes/UPGRADE_WORKFLOW.md`'s "Agent-driven upgrade contract" section.
 
 When `agent-upgrade` writes a durable report, scripted callers should read
-`report_path` and `rollback_id` from the JSON result. The rollback id is the
-confirmation token for `bin/rig upgrade rollback --id <id> --dry-run` followed
-by `bin/rig upgrade rollback --id <id> --confirm <id>`.
+`report_path` and `rollback_id` from the JSON result. The report schema and the
+rollback command depend on which layer wrote the report:
+
+- A **project report** under `$RIG_DIR/upgrade-reports/` has top-level
+  `target`, `tracking`, `metadata`, and `changes[]`. The rollback id is the
+  confirmation token for `bin/rig upgrade rollback --id <rollback_id> --dry-run`
+  followed by
+  `bin/rig upgrade rollback --id <rollback_id> --confirm <rollback_id>`.
+- A **global report** under `$HOME/.rig/upgrade-reports/` has top-level
+  `"layer": "global"`, `origin_project`, `provider_selection`,
+  `roots.claude`/`roots.codex`, `coverage`, and `changes[]`. Roll back with
+  `bin/rig upgrade rollback --global --id <rollback_id> --dry-run` followed by
+  `bin/rig upgrade rollback --global --id <rollback_id> --confirm <rollback_id>`.
+  Only the latest global report is eligible, and global rollback verifies every
+  recorded global root, artifact, and manifest pair against the report's
+  poststate.
 
 A manifest entry whose `base_revision` claims an installer version newer
 than the one currently running is treated the same way as any other

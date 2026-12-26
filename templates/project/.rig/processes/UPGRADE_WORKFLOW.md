@@ -1109,15 +1109,32 @@ exit codes `install.sh` already uses elsewhere:
       "repair_guidance": "concrete next step for a human or a follow-up agent run"
     }
   ],
-  "report_path": "absolute path to this run's durable report",
-  "rollback_id": "identifier to pass to bin/rig upgrade rollback --id"
+  "report_path": "absolute path to this run's durable report (project or global)",
+  "rollback_id": "identifier to pass to bin/rig upgrade rollback; add --global when report_path is a global report"
 }
 ```
 
-`report_path` and `rollback_id` appear only when a real mutation was applied,
-so `agent-plan` output never carries them and their absence means "no rollback
-candidate", not an error. Their presence adds no extra stdout narration — the
-document is still exactly one machine-readable JSON object.
+`report_path` names either the project report under `$RIG_DIR/upgrade-reports/`
+(top-level `target`, `tracking`, `metadata`, and `changes[]`) or, when the
+project layer wrote none and a global report exists, the global report under
+`$HOME/.rig/upgrade-reports/` (top-level `"layer": "global"`,
+`origin_project`, `provider_selection`, `roots.claude`/`roots.codex`,
+`coverage`, and `changes[]`). The two report schemas are distinct and not
+interchangeable:
+
+- Project report:
+  `bin/rig upgrade rollback --id <rollback_id> --dry-run`, then
+  `bin/rig upgrade rollback --id <rollback_id> --confirm <rollback_id>`.
+- Global report:
+  `bin/rig upgrade rollback --global --id <rollback_id> --dry-run`, then
+  `bin/rig upgrade rollback --global --id <rollback_id> --confirm <rollback_id>`.
+  Only the latest global report is eligible.
+
+`report_path` and `rollback_id` appear only when a report was written (a real
+mutation or global migration), so `agent-plan` output never carries them and
+their absence means "no rollback candidate", not an error. Their presence adds
+no extra stdout narration — the document is still exactly one machine-readable
+JSON object.
 
 - `summary` mirrors the same `UPGRADE_*_COUNT` bookkeeping the human-oriented
   `--strategy upgrade` summary already prints (`Updated:`, `Merged:`,
