@@ -172,7 +172,7 @@ tracking, or the external directory named by `.rigpath` for `external` /
 |---|---|---|
 | Project upgrade report | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` run in which the project layer wrote a report; never by `agent-plan` or a first project install with no prior manifest |
 | Global upgrade report | `$HOME/.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.json` | Any completed `upgrade` or `agent-upgrade` run in which the global layer wrote a report (a mutation, migration, or direct write); never by `agent-plan` or a first global install with no prior manifest |
-| Report metadata | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` (project) or `$HOME/.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` (global) | Beside the report. Project metadata holds the pre-run project manifest pair, `.rig-manifest.after.json`, and `$RIG_DIR/VERSION`. Global metadata holds one subdirectory per installed provider (`claude/`, `codex/`), each with that provider's pre-run manifest pair (`.rig-global-manifest`, `.rig-global-manifest.json`) and post-run `.after` pair (`.rig-global-manifest.after`, `.rig-global-manifest.after.json`); an unselected provider has no directory or an empty one, and there is no `VERSION` file |
+| Report metadata | `$RIG_DIR/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` (project) or `$HOME/.rig/upgrade-reports/YYYYMMDD_HHMMSS_PID.metadata/` (global) | Beside the report. Project metadata holds the pre-run project manifest pair, `.rig-manifest.after.json`, and `$RIG_DIR/VERSION`. Global metadata contains `claude/` and `codex/` subdirectories for both providers, each holding whichever pre-run manifest files exist (`.rig-global-manifest`, `.rig-global-manifest.json`) and their post-run `.after` copies; both roots are snapshotted regardless of selection, so a previously installed unselected provider keeps its pair (an uninstalled provider's directory is empty), and there is no `VERSION` file |
 | Conflict reports | `$RIG_DIR/upgrade-conflicts/YYYYMMDD_HHMMSS_PID/` | One directory per run; one bounded JSON file per affected artifact |
 | Backup transaction | `<base>/.rig-backup/.in-progress/` while running, renamed to a timestamped directory after the layer commits | `upgrade` / `agent-upgrade` writes |
 | Layer decision | `$HOME/.rig-backup/.layer-in-progress/` for global writes or `<project>/.rig-backup/.layer-in-progress/` for project writes, removed after recovery or finalization | Coordinates all bases in one layer |
@@ -199,11 +199,12 @@ The report is a rollback contract, not a log:
   back to.
 - `changes[]` is the complete rollback set, not only manifest-tracked
   artifacts. It also records direct writes and the `.rig-new` sidecars written
-  beside preserved files through the direct-writer report helper (for example
-  `.claude/CLAUDE.md.rig-new` from the global brain split), which stay out of
-  the manifest. Sidecars written with a bare `cp` bypass that helper and are
-  not in `changes[]`; the contextual-tips catalog sidecar
-  (`.rig/contextual-tips.sh.rig-new`) is one example. In the agent result,
+  through a report-reporting path (for example `.claude/CLAUDE.md.rig-new` from
+  the global brain split, recorded either by the direct-writer report helper or
+  by the `0001` migration's report row), which stay out of the manifest.
+  Sidecars written outside any report recorder, such as the bare-`cp`
+  contextual-tips catalog sidecar (`.rig/contextual-tips.sh.rig-new`), are not
+  in `changes[]`. In the agent result,
   `artifacts[]` and `summary` count manifest-classified artifacts only, so a
   recorded sidecar appears in the report's `changes[]` without a matching
   `summary` or `artifacts[]` row. The global report's
