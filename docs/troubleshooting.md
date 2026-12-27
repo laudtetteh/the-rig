@@ -55,10 +55,11 @@ require approval and never auto-stub PROGRESS.md.
 
 ### Hooks not executable (Claude Code and Codex)
 After a re-clone or a manual copy, hook scripts can lose their executable bit.
-The Claude Code adapter ships up to nine hook scripts in `.claude/hooks/`:
-`pre-tool.sh`, `post-tool.sh`, `permission-request.sh`, `prompt-submit.sh`,
-`session-start.sh`, `stop.sh`, `pre-compact.sh`, `post-compact.sh`, and
-`subagent-start.sh` (the last only with `--subagents` or a Codex project target).
+The Claude Code adapter ships up to ten hook scripts in `.claude/hooks/`:
+`pre-tool.sh`, `post-tool.sh`, `redact-secrets.sh`, `permission-request.sh`,
+`prompt-submit.sh`, `session-start.sh`, `stop.sh`, `pre-compact.sh`,
+`post-compact.sh`, and `subagent-start.sh` (the last only with `--subagents` or
+a Codex project target).
 Restore the bit on every installed hook rather than a subset:
 
 ```bash
