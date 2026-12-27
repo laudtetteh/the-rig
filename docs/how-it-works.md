@@ -253,8 +253,12 @@ Agent is oriented. Hooks are live. Ready to work.
      │
      │  Before context compaction:
      │  └─ pre-compact.sh (PreCompact)
-     │       Writes .compact-checkpoint.md; prints it as compaction-summary
-     │       instructions (PreCompact discards systemMessage)
+     │       Writes .compact-checkpoint.md with an allowlisted pinned-context
+     │       header (active task contract fields + CONTEXT_SNAPSHOT.md Key
+     │       decisions; secret-scrubbed, bounded, data-only); prints it as
+     │       compaction-summary instructions for Claude Code (PreCompact
+     │       discards systemMessage; Codex ignores plain-text stdout and only
+     │       writes the checkpoint file -- no Codex injection parity is claimed)
      │
      │  After context compaction:
      │  └─ post-compact.sh (PostCompact)
@@ -794,9 +798,15 @@ Before context compaction
      │
      └─► pre-compact.sh (PreCompact)
            Resolves RIG_DIR
-           Writes .compact-checkpoint.md: branch, last commit, active task, progress markers
-           Prints the checkpoint on stdout as compaction-summary instructions
+           Writes .compact-checkpoint.md: branch, last commit, active task, progress markers,
+             and an allowlisted pinned-context header before --- (active task Goal,
+             Acceptance criteria, Out of scope, and Work checkpoint Phase/Work status/
+             Next action, plus CONTEXT_SNAPSHOT.md Key decisions; deterministic, no model
+             call, secret-scrubbed, framed as untrusted data, bounded, fail-open)
+           Prints the checkpoint on stdout as compaction-summary instructions for Claude Code
            (PreCompact discards systemMessage; output is capped at 10,000 characters)
+           Codex routes PreCompact through this shared script and writes the checkpoint
+           file, but ignores plain-text stdout; no Codex summary-injection parity is claimed
            (prevents disorientation when the context window is replaced)
 
 After context compaction
@@ -804,7 +814,9 @@ After context compaction
      └─► post-compact.sh (PostCompact)
            No output: PostCompact discards hook output, so nothing it prints reaches the model
            Delivery happens in session-start.sh on the following SessionStart (source=compact),
-           which injects the checkpoint as additionalContext with a stale-state advisory
+           which injects the checkpoint as additionalContext with a stale-state advisory;
+           keep_checkpoint_header() keeps the header (including the pinned-context block)
+           intact while truncating the body to the 10,000-character injection cap
            (restores working context that would otherwise require manual re-orientation)
 
 When a subagent spawns
