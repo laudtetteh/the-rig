@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_1215_sticky_housekeeping_markers.bats",
+  "measurements": [
+    {
+      "seconds": 70.0,
+      "sources": {
+        "analysis_head": "cb7a0e56a9d5e6f1afa33fdbe445605856dbcafd",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_1215_sticky_housekeeping_markers.local-20261228.txt"
+        ],
+        "method": "Single local measurement, not a hosted TAP timing: `/usr/bin/time -p bats tests/test_1215_sticky_housekeeping_markers.bats` measured real 69.20 s (user 38.14 s, sys 22.92 s) for 9/9 passing tests on the authoring macOS host; 70.0 s is the rounded upper bound. Provisional weight; replace with the first hosted green per-file TAP timing.",
+        "local_wall_seconds": 69.2,
+        "test_count": 9,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}
