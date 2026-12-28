@@ -5748,6 +5748,414 @@ else:
         else:
             check("instruction_volume", True, brain_detail)
 
+# ── Untrusted-content hygiene and context footprint (W2-02/W2-03) ───────────
+# Both checks are read-only. The hygiene scan covers only manifest-recorded
+# Rig-owned project files (never user-owned files, third-party config, or
+# global layers) and reports path/line/code labels without echoing content.
+# It is a warning heuristic, not prompt-injection enforcement, and never
+# rewrites files; install-time blocking scans remain out of scope. The
+# footprint check reports approximate sizes from lstat metadata only (no file
+# opens, content, secrets, MCP launch, or network), skips symlinks and
+# generated Codex/OpenCode mirrors, and leaves instruction_volume's pinned
+# semantics untouched.
+UNTRUSTED_CONTENT_MAX_BYTES = 2 * 1024 * 1024
+UNTRUSTED_CONTENT_MAX_FILES = 1000
+UNTRUSTED_CONTENT_REPORT_LIMIT = 5
+UNTRUSTED_CONTENT_ALLOWLIST = {
+    ".claude/hooks/pre-tool.sh": {"eval-variable"},
+}
+INVISIBLE_UNICODE_POINTS = {
+    0x061C: "ARABIC LETTER MARK",
+    0x180E: "MONGOLIAN VOWEL SEPARATOR",
+    0x200B: "ZERO WIDTH SPACE",
+    0x200C: "ZERO WIDTH NON-JOINER",
+    0x200D: "ZERO WIDTH JOINER",
+    0x200E: "LEFT-TO-RIGHT MARK",
+    0x200F: "RIGHT-TO-LEFT MARK",
+    0x202A: "LEFT-TO-RIGHT EMBEDDING",
+    0x202B: "RIGHT-TO-LEFT EMBEDDING",
+    0x202C: "POP DIRECTIONAL FORMATTING",
+    0x202D: "LEFT-TO-RIGHT OVERRIDE",
+    0x202E: "RIGHT-TO-LEFT OVERRIDE",
+    0x2060: "WORD JOINER",
+    0x2061: "FUNCTION APPLICATION",
+    0x2062: "INVISIBLE TIMES",
+    0x2063: "INVISIBLE SEPARATOR",
+    0x2064: "INVISIBLE PLUS",
+    0x2066: "LEFT-TO-RIGHT ISOLATE",
+    0x2067: "RIGHT-TO-LEFT ISOLATE",
+    0x2068: "FIRST STRONG ISOLATE",
+    0x2069: "POP DIRECTIONAL ISOLATE",
+    0xFEFF: "ZERO WIDTH NO-BREAK SPACE",
+}
+UNTRUSTED_CONTENT_PATTERNS = {
+    "network-pipe-shell": re.compile(
+        r"(?:^|[|;&(]\s*)(?:curl|wget)\b[^\n|;]*\|\s*(?:ba|z|da|k)?sh\b", re.I),
+    "encoded-pipe-shell": re.compile(
+        r"\b(?:base64|openssl\s+enc)\b[^\n|;]*(?:\s-d\b|\s--decode\b|-\w*d)"
+        r"[^\n|;]*\|\s*(?:ba|z|da|k)?sh\b", re.I),
+    "dev-tcp": re.compile(r"/dev/(?:tcp|udp)/[^\s/]+/\d+", re.I),
+    "netcat-exec": re.compile(
+        r"(?:^|[|;&]\s*)(?:nc|ncat|netcat)\b[^\n|;]*\s-[a-z]*e[a-z]*\b", re.I),
+    "eval-variable": re.compile(
+        r"""(?:^|[;&|(]\s*)eval\s+["']?(?:\$[A-Za-z_{]|\$\()"""),
+}
+
+
+def invisible_unicode_label(char):
+    code = ord(char)
+    if 0xE0000 <= code <= 0xE007F:
+        return f"U+{code:04X} UNICODE TAG CHARACTER"
+    name = INVISIBLE_UNICODE_POINTS.get(code)
+    return f"U+{code:04X} {name}" if name else None
+
+
+def untrusted_content_matches(rel, text):
+    allowed = UNTRUSTED_CONTENT_ALLOWLIST.get(rel, set())
+    matches, seen = [], set()
+    for number, line in enumerate(text.split("\n"), 1):
+        for column, char in enumerate(line):
+            if char == "\ufeff" and number == 1 and column == 0:
+                continue  # tolerate a leading UTF-8 BOM
+            label = invisible_unicode_label(char)
+            if label and (number, label) not in seen:
+                seen.add((number, label))
+                matches.append(f"{rel}:{number}: {label}")
+        for name, pattern in UNTRUSTED_CONTENT_PATTERNS.items():
+            if name in allowed:
+                continue
+            if pattern.search(line):
+                key = (number, "pattern:" + name)
+                if key not in seen:
+                    seen.add(key)
+                    matches.append(
+                        f"{rel}:{number}: suspicious executable pattern {name}")
+    return matches
+
+
+def read_bounded_regular_content(path, limit):
+    """Read at most limit bytes from a regular file anchored under root or rig.
+
+    Returns (bytes, None) or (None, skip_reason). Symlinked ancestors, leaf
+    symlinks, non-regular files, outside-root paths, unreadable files, and
+    oversized files are skipped without recording a content_file_types failure.
+    """
+    anchor, relative = content_anchor(path)
+    if anchor is None or not relative.parts:
+        return None, "outside-root"
+    current = path.parent
+    while True:
+        try:
+            mode = current.lstat().st_mode
+        except OSError:
+            return None, "unreadable"
+        if not stat.S_ISDIR(mode):
+            return None, "symlink" if stat.S_ISLNK(mode) else "non-regular"
+        if current == anchor:
+            break
+        current = current.parent
+    try:
+        mode = path.lstat().st_mode
+    except OSError:
+        return None, "unreadable"
+    if not stat.S_ISREG(mode):
+        return None, "symlink" if stat.S_ISLNK(mode) else "non-regular"
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    directory_fd = None
+    try:
+        directory_fd = os.open(str(anchor), directory_flags)
+        for part in relative.parts[:-1]:
+            next_fd = os.open(part, directory_flags, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = next_fd
+        fd = os.open(relative.parts[-1], file_flags, dir_fd=directory_fd)
+    except OSError:
+        return None, "unreadable"
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
+    try:
+        mode = os.fstat(fd).st_mode
+    except OSError:
+        os.close(fd)
+        return None, "unreadable"
+    if not stat.S_ISREG(mode):
+        os.close(fd)
+        return None, "non-regular"
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError:
+        return None, "unreadable"
+    if len(data) > limit:
+        return None, "oversized"
+    return data, None
+
+
+if not manifest_metadata_present:
+    check("untrusted_content_hygiene", True,
+          "skipped: no .rig-manifest.json provenance metadata to identify Rig-owned project files",
+          state=SKIPPED)
+elif not manifest_metadata_valid:
+    check("untrusted_content_hygiene", True,
+          "skipped: .rig-manifest.json provenance metadata is invalid",
+          state=SKIPPED)
+else:
+    untrusted_candidates, untrusted_truncated = [], False
+    for untrusted_rel in sorted(manifest_metadata_entries):
+        untrusted_entry = manifest_metadata_entries[untrusted_rel]
+        if not isinstance(untrusted_entry, dict) or untrusted_entry.get("owner") != "rig":
+            continue
+        if not manifest_path_is_safe(untrusted_rel):
+            continue
+        if len(untrusted_candidates) >= UNTRUSTED_CONTENT_MAX_FILES:
+            untrusted_truncated = True
+            break
+        untrusted_candidates.append((untrusted_rel, resolve_manifest_artifact(untrusted_rel)))
+    if not untrusted_candidates:
+        check("untrusted_content_hygiene", True,
+              "skipped: no Rig-owned project files recorded in manifest provenance",
+              state=SKIPPED)
+    else:
+        untrusted_scanned = 0
+        untrusted_findings = []
+        untrusted_skips = {"symlink": 0, "non-regular": 0, "outside-root": 0,
+                           "unreadable": 0, "oversized": 0, "binary": 0,
+                           "encoding": 0}
+        for untrusted_rel, untrusted_artifact in untrusted_candidates:
+            untrusted_data, untrusted_skip = read_bounded_regular_content(
+                untrusted_artifact, UNTRUSTED_CONTENT_MAX_BYTES)
+            if untrusted_skip:
+                untrusted_skips[untrusted_skip] = untrusted_skips.get(untrusted_skip, 0) + 1
+                continue
+            if b"\0" in untrusted_data[:8192]:
+                untrusted_skips["binary"] += 1
+                continue
+            try:
+                untrusted_text = untrusted_data.decode("utf-8")
+            except UnicodeDecodeError:
+                untrusted_skips["encoding"] += 1
+                continue
+            untrusted_scanned += 1
+            untrusted_findings.extend(untrusted_content_matches(untrusted_rel, untrusted_text))
+        untrusted_skip_parts = [
+            f"{untrusted_count} {untrusted_label}"
+            for untrusted_label, untrusted_count in untrusted_skips.items()
+            if untrusted_count]
+        if untrusted_truncated:
+            untrusted_skip_parts.append(f"limit {UNTRUSTED_CONTENT_MAX_FILES} files")
+        untrusted_skip_note = (
+            "; skipped " + ", ".join(untrusted_skip_parts)
+            if untrusted_skip_parts else "")
+        if untrusted_scanned == 0:
+            check("untrusted_content_hygiene", True,
+                  "skipped: no scannable Rig-owned regular UTF-8 files within the "
+                  f"{UNTRUSTED_CONTENT_MAX_BYTES}-byte limit{untrusted_skip_note}",
+                  state=SKIPPED)
+        elif untrusted_findings:
+            untrusted_shown = untrusted_findings[:UNTRUSTED_CONTENT_REPORT_LIMIT]
+            untrusted_more = len(untrusted_findings) - len(untrusted_shown)
+            untrusted_listed = "; ".join(untrusted_shown) + (
+                f"; and {untrusted_more} more" if untrusted_more else "")
+            check("untrusted_content_hygiene", True,
+                  f"advisory heuristic (not prompt-injection enforcement): "
+                  f"{len(untrusted_findings)} invisible-Unicode or "
+                  f"suspicious-executable-pattern finding(s) across {untrusted_scanned} "
+                  f"Rig-owned files: {untrusted_listed}{untrusted_skip_note}. Warn only; "
+                  "doctor never rewrites files. Review intentional content, then adjust "
+                  "the file or the explicit allowlist",
+                  fix="review the listed lines and remove or explicitly allowlist "
+                      "intentional content; doctor only warns and never rewrites files "
+                      "(this heuristic is not prompt-injection enforcement)",
+                  state=ADVISORY)
+        else:
+            check("untrusted_content_hygiene", True,
+                  f"read-only heuristic scanned {untrusted_scanned} Rig-owned regular UTF-8 "
+                  f"files (<= {UNTRUSTED_CONTENT_MAX_BYTES} bytes each): no invisible Unicode "
+                  "(zero-width/bidi/tag) or suspicious executable-pattern matches; not "
+                  f"prompt-injection enforcement{untrusted_skip_note}")
+
+CONTEXT_FOOTPRINT_MAX_FILES = 2000
+CONTEXT_FOOTPRINT_MAX_ENTRIES = 10000
+CONTEXT_FOOTPRINT_MAX_DEPTH = 6
+
+
+def context_footprint_display(path):
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        pass
+    try:
+        return "~/" + str(path.relative_to(home))
+    except ValueError:
+        pass
+    return str(path)
+
+
+def context_footprint_collect(directory, anchor, suffix, recursive, state):
+    """Collect (display_path, size) without following symlinks or opening files."""
+    files = []
+
+    def note_skip(reason):
+        state[reason] = state.get(reason, 0) + 1
+
+    try:
+        directory_info = directory.lstat()
+    except FileNotFoundError:
+        return files
+    except OSError:
+        note_skip("unreadable")
+        return files
+    if stat.S_ISLNK(directory_info.st_mode):
+        note_skip("symlink")
+        return files
+    if not stat.S_ISDIR(directory_info.st_mode):
+        note_skip("non-regular")
+        return files
+
+    def walk(current, depth):
+        if state.get("truncation"):
+            return
+        try:
+            relative = current.relative_to(anchor)
+        except ValueError:
+            note_skip("outside-root")
+            return
+        try:
+            if not stat.S_ISDIR(anchor.lstat().st_mode):
+                note_skip("symlink" if anchor.is_symlink() else "outside-root")
+                return
+        except OSError:
+            note_skip("unreadable")
+            return
+        probe = anchor
+        for part in relative.parts:
+            probe = probe / part
+            try:
+                mode = probe.lstat().st_mode
+            except OSError:
+                note_skip("unreadable")
+                return
+            if not stat.S_ISDIR(mode):
+                note_skip("symlink" if stat.S_ISLNK(mode) else "non-regular")
+                return
+        try:
+            with os.scandir(current) as iterator:
+                entries = []
+                for entry in iterator:
+                    if entry.name.startswith("."):
+                        continue
+                    state["entries"] += 1
+                    if state["entries"] > CONTEXT_FOOTPRINT_MAX_ENTRIES:
+                        note_skip("limit")
+                        state["truncation"] = "entries"
+                        break
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        note_skip("unreadable")
+                        continue
+                    entries.append((entry.name, info))
+        except OSError:
+            note_skip("unreadable")
+            return
+        entries.sort(key=lambda item: item[0])
+        for name, info in entries:
+            if state.get("truncation"):
+                return
+            mode = info.st_mode
+            if stat.S_ISLNK(mode):
+                note_skip("symlink")
+                continue
+            path = current / name
+            if stat.S_ISDIR(mode):
+                if recursive and depth < CONTEXT_FOOTPRINT_MAX_DEPTH:
+                    walk(path, depth + 1)
+                continue
+            if not stat.S_ISREG(mode):
+                note_skip("non-regular")
+                continue
+            if suffix and not name.endswith(suffix):
+                continue
+            if state["files"] >= CONTEXT_FOOTPRINT_MAX_FILES:
+                note_skip("limit")
+                state["truncation"] = "files"
+                return
+            state["files"] += 1
+            files.append((context_footprint_display(path), info.st_size))
+
+    walk(directory, 0)
+    return files
+
+
+def context_footprint_categories():
+    state = {"entries": 0, "files": 0, "truncation": None}
+
+    def collect(directory, anchor, suffix=None, recursive=False):
+        return context_footprint_collect(directory, anchor, suffix, recursive, state)
+
+    return {
+        "commands": collect(root / ".claude" / "commands", root, ".md", recursive=True) +
+                    collect(claude_home / "commands", claude_home, ".md", recursive=True),
+        "processes": collect(rig / "processes", rig, ".md"),
+        "rules": collect(rig / "rules", rig) +
+                 collect(claude_home / "rig-rules", claude_home, ".md"),
+        "skills": collect(root / ".claude" / "skills", root, None, recursive=True) +
+                  collect(claude_home / "skills", claude_home, None, recursive=True),
+    }, state
+
+
+footprint_categories, footprint_state = context_footprint_categories()
+footprint_total_files = sum(len(group) for group in footprint_categories.values())
+footprint_skip_parts = [
+    f"{footprint_count} {footprint_label}"
+    for footprint_label, footprint_count in sorted(footprint_state.items())
+    if footprint_label not in ("entries", "files", "truncation") and footprint_count]
+footprint_skip_note = (
+    "; skipped " + ", ".join(footprint_skip_parts) if footprint_skip_parts else "")
+if footprint_state.get("truncation") == "entries":
+    footprint_truncation_note = (
+        f" Traversal truncated at the {CONTEXT_FOOTPRINT_MAX_ENTRIES:,}-entry limit.")
+elif footprint_state.get("truncation") == "files":
+    footprint_truncation_note = (
+        f" Traversal truncated at the {CONTEXT_FOOTPRINT_MAX_FILES:,}-file limit.")
+else:
+    footprint_truncation_note = ""
+if footprint_total_files == 0:
+    check("context_footprint", True,
+          "skipped: no canonical commands, processes, rules, or skills files found"
+          + footprint_skip_note + footprint_truncation_note,
+          state=SKIPPED)
+else:
+    footprint_parts, footprint_total_bytes = [], 0
+    for footprint_category in ("commands", "processes", "rules", "skills"):
+        footprint_files = footprint_categories[footprint_category]
+        footprint_category_bytes = sum(size for _, size in footprint_files)
+        footprint_total_bytes += footprint_category_bytes
+        footprint_count_label = (
+            f"{len(footprint_files)} {'file' if len(footprint_files) == 1 else 'files'}")
+        footprint_part = (
+            f"{footprint_category} {footprint_count_label} / "
+            f"{footprint_category_bytes} bytes")
+        if footprint_files:
+            footprint_top_path, footprint_top_size = sorted(
+                footprint_files, key=lambda item: (-item[1], item[0]))[0]
+            footprint_part += f" (top {footprint_top_path} {footprint_top_size} bytes)"
+        footprint_parts.append(footprint_part)
+    footprint_total_label = (
+        f"{footprint_total_files} {'file' if footprint_total_files == 1 else 'files'}")
+    footprint_detail = (
+        "approximate installed context footprint from file sizes only (bytes; no file "
+        "contents read; MCP servers and tool schemas are unmeasured; not a billing or "
+        "token count): " + "; ".join(footprint_parts) +
+        f"; total {footprint_total_label} / {footprint_total_bytes} bytes. Canonical "
+        "project plus global Claude commands/rules/skills only; generated Codex and "
+        "OpenCode mirrors are not double-counted. Trim custom additions first; never "
+        f"remove security rules to save tokens{footprint_skip_note}."
+    )
+    check("context_footprint", True, footprint_detail + footprint_truncation_note)
+
 global_rules_dir = claude_home / "rig-rules"
 global_hashes = global_manifest_hashes(claude_home / ".rig-global-manifest")
 referenced_rules = sorted(set(re.findall(r"rig-rules/([A-Za-z0-9_.-]+\.md)", read_global(global_core))))
