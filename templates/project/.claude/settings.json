@@ -36,6 +36,16 @@
             "command": "bash [REPO_ROOT]/.claude/hooks/post-tool.sh"
           }
         ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash [REPO_ROOT]/.claude/hooks/redact-secrets.sh",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [
