@@ -18,6 +18,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | File | What it covers |
 |---|---|
 | [`how-it-works.md`](how-it-works.md) | End-to-end architecture: components, data flow, install mechanics, upgrade strategy |
+| [`secret-redaction-pilot.md`](secret-redaction-pilot.md) | Opt-in Claude-only stateless tool-output secret masking: usage, patterns, fail-visible "not redacted" behavior, threat model, and residual limits |
 | [`rig-lanes.md`](rig-lanes.md) | Multi-lane board operation: `/rig-lanes` flags, board files, refill rule, composition with scope-to-ship, `/rig-sprint`, and `/rig-watch-ci`, provider scope, and the `gh` requirement (#1068) |
 | [`rig-watch-board.md`](rig-watch-board.md) | Board queue classification, review gate, work orders, and ordered merges |
 | [`brain-injection-budget.md`](brain-injection-budget.md) | Always-on brain budget: before/after injected sizes, the core/on-demand split, and the checks that enforce it (#798/#799) |

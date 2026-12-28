@@ -834,3 +834,33 @@ PY
     fi
   done
 }
+
+@test "customizing and security docs state untrusted-content and footprint limits" {
+  python3 - "$REPO_ROOT" <<'PY'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+doc = (root / "docs/customizing.md").read_text()
+security = (root / "templates/project/.rig/rules/security.md").read_text()
+for text, label in ((doc, "customizing.md"), (security, "security.md")):
+    normalized = re.sub(r"\s+", " ", text.replace("**", "").replace("`", ""))
+    if "prompt-injection" not in normalized:
+        raise SystemExit(f"{label} does not state the prompt-injection limit")
+    if "not prompt-injection enforcement" not in normalized:
+        raise SystemExit(f"{label} does not label the heuristic as not prompt-injection enforcement")
+    if "MCP" not in text or "unmeasured" not in normalized:
+        raise SystemExit(f"{label} does not state MCP/tool schema cost is unmeasured")
+if "| `untrusted_content_hygiene` |" not in doc or "| `context_footprint` |" not in doc:
+    raise SystemExit("customizing.md doctor table omits the new #1206 checks")
+for phrase in ("never rewrite files", "install-time", "user-owned", "symlinks",
+               "zero-width/bidi/tag"):
+    if phrase not in doc:
+        raise SystemExit(f"customizing.md #1206 docs omit {phrase!r}")
+if "On a fresh install" not in security or "untrusted repository content" not in security:
+    raise SystemExit("security.md lacks fresh-install untrusted-content framing")
+if "never rewrites files" not in security or "symlinks" not in security:
+    raise SystemExit("security.md omits read-only/symlink scanner limits")
+PY
+}
