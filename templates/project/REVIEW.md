@@ -8,7 +8,7 @@ so reviews read the same policy.
 
 ## How this file is read
 
-- **Claude Code:** root `REVIEW.md` is read natively by `/code-review`
+- **Claude Code:** root `REVIEW.md` is read natively by the built-in `/code-review`
   (Claude Code v2.1.333 or later reads the default-branch copy) and by Claude
   Code Review. This file is compatible with that native convention.
 - **Codex and OpenCode:** neither has a native root `REVIEW.md` review-policy

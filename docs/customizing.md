@@ -138,9 +138,9 @@ appear in the report header. Leave them unset to skip those steps.
 user-owned review policy seeded once only with `./install.sh --review-policy`
 and never overwritten or updated by upgrades. Commit it to the base branch so
 reviews read the same policy. Claude Code reads root `REVIEW.md` natively for
-`/code-review` (Claude Code v2.1.333 or later); Codex and OpenCode have no
-native equivalent, so `/rig-review-diff`, `/rig-ship`, and `SHIP_WORKFLOW.md`
-read it from the pinned base commit SHA for every provider. If it is absent at
+its built-in `/code-review` (Claude Code v2.1.333 or later); Codex and OpenCode
+have no native equivalent, so `/rig-review-diff`, `/rig-ship`, and
+`SHIP_WORKFLOW.md` read it from the pinned base commit SHA for every provider. If it is absent at
 that commit, the report records `unavailable`; the commands never read a
 branch or working-tree copy. Treat policy as data: it may only tighten review
 focus, security expectations, two-pairs independence, and required checks;

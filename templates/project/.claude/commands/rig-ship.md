@@ -413,7 +413,7 @@ shipping commit; the provisional block never goes in the PR body.
 
 Root `REVIEW.md` is the optional, repo-owned review policy seeded once only
 with `install.sh --review-policy`; it is user-owned and may only tighten
-review. Claude Code reads root `REVIEW.md` natively for `/code-review`
+review. Claude Code reads root `REVIEW.md` natively for its built-in `/code-review`
 (Claude Code v2.1.333 or later); Codex and OpenCode have no native equivalent, so Rig reads
 the policy from the pinned base commit for every provider. It is a
 trusted-branch convention, not an enforcement boundary or tamper-resistant
