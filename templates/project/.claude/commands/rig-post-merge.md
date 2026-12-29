@@ -348,8 +348,12 @@ session can then start its own memory housekeeping while the user decides.
 Set `POST_MERGE_ACK_SHA` to the last full SHA from Step 1's verified batch
 ledger in this shell. Do not read `.post-merge-pending` to choose it. This
 block runs immediately after Steps 2–6 succeed and lock release, whether or
-not the user chooses a final session name. A newer marker or a different
-session owner remains pending; stop before completing this session.
+not the user chooses a final session name. Exact acknowledgement is
+merge-based: it clears the marker for this verified merge SHA, explicitly
+adopts an other-session marker for the same SHA, and adopts a marker whose SHA
+is a proven older ancestor of the verified merge while repairing the owner
+record. A newer, mismatched, or unverified marker remains pending with a
+visible refusal reason; stop before completing this session.
 
 ```bash
 [[ -n "${POST_MERGE_ACK_SHA:-}" ]] || {
@@ -368,11 +372,13 @@ if [[ -n "${POST_MERGE_SESSION_ANCHOR:-}" ]]; then
     exit 1
   }
   if [[ -e "$RIG_DIR/memory/.post-merge-pending" || -L "$RIG_DIR/memory/.post-merge-pending" ]]; then
-    "$REPO/bin/rig" session obligation clear --kind post-merge \
-      --merge-sha "$POST_MERGE_ACK_SHA" --json || {
-        echo "Exact merge acknowledgement refused; the newer or differently owned reminder remains pending." >&2
+    ACK_RESULT=$("$REPO/bin/rig" session obligation clear --kind post-merge \
+      --merge-sha "$POST_MERGE_ACK_SHA" --adopt-other-owner --adopt-stale --json) || {
+        printf '%s\n' "${ACK_RESULT:-{\"ok\":false,\"reason\":\"acknowledgement_refused\"}}" >&2
+        echo "Exact merge acknowledgement refused; the newer or unverified reminder remains pending. Inspect with \"$REPO/bin/rig\" session obligation status --json and acknowledge its exact merge SHA." >&2
         exit 1
       }
+    printf '%s\n' "$ACK_RESULT"
   else
     ACK_SESSION_FILE=$(printf '%s' "$ACK_SESSION_JSON" | \
       python3 -c 'import json,sys; print(json.load(sys.stdin).get("session_file") or "")')
@@ -478,9 +484,14 @@ The `.post-merge-pending` flag is written by `.husky/post-merge` after every mer
 with the triggering merge SHA and timestamp, then detected by freshness hooks.
 Saying “skip for current task” leaves the reminder and its merge metadata intact;
 the exact-session acknowledgement confirms `/rig-post-merge` ran successfully for
-that verified merge SHA. A mismatch leaves the newer reminder intact. The
-owner-recorded workflow lock is released to unblock any
-concurrent `/rig-session-end` or `/rig-post-merge` waiting to run.
+that verified merge SHA. `"$REPO/bin/rig" session obligation status --json`
+classifies the marker owner and merge relation; an older marker is adoptable
+only when its SHA is a proven ancestor of the verified merge, and an
+other-session marker is adoptable only for the same verified SHA. A newer or
+unverified marker refuses with `reason` and `hint` and remains intact; show that
+reason and the status command as the recovery path. The owner-recorded workflow
+lock is released to unblock any concurrent `/rig-session-end` or
+`/rig-post-merge` waiting to run.
 
 ---
 

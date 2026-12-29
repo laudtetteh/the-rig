@@ -49,6 +49,7 @@ here, is in [`customizing.md` — Where documents go](customizing.md#where-docum
 | [`opencode-lifecycle-events-evidence.md`](opencode-lifecycle-events-evidence.md) | Recorded event-stream observations used by the lifecycle consumer |
 | [`opencode-installed-delivery-evidence.md`](opencode-installed-delivery-evidence.md) | Recorded evidence that generated commands and skills are delivered and discovered by the pinned runtime |
 | `features/README.md` (optional) | Local feature documentation index, present when feature docs are installed |
+| [`reports/issue-1215-revalidation.md`](reports/issue-1215-revalidation.md) | Issue #1215 revalidation: sticky wrap and post-merge marker root causes and repro evidence against base `408dca3` |
 | [`release-verification.md`](release-verification.md) | Hosted CI gates required before tagging: the aggregate `ci gate`, exact provider contexts, and the up-to-date combined-result rule (the merge queue is API-blocked) (#1060, #1077) |
 | [`ci-performance.md`](ci-performance.md) | Measured CI cost after the 19-shard recalibration: p50/p90 queue wait and per-PR wall time, the 20-job concurrency ceiling behind the two-wave matrix, and what #1077 still needs (#1077) |
 | [`upgrade-reproducibility-matrix.md`](upgrade-reproducibility-matrix.md) | Design spec for the upgrade reproducibility matrix: the axes, sampled cases, assertions, and required-check list that make upgrade behaviour provable across versions, tracking modes, provider sets, and customization classes |
