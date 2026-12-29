@@ -346,15 +346,31 @@ pending reminder for `POST_MERGE_ACK_SHA`, the exact latest SHA in the verified
 batch ledger. This is independent of session naming or name confirmation. The
 session resolver must still select the same exact active session recorded in
 the post-merge report. If identity is degraded, leave the reminder in place and
-report that exact-session acknowledgement is pending. If a newer merge changed
-the marker, the clear refuses it; preserve the newer reminder, leave the
-session active, and process that merge before final session completion.
+report that exact-session acknowledgement is pending.
+
+Inspect the marker with `"$REPO/bin/rig" session obligation status --merge-sha
+"$POST_MERGE_ACK_SHA" --json`, which reports marker owner and merge relation:
+
+- **Exact match** (same SHA, or both resolve to the same Git commit): clear it.
+  If the marker is owned by another session, adopt it explicitly with
+  `--adopt-other-owner`; the owner record is repaired and the acknowledgement
+  is recorded.
+- **Older proven ancestor** (canonical marker commit is a strict Git ancestor of
+  the verified merge and not the same commit): adopt with `--adopt-stale`. The
+  current session records `adopted_stale_marker`; the owner record is repaired
+  with `merge_sha` set to the verified merge SHA and the old SHA preserved in
+  `superseded_marker_merge_sha`, so the owner can still complete with the
+  superseding SHA.
+- **Newer, unverified, or unrelated marker**: the clear refuses visibly with
+  `reason` and `hint`; preserve the marker, leave the session active, inspect
+  with `status --json`, and process or resolve that exact merge before final
+  session completion.
 
 Never read the current marker's SHA into `POST_MERGE_ACK_SHA`. For a batch,
 clear only after every ledger row, task row and shared memory update is done.
-The `session obligation clear` helper compares the expected SHA and marker
-under its lock. A mismatch or owner conflict is a stopping condition, not a
-reason to clear the newer marker.
+The `session obligation clear` helper compares the expected SHA and resolved
+commit relation under its lock; a refusal is a stopping condition, not a reason
+to clear a newer or unproven marker.
 
 ---
 

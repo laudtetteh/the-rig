@@ -112,14 +112,26 @@ If the file is absent: skip this section.
 ### 5. Pending flags
 
 ```bash
-[[ -f "$RIG_DIR/memory/.wrap-needed" ]] && echo "wrap-needed"
-[[ -f "$RIG_DIR/memory/.post-merge-pending" ]] && echo "post-merge-pending"
+STATUS_JSON=$("$REPO/bin/rig" session obligation status --json)
+STATUS_JSON="$STATUS_JSON" python3 - <<'PY'
+import json, os
+data = json.loads(os.environ["STATUS_JSON"])
+wrap = (data.get("wrap") or {}).get("classification")
+post = data.get("post_merge") or {}
+if wrap in ("current", "legacy"):
+    print("wrap-needed")
+if wrap == "project":
+    print("project-reminder")
+if post.get("pending") is True:
+    print("post-merge-pending")
+PY
 ```
 
-If `.wrap-needed` exists: `⚠️ /rig-session-end needed — last session didn't wrap`
-If `.post-merge-pending` exists: `⚠️ /rig-post-merge pending — a merge landed since last run`
-
-If no flags: omit this section.
+- `wrap-needed` (classification `current` or `legacy`): `⚠️ /rig-session-end needed — last session didn't wrap`
+- `project-reminder` (classification `project`): `ⓘ Non-blocking project reminder — unscoped PROGRESS entries need expansion during the next wrap`
+- `post-merge-pending` (`post_merge.pending` true): `⚠️ /rig-post-merge pending — a merge landed since last run`
+- Other-anchor-only wrap markers are not attributed to this session and show no missing-wrap warning.
+- If no line is printed: omit this section.
 
 ### 6. Health verdict
 

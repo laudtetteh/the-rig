@@ -46,8 +46,12 @@ MOVED_UNITS="$REPO_ROOT/tests/fixtures/brain-units-moved-pre-798.txt"
 # 14,502 B; both remain drift guards. #1171/#1173 clarified the per-worktree
 # sentinel path and separate-call sequence: global 118 live lines / 14,691 B;
 # the ceiling moves to 14,726 B with the same small drift guard.
-GLOBAL_BYTE_CEILING=14726
-PROJECT_BYTE_CEILING=14050
+# #1215 replaced bare marker-existence brain rules with the shared
+# `rig session obligation status --json` marker-state contract: global 118
+# live lines / 14,783 B, project 258 live lines / 14,135 B. Both ceilings move
+# by the measured change plus the same small drift guard.
+GLOBAL_BYTE_CEILING=14820
+PROJECT_BYTE_CEILING=14170
 
 # #966: command and process bodies are agent instructions read in full, and the
 # largest keep growing. Splitting /rig-session-end and /rig-self-upgrade is deferred
@@ -346,11 +350,11 @@ REWORDED = {
     "# Enable once to allow /rig-self-feedback --submit to post public GitHub issues:":
         "# Enable once to allow the rig-self-feedback --submit command to post public GitHub issues:",
     'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-session-end`.':
-        'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
+        'If `bin/rig session obligation status --json` reports `wrap.classification` as `current` or `legacy`: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
     "Run `/rig-session-end` now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.":
         "Run the `rig-session-end` command now to capture session state before we start new work — or say 'skip wrap' to proceed anyway.\" Wait for the user's response before continuing.",
     'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.':
-        'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since the `rig-post-merge` command was last run.',
+        'If `bin/rig session obligation status --json` reports `post_merge.pending` true: say exactly — "⚠️ A merge landed since the `rig-post-merge` command was last run.',
     "Run `/rig-post-merge` now — or say 'skip post-merge' to proceed anyway.\" Wait for the user's response before continuing.":
         "Run the `rig-post-merge` command now — or say 'skip post-merge' to proceed anyway.\" Wait for the user's response before continuing.",
     "**Before touching code** that overlaps with a documented feature, run `/rig-doc-load <feature>` to load the doc into context":
@@ -492,7 +496,7 @@ REWORDED.update({
     '**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.': 'A 1–3-file Rig upgrade may commit directly only with `direct-push`; 4+ changed files require a branch and PR regardless.',
     'A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.': 'A task embedded in a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.',
     'Execute one task or a simple ordered queue: `/rig-run` (task mode).': 'Execute one task or a simple ordered queue: the `rig-execute` command (task mode).',
-    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
+    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `bin/rig session obligation status --json` reports `wrap.classification` as `current` or `legacy`: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
     'If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.': 'If set to `playwright`, the `rig-review-diff` command runs `npx playwright test` as an additional validation step and includes the result in the review report.',
     'Included in `/rig-review` reports when set — links review findings to the environment under test.': "Included in the `rig-review-diff` command's reports when set — links review findings to the environment under test.",
     'Read by `/rig-review` alongside `test-command`.': 'Read by the `rig-review-diff` command alongside `test-command`.',
@@ -509,7 +513,8 @@ REWORDED_GLOBAL.update({
     '"8% until auto-compact"), run `/rig-wrap` immediately — before the next tool call.': '"8% until auto-compact"), capture state before the next tool call: update `$RIG_DIR/memory/PROGRESS.md`, add any new `$RIG_DIR/memory/ERRORS.md`/`DECISIONS.md` entries, and overwrite `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md` while context is still healthy.',
     'A timely `/rig-wrap` means the next session can resume cleanly.': 'Run it only when the session is actually ending.',
     'Before ending a session or when approaching a context limit, run `/rig-wrap` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.': 'Before ending a session, run `/rig-session-end` to write `$RIG_DIR/memory/CONTEXT_SNAPSHOT.md`.',
-    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-session-end`.',
+    'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `bin/rig session obligation status --json` reports `wrap.classification` as `current` or `legacy`: say exactly — "⚠️ The last session ended without running `/rig-session-end`.',
+    'If `$RIG_DIR/memory/.post-merge-pending` exists: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.': 'If `bin/rig session obligation status --json` reports `post_merge.pending` true: say exactly — "⚠️ A merge landed since `/rig-post-merge` was last run.',
     'Run `/rig-wrap` now to capture session state before we start new work — or say \'skip wrap\' to proceed anyway." Wait for the user\'s response before continuing.': 'Run `/rig-session-end` now to capture session state before we start new work — or say \'skip wrap\' to proceed anyway." Wait for the user\'s response before continuing.',
     'Run `/rig-wrap` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name': 'Run `/rig-session-end` — writes CONTEXT_SNAPSHOT, ensures PROGRESS is current, suggests a session name',
     'When you recognize a match, name the command and ask: "This sounds like a `/rig-recon` job — want me to run that?" Do not invoke the command or handle the request yourself until the user explicitly confirms.': 'When you recognize a match, name the command and ask: "This sounds like a `/rig-explore` job — want me to run that?" Do not invoke the command or handle the request yourself until the user explicitly confirms.',
