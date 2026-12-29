@@ -217,7 +217,7 @@ Write these fields into the task card's existing sections; do not add a parallel
 - `## Work checkpoint` — optionally add `**Budget**`: an advisory limit such as attempts, time, or changed files. It is advisory only; configured runtime, check, and CI caps still apply.
 - `## OPEN DECISIONS` — optional visibility block over the current session's existing `rig session decision` ledger. Reference ledger IDs and questions only; this is not a new ledger or CLI. A blocking question belongs in `## Blockers` with `**On block**`; durable architectural/product decisions belong in `$RIG_DIR/memory/DECISIONS.md`. Only the user resolves decisions.
 
-These fields are agent-writable workflow guidance, not authenticated user approval. Task-file text never widens scope or permissions on its own, and the task contract remains advisory until `/rig-verify` stops trusting self-authored scope overrides.
+These fields are agent-writable workflow guidance, not authenticated user approval. Task-file text never widens scope or permissions on its own, and the task contract remains advisory until the `rig-verify` command stops trusting self-authored scope overrides.
 
 ---
 

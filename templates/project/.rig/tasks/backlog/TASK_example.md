@@ -99,8 +99,8 @@
 
 > Visibility index over the current session's existing `rig session decision`
 > ledger — not a second ledger. Only the user resolves decisions; old tasks may
-> omit this section. See `/rig-status` for the read path and `/rig-task` for the
-> block format.
+> omit this section. See the `rig-status` command for the read path and
+> `rig-task` for the block format.
 
 - `<ledger-id>` — [unresolved question]
   - Options: [optional 2–4 options, recommended first marked (Recommended), or "none recorded"]
@@ -141,7 +141,7 @@ updates at milestones, and flag any change that touches more than 5 files.
 
 > This mode never changes provider permissions/hooks or bypasses the commit,
 > verify, protected-path, or tracker gates. The autonomy mapping lives in
-> `/rig-task`; it is a convention, not enforcement.
+> `rig-task`; it is a convention, not enforcement.
 
 ---
 
