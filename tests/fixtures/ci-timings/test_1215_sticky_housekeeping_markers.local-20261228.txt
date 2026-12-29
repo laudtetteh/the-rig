@@ -1,0 +1,20 @@
+# Local focused-run measurement for tests/test_1215_sticky_housekeeping_markers.bats (#1215)
+# Command: /usr/bin/time -p bats tests/test_1215_sticky_housekeeping_markers.bats
+# Date: 2026-12-28
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 9/9 tests passed; exit 0; real 69.20 s, user 38.14 s, sys 22.92 s
+# Note: single local measurement; provisional weight basis only, to be replaced
+# by the first hosted green per-file TAP timing.
+1..9
+ok 1 #1215: Codex unscoped PROGRESS stub clear leaves only a non-blocking project reminder
+ok 2 #1215: Codex SessionEnd with an untagged stub writes only a non-blocking project marker
+ok 3 #1215: status classifies wrap ownership, legacy, and project reminders consistently
+ok 4 #1215: other-session wrap marker stays untouched and does not warn; brain uses status contract
+ok 5 #1215: legacy wrap clear refusal reports classification and recovery; explicit adoption preserves other anchors
+ok 6 #1215: post-merge other-owner marker refuses without adoption, adopts with repair, and surfaces reason
+ok 7 #1215: verified later merge adopts a proven older marker; newer or unverified markers refuse visibly
+ok 8 #1215: abbreviated same-merge SHA is not treated as stale and still enforces other-owner adoption
+ok 9 #1215: status classifies post-merge owner and verified merge relation
+real 69.20
+user 38.14
+sys 22.92

@@ -143,9 +143,10 @@ except Exception:
 #   current — the marker names this session's anchor
 #   legacy  — the marker is empty or carries unscoped legacy content
 #   other   — the marker names only other sessions' anchors
+#   project — the marker carries only non-blocking unscoped_progress lines
 rig_wrap_marker_class() {
   local marker="$1" anchor="${2:-}" line value
-  local any_line=0 has_current=0 has_other=0 has_legacy=0
+  local any_line=0 has_current=0 has_other=0 has_legacy=0 has_project=0
   [[ -f "$marker" ]] || { printf 'none'; return 0; }
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
@@ -160,6 +161,13 @@ rig_wrap_marker_class() {
       else
         has_other=1
       fi
+    elif [[ "$line" == unscoped_progress=* ]]; then
+      value="${line#unscoped_progress=}"
+      if [[ -z "${value//[[:space:]]/}" ]]; then
+        has_legacy=1
+      else
+        has_project=1
+      fi
     else
       has_legacy=1
     fi
@@ -170,8 +178,42 @@ rig_wrap_marker_class() {
     printf 'legacy'
   elif [[ "$has_other" == 1 ]]; then
     printf 'other'
+  elif [[ "$has_project" == 1 ]]; then
+    printf 'project'
   else
     printf 'legacy'
+  fi
+}
+
+# Classify a post-merge marker relative to the active session anchor. Prints:
+#   none     - no marker file
+#   current  - valid marker owned by this session
+#   other    - valid marker owned by another session
+#   unscoped - valid marker with no session anchor
+#   legacy   - empty or malformed marker without merge_sha
+rig_post_merge_marker_class() {
+  local marker="$1" anchor="${2:-}" line key value sha="" marker_anchor=""
+  [[ -f "$marker" ]] || { printf 'none'; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"; value="${line#*=}"
+    case "$key" in
+      merge_sha) sha="$value";;
+      anchor) marker_anchor="$value";;
+    esac
+  done < "$marker"
+  if [[ -z "${sha//[[:space:]]/}" ]]; then
+    printf 'legacy'; return 0
+  fi
+  if [[ -n "${marker_anchor//[[:space:]]/}" ]]; then
+    if [[ -n "$anchor" && "$marker_anchor" == "$anchor" ]]; then
+      printf 'current'
+    else
+      printf 'other'
+    fi
+  else
+    printf 'unscoped'
   fi
 }
 # ── End provider-correct housekeeping reminders ──────────────────────────────
@@ -459,13 +501,11 @@ fit_checkpoint() {
 
 flag_warnings() {
   local w="" wrap_anchor=""
-  if [[ -f "$WRAP_NEEDED" ]]; then
-    wrap_anchor=$(rig_wrap_anchor_from_file "${SESSION_UUID:-${RIG_SESSION_ANCHOR:-}}" "$SESSION_FILE")
-    case "$(rig_wrap_marker_class "$WRAP_NEEDED" "$wrap_anchor")" in
-      current|legacy) w+="$(rig_wrap_warning)";;
-    esac
-  fi
-  if [[ -f "$POST_MERGE_PENDING" ]]; then
+  wrap_anchor=$(rig_wrap_anchor_from_file "${SESSION_UUID:-${RIG_SESSION_ANCHOR:-}}" "$SESSION_FILE")
+  case "$(rig_wrap_marker_class "$WRAP_NEEDED" "$wrap_anchor")" in
+    current|legacy) w+="$(rig_wrap_warning)";;
+  esac
+  if [[ "$(rig_post_merge_marker_class "$POST_MERGE_PENDING" "$wrap_anchor")" != none ]]; then
     [[ -n "$w" ]] && w+=$'\n\n'
     w+="$(rig_post_merge_warning "$POST_MERGE_PENDING")"
   fi
