@@ -345,6 +345,63 @@ PY
   json_assert 'import json,os; d=json.loads(os.environ["JSON_OUTPUT"]); c={x["name"]:x for x in d["checks"]}; assert c["install_targets"]["state"]=="pass"; assert c["opencode_capabilities"]["state"]=="advisory" and "global delivery and subagent control are unavailable" in c["opencode_capabilities"]["detail"] and "exact session resolution are reported separately" in c["opencode_capabilities"]["detail"]; assert c["opencode_guard_adapter"]["state"]=="advisory" and "pre-write enforcement" in c["opencode_guard_adapter"]["detail"]'
 }
 
+@test "#1219: doctor reports OpenCode retention evidence for opencode.jsonc" {
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-jsonc"
+  mkdir -p "$XDG_CONFIG_HOME/opencode"
+  printf '{\n  // valid JSONC settings\n  "theme": "x",\n}\n' \
+    > "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"]
+            if c["name"] == "transcript_retention")
+expected = os.path.join(os.environ["XDG_CONFIG_HOME"], "opencode", "opencode.jsonc")
+assert item["state"] == "advisory" and item["ok"] is True, item
+assert item["detail"].endswith(expected + " present"), item["detail"]
+assert "opencode.json absent" not in item["detail"], item["detail"]
+assert "retention_days" not in item, item
+'
+}
+
+@test "#1219: doctor reports absent OpenCode retention evidence using default path" {
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-absent"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"]
+            if c["name"] == "transcript_retention")
+expected = os.path.join(os.environ["XDG_CONFIG_HOME"], "opencode", "opencode.json")
+assert item["state"] == "advisory" and item["ok"] is True, item
+assert item["detail"].endswith(expected + " absent"), item["detail"]
+assert "opencode.jsonc" not in item["detail"], item["detail"]
+assert "retention_days" not in item, item
+'
+}
+
+@test "#1219: doctor prefers OpenCode opencode.json when both settings files exist" {
+  printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
+  export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/xdg-both"
+  mkdir -p "$XDG_CONFIG_HOME/opencode"
+  printf '{}\n' > "$XDG_CONFIG_HOME/opencode/opencode.json"
+  printf '{"theme": "x"}\n' > "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
+  run "$CASE_DIR/bin/rig" doctor --json
+  [ "$status" -eq 0 ]
+  json_assert '
+import json, os
+item = next(c for c in json.loads(os.environ["JSON_OUTPUT"])["checks"]
+            if c["name"] == "transcript_retention")
+expected = os.path.join(os.environ["XDG_CONFIG_HOME"], "opencode", "opencode.json")
+assert item["state"] == "advisory" and item["ok"] is True, item
+assert item["detail"].endswith(expected + " present"), item["detail"]
+assert "opencode.jsonc" not in item["detail"], item["detail"]
+assert "retention_days" not in item, item
+'
+}
+
 @test "doctor fails when the guard is manifest-recorded but its files are missing" {
   printf '{"schema_version":1,"agents":["opencode"]}\n' > "$CASE_DIR/.rig/install-targets.json"
   printf 'hash .opencode/plugins/rig-guard.ts\nhash .opencode/rig-guard/core.mjs\n' >> "$CASE_DIR/.rig/memory/.rig-manifest"

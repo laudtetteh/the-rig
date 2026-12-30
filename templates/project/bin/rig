@@ -3656,7 +3656,19 @@ else:
         if provider == "codex":
             probe = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex") / "config.toml"
         else:
-            probe = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "opencode" / "opencode.json"
+            xdg_home = os.environ.get("XDG_CONFIG_HOME")
+            if xdg_home:
+                config_base = pathlib.Path(os.path.abspath(os.path.expanduser(xdg_home)))
+            else:
+                home = os.path.abspath(os.path.expanduser(os.environ.get("HOME") or "~"))
+                config_base = pathlib.Path(home) / ".config"
+            opencode_dir = config_base / "opencode"
+            probe = opencode_dir / "opencode.json"
+            for name in ("opencode.json", "opencode.jsonc"):
+                candidate = opencode_dir / name
+                if candidate.exists() or candidate.is_symlink():
+                    probe = candidate
+                    break
         evidence = "present" if probe.exists() or probe.is_symlink() else "absent"
         detail_parts.append(f"{provider} retention unknown; settings path {probe} {evidence}")
     item = check("transcript_retention", True, "; ".join(detail_parts), state=ADVISORY)
