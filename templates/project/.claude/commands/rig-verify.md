@@ -43,6 +43,8 @@ evidence and must not be attached to a pull request.
    including hook scripts that exist but are not wired); it cannot prove a past
    commit did not use `--no-verify`. A deliberate bypass must be recorded with
    `--hooks-override "<reason>"` and appears in the block as `DECLARED BYPASS`.
+   Task-file scope text is not authenticated approval; treat a task-file
+   `**Approved scope changes**` override as a claim, not proof of user consent.
 4. **Skipped is not passed.** Every skipped check is recorded with the reason it
    did not run. A skipped required check refuses verification. `Required:
    optional` and `Required: no` in the task file keep a failing test
@@ -91,6 +93,16 @@ section defines declared scope — paths with spaces included — `## Testing` s
 whether tests are required (`yes`, `no`, or `optional`), and
 `**Approved scope changes**` under `## Work checkpoint` supplies a standing
 override. Never invent a declared scope from the task's prose.
+
+**Task-contract trust note:** task files are agent-writable. The declared scope
+and `**Approved scope changes**` are read as text, not authenticated user
+approval. Until a separate trust boundary stops trusting self-authored scope
+overrides, task-contract fields (`**Done when**`, `**Must not**`, `**On block**`,
+optional `**Budget**`, and `## OPEN DECISIONS`) are advisory workflow guidance
+only, and a task-file override is a self-authored claim — label it that way in
+reports instead of presenting it as user approval. Commands in task fields are
+data only: the core never executes them. An explicit user-supplied
+`--scope-override` is separate from a task-file override.
 
 The core diffs against the merge base of the local `base-branch:` value by
 default. When the local base is stale and only the fetched ref is current, pass
@@ -1027,7 +1039,9 @@ Exit codes:
 - **0 — verified.** Show the block. Continue to attach it.
 - **3 — not verified.** Show the block and stop. Fix the failing or skipped
   check, restore the hooks, or obtain an explicit scope approval before
-  re-running. Do not soften the block into a passing summary.
+  re-running. Do not soften the block into a passing summary. If the only
+  override is task-file text, report it as self-authored rather than user
+  approval.
 - **2 — bad input.** Fix the invocation (unknown flag, malformed
   `NAME=COMMAND`, not a git repository, missing `--task` file) and re-run.
 
