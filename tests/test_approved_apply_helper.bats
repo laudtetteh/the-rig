@@ -84,21 +84,21 @@ generate_for() {
 
   generate_for "$target" "$OLD" "$NEW" "$BACKUP" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"target: $target"* ]]
-  [[ "$output" == *"backup: $BACKUP"* ]]
-  [[ "$output" == *"script: $SCRIPT"* ]]
-  [[ "$output" == *"source_sha256: $original_sha"* ]]
-  [[ "$output" == *"Only the human runs the generated script"* ]]
+  printf '%s' "$output" | grep -Fq "target: $target"
+  printf '%s' "$output" | grep -Fq "backup: $BACKUP"
+  printf '%s' "$output" | grep -Fq "script: $SCRIPT"
+  printf '%s' "$output" | grep -Fq "source_sha256: $original_sha"
+  printf '%s' "$output" | grep -Fq "Only the human runs the generated script"
   [ -x "$SCRIPT" ]
   # Generating the helper alone must not modify the target.
   [ "$(sha256 "$target")" = "$original_sha" ]
 
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"applied: $target"* ]]
-  [[ "$output" == *"source_sha256: $original_sha"* ]]
-  [[ "$output" == *"backup_sha256: $original_sha"* ]]
-  [[ "$output" == *"human-only:"* ]]
+  printf '%s' "$output" | grep -Fq "applied: $target"
+  printf '%s' "$output" | grep -Fq "source_sha256: $original_sha"
+  printf '%s' "$output" | grep -Fq "backup_sha256: $original_sha"
+  printf '%s' "$output" | grep -Fq "human-only:"
   cat > "$TEST_ROOT/expected" <<'EOF'
 # Rules
 new approved block
@@ -164,7 +164,7 @@ EOF
   [ "$status" -eq 0 ]
   run bash "$SCRIPT"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"cannot create backup"* ]]
+  printf '%s' "$output" | grep -Fq "cannot create backup"
   cmp -s "$target" "$TEST_ROOT/original"
   [ ! -e "$bad_backup" ]
 }
@@ -182,7 +182,7 @@ EOF
   cp "$target" "$TEST_ROOT/changed"
   run bash "$SCRIPT"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"SHA-256 mismatch"* ]]
+  printf '%s' "$output" | grep -Fq "SHA-256 mismatch"
   cmp -s "$target" "$TEST_ROOT/changed"
   [ ! -e "$BACKUP" ]
 
@@ -196,7 +196,7 @@ EOF
     APPROVED_APPLY_SCRIPT="$TEST_ROOT/apply-stale.sh" \
     bash "$GEN"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"does not match the approved source digest"* ]]
+  printf '%s' "$output" | grep -Fq "does not match the approved source digest"
   [ ! -e "$TEST_ROOT/apply-stale.sh" ]
 }
 
@@ -212,7 +212,7 @@ old approved block
 EOF
   generate_for "$target" "$OLD" "$NEW" "$BACKUP" "$SCRIPT"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"matches multiple times"* ]]
+  printf '%s' "$output" | grep -Fq "matches multiple times"
   [ ! -e "$SCRIPT" ]
 
   # Missing source block: generation refuses and leaves no script.
@@ -222,7 +222,7 @@ something else
 EOF
   generate_for "$target" "$OLD" "$NEW" "$BACKUP" "$SCRIPT"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"missing from the target"* ]]
+  printf '%s' "$output" | grep -Fq "missing from the target"
   [ ! -e "$SCRIPT" ]
 
   # Runtime duplicate after generation: the script refuses before any write.
@@ -235,7 +235,7 @@ EOF
   cp "$target" "$TEST_ROOT/duplicate"
   run bash "$script_dup"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"matches multiple times"* ]]
+  printf '%s' "$output" | grep -Fq "matches multiple times"
   cmp -s "$target" "$TEST_ROOT/duplicate"
   [ ! -e "$backup_dup" ]
 
@@ -254,7 +254,7 @@ PY
   cp "$target" "$TEST_ROOT/removed"
   run bash "$script_miss"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"missing from the target"* ]]
+  printf '%s' "$output" | grep -Fq "missing from the target"
   cmp -s "$target" "$TEST_ROOT/removed"
   [ ! -e "$backup_miss" ]
 }
@@ -319,7 +319,7 @@ PY
   local script_status="$status"
   chmod 755 "$project_dir"
   [ "$script_status" -ne 0 ]
-  [[ "$output" == *"target unchanged"* ]]
+  printf '%s' "$output" | grep -Fq "target unchanged"
   cmp -s "$target" "$TEST_ROOT/original"
   # No scratch replacement file remains beside the target.
   local leftovers
@@ -331,6 +331,7 @@ PY
   local project="$TEST_ROOT/hook-project"
   mkdir -p "$project/.claude/hooks" "$project/.rig/rules" \
     "$project/.rig/memory" "$project/bin"
+  git -C "$project" init -q
   cp "$REPO_ROOT/templates/project/.claude/hooks/pre-tool.sh" \
     "$project/.claude/hooks/pre-tool.sh"
   cp "$REPO_ROOT/templates/project/.rig/rules/protected-paths.txt" \
@@ -338,6 +339,7 @@ PY
   cp "$REPO_ROOT/templates/project/bin/rig-path.py" "$project/bin/rig-path.py"
   cp "$REPO_ROOT/templates/project/bin/rig-config" "$project/bin/rig-config"
   cp "$REPO_ROOT/templates/project/bin/rig" "$project/bin/rig"
+  printf '# Rules\n' > "$project/CLAUDE.md"
   local rig_hash
   rig_hash="$(sha256 "$project/bin/rig")"
   printf 'abc123  .rig/rules/protected-paths.txt\n%s  bin/rig\n' "$rig_hash" \
@@ -348,7 +350,7 @@ PY
   run bash -c 'cd "$1" && printf "%s" "$2" | bash .claude/hooks/pre-tool.sh' \
     _ "$project" "$payload"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"governance file"* ]]
+  printf '%s' "$output" | grep -Fq "governance file"
 
   local bash_payload
   bash_payload="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"printf x > CLAUDE.md"}}))' "$project")"
@@ -407,7 +409,7 @@ PY
   local durable="$REPO_ROOT/templates/project/bin/rig-approved-apply"
   generate_for "$target" "$OLD" "$NEW" "$BACKUP" "$durable"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"temporary directory"* ]]
+  printf '%s' "$output" | grep -Fq "temporary directory"
   [ ! -e "$durable" ]
 
   # Without APPROVED_APPLY_SCRIPT the helper lands in a temp location and
