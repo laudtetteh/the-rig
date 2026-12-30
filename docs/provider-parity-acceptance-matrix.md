@@ -1,6 +1,6 @@
 # Cross-provider parity acceptance matrix
 
-**Document class:** tracked Rig repository doc — planning artifact. **Date:** 2026-12-06; OpenCode pin revised 2026-12-07. **Base:** `a410ddf`.
+**Document class:** tracked Rig repository doc — planning artifact. **Date:** 2026-12-06; OpenCode pin revised 2026-12-07; precedence map added 2026-12-29. **Base:** `a410ddf`.
 **Scope:** one row per provider or platform across the four independent Rig surfaces. This page is the cross-provider index; the [OpenCode parity acceptance matrix](opencode-parity-acceptance-matrix.md) remains the detail view for OpenCode and outranks this page for OpenCode claims.
 
 > **This is not a support claim.** No cell below asserts that a provider works, that a hook fires, that a deny blocks, or that a snapshot loads. A cell records what a primary record says and labels how strong that record is. Every provider outside Claude Code, Codex, and the OpenCode project tier has no shipped adapter; `next`, `later`, `next-wave`, and `watch` are planning tiers, not promises. A support claim requires the post-implementation probe pass described in the provider adaptation runbook.
@@ -132,6 +132,45 @@ Each row names the probe that would close it. These are planning blockers, not b
 | Cline | Whether enforcement survives the default bare-prompt mode and `--id` resume. | Mode matrix (`--act`, `--plan`, `-p`, `-i`, bare) with a deny hook; capture `taskId` before and after resume. |
 | Windows / WSL2 | Whether protected paths still match after CRLF and path-dialect conversion. | Seed a CRLF policy entry, run `rig doctor`, then attempt the protected write from Git Bash; repeat from a subdirectory. |
 
-## 8. Revalidation
+## 8. Instruction, skill, and agent precedence
+
+This section is the consolidated precedence map for the three delivered
+provider targets. It is descriptive reference only: it does not widen any cell
+in §3, does not claim parity, and does not make a support claim. The current
+project brain remains `CLAUDE.md` for all three providers; the
+[provider-neutral project brain](provider-neutral-project-brain.md) spike is a
+design proposal, not a shipped `.rig/project.md` generator. The architecture
+view with links lives at
+[how-it-works — provider instruction and asset precedence](how-it-works.md#provider-instruction-and-asset-precedence).
+
+| Provider | Instruction precedence (broad → specific) | Rig project delivery | Native/user-owned and limits |
+|---|---|---|---|
+| **Claude Code** | Managed policy memory; user instructions (`~/.claude/CLAUDE.md`, `~/.claude/rules/`); project `./CLAUDE.md` or `./.claude/CLAUDE.md`; local project instructions. Closer directory files load later and take instruction priority. | Canonical commands at `.claude/commands/rig-*.md`; Rig-emitted project agent at `.claude/agents/code-reviewer.md` (installed with the command set); global `~/.claude/skills/<name>/SKILL.md`, `~/.claude/CLAUDE.md`, on-demand `~/.claude/rig-rules/`, and global upgrade command. `.claude/skills/<name>/SKILL.md` is a provider convention only; Rig ships no project Claude skills. | Concatenated instructions are context, not enforced configuration. `.claude/agents/code-reviewer.md` is the only Rig-emitted agent; user-added agents under `.claude/agents/**` are provider-native and not Rig-emitted. Hook-firing verification remains #6305. |
+| **Codex** | `$CODEX_HOME/AGENTS.override.md` if present, else `$CODEX_HOME/AGENTS.md` (default `~/.codex`); project root to working directory, one file per directory preferring `AGENTS.override.md`, then `AGENTS.md`, then configured fallback `CLAUDE.md`. Closer files load later. | Global `AGENTS.md` at the instruction root (default `~/.codex/AGENTS.md`) carries a pointer block to `$CODEX_HOME/rig/global.md` and `$CODEX_HOME/rig-rules/` when `CODEX_HOME` is set, or `~/.agents/rig/global.md` and `~/.agents/rig-rules/` when unset; project skills at `.agents/skills/rig-*/SKILL.md`; hooks at `.codex/hooks.json` and `.codex/hooks/rig-adapter.sh`. Project `CLAUDE.md` loads through the fallback. | Project `.codex/config.toml` cannot override machine-local provider, auth, profile, notification, telemetry, or model-provider keys. `AGENTS.override.md` and `AGENTS.md` shadow the fallback brain and are never overwritten. |
+| **OpenCode** | Project root to working directory: each `AGENTS.md` loads once and suppresses same-directory `CLAUDE.md`; with no `AGENTS.md` and no explicit `instructions`, default `CLAUDE.md` fallback loads once per directory; explicit project `instructions` may name files. `$XDG_CONFIG_HOME/opencode` is lowest priority. | Project-only pinned V2 tier: generated `.opencode/commands/rig-*.md`, `.opencode/skills/rig-*/SKILL.md`, and `.opencode/plugins/rig-*.ts`; user `opencode.json`/`opencode.jsonc`, user plugins, and MCP are left alone. | Verified only in the exact `--standalone run` project modes. Global `AGENTS.md` loads; `~/.claude/CLAUDE.md` is not read; `~/.claude/skills` is visible incidentally. TUI instruction loading, global precedence, and instruction reload are unverified. `AGENTS.md` can shadow the Rig brain. |
+
+**Skills and invocation controls.** Provider frontmatter is not uniform.
+Canonical Rig command bodies carry no provider marker; generated Codex and
+OpenCode Rig skills emit `name` and `description` frontmatter. Provider-specific
+invocation controls exist only where that provider and version document them
+(for example Claude Code skill frontmatter keys such as
+`disable-model-invocation` and `user-invocable`), so a generated mirror must
+not be assumed to inherit one and no cross-provider parity is claimed. The Rig inventory
+command reports manifest-recorded files and saved layer selection, not
+host-native selector visibility.
+
+**`.agents/agents` decision — deferred, not emitted.** Rig does not create,
+install, or list `.agents/agents/**` files, and no installer or command change
+accompanies this section. Agent-directory emission stays deferred pending a
+provider/trust/precedence probe: which providers discover project agents under
+`.agents/agents`, how that path orders against `.claude/agents` (which carries
+the Rig-emitted `code-reviewer.md` plus any user-added agents) and provider
+native locations, and how provider hook/trust rules treat it. Until probed,
+existing `.agents/agents/**` content is user-owned executable-adjacent
+repository content covered by the trust checklist in
+`templates/project/.rig/rules/security.md`; do not claim support, precedence,
+or parity for it.
+
+## 9. Revalidation
 
 Revalidate this matrix when a provider ships a minor release, when a listed issue closes, or at the next release review, whichever comes first. Re-run the probe named in §7 before moving a cell to `documented`; re-run the full four-surface pass before moving a tier. Never widen a tier because a vendor shipped a feature: the tier moves when the Rig adapter and its fixtures move.
