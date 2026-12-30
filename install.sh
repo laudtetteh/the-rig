@@ -221,8 +221,8 @@ git_exclude_contains() {
 #              .rig/rules/protected-paths.txt, .husky/, .gitleaks.toml,
 #              .git/hooks/ (stealth-mode installed hook scripts only), and the
 #              global-layer rig-rules/*.md on-demand rule files (#798)
-# User-owned:  CLAUDE.md, PROJECT_BRIEF.md, other .rig/rules/, .rig/memory/*.md,
-#              .rig/tasks/, .github/
+# User-owned:  CLAUDE.md, PROJECT_BRIEF.md, REVIEW.md (opt-in seed-once),
+#              other .rig/rules/, .rig/memory/*.md, .rig/tasks/, .github/
 # Special:     .claude/settings.json (always smart-merged, not manifest-tracked)
 is_rig_owned() {
   local rel="$1"
@@ -2062,6 +2062,7 @@ SKIP_GIT_HOOKS=false       # set via --skip-git-hooks    (stealth: skip .git/hoo
 INSTALL_FEATURE_DOCS=false # set via --feature-docs      (gates doc-feature/feature-context/etc.)
 INSTALL_SUBAGENTS=false    # set via --subagents          (gates subagent-start.sh + SubagentStart hook)
 INSTALL_AUTO_APPROVE_MD=false # set via --auto-approve-md (fresh project brain only)
+INSTALL_REVIEW_POLICY=false # set via --review-policy     (seed-once root REVIEW.md)
 INSTALL_CONTRIBUTE=false   # set via --contribute         (gates rig-self-feedback.md + rig-self-improve.md)
 INSTALL_NOTIFICATIONS=false
 _FLAG_NO_GITHUB_TEMPLATES=false # set via --no-github-templates (omit .github/)
@@ -2093,6 +2094,7 @@ for arg in "$@"; do
     --feature-docs)     INSTALL_FEATURE_DOCS=true ;;
     --subagents)        INSTALL_SUBAGENTS=true ;;
     --auto-approve-md)  INSTALL_AUTO_APPROVE_MD=true ;;
+    --review-policy)    INSTALL_REVIEW_POLICY=true ;;
     --contribute)       INSTALL_CONTRIBUTE=true ;;
     --notifications)    INSTALL_NOTIFICATIONS=true ;;
     --no-github-templates) _FLAG_NO_GITHUB_TEMPLATES=true ;;
@@ -2200,6 +2202,12 @@ for arg in "$@"; do
       echo "                        projects that use Claude Code multi-agent workflows."
       echo "  --auto-approve-md     Opt in to safe Rig Markdown note auto-approval for a"
       echo "                        fresh project CLAUDE.md; existing settings are preserved."
+      echo "  --review-policy       Seed root REVIEW.md review-policy template (opt-in,"
+      echo "                        user-owned, seed-once). Creates only when absent; never"
+      echo "                        overwrites or updates an existing file under any strategy."
+      echo "                        Claude Code reads root REVIEW.md natively; Rig review"
+      echo "                        commands read it from the pinned base commit for all"
+      echo "                        providers. Stealth mode excludes a seeded copy from git."
       echo "  --contribute          Install Rig contributor commands (opt-in)."
       echo "                        Installs /rig-self-feedback and /rig-self-improve. Useful for"
       echo "                        developers who maintain The Rig or a fork."
@@ -5481,6 +5489,12 @@ preflight_snapshot_project() {
     ".playwright-mcp" ".github" ".gitleaks.toml" "docs/INDEX.md" "docs/features/README.md"
     ".husky" ".rigpath" "bin/rig" "bin/rig-path.py" "bin/rig-session-name.py" "bin/rig-watch-board.py" "bin/rig-session-resolve.py" "bin/rig-session-index.py" "bin/rig-session-archive.py" "bin/rig-session-reap.py" "bin/rig_project_roots.py" "bin/rig-snapshot.py" "bin/rig-tracker-config.py" "bin/rig-config" ".git/hooks" "bin/rig-capture"
   )
+  # REVIEW.md is opt-in and user-owned, so the coarse touch-set parity list
+  # above stays unchanged; capture an existing copy so upgrade rollback and
+  # snapshots include a seeded or pre-existing review policy.
+  if [[ -e "$base/REVIEW.md" || -L "$base/REVIEW.md" ]]; then
+    rel_paths+=("REVIEW.md")
+  fi
   # Tracked .rig/ lives at $base/.rig for repo/exclude tracking, so it's just
   # another base-relative path. external/stealth tracking is handled below —
   # $EXTERNAL_RIG_DIR lives outside $base entirely.
@@ -10566,6 +10580,7 @@ PYEOF
     case "$rel" in
       CLAUDE.md)                           [[ "$INSTALL_CLAUDE_MD" == true ]]      ;;
       PROJECT_BRIEF.md)                    [[ "$INSTALL_PROJECT_BRIEF" == true ]]  ;;
+      REVIEW.md)                           [[ "$INSTALL_REVIEW_POLICY" == true ]]  ;;
       .rig/memory/*)                       [[ "$INSTALL_MEMORY" == true ]]         ;;
       .rig/tasks/*)                        [[ "$INSTALL_TASKS" == true ]]          ;;
       .rig/processes/*)                    [[ "$INSTALL_PROCESSES" == true ]]      ;;
@@ -10726,6 +10741,7 @@ PYEOF
   fi
 
   # ── COPY PROJECT FILES ────────────────────────────────────────────────────
+  REVIEW_POLICY_CREATED=false
   while IFS= read -r -d '' src_file; do
     rel="${src_file#$PROJECT_TEMPLATES/}"
     # Never install Python bytecode. A dirty template tree -- any test or
@@ -10737,6 +10753,32 @@ PYEOF
     fi
     if ! should_install_file "$rel"; then
       info "Component not selected — skipped: $rel"
+      continue
+    fi
+
+    # REVIEW.md is an opt-in, user-owned, seed-once review policy. Create it
+    # only when --review-policy selected it and nothing exists at the root;
+    # never merge, upgrade, or overwrite an existing file under any strategy.
+    # It is manifest-tracked as owner=user so upgrades and uninstall preserve it.
+    if [[ "$rel" == "REVIEW.md" ]]; then
+      if [[ -e "$TARGET/REVIEW.md" || -L "$TARGET/REVIEW.md" ]]; then
+        info "Preserved existing REVIEW.md (user-owned, seed-once; not overwritten)"
+        if [[ "$COLLISION_STRATEGY" == upgrade ]]; then
+          if [[ -n "$(read_manifest_hash "REVIEW.md")" ]]; then
+            record_upgrade_result preserved-user "REVIEW.md"
+          else
+            record_upgrade_result skipped-untracked "REVIEW.md"
+          fi
+        fi
+        continue
+      fi
+      if [[ "$RIG_TRACKING" == "stealth" ]]; then
+        info "Stealth: seeding REVIEW.md locally; it is excluded from git and is not a shared base-branch policy unless you track it yourself."
+      fi
+      copy_file "$src_file" "$TARGET/REVIEW.md" "$TARGET" "REVIEW.md"
+      if [[ "$AGENT_DRY_RUN" != true && -f "$TARGET/REVIEW.md" && ! -L "$TARGET/REVIEW.md" ]]; then
+        REVIEW_POLICY_CREATED=true
+      fi
       continue
     fi
 
@@ -11504,6 +11546,9 @@ PYEOF
         fi
         _stealth_exclude "CLAUDE.md"
         _stealth_exclude "PROJECT_BRIEF.md"
+        if [[ "${REVIEW_POLICY_CREATED:-false}" == true ]]; then
+          _stealth_exclude "REVIEW.md"
+        fi
         _stealth_exclude ".claude/"
         _stealth_exclude ".agents/"
         _stealth_exclude ".codex/"
@@ -11559,7 +11604,7 @@ PYEOF
       # .rigpath is already excluded by the external-mode block above
     else
       warn ".git/info/exclude not found — stealth exclusions could not be applied."
-      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .opencode/plugins/rig-guard.ts, .opencode/rig-guard/, .opencode/plugins/rig-lifecycle.ts, .opencode/rig-lifecycle/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
+      warn "Add manually: CLAUDE.md, PROJECT_BRIEF.md, REVIEW.md (when seeded with --review-policy), .claude/, .agents/, .codex/, generated .opencode/skills/rig-<name>/SKILL.md and .opencode/commands/rig-<name>.md paths, .opencode/plugins/rig-guard.ts, .opencode/rig-guard/, .opencode/plugins/rig-lifecycle.ts, .opencode/rig-lifecycle/, .mcp.json, .playwright-mcp/, .github/, .gitleaks.toml, docs/INDEX.md, docs/features/README.md, bin/rig*, .rigpath"
     fi
   fi
 

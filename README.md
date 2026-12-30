@@ -142,6 +142,7 @@ The Rig has two layers that load at session start when the provider supplies the
 | Skills (6) | `templates/global/skills/` | Reusable prompt scripts for debug, review, refactor, tests, explain, and provider-native session retention |
 | Global upgrade command | `templates/global/commands/rig-self-upgrade.md` | Global-first bootstrap for `/rig-self-upgrade`, with generated Codex personal skill parity |
 | Project brain | `templates/project/CLAUDE.md` | Project-specific identity, stack, conventions, off-limits paths |
+| Review policy (opt-in) | `templates/project/REVIEW.md` | Optional root `REVIEW.md` review-policy seed, created once with `install.sh --review-policy`; user-owned, never overwritten, and read by Rig review commands from the pinned base commit (Claude Code reads root `REVIEW.md` natively) |
 | Processes (10) | `templates/project/.rig/processes/` | Step-by-step workflows, including work modes, new-task, ship, debug, post-merge, sprint, multi-lane board operation, connector preflight, Rig gaps triage, and upgrade |
 | Rules (8) | `templates/project/.rig/rules/` | Coding, git, security, verification, session identity, session naming, decision prompts, and protected-path contracts |
 | Memory system | `templates/project/.rig/memory/` | `PROGRESS.md` (log), `ERRORS.md` (pitfalls), `DECISIONS.md` (decisions), `PROJECT_CONVENTIONS.md` (approved rules), `CONTEXT_SNAPSHOT.md` (session state), `RIG_GAPS.md` (improvement feedback) |

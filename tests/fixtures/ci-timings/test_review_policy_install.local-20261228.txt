@@ -1,0 +1,25 @@
+# Local focused-run measurement for tests/test_review_policy_install.bats (#1202)
+# Command: /usr/bin/time -p bats tests/test_review_policy_install.bats
+# Date: 2026-12-28
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 14/14 tests passed; exit 0; real 855.68 s, user 598.63 s, sys 205.32 s
+# Note: single local measurement; provisional weight basis only, to be replaced
+# by the first hosted green per-file TAP timing.
+1..14
+ok 1 default install does not create root REVIEW.md (opt-in)
+ok 2 --review-policy seeds REVIEW.md once as user-owned and records provenance
+ok 3 pre-existing REVIEW.md survives collisions under merge and overwrite
+ok 4 upgrade preserves a seeded REVIEW.md after user edits, with or without --review-policy
+ok 5 external layout seeds visible REVIEW.md without adding a stealth exclusion
+ok 6 stealth layout seeds REVIEW.md locally and excludes the seeded copy from git
+ok 7 stealth layout preserves a pre-existing REVIEW.md without hiding it from git
+ok 8 upgrade preflight snapshot includes an existing REVIEW.md
+ok 9 uninstall plan keeps seeded REVIEW.md as user-owned
+ok 10 review commands carry the base-pinned monotonic review-policy contract
+ok 11 review policy is discoverable in canonical flag references and provider mirrors
+ok 12 review policy blocks read the base commit copy, never the branch copy
+ok 13 review policy blocks mark policy unavailable when absent at base and never read branch copy
+ok 14 review policy block fails when the base commit cannot be resolved
+real 855.68
+user 598.63
+sys 205.32

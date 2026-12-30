@@ -81,7 +81,9 @@ import os
 import sys
 
 template_root, target = sys.argv[1:]
-explicit_exceptions = set()
+# REVIEW.md is an explicit opt-in seed (install.sh --review-policy); a
+# default install deliberately leaves the root file absent.
+explicit_exceptions = {"REVIEW.md"}
 
 missing = []
 for root, dirs, files in os.walk(template_root):
