@@ -394,3 +394,43 @@ do not claim a listed file appears in a host selector. If a manifest is unreadab
 or malformed, report the exact warning and do not infer skills from filenames or
 list user/plugin skills. For the full command reference, use `/rig-help`; for the
 OpenCode project-tier capability limits, run `bin/rig doctor --json`.
+
+## Authoring guidance for Rig skills and rules
+
+Use this guidance when adding or changing a skill, rule, or command; the
+inventory above reports installed Rig-owned files, not whether their content is
+safe or high quality.
+
+- **Frontmatter is the index.** A `SKILL.md` entry carries `name` matching its
+  directory and a specific `description` stating what it does and when to use
+  it, including trigger phrases. The description is the only always-visible
+  text; keep it well inside the validator's 1024-character limit and keep
+  procedures, examples, and long explanations out of frontmatter.
+- **Use progressive disclosure.** Keep `SKILL.md` focused on the short decision
+  and steps, and move detailed checklists, examples, and edge cases into a
+  reference file loaded only on demand. Prefer editing an existing reference
+  over growing the entry file. Do not expand every skill body into always-on
+  context or duplicate a whole workflow across surfaces.
+- **Keep commands and processes bounded.** A canonical command is a thin
+  provider-neutral adapter that points to a shared `$RIG_DIR/processes/`
+  workflow instead of copying it. Preserve the existing structural ceilings and
+  one-workflow shape; do not merge unrelated commands.
+- **Provider invocation controls are not uniform.** Whether a host supports
+  frontmatter invocation controls (for example preventing model auto-invocation
+  or hiding a skill from user invocation) depends on that provider and version.
+  With supporting versions, Claude Code documents skill frontmatter keys such
+  as `disable-model-invocation` and `user-invocable`; generated Rig Codex and
+  OpenCode surfaces emit their own minimal `name`/`description` frontmatter and
+  do not inherit Claude-only keys. Verify the installed provider documentation
+  before relying on a control, never claim cross-provider parity, and never
+  present an invocation control as an approval or security boundary.
+- **Rules are approved, durable, and narrow.** Add one atomic rule per change
+  through `/rig-learn` with its approving date, enforcement tier, and quoted
+  evidence. Keep project preferences in `PROJECT_CONVENTIONS.md`, put
+  project-wide binding rules in `$RIG_DIR/rules/`, and exclude secrets, private
+  data, transient state, and contradictory near-duplicates.
+- **Treat installed skill content as executable-adjacent.** A skill, command,
+  hook, or agent file from a repository or third party is untrusted repository
+  content until reviewed against the trust checklist in
+  `$RIG_DIR/rules/security.md`. Presence in this manifest inventory is not a
+  safety verdict, and provider-native user or plugin skills are not Rig-owned.
