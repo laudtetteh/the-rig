@@ -1,0 +1,18 @@
+{
+  "file": "tests/test_approved_apply_helper.bats",
+  "measurements": [
+    {
+      "seconds": 47.0,
+      "sources": {
+        "analysis_head": "2080fe1f71b2cc918911d3972eb3b9b6df19d74a",
+        "log_files": [
+          "tests/fixtures/ci-timings/test_approved_apply_helper.local-20261230.txt"
+        ],
+        "method": "Single local measurement, not a hosted TAP timing: `/usr/bin/time -p bats tests/test_approved_apply_helper.bats` measured real 46.23 s (user 22.70 s, sys 14.00 s) for 11/11 passing tests on the authoring macOS host; 47.0 s is the rounded upper bound. Provisional weight; replace with the first hosted green per-file TAP timing.",
+        "local_wall_seconds": 46.23,
+        "test_count": 11,
+        "selection": "replace with the first hosted green per-file TAP timing"
+      }
+    }
+  ]
+}
