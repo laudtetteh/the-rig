@@ -1,9 +1,48 @@
 #!/usr/bin/env python3
 # Read-only session identity resolver invoked by bin/rig.
-import hashlib, json, os, pathlib, re, subprocess, sys
+import datetime, hashlib, json, os, pathlib, re, subprocess, sys
 root = pathlib.Path(os.environ["RIG_ROOT"])
 session_dir = pathlib.Path(os.environ["RIG_DIR"]) / "memory" / "sessions"
 args = sys.argv[1:]
+def _record_label(path):
+    try: return path.relative_to(session_dir).as_posix()
+    except ValueError: return path.name
+def _record_stamp(value):
+    if not isinstance(value, str): return None
+    try:
+        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None: return None
+        return parsed.astimezone(datetime.timezone.utc)
+    except (ValueError, TypeError): return None
+def duplicate_diagnostics(matches):
+    """Stable, redacted operator hints for duplicate native bindings."""
+    def key(item):
+        path, data = item
+        stamps = [stamp for stamp in (
+            _record_stamp(data.get("updated_at")),
+            _record_stamp((data.get("lifecycle") or {}).get("last_event_at")),
+            _record_stamp((data.get("native") or {}).get("bound_at")),
+            _record_stamp(data.get("created_at"))) if stamp is not None]
+        latest = max(stamps) if stamps else datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+        revision = data.get("revision") if isinstance(data.get("revision"), int) else 0
+        return (latest, revision, str(data.get("anchor") or ""), path.name)
+    ordered = sorted(matches, key=key, reverse=True)
+    candidates = []
+    for index, (path, data) in enumerate(ordered):
+        candidates.append({
+            "anchor": data.get("anchor"),
+            "record": _record_label(path),
+            "state": (data.get("lifecycle") or {}).get("state"),
+            "current_candidate": index == 0,
+        })
+    stale = [item["anchor"] for item in candidates
+             if not item["current_candidate"] and item.get("anchor")]
+    next_action = None
+    if stale:
+        next_action = ("bin/rig session reap " +
+                       " ".join("--anchor " + anchor for anchor in stale) +
+                       " --dry-run --json")
+    return {"candidates": candidates, "next_action": next_action}
 def confined_session_path(value):
     """Return a canonical session path only when it stays in sessions/."""
     if not value:
@@ -132,7 +171,7 @@ def original_active_path(data):
     if (data.get("native") or {}).get("source") == "launcher_hint" and str(legacy_pid).isdigit() and isinstance(anchor, str):
         return confined_session_path(str(session_dir / ("session-" + str(legacy_pid) + "-" + anchor + ".json")))
     return None
-def emit(path, data, confidence, reason):
+def emit(path, data, confidence, reason, extra=None):
     lifecycle = data.get("lifecycle", {}) if data else {}
     public_lineage = dict(data.get("lineage") or {}) if data else None
     if public_lineage and public_lineage.get("parent_native_session_id") and not verbose:
@@ -148,6 +187,8 @@ def emit(path, data, confidence, reason):
            "lineage": public_lineage,
            "parent_anchor": (data.get("lineage") or {}).get("parent_anchor") if data else None,
            "warnings": []}
+    if extra:
+        out.update(extra)
     if reason in ("unsupported_schema", "invalid_native_binding", "ambiguous_native_provider",
                   "invalid_continuation_lineage", "duplicate_native_id", "invalid_lifecycle_transition",
                   "invalid_session_anchor", "historical_flat_record"):
@@ -344,7 +385,8 @@ def require_valid_graph(matches):
         emit(None, None, "none", "invalid_session_anchor"); raise SystemExit(3)
     reason = graph_conflict(matches)
     if reason:
-        emit(None, None, "ambiguous" if reason != "invalid_lifecycle_transition" else "none", reason)
+        extra = duplicate_diagnostics(matches) if reason == "duplicate_native_id" and len(matches) > 1 else None
+        emit(None, None, "ambiguous" if reason != "invalid_lifecycle_transition" else "none", reason, extra)
         raise SystemExit(3 if reason == "invalid_lifecycle_transition" else 2)
 def select_unique_match(matches):
     if not matches or graph_conflict(matches):
@@ -362,7 +404,7 @@ if native_id:
     if len(matches) > 1:
         selected = select_unique_match(matches)
         if selected: matches = [selected]
-        else: emit(None, None, "ambiguous", "duplicate_native_id"); raise SystemExit(2)
+        else: emit(None, None, "ambiguous", "duplicate_native_id", duplicate_diagnostics(matches)); raise SystemExit(2)
     if len(matches) == 1:
         p,d = matches[0]
         state = d.get("lifecycle", {}).get("state")
@@ -465,7 +507,7 @@ if "RIG_SESSION_FILE" in os.environ:
             require_valid_graph(same_native)
             selected = select_unique_match(same_native)
             if not selected:
-                emit(None, None, "ambiguous", "duplicate_native_id"); raise SystemExit(2)
+                emit(None, None, "ambiguous", "duplicate_native_id", duplicate_diagnostics(same_native)); raise SystemExit(2)
             active_path, active_record = selected
             if active_record.get("lifecycle", {}).get("state") in ended_states:
                 emit(None, None, "none", "ended_record"); raise SystemExit(3)
@@ -520,7 +562,7 @@ for native_env_agent, native_env_id in native_env_signals:
     if len(matches) > 1:
         selected = select_unique_match(matches)
         if selected: matches = [selected]
-        else: emit(None, None, "ambiguous", "duplicate_native_id"); raise SystemExit(2)
+        else: emit(None, None, "ambiguous", "duplicate_native_id", duplicate_diagnostics(matches)); raise SystemExit(2)
     if len(matches) == 1:
         matched_native.append(matches[0])
         continue

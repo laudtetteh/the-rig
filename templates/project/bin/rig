@@ -5112,10 +5112,59 @@ elif codex_runtime_id:
                  and d.get("project", {}).get("identity") != current_project_id
                  and d.get("agent") == "codex"
                  and d.get("native", {}).get("session_id") == codex_runtime_id]
+        session_fix = "bin/rig session retrofit --agent codex --from-env --source resume --json"
         if session_errors:
             session_ok, session_detail = False, "session records malformed: " + ", ".join(session_errors[:5])
         elif len(same) > 1:
-            session_ok, session_detail = False, "duplicate Codex native bindings"
+            def _dup_activity(item):
+                dup_path, dup_data = item
+                stamps = []
+                for value in (dup_data.get("updated_at"),
+                              (dup_data.get("lifecycle") or {}).get("last_event_at"),
+                              (dup_data.get("native") or {}).get("bound_at"),
+                              dup_data.get("created_at")):
+                    if not isinstance(value, str):
+                        continue
+                    try:
+                        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                        if parsed.tzinfo is None:
+                            continue
+                        stamps.append(parsed.astimezone(datetime.timezone.utc))
+                    except (ValueError, TypeError):
+                        continue
+                latest = max(stamps) if stamps else datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+                revision = dup_data.get("revision") if isinstance(dup_data.get("revision"), int) else 0
+                return (latest, revision, str(dup_data.get("anchor") or ""), dup_path.name)
+            ordered_same = sorted(same, key=_dup_activity, reverse=True)
+            duplicate_records = []
+            for index, (dup_path, dup_data) in enumerate(ordered_same):
+                try:
+                    record_label = dup_path.relative_to(session_root).as_posix()
+                except ValueError:
+                    record_label = dup_path.name
+                duplicate_records.append({
+                    "anchor": dup_data.get("anchor"),
+                    "record": record_label,
+                    "state": (dup_data.get("lifecycle") or {}).get("state"),
+                    "current_candidate": index == 0,
+                    "native_id_sha256": hashlib.sha256(
+                        str((dup_data.get("native") or {}).get("session_id") or "").encode()).hexdigest()[:16],
+                })
+            stale_anchors = [item["anchor"] for item in duplicate_records
+                             if not item["current_candidate"] and item.get("anchor")]
+            if stale_anchors:
+                session_fix = ("bin/rig session reap " +
+                               " ".join("--anchor " + str(anchor) for anchor in stale_anchors) +
+                               " --dry-run --json")
+            else:
+                session_fix = "bin/rig session doctor --json"
+            session_ok = False
+            session_detail = (
+                "duplicate Codex native bindings: " +
+                ", ".join("%s [%s, %s]" % (item["anchor"], item["record"], item["state"])
+                          for item in duplicate_records) +
+                "; automatic repair is gated (no documented provider export surface); "
+                "preview explicit retirement with " + session_fix)
         elif same:
             path, data = same[0]
             if "done" in path.parts or data.get("lifecycle", {}).get("state") == "complete":
@@ -5128,7 +5177,7 @@ elif codex_runtime_id:
             session_ok = False
             session_detail = "current Codex thread is not bound; run: bin/rig session retrofit --agent codex --from-env --source resume --json"
         check("codex_session_runtime", session_ok, session_detail,
-              fix="bin/rig session retrofit --agent codex --from-env --source resume --json")
+              fix=session_fix)
 else:
     check("codex_project_target_runtime", True, "Codex runtime not detected", state=SKIPPED)
     check("codex_session_runtime", True, "Codex runtime not detected", state=SKIPPED)
@@ -8101,7 +8150,7 @@ PY
 session_inspect() {
   local action="$1"; shift
   RIG_ROOT="$(rig_root)" RIG_DIR="$(rig_dir)" RIG_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" python3 - "$action" "$@" <<'PY'
-import hashlib, json, os, pathlib, re, stat, subprocess, sys
+import datetime, hashlib, json, os, pathlib, re, stat, subprocess, sys
 action=sys.argv[1]; args=sys.argv[2:]
 if any(arg not in ("--json","--verbose") for arg in args):
     print(json.dumps({"ok":False,"reason":"invalid_input"}) if "--json" in args else "invalid_input"); raise SystemExit(3)
@@ -8194,13 +8243,47 @@ if action=="doctor":
     graph_invalid=set(graph.get("invalid_anchors",[]))
     graph_duplicate=set(graph.get("duplicate_native_anchors",[]))
     graph_roots=graph.get("roots",{})
-    dup_n=[]
+    dup_n=[]; dup_groups=[]
     for key in natives:
         group=[(p,d) for p,d in records if (d.get("project",{}).get("identity"),d.get("agent"),d.get("native",{}).get("session_id"))==key]
         if len(group)>1 and (any(d.get("anchor") in graph_invalid or d.get("anchor") in graph_duplicate for _,d in group) or
-                             len({graph_roots.get(d.get("anchor")) for _,d in group})!=1): dup_n.append(key)
+                             len({graph_roots.get(d.get("anchor")) for _,d in group})!=1):
+            dup_n.append(key); dup_groups.append((key,group))
+    dup_details=[]
+    def _dup_key(item):
+        _p,_d=item
+        _stamps=[]
+        for _value in (_d.get("updated_at"),(_d.get("lifecycle") or {}).get("last_event_at"),
+                       (_d.get("native") or {}).get("bound_at"),_d.get("created_at")):
+            if not isinstance(_value,str): continue
+            try:
+                _parsed=datetime.datetime.fromisoformat(_value.replace("Z","+00:00"))
+                if _parsed.tzinfo is not None:
+                    _stamps.append(_parsed.astimezone(datetime.timezone.utc))
+            except (ValueError,TypeError): pass
+        _latest=max(_stamps) if _stamps else datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+        _rev=_d.get("revision") if isinstance(_d.get("revision"),int) else 0
+        return (_latest,_rev,str(_d.get("anchor") or ""),_p.name)
+    for key,group in dup_groups:
+        ordered=sorted(group,key=_dup_key,reverse=True)
+        rows=[]
+        for index,(_p,_d) in enumerate(ordered):
+            rows.append({"anchor":_d.get("anchor"),
+                         "record":("done/" if "done" in _p.parts else "")+_p.name,
+                         "state":(_d.get("lifecycle") or {}).get("state"),
+                         "current_candidate":index==0,
+                         "native_id_sha256":hashlib.sha256(
+                             str((_d.get("native") or {}).get("session_id") or "").encode()).hexdigest()[:16]})
+        stale=[row["anchor"] for row in rows if not row["current_candidate"] and row.get("anchor")]
+        next_action=("bin/rig session reap "+" ".join("--anchor "+str(a) for a in stale)+" --dry-run --json") if stale else "bin/rig session doctor --json"
+        dup_details.append({"provider":key[1],"records":rows,"next_action":next_action,
+                            "automatic_repair_gated":True,
+                            "why_gated":"session repair requires an orphaned record and has no documented provider export surface for content matching"})
+    dup_detail="unique" if not dup_n else "%d duplicates: %s"%(len(dup_n),"; ".join(
+        ", ".join("%s (%s)"%(r["anchor"],r["record"]) for r in item["records"])+
+        "; next: "+item["next_action"] for item in dup_details))
     check("unique_anchors",not dup_a,"unique" if not dup_a else "%d duplicates"%len(dup_a))
-    check("unique_native_bindings",not dup_n,"unique" if not dup_n else "%d duplicates"%len(dup_n))
+    check("unique_native_bindings",not dup_n,dup_detail)
     lineage_ok=graph_run.returncode==0 and not dup_n
     check("continuation_lineage",lineage_ok,"valid" if lineage_ok else "invalid graph")
     audit=sessions/"repair-audit.jsonl"; audit_ok=True; audit_detail="absent"
@@ -8214,6 +8297,9 @@ if action=="doctor":
         except (OSError,ValueError,TypeError): audit_ok=False; audit_detail="malformed"
     check("repair_audit_privacy",audit_ok,audit_detail)
     result={"ok":all(c["ok"] for c in checks),"checks":checks,"errors":errors}
+    if dup_details:
+        result["duplicate_native_bindings"]=dup_details
+        result["next_action"]=dup_details[0]["next_action"]
     if as_json: print(json.dumps(result))
     else:
         for c in checks: print(("PASS" if c["ok"] else "FAIL")+"  "+c["name"]+": "+c["detail"])
@@ -8423,8 +8509,12 @@ def emit(ok,why,extra=None,code=0):
     print(json.dumps(out) if as_json else (why+((": "+str(extra)) if extra else "")))
     raise SystemExit(code)
 if last_resort:
-    if "--authorize-last-resort" not in args: emit(False,"last_resort_not_authorized",code=3)
-    emit(False,"documented_export_surface_unavailable",{"no_write":True},4)
+    next_step=("bin/rig session reap --anchor "+anchor+" --dry-run --json") if anchor else "bin/rig session doctor --json"
+    if "--authorize-last-resort" not in args:
+        emit(False,"last_resort_not_authorized",{"no_write":True,"automatic_repair_gated":True,"next_step":next_step},3)
+    emit(False,"documented_export_surface_unavailable",{"no_write":True,"automatic_repair_gated":True,
+        "why_gated":"The Rig never reads provider transcripts or SQLite databases and has no documented provider export surface for content matching. Identify the stale record with session doctor and retire it explicitly with session reap --anchor.",
+        "next_step":next_step},4)
 if not anchor or agent not in ("claude","codex") or not native_id: emit(False,"invalid_input",code=3)
 if reason and (len(reason)>120 or native_id in reason or anchor in reason): emit(False,"unsafe_reason",{"no_write":True},3)
 root=pathlib.Path(os.environ["RIG_ROOT"]).resolve(); sessions=pathlib.Path(os.environ["RIG_DIR"])/"memory"/"sessions"; sessions.mkdir(parents=True,exist_ok=True)
@@ -8468,7 +8558,14 @@ if "done" in p.parts or d.get("lifecycle",{}).get("state")=="complete": emit(Fal
 if d.get("project",{}).get("identity") not in (None,project_id): emit(False,"cross_project",{"no_write":True},3)
 bound=d.get("native",{}).get("session_id")
 if bound and bound!=native_id: emit(False,"native_conflict",{"no_write":True},3)
-if bound==native_id: emit(True,"already_bound",{"anchor":anchor,"no_write":True})
+if bound==native_id:
+    shared=[q for q,o in records if q!=p and o.get("schema_version")==1 and o.get("project",{}).get("identity")==project_id and o.get("agent")==agent and o.get("native",{}).get("session_id")==native_id and o.get("lifecycle",{}).get("state")=="active"]
+    extra={"anchor":anchor,"no_write":True}
+    if shared:
+        extra["duplicate_active_binding"]=True
+        extra["next_step"]="bin/rig session doctor --json"
+        extra["retire_preview"]="bin/rig session reap --anchor "+anchor+" --dry-run --json"
+    emit(True,"already_bound",extra)
 if d.get("agent") not in (None,agent): emit(False,"agent_conflict",{"no_write":True},3)
 collisions=[q for q,o in records if q!=p and o.get("schema_version")==1 and o.get("project",{}).get("identity")==project_id and o.get("agent")==agent and o.get("native",{}).get("session_id")==native_id]
 if collisions: emit(False,"duplicate_native_id",{"no_write":True},2)
@@ -13905,11 +14002,19 @@ EOF
     session:reap) cat <<'EOF'
 Usage: rig session reap --older-than DAYS --dry-run [--json] [--verbose]
        rig session reap --older-than DAYS --acknowledge [--json] [--verbose]
+       rig session reap --anchor ANCHOR [--anchor ANCHOR]... --dry-run [--json] [--verbose]
+       rig session reap --anchor ANCHOR [--anchor ANCHOR]... --acknowledge [--json] [--verbose]
 
 Lists active records with no live native session and, with --acknowledge, marks
 them inactive with evidence. Never deletes a record and never touches a record
 whose recorded PID is alive, whose native ID this process still reports, or
 that resolves as the current session. Minimum age is 1 day.
+
+--anchor targets one explicitly named active record and bypasses the minimum
+age threshold. It is the safe operator path for a stale duplicate Codex native
+binding: preview with --dry-run, then repeat with --acknowledge. The exact
+current counterpart is preserved; the retired duplicate's binding becomes a
+non-provider tombstone and a private audit line is appended.
 EOF
       ;;
     session:legacy) cat <<'EOF'
@@ -13928,6 +14033,9 @@ Usage: rig session repair [--anchor ANCHOR] [--agent claude|codex|opencode] [--n
 
 Previews an explicit orphan-record repair. Nothing is written unless both
 --confirm TOKEN (from the preview) and --reason REASON are supplied.
+Content matching is gated without a documented provider export surface and
+returns documented_export_surface_unavailable with no write; a stale duplicate
+binding is retired explicitly with `session reap --anchor ANCHOR --dry-run`.
 EOF
       ;;
     session:bind) cat <<'EOF'
