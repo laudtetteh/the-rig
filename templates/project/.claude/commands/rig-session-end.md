@@ -2501,9 +2501,12 @@ gh pr view "$PR_NUMBER" --json body
 ## Session naming step
 
 After the snapshot and memory workflow lock are complete and released, derive the
-name with the canonical contract in `$RIG_DIR/rules/session-naming.md`. Enumerate
-all work attributable to this session from the conversation, including work before
-compaction.
+name with the canonical contract in `$RIG_DIR/rules/session-naming.md`. Identify
+newly attributable work from the conversation; do not enumerate or resubmit work
+already durably captured in the exact active record or reached through its
+validated `kind=continuation` parent chain. The generator merges the complete
+validated chain across compaction and continuations and persists it for later
+triggers, so earlier work never depends on agent memory.
 
 #### Ticket references
 
@@ -2552,9 +2555,12 @@ fi
 
 Do not derive tiers or formatting in this command. The shared generator accumulates
 evidence only on the exact active record, validates continuation parents, and fails
-closed when evidence is incomplete or ambiguous. For an unresolved launch, use only
-complete evidence from this conversation and do not write a session name. Present the
-returned `name` for user confirmation; preserve any user-edited name verbatim.
+closed when evidence is incomplete or ambiguous. Submit only newly attributable units;
+an empty `units` list is accepted when the exact active record or validated chain
+already holds evidence. Snapshots, untagged progress, branch history, and unrelated
+session records are never evidence. For an unresolved launch, use only complete
+evidence from this conversation and do not write a session name. Present the returned
+`name` for user confirmation; preserve any user-edited name verbatim.
 
 After confirmation, verify the current anchor is still `SESSION_UUID`, then clear
 only this session's wrap obligation while its record is active:
@@ -2590,8 +2596,11 @@ hint, and either use the explicit `--adopt-legacy` path only for an unchanged
 legacy marker or report the refusal and recovery command.
 If it reports `owned_progress_unexpanded`, leave the session active, expand that
 entry, refresh the snapshot under a new workflow lock, and retry. A continuation
-name covers work since the parent wrap; the parent remains complete. Never write the
-session name to `CONTEXT_SNAPSHOT.md`.
+name aggregates the complete validated parent chain plus current-segment work; the
+parent record remains complete and is never rewritten. To correct a finalized
+ended record, use only the explicit ended-record edit path with `--anchor` or
+`--file`, which updates `final`/`display_title` and `revision` without reopening
+lifecycle. Never write the session name to `CONTEXT_SNAPSHOT.md`.
 
 ### Step 6 — Surface orphan sessions
 

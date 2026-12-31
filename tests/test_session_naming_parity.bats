@@ -450,6 +450,163 @@ EOF
   done
 }
 
+@test "incremental capture persists early units and later naming aggregates without resubmission" {
+  rig_dir="$TEST_ROOT/rig-capture"
+  sessions="$rig_dir/memory/sessions"
+  mkdir -p "$sessions"
+  active="$sessions/session-current.json"
+  cat > "$active" <<'JSON'
+{"schema_version":1,"anchor":"capture-uuid","project":{"identity":"project-key"},"lifecycle":{"state":"active"},"revision":1}
+JSON
+  resolver="$TEST_ROOT/resolve-capture"
+  cat > "$resolver" <<EOF
+#!/usr/bin/env bash
+cat <<'IDENTITY'
+{"ok":true,"confidence":"exact","state":"active","anchor":"capture-uuid","session_file":"$active"}
+IDENTITY
+EOF
+  chmod +x "$resolver"
+  helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
+
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --capture --json' _ \
+    '{"schema_version":1,"units":[{"id":"early-docker","type":"devops","area":"docker","summary":"dockerize local site","refs":["#501"]}]}' \
+    "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"captured":true'* ]] || return 1
+  [[ "$output" == *'"work_unit_count":1'* ]] || return 1
+  grep -Fq 'early-docker' "$active"
+
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --capture --json' _ \
+    '{"schema_version":1,"units":[{"id":"early-about","type":"feat","area":"about","summary":"add founder to about page","refs":["#502"]}]}' \
+    "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"work_unit_count":2'* ]] || return 1
+
+  # After compaction, submit only the new unit; the exact active record carries
+  # the earlier captured units and the generated name covers the whole chain.
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[{"id":"late-feature","type":"fix","area":"site","summary":"fix local site feature","refs":["#503"]}]}' \
+    "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"work_unit_count":3'* ]] || return 1
+  [[ "$output" == *'dockerize local site'* ]] || return 1
+  [[ "$output" == *'add founder to about page'* ]] || return 1
+  [[ "$output" == *'fix local site feature'* ]] || return 1
+  [[ "$output" == *'#501'* && "$output" == *'#502'* && "$output" == *'#503'* ]] || return 1
+
+  # A naming request with no new units still returns the complete stored chain.
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[]}' "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"work_unit_count":3'* ]] || return 1
+  [[ "$output" == *'dockerize local site'* ]] || return 1
+  ACTIVE="$active" python3 - <<'PY'
+import json, os
+record = json.load(open(os.environ["ACTIVE"]))
+units = record["naming_evidence"]["units"]
+assert sorted(unit["id"] for unit in units) == ["early-about", "early-docker", "late-feature"]
+assert record["revision"] == 5
+PY
+
+  # Invalid capture still fails closed and leaves the record untouched.
+  before=$(cksum "$active")
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --capture --json' _ \
+    '{"schema_version":1,"units":[{"id":"bad","type":"unknown","area":"site","summary":"bad type","refs":[]}]}' \
+    "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 64 ]
+  [ "$before" = "$(cksum "$active")" ]
+
+  # Capture never writes without an exact active session.
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --capture --json' _ \
+    '{"schema_version":1,"units":[{"id":"orphan","type":"fix","area":"site","summary":"orphan capture","refs":[]}]}' \
+    "$rig_dir" /bin/false "$helper"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"incomplete_evidence"'* ]] || return 1
+  [ "$before" = "$(cksum "$active")" ]
+}
+
+@test "shared generator handles missing, inherited, and malformed parent evidence fail-closed" {
+  helper="$REPO_ROOT/templates/project/bin/rig-session-name.py"
+  cp "$REPO_ROOT/templates/project/bin/rig-session-resolve.py" "$TEST_ROOT/rig-session-resolve.py"
+
+  # Parent ended with no naming_evidence: child naming succeeds with its own
+  # validated evidence without fabricating parent work or rewriting the parent.
+  rig_dir="$TEST_ROOT/rig-missing-parent-evidence"
+  sessions="$rig_dir/memory/sessions"
+  mkdir -p "$sessions/done"
+  parent="$sessions/done/session-parent.json"
+  active="$sessions/session-current.json"
+  cat > "$parent" <<'JSON'
+{"schema_version":1,"anchor":"parent-uuid","agent":"codex","native":{"session_id":"parent-native-id"},"project":{"identity":"project-key"},"lifecycle":{"state":"complete"},"revision":1}
+JSON
+  cat > "$active" <<'JSON'
+{"schema_version":1,"anchor":"current-uuid","agent":"codex","native":{"session_id":"current-native-id"},"project":{"identity":"project-key"},"lineage":{"kind":"continuation","parent_anchor":"parent-uuid","parent_native_session_id":"parent-native-id"},"lifecycle":{"state":"active"},"revision":1}
+JSON
+  resolver="$TEST_ROOT/resolve-missing-parent-evidence"
+  cat > "$resolver" <<EOF
+#!/usr/bin/env bash
+cat <<'IDENTITY'
+{"ok":true,"confidence":"exact","state":"active","anchor":"current-uuid","session_file":"$active"}
+IDENTITY
+EOF
+  chmod +x "$resolver"
+  parent_before=$(cksum "$parent")
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[{"id":"issue-1236","type":"fix","area":"session","summary":"complete naming chain","refs":["#1236"]}]}' \
+    "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"work_unit_count":1'* ]] || return 1
+  [ "$(cksum "$parent")" = "$parent_before" ]
+
+  # Parent with malformed evidence fails closed before any write.
+  cat > "$parent" <<'JSON'
+{"schema_version":1,"anchor":"parent-uuid","agent":"codex","native":{"session_id":"parent-native-id"},"project":{"identity":"project-key"},"lifecycle":{"state":"complete"},"naming_evidence":{"schema_version":true,"milestone":"","units":[]},"revision":1}
+JSON
+  before=$(cksum "$active")
+  parent_before=$(cksum "$parent")
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[{"id":"issue-1237","type":"fix","area":"session","summary":"must refuse","refs":["#1237"]}]}' \
+    "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason":"invalid_session_record"'* ]] || return 1
+  [ "$before" = "$(cksum "$active")" ]
+  [ "$(cksum "$parent")" = "$parent_before" ]
+
+  # Valid parent evidence is inherited even when the current segment submits no
+  # new units, and the parent record remains byte-identical.
+  cat > "$parent" <<'JSON'
+{"schema_version":1,"anchor":"parent-uuid","agent":"codex","native":{"session_id":"parent-native-id"},"project":{"identity":"project-key"},"lifecycle":{"state":"complete"},"naming_evidence":{"schema_version":1,"milestone":"v1.42.0","units":[{"id":"issue-1166","type":"fix","area":"session","summary":"parent captured work","refs":["#1166"]}]},"revision":1}
+JSON
+  parent_before=$(cksum "$parent")
+  run bash -c 'printf "%s\n" "$1" | env RIG_DIR="$2" RIG_BIN="$3" python3 "$4" --json' _ \
+    '{"schema_version":1,"complete":true,"units":[]}' "$rig_dir" "$resolver" "$helper"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"work_unit_count":2'* ]] || return 1
+  [[ "$output" == *'"milestone":"v1.42.0"'* ]] || return 1
+  [[ "$output" == *'parent captured work'* ]] || return 1
+  [[ "$output" == *'complete naming chain'* ]] || return 1
+  [ "$(cksum "$parent")" = "$parent_before" ]
+}
+
+@test "all naming triggers document complete chain aggregation and ended-record correction" {
+  run_install merge all
+  [ "$status" -eq 0 ]
+  for surface in .claude/commands/rig-session-name.md .agents/skills/rig-session-name/references/command.md \
+    .claude/commands/rig-session-end.md .agents/skills/rig-session-end/references/command.md \
+    .claude/commands/rig-post-merge.md .agents/skills/rig-post-merge/references/command.md \
+    .opencode/commands/rig-session-name.md .opencode/commands/rig-session-end.md .opencode/commands/rig-post-merge.md; do
+    grep -Fq 'validated `kind=continuation` parent' "$TEST_PROJECT/$surface"
+    if grep -Fq 'name only work in this active record' "$TEST_PROJECT/$surface"; then return 1; fi
+    if grep -Fq 'covers work since the parent wrap' "$TEST_PROJECT/$surface"; then return 1; fi
+  done
+  grep -Fq 'session-name suggest --capture --json' "$TEST_PROJECT/.claude/commands/rig-session-name.md"
+  grep -Fq 'session-name suggest --capture' "$TEST_PROJECT/.rig/rules/session-naming.md"
+  grep -Fq 'complete validated chain' "$TEST_PROJECT/.rig/rules/session-naming.md"
+  grep -Fq -- '--final --anchor <anchor>' "$TEST_PROJECT/.rig/rules/session-naming.md"
+  grep -Fq 'complete validated parent chain plus current-segment work' \
+    "$TEST_PROJECT/.claude/commands/rig-post-merge.md"
+}
+
 @test "shared generator accepts custom tracker references and reference-free units" {
   run_install merge
   [ "$status" -eq 0 ]

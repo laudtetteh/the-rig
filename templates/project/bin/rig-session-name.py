@@ -258,8 +258,11 @@ def atomic_write(path, data):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--json"]):
-        fail("invalid_input", "usage: rig session-name suggest [--json] < evidence.json", 64)
+    args = sys.argv[1:]
+    capture = "--capture" in args
+    args = [arg for arg in args if arg != "--capture"]
+    if args not in ([], ["--json"]):
+        fail("invalid_input", "usage: rig session-name suggest [--capture] [--json] < evidence.json", 64)
     try:
         payload = json.load(sys.stdin)
     except (ValueError, UnicodeError, RuntimeError):
@@ -267,7 +270,7 @@ def main():
     if (not isinstance(payload, dict) or type(payload.get("schema_version")) is not int
             or payload.get("schema_version") != 1):
         fail("invalid_input", "evidence must use schema_version 1", 64)
-    if payload.get("complete") is not True:
+    if not capture and payload.get("complete") is not True:
         fail("incomplete_evidence", "confirm the current-session work list is complete before naming")
     milestone = payload.get("milestone", "")
     if (not is_unicode_text(milestone) or len(milestone) > 80
@@ -276,8 +279,11 @@ def main():
     incoming = payload.get("units")
     if not isinstance(incoming, list):
         fail("invalid_input", "units must be a list of work-unit objects", 64)
-    if not incoming:
-        fail("incomplete_evidence", "include at least one attributable work unit")
+    if capture and not incoming:
+        # Incremental capture must carry at least one new unit; a naming
+        # request may submit an empty list when the exact active record or its
+        # validated continuation chain already holds evidence.
+        fail("incomplete_evidence", "include at least one attributable work unit to capture")
     incoming = [normalized_unit(unit) for unit in incoming]
 
     rig_bin = pathlib.Path(os.environ["RIG_BIN"]).resolve()
@@ -346,11 +352,19 @@ def main():
                 atomic_write(path, record)
                 persisted = True
     else:
+        if capture:
+            fail("incomplete_evidence", "incremental capture requires the exact active session")
         # An unresolved launch may use only the evidence explicitly provided by
         # the current conversation; it never reads unrelated session records.
         units = merge_units(incoming)
     if not units:
         fail("incomplete_evidence", "no complete current-session work units are available")
+    if capture:
+        print(json.dumps({"ok": True, "captured": True, "persisted": persisted,
+                          "milestone": milestone or None, "work_unit_count": len(units),
+                          "session_anchor": identity.get("anchor") if persisted else None,
+                          "units": units}, ensure_ascii=False, separators=(",", ":")))
+        return
     name = build_name(units, milestone)
     print(json.dumps({"ok": True, "name": name, "milestone": milestone or None,
                       "work_unit_count": len(units), "persisted": persisted,

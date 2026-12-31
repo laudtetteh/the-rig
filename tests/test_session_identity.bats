@@ -1381,3 +1381,129 @@ skipped = next(s for s in data["skipped"] if s["anchor"] == anchor)
 assert "too_recent" in skipped["skip_reasons"], skipped
 ' "$anchor"
 }
+
+# ── #1236: ended-record rename and chain-complete naming ─────────────────────
+
+@test "#1236: ended-record rename requires explicit anchor/file, updates final/display_title and revision, and never reopens lifecycle" {
+  local bound file anchor done_file before revision first_revision rel
+  bound=$(bind_touch_session claude ended-rename-1236)
+  file=$(session_field "$bound" session_file)
+  anchor=$(session_field "$bound" anchor)
+  run env RIG_SESSION_FILE="$file" "$REPO/bin/rig" session-name set --final --complete --json 'Ended original'
+  [ "$status" -eq 0 ]
+  done_file=$(find "$RIG_DIR/memory/sessions/done" -name 'session-*.json' -print | head -1)
+  [ -n "$done_file" ]
+  [ ! -e "$file" ]
+
+  # Normal session-name set stays active-only for an ended record.
+  before=$(cksum "$done_file")
+  run env -u RIG_SESSION_FILE CLAUDE_CODE_SESSION_ID=ended-rename-1236 \
+    "$REPO/bin/rig" session-name set --final --json 'Must refuse ended'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"ended_record"'* || "$output" == *'"reason": "ended_record"'* ]] || return 1
+  [ "$before" = "$(cksum "$done_file")" ]
+
+  # Explicit anchor edits one ended record without touching lifecycle.
+  run "$REPO/bin/rig" session-name set --final --anchor "$anchor" --json 'Ended corrected'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"ok":true'* && "$output" == *"$anchor"* ]] || return 1
+  DONE_F="$done_file" python3 - <<'PY'
+import json, os
+data = json.load(open(os.environ["DONE_F"]))
+assert data["names"]["final"] == "Ended corrected", data["names"]
+assert data["names"]["display_title"] == "Ended corrected", data["names"]
+assert data["lifecycle"]["state"] == "complete", data["lifecycle"]
+assert data["revision"] == 3, data["revision"]
+assert "final_name" not in data
+PY
+  first_revision=$(DONE_F="$done_file" python3 -c 'import json,os; print(json.load(open(os.environ["DONE_F"]))["revision"])')
+
+  # Explicit relative path under the session store also works.
+  rel="done/$(basename "$done_file")"
+  run "$REPO/bin/rig" session-name set --final --file "$rel" --json 'Ended corrected again'
+  [ "$status" -eq 0 ]
+  DONE_F="$done_file" EXPECTED="$((first_revision + 1))" python3 - <<'PY'
+import json, os
+data = json.load(open(os.environ["DONE_F"]))
+assert data["names"]["final"] == data["names"]["display_title"] == "Ended corrected again"
+assert data["lifecycle"]["state"] == "complete"
+assert data["revision"] == int(os.environ["EXPECTED"])
+PY
+  [ -f "$done_file" ]
+  [ ! -e "$file" ]
+
+  # Both target flags are ambiguous and change nothing.
+  before=$(cksum "$done_file")
+  run "$REPO/bin/rig" session-name set --final --anchor "$anchor" --file "$done_file" --json 'Both targets'
+  [ "$status" -eq 64 ]
+  [ "$before" = "$(cksum "$done_file")" ]
+
+  # Lifecycle-affecting flags are refused on the ended edit path.
+  run "$REPO/bin/rig" session-name set --final --complete --anchor "$anchor" --json 'Reopen attempt'
+  [ "$status" -eq 64 ]
+  run "$REPO/bin/rig" session-name set --tentative --anchor "$anchor" --json 'Tentative ended'
+  [ "$status" -eq 64 ]
+  [ "$before" = "$(cksum "$done_file")" ]
+
+  # Missing anchor refuses without writing.
+  run "$REPO/bin/rig" session-name set --final --anchor "missing-anchor-1236" --json 'Missing target'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"not_found"'* ]] || return 1
+
+  # Duplicate anchor is ambiguous and neither copy changes.
+  dup="$RIG_DIR/memory/sessions/done/session-dup-1236.json"
+  cp "$done_file" "$dup"
+  run "$REPO/bin/rig" session-name set --final --anchor "$anchor" --json 'Ambiguous target'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"ambiguous_anchor"'* ]] || return 1
+  [ "$before" = "$(cksum "$done_file")" ]
+  [ "$(cksum < "$done_file")" = "$(cksum < "$dup")" ]
+  rm -f "$dup"
+
+  # Cross-project record refuses without writing.
+  cross="$RIG_DIR/memory/sessions/done/session-cross-1236.json"
+  CROSS="$cross" SRC="$done_file" python3 - <<'PY'
+import json, os
+data = json.load(open(os.environ["SRC"]))
+data["anchor"] = "cross-anchor-1236"
+data["project"]["identity"] = "other-project-identity"
+json.dump(data, open(os.environ["CROSS"], "w"), indent=2)
+open(os.environ["CROSS"], "a").write("\n")
+PY
+  before_cross=$(cksum "$cross")
+  run "$REPO/bin/rig" session-name set --final --file "$cross" --json 'Cross project'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"cross_project"'* ]] || return 1
+  [ "$before_cross" = "$(cksum "$cross")" ]
+  rm -f "$cross"
+
+  # Malformed and out-of-store targets refuse without writing.
+  malformed="$RIG_DIR/memory/sessions/done/session-broken-1236.json"
+  printf '{broken\n' > "$malformed"
+  before_malformed=$(cksum "$malformed")
+  run "$REPO/bin/rig" session-name set --final --file "$malformed" --json 'Malformed target'
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason":"malformed_record"'* ]] || return 1
+  [ "$before_malformed" = "$(cksum "$malformed")" ]
+  rm -f "$malformed"
+  outside="$TMPDIR/outside-1236.json"
+  cp "$done_file" "$outside"
+  before_outside=$(cksum "$outside")
+  run "$REPO/bin/rig" session-name set --final --file "$outside" --json 'Outside store'
+  [ "$status" -eq 4 ]
+  [[ "$output" == *'"reason":"invalid_session_path"'* ]] || return 1
+  [ "$before_outside" = "$(cksum "$outside")" ]
+
+  # Explicit target path refuses an active record; active use stays on resolver path.
+  active_bound=$(bind_touch_session codex active-rename-1236)
+  active_file=$(session_field "$active_bound" session_file)
+  active_anchor=$(session_field "$active_bound" anchor)
+  before_active=$(cksum "$active_file")
+  run "$REPO/bin/rig" session-name set --final --anchor "$active_anchor" --json 'Active explicit'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"active_record"'* ]] || return 1
+  [ "$before_active" = "$(cksum "$active_file")" ]
+  run env RIG_SESSION_FILE="$active_file" "$REPO/bin/rig" session-name set --final --json 'Active normal'
+  [ "$status" -eq 0 ]
+  ACTIVE_F="$active_file" python3 -c 'import json,os; d=json.load(open(os.environ["ACTIVE_F"])); assert d["names"]["final"]=="Active normal" and d["lifecycle"]["state"]=="active"'
+}
