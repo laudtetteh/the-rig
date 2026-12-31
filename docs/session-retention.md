@@ -149,6 +149,118 @@ decision is recorded in `templates/project/.rig/contextual-tips.sh`; the
 per-command coverage matrix in `docs/rig-tips.md` requires the matching
 `No tip` row.
 
+## Duplicate active Codex binding recovery
+
+`rig doctor` reports `codex_session_runtime: duplicate Codex native bindings`
+when more than one current-project record claims the current
+`CODEX_THREAD_ID`. The same duplicate also fails `rig session doctor`'s
+`unique_native_bindings` and `continuation_lineage` checks and makes
+`rig session resolve` return `duplicate_native_id` instead of guessing which
+record owns the thread. The project remains operational, but doctor stays red.
+
+### Diagnose first
+
+```text
+bin/rig session doctor --json
+bin/rig doctor --json
+bin/rig session resolve --agent codex --native-session-id "$CODEX_THREAD_ID" --json
+```
+
+Both doctors name the duplicate records by anchor and record file, identify the
+deterministic current candidate (latest activity, then revision, then anchor and
+file name) and print the exact next action. Native IDs stay redacted unless
+`--verbose` is explicitly supplied. `session doctor --json` also carries a
+`duplicate_native_bindings` array with `records`, `native_id_sha256`, and
+`next_action`; `session resolve` includes redacted `candidates` and
+`next_action` on `duplicate_native_id`. A broken graph or malformed record still
+fails closed and is never repaired automatically.
+
+### Why automatic repair is gated
+
+`bin/rig session repair --match-transcript` or `--match-prompt` (with
+`--authorize-last-resort`) fails closed with `documented_export_surface_unavailable`
+and `no_write: true`. The Rig never reads or edits provider transcripts, rollout
+JSONL, indexes, or SQLite databases, and no documented plain-text provider
+export surface is available to prove that an older record and the current
+thread are the same conversation. Repair only reopens an orphaned or
+inactive record with an exact native ID supplied by the operator. Content
+matching is intentionally not a silent fallback.
+
+Age-based `session reap --older-than DAYS` also refuses a fresh duplicate with
+`too_recent` until the minimum age threshold is reached, and it cannot choose
+which of two equal native bindings is the current session on its own.
+
+### Operator-approved recovery
+
+Preview retiring the stale duplicate anchor reported by doctor:
+
+```text
+bin/rig session reap --anchor <stale-anchor> --dry-run --json
+```
+
+The preview is read-only (`no_write: true`) and reports `mode:
+"explicit_anchor"`, `duplicate_binding: true`, `preserved_anchor` (the exact
+current counterpart), `native_id_sha256`, and the explicit acknowledge command.
+Targeted `--anchor` mode bypasses only the age threshold. It still refuses:
+
+- the current session named by `RIG_SESSION_FILE`, `RIG_SESSION_ANCHOR`, the
+  `RIG_SESSION_PID` sentinel (`/tmp/.rig-session-<pid>.uuid`), or the direct
+  `session-<pid>.json` launcher path;
+- a uniquely newer duplicate candidate (the deterministic current record);
+- a live recorded PID unless it is the preserved counterpart's shared PID;
+- any record whose recorded native ID this process still reports when no
+  duplicate counterpart remains;
+- non-active, missing, cross-project, malformed, symlinked, or write-refused
+  records;
+- a duplicate whose native ID is referenced by another record's lineage
+  (`lineage.parent_native_session_id`, for example a fork or continuation
+  child). Tombstoning that parent would invalidate the child graph, so the
+  command refuses with `dependent_lineage_records` and makes no write or audit
+  entry. Inspect those child records with `session doctor`/`session index` and
+  finish or retire the dependent lineage before retrying the stale duplicate.
+
+Malformed records or timestamps on a targeted record also fail closed with a
+non-zero `storage_or_record_error`, `no_write: true`, and no audit entry; a
+count-0 success is never reported for a failed target.
+
+Apply the reviewed anchor:
+
+```text
+bin/rig session reap --anchor <stale-anchor> --acknowledge --json
+```
+
+The stale record is never deleted. Under the session bind lock it is rechecked,
+then marked `inactive` with `lifecycle.end_reason: "reaped_stale"` and
+`end_evidence` recording the explicit trigger, duplicate flag, previous native
+ID hash, and preserved counterpart anchor hash. Its duplicate native binding is
+replaced with a non-provider `retired-<digest>` tombstone (with hashes only for
+the previous binding and replacement) so the current session keeps its exact
+binding and the duplicate clears from resolver, index, and both doctors. A
+private mode-0600 line is appended to
+`$RIG_DIR/memory/session-reap-audit.jsonl` with `mode: "explicit_anchor"`,
+hashed anchors/native IDs, and no native ID, prompt, transcript, or raw anchor
+text.
+
+Verify recovery:
+
+```text
+bin/rig session resolve --agent codex --native-session-id "$CODEX_THREAD_ID" --json
+bin/rig session doctor --json
+bin/rig doctor --json
+```
+
+Resolution is exact for the preserved current record, `session doctor` passes,
+and `codex_session_runtime` reports an active Rig session binding. If the
+current anchor was named by mistake, the command refuses or leaves the
+preview empty; retry with the stale anchor from the fresh doctor output. To
+reverse the retirement, restore the record from backup or archive before
+restarting the thread; the tombstone itself is not a resumable native ID.
+
+Regression coverage for the duplicate fixture, deterministic resolution and
+candidate ordering, gated repair, age-based reap refusal, targeted retirement,
+audit privacy, and post-recovery doctor checks lives in
+`tests/test_session_diagnostics.bats`.
+
 ## Acceptance summary
 
 - Installer and manifest parity cover the helper, global skill, project
