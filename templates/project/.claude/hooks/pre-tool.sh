@@ -1230,6 +1230,11 @@ GIT_WRITE_SUBCOMMANDS = set((
     "checkout", "restore", "rm", "mv", "apply", "clean", "reset", "switch",
     "rebase", "merge", "commit", "stash", "push", "gc", "prune",
 ))
+GIT_RESET_UNSAFE_FLAGS = set(("--hard", "--merge", "--keep"))
+GIT_RESET_SAFE_FLAGS = set(("--soft", "--mixed", "-q", "--quiet",
+                            "--no-refresh", "--refresh", "-N",
+                            "--intent-to-add"))
+GIT_RESET_SAFE_SHORT = set("qN")
 FIND_WRITE_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir",
                       "-fprint", "-fprint0", "-fprintf", "-fls")
 # Named shell helpers the shipped fences call with a protected path in an
@@ -1333,6 +1338,17 @@ def protected_reference(command, forms):
 
 class Refusal(Exception):
     pass
+
+
+REFUSAL_CATEGORY = ""
+
+
+def refusal_category(reason):
+    if reason.startswith("unsupported interpreter option "):
+        return "unsupported-interpreter-option"
+    if reason.startswith("git reset "):
+        return "unsafe-git-reset"
+    return "protected-path"
 
 
 def ansi_c_decode(text):
@@ -2284,6 +2300,36 @@ def git_ref_preserves_protected(ref):
     return True
 
 
+def check_git_reset(rest):
+    # --soft moves only HEAD and --mixed updates only the index; neither
+    # changes a working-tree file, so a protected path cannot be replaced.
+    # Refuse the working-tree-changing modes and any unrecognized option.
+    options_done = False
+    for value in rest:
+        if not options_done and value == "--":
+            options_done = True
+            continue
+        if options_done:
+            continue
+        if value in GIT_RESET_UNSAFE_FLAGS:
+            raise Refusal(
+                "git reset " + value + " can replace protected files; use "
+                "git reset --soft <commit> or git reset --mixed <commit> to "
+                "move history without changing working-tree files")
+        if value.startswith("--"):
+            if value not in GIT_RESET_SAFE_FLAGS:
+                raise Refusal(
+                    "git reset option " + value + " is not a proven safe "
+                    "reset mode; use git reset --soft <commit> or "
+                    "git reset --mixed <commit>")
+        elif value.startswith("-") and len(value) > 1:
+            if not all(char in GIT_RESET_SAFE_SHORT for char in value[1:]):
+                raise Refusal(
+                    "git reset option " + value + " is not a proven safe "
+                    "reset mode; use git reset --soft <commit> or "
+                    "git reset --mixed <commit>")
+
+
 def check_git(values, ctx, forms):
     index = 0
     subcommand_index = None
@@ -2321,7 +2367,8 @@ def check_git(values, ctx, forms):
             return ""
         raise Refusal("git clean can remove protected files")
     if subcommand == "reset":
-        raise Refusal("git reset can replace protected files")
+        check_git_reset(rest)
+        return ""
     if subcommand in ("checkout", "switch"):
         branch_flag = "-b" if subcommand == "checkout" else "-c"
         if len(rest) == 2 and rest[0] == branch_flag:
@@ -2575,7 +2622,7 @@ def check_interpreter(name, args, ctx, env, depth, forms):
                                 "python", depth + 1, forms)
         if name.startswith("python") and value == "-m":
             return "python module execution"
-        if name.startswith("python") and value in ("-B", "-u", "-E", "-s", "-S", "-q"):
+        if name.startswith("python") and value in ("-B", "-u", "-E", "-s", "-S", "-q", "-I"):
             index += 1
             continue
         if value == "-":
@@ -2589,7 +2636,7 @@ def check_interpreter(name, args, ctx, env, depth, forms):
         if name in SHELL_INTERPRETERS and value == "-c":
             return analyze_script(values[index + 1] if index + 1 < len(values) else "",
                                   depth + 1, env, ctx, forms)
-        return "unprovable interpreter option " + value
+        return "unsupported interpreter option " + value
     if index >= len(values):
         return "interpreter without a script"
     script = values[index]
@@ -3157,7 +3204,8 @@ def protected_label(raw, repo_value, rig_dir_value):
 
 
 def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value):
-    global repo, rig_dir, PROTECTED_FORMS
+    global repo, rig_dir, PROTECTED_FORMS, REFUSAL_CATEGORY
+    REFUSAL_CATEGORY = ""
     repo = repo_value
     rig_dir = rig_dir_value
     PROTECTED_FORMS = forms_value
@@ -3171,13 +3219,15 @@ def protected_access(command, repo_value, rig_dir_value, cwd_value, forms_value)
     try:
         reason = analyze_script(command, 0, seed, ctx, PROTECTED_FORMS)
     except Exception:
+        REFUSAL_CATEGORY = "protected-path"
         hit = protected_reference(command, PROTECTED_FORMS)
         return (protected_label(hit[1], repo, rig_dir) + " (uninspectable command)") if hit else ""
     if not reason:
         return ""
+    REFUSAL_CATEGORY = refusal_category(reason)
     hit = protected_reference(command, PROTECTED_FORMS)
     if hit is None:
-        hit = (reason, reason)
+        return reason
     label = protected_label(hit[1], repo, rig_dir)
     return label + ": " + reason
 # A quoted SQL statement or cloud call is still destructive when a client
@@ -3368,6 +3418,7 @@ def secret_name(text):
 normalized = normalize_command(command)
 PROTECTED_FORMS = protected_forms(repo, rig_dir, protected_paths)
 emit("PROTECTED_REFUSAL", protected_access(command, repo, rig_dir, cwd, PROTECTED_FORMS))
+emit("PROTECTED_REFUSAL_CATEGORY", REFUSAL_CATEGORY)
 kind = destructive_kind(normalized)
 emit("DESTRUCTIVE_KIND", kind)
 if kind:
@@ -3388,8 +3439,19 @@ else:
     fail_closed "Bash command could not be inspected for writes."
   eval "$RIG_BASH_POLICY"
   : "${VISIBLE_COMMIT:=0}"
+  : "${PROTECTED_REFUSAL_CATEGORY:=protected-path}"
   if [[ -n "${PROTECTED_REFUSAL:-}" ]]; then
-    fail_closed "Refusing Bash command that names protected path '$PROTECTED_REFUSAL'. Only a provably read-only command may name it; use the Read tool to read the file, or /rig-self-improve (or a human) to change it."
+    case "$PROTECTED_REFUSAL_CATEGORY" in
+      unsupported-interpreter-option)
+        fail_closed "Refusing Bash command with an unsupported interpreter option: $PROTECTED_REFUSAL. Only documented interpreter options are accepted; use Python -I for isolated mode and pass inline code with -c so the script body is inspected."
+        ;;
+      unsafe-git-reset)
+        fail_closed "Refusing unsafe git history rewrite: $PROTECTED_REFUSAL"
+        ;;
+      *)
+        fail_closed "Refusing Bash command that names protected path '$PROTECTED_REFUSAL'. Only a provably read-only command may name it; use the Read tool to read the file, or /rig-self-improve (or a human) to change it."
+        ;;
+    esac
   fi
   if [[ -n "${AGENT_OUTPUT_SECRET:-}" ]]; then
     if [[ "$AGENT_OUTPUT_SECRET" == "unreadable-body-file" ]]; then

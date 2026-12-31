@@ -419,6 +419,13 @@ const GIT_WRITE_SUBCOMMANDS = new Set([
   "rebase", "merge", "commit", "stash", "push", "gc", "prune",
 ]);
 
+const GIT_RESET_UNSAFE_FLAGS = new Set(["--hard", "--merge", "--keep"]);
+const GIT_RESET_SAFE_FLAGS = new Set([
+  "--soft", "--mixed", "-q", "--quiet", "--no-refresh", "--refresh", "-N",
+  "--intent-to-add",
+]);
+const GIT_RESET_SAFE_SHORT = new Set(["q", "N"]);
+
 const FIND_WRITE_ACTIONS = [
   "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0",
   "-fprintf", "-fls",
@@ -1243,6 +1250,35 @@ function gitRefPreservesProtected(ref, ctx) {
   }
 }
 
+function checkGitReset(rest) {
+  // --soft moves only HEAD and --mixed updates only the index; neither
+  // changes a working-tree file, so a protected path cannot be replaced.
+  // Refuse the working-tree-changing modes and any unrecognized option.
+  let optionsDone = false;
+  for (const value of rest) {
+    if (!optionsDone && value === "--") { optionsDone = true; continue; }
+    if (optionsDone) continue;
+    if (GIT_RESET_UNSAFE_FLAGS.has(value)) {
+      throw new Error("git reset " + value + " can replace protected files; use "
+        + "git reset --soft <commit> or git reset --mixed <commit> to "
+        + "move history without changing working-tree files");
+    }
+    if (value.startsWith("--")) {
+      if (!GIT_RESET_SAFE_FLAGS.has(value)) {
+        throw new Error("git reset option " + value + " is not a proven safe "
+          + "reset mode; use git reset --soft <commit> or "
+          + "git reset --mixed <commit>");
+      }
+    } else if (value.startsWith("-") && value.length > 1) {
+      if (![...value.slice(1)].every((char) => GIT_RESET_SAFE_SHORT.has(char))) {
+        throw new Error("git reset option " + value + " is not a proven safe "
+          + "reset mode; use git reset --soft <commit> or "
+          + "git reset --mixed <commit>");
+      }
+    }
+  }
+}
+
 function checkGit(values, ctx) {
   let index = 0;
   let subcommandIndex = null;
@@ -1274,7 +1310,7 @@ function checkGit(values, ctx) {
     if (options.length && dryRun) return;
     throw new Error("git clean can remove protected files");
   }
-  if (subcommand === "reset") throw new Error("git reset can replace protected files");
+  if (subcommand === "reset") { checkGitReset(rest); return; }
   if (subcommand === "checkout" || subcommand === "switch") {
     const branchFlag = subcommand === "checkout" ? "-b" : "-c";
     if (rest.length === 2 && rest[0] === branchFlag) return;
@@ -1488,7 +1524,7 @@ function checkInterpreter(name, args, ctx, env, depth) {
       return analyzeCode(values[index + 1] || "", "python", depth + 1, ctx);
     }
     if (name.startsWith("python") && value === "-m") return "python module execution";
-    if (name.startsWith("python") && ["-B", "-u", "-E", "-s", "-S", "-q"].includes(value)) { index += 1; continue; }
+    if (name.startsWith("python") && ["-B", "-u", "-E", "-s", "-S", "-q", "-I"].includes(value)) { index += 1; continue; }
     if (name.startsWith("python") && ["-W", "-X"].includes(value)) { index += 2; continue; }
     if (name === "node" && ["-e", "--eval", "-p", "--print"].includes(value)) {
       return analyzeCode(values[index + 1] || "", "javascript", depth + 1, ctx);
@@ -1497,7 +1533,7 @@ function checkInterpreter(name, args, ctx, env, depth) {
       return analyzeScript(values[index + 1] || "", depth + 1, env, ctx);
     }
     if (value === "-") return "";
-    return "unprovable interpreter option " + value;
+    return "unsupported interpreter option " + value;
   }
   if (index >= values.length) return "interpreter without a script";
   const script = values[index];
@@ -2123,12 +2159,19 @@ function protectedAccess(command, { root, rigDir, rules, cwd }) {
     reason = analyzeScript(command, 0, seed, ctx);
   } catch {
     const hit = protectedReference(command, forms);
-    return hit ? protectedLabel(hit.raw, root, rigDir) + " (uninspectable command)" : "";
+    return hit ? { reason: protectedLabel(hit.raw, root, rigDir) + " (uninspectable command)",
+                    category: "protected-path" } : null;
   }
-  if (!reason) return "";
+  if (!reason) return null;
+  let category = "protected-path";
+  if (reason.startsWith("unsupported interpreter option ")) {
+    category = "unsupported-interpreter-option";
+  } else if (reason.startsWith("git reset ")) {
+    category = "unsafe-git-reset";
+  }
   const hit = protectedReference(command, forms);
-  const label = hit ? protectedLabel(hit.raw, root, rigDir) : reason;
-  return label + ": " + reason;
+  const message = hit ? protectedLabel(hit.raw, root, rigDir) + ": " + reason : reason;
+  return { reason: message, category };
 }
 
 /**
@@ -2137,9 +2180,21 @@ function protectedAccess(command, { root, rigDir, rules, cwd }) {
  * hook uses, without booting OpenCode.
  */
 export function decideBash(command, { root, rigDir, rules, cwd }) {
-  const hint = " Use the read tool to inspect the file; a change requires a human or /rig-self-improve.";
-  const reason = protectedAccess(command, { root, rigDir, rules, cwd });
-  return reason ? { deny: true, reason: reason + hint } : { deny: false, reason: null };
+  const refusal = protectedAccess(command, { root, rigDir, rules, cwd });
+  if (!refusal) return { deny: false, reason: null, category: null };
+  const hints = {
+    "unsupported-interpreter-option":
+      " Only documented interpreter options are accepted; use Python -I for isolated mode and pass inline code with -c so the script body is inspected.",
+    "unsafe-git-reset":
+      " Use git reset --soft <commit> or git reset --mixed <commit> to move history without changing working-tree files.",
+    "protected-path":
+      " Use the read tool to inspect the file; a change requires a human or /rig-self-improve.",
+  };
+  return {
+    deny: true,
+    reason: refusal.reason + (hints[refusal.category] || hints["protected-path"]),
+    category: refusal.category,
+  };
 }
 
 function rawMentionsProtected(raw, rules, cwd) {
@@ -2188,7 +2243,8 @@ export function decide({ event, root, rigDir, rules, cwd, version, supported }) 
       .find((value) => typeof value === "string");
     const decision = decideBash(command, { root, rigDir, rules, cwd: workdir });
     return decision.deny
-      ? { deny: true, supported: Boolean(supported), version, reason: decision.reason }
+      ? { deny: true, supported: Boolean(supported), version, reason: decision.reason,
+          category: decision.category || "protected-path" }
       : { deny: false, supported: Boolean(supported), version, reason: null };
   }
   for (const target of extraction.targets) {

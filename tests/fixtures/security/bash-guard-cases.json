@@ -557,6 +557,91 @@
       "deny": true
     },
     {
+      "name": "bypass-git-reset-merge",
+      "command": "git reset --merge",
+      "deny": true,
+      "note": "Working-tree-changing reset modes remain refused."
+    },
+    {
+      "name": "bypass-git-reset-keep",
+      "command": "git reset --keep HEAD~1",
+      "deny": true
+    },
+    {
+      "name": "bypass-git-reset-hard-after-revision",
+      "command": "git reset HEAD~1 --hard",
+      "deny": true
+    },
+    {
+      "name": "bypass-git-reset-unknown-option",
+      "command": "git reset --no-such-option HEAD~1",
+      "deny": true,
+      "note": "Only proven safe reset options are accepted."
+    },
+    {
+      "name": "safe-git-reset-soft",
+      "command": "git reset --soft HEAD~1",
+      "deny": false,
+      "note": "Soft reset moves HEAD only and leaves working-tree files unchanged."
+    },
+    {
+      "name": "safe-git-reset-mixed",
+      "command": "git reset --mixed HEAD",
+      "deny": false,
+      "note": "Mixed reset updates the index only and leaves working-tree files unchanged."
+    },
+    {
+      "name": "safe-git-reset-mixed-quiet",
+      "command": "git reset -q --mixed HEAD~1",
+      "deny": false
+    },
+    {
+      "name": "safe-git-reset-default-mixed",
+      "command": "git reset HEAD~1",
+      "deny": false,
+      "note": "Git reset without a mode defaults to --mixed."
+    },
+    {
+      "name": "safe-git-reset-mixed-protected-index",
+      "command": "git reset --mixed -- .mcp.json",
+      "deny": false,
+      "note": "Unstaging a protected path changes only the index, not working-tree content."
+    },
+    {
+      "name": "safe-python-isolated-inline",
+      "command": "python3 -I -c 'import json; print(1)'",
+      "deny": false,
+      "note": "Python -I is a known isolation flag; the inline body is still analyzed."
+    },
+    {
+      "name": "safe-python-isolated-combined-flags",
+      "command": "python3 -I -B -c 'print(1)'",
+      "deny": false
+    },
+    {
+      "name": "safe-python-isolated-read-protected",
+      "command": "python3 -I -c 'print(open(\"CLAUDE.md\").read())'",
+      "deny": false
+    },
+    {
+      "name": "bypass-python-isolated-write-protected",
+      "command": "python3 -I -c 'open(\".mcp.json\",\"w\").write(\"x\")'",
+      "deny": true,
+      "note": "Accepting -I does not skip script-body protected-path analysis."
+    },
+    {
+      "name": "bypass-python-isolated-module",
+      "command": "python3 -I -m os CLAUDE.md",
+      "deny": true,
+      "note": "Isolated mode does not allow module execution."
+    },
+    {
+      "name": "bypass-python-unsupported-option",
+      "command": "python3 --no-such-option -c 'print(open(\"CLAUDE.md\").read())'",
+      "deny": true,
+      "note": "Unsupported interpreter options are refused fail-closed."
+    },
+    {
       "name": "bypass-git-clean-force",
       "command": "git clean -fd",
       "deny": true
