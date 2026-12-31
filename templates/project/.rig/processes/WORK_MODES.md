@@ -86,10 +86,10 @@ Four different things are called a "lane". Use these names explicitly:
   (`L1`, `L2`, ...) with `owned_files`, worktree, branch, PR, and lifecycle state
   in `LANES.md` and `state.json`. An unqualified "lane" in `LANES_WORKFLOW.md`
   means this.
-- **Sprint non-execution bucket:** the entries under the top-level `lanes` key of
-  `rig sprint plan --json` (`blocked`, `decision`, `research`, `oversized`,
-  `release`, `deferred`, `cancelled`). The JSON key is a legacy name kept stable
-  for schema compatibility; it is not a board lane.
+- **Sprint non-execution bucket:** the entries under the `lanes` key of the
+  `plan` object in `rig sprint plan --json` (`blocked`, `decision`, `research`,
+  `oversized`, `release`, `deferred`, `cancelled`). The JSON key is a legacy name
+  kept stable for schema compatibility; it is not a board lane.
 - **Task-card `Sprint lane`:** the optional task-card metadata field that selects
   `execution` or one of the sprint non-execution buckets. It never names a board
   lane.

@@ -419,10 +419,12 @@ transition, approval, and resume contract. Route intent to the smallest mode:
 - Define or configure one unit of work: the `rig-task` command (task intake).
 - Execute one task or a simple ordered queue: the `rig-execute` command (task mode).
 - Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).
+- Execute an approved sprint or backlog across parallel isolated lanes: the `rig-lanes` command (lanes mode).
 
 Supported compositions are project -> task, project -> sprint, task -> sprint,
-and sprint -> isolated task. A task embedded in a `rig-execute` or `rig-sprint` run keeps the
-same task card, operating mode, checkpoint, and ship gate. Never treat a mode
+sprint -> isolated task, sprint -> lanes, and lanes -> sprint. A task embedded
+in a `rig-execute`, `rig-sprint`, or `rig-lanes` run keeps the same task card,
+operating mode, checkpoint, and ship gate. Never treat a mode
 transition as execution approval; checkpoint the source artifact and obtain the
 receiving mode's required approval.
 

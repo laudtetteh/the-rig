@@ -43,10 +43,10 @@ Vocabulary (defined in `WORK_MODES.md`):
 - **Board lane (execution slot):** a slot on this board (`L1`, ...) with
   `owned_files`, worktree, branch, PR, and lifecycle state. An unqualified "lane"
   in this document means this.
-- **Sprint non-execution bucket:** entries under the top-level `lanes` key of
-  `rig sprint plan --json` (`blocked`, `decision`, `research`, `oversized`,
-  `release`, `deferred`, `cancelled`). The key is a legacy name kept stable for
-  schema compatibility; it is not a board lane.
+- **Sprint non-execution bucket:** entries under the `lanes` key of the
+  `plan` object in `rig sprint plan --json` (`blocked`, `decision`, `research`,
+  `oversized`, `release`, `deferred`, `cancelled`). The key is a legacy name
+  kept stable for schema compatibility; it is not a board lane.
 - **Task-card `Sprint lane`:** task-card metadata selecting `execution` or a
   non-execution bucket; it never names a board lane.
 - **Sprint batch coordination label:** the sprint ledger's `Lane` column naming

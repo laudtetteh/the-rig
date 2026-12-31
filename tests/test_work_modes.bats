@@ -92,6 +92,28 @@ setup() {
   grep -Fq 'project -> sprint' "$CLAUDE_GUIDE"
   grep -Fq 'task -> sprint' "$CLAUDE_GUIDE"
   grep -Fq 'sprint -> isolated task' "$CLAUDE_GUIDE"
+  grep -Fq 'sprint -> lanes' "$CLAUDE_GUIDE"
+  grep -Fq 'lanes -> sprint' "$CLAUDE_GUIDE"
+  grep -Fq '`rig-lanes` command (lanes mode)' "$CLAUDE_GUIDE"
   grep -Fq 'Never treat a mode' "$CLAUDE_GUIDE"
   grep -Fq 'transition as execution approval' "$CLAUDE_GUIDE"
+}
+
+@test "sprint non-execution buckets are documented under the plan object, not a top-level key" {
+  for surface in \
+    templates/project/.rig/processes/WORK_MODES.md \
+    templates/project/.rig/processes/SPRINT_WORKFLOW.md \
+    templates/project/.rig/processes/LANES_WORKFLOW.md \
+    docs/rig-lanes.md \
+    templates/project/.claude/commands/rig-lanes.md; do
+    file="$REPO_ROOT/$surface"
+    grep -Fq '`plan`' "$file" || {
+      echo "$surface does not point at the plan object"
+      return 1
+    }
+    ! grep -Fq 'top-level `lanes`' "$file" || {
+      echo "$surface still calls lanes a top-level key"
+      return 1
+    }
+  done
 }

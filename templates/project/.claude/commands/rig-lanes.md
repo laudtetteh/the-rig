@@ -28,11 +28,11 @@ lane worktrees, CI staging, the watcher, refill, and merge gates. It does not
 plan sprints or audit tracker parity.
 
 Vocabulary: **Board lane (execution slot)** is a row here (`L1`, ...). The
-`sprint plan --json` top-level `lanes` key holds **Sprint non-execution bucket**
-entries (legacy name kept for schema compatibility). **Task-card `Sprint lane`**
-is a bucket selector, not a board lane. The sprint ledger's `Lane` column is the
-**Sprint batch coordination label**, which references a board lane ID when the
-sprint runs over lanes.
+`lanes` key of the `plan` object in `rig sprint plan --json` holds
+**Sprint non-execution bucket** entries (legacy name kept for schema
+compatibility). **Task-card `Sprint lane`** is a bucket selector, not a board
+lane. The sprint ledger's `Lane` column is the **Sprint batch coordination label**,
+which references a board lane ID when the sprint runs over lanes.
 
 State ownership and handoff: sprint revisions and ledger live under
 `$RIG_DIR/memory/sprints/<sid>/`; this board and `$RIG_DIR/.lanes/state.json`

@@ -23,10 +23,10 @@ Use the four distinct terms defined in `WORK_MODES.md`:
 
 - **Board lane (execution slot):** a `/rig-lanes` slot (`L1`, ...) with
   `owned_files`, worktree, branch, PR, and lifecycle state.
-- **Sprint non-execution bucket:** entries under the top-level `lanes` key of
-  `rig sprint plan --json` — `blocked`, `decision`, `research`, `oversized`,
-  `release`, `deferred`, `cancelled`. The key is a stable legacy name kept for
-  schema compatibility; it does not name a board lane.
+- **Sprint non-execution bucket:** entries under the `lanes` key of the `plan`
+  object in `rig sprint plan --json` — `blocked`, `decision`, `research`,
+  `oversized`, `release`, `deferred`, `cancelled`. The key is a stable legacy
+  name kept for schema compatibility; it does not name a board lane.
 - **Task-card `Sprint lane`:** the optional metadata field selecting
   `execution` or one of the non-execution buckets; it never names a board lane.
 - **Sprint batch coordination label:** the batch-ledger `Lane` column naming an
