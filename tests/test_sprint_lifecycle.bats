@@ -163,6 +163,47 @@ assert {item["canonical_ref"] for item in r["parity"]} == {
   [ "$before" = "$(cksum "$CASE_DIR/.rig/memory/sprints/$sid/revision-1.json")" ]
 }
 
+@test "sprint docs define boundary, vocabulary, state ownership, and lanes handoff" {
+  local process="$BATS_TEST_DIRNAME/../templates/project/.rig/processes/SPRINT_WORKFLOW.md"
+  local claude="$BATS_TEST_DIRNAME/../templates/project/.claude/commands/rig-sprint.md"
+  local codex="$BATS_TEST_DIRNAME/../templates/project/.codex/skills/rig-sprint/SKILL.md"
+  local howto="$BATS_TEST_DIRNAME/../docs/how-it-works.md"
+  local file phrase
+
+  for file in "$process" "$claude" "$codex"; do
+    for phrase in \
+      '/rig-lanes' \
+      'Board lane (execution slot)' \
+      'Sprint non-execution bucket' \
+      'Task-card `Sprint lane`' \
+      'Sprint batch coordination label' \
+      'State ownership and handoff' \
+      'legacy' \
+      '$RIG_DIR/memory/sprints/<sid>/' \
+      '$RIG_DIR/memory/LANES.md' \
+      '$RIG_DIR/.lanes/state.json' \
+      'LANES_WORKFLOW.md' \
+      '#1209' \
+      '--max-active-ci' \
+      'all-open-PR watcher' \
+      '/rig-ship' \
+      '#376' \
+      'remain task-level truth'; do
+      grep -Fq -- "$phrase" "$file" || {
+        echo "$(basename "$file") omits sprint boundary phrase: $phrase"
+        return 1
+      }
+    done
+  done
+
+  grep -Fq '## Vocabulary and state ownership' "$process"
+  grep -Fq 'Sprint batch coordination label' "$process"
+  grep -Fq 'reads board lane state and merge results' "$process"
+  grep -Fq 'does not audit tracker parity or plan sprints' "$claude"
+  grep -Fq 'Card-centric sprint planner and closeout' "$howto"
+  grep -Fq 'Delegates lane execution to `/rig-lanes`' "$howto"
+}
+
 @test "adversarial task text remains data and never executes" {
   task '$(touch rig-378-injected)' '#99' P1 'src/$(touch nope).py'
   run "$CASE_DIR/bin/rig" sprint audit --all --json

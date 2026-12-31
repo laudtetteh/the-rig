@@ -28,10 +28,43 @@ setup() {
 }
 
 @test "all orchestration commands are adapters to the canonical contract" {
-  for command in rig-kickoff rig-task rig-execute rig-sprint; do
+  for command in rig-kickoff rig-task rig-execute rig-sprint rig-lanes; do
     grep -Fq '$RIG_DIR/processes/WORK_MODES.md' "$COMMAND_DIR/$command.md"
     grep -Fq 'Work-mode adapter' "$COMMAND_DIR/$command.md"
   done
+}
+
+@test "work modes record lanes execution layer, vocabulary, and state ownership" {
+  grep -Fq '### Lanes execution layer' "$CONTRACT"
+  grep -Fq 'rig-lanes' "$CONTRACT"
+  grep -Fq 'sprint | lanes' "$CONTRACT"
+  grep -Fq 'lanes | sprint' "$CONTRACT"
+  for term in \
+    'Board lane (execution slot)' \
+    'Sprint non-execution bucket' \
+    'Task-card `Sprint lane`' \
+    'Sprint batch coordination label' \
+    'legacy name' \
+    'State ownership and handoff'; do
+    grep -Fq "$term" "$CONTRACT" || {
+      echo "work modes omits vocabulary/ownership term: $term"
+      return 1
+    }
+  done
+  for path in \
+    '$RIG_DIR/memory/sprints/<sid>/' \
+    '$RIG_DIR/memory/LANES.md' \
+    '$RIG_DIR/.lanes/state.json'; do
+    grep -Fq "$path" "$CONTRACT" || {
+      echo "work modes omits owned state path: $path"
+      return 1
+    }
+  done
+  grep -Fq 'remain task-level truth' "$CONTRACT"
+  grep -Fq '/rig-ship' "$CONTRACT"
+  grep -Fq '#376' "$CONTRACT"
+  grep -Fq -- '--max-active-ci' "$CONTRACT"
+  grep -Fq 'all-open-PR watcher' "$CONTRACT"
 }
 
 @test "task schema persists resumable phase and status without parallel state" {
