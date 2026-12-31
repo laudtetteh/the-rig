@@ -30,19 +30,27 @@ exact session. Conversation evidence is primary. On an exact active session the
 generator accumulates units in that session record under lock, and every naming
 trigger merges the same complete validated chain: the exact active record's
 stored units, new units, and units reached through validated `kind=continuation` parent anchors. Parent records are read-only during naming
-and are never rewritten. A continuation therefore does not require re-submitting
-earlier-session work; only newly attributable units need to be supplied.
+and are never rewritten. A continuation does not require re-submitting
+earlier-session work that was persisted before the parent ended; only newly
+attributable or never-captured units need to be supplied.
 
-Persist early work incrementally so it survives compaction and continuation:
+Persist early work explicitly before compaction or session completion:
 `bin/rig session-name suggest --capture --json` validates and persists a partial
 work-unit batch on the exact active record without producing a name, and every
 `session-name suggest` naming call also persists the merged chain atomically
-without double counting duplicate ids. Capture and naming fail closed on invalid
-units, conflicting ids or milestones, malformed lineage, or an unresolved/ended
-session. Never resubmit already-captured work just to reconstruct it from memory;
-the generator returns the complete accumulated units with the suggestion. A
-naming request may submit an empty `units` list only when the exact active
-record or validated ancestor chain already carries evidence.
+without double counting duplicate ids. Nothing captures units automatically from
+the conversation, and the pre-compact checkpoint is not naming evidence and is
+never read by the generator. Units survive compaction or continuation only when a
+naming trigger (`--capture` or a prior naming `suggest`) already persisted them on
+the exact active record. If a unit was not persisted before compaction, supply it
+from the current conversation; if it can no longer be established, evidence is
+incomplete and naming fails closed rather than reconstructing it from snapshots or
+history. Capture and naming fail closed on invalid units, conflicting ids or
+milestones, malformed lineage, or an unresolved/ended session. Never resubmit
+already-captured work just to reconstruct it from memory; the generator returns
+the complete accumulated units with the suggestion. A naming request may submit an
+empty `units` list only when the exact active record or validated ancestor chain
+already carries evidence.
 
 Compaction continuation evidence must be supplied from the current
 conversation; snapshots, unrelated checkpoints, untagged progress, branch history,

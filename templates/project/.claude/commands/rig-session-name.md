@@ -8,16 +8,23 @@ command can run at any point; it does not wrap or complete the session.
 1. Read `$RIG_DIR/rules/session-naming.md` completely. Resolve `REPO` and `RIG_DIR`
    using the installed Rig path (`.rigpath` when present).
 2. From the current conversation, identify each newly completed or merged work
-   unit since the last capture, including work recovered after compaction. Do not
-   enumerate or resubmit earlier work from memory: the generator merges the exact
-   active record's durable units with every unit reached through its validated `kind=continuation` parent chain, and every naming trigger uses that same
-   complete aggregated chain. Persist early work when a unit completes with the
-   incremental capture path `"$REPO/bin/rig" session-name suggest --capture --json`
-   (same JSON payload; a partial unit batch is accepted and stored without naming),
-   so pre-compaction or earlier-session work is never lost. Include a milestone
-   only when established in this session. Do not infer missing facts from project
-   history. Snapshots, untagged progress, branch history, and unrelated session
-   records are never evidence.
+   unit since the last capture, including work completed before compaction only
+   when the current conversation still carries it. Do not enumerate or resubmit
+   earlier work already persisted on the exact active record or reached through
+   its validated `kind=continuation` parent chain: the generator merges those
+   durable units with every unit reached through the validated chain, and every
+   naming trigger uses that same complete aggregated chain. Nothing
+   captures units automatically; the pre-compact checkpoint is not naming evidence
+   and is never read by the generator. Persist each unit when it completes with the
+   incremental capture path `"$REPO/bin/rig" session-name suggest --capture --json` (same JSON
+   payload; a partial unit batch is accepted and stored without naming), because
+   pre-compaction or earlier-session work survives only if a naming trigger
+   previously persisted it. If a unit was not persisted before compaction and the
+   current conversation no longer carries it, stop and report the missing
+   evidence rather than guessing. Include a milestone only when established in
+   this session. Do not infer missing facts from project history. Snapshots,
+   untagged progress, branch history, and unrelated session records are never
+   evidence.
 
 #### Ticket references
 

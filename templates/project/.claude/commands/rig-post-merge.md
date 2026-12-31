@@ -404,8 +404,11 @@ using `$RIG_DIR/rules/session-naming.md`. Include the just-merged PR and any new
 attributable work not already captured. Do not enumerate or resubmit earlier work
 from memory: the shared generator merges the exact active record's persisted units
 with every unit reached through its validated `kind=continuation` parent chain, and
-persists the merged chain for later triggers. Snapshots, untagged progress, branch
-history, and unrelated session records are never evidence.
+persists the merged chain for later triggers. Earlier work is carried forward only
+when a naming trigger persisted it with `--capture` or `suggest` before compaction
+or parent completion; nothing captures units automatically, and the pre-compact
+checkpoint is not naming evidence. Snapshots, untagged progress, branch history,
+and unrelated session records are never evidence.
 
 #### Ticket references
 
@@ -455,9 +458,10 @@ fi
 Do not calculate tiers or format names here. The generator is the only naming
 implementation; it accumulates evidence only on the exact active session and follows
 only validated continuation parents, and its returned `name` covers the complete
-validated chain across compaction and continuations. Submit only newly attributable
-units when earlier work is already stored; do not rely on agent memory for earlier
-work. If evidence is ambiguous or incomplete, stop before proposing a complete name.
+validated chain across compaction and continuations for units already persisted.
+Submit only newly attributable units when earlier work is already stored; never
+rely on agent memory for work that was not captured. If evidence is ambiguous or
+incomplete, stop before proposing a complete name.
 Present its returned `name` for user confirmation and preserve any user-supplied
 edit verbatim.
 

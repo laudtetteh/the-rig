@@ -2506,7 +2506,11 @@ newly attributable work from the conversation; do not enumerate or resubmit work
 already durably captured in the exact active record or reached through its
 validated `kind=continuation` parent chain. The generator merges the complete
 validated chain across compaction and continuations and persists it for later
-triggers, so earlier work never depends on agent memory.
+triggers; earlier work is carried forward only when a naming trigger persisted it
+with `--capture` or a prior `suggest` before compaction or parent completion.
+Nothing captures units automatically, and the pre-compact checkpoint is not naming
+evidence. Supply never-captured work from the current conversation, or fail closed
+when it cannot be established.
 
 #### Ticket references
 

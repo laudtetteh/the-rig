@@ -1507,3 +1507,37 @@ PY
   [ "$status" -eq 0 ]
   ACTIVE_F="$active_file" python3 -c 'import json,os; d=json.load(open(os.environ["ACTIVE_F"])); assert d["names"]["final"]=="Active normal" and d["lifecycle"]["state"]=="active"'
 }
+
+@test "#1236: ended-record rename validates native binding and continuation lineage" {
+  local ident missing invalid before
+  ident=$(python3 - "$REPO" <<'PY'
+import hashlib, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+common = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-common-dir"], text=True).strip()
+common = pathlib.Path(common if common.startswith("/") else root / common).resolve()
+print(hashlib.sha256(str(common).encode()).hexdigest())
+PY
+)
+  mkdir -p "$RIG_DIR/memory/sessions/done"
+  missing="$RIG_DIR/memory/sessions/done/session-missing-native-1236.json"
+  cat > "$missing" <<EOF
+{"schema_version":1,"anchor":"missing-native-1236","agent":"claude","native":{},"project":{"identity":"$ident"},"lifecycle":{"state":"complete"},"revision":1}
+EOF
+  before=$(cksum "$missing")
+  run "$REPO/bin/rig" session-name set --final --anchor missing-native-1236 --json 'Missing native'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'"reason":"invalid_native_binding"'* ]] || return 1
+  [ "$before" = "$(cksum "$missing")" ]
+  MISSING_F="$missing" python3 -c 'import json,os; d=json.load(open(os.environ["MISSING_F"])); assert d["revision"]==1 and "names" not in d'
+
+  invalid="$RIG_DIR/memory/sessions/done/session-bad-lineage-1236.json"
+  cat > "$invalid" <<EOF
+{"schema_version":1,"anchor":"bad-lineage-1236","agent":"claude","native":{"session_id":"bad-lineage-native-1236"},"project":{"identity":"$ident"},"lineage":{"kind":"continuation","parent_anchor":"missing-parent-1236","parent_native_session_id":"missing-parent-native-1236"},"lifecycle":{"state":"complete"},"revision":1}
+EOF
+  before=$(cksum "$invalid")
+  run "$REPO/bin/rig" session-name set --final --anchor bad-lineage-1236 --json 'Bad lineage'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'"reason":"invalid_continuation_lineage"'* ]] || return 1
+  [ "$before" = "$(cksum "$invalid")" ]
+  INVALID_F="$invalid" python3 -c 'import json,os; d=json.load(open(os.environ["INVALID_F"])); assert d["revision"]==1 and "names" not in d'
+}

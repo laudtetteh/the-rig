@@ -596,15 +596,26 @@ JSON
     .claude/commands/rig-post-merge.md .agents/skills/rig-post-merge/references/command.md \
     .opencode/commands/rig-session-name.md .opencode/commands/rig-session-end.md .opencode/commands/rig-post-merge.md; do
     grep -Fq 'validated `kind=continuation` parent' "$TEST_PROJECT/$surface"
+    grep -Fiq 'captures units automatically' "$TEST_PROJECT/$surface"
+    grep -Fq 'pre-compact' "$TEST_PROJECT/$surface"
     if grep -Fq 'name only work in this active record' "$TEST_PROJECT/$surface"; then return 1; fi
     if grep -Fq 'covers work since the parent wrap' "$TEST_PROJECT/$surface"; then return 1; fi
   done
   grep -Fq 'session-name suggest --capture --json' "$TEST_PROJECT/.claude/commands/rig-session-name.md"
   grep -Fq 'session-name suggest --capture' "$TEST_PROJECT/.rig/rules/session-naming.md"
   grep -Fq 'complete validated chain' "$TEST_PROJECT/.rig/rules/session-naming.md"
+  grep -Fq 'Nothing captures units automatically' "$TEST_PROJECT/.rig/rules/session-naming.md"
+  grep -Fq 'pre-compact checkpoint is not naming evidence' "$TEST_PROJECT/.rig/rules/session-naming.md"
+  if grep -Fq 'never depends on agent memory' "$TEST_PROJECT/.claude/commands/rig-session-end.md"; then return 1; fi
+  if grep -Fq 'is never lost' "$TEST_PROJECT/.claude/commands/rig-session-name.md"; then return 1; fi
   grep -Fq -- '--final --anchor <anchor>' "$TEST_PROJECT/.rig/rules/session-naming.md"
   grep -Fq 'complete validated parent chain plus current-segment work' \
     "$TEST_PROJECT/.claude/commands/rig-post-merge.md"
+  workflow="$TEST_PROJECT/.rig/processes/POST_MERGE_WORKFLOW.md"
+  grep -Fq '`kind=continuation` parent chain' "$workflow"
+  grep -Fq 'session-name suggest --capture --json' "$workflow"
+  grep -Fq 'pre-compact checkpoint' "$workflow"
+  if grep -Fq 'Enumerate all completed work' "$workflow"; then return 1; fi
 }
 
 @test "shared generator accepts custom tracker references and reference-free units" {

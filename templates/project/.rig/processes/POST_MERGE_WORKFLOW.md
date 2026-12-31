@@ -437,12 +437,21 @@ for the user to confirm or tweak.
 ### How to determine what belongs to this session
 
 Read `$RIG_DIR/rules/session-naming.md` and use the shared generator; do not
-reimplement name tiers in this workflow. Enumerate all completed work attributable
-to the exact active session, including work recovered after compaction and the
-just-merged PR. Submit complete schema-version-1 evidence to
-`"$REPO/bin/rig" session-name suggest --json` on stdin. The generator records only
-to the exact active session and follows validated continuation parents. If evidence
-is incomplete or ambiguous, stop without a complete suggestion and show the generator failure JSON to the user. Present the returned
+reimplement name tiers in this workflow. Supply from the current conversation only
+newly attributable completed work, including the just-merged PR; do not enumerate
+or reconstruct earlier work from memory. The generator merges the exact active
+record's durable stored units with every unit reached through its validated
+`kind=continuation` parent chain and persists the merged chain for later triggers.
+Nothing captures units automatically: pre-compaction or earlier-session work is
+carried forward only when a naming trigger already persisted it with
+`session-name suggest --capture --json` or `session-name suggest`. Persist early
+units with `--capture` when they complete. Snapshots, the pre-compact checkpoint,
+untagged progress, branch history, and unrelated session records are never naming
+evidence. Submit complete schema-version-1 evidence to
+`"$REPO/bin/rig" session-name suggest --json` on stdin; an empty `units` list is
+accepted only when the exact active record or validated continuation chain already
+carries evidence. If evidence is incomplete or ambiguous, stop without a complete
+suggestion and show the generator failure JSON to the user. Present the returned
 name for confirmation and preserve any user-supplied name verbatim. After confirmation,
 use the guarded `session-name set --final --complete --post-merge-ack-sha="$POST_MERGE_ACK_SHA"`
 writer with the confirmed name as one opaque argument. Keep the exact acknowledgement

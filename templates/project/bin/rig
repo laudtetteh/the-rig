@@ -8639,7 +8639,7 @@ session_name_set() {
     if [[ "$complete" == true || "$post_merge_ack_guard" == true || "$tentative" == true ]]; then
       usage_error "ended-record rename sets final names only and cannot change lifecycle" "${orig_args[@]}"; return
     fi
-    SESSION_TARGET_ANCHOR="$target_anchor" SESSION_TARGET_FILE="$target_file" SESSION_NAME="$name" SESSION_ROOT="$(rig_root)" SESSION_RIG="$(rig_dir)" SESSION_JSON="$json" python3 <<'PY' || writer_status=$?
+    SESSION_TARGET_ANCHOR="$target_anchor" SESSION_TARGET_FILE="$target_file" SESSION_NAME="$name" SESSION_ROOT="$(rig_root)" SESSION_RIG="$(rig_dir)" SESSION_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" SESSION_JSON="$json" python3 <<'PY' || writer_status=$?
 import fcntl, hashlib, json, os, pathlib, subprocess, sys, tempfile
 
 name = os.environ["SESSION_NAME"]
@@ -8774,6 +8774,32 @@ with open(sessions / ".bind.lock", "a+") as bind_lock:
         project_id = hashlib.sha256(str(common).encode()).hexdigest()
         if data["project"].get("identity") != project_id:
             refuse("cross_project", 3)
+        if not data["native"].get("session_id"):
+            refuse("invalid_native_binding", 3)
+        resolver_path = pathlib.Path(os.environ["SESSION_RESOLVER"])
+        if resolver_path.is_symlink() or not resolver_path.is_file():
+            refuse("lineage_validation_failed", 4)
+        graph_env = dict(os.environ, RIG_ROOT=str(root), RIG_DIR=str(rig))
+        try:
+            graph_run = subprocess.run(
+                [sys.executable, str(resolver_path), "--graph-check"],
+                text=True, capture_output=True, encoding="utf-8", errors="replace", env=graph_env)
+            graph = json.loads(graph_run.stdout)
+        except (OSError, ValueError, RuntimeError):
+            graph = None
+        if not isinstance(graph, dict) or "invalid_anchors" not in graph:
+            reason = graph.get("reason") if isinstance(graph, dict) else None
+            if not isinstance(reason, str) or not reason:
+                reason = "lineage_validation_failed"
+            refuse(reason, 4)
+        invalid_anchors = graph.get("invalid_anchors")
+        duplicate_anchors = graph.get("duplicate_native_anchors", [])
+        if not isinstance(invalid_anchors, list) or not isinstance(duplicate_anchors, list):
+            refuse("lineage_validation_failed", 4)
+        if anchor_value in invalid_anchors:
+            refuse("invalid_continuation_lineage", 2)
+        if anchor_value in duplicate_anchors:
+            refuse("duplicate_native_id", 2)
         revision = data.get("revision", 0)
         if type(revision) is not int or revision < 0:
             refuse("invalid_session_record", 4)
