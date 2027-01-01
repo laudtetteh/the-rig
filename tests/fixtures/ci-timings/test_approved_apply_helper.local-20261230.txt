@@ -1,0 +1,22 @@
+# Local focused-run measurement for tests/test_approved_apply_helper.bats (#1201)
+# Command: /usr/bin/time -p bats tests/test_approved_apply_helper.bats
+# Date: 2026-12-30
+# Host: macOS authoring machine (local, not hosted CI)
+# Result: 11/11 tests passed; exit 0; real 46.23 s, user 22.70 s, sys 14.00 s
+# Note: single local measurement; provisional weight basis only, to be replaced
+# by the first hosted green per-file TAP timing.
+1..11
+ok 1 exact approved replacement succeeds when the precondition matches
+ok 2 the original target is backed up before any write
+ok 3 untracked targets are backed up successfully
+ok 4 backup failure causes a no-write refusal
+ok 5 changed target content causes a no-write refusal
+ok 6 multiple or missing matches cause a no-write refusal
+ok 7 the backup preserves original bytes and permissions
+ok 8 writes are atomic and preserve permissions
+ok 9 the agent-side hook still blocks direct writes to protected governance files
+ok 10 generated Claude, Codex, and OpenCode guidance remains in parity
+ok 11 temporary helper content is not retained as a durable Rig helper
+real 46.23
+user 22.70
+sys 14.00

@@ -340,6 +340,41 @@ surface that enforces the boundary:
 
 ---
 
+## Approved changes to protected files
+
+`/rig-self-improve` never writes a protected governance path from the agent.
+After a maintainer approves one exact change, the agent may prepare a temporary
+single-use apply script for the maintainer to run:
+
+1. The agent shows the complete before/after diff first and records the exact
+   target path, the approved source block, the approved replacement, and the
+   target's source SHA-256.
+2. Only after explicit approval, the agent uses the reference generator in
+   `templates/project/.claude/commands/rig-self-improve.md` to create a
+   temporary shell script constrained to that exact target and replacement. The
+   script is written to a temporary directory, not into the repository or
+   `$RIG_DIR` as a durable Rig helper.
+3. The script's first mandatory step creates and verifies a backup at the
+   recorded backup path, including for untracked or global-scope targets. The
+   backup preserves the original bytes and permissions, and the script records
+   the backup path and source SHA-256. If the backup cannot be created or
+   verified, the script refuses with no write.
+4. The script verifies the expected source content and source SHA-256, requires
+   the approved source block to occur exactly once, refuses with no write on
+   any divergence, and writes the replacement atomically while preserving the
+   target's permissions. It prints the target, backup path, script path, and
+   digests.
+5. Only the human runs the generated script; the agent must never execute it.
+   The agent verifies the target and backup digests after the human reports the
+   result. The temporary script is not retained as a durable Rig helper unless
+   separately reviewed and retained.
+
+This hand-off does not grant the agent a bypass or weaken protected-path
+enforcement: Claude Code and Codex `pre-tool.sh` and the OpenCode project
+pre-write guard keep blocking direct agent writes.
+
+---
+
 ## Configuring the task-intake gate
 
 `task-intake:` decides whether a freeform, multi-file change request is routed
