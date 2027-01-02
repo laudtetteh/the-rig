@@ -24,6 +24,50 @@ different:
 the PR poller to the canonical persistent `/rig-watch-ci` default, which watches
 every open PR and re-reads the queue each cycle.
 
+## Boundary with `/rig-sprint`
+
+The two workflows split at planning versus execution:
+
+- `/rig-sprint` is the card-centric audit, planning, approval, coordination,
+  and closeout layer over task cards. It owns sprint revisions and the batch
+  ledger under `$RIG_DIR/memory/sprints/<sid>/`.
+- `/rig-lanes` is the execution board operator. It consumes an approved sprint
+  plan or standalone issues/cards and owns the board, lane worktrees, CI staging,
+  the watcher, refill, and merge gates. It does not audit tracker parity or plan
+  sprints.
+
+Vocabulary, defined canonically in
+[`WORK_MODES.md`](../templates/project/.rig/processes/WORK_MODES.md):
+
+- **Board lane (execution slot):** a row on this board (`L1`, ...) with
+  `owned_files`, worktree, branch, PR, and lifecycle state.
+- **Sprint non-execution bucket:** entries under the `lanes` key of the
+  `plan` object in `rig sprint plan --json` (`blocked`, `decision`, `research`,
+  `oversized`, `release`, `deferred`, `cancelled`). The key is a legacy name
+  kept stable for schema compatibility; it is not a board lane.
+- **Task-card `Sprint lane`:** task-card metadata selecting `execution` or a
+  non-execution bucket; it never names a board lane.
+- **Sprint batch coordination label:** the sprint ledger's `Lane` column naming
+  an exclusive, parallel-safe, or sequenced planning group; when a sprint runs
+  over lanes, it references a board lane ID.
+
+State ownership and handoff: task cards remain task-level truth for scope,
+checkpoints, and verification evidence. Sprint owns its revisions, approvals,
+and ledger; lanes owns `$RIG_DIR/memory/LANES.md`,
+`$RIG_DIR/.lanes/state.json`, the watcher registry, worktree assignments, and CI
+staging. When a sprint runs over lanes, board rows implement the approved cards,
+sprint ledger rows reference board lane IDs, and sprint closeout reads merge
+state from this board (reconciled with GitHub) rather than maintaining a second
+board. Lanes never rewrites sprint revisions or task cards.
+
+Both workflows route commit, ship, and merge through the existing `/rig-ship`,
+#376 live-validation, hosted CI/security, and project merge gates; neither adds
+a private gate or waives one. While lanes is active, lanes owns the
+`--max-active-ci` CI staging window and the single all-open-PR watcher, so a
+sprint running over it does not start another watcher or poller. Lane worktree
+isolation is owned by `LANES_WORKFLOW.md`, which coordinates with #1209 so the
+worktree contract has one operational owner.
+
 ## Usage
 
 ```text
@@ -79,6 +123,10 @@ The board is durable and survives compaction and restarts:
 - `$RIG_DIR/memory/.rig-watch/` — the watcher registry, so close-out can stop
   this session's watcher.
 
+These files are the sole execution-state store. Sprint state stays under
+`$RIG_DIR/memory/sprints/<sid>/` and references board lane IDs; task cards stay
+the task-level truth.
+
 `$RIG_DIR` resolves from `.rigpath`, falling back to `$REPO/.rig`. The full
 schema, reconciliation rules, lifecycle states, lane prompts, merge order, and
 refill check live in
@@ -129,7 +177,11 @@ Cross-lane rules:
   it, then edit and re-run.
 
 The canonical procedure and rationale live in
-[`LANES_WORKFLOW.md`](../templates/project/.rig/processes/LANES_WORKFLOW.md).
+[`LANES_WORKFLOW.md`](../templates/project/.rig/processes/LANES_WORKFLOW.md),
+which is the single operational owner for lane worktree isolation and
+write-scope ownership. Sprint mode points here instead of defining its own
+worktree flags or setup procedure; the broader repository worktree lifecycle
+contract is designed in #1209 and coordinates with this section.
 
 ## How the loop works
 

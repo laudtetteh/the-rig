@@ -3,9 +3,34 @@
 > **Work-mode adapter:** preserve the canonical lifecycle, approvals, and task
 > checkpoints below.
 
-Use `$RIG_DIR/processes/WORK_MODES.md` for the shared lifecycle and
-`$RIG_DIR/processes/SPRINT_WORKFLOW.md` as the sole sprint-specific contract.
-This file is a thin Claude adapter.
+Use `$RIG_DIR/processes/WORK_MODES.md` for the shared lifecycle, vocabulary,
+state ownership, and routing, and `$RIG_DIR/processes/SPRINT_WORKFLOW.md` as the
+sole sprint-specific contract. This file is a thin Claude adapter.
+
+## Boundary, vocabulary, and state
+
+Sprint mode is the card-centric audit, planning, approval, coordination, and
+closeout layer over task cards. `/rig-lanes` is the execution board operator
+defined by `$RIG_DIR/processes/LANES_WORKFLOW.md`; sprint does not own the board,
+worktrees, CI staging, refill, or watcher.
+`/rig-lanes` does not audit tracker parity or plan sprints. Keep the terms distinct:
+**Board lane (execution slot)** is a row (`L1`, ...); the
+`rig sprint plan --json` `lanes` key holds the **Sprint non-execution buckets**
+under a legacy stable name; **Task-card `Sprint lane`** selects a bucket; the
+batch-ledger `Lane` column is the **Sprint batch coordination label**, which
+references a board lane ID when running over lanes.
+
+State ownership and handoff: sprint revisions and ledger live under
+`$RIG_DIR/memory/sprints/<sid>/`; the
+board lives in `$RIG_DIR/memory/LANES.md` and `$RIG_DIR/.lanes/state.json`; task
+cards remain task-level truth. When a sprint runs over `/rig-lanes`, ledger rows
+reference board lane IDs and read merge state from the board (reconciled with
+GitHub) instead of keeping a second board; lanes never rewrites sprint revisions
+or task cards. Both workflows route commit, ship, and merge through the existing
+`/rig-ship`, #376 live-validation, hosted CI/security, and project merge gates.
+While lanes is active, lanes owns the `--max-active-ci` CI staging window and
+the single all-open-PR watcher; sprint must not start a second watcher or
+poller.
 
 ## Intake
 
@@ -39,8 +64,12 @@ ownership, or shared-file exclusivity, revise the plan and get fresh approval.
 ## Execute
 
 After plan approval, delegate task execution through existing `/rig-execute` and `/rig-ship`
-gates. Apply #376 validation cards before commits. Never treat sprint approval as
-commit, push, PR, merge, release, tracker-write, or destructive authorization.
+gates, or hand the approved plan to `/rig-lanes` when a lanes board will execute
+it. Lane worktree isolation, exclusive scope, and CI staging follow
+`LANES_WORKFLOW.md` (the lane isolation contract coordinates with #1209 rather
+than defining a second worktree procedure here). Apply #376 validation cards
+before commits. Never treat sprint approval as commit, push, PR, merge, release,
+tracker-write, or destructive authorization.
 
 For multi-issue PRs, require `/rig-ship` to verify that the PR body closes every
 intended issue. For issues split across multiple PRs, keep earlier PRs from

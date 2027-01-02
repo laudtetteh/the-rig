@@ -525,6 +525,56 @@ EOF
   [ "$status" -ne 0 ]
 }
 
+@test "rig-lanes defines the sprint boundary, vocabulary, state ownership, and shared gates" {
+  local doc="$REPO_ROOT/docs/rig-lanes.md"
+  local howto="$REPO_ROOT/docs/how-it-works.md"
+
+  for file in "$WORKFLOW" "$COMMAND" "$doc"; do
+    for phrase in \
+      'Board lane (execution slot)' \
+      'Sprint non-execution bucket' \
+      'Task-card `Sprint lane`' \
+      'Sprint batch coordination label' \
+      'State ownership and handoff' \
+      'legacy name' \
+      '$RIG_DIR/memory/sprints/<sid>/' \
+      '$RIG_DIR/memory/LANES.md' \
+      '$RIG_DIR/.lanes/state.json' \
+      '#1209' \
+      '--max-active-ci' \
+      'all-open-PR watcher' \
+      'rig-ship' \
+      '#376' \
+      'remain task-level truth'; do
+      grep -Fq -- "$phrase" "$file" || {
+        echo "$(basename "$file") omits lanes/sprint contract phrase: $phrase"
+        return 1
+      }
+    done
+  done
+
+  grep -Fq '## Relationship to sprint mode and shared state' "$WORKFLOW"
+  grep -Fq '## Boundary with `/rig-sprint`' "$COMMAND"
+  grep -Fq '## Boundary with `/rig-sprint`' "$doc"
+  grep -Fq 'sprint ledger rows reference board lane IDs' "$WORKFLOW"
+  grep -Fq 'sprint ledger rows reference board lane IDs' "$doc"
+
+  for phrase in \
+    'Card-centric sprint planner and closeout' \
+    'Execution board operator' \
+    'board lane IDs' \
+    '#1209' \
+    '`--max-active-ci`' \
+    'all-open-PR watcher' \
+    'rig-ship' \
+    '#376'; do
+    grep -Fq -- "$phrase" "$howto" || {
+      echo "docs/how-it-works.md omits lanes/sprint boundary phrase: $phrase"
+      return 1
+    }
+  done
+}
+
 @test "rig-help, docs, and the docs index expose rig-lanes" {
   grep -Fq '| `/rig-lanes` |' \
     "$REPO_ROOT/templates/project/.claude/commands/rig-help.md"
