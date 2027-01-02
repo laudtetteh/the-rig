@@ -146,6 +146,25 @@ RIG_GITLEAKS_PATH_ONLY=1 ./install.sh --project-only --target /path/to/project -
 installer summary use to ask for the resolved path without scanning. You do not
 need to set it yourself.
 
+### Commits in a linked worktree report `.gitleaks.toml` is missing
+
+The pre-commit hook prefers the worktree's own regular `.gitleaks.toml`. If a
+linked worktree has no local copy, the hook reads the ignored `.gitleaks.toml`
+from the primary/common worktree root as a read-only fallback, so guarded
+commits keep scanning without copying the file. A worktree-local regular file
+always wins. Symlinks, directories, and paths that resolve outside the trusted
+worktree root are refused, and when neither location has a config the hook
+still fails closed with the missing-configuration error.
+
+`bin/rig worktree bootstrap` copies `.gitleaks.toml` (and other gitignored
+worktree artifacts) into the linked worktree. `bin/rig doctor` continues to
+report the missing local copy as a `worktree_bootstrap` failure until you run
+it, even though the hook can use the primary fallback:
+
+```bash
+bin/rig worktree bootstrap
+```
+
 ---
 
 ## 3. Commit gate is blocking unexpectedly

@@ -5,6 +5,8 @@ HOOK_TEMPLATE="$REPO_ROOT/templates/project/.husky/pre-commit"
 
 setup() {
   TEST_REPO="$(mktemp -d)"
+  LINKED_BASE=""
+  LINKED_REPO=""
   git -C "$TEST_REPO" init -q
   git -C "$TEST_REPO" config user.email "test@example.com"
   git -C "$TEST_REPO" config user.name "Test"
@@ -22,6 +24,55 @@ setup() {
 
 teardown() {
   rm -rf "$TEST_REPO"
+  if [ -n "$LINKED_BASE" ]; then
+    rm -rf "$LINKED_BASE"
+  fi
+}
+
+# Build a linked worktree with its own copy of the hook and a gitleaks stub
+# that records the resolved config path and contents.
+make_linked_worktree() {
+  LINKED_BASE="$(mktemp -d)"
+  LINKED_REPO="$LINKED_BASE/linked"
+  printf '.gitleaks.toml\n' >> "$TEST_REPO/.git/info/exclude"
+  printf 'seed\n' > "$TEST_REPO/README.md"
+  git -C "$TEST_REPO" add README.md
+  git -C "$TEST_REPO" commit -qm seed
+  git -C "$TEST_REPO" worktree add -q -b linked-worktree-test "$LINKED_REPO"
+  mkdir -p "$LINKED_REPO/.husky" "$LINKED_REPO/test-bin"
+  cp "$HOOK_TEMPLATE" "$LINKED_REPO/.husky/pre-commit"
+  chmod +x "$LINKED_REPO/.husky/pre-commit"
+  cat > "$LINKED_REPO/test-bin/gitleaks" <<'STUB'
+#!/bin/sh
+config=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --config)
+      config="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+if [ -n "${RIG_TEST_CONFIG_RECORD:-}" ]; then
+  {
+    printf '%s\n' "$config"
+    if [ -n "$config" ] && [ -f "$config" ]; then
+      cat "$config"
+    fi
+  } > "$RIG_TEST_CONFIG_RECORD"
+fi
+exit 0
+STUB
+  chmod +x "$LINKED_REPO/test-bin/gitleaks"
+}
+
+run_linked_hook() {
+  run env PATH="$LINKED_REPO/test-bin:$PATH" \
+    RIG_TEST_CONFIG_RECORD="$LINKED_BASE/config-record.txt" \
+    sh -c 'cd "$1" && .husky/pre-commit' _ "$LINKED_REPO"
 }
 
 run_hook() {
@@ -249,4 +300,101 @@ STUB
   run_hook
   [ "$status" -eq 1 ]
   [[ "$output" == *"gitleaks blocked this commit"* ]] || return 1
+}
+
+@test "linked worktree commit falls back to primary .gitleaks.toml when local config is absent" {
+  printf '# primary config\n' > "$TEST_REPO/.gitleaks.toml"
+  make_linked_worktree
+  printf 'safe\n' > "$LINKED_REPO/file.txt"
+  git -C "$LINKED_REPO" add file.txt
+
+  run_linked_hook
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"gitleaks configuration error"* ]] || return 1
+  [ ! -e "$LINKED_REPO/.gitleaks.toml" ]
+  local expected_config
+  expected_config="$(cd "$TEST_REPO" && pwd -P)/.gitleaks.toml"
+  [ "$(sed -n '1p' "$LINKED_BASE/config-record.txt")" = "$expected_config" ]
+  grep -Fq '# primary config' "$LINKED_BASE/config-record.txt"
+}
+
+@test "a real linked-worktree git commit uses the primary config fallback" {
+  printf '# primary config\n' > "$TEST_REPO/.gitleaks.toml"
+  make_linked_worktree
+  printf 'safe\n' > "$LINKED_REPO/committed.txt"
+  git -C "$LINKED_REPO" add committed.txt
+
+  run env PATH="$LINKED_REPO/test-bin:$PATH" \
+    RIG_TEST_CONFIG_RECORD="$LINKED_BASE/config-record.txt" \
+    git -C "$LINKED_REPO" -c core.hooksPath=.husky commit -qm "linked worktree commit"
+
+  [ "$status" -eq 0 ]
+  local expected_config
+  expected_config="$(cd "$TEST_REPO" && pwd -P)/.gitleaks.toml"
+  [ "$(sed -n '1p' "$LINKED_BASE/config-record.txt")" = "$expected_config" ]
+  grep -Fq '# primary config' "$LINKED_BASE/config-record.txt"
+  [ "$(git -C "$LINKED_REPO" log -1 --format=%s)" = "linked worktree commit" ]
+}
+
+@test "linked worktree prefers its own regular .gitleaks.toml over primary config" {
+  printf '# primary config\n' > "$TEST_REPO/.gitleaks.toml"
+  make_linked_worktree
+  printf '# local config\n' > "$LINKED_REPO/.gitleaks.toml"
+  printf 'safe\n' > "$LINKED_REPO/file.txt"
+  git -C "$LINKED_REPO" add file.txt
+
+  run_linked_hook
+
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '1p' "$LINKED_BASE/config-record.txt")" = ".gitleaks.toml" ]
+  grep -Fq '# local config' "$LINKED_BASE/config-record.txt"
+}
+
+@test "linked worktree without any .gitleaks.toml still fails closed as missing config" {
+  rm -f "$TEST_REPO/.gitleaks.toml"
+  make_linked_worktree
+  printf 'safe\n' > "$LINKED_REPO/file.txt"
+  git -C "$LINKED_REPO" add file.txt
+
+  run_linked_hook
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gitleaks configuration error"* ]] || return 1
+  [[ "$output" == *".gitleaks.toml is missing"* ]] || return 1
+  [[ "$output" != *"secrets detected"* ]] || return 1
+  [ ! -e "$LINKED_BASE/config-record.txt" ]
+}
+
+@test "linked worktree refuses a symlinked local .gitleaks.toml" {
+  printf '# primary config\n' > "$TEST_REPO/.gitleaks.toml"
+  make_linked_worktree
+  ln -s "$TEST_REPO/.gitleaks.toml" "$LINKED_REPO/.gitleaks.toml"
+  printf 'safe\n' > "$LINKED_REPO/file.txt"
+  git -C "$LINKED_REPO" add file.txt
+
+  run_linked_hook
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gitleaks configuration error"* ]] || return 1
+  [[ "$output" == *"symlink"* ]] || return 1
+  [[ "$output" != *"secrets detected"* ]] || return 1
+  [ ! -e "$LINKED_BASE/config-record.txt" ]
+}
+
+@test "linked worktree refuses a symlinked primary .gitleaks.toml fallback" {
+  rm -f "$TEST_REPO/.gitleaks.toml"
+  make_linked_worktree
+  printf '# outside config\n' > "$LINKED_BASE/outside.toml"
+  ln -s "$LINKED_BASE/outside.toml" "$TEST_REPO/.gitleaks.toml"
+  printf 'safe\n' > "$LINKED_REPO/file.txt"
+  git -C "$LINKED_REPO" add file.txt
+
+  run_linked_hook
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gitleaks configuration error"* ]] || return 1
+  [[ "$output" == *"symlink"* ]] || return 1
+  [[ "$output" != *"secrets detected"* ]] || return 1
+  [ ! -e "$LINKED_BASE/config-record.txt" ]
 }
