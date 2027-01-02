@@ -7,11 +7,24 @@ command can run at any point; it does not wrap or complete the session.
 
 1. Read `$RIG_DIR/rules/session-naming.md` completely. Resolve `REPO` and `RIG_DIR`
    using the installed Rig path (`.rigpath` when present).
-2. From the current conversation, enumerate every completed or merged work unit
-   since the session began, including work recovered after compaction. Include a
-   milestone only when established in this session. Do not infer missing facts from
-   project history. If the current session is a continuation, the generator may add
-   evidence only from its validated exact parent chain.
+2. From the current conversation, identify each newly completed or merged work
+   unit since the last capture, including work completed before compaction only
+   when the current conversation still carries it. Do not enumerate or resubmit
+   earlier work already persisted on the exact active record or reached through
+   its validated `kind=continuation` parent chain: the generator merges those
+   durable units with every unit reached through the validated chain, and every
+   naming trigger uses that same complete aggregated chain. Nothing
+   captures units automatically; the pre-compact checkpoint is not naming evidence
+   and is never read by the generator. Persist each unit when it completes with the
+   incremental capture path `"$REPO/bin/rig" session-name suggest --capture --json` (same JSON
+   payload; a partial unit batch is accepted and stored without naming), because
+   pre-compaction or earlier-session work survives only if a naming trigger
+   previously persisted it. If a unit was not persisted before compaction and the
+   current conversation no longer carries it, stop and report the missing
+   evidence rather than guessing. Include a milestone only when established in
+   this session. Do not infer missing facts from project history. Snapshots,
+   untagged progress, branch history, and unrelated session records are never
+   evidence.
 
 #### Ticket references
 
@@ -56,12 +69,16 @@ still be named as `PR 12` under any tracker.
    ```
 
    The input carries `schema_version:1`, `complete`, optional `milestone`, and
-   `units` with `id`, `type`, `area`, `summary`, and `refs`. The generator returns
-   `ok`, `name`, `milestone`, `work_unit_count`, `persisted`, `session_anchor`, and
-   the merged `units`. If the tool fails closed or the list
-   cannot be verified as complete, explain what is missing and do not suggest a
-   complete name. If `NAMING_ANCHOR` is empty, label this as a conversation-only
-   suggestion; do not offer a session-file update or call the writer.
+   `units` with `id`, `type`, `area`, `summary`, and `refs`. Submit only newly
+   attributable units when prior work is already stored; an empty `units` list is
+   accepted when the exact active record or validated continuation chain already
+   holds evidence. The generator returns `ok`, `name`, `milestone`,
+   `work_unit_count`, `persisted`, `session_anchor`, and the complete merged
+   `units`; never reconstruct earlier work from memory or double count returned
+   units. If the tool fails closed or the list cannot be verified as complete,
+   explain what is missing and do not suggest a complete name. If `NAMING_ANCHOR`
+   is empty, label this as a conversation-only suggestion; do not offer a
+   session-file update or call the writer.
 4. For an exact active anchor, present the returned `name` for confirmation or
    editing. Never apply it automatically. Preserve any user-supplied name verbatim.
 5. After confirmation, if and only if `NAMING_ANCHOR` is nonempty, resolve again
@@ -87,7 +104,12 @@ still be named as `PR 12` under any tracker.
    ```
 
    Run only the appropriate one. The writer rechecks project, provider, native id,
-   anchor, lifecycle, and lock state. Never write names to `CONTEXT_SNAPSHOT.md`.
+   anchor, lifecycle, and lock state. Normal `session-name set` stays active-only.
+   To correct a finalized record the user explicitly identifies, use
+   `session-name set --final --anchor <anchor> "<name>"` or `--file <session-file>`
+   (never both); it validates project/integrity and atomically updates only
+   `final`/`display_title` and `revision` without reopening lifecycle. Never write
+   names to `CONTEXT_SNAPSHOT.md`.
 
 If no meaningful work is attributable yet, report that no reliable name can be
 suggested. End with the session anchor, proposed/confirmed name, and whether it was

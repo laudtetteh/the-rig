@@ -341,7 +341,7 @@ A scoped clear whose marker holds only other sessions' anchors succeeds as a
 no-op without legacy adoption and leaves those anchors untouched.
 EOF
       ;;
-    session-name) printf 'Usage: rig session-name suggest [--json] < evidence.json\n       rig session-name set [--tentative|--final] [--complete] [--json] <name>\n\nSuggest uses the canonical naming contract, accumulates evidence only on the exact active session, and never writes a session name. set preserves the confirmed name verbatim.\n';;
+    session-name) printf 'Usage: rig session-name suggest [--capture] [--json] < evidence.json\n       rig session-name set [--tentative|--final] [--complete] [--json] <name>\n       rig session-name set --final (--anchor ANCHOR | --file FILE) [--json] <name>\n\nSuggest uses the canonical naming contract, accumulates evidence only on the exact active session, and never writes a session name. --capture persists validated incremental units without naming. set preserves the confirmed name verbatim; an explicit anchor or file edits an ended record without changing lifecycle.\n';;
     sprint) printf 'Usage: rig sprint <audit|plan|status> [options] --json\n';;
     pr) cat <<'EOF'
 Usage: rig pr review-metadata --pr FILE [--closing FILE] [--files FILE] [--issue N]... [--not-closing N]...
@@ -8605,22 +8605,232 @@ session_name_suggest() {
 }
 
 session_name_set() {
-  local tentative=false complete=false json=false name="" arg resolved resolve_status=0 writer_status=0 file anchor done_dir dest="" end_options=false post_merge_ack_sha="" post_merge_ack_guard=false
-  for arg in "$@"; do
+  local tentative=false complete=false json=false name="" arg resolved resolve_status=0 writer_status=0 file anchor done_dir dest="" end_options=false post_merge_ack_sha="" post_merge_ack_guard=false target_anchor="" target_file="" explicit_target=false
+  local -a orig_args=("$@")
+  while [[ "$#" -gt 0 ]]; do
+    arg="$1"
     if [[ "$end_options" == false ]]; then
       case "$arg" in
-        --) end_options=true; continue;; --tentative) tentative=true; continue;;
-        --final) tentative=false; continue;; --complete) complete=true; continue;; --json) json=true; continue;;
-        --post-merge-ack-sha=*) post_merge_ack_sha="${arg#*=}"; post_merge_ack_guard=true; continue;;
-        -*) usage_error "unknown session-name option: $arg" "$@"; return;;
+        --) end_options=true; shift; continue;; --tentative) tentative=true; shift; continue;;
+        --final) tentative=false; shift; continue;; --complete) complete=true; shift; continue;; --json) json=true; shift; continue;;
+        --post-merge-ack-sha=*) post_merge_ack_sha="${arg#*=}"; post_merge_ack_guard=true; shift; continue;;
+        --anchor)
+          [[ "$#" -ge 2 ]] || { usage_error "--anchor requires a value" "${orig_args[@]}"; return; }
+          target_anchor="$2"; explicit_target=true; shift 2; continue;;
+        --anchor=*) target_anchor="${arg#*=}"; explicit_target=true; shift; continue;;
+        --file)
+          [[ "$#" -ge 2 ]] || { usage_error "--file requires a value" "${orig_args[@]}"; return; }
+          target_file="$2"; explicit_target=true; shift 2; continue;;
+        --file=*) target_file="${arg#*=}"; explicit_target=true; shift; continue;;
+        -*) usage_error "unknown session-name option: $arg" "${orig_args[@]}"; return;;
       esac
     fi
-    [[ -z "$name" ]] || { usage_error "session name must be one argument" "$@"; return; }
-    name="$arg"
+    [[ -z "$name" ]] || { usage_error "session name must be one argument" "${orig_args[@]}"; return; }
+    name="$arg"; shift
   done
-  [[ -n "$name" ]] || { usage_error "session name is required" "$@"; return; }
+  [[ -n "$name" ]] || { usage_error "session name is required" "${orig_args[@]}"; return; }
+  if [[ "$explicit_target" == true ]]; then
+    if [[ -n "$target_anchor" && -n "$target_file" ]]; then
+      usage_error "session-name set accepts only one of --anchor or --file" "${orig_args[@]}"; return
+    fi
+    if [[ -z "$target_anchor" && -z "$target_file" ]]; then
+      usage_error "--anchor or --file requires a non-empty value" "${orig_args[@]}"; return
+    fi
+    if [[ "$complete" == true || "$post_merge_ack_guard" == true || "$tentative" == true ]]; then
+      usage_error "ended-record rename sets final names only and cannot change lifecycle" "${orig_args[@]}"; return
+    fi
+    SESSION_TARGET_ANCHOR="$target_anchor" SESSION_TARGET_FILE="$target_file" SESSION_NAME="$name" SESSION_ROOT="$(rig_root)" SESSION_RIG="$(rig_dir)" SESSION_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/rig-session-resolve.py" SESSION_JSON="$json" python3 <<'PY' || writer_status=$?
+import fcntl, hashlib, json, os, pathlib, subprocess, sys, tempfile
+
+name = os.environ["SESSION_NAME"]
+root = pathlib.Path(os.environ["SESSION_ROOT"]).resolve()
+rig = pathlib.Path(os.environ["SESSION_RIG"]).resolve()
+sessions = rig / "memory" / "sessions"
+as_json = os.environ["SESSION_JSON"] == "true"
+target_anchor = os.environ["SESSION_TARGET_ANCHOR"]
+target_file = os.environ["SESSION_TARGET_FILE"]
+ENDED_STATES = ("complete", "inactive", "ended_no_wrap", "orphaned")
+
+
+def refuse(reason, code=3):
+    if as_json:
+        print(json.dumps({"ok": False, "reason": reason, "no_write": True}, separators=(",", ":")))
+    else:
+        print("session name refused: " + reason, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def confined(candidate):
+    try:
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(sessions.resolve())
+        if candidate.is_symlink() or not resolved.is_file():
+            return None
+        return resolved
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+if not isinstance(name, str) or not name or "\x00" in name:
+    refuse("invalid_input", 3)
+if not sessions.is_dir() or sessions.is_symlink():
+    refuse("not_found", 3)
+
+# Resolve one explicit target without consulting the active-session resolver.
+chosen = None
+if target_file:
+    raw = pathlib.Path(target_file)
+    candidates = [raw] if raw.is_absolute() else [sessions / raw, raw]
+    seen = []
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.append(candidate)
+        resolved = confined(candidate)
+        if resolved is not None:
+            if chosen is not None and chosen != resolved:
+                refuse("ambiguous_target", 3)
+            chosen = resolved
+    if chosen is None:
+        refuse("invalid_session_path", 4)
+    anchor_filter = None
+else:
+    anchor_filter = target_anchor
+    if not anchor_filter or any(ch.isspace() for ch in anchor_filter):
+        refuse("invalid_input", 3)
+
+with open(sessions / ".bind.lock", "a+") as bind_lock:
+    fcntl.flock(bind_lock.fileno(), fcntl.LOCK_EX)
+    if target_anchor:
+        matches = []
+        for base in (sessions, sessions / "done"):
+            if not base.is_dir() or base.is_symlink():
+                continue
+            for path in sorted(base.glob("session-*.json")):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                if confined(path) is None:
+                    continue
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, RuntimeError, UnicodeError):
+                    continue
+                if isinstance(data, dict) and data.get("anchor") == anchor_filter:
+                    matches.append(path)
+        if not matches:
+            refuse("not_found", 3)
+        if len(matches) != 1:
+            refuse("ambiguous_anchor", 3)
+        chosen = confined(matches[0])
+        if chosen is None:
+            refuse("invalid_session_path", 4)
+    elif chosen is None:
+        refuse("not_found", 3)
+    with open(str(chosen) + ".lock", "a+") as record_lock:
+        fcntl.flock(record_lock.fileno(), fcntl.LOCK_EX)
+        if confined(chosen) is None:
+            refuse("invalid_session_path", 4)
+        try:
+            with open(chosen, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError, TypeError, UnicodeError):
+            refuse("malformed_record", 4)
+        if not isinstance(data, dict):
+            refuse("malformed_record", 4)
+        schema = data.get("schema_version")
+        if type(schema) is not int:
+            refuse("migration_required", 3)
+        if schema > 1:
+            refuse("unsupported_schema", 4)
+        if schema != 1:
+            refuse("migration_required", 3)
+        if (
+            not all(isinstance(data.get(key), dict) for key in ("native", "project", "lifecycle"))
+            or not all(key not in data or isinstance(data[key], dict)
+                       for key in ("runtime", "lineage", "migration", "names"))
+            or not all(value is None or isinstance(value, str) for value in (
+                data.get("anchor"), data.get("agent"), data["native"].get("session_id"),
+                data["project"].get("identity"), data["lifecycle"].get("state"),
+                (data.get("lineage") or {}).get("parent_anchor")))
+        ):
+            refuse("malformed_record", 4)
+        anchor_value = data.get("anchor")
+        if not isinstance(anchor_value, str) or not anchor_value:
+            refuse("invalid_session_anchor", 3)
+        if target_anchor and anchor_value != target_anchor:
+            refuse("invalid_session_anchor", 3)
+        state = data["lifecycle"].get("state")
+        if state == "active":
+            refuse("active_record", 3)
+        if state not in ENDED_STATES:
+            refuse("invalid_session_record", 4)
+        try:
+            common = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+                text=True, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL).strip()
+            common = pathlib.Path(common if os.path.isabs(common) else root / common).resolve()
+        except (OSError, subprocess.SubprocessError):
+            common = root.resolve()
+        project_id = hashlib.sha256(str(common).encode()).hexdigest()
+        if data["project"].get("identity") != project_id:
+            refuse("cross_project", 3)
+        if not data["native"].get("session_id"):
+            refuse("invalid_native_binding", 3)
+        resolver_path = pathlib.Path(os.environ["SESSION_RESOLVER"])
+        if resolver_path.is_symlink() or not resolver_path.is_file():
+            refuse("lineage_validation_failed", 4)
+        graph_env = dict(os.environ, RIG_ROOT=str(root), RIG_DIR=str(rig))
+        try:
+            graph_run = subprocess.run(
+                [sys.executable, str(resolver_path), "--graph-check"],
+                text=True, capture_output=True, encoding="utf-8", errors="replace", env=graph_env)
+            graph = json.loads(graph_run.stdout)
+        except (OSError, ValueError, RuntimeError):
+            graph = None
+        if not isinstance(graph, dict) or "invalid_anchors" not in graph:
+            reason = graph.get("reason") if isinstance(graph, dict) else None
+            if not isinstance(reason, str) or not reason:
+                reason = "lineage_validation_failed"
+            refuse(reason, 4)
+        invalid_anchors = graph.get("invalid_anchors")
+        duplicate_anchors = graph.get("duplicate_native_anchors", [])
+        if not isinstance(invalid_anchors, list) or not isinstance(duplicate_anchors, list):
+            refuse("lineage_validation_failed", 4)
+        if anchor_value in invalid_anchors:
+            refuse("invalid_continuation_lineage", 2)
+        if anchor_value in duplicate_anchors:
+            refuse("duplicate_native_id", 2)
+        revision = data.get("revision", 0)
+        if type(revision) is not int or revision < 0:
+            refuse("invalid_session_record", 4)
+        names = data.setdefault("names", {})
+        if not isinstance(names, dict):
+            refuse("malformed_record", 4)
+        names["final"] = name
+        names["display_title"] = name
+        data["revision"] = revision + 1
+        fd, temp = tempfile.mkstemp(prefix=".session-", suffix=".tmp", dir=str(chosen.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, chosen)
+        finally:
+            try:
+                os.unlink(temp)
+            except FileNotFoundError:
+                pass
+        if as_json:
+            print(json.dumps({"ok": True, "session_file": str(chosen),
+                              "anchor": anchor_value, "revision": data["revision"]},
+                             separators=(",", ":")))
+PY
+    return "$writer_status"
+  fi
   if [[ "$post_merge_ack_guard" == true ]]; then
-    [[ "$complete" == true && "$post_merge_ack_sha" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]] || { usage_error "--post-merge-ack-sha requires --complete and a full merge SHA" "$@"; return; }
+    [[ "$complete" == true && "$post_merge_ack_sha" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]] || { usage_error "--post-merge-ack-sha requires --complete and a full merge SHA" "${orig_args[@]}"; return; }
   fi
   resolved=$(session_resolve --json --verbose) || resolve_status=$?
   if [[ "$resolve_status" -ne 0 ]]; then
@@ -14119,10 +14329,16 @@ EOF
       ;;
     session-name:set) cat <<'EOF'
 Usage: rig session-name set [--tentative|--final] [--complete] [--post-merge-ack-sha=SHA] [--json] [--] <name>
+       rig session-name set --final (--anchor ANCHOR | --file FILE) [--json] <name>
 
 Sets the exact current session's name atomically. --final records the final
 name; --complete also moves the record to done/. Use -- before a name that
 begins with a dash.
+
+An explicit --anchor or --file edits one ended record's final/display_title and
+revision without consulting the active resolver or reopening lifecycle. It
+requires an explicit target, validates project identity and record integrity,
+and refuses active records, malformed records, and cross-project targets.
 EOF
       ;;
     memory:validate) printf 'Usage: rig memory validate [--json]\n\nValidates PROGRESS.md and ERRORS.md markers and entry format. Read-only.\n';;

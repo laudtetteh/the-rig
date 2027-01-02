@@ -400,9 +400,15 @@ fi
 ## Session naming step
 
 After housekeeping and the exact merge acknowledgement in Step 7, derive the name
-using `$RIG_DIR/rules/session-naming.md`. Include the just-merged PR and every other
-completed work unit attributable to this active session, including work recovered
-after compaction.
+using `$RIG_DIR/rules/session-naming.md`. Include the just-merged PR and any newly
+attributable work not already captured. Do not enumerate or resubmit earlier work
+from memory: the shared generator merges the exact active record's persisted units
+with every unit reached through its validated `kind=continuation` parent chain, and
+persists the merged chain for later triggers. Earlier work is carried forward only
+when a naming trigger persisted it with `--capture` or `suggest` before compaction
+or parent completion; nothing captures units automatically, and the pre-compact
+checkpoint is not naming evidence. Snapshots, untagged progress, branch history,
+and unrelated session records are never evidence.
 
 #### Ticket references
 
@@ -451,9 +457,13 @@ fi
 
 Do not calculate tiers or format names here. The generator is the only naming
 implementation; it accumulates evidence only on the exact active session and follows
-only validated continuation parents. If evidence is ambiguous or incomplete, stop
-before proposing a complete name. Present its returned `name` for user confirmation
-and preserve any user-supplied edit verbatim.
+only validated continuation parents, and its returned `name` covers the complete
+validated chain across compaction and continuations for units already persisted.
+Submit only newly attributable units when earlier work is already stored; never
+rely on agent memory for work that was not captured. If evidence is ambiguous or incomplete,
+stop before proposing a complete name.
+Present its returned `name` for user confirmation and preserve any user-supplied
+edit verbatim.
 
 After confirmation, re-resolve and verify the current anchor still equals
 `POST_MERGE_SESSION_ANCHOR`, then verify `POST_MERGE_ACK_SHA` is still acknowledged
@@ -472,8 +482,10 @@ Complete only through the guarded writer:
   --post-merge-ack-sha="$POST_MERGE_ACK_SHA" "$CONFIRMED_NAME"
 ```
 
-If this is a continuation after `/rig-session-end`, name only work in this active record;
-preserve the completed parent record and its final name.
+If this is a continuation after `/rig-session-end`, the shared generator still
+aggregates the complete validated parent chain plus current-segment work; never
+restrict the name to only the active record. The completed parent record and its
+final name are read-only and must be preserved unchanged.
 
 ## Flag cleanup
 

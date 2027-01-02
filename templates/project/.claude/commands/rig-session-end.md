@@ -2501,9 +2501,11 @@ gh pr view "$PR_NUMBER" --json body
 ## Session naming step
 
 After the snapshot and memory workflow lock are complete and released, derive the
-name with the canonical contract in `$RIG_DIR/rules/session-naming.md`. Enumerate
-all work attributable to this session from the conversation, including work before
-compaction.
+name with the canonical contract in `$RIG_DIR/rules/session-naming.md`. Submit only
+newly attributable conversation work; the generator merges the exact active record
+and its validated `kind=continuation` parent chain. Earlier work survives only when
+persisted with `--capture` or `suggest`. Nothing captures units automatically, and
+the pre-compact checkpoint is not naming evidence. Fail closed when unestablished.
 
 #### Ticket references
 
@@ -2551,10 +2553,12 @@ fi
 ```
 
 Do not derive tiers or formatting in this command. The shared generator accumulates
-evidence only on the exact active record, validates continuation parents, and fails
-closed when evidence is incomplete or ambiguous. For an unresolved launch, use only
-complete evidence from this conversation and do not write a session name. Present the
-returned `name` for user confirmation; preserve any user-edited name verbatim.
+evidence only on the exact active record and fails closed when
+evidence is incomplete or ambiguous. Snapshots, untagged progress, branch history,
+and unrelated sessions are never evidence.
+For an unresolved launch, use only complete evidence from this conversation; do
+not write a session name. Present the returned `name` for user confirmation;
+preserve any user-edited name verbatim.
 
 After confirmation, verify the current anchor is still `SESSION_UUID`, then clear
 only this session's wrap obligation while its record is active:
@@ -2569,29 +2573,29 @@ printf '%s\n' "$WRAP_CLEAR_JSON"
 "$REPO/bin/rig" session-name set --final --complete "$CONFIRMED_NAME"
 ```
 
-Evaluate the clear's `remaining_classification` before its boolean flags:
-- If `remaining_classification` is `other` or `legacy`, first report that
-  another session's pending wrap or an unadopted legacy reminder remains and
-  name its classification; do not delete it and do not describe the marker as
-  cleared. If `project_reminder_remaining:true` is also present, mention the
-  non-blocking project reminder separately after that pending obligation.
-- If `remaining_classification` is `project` (and no `other`/`legacy`
-  obligation remains), the exact session wrap obligation is cleared. Report
-  only a non-blocking project reminder that unscoped auto-logged PROGRESS
-  entries still need expansion, and include
-  `"$REPO/bin/rig" session obligation status --json` as the inspect/recovery
-  command. Do not report it as a missing-wrap warning.
+Evaluate `remaining_classification` before the boolean flags:
+- If `remaining_classification` is `other` or `legacy`, report the other-session
+  pending wrap or unadopted legacy reminder and name its classification; do not
+  delete it or describe the marker as cleared. If
+  `project_reminder_remaining:true`, mention the non-blocking project reminder
+  separately.
+- If `remaining_classification` is `project` (no `other`/`legacy` obligation),
+  the exact session wrap obligation is cleared. Report only a non-blocking
+  project reminder that unscoped auto-logged PROGRESS entries still need
+  expansion, and include `"$REPO/bin/rig" session obligation status --json` as
+  the inspect/recovery command. Never report it as a missing-wrap warning.
 - If `remaining_classification` is `none`, report the exact marker as cleared.
-If the clear reports `legacy_preserved:true` with `remaining_classification`
-`legacy` or `other`, apply the first clause above rather than the project-only
-message. If the clear refuses with `legacy_adoption_required`, run
-`"$REPO/bin/rig" session obligation status --json`, show the classification and
-hint, and either use the explicit `--adopt-legacy` path only for an unchanged
-legacy marker or report the refusal and recovery command.
+If `legacy_preserved:true` and classification is `legacy` or `other`, apply the
+first clause. On `legacy_adoption_required`, run
+`"$REPO/bin/rig" session obligation status --json` and show its classification and
+hint; use `--adopt-legacy` only for an unchanged marker, else report the refusal
+and recovery command.
 If it reports `owned_progress_unexpanded`, leave the session active, expand that
 entry, refresh the snapshot under a new workflow lock, and retry. A continuation
-name covers work since the parent wrap; the parent remains complete. Never write the
-session name to `CONTEXT_SNAPSHOT.md`.
+name aggregates the validated parent chain plus current-segment work; parent
+records stay complete. Correct a finalized record only via the ended-record edit
+path (`--anchor`/`--file`), updating `final`/`display_title` and `revision`
+without reopening lifecycle. Never write the session name to `CONTEXT_SNAPSHOT.md`.
 
 ### Step 6 — Surface orphan sessions
 
@@ -2663,13 +2667,13 @@ pending wrap, and for `legacy` report the unadopted legacy reminder. Never
 report another session's or project-only marker as a missing wrap. Log the
 compact checkpoint and UUID sentinel cleanup.
 
-`.wrap-needed` may contain multiple `anchor=` entries. The exact-session clear
+`.wrap-needed` may hold multiple `anchor=` entries. The exact-session clear
 removes only the current anchor and deletes the reminder only when no scoped or
 unadopted legacy obligation remains. `"$REPO/bin/rig" session obligation status
 --json` classifies markers as `current`, `legacy`, `other`, `project`, or `none`;
-only `current` and `legacy` trigger the missing-wrap warning. A
-`project` marker holds only unscoped progress reminder lines and is
-non-blocking; the next exact wrap clears it once untagged stubs are expanded.
+only `current` and `legacy` trigger the missing-wrap warning. A `project` marker
+holds only unscoped progress reminder lines, is non-blocking, and is cleared by
+the next exact wrap once untagged stubs are expanded.
 The workflow lock release after the snapshot update signals to concurrent
 sessions that wrap memory housekeeping is complete. The snapshot writer clears
 its own short-lived write marker.

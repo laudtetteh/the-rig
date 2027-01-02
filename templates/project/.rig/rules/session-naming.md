@@ -27,9 +27,32 @@ significant issue; use a stable id, one supported type (`feat`, `fix`, `chore`,
 the tracker references when the project has a tracker (`none` may omit them).
 Include only work attributable to this
 exact session. Conversation evidence is primary. On an exact active session the
-generator accumulates units in that session record under lock, and a continuation
-may inherit only records reached through validated `kind=continuation` parent
-anchors. Compaction continuation evidence must be supplied from the current
+generator accumulates units in that session record under lock, and every naming
+trigger merges the same complete validated chain: the exact active record's
+stored units, new units, and units reached through validated `kind=continuation` parent anchors. Parent records are read-only during naming
+and are never rewritten. A continuation does not require re-submitting
+earlier-session work that was persisted before the parent ended; only newly
+attributable or never-captured units need to be supplied.
+
+Persist early work explicitly before compaction or session completion:
+`bin/rig session-name suggest --capture --json` validates and persists a partial
+work-unit batch on the exact active record without producing a name, and every
+`session-name suggest` naming call also persists the merged chain atomically
+without double counting duplicate ids. Nothing captures units automatically from
+the conversation, and the pre-compact checkpoint is not naming evidence and is
+never read by the generator. Units survive compaction or continuation only when a
+naming trigger (`--capture` or a prior naming `suggest`) already persisted them on
+the exact active record. If a unit was not persisted before compaction, supply it
+from the current conversation; if it can no longer be established, evidence is
+incomplete and naming fails closed rather than reconstructing it from snapshots or
+history. Capture and naming fail closed on invalid units, conflicting ids or
+milestones, malformed lineage, or an unresolved/ended session. Never resubmit
+already-captured work just to reconstruct it from memory; the generator returns
+the complete accumulated units with the suggestion. A naming request may submit an
+empty `units` list only when the exact active record or validated ancestor chain
+already carries evidence.
+
+Compaction continuation evidence must be supplied from the current
 conversation; snapshots, unrelated checkpoints, untagged progress, branch history,
 and unrelated session records are never evidence. Conflicting ids or milestones
 fail closed.
@@ -61,3 +84,22 @@ string as one opaque argument to `bin/rig session-name set`; preserve it verbati
 The existing writer rechecks project, provider, native id, anchor, active state,
 post-merge acknowledgement, and locks before mutation. Do not bypass it or write
 session names to `CONTEXT_SNAPSHOT.md`.
+
+## Correcting an ended record
+
+`bin/rig session-name set` without an explicit target remains active-only and
+still refuses ended records with `ended_record`. To correct a finalized record,
+name it explicitly by anchor or file:
+
+```bash
+bin/rig session-name set --final --anchor <anchor> "<confirmed name>"
+bin/rig session-name set --final --file <session-file> "<confirmed name>"
+```
+
+The ended-record edit path accepts exactly one explicit `--anchor` or `--file`,
+validates the resolved path stays inside this project's session store, checks
+the project identity and record integrity, and atomically updates only
+`names.final`, `names.display_title`, and `revision`. It never changes lifecycle
+state, reopens a session, moves the record, or rewrites any other session.
+`--complete`, `--tentative`, and `--post-merge-ack-sha` are rejected on this
+path, and active records must use the normal resolver-backed active path.
