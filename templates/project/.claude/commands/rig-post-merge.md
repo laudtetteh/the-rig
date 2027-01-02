@@ -460,8 +460,8 @@ implementation; it accumulates evidence only on the exact active session and fol
 only validated continuation parents, and its returned `name` covers the complete
 validated chain across compaction and continuations for units already persisted.
 Submit only newly attributable units when earlier work is already stored; never
-rely on agent memory for work that was not captured. If evidence is ambiguous or
-incomplete, stop before proposing a complete name.
+rely on agent memory for work that was not captured. If evidence is ambiguous or incomplete,
+stop before proposing a complete name.
 Present its returned `name` for user confirmation and preserve any user-supplied
 edit verbatim.
 
