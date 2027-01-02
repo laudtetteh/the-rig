@@ -26,9 +26,9 @@ Composition:
 
 ## Relationship to sprint mode and shared state
 
-`/rig-sprint` and `/rig-lanes` split at planning versus execution:
+`rig-sprint` and `rig-lanes` split at planning versus execution:
 
-| Concern | `/rig-sprint` | `/rig-lanes` |
+| Concern | `rig-sprint` | `rig-lanes` |
 |---|---|---|
 | Primary input | task cards and tracker evidence | approved sprint plan or standalone issues/cards |
 | Job | audit, plan, approve, coordinate, close out | fill, dispatch, review, watch, merge, refill |
@@ -36,7 +36,7 @@ Composition:
 | Worktrees | consumes lanes' isolation contract | owns lane worktree isolation and exclusive checkout |
 | CI staging | defers to lanes when active | owns `--max-active-ci` staging window while active |
 | Watcher | none while lanes is active | owns the single all-open-PR watcher |
-| Gates | shared `/rig-ship`, #376, project gates | shared `/rig-ship`, #376, project gates |
+| Gates | shared `rig-ship`, #376, project gates | shared `rig-ship`, #376, project gates |
 
 Vocabulary (defined in `WORK_MODES.md`):
 
@@ -63,7 +63,7 @@ reference board lane IDs; sprint closeout reads merge state from the board
 rewrites sprint revisions or task cards.
 
 Shared ship and merge gates: both workflows route commit, ship, and merge
-through the existing `/rig-ship`, #376 live-validation, hosted CI/security, and
+through the existing `rig-ship` command, #376 live-validation, hosted CI/security, and
 project merge gates; neither adds a private gate or waives one. While lanes is
 active for a sprint, lanes is the only owner of the all-open-PR watcher and the
 CI staging window; sprint does not start a second watcher or poller.
@@ -88,7 +88,7 @@ fi
 two lanes share an index, `HEAD`, or working tree. `--in-place` is safe only
 when one lane is active in that checkout; concurrent lanes always need distinct
 worktrees. This section is the single operational owner for lane worktree
-isolation and write-scope ownership used by `/rig-lanes` and `/rig-sprint`; the
+isolation and write-scope ownership used by `rig-lanes` and `rig-sprint`; the
 broader repository worktree lifecycle contract is designed in #1209 and
 coordinates with this section so the worktree contract has one operational
 owner.

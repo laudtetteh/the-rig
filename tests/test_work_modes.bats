@@ -61,7 +61,7 @@ setup() {
     }
   done
   grep -Fq 'remain task-level truth' "$CONTRACT"
-  grep -Fq '/rig-ship' "$CONTRACT"
+  grep -Fq '`rig-ship`' "$CONTRACT"
   grep -Fq '#376' "$CONTRACT"
   grep -Fq -- '--max-active-ci' "$CONTRACT"
   grep -Fq 'all-open-PR watcher' "$CONTRACT"
@@ -111,9 +111,9 @@ setup() {
       echo "$surface does not point at the plan object"
       return 1
     }
-    ! grep -Fq 'top-level `lanes`' "$file" || {
+    if grep -Fq 'top-level `lanes`' "$file"; then
       echo "$surface still calls lanes a top-level key"
       return 1
-    }
+    fi
   done
 }

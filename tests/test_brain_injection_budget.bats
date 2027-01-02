@@ -373,6 +373,8 @@ REWORDED = {
         "Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).",
     "A task embedded in `/rig-execute` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.":
         "A task embedded in a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.",
+    "Supported compositions are project -> task, project -> sprint, task -> sprint, and sprint -> isolated task.":
+        "Compositions: project -> task, project -> sprint, task -> sprint, sprint -> isolated task, sprint -> lanes, lanes -> sprint.",
     "Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.":
         "Controls how the `rig-post-merge` command handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.",
     "If set to `playwright`, `/rig-review-diff` runs `npx playwright test` as an additional validation step and includes the result in the review report.":

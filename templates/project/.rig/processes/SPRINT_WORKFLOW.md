@@ -5,7 +5,8 @@ This is the canonical audit-to-close workflow for sprint mode. Each provider's
 durability, and resume behavior comes from `rig sprint`.
 
 Sprint mode is the card-centric audit, planning, approval, coordination, and
-closeout layer over task cards. `/rig-lanes` is the execution board operator
+closeout layer over task cards. The `rig-lanes` command is the execution board
+operator
 (`LANES_WORKFLOW.md`) that consumes an approved sprint plan or standalone
 issues/cards and owns `LANES.md`, `.lanes/state.json`, worktrees, CI staging,
 the watcher, refill, and merge gates. The ten hard rules in `LANES_WORKFLOW.md`
@@ -21,7 +22,7 @@ replaces their checkpoints, operating modes, validation, or shipping gates.
 
 Use the four distinct terms defined in `WORK_MODES.md`:
 
-- **Board lane (execution slot):** a `/rig-lanes` slot (`L1`, ...) with
+- **Board lane (execution slot):** a `rig-lanes` board slot (`L1`, ...) with
   `owned_files`, worktree, branch, PR, and lifecycle state.
 - **Sprint non-execution bucket:** entries under the `lanes` key of the `plan`
   object in `rig sprint plan --json` — `blocked`, `decision`, `research`,
@@ -71,7 +72,7 @@ must state the reason in `Status`.
 The ledger is coordination evidence, not a substitute for task cards. Each row
 must still point to the task file that owns the acceptance criteria, verification
 evidence, commit reference, and closeout notes. The `Lane` cell is the sprint
-batch coordination label; when the sprint runs over `/rig-lanes`, it references
+batch coordination label; when the sprint runs over `rig-lanes`, it references
 the board lane ID (`L1`, ...) and merge state is read from the board.
 
 ## 1. Audit
@@ -142,7 +143,7 @@ worker owns shared files), **parallel-safe** (disjoint files), or **sequenced**
 (later rows depend on earlier rows). Do not rely on branch names, conversation
 order, or implicit "same sprint" assumptions as the batch identity.
 
-When the sprint runs over `/rig-lanes`, hand execution to that board and use
+When the sprint runs over `rig-lanes`, hand execution to that board and use
 its contract: `LANES_WORKFLOW.md` owns the CI staging window (`--max-active-ci`,
 default 3, main's post-merge run excluded), lane count, and worktree isolation.
 A row past the window is **sequenced** for CI even when its files are
@@ -157,7 +158,7 @@ Launch only from the exact root session; subagents and side conversations
 cannot approve, launch, or close. Do not introduce another resolver.
 
 Delegate each approved item to its unchanged task card and the `rig-execute`
-lifecycle, either directly or through the `/rig-lanes` board. Respect the
+lifecycle, either directly or through the `rig-lanes` board. Respect the
 exclusive/parallel-safe/sequenced coordination labels. Lane worktree isolation,
 exclusive checkout, write-scope ownership, and the lane count/CI staging
 contract are owned by `LANES_WORKFLOW.md` ("Lane isolation and worktrees") and
@@ -184,14 +185,14 @@ state that constraint verbatim.
 Each task uses `SHIP_WORKFLOW.md`. In particular, #376 requires 1–5 live steps
 with Setup, Command/action, Expected, Cleanup, actual agent result, explicit
 skips/residual risk, and a separate commit approval. Sprint evidence can
-aggregate those cards but never replace them. Both `/rig-sprint` and
-`/rig-lanes` route commit, ship, and merge through the existing `/rig-ship`,
-#376 live-validation, hosted CI/security, and project merge gates; neither
-adds a private gate or waives one. Hosted CI/security gates and merge/release
+aggregate those cards but never replace them. Both the `rig-sprint` and
+`rig-lanes` commands route commit, ship, and merge through the existing
+`rig-ship` command, #376 live-validation, hosted CI/security, and project merge
+gates; neither adds a private gate or waives one. Hosted CI/security gates and merge/release
 authorization remain task/project gates.
 
-When the sprint runs over `/rig-lanes`, lanes owns the single all-open-PR
-watcher (`/rig-watch-ci`, #1069 or later) and the CI staging window; the sprint
+When the sprint runs over `rig-lanes`, lanes owns the single all-open-PR
+watcher (`rig-watch-ci`, #1069 or later) and the CI staging window; the sprint
 must not start a second watcher, a per-PR poller, or independent CI staging.
 
 For a PR that closes multiple issues, verify the PR body has one closing keyword for every intended GitHub issue and that each task card's Done notes describe
@@ -209,7 +210,7 @@ REPO=$(git rev-parse --show-toplevel) || exit 1
 ```
 
 Reconcile the current immutable revision with task checkpoints, repository/PR/CI
-state, and fresh tracker evidence. When the sprint ran over `/rig-lanes`, it
+state, and fresh tracker evidence. When the sprint ran over `rig-lanes`, it
 reads board lane state and merge results from `$RIG_DIR/memory/LANES.md` and
 `$RIG_DIR/.lanes/state.json` (reconciled with GitHub) into the sprint ledger;
 never maintain a second execution board. Never select by branch, PID, title,

@@ -172,7 +172,7 @@ assert {item["canonical_ref"] for item in r["parity"]} == {
 
   for file in "$process" "$claude" "$codex"; do
     for phrase in \
-      '/rig-lanes' \
+      'rig-lanes' \
       'Board lane (execution slot)' \
       'Sprint non-execution bucket' \
       'Task-card `Sprint lane`' \
@@ -186,7 +186,7 @@ assert {item["canonical_ref"] for item in r["parity"]} == {
       '#1209' \
       '--max-active-ci' \
       'all-open-PR watcher' \
-      '/rig-ship' \
+      'rig-ship' \
       '#376' \
       'remain task-level truth'; do
       grep -Fq -- "$phrase" "$file" || {

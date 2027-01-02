@@ -82,7 +82,7 @@ coordination, and closeout stay in sprint mode.
 
 Four different things are called a "lane". Use these names explicitly:
 
-- **Board lane (execution slot):** one active slot on the `/rig-lanes` board
+- **Board lane (execution slot):** one active slot on the `rig-lanes` board
   (`L1`, `L2`, ...) with `owned_files`, worktree, branch, PR, and lifecycle state
   in `LANES.md` and `state.json`. An unqualified "lane" in `LANES_WORKFLOW.md`
   means this.
@@ -95,7 +95,7 @@ Four different things are called a "lane". Use these names explicitly:
   lane.
 - **Sprint batch coordination label:** the batch-ledger `Lane` column naming an
   **exclusive**, **parallel-safe**, or **sequenced** group for sprint planning.
-  When a sprint runs over `/rig-lanes`, that cell references the board lane ID
+  When a sprint runs over `rig-lanes`, that cell references the board lane ID
   instead of inventing a separate label.
 
 ## State ownership and handoff
@@ -189,9 +189,9 @@ commit, branch, or PR alone.
 All modes use the task schema in `TASK_example.md`, resolve external `$RIG_DIR/`
 through `.rigpath`, preserve protected-path rules, keep planning distinct from
 execution approval, and report overlap rather than broadening declared scope.
-Both `/rig-sprint` and `/rig-lanes` route commit, ship, and merge through the
-existing `/rig-ship`, #376 live-validation, hosted CI/security, and project
-merge gates; neither adds a private gate or waives one. When a sprint runs over
+Both the `rig-sprint` and `rig-lanes` commands route commit, ship, and merge
+through the existing `rig-ship` command, #376 live-validation, hosted
+CI/security, and project merge gates; neither adds a private gate or waives one. When a sprint runs over
 lanes, lanes owns the single all-open-PR watcher and the CI staging window.
 
 Task-contract fields (`**Done when**`, `**Must not**`, `**On block**`, optional

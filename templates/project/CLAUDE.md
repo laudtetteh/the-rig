@@ -234,7 +234,7 @@ commit-cleanup: yes
 | `yes` | (Default; also used when the line is missing) `commit-msg` removes known tool footers before the commit. If a client adds one later, `post-commit` warns; `RIG_POST_COMMIT_AUTO_AMEND=1` permits amendment of ordinary unsigned commits. Signed and replayed commits keep late footers for manual cleanup. |
 | `no` | Footers are kept: `commit-msg` skips footer removal and `post-commit` skips the late-footer check. Commit approval, base-branch and message checks still run. Do not delete the hooks; that disables those checks too. |
 
-`pr-labels:` (`on`/`off`; absent requires `type:`/`area:` labels) governs ship, post-merge, and `pr review-metadata` label actions.
+`pr-labels:` (`on`/`off`; absent requires `type:`/`area:`) governs ship, post-merge, and `pr review-metadata` labels.
 
 <!--
   Transcript pruning is unavailable: no provider exposes a provably
@@ -301,9 +301,9 @@ touch "$RIG_DIR/memory/.rig-contribute-enabled"
 
 ### Task intake
 
-`task-intake:` decides whether a freeform, multi-file request is routed through
-`rig-task` before work starts. This is the canonical policy for all providers;
-the global core and the workflow rule defer.
+`task-intake:` routes freeform multi-file requests through `rig-task` before
+work starts. Canonical policy for all providers; the global core
+and the workflow rule defer.
 
 | Value | Behaviour |
 |---|---|
@@ -311,7 +311,7 @@ the global core and the workflow rule defer.
 | `suggest` | Same offer, never wait, never block a tool call. |
 | `off` | No intake routing and no pre-tool pause; no issue gate either. |
 
-An unrecognized value fails safe to `required` and `rig doctor` reports it; protected paths and secret scanning stay hook-enforced at every value.
+Unknown values fail safe to `required` (`rig doctor` reports it); protected paths and secret scanning stay hook-enforced.
 
 ---
 
@@ -419,14 +419,13 @@ transition, approval, and resume contract. Route intent to the smallest mode:
 - Define or configure one unit of work: the `rig-task` command (task intake).
 - Execute one task or a simple ordered queue: the `rig-execute` command (task mode).
 - Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).
-- Execute an approved sprint or backlog across parallel isolated lanes: the `rig-lanes` command (lanes mode).
+- Execute an approved plan in parallel lanes: the `rig-lanes` command (lanes mode).
 
-Supported compositions are project -> task, project -> sprint, task -> sprint,
-sprint -> isolated task, sprint -> lanes, and lanes -> sprint. A task embedded
-in a `rig-execute`, `rig-sprint`, or `rig-lanes` run keeps the same task card,
-operating mode, checkpoint, and ship gate. Never treat a mode
-transition as execution approval; checkpoint the source artifact and obtain the
-receiving mode's required approval.
+Compositions: project -> task, project -> sprint, task -> sprint,
+sprint -> isolated task, sprint -> lanes, lanes -> sprint. A task embedded in
+a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode,
+checkpoint, and ship gate. Never treat a mode transition as execution approval;
+checkpoint the source artifact and obtain the receiving mode's required approval.
 
 ---
 
