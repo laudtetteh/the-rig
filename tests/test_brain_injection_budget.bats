@@ -372,7 +372,9 @@ REWORDED = {
     "Coordinate multiple tasks with conflicts/dependencies: `/rig-sprint` (sprint mode).":
         "Coordinate multiple tasks with conflicts/dependencies: the `rig-sprint` command (sprint mode).",
     "A task embedded in `/rig-execute` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.":
-        "A task embedded in a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.",
+        "A task embedded in a `rig-execute`, `rig-sprint`, or `rig-lanes` run keeps the same task card, operating mode, checkpoint, and ship gate.",
+    "Never treat a mode transition as execution approval; checkpoint the source artifact and obtain the receiving mode's required approval.":
+        "Never treat a mode transition as execution approval; checkpoint the source artifact and obtain that mode's required approval.",
     "Supported compositions are project -> task, project -> sprint, task -> sprint, and sprint -> isolated task.":
         "Compositions: project -> task, project -> sprint, task -> sprint, sprint -> isolated task, sprint -> lanes, lanes -> sprint.",
     "Controls how `/rig-post-merge` handles housekeeping commits (PROGRESS.md updates, task file moves) that were not included in the PR itself.":
@@ -496,7 +498,7 @@ REWORDED.update({
     '**Contribute mode** — opt-in GitHub issue submission via `/rig-gaps --submit`:': '**Contribute mode** — opt-in GitHub issue submission via the `rig-self-feedback --submit` command:',
     "**To document a new feature**, run `/rig-doc-feature <feature name>` immediately after researching it — capture the knowledge while it's fresh": "**To document a new feature**, run the `rig-doc-write` command with the feature name immediately after researching it — capture the knowledge while it's fresh",
     '**Upgrade commits are not covered by this setting.** When `/rig-upgrade` modifies more than 3 files (hooks, commands, process files), use a `chore/rig-upgrade-vX.Y.Z` branch and PR regardless of this value.': 'A 1–3-file Rig upgrade may commit directly only with `direct-push`; 4+ changed files require a branch and PR regardless.',
-    'A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.': 'A task embedded in a `rig-execute` or `rig-sprint` run keeps the same task card, operating mode, checkpoint, and ship gate.',
+    'A task embedded in `/rig-run` or `/rig-sprint` keeps the same task card, operating mode, checkpoint, and ship gate.': 'A task embedded in a `rig-execute`, `rig-sprint`, or `rig-lanes` run keeps the same task card, operating mode, checkpoint, and ship gate.',
     'Execute one task or a simple ordered queue: `/rig-run` (task mode).': 'Execute one task or a simple ordered queue: the `rig-execute` command (task mode).',
     'If `$RIG_DIR/memory/.wrap-needed` exists: say exactly — "⚠️ The last session ended without running `/rig-wrap`.': 'If `bin/rig session obligation status --json` reports `wrap.classification` as `current` or `legacy`: say exactly — "⚠️ The last session ended without running the `rig-session-end` command.',
     'If set to `playwright`, `/rig-review` runs `npx playwright test` as an additional validation step and includes the result in the review report.': 'If set to `playwright`, the `rig-review-diff` command runs `npx playwright test` as an additional validation step and includes the result in the review report.',
