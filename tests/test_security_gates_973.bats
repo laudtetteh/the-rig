@@ -527,6 +527,66 @@ PY
   [[ "$output" == *"Read tool"* ]] || return 1
 }
 
+@test "pre-tool allows safe git reset forms and guides unsafe reset refusals" {
+  local command
+  for command in \
+    "git reset --soft HEAD~1" \
+    "git reset --mixed HEAD" \
+    "git reset -q --mixed HEAD~1" \
+    "git reset HEAD~1" \
+    "git reset --mixed -- .mcp.json"; do
+    run_command "$command"
+    [ "$status" -eq 0 ] || {
+      echo "expected allow for: $command (got $status: $output)"
+      return 1
+    }
+  done
+  for command in \
+    "git reset --hard" \
+    "git reset --merge" \
+    "git reset --keep HEAD~1" \
+    "git reset HEAD~1 --hard" \
+    "git reset --no-such-option HEAD~1"; do
+    run_command "$command"
+    [ "$status" -eq 2 ] || {
+      echo "expected deny for: $command (got $status: $output)"
+      return 1
+    }
+    [[ "$output" == *"git reset --soft"* ]] || return 1
+    [[ "$output" == *"git reset --mixed"* ]] || return 1
+    [[ "$output" != *"names protected path"* ]] || return 1
+  done
+  run_command "git reset --hard .mcp.json"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *".mcp.json"* ]] || return 1
+  [[ "$output" == *"git reset --soft"* ]] || return 1
+}
+
+@test "pre-tool accepts Python -I while analyzing the body and separates option refusals" {
+  local command
+  for command in \
+    "python3 -I -c 'import json; print(1)'" \
+    "python3 -I -B -c 'print(1)'" \
+    "python3 -I -c 'print(open(\"CLAUDE.md\").read())'"; do
+    run_command "$command"
+    [ "$status" -eq 0 ] || {
+      echo "expected allow for: $command (got $status: $output)"
+      return 1
+    }
+  done
+  run_command "python3 -I -c 'open(\".mcp.json\",\"w\").write(\"x\")'"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *".mcp.json"* ]] || return 1
+  [[ "$output" == *"protected path"* ]] || return 1
+  [[ "$output" != *"unsupported interpreter option"* ]] || return 1
+
+  run_command "python3 --no-such-option -c 'print(open(\"CLAUDE.md\").read())'"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unsupported interpreter option --no-such-option"* ]] || return 1
+  [[ "$output" == *"documented interpreter options"* ]] || return 1
+  [[ "$output" != *"names protected path"* ]] || return 1
+}
+
 # ── The reads the Rig actually performs ─────────────────────────────────────
 
 @test "pre-tool allows the read forms the shipped commands use" {
@@ -768,6 +828,65 @@ const denied = [
 for (const command of denied) {
   const result = decide(command)
   if (!result.deny) throw new Error(`expected deny: ${command}`)
+}
+JS
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "OpenCode guard accepts safe resets and Python -I with distinct refusal categories" {
+  command -v node >/dev/null || skip "node is required for the OpenCode guard test"
+  run node --input-type=module - \
+    "$REPO_ROOT/templates/project/.opencode/rig-guard/core.mjs" "$PROJECT" <<'JS'
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+const [corePath, root] = process.argv.slice(2)
+const core = await import(pathToFileURL(corePath).href)
+const rigDir = core.resolveRigDir(root)
+const rules = core.loadRules({ root, rigDir })
+const decide = (command) => core.decide({
+  event: { tool: "shell", input: { command, workdir: root } },
+  root, rigDir, rules, cwd: root, version: "2.4.5", supported: true,
+})
+const allowed = [
+  "git reset --soft HEAD~1",
+  "git reset --mixed HEAD",
+  "git reset -q --mixed HEAD~1",
+  "git reset HEAD~1",
+  "git reset --mixed -- .mcp.json",
+  "python3 -I -c 'import json; print(1)'",
+  "python3 -I -B -c 'print(1)'",
+  "python3 -I -c 'print(open(\"CLAUDE.md\").read())'",
+]
+for (const command of allowed) {
+  const result = decide(command)
+  if (result.deny) throw new Error(`expected allow, got deny: ${command}: ${result.reason}`)
+}
+const denied = [
+  ["git reset --hard", "unsafe-git-reset", "git reset --soft"],
+  ["git reset --merge", "unsafe-git-reset", "git reset --mixed"],
+  ["git reset --keep HEAD~1", "unsafe-git-reset", "git reset --soft"],
+  ["git reset HEAD~1 --hard", "unsafe-git-reset", "git reset --mixed"],
+  ["git reset --no-such-option HEAD~1", "unsafe-git-reset", "git reset --soft"],
+  ["git reset --hard .mcp.json", "unsafe-git-reset", "git reset --soft"],
+  ["python3 --no-such-option -c 'print(open(\"CLAUDE.md\").read())'",
+   "unsupported-interpreter-option",
+   "unsupported interpreter option --no-such-option"],
+  ["python3 -I -c 'open(\".mcp.json\",\"w\").write(\"x\")'",
+   "protected-path", ".mcp.json"],
+]
+for (const [command, category, phrase] of denied) {
+  const result = decide(command)
+  if (!result.deny) throw new Error(`expected deny: ${command}`)
+  if (result.category !== category) {
+    throw new Error(`expected category ${category}, got ${result.category}: ${command}`)
+  }
+  if (!result.reason.includes(phrase)) {
+    throw new Error(`missing ${phrase} in refusal: ${command}: ${result.reason}`)
+  }
+}
+const unsupported = decide("python3 --no-such-option -c 'print(1)'")
+if (unsupported.reason.includes("protected path")) {
+  throw new Error(`option refusal mislabeled as protected path: ${unsupported.reason}`)
 }
 JS
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
