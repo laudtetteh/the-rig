@@ -332,7 +332,7 @@ print("ok")
   [ "$status" -eq 0 ]
   [[ "$output" == *"--recover"* ]] || return 1
   [ ! -e "$CASE_DIR/.rig-backup/.quarantine" ]
-  [ "$(find "$CASE_DIR/.rig-backup" -maxdepth 1 -type d -name '2026*' | wc -l | tr -d ' ')" -eq 3 ]
+  [ "$(find "$CASE_DIR/.rig-backup" -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]_*' | wc -l | tr -d ' ')" -eq 3 ]
 }
 
 @test "retention: the merged #926 layer record blocks its base and protects the finalized dir" {
@@ -420,7 +420,7 @@ print("ok")
   [ "$status" -eq 0 ]
   [[ "$output" == *"could not be read"* ]] || return 1
   [ ! -e "$external/.rig-backup/.quarantine" ]
-  [ "$(find "$external/.rig-backup" -maxdepth 1 -type d -name '2026*' | wc -l | tr -d ' ')" -eq 4 ]
+  [ "$(find "$external/.rig-backup" -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]_*' | wc -l | tr -d ' ')" -eq 4 ]
 }
 
 @test "retention: backups prune protects a finalized dir a report still references, _n included" {
