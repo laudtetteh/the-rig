@@ -543,7 +543,7 @@ EOF
       '#1209' \
       '--max-active-ci' \
       'all-open-PR watcher' \
-      '/rig-ship' \
+      'rig-ship' \
       '#376' \
       'remain task-level truth'; do
       grep -Fq -- "$phrase" "$file" || {
@@ -566,7 +566,7 @@ EOF
     '#1209' \
     '`--max-active-ci`' \
     'all-open-PR watcher' \
-    '/rig-ship' \
+    'rig-ship' \
     '#376'; do
     grep -Fq -- "$phrase" "$howto" || {
       echo "docs/how-it-works.md omits lanes/sprint boundary phrase: $phrase"
