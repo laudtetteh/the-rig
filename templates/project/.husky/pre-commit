@@ -114,12 +114,92 @@ if [ -n "$HOOK_ROOT" ] && [ -f "$HOOK_ROOT/CLAUDE.md" ]; then
   fi
 fi
 
+# ── gitleaks config resolver ──────────────────────────────────────────────────
+# Prefer the worktree's own .gitleaks.toml. Linked worktrees often lack the
+# gitignored config that exists only in the primary checkout, so fall back to
+# the primary/common worktree root and read that config in place. The fallback
+# is read-only and only accepts a regular file inside the trusted root:
+# symlinks, non-regular entries, and paths outside the root are refused. When
+# neither location has a config the caller still fails closed.
+
+rig_gitleaks_local_config() {
+  if [ -L ".gitleaks.toml" ]; then
+    return 2
+  fi
+  if [ -e ".gitleaks.toml" ]; then
+    if [ -f ".gitleaks.toml" ]; then
+      printf '%s\n' ".gitleaks.toml"
+      return 0
+    fi
+    return 2
+  fi
+  return 1
+}
+
+rig_primary_worktree_root() {
+  [ -n "$HOOK_ROOT" ] || return 1
+  _rig_common=$(git -C "$HOOK_ROOT" rev-parse --git-common-dir 2>/dev/null) || return 1
+  [ -n "$_rig_common" ] || return 1
+  case "$_rig_common" in
+    /*) _rig_common_abs=$(cd "$_rig_common" 2>/dev/null && pwd -P) || return 1 ;;
+    *) _rig_common_abs=$(cd "$HOOK_ROOT" 2>/dev/null && cd "$_rig_common" 2>/dev/null && pwd -P) || return 1 ;;
+  esac
+  case "$_rig_common_abs" in
+    */.git) _rig_primary="${_rig_common_abs%/.git}" ;;
+    *) return 1 ;;
+  esac
+  [ -n "$_rig_primary" ] || return 1
+  # Confirm the candidate is the top level of a real worktree for this same
+  # common Git directory, with hook-exported Git overrides cleared.
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_INDEX_FILE
+    _rig_primary_top=$(git -C "$_rig_primary" rev-parse --show-toplevel 2>/dev/null) || exit 1
+    _rig_primary_top=$(cd "$_rig_primary_top" 2>/dev/null && pwd -P) || exit 1
+    [ "$_rig_primary_top" = "$_rig_primary" ] || exit 1
+    _rig_primary_common=$(git -C "$_rig_primary" rev-parse --git-common-dir 2>/dev/null) || exit 1
+    _rig_primary_common=$(cd "$_rig_primary" 2>/dev/null && cd "$_rig_primary_common" 2>/dev/null && pwd -P) || exit 1
+    [ "$_rig_primary_common" = "$_rig_common_abs" ] || exit 1
+  ) || return 1
+  printf '%s\n' "$_rig_primary"
+}
+
+rig_gitleaks_config_path() {
+  _rig_local=$(rig_gitleaks_local_config)
+  _rig_local_status=$?
+  if [ "$_rig_local_status" -eq 0 ]; then
+    printf '%s\n' "$_rig_local"
+    return 0
+  fi
+  [ "$_rig_local_status" -eq 1 ] || return 2
+  _rig_primary=$(rig_primary_worktree_root) || return 1
+  _rig_candidate="$_rig_primary/.gitleaks.toml"
+  if [ -L "$_rig_candidate" ]; then
+    return 2
+  fi
+  if [ -e "$_rig_candidate" ]; then
+    if [ -f "$_rig_candidate" ]; then
+      printf '%s\n' "$_rig_candidate"
+      return 0
+    fi
+    return 2
+  fi
+  return 1
+}
+
 GITLEAKS_BIN="$(rig_gitleaks_path)"
 
 if [ "$SECRET_SCANNER" = none ]; then
   echo "Secret scanning disabled (CLAUDE.md secret-scanner: none)."
 elif [ -n "$GITLEAKS_BIN" ]; then
-  if [ ! -f ".gitleaks.toml" ]; then
+  GITLEAKS_CONFIG=$(rig_gitleaks_config_path)
+  GITLEAKS_CONFIG_STATUS=$?
+  if [ "$GITLEAKS_CONFIG_STATUS" -eq 2 ]; then
+    echo ""
+    echo "gitleaks configuration error — .gitleaks.toml is not a safe regular file."
+    echo "Secret scanning refuses symlinks, directories, or paths outside the worktree."
+    echo "Replace .gitleaks.toml with a regular file or update this hook before committing."
+    exit 1
+  elif [ "$GITLEAKS_CONFIG_STATUS" -ne 0 ] || [ -z "$GITLEAKS_CONFIG" ]; then
     echo ""
     echo "gitleaks configuration error — .gitleaks.toml is missing."
     echo "Secret scanning is enabled, but the configured file was not found."
@@ -128,7 +208,7 @@ elif [ -n "$GITLEAKS_BIN" ]; then
   fi
 
   GITLEAKS_OUTPUT=$(mktemp) || exit 1
-  "$GITLEAKS_BIN" protect --staged --config .gitleaks.toml --no-banner > "$GITLEAKS_OUTPUT" 2>&1
+  "$GITLEAKS_BIN" protect --staged --config "$GITLEAKS_CONFIG" --no-banner > "$GITLEAKS_OUTPUT" 2>&1
   GITLEAKS_STATUS=$?
   if [ "$GITLEAKS_STATUS" -ne 0 ]; then
     cat "$GITLEAKS_OUTPUT"
