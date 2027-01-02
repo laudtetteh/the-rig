@@ -1020,11 +1020,16 @@ PY
   run "$REPO/bin/rig" session touch --agent claude --native-session-id touch-exact-1175 --json
   [ "$status" -eq 0 ]
   printf '%s' "$output" | python3 -c '
-import json, sys
+import datetime, json, sys
 data = json.load(sys.stdin)
 assert data["ok"] is True, data
 assert data["anchor"], data
-assert data["updated_at"].startswith(("2026-", "2025-")), data["updated_at"]
+stamp = data["updated_at"]
+parsed = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+if parsed.tzinfo is None:
+    parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+now = datetime.datetime.now(datetime.timezone.utc)
+assert abs((now - parsed).total_seconds()) < 300, stamp
 '
 
   [ "$(session_identity_snapshot "$file")" = "$before" ]
