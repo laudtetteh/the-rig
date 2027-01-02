@@ -10,12 +10,40 @@ review to merge.
 
 Use `$RIG_DIR/processes/LANES_WORKFLOW.md` as the sole contract for the
 preflight, board schema, lane lifecycle, lane prompts, merge order, watcher
-delegation, refill check, and close-out. This file is a thin adapter; resolve
-`$RIG_DIR` through `.rigpath`, falling back to `$REPO/.rig`.
+delegation, refill check, and close-out, and `$RIG_DIR/processes/WORK_MODES.md`
+for the shared lifecycle, vocabulary, state ownership, and routing. This file is
+a thin adapter; resolve `$RIG_DIR` through `.rigpath`, falling back to
+`$REPO/.rig`.
 
 `/rig-lanes` is an operator, not a new authority. It never relaxes commit
 approval, merge approval, tracker-write approval, protected-path rules, or the
 project's ship gate.
+
+## Boundary with `/rig-sprint`
+
+`/rig-sprint` is the card-centric audit, planning, approval, coordination, and
+closeout layer over task cards. `/rig-lanes` is the execution board operator: it
+consumes an approved sprint plan or standalone issues/cards and owns the board,
+lane worktrees, CI staging, the watcher, refill, and merge gates. It does not
+plan sprints or audit tracker parity.
+
+Vocabulary: **Board lane (execution slot)** is a row here (`L1`, ...). The
+`lanes` key of the `plan` object in `rig sprint plan --json` holds
+**Sprint non-execution bucket** entries (legacy name kept for schema
+compatibility). **Task-card `Sprint lane`** is a bucket selector, not a board
+lane. The sprint ledger's `Lane` column is the **Sprint batch coordination label**,
+which references a board lane ID when the sprint runs over lanes.
+
+State ownership and handoff: sprint revisions and ledger live under
+`$RIG_DIR/memory/sprints/<sid>/`; this board and `$RIG_DIR/.lanes/state.json`
+own execution state; task cards remain task-level truth. Sprint ledger rows
+reference board lane IDs and read merge state from this board (reconciled with
+GitHub). Lanes never rewrites sprint revisions or task cards. `/rig-lanes` and
+`/rig-sprint` share the existing `/rig-ship`, #376 live-validation, hosted
+CI/security, and project merge gates. Lane worktree isolation is owned by
+`LANES_WORKFLOW.md` (coordinating with #1209); while lanes is active it owns
+the `--max-active-ci` staging window and the single all-open-PR watcher, so
+sprint must not start another watcher or poller.
 
 ## Usage
 

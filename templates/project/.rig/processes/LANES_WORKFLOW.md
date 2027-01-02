@@ -16,11 +16,57 @@ Composition:
 
 - `scope-to-ship` (when installed) turns a fuzzy ask into disjoint tickets before
   a board exists.
-- The `rig-sprint` command plans a batch and delegates execution; `rig-lanes`
-  drives an existing board to merged.
+- The `rig-sprint` command is the card-centric audit, planning, approval,
+  coordination, and closeout layer over task cards; `rig-lanes` is the execution
+  board operator that consumes an approved sprint plan or standalone
+  issues/cards and drives the board to merged.
 - The `rig-watch-ci` command owns the PR poller, review obligation, and merge gate
   evidence.
 - The `rig-review-diff` command performs one review pass at one commit.
+
+## Relationship to sprint mode and shared state
+
+`rig-sprint` and `rig-lanes` split at planning versus execution:
+
+| Concern | `rig-sprint` | `rig-lanes` |
+|---|---|---|
+| Primary input | task cards and tracker evidence | approved sprint plan or standalone issues/cards |
+| Job | audit, plan, approve, coordinate, close out | fill, dispatch, review, watch, merge, refill |
+| State | `$RIG_DIR/memory/sprints/<sid>/` revisions and ledger | `$RIG_DIR/memory/LANES.md` and `$RIG_DIR/.lanes/state.json` |
+| Worktrees | consumes lanes' isolation contract | owns lane worktree isolation and exclusive checkout |
+| CI staging | defers to lanes when active | owns `--max-active-ci` staging window while active |
+| Watcher | none while lanes is active | owns the single all-open-PR watcher |
+| Gates | shared `rig-ship`, #376, project gates | shared `rig-ship`, #376, project gates |
+
+Vocabulary (defined in `WORK_MODES.md`):
+
+- **Board lane (execution slot):** a slot on this board (`L1`, ...) with
+  `owned_files`, worktree, branch, PR, and lifecycle state. An unqualified "lane"
+  in this document means this.
+- **Sprint non-execution bucket:** entries under the `lanes` key of the
+  `plan` object in `rig sprint plan --json` (`blocked`, `decision`, `research`,
+  `oversized`, `release`, `deferred`, `cancelled`). The key is a legacy name
+  kept stable for schema compatibility; it is not a board lane.
+- **Task-card `Sprint lane`:** task-card metadata selecting `execution` or a
+  non-execution bucket; it never names a board lane.
+- **Sprint batch coordination label:** the sprint ledger's `Lane` column naming
+  an exclusive, parallel-safe, or sequenced planning group; when running over
+  lanes, it references a board lane ID.
+
+State ownership and handoff: task cards remain task-level truth. Sprint owns its
+revisions, approvals, and batch ledger under `$RIG_DIR/memory/sprints/<sid>/`;
+lanes owns this board (`$RIG_DIR/memory/LANES.md`, `$RIG_DIR/.lanes/state.json`),
+the watcher registry, worktree assignments, and CI staging. When a sprint runs
+over lanes, its board rows implement the approved cards and sprint ledger rows
+reference board lane IDs; sprint closeout reads merge state from the board
+(reconciled with GitHub) rather than keeping a second board. Lanes never
+rewrites sprint revisions or task cards.
+
+Shared ship and merge gates: both workflows route commit, ship, and merge
+through the existing `rig-ship` command, #376 live-validation, hosted CI/security, and
+project merge gates; neither adds a private gate or waives one. While lanes is
+active for a sprint, lanes is the only owner of the all-open-PR watcher and the
+CI staging window; sprint does not start a second watcher or poller.
 
 Resolve the repository and Rig state once, at the start, and use these values for
 every later step:
@@ -41,7 +87,11 @@ fi
 `--worktree` (the default) gives every lane its own checkout and branch so no
 two lanes share an index, `HEAD`, or working tree. `--in-place` is safe only
 when one lane is active in that checkout; concurrent lanes always need distinct
-worktrees.
+worktrees. This section is the single operational owner for lane worktree
+isolation and write-scope ownership used by `rig-lanes` and `rig-sprint`; the
+broader repository worktree lifecycle contract is designed in #1209 and
+coordinates with this section so the worktree contract has one operational
+owner.
 
 ### Per-lane setup
 
@@ -136,7 +186,10 @@ subagent cannot drift.
 Write or read `$RIG_DIR/memory/LANES.md` and `.lanes/state.json` under
 `$RIG_DIR`. The board is the durable record; it survives compaction and session
 restarts. The human table and the machine state must agree, and GitHub is
-external truth for PR state.
+external truth for PR state. When a sprint runs over this board, the board is
+the sole owner of execution state; sprint ledger rows reference board lane IDs
+(`L1`, ...) and read merge state from this board, and lanes never edits sprint
+revisions under `$RIG_DIR/memory/sprints/<sid>/` or task cards.
 
 Paths:
 
@@ -612,7 +665,10 @@ At session end, or when `--until` is met:
 1. Stop this session's watchers (SIGTERM, wait, remove registry entries).
 2. Write the final `LANES.md`: merged, open, blocked, and why.
 3. Hand off open lanes with branch, head, PR, and next action.
-4. Run the project's wrap or handoff step when it has one.
+4. When the board ran from a sprint, report final lane states and merge results
+   back to the sprint ledger; sprint closeout reads this board rather than
+   duplicating it.
+5. Run the project's wrap or handoff step when it has one.
 
 ## The ten hard rules
 
